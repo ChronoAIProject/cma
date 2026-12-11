@@ -110,6 +110,14 @@ impl FinancialAuthority {
         config: SandboxFinancialConfig,
         store: Arc<MongoSandboxStore>,
     ) -> Result<Arc<Self>, String> {
+        Self::with_client(config, store, StandingClient::new)
+    }
+
+    fn with_client(
+        config: SandboxFinancialConfig,
+        store: Arc<MongoSandboxStore>,
+        client: impl FnOnce(SandboxFinancialConfig) -> Result<StandingClient, String>,
+    ) -> Result<Arc<Self>, String> {
         // Lifecycle and provider cutover readiness require independent proof.
         if config.enforce {
             return Err("Sandbox financial enforcement requires approved C6 lifecycle and single-writer readiness".into());
@@ -117,7 +125,7 @@ impl FinancialAuthority {
         let issuer = config.issuer.clone();
         let enforcement = config.enforce;
         Ok(Arc::new(Self {
-            client: StandingClient::new(config)?,
+            client: client(config)?,
             records: store.sandbox_standing_records().clone_with_type(),
             store,
             issuer,

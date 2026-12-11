@@ -14,6 +14,60 @@ use crate::sandbox::funding::{
     reconcile::StandingReconciler, NoopFundingAdapter, SandboxFundingAdapter,
 };
 
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn standing_startup_refuses_unreviewed_enforcement_and_shadow_has_no_admission() {
+    let client = Client::with_uri_str(
+        std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set required"),
+    )
+    .await
+    .unwrap();
+    let name = format!("cma_c6_startup_{}", uuid::Uuid::new_v4().simple());
+    let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
+    let mut config = SandboxFinancialConfig {
+        producer: crate::config::SandboxBillingConfig {
+            base_url: "https://producer.example/api/v1/billing/sandboxes/"
+                .parse()
+                .unwrap(),
+            credential_ref: String::new(),
+            client_credentials: Some((
+                "SYNTHETIC_PRODUCER_ID".into(),
+                "SYNTHETIC_PRODUCER_SECRET".into(),
+            )),
+            producer_id: "7aba7c3c-28c0-4eb8-ba0e-be8d9429e51b".into(),
+        },
+        issuer: "https://identity.example".into(),
+        checkout_base: "https://identity.example".parse().unwrap(),
+        return_url: "https://cma.example/usage?billing_return=1"
+            .parse()
+            .unwrap(),
+        enforce: true,
+    };
+    let failure = FinancialAuthority::new(config.clone(), store.clone())
+        .err()
+        .unwrap();
+    assert_eq!(
+        failure,
+        "Sandbox financial enforcement requires approved C6 lifecycle and single-writer readiness"
+    );
+
+    config.enforce = false;
+    let producer = Arc::new(SyntheticProducer(AtomicUsize::new(0)));
+    let shadow = FinancialAuthority::with_client(config, store, |config| {
+        StandingClient::with_producer(config, producer)
+    })
+    .unwrap();
+    assert!(shadow.admission().is_none());
+    assert_eq!(
+        shadow
+            .owner_observation(&layer2_core::SubjectId::new("synthetic-owner"), None)
+            .await
+            .unwrap(),
+        None
+    );
+    client.database(&name).drop().await.unwrap();
+}
+
 #[derive(Default)]
 struct RecordingControl {
     calls: Mutex<Vec<HoldIntent>>,
