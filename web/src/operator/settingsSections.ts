@@ -67,6 +67,12 @@ export interface SettingsSectionEntry {
 
 export const settingsSections: readonly SettingsSectionEntry[] = table;
 
+/** A section's items in navigation order: its stored settings, then its panels. */
+export function settingsSectionItems(section: SettingsSection): readonly Item<SettingsItemId>[] {
+  const entry = settingsSections.find(({ id }) => id === section);
+  return entry ? [...entry.settings, ...entry.panels] : [];
+}
+
 /** The id and card title of a stored setting. */
 export function storedSetting(id: StoredSettingId) {
   const settings = settingsSections.flatMap((section) => section.settings);
@@ -77,6 +83,13 @@ export function storedSettingSection(id: string): SettingsSection {
   return (
     settingsSections.find(({ settings }) => settings.some((setting) => setting.id === id))?.id ??
     'service-configuration'
+  );
+}
+
+function itemSection(id: string): SettingsSection {
+  return (
+    settingsSections.find(({ panels }) => panels.some((panel) => panel.id === id))?.id ??
+    storedSettingSection(id)
   );
 }
 
@@ -93,10 +106,27 @@ export function settingsSection(url: URL): SettingsSection {
   );
 }
 
-export function settingsSectionHref(section: SettingsSection) {
+/** The selected item of the URL's section. A setting anchor shows its whole section. */
+export function settingsItem(url: URL): SettingsItemId | undefined {
+  if (url.hash.startsWith('#setting-')) return undefined;
+  const id = url.searchParams.get('item');
+  return settingsSectionItems(settingsSection(url)).find((item) => item.id === id)?.id;
+}
+
+function settingsHref(section: SettingsSection, item?: SettingsItemId) {
   const url = new URL(window.location.href);
   url.searchParams.set('tab', 'settings');
   url.searchParams.set('section', section);
+  if (item === undefined) url.searchParams.delete('item');
+  else url.searchParams.set('item', item);
   if (url.hash.startsWith('#setting-')) url.hash = '';
   return url.pathname + url.search + url.hash;
+}
+
+export function settingsSectionHref(section: SettingsSection) {
+  return settingsHref(section);
+}
+
+export function settingsItemHref(item: SettingsItemId) {
+  return settingsHref(itemSection(item), item);
 }
