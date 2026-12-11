@@ -61,7 +61,7 @@ export interface ReadDescriptor<T> {
   readonly notBefore?: number;
   readonly initial?: ReadResult<T>;
   readonly onHidden?: () => void;
-  readonly forgetOnDispose?: boolean;
+  readonly forgetOnDispose?: boolean | (() => boolean);
   readonly read: (
     signal: AbortSignal,
     publish: (partial: T) => void,
@@ -73,6 +73,7 @@ export interface ReadDescriptor<T> {
 export interface ReadSubscription<T> {
   getSnapshot(): ReadObservation<T>;
   refresh(reason: RefreshReason): void;
+  captureEvent(): () => void;
   dispose(): void;
 }
 
@@ -89,7 +90,7 @@ interface RecoveryPlan {
 /** Share evidence and protocol deadlines while subscribers retain their view and receipt state. */
 export function watchRecovery<T = never>(
   runtime: ReadRuntime,
-  options: Pick<ReadDescriptor<null>, 'identity' | 'notBefore' | 'onHidden'>,
+  options: Pick<ReadDescriptor<null>, 'identity' | 'notBefore' | 'onHidden' | 'forgetOnDispose'>,
   read: (
     signal: AbortSignal,
     publish: (value: T) => void,
@@ -101,8 +102,8 @@ export function watchRecovery<T = never>(
   return watchRead(
     runtime,
     {
-      ...options,
       forgetOnDispose: true,
+      ...options,
       resourceClass: 'conversation',
       activity: 'pending',
       enabled: true,
@@ -296,6 +297,7 @@ export function watchRead<T>(
   };
   let disposed = false;
   let pending: RefreshReason | undefined;
+  let eventRevision = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const runPending = () => {
     clearTimeout(timer);
@@ -361,8 +363,15 @@ export function watchRead<T>(
   return {
     getSnapshot: snapshot,
     refresh: (reason) => {
+      if (reason === 'event') eventRevision += 1;
       if (pending === undefined || reason !== 'event') pending = reason;
       runPending();
+    },
+    captureEvent() {
+      const revision = eventRevision;
+      return () => {
+        if (pending === 'event' && revision === eventRevision) pending = undefined;
+      };
     },
     dispose() {
       if (disposed) return;
@@ -370,7 +379,9 @@ export function watchRead<T>(
       clearTimeout(timer);
       unsubscribe();
       if (
-        descriptor.forgetOnDispose &&
+        (typeof descriptor.forgetOnDispose === 'function'
+          ? descriptor.forgetOnDispose()
+          : descriptor.forgetOnDispose) &&
         runtime.queryClient
           .getQueryCache()
           .find({ queryKey: options.queryKey, exact: true })
@@ -448,6 +459,7 @@ export async function readOnce<T>(
   descriptor: ReadDescriptor<T>,
   signal?: AbortSignal,
   recheck = false,
+  freshAfter = Infinity,
 ): Promise<ReadResult<T>> {
   const attempt: { refusal?: ApiError } = {};
   const { options, admitted, permitted, denied } = readOptions(
@@ -461,12 +473,15 @@ export async function readOnce<T>(
   if (admitted() && refusal && !recheck) throw refusal;
   if (!permitted()) throw new DOMException('Read unavailable', 'AbortError');
   const queryClient = runtime.queryClient;
+  const cached = queryClient.getQueryState(options.queryKey);
+  const staleTime =
+    cached?.fetchStatus === 'idle' && cached.dataUpdatedAt > freshAfter ? options.staleTime : 0;
   const observer = new QueryObserver<Sample<T>, Error>(queryClient, { ...options, enabled: false });
   const unsubscribe = observer.subscribe(() => {});
   signal?.addEventListener('abort', unsubscribe, { once: true });
   const release = retainReadRuntime(runtime);
   try {
-    const load = () => queryClient.fetchQuery({ ...options, staleTime: 0 });
+    const load = () => queryClient.fetchQuery({ ...options, staleTime });
     const sample = await (signal ? raceWithAbortSignal(signal, load) : load());
     signal?.throwIfAborted();
     if (!admitted() || expired(sample.result))

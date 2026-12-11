@@ -47,19 +47,20 @@ export function useQueuedInputs(
   binding?: ConversationState['responseBinding'],
 ): QueuedInputsControl {
   const { current: discovery, setRevision: setReviewRevision } = useCommandReviews(
-    enabled ? session : undefined,
+    session,
     binding,
     onIdentityChange,
+    enabled,
   );
   const review = useActiveCommandReview(
     discovery?.absent ? session : undefined,
     binding,
     onIdentityChange,
   );
-  const tracker = useMemo(
-    () => (session && enabled ? new QueuedCommandTracker(session) : undefined),
-    [session, enabled],
-  );
+  const { epoch } = useResourceAuthority();
+  // A new authority epoch retires the previous queue even if the transport handle survives.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const tracker = useMemo(() => session && new QueuedCommandTracker(session), [session, epoch]);
   const [stored, setStored] = useState<{
     tracker: QueuedCommandTracker;
     view: ReturnType<QueuedCommandTracker['snapshot']>;
@@ -72,13 +73,12 @@ export function useQueuedInputs(
   const actions = useRef(new Map<string, AbortController>());
   const errors = useRef(new Map<string, string>());
   const active = useRef(activeTurn);
-  const scope = useRef({ session, enabled, messages });
+  const scope = useRef({ session, enabled, messages, epoch });
   useLayoutEffect(() => {
     active.current = activeTurn;
-    scope.current = { session, enabled, messages };
-  }, [session, enabled, activeTurn, messages]);
+    scope.current = { session, enabled, messages, epoch };
+  }, [session, enabled, activeTurn, messages, epoch]);
   const readRuntime = useReadRuntime();
-  const authorityContext = useResourceAuthority();
   const schedule = useRef<Pick<ReturnType<typeof watchRecovery>, 'refresh'>>(undefined);
   const refresh = useCallback(() => {
     tracker?.refresh();
@@ -114,7 +114,7 @@ export function useQueuedInputs(
   useEffect(() => {
     if (!tracker || !enabled || !session) return;
     let failures = 0;
-    const observer = watchRecovery<
+    const observer: ReturnType<typeof watchRecovery> = watchRecovery<
       | {
           kind: 'view';
           view: ReturnType<QueuedCommandTracker['snapshot']>;
@@ -124,9 +124,13 @@ export function useQueuedInputs(
     >(
       readRuntime,
       {
+        forgetOnDispose: () =>
+          scope.current.session !== session ||
+          scope.current.epoch !== epoch ||
+          scope.current.enabled,
         identity: [
           session.owner,
-          authorityContext.epoch,
+          epoch,
           'responses',
           'agent',
           session.journal.agentId,
@@ -161,6 +165,7 @@ export function useQueuedInputs(
               ) ?? false,
             (responseId) => resolved.push(responseId),
             current,
+            () => observer.captureEvent(),
           );
           if (!current() || changed) return;
           deliver({ kind: 'view', view: tracker.snapshot(), resolved });
@@ -199,7 +204,7 @@ export function useQueuedInputs(
       observer.dispose();
       if (schedule.current === observer) schedule.current = undefined;
     };
-  }, [tracker, session, enabled, onIdentityChange, bump, readRuntime, authorityContext.epoch]);
+  }, [tracker, session, enabled, onIdentityChange, bump, readRuntime, epoch]);
 
   useEffect(() => {
     const previous = observed.current;
@@ -215,12 +220,13 @@ export function useQueuedInputs(
   let unappliedEdits: readonly QueuedInputIntent[] = [];
   let storageError: string | undefined;
   try {
-    intents = session?.journal.queuedInputs.read() ?? [];
-    unappliedEdits = session?.journal.queuedInputs.unappliedEdits() ?? [];
-    session?.journal.queuedInputs.managedCommands();
-    const legacy = session?.journal.queuedCancellation.read();
+    const journal = enabled ? session?.journal : undefined;
+    intents = journal?.queuedInputs.read() ?? [];
+    unappliedEdits = journal?.queuedInputs.unappliedEdits() ?? [];
+    journal?.queuedInputs.managedCommands();
+    const legacy = journal?.queuedCancellation.read();
     if (legacy?.commandId === null) {
-      const input = session?.journal.read();
+      const input = journal?.read();
       intents = [
         ...intents,
         {
@@ -317,7 +323,7 @@ export function useQueuedInputs(
       }
     }
   };
-  const outcomes = current?.outcomes ?? [];
+  const outcomes = (enabled && current?.outcomes) || [];
   const reviews = review ? [review] : (discovery?.reviews ?? []);
   const reviewedIds = new Set(reviews.map((item) => item.commandId));
   return {

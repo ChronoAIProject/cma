@@ -16,7 +16,9 @@ import {
 
 const idleWindowMs = 600_000;
 const hiddenWindowMs = 65_000;
-const conversationStream = '/api/v2/agents/agt_contract/events';
+const agentV2Path = '/api/v2/agents/agt_contract';
+const conversationStream = `${agentV2Path}/events`;
+const accountPath = '/auth/session';
 const visualViewports = [
   { width: 1440, height: 900 },
   { width: 390, height: 844 },
@@ -48,6 +50,7 @@ test('keeps the visible and hidden idle conversation within the read budget', as
   await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
   const { fixture, close } = await routeSettledConversation(page, baseURL!);
   const activity = recordReadActivity(page);
+  const foregroundAccount = heldResponse();
   const visibility: { at: number; state: string }[] = [];
   const sampleVisibility = async () =>
     visibility.push({
@@ -73,10 +76,24 @@ test('keeps the visible and hidden idle conversation within the read budget', as
     await wait(Math.max(0, hiddenStart + hiddenWindowMs - performance.now()));
     const hiddenStreamCount = fixture.streams.size;
     const hidden = activity.between(hiddenStart, hiddenStart + hiddenWindowMs);
+    if (mode === 'candidate') {
+      await page.route(`**${accountPath}`, async (route) => {
+        await foregroundAccount.ready;
+        await route.fallback();
+      });
+    }
     const returnedAt = performance.now();
     await emulateHidden(page, false);
     await sampleVisibility();
     expect(visibility.at(-1)?.state).toBe('visible');
+    if (mode === 'candidate') {
+      await expect
+        .poll(() => activity.between(returnedAt, performance.now()).totalByEndpoint[accountPath])
+        .toBe(1);
+      await wait(250);
+      expect(fixture.streams.size).toBe(0);
+      foregroundAccount.release();
+    }
     await expect.poll(() => fixture.streams.size).toBe(1);
     await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeEnabled();
     await wait(1500);
@@ -110,8 +127,14 @@ test('keeps the visible and hidden idle conversation within the read budget', as
         expect(count, endpoint).toBeLessThanOrEqual(recurringBudget[endpoint]!);
       expect(hidden.starts).toBe(0);
       expect(hiddenStreamCount).toBe(0);
-      expect(returnActivity.totalByEndpoint['/auth/session']).toBe(1);
+      expect(returnActivity.totalByEndpoint[accountPath]).toBe(1);
       expect(returnActivity.totalByEndpoint[conversationStream]).toBe(1);
+      const resumed = fixture.reads.findLast((path) => path.startsWith(`${conversationStream}?`));
+      expect(new URLSearchParams(resumed?.split('?')[1]).get('after_cursor')).toBe(
+        fixture.items.at(-1)?.cursor,
+      );
+      for (const endpoint of ['events/head', 'events/snapshot', 'command-reviews', 'queued-inputs'])
+        expect(returnActivity.totalByEndpoint[`${agentV2Path}/${endpoint}`]).toBeUndefined();
     }
   } catch (error) {
     await testInfo.attach('read-check-diagnostic', {
@@ -129,6 +152,7 @@ test('keeps the visible and hidden idle conversation within the read budget', as
     });
     throw error;
   } finally {
+    foregroundAccount.release();
     await close();
   }
 });

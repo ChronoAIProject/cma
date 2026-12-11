@@ -1,9 +1,12 @@
-import { expect, it } from 'vitest';
-import type { AuthProvider } from '../auth/types';
+import { expect, it, vi } from 'vitest';
+import { focusManager } from '@tanstack/react-query';
+import { currentTransportUser, watchCurrentAccount } from '../auth/retryMetadata';
+import type { AuthProvider, AuthState } from '../auth/types';
 import {
   authReadRuntime,
   bindAuthRuntime,
   createReadRuntime,
+  foregroundAccount,
   queryReadRuntime,
   readAuthority,
   registerReadAuthority,
@@ -21,6 +24,54 @@ it('keeps one runtime and one client per bound auth provider', () => {
   expect(authReadRuntime(provider)).toBe(first);
   expect(() => bindAuthRuntime(provider, second)).toThrow();
   expect(() => bindAuthRuntime(other, first)).toThrow();
+});
+
+it('shares the pending and completed foreground account read with passive resume', async () => {
+  vi.useFakeTimers();
+  focusManager.setFocused(true);
+  const verified: AuthState = {
+    status: 'authenticated',
+    user: { id: 'owner', handle: 'Fixture', visitor: false, capabilities: [] },
+  };
+  let publish!: (state: AuthState) => void;
+  const provider = {
+    current: vi
+      .fn<AuthProvider['current']>()
+      .mockResolvedValueOnce(verified)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            publish = resolve;
+          }),
+      )
+      .mockResolvedValue(verified),
+    signIn: vi.fn(),
+    signOut: vi.fn(),
+  };
+  const runtime = createReadRuntime();
+  bindAuthRuntime(provider, runtime);
+  const account = watchCurrentAccount(runtime, provider, vi.fn());
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    focusManager.setFocused(false);
+    await vi.advanceTimersByTimeAsync(65_000);
+    focusManager.setFocused(true);
+    const resume = currentTransportUser(provider, foregroundAccount(runtime).after);
+    const inFlight = resume();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(provider.current).toHaveBeenCalledTimes(2);
+    publish(verified);
+    await expect(inFlight).resolves.toBe('owner');
+    await expect(resume()).resolves.toBe('owner');
+    expect(provider.current).toHaveBeenCalledTimes(2);
+    await expect(currentTransportUser(provider)()).resolves.toBe('owner');
+    expect(provider.current).toHaveBeenCalledTimes(3);
+  } finally {
+    account.dispose();
+    runtime.queryClient.clear();
+    focusManager.setFocused(undefined);
+    vi.useRealTimers();
+  }
 });
 
 it('fails closed for protected reads with no authority and admits bootstrap', () => {

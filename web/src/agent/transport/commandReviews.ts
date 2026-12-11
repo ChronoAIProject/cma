@@ -58,25 +58,26 @@ export function useCommandReviews(
   session: AgentV2Session | undefined,
   binding: ConversationState['responseBinding'],
   onIdentityChange: (error: unknown) => boolean,
+  enabled: boolean,
 ) {
   const [revision, setRevision] = useState(0);
   const { commandId, responseId } = binding ?? {};
   const runtime = useReadRuntime();
   const authority = useResourceAuthority();
   const scope = useMemo(
-    () => ({ session, revision, commandId, responseId }),
-    [session, revision, commandId, responseId],
+    () => ({ session, revision, commandId, responseId, epoch: authority.epoch }),
+    [session, revision, commandId, responseId, authority.epoch],
   );
   type Reviews = { reviews: readonly QueuedInputOutcome[]; absent?: true };
   const [observed, setObserved] = useState<Reviews & { scope: typeof scope }>();
 
   useEffect(() => {
     const { session } = scope;
-    if (!session) return;
+    if (!session || !enabled || observed?.scope === scope) return;
     return watchCommandReview<Reviews>(
       runtime,
       session,
-      authority.epoch,
+      scope.epoch,
       'command-reviews',
       [commandId ?? null, responseId ?? null, revision],
       async (signal) => {
@@ -108,8 +109,8 @@ export function useCommandReviews(
         onIdentityChange(error);
       },
     );
-  }, [scope, onIdentityChange, runtime, authority.epoch, commandId, responseId, revision]);
+  }, [scope, onIdentityChange, runtime, commandId, responseId, revision, observed, enabled]);
 
-  const current = observed?.scope === scope ? observed : undefined;
+  const current = enabled && observed?.scope === scope ? observed : undefined;
   return { current, setRevision };
 }

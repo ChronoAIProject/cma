@@ -1,5 +1,7 @@
 import { ApiError, type Cma, type V2ResponseReceipt, type AnswerContext } from '@cma/client';
 import type { ReadOptions } from '../../api/client';
+import { currentTransportUser } from '../../auth/retryMetadata';
+import { foregroundAccount, readAuthority, type ReadRuntime } from '../../data/readRuntime';
 import {
   agentTransportJournal,
   guardAgentTransportIdentity,
@@ -39,6 +41,7 @@ export class AgentV2Session {
   readonly responses: Cma['responsesV2'];
   readonly stopRetry = new StopRetryObservation();
   private entryHandoff?: () => boolean;
+  private lastReplay?: { epoch: number; at: number };
   private readonly admittedInputs = new Map<
     string,
     { receipt: V2ResponseReceipt; input: string }
@@ -89,6 +92,26 @@ export class AgentV2Session {
 
   async authorize(signal?: AbortSignal): Promise<void> {
     return this.checkIdentity(this.options.currentUser, signal);
+  }
+
+  async authorizeReplay(runtime: ReadRuntime, epoch: number, signal: AbortSignal) {
+    const { provider, after } = foregroundAccount(runtime);
+    const previous = this.lastReplay;
+    this.lastReplay = { epoch, at: Date.now() };
+    if (!provider || previous?.epoch !== epoch || previous.at >= after)
+      return this.authorize(signal);
+    const identity = [
+      this.owner,
+      epoch,
+      'responses',
+      'agent',
+      this.journal.agentId,
+      'replay',
+    ] as const;
+    const authority = readAuthority(runtime, identity);
+    if (!authority.canRead()) throw new DOMException('Read unavailable', 'AbortError');
+    await this.checkIdentity(currentTransportUser(provider, after), signal);
+    if (!authority.canRead()) throw new DOMException('Read unavailable', 'AbortError');
   }
 
   /** Cancel must not wait for an unrelated projection's identity request. */

@@ -245,6 +245,38 @@ it('holds the first recovery deadline across hints and coalesces an in-flight mu
   runtime.queryClient.clear();
 });
 
+it.each([undefined, 'event', 'mutation'] as const)(
+  'consumes only the event covered by a successful read, with later hint %s',
+  async (laterHint) => {
+    const runtime = createReadRuntime();
+    let finish!: (sample: ReadResult<string>) => void;
+    const read = vi
+      .fn<ReadDescriptor<string>['read']>()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      )
+      .mockResolvedValue({ value: 'updated', recovery: { kind: 'settled' } });
+    const watcher = watchRead(
+      runtime,
+      { ...descriptor(read), resourceClass: 'conversation' },
+      vi.fn(),
+    );
+    await tick();
+    watcher.refresh('event');
+    const acknowledge = watcher.captureEvent();
+    if (laterHint) watcher.refresh(laterHint);
+    acknowledge();
+    finish({ value: 'initial', recovery: { kind: 'pending' } });
+    await tick(1);
+    expect(read).toHaveBeenCalledTimes(laterHint ? 2 : 1);
+    watcher.dispose();
+    runtime.queryClient.clear();
+  },
+);
+
 it('calls the current hook hidden callback once and releases it on unmount', () => {
   const read = vi.fn(async () => ({ value: 'ready' }));
   const previous = vi.fn();

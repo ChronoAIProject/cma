@@ -88,10 +88,11 @@ export function watchCurrentAccount(
 export async function readCurrentAccount(
   provider: Pick<AuthProvider, 'current'>,
   signal?: AbortSignal,
+  freshAfter?: number,
 ) {
   const runtime = boundAccountRuntime(provider);
   if (!runtime) return provider.current(signal);
-  return (await readOnce(runtime, accountRead(provider), signal)).value;
+  return (await readOnce(runtime, accountRead(provider), signal, false, freshAfter)).value;
 }
 
 /** Unknown/contradictory HTTP outcomes never become proof that identity is fresh. */
@@ -122,10 +123,10 @@ export function authTransportRetry(
 }
 
 /** Keep provider presentation errors compatible while retaining typed retry evidence. */
-export function currentTransportUser(provider: Pick<AuthProvider, 'current'>) {
+export function currentTransportUser(provider: Pick<AuthProvider, 'current'>, freshAfter?: number) {
   return async (signal?: AbortSignal): Promise<string | undefined> => {
     signal?.throwIfAborted();
-    const identity = await readCurrentAccount(provider, signal);
+    const identity = await readCurrentAccount(provider, signal, freshAfter);
     signal?.throwIfAborted();
     if (identity.status === 'error') {
       if (identity.retry?.kind === 'transport') throw new TransportError(identity.message);

@@ -39,6 +39,7 @@ export async function followV2Agent(
   onFailure: (message?: string) => void,
   onExternalApprovalProjection?: (projection: ExternalApprovalProjection) => void,
   stop?: StopReplayWake,
+  authorize = (signal: AbortSignal) => v2.authorize(signal),
 ): Promise<void> {
   let cursor = afterCursor;
   let retry = 250;
@@ -66,7 +67,7 @@ export async function followV2Agent(
         signal.throwIfAborted();
         attempt = new AbortController();
         const observing = AbortSignal.any([signal, attempt.signal]);
-        await v2.authorize(observing);
+        await authorize(observing);
         generation += 1;
         await v2.events.events(v2.journal.agentId, {
           externalApprovals: true,

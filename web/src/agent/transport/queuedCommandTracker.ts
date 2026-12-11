@@ -182,6 +182,7 @@ export class QueuedCommandTracker {
     hasDelivered?: (commandId: string, responseId: string) => boolean,
     resolved?: (responseId: string) => void,
     isCurrent = () => !signal.aborted,
+    captureEvent?: () => () => void,
   ) {
     if (Date.now() < this.throttleUntil)
       return { next: Math.max(2000, this.throttleUntil - Date.now()), cooldown: 2000 };
@@ -206,6 +207,7 @@ export class QueuedCommandTracker {
       const generation = this.generation;
       const refreshRevision = this.refreshRevision;
       try {
+        const acknowledge = captureEvent?.();
         const page = await this.session.responses.listQueuedInputs(this.session.journal.agentId, {
           signal,
         });
@@ -244,6 +246,7 @@ export class QueuedCommandTracker {
           this.discoveryFailures = 0;
           this.discoveryRetryAt = 0;
           this.discoveryRetry = 2000;
+          acknowledge?.();
         }
         const revision = JSON.stringify(
           page.data.map(({ response, command_revision, editable }) => [

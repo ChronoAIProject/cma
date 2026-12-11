@@ -1,4 +1,4 @@
-import { useAgentDetailRefresh, useAgentReload } from './detailRefresh';
+import { useAgentDetailRefresh } from './detailRefresh';
 import { useOpenAgent } from './historyPublication';
 import * as controlReadiness from './controlReadiness';
 import { useAgentTitle } from './useAgentTitle';
@@ -18,6 +18,7 @@ import {
   approvalProjectionView,
 } from './transport/approvalProjectionObserver';
 import { followV2Agent } from './transport/replay';
+import { discardOpeningReads } from './transport/openingReads';
 import { noteTerminalProjection } from './transport/terminalTiming';
 import { useAgentActions } from './actions';
 import { lifecycleCommands, sameStopResponse } from './lifecycleCommands';
@@ -28,6 +29,7 @@ import { useQueuedInputs } from './transport/queuedInputsStatus';
 import { usePresentedAgent, usePresentedRetainedInputs } from './presentation';
 import { useAgentSummary } from './useAgentSummary';
 import { usePageFocused } from '../data/pageFocus';
+import { useReadRuntime } from '../data/readScheduler';
 import type { AgentCommand, AgentController, AgentControllerOptions } from './controllerTypes';
 export type { AgentCommand, AgentController } from './controllerTypes';
 export type { AgentResourceState, ApprovalDecision } from './controllerTypes';
@@ -37,6 +39,8 @@ export function useAgentController(
   options: AgentControllerOptions & { readonly keepLegacyReplay?: boolean } = {},
 ): AgentController {
   const { suspended, lineage, retained } = useControllerMode(client, agentId, options);
+  const runtime = useReadRuntime();
+  const epoch = options.authEpoch ?? 0;
   const [revision, setRevision] = useState(0);
   const [replayRevision, setReplayRevision] = useState(0);
   const [requestRevision, setRequestRevision] = useState(0);
@@ -107,15 +111,15 @@ export function useAgentController(
     },
     [agentId, setState],
   );
-  const reload = useAgentReload(
-    client,
-    agentId,
-    stateRef,
-    setState,
-    setRevision,
-    setActionError,
-    setStreamError,
-  );
+  const reload = useCallback(() => {
+    if (agentReadRetryAt(stateRef.current) > Date.now()) return;
+    // An explicit retry requires fresh history even when navigation warmed the Agent.
+    if (agentId !== undefined) discardOpeningReads(client, agentId);
+    setActionError(undefined);
+    setStreamError(undefined);
+    setState(agentId === undefined ? { status: 'idle' } : { status: 'loading' });
+    setRevision((value) => value + 1);
+  }, [client, agentId, setState, stateRef, setActionError]);
   const { refreshDetail, metadataVersion } = useAgentDetailRefresh({
     client,
     agentId,
@@ -153,8 +157,8 @@ export function useAgentController(
     state.status === 'ready' && state.detail.id === agentId && state.historyLoading === true;
   const historyIncomplete = historyLoading || historyUnavailable;
   const controlReady = controlReadiness.controlBaselineReady(state, agentId, suspended);
-  const v2 =
-    !suspended && state.status === 'ready' && state.detail.id === agentId ? state.v2 : undefined;
+  const selectedV2 = state.status === 'ready' && state.detail.id === agentId ? state.v2 : undefined;
+  const v2 = suspended ? undefined : selectedV2;
   const legacyVisible = usePageFocused();
   const { controlStatus, stop } = useStopObservation(
     v2,
@@ -242,6 +246,7 @@ export function useAgentController(
             setStreamError,
             observeApprovalProjection(v2, agentId, controller.signal, stateRef, setState),
             stop,
+            (signal) => v2.authorizeReplay(runtime, epoch, signal),
           );
     void replay.catch((error: unknown) => {
       if (controller.signal.aborted || onIdentityChange(error)) return;
@@ -262,6 +267,8 @@ export function useAgentController(
     stateRef,
     onIdentityChange,
     stop,
+    runtime,
+    epoch,
   ]);
   useLayoutEffect(() => {
     return () => {
@@ -316,7 +323,7 @@ export function useAgentController(
     controlReadiness.responseControlAvailability(state, agentId, suspended),
   );
   const queuedInputs = useQueuedInputs(
-    v2,
+    selectedV2,
     controlReady,
     activeTurn,
     state.status === 'ready' ? queueObservationRevision(state.conversation) : '',

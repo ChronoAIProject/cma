@@ -10,6 +10,12 @@ export interface ReadRuntime {
 const runtimes = new WeakMap<QueryClient, ReadRuntime>();
 const authRuntimes = new WeakMap<Pick<AuthProvider, 'current'>, ReadRuntime>();
 const providers = new WeakMap<ReadRuntime, AuthProvider>();
+const backgroundedAt = new WeakMap<ReadRuntime, number>();
+
+export const foregroundAccount = (runtime: ReadRuntime) => ({
+  provider: providers.get(runtime),
+  after: backgroundedAt.get(runtime) ?? -Infinity,
+});
 
 export function createReadRuntime(): ReadRuntime {
   return queryReadRuntime(createQueryClient());
@@ -103,7 +109,7 @@ export function readAuthority(runtime: ReadRuntime, identity: ReadIdentity) {
 
 const consumers = new WeakMap<
   ReadRuntime,
-  { count: number; unsubscribe: () => void; wake: Set<() => void>; hide: Set<() => void> }
+  { unsubscribe: () => void; listeners: Set<{ onForeground?: () => void; onHidden?: () => void }> }
 >();
 
 export function retainReadRuntime(
@@ -113,29 +119,25 @@ export function retainReadRuntime(
 ): () => void {
   let retained = consumers.get(runtime);
   if (!retained) {
-    const wake = new Set<() => void>();
-    const hide = new Set<() => void>();
+    const listeners = new Set<{ onForeground?: () => void; onHidden?: () => void }>();
     runtime.queryClient.mount();
     const unsubscribe = focusManager.subscribe((focused) => {
       if (!focused || document.hidden) {
-        for (const pause of hide) pause();
+        backgroundedAt.set(runtime, Date.now());
+        for (const listener of listeners) listener.onHidden?.();
         void runtime.queryClient.cancelQueries({
           predicate: (query) => query.queryKey[2] === 'scheduled-read',
         });
-      } else for (const resume of wake) resume();
+      } else for (const listener of listeners) listener.onForeground?.();
     });
-    retained = { count: 0, unsubscribe, wake, hide };
+    retained = { listeners, unsubscribe };
     consumers.set(runtime, retained);
   }
-  retained.count += 1;
-  if (onForeground) retained.wake.add(onForeground);
-  if (onHidden) retained.hide.add(onHidden);
+  const listener = { onForeground, onHidden };
+  retained.listeners.add(listener);
   return () => {
-    if (onForeground) retained!.wake.delete(onForeground);
-    if (onHidden) retained!.hide.delete(onHidden);
-    retained!.count -= 1;
-    if (!retained!.count) {
-      retained!.unsubscribe();
+    if (retained.listeners.delete(listener) && !retained.listeners.size) {
+      retained.unsubscribe();
       runtime.queryClient.unmount();
       consumers.delete(runtime);
     }
