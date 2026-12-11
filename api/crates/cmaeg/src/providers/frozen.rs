@@ -6,7 +6,7 @@ use cmaeg_core::{
     ids::{IdempotencyKey, ProviderSlug},
 };
 #[path = "frozen_refusal.rs"]
-mod refusal;
+pub(super) mod refusal;
 use crate::telemetry::provider_failure::{self, ProviderCall};
 use futures_util::StreamExt;
 use serde_json::Value;

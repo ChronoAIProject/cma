@@ -428,6 +428,9 @@ pub(super) fn transport_error(error: reqwest::Error) -> ProviderError {
 
 async fn classify_error(response: reqwest::Response) -> ProviderError {
     let status = response.status();
+    if status == reqwest::StatusCode::PAYMENT_REQUIRED {
+        return super::frozen::refusal::preparation_funding_refusal(response).await;
+    }
     let retry_after = retry_after(response.headers());
     let code = response
         .bytes()
