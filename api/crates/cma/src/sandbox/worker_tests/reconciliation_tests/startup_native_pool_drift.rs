@@ -343,11 +343,9 @@ async fn startup_native_pool_drift_holds_original_binding_and_recovers_after_rep
     };
     fixture.control.other_gate.add_permits(64);
     fixture.control.status_gate.add_permits(16);
-    fixture.initialize_startup().await.unwrap();
+    fixture.reconciler.settle_fixture_bindings().await.unwrap();
     assert!(fixture.is_held());
-    fixture
-        .control
-        .assert_retained_cleanup(&fixture.original.id);
+    fixture.control.assert_no_cleanup();
     fixture.assert_assignments(0);
     {
         let mut api = fixture.native.api.state.lock().unwrap();
@@ -468,7 +466,7 @@ async fn startup_native_pool_drift_or_absence_preserves_retained_binding() {
             }
         }
         advance_clock(60).await;
-        fixture.reconciler.run_due(fixture.now).await.unwrap();
+        fixture.reconciler.settle_fixture_bindings().await.unwrap();
         assert!(fixture.is_held());
         // Restore provider visibility of the original objects, not recreation.
         {

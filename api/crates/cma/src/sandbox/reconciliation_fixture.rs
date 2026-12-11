@@ -56,12 +56,24 @@ impl SandboxReconciler {
     }
 
     pub(crate) async fn initialize(&self, _: SystemTime) -> Result<(), SandboxStoreError> {
+        self.settle_fixture_bindings().await?;
         let inventory = self
             .adapter
             .runtime_inventory()
             .await
             .map_err(provider_error)?;
         let authority = self.authority().await?;
+        for observed in &inventory {
+            if !self.binding_holds.protects_runtime(observed) {
+                self.reconcile_runtime(observed).await?;
+            }
+        }
+        let custody =
+            binding_holds::BindingResources::from_global_authority(authority.values(), &inventory);
+        self.finish_fixture_home_inventory(custody).await
+    }
+
+    pub(crate) async fn settle_fixture_bindings(&self) -> Result<(), SandboxStoreError> {
         let routing = DispatchRouting::fixture();
         let view = routing
             .snapshot(tokio::time::Instant::now())
@@ -86,14 +98,7 @@ impl SandboxReconciler {
                 _ => return Err(SandboxStoreError::Conflict),
             }
         }
-        for observed in &inventory {
-            if !self.binding_holds.protects_runtime(observed) {
-                self.reconcile_runtime(observed).await?;
-            }
-        }
-        let custody =
-            binding_holds::BindingResources::from_global_authority(authority.values(), &inventory);
-        self.finish_fixture_home_inventory(custody).await
+        Ok(())
     }
 
     pub(in crate::sandbox::reconciliation) async fn exercise_scoped_candidate(

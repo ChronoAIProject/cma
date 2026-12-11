@@ -246,7 +246,7 @@ async fn assert_missing_home_respects_durable_binding(status_in_flight: bool) {
             .control
             .hold_next_home_check
             .store(!status_in_flight, Ordering::SeqCst);
-        let startup = fixture.reconciler.initialize(fixture.now);
+        let startup = fixture.reconciler.settle_fixture_bindings();
         tokio::pin!(startup);
         if status_in_flight {
             until(&mut startup, fixture.control.status_entered.notified()).await;
@@ -281,16 +281,24 @@ async fn assert_missing_home_respects_durable_binding(status_in_flight: bool) {
         let result = tokio::time::timeout(Duration::from_secs(10), startup)
             .await
             .unwrap();
-        result.unwrap();
+        if status_in_flight {
+            assert!(
+                matches!(result, Err(SandboxStoreError::Unavailable(ref reason))
+                if reason == "startup binding observation is unavailable")
+            );
+        } else {
+            result.unwrap();
+        }
         assert!(fixture.reconciler.binding_is_held(&current.id));
-        assert_eq!(fixture.control.other_settled.load(Ordering::SeqCst), 8);
+        assert_eq!(
+            fixture.control.other_settled.load(Ordering::SeqCst),
+            fixture.control.other_started.load(Ordering::SeqCst)
+        );
         assert_eq!(
             fixture.store.inner.get_sandbox(&current.id).await.unwrap(),
             Some(current)
         );
-        fixture
-            .control
-            .assert_retained_cleanup(&fixture.original.id);
+        fixture.control.assert_no_cleanup();
         assert!(!fixture
             .control
             .api

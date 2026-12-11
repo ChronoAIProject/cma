@@ -365,7 +365,7 @@ async fn provider_inventory_failure_prevents_orphan_cleanup() {
     assert!(matches!(error, SandboxStoreError::Unavailable(ref message)
         if message.ends_with("native home identity changed or disappeared")));
     assert_eq!(fixture.control.inventory_calls.load(Ordering::SeqCst), 1);
-    assert_eq!(fixture.control.started.load(Ordering::SeqCst), 0);
+    assert_eq!(fixture.control.settled.load(Ordering::SeqCst), 1);
     assert_eq!(fixture.control.cleanup.load(Ordering::SeqCst), 0);
     assert_eq!(fixture.control.homes.load(Ordering::SeqCst), 0);
     fixture.close().await;

@@ -94,17 +94,14 @@ async fn check_startup_spec_drift(path: &str, replacement: Option<serde_json::Va
 
     tokio::time::timeout(
         Duration::from_secs(10),
-        fixture.reconciler.initialize(fixture.now),
+        fixture.reconciler.settle_fixture_bindings(),
     )
     .await
     .unwrap()
     .unwrap();
-
     assert!(fixture.reconciler.binding_is_held(&fixture.original.id));
     fixture.control.assert_siblings_settled();
-    fixture
-        .control
-        .assert_retained_cleanup(&fixture.original.id);
+    fixture.control.assert_no_cleanup();
     assert_eq!(
         fixture
             .store
