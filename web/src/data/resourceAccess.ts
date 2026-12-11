@@ -68,7 +68,6 @@ export function useSandboxHierarchy(
   return useResourceQuery(client, {
     resourceClass: 'hierarchy',
     key: ['sandbox-hierarchy', id],
-    observerOwned: true,
     read: enabled
       ? async (signal) => {
           try {
@@ -92,7 +91,6 @@ export function useWorkspaceHierarchy(
   return useResourceQuery(client, {
     resourceClass: 'hierarchy',
     key: ['workspace-hierarchy', id, sandboxId ?? null],
-    observerOwned: true,
     read: enabled
       ? async (signal) => {
           try {
@@ -115,7 +113,6 @@ export function useAccessibleSandbox(
   return useResourceQuery(client, {
     resourceClass: 'lifecycle',
     key: ['sandbox-detail', id, resourceScopeId(views)],
-    observerOwned: true,
     retryWhen: (error) => error.status === 503 && error.retryAfterMs !== undefined,
     read: client
       ? async (signal) => {
@@ -139,11 +136,12 @@ export function sandboxLifecycleSample(sandbox: SandboxDetail, awaitingReceipt =
   const childrenChanging = sandbox.workspaces.some(
     (workspace) => workspace.status === 'preparing' || workspace.status === 'removing',
   );
-  const pending =
-    awaitingReceipt ||
-    sandboxRefreshDelay(sandbox, childrenChanging) < 5000 ||
-    sandbox.lifecycle === undefined;
   const parked = sandboxHasParkedRuntimeUpdate(sandbox);
+  const pending =
+    !parked &&
+    (awaitingReceipt ||
+      sandboxRefreshDelay(sandbox, childrenChanging) < 5000 ||
+      sandbox.lifecycle === undefined);
   return {
     observedAt: Date.now(),
     expiresAt: performance.now() + (pending ? 2000 : parked ? 5000 : 60_000) + lifecycleTimeoutMs,

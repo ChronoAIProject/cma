@@ -44,6 +44,14 @@ class AuthorizationRefusal extends ApiError {
   }
 }
 
+function nextCheck<Value>(value: Observation<Value>, resourceClass: ReadClass) {
+  if (value.kind === 'authorized') return Math.min(value.refreshAt ?? Infinity, value.deadline);
+  return (
+    value.error.retryAt ??
+    (resourceClass === 'lifecycle' && value.error.transient ? Date.now() + 30_000 : undefined)
+  );
+}
+
 export function useAuthorizedQuery<Value>(
   {
     identity,
@@ -100,13 +108,7 @@ export function useAuthorizedQuery<Value>(
           if (status === 401 || status === 403 || status === 404)
             throw new AuthorizationRefusal(status, value.error);
         }
-        return {
-          value,
-          refreshAt:
-            value.kind === 'authorized'
-              ? Math.min(value.refreshAt ?? Infinity, value.deadline)
-              : value.error.retryAt,
-        };
+        return { value, refreshAt: nextCheck(value, resourceClass) };
       },
     },
     runtime,
