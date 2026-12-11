@@ -1,0 +1,47 @@
+name: Verify permanent home release
+on:
+  push:
+    branches: [se-6/verify-retirement-order]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      RUST_MIN_STACK: "33554432"
+    defaults:
+      run:
+        working-directory: api
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: cb79cd90be0794675f29d0363d31035f1c90667e
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: api
+          save-if: "false"
+      - name: Run all four permanent-release tests
+        run: |
+          cargo test --locked -j 4 -p layer3-adapter --lib permanent_release_tests:: | tee "$RUNNER_TEMP/candidate.log"
+          grep -F 'test result: ok. 4 passed; 0 failed' "$RUNNER_TEMP/candidate.log"
+      - name: Confirm ordinary cleanup deletes the Claim first
+        run: |
+          control=crates/layer3-adapter/src/agent_sandbox/pool/control.rs
+          sed -i 's/cleanup::CleanupCause::PermanentRelease/cleanup::CleanupCause::Reclamation/' "$control"
+          git diff -- "$control"
+          status=0
+          cargo test --locked -j 4 -p layer3-adapter --lib permanent_home_release_stops_the_replacement_before_the_claim_and_waits_for_absence >"$RUNNER_TEMP/reversed.log" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/reversed.log"
+          test "$status" -eq 101
+          grep -F 'permanent home release must stop the replacement Pod before deleting its Claim' "$RUNNER_TEMP/reversed.log"
+          grep -E 'left: "DELETE /apis/.*/sandboxclaims/' "$RUNNER_TEMP/reversed.log"
+          grep -F 'right: "DELETE /api/v1/namespaces/cma-test/pods/warm-member"' "$RUNNER_TEMP/reversed.log"
+          sed -i 's/cleanup::CleanupCause::Reclamation/cleanup::CleanupCause::PermanentRelease/' "$control"
+          git diff --exit-code
+      - name: Check the qualified Agent Manager
+        run: cargo check --locked -j 4 -p cma --features qualification-hooks
