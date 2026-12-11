@@ -154,7 +154,8 @@ it('keeps installed read failures independent from a successful catalog', async 
   f.read.mockRejectedValue(new Error('Installed status unavailable'));
   render(f.view());
   await open();
-  await screen.findByText('Installed status unavailable');
+  await screen.findByText('Skill installation status could not be loaded.');
+  expect(screen.queryByText('Installed status unavailable')).not.toBeInTheDocument();
   expect(await screen.findByRole('button', { name: 'Install TypeScript' })).toBeDisabled();
   expect(screen.getByRole('textbox', { name: 'Search available Ornn skills' })).toBeEnabled();
   expect(screen.queryByText('Loading Agent skills…')).not.toBeInTheDocument();
