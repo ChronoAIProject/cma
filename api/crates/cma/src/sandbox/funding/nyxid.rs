@@ -19,6 +19,18 @@ impl NyxIdFundingProvider {
             .user_agent("CMA-Sandbox-Funding/1")
             .build()
             .map_err(|_| "cannot construct funding HTTP client".to_string())?;
+        let tokens = Self::producer(&config, ProducerScope::Funding)?;
+        Ok(Arc::new(Self {
+            config,
+            http,
+            tokens,
+        }))
+    }
+
+    pub(super) fn producer(
+        config: &SandboxBillingConfig,
+        scope: ProducerScope,
+    ) -> Result<Arc<dyn ProducerTokenProvider>, String> {
         let tokens: Arc<dyn ProducerTokenProvider> = match &config.client_credentials {
             Some((id, secret)) => {
                 let read = |key| {
@@ -29,20 +41,11 @@ impl NyxIdFundingProvider {
                             "producer client credentials reference is unavailable".to_string()
                         })
                 };
-                ClientCredentialsProvider::new(
-                    &config.base_url,
-                    read(id)?,
-                    read(secret)?,
-                    ProducerScope::Funding,
-                )?
+                ClientCredentialsProvider::new(&config.base_url, read(id)?, read(secret)?, scope)?
             }
             None => Arc::new(StaticTokenProvider(config.credential_ref.clone())),
         };
-        Ok(Arc::new(Self {
-            config,
-            http,
-            tokens,
-        }))
+        Ok(tokens)
     }
     async fn send(
         &self,

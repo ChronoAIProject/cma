@@ -71,6 +71,25 @@ impl ControlPlaneComposition {
         let projections = projections
             .with_lifecycle(inline_lifecycle.clone())
             .with_lifecycle_operations(inline_lifecycle.clone());
+        let financial = config
+            .sandbox_financial
+            .clone()
+            .map(|settings| {
+                crate::sandbox::funding::financial_authority::FinancialAuthority::new(
+                    settings,
+                    stores.sandbox_model.clone(),
+                )
+            })
+            .transpose()?;
+        let financial_admission = financial
+            .as_ref()
+            .and_then(|authority| authority.admission());
+        if let Some(authority) = &financial_admission {
+            sandbox_service.attach_financial_admission(authority.clone())?;
+            projections
+                .agents()
+                .attach_financial_admission(authority.clone())?;
+        }
         let bindings = bindings::BindingComposition::new(
             &stores,
             layer2_core::sandbox::binding::BindingResources {
@@ -149,7 +168,7 @@ impl ControlPlaneComposition {
                 operations: projections.operations(),
                 policy: sandbox_policy.clone(),
                 skills: agent_skills,
-                funding: runtime::funding(config, &stores, adapter.clone())?,
+                funding: runtime::funding(config, &stores, adapter.clone(), financial.clone())?,
             },
             runtime::lifecycle_config(config, worker_holder.clone(), ownership.clone(), &stores),
         )?;
@@ -314,6 +333,7 @@ impl ControlPlaneComposition {
                 runtime_adapter: adapter.clone(),
                 computer_recovery_enabled: config.features.computer_recovery_enabled,
                 recovery_desktop_admitted: config.agent_manager_replicas.is_some(),
+                financial_admission,
             },
         );
         let projections = projections.with_commands(agent_access.commands.clone());
@@ -335,6 +355,8 @@ impl ControlPlaneComposition {
             standing,
             projections.reads(),
             sandbox_service,
+            financial
+                .map(|authority| -> Arc<dyn rest::sandbox_standing::StandingReader> { authority }),
         );
         let resource_routes = rest::profiles_router(profiles)
             .merge(runtime_canary_routes)

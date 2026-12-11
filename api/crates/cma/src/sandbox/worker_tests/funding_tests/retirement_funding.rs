@@ -115,6 +115,7 @@ fn adapter(
         store,
         provider.adapter(),
         "test".into(),
+        None,
     )
     .unwrap()
 }

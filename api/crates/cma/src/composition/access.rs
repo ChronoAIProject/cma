@@ -42,6 +42,8 @@ pub(super) struct ToolServices {
     pub runtime_adapter: Arc<dyn SandboxAdapter>,
     pub computer_recovery_enabled: bool,
     pub recovery_desktop_admitted: bool,
+    pub financial_admission:
+        Option<Arc<dyn layer2_core::sandbox::financial_admission::FinancialAdmission>>,
 }
 
 pub(super) fn sandbox_control(
@@ -108,7 +110,8 @@ pub(super) fn compose(
             .with_ownership(tools.ownership)
             .with_cancel_wake(tools.cancel_wake)
             .with_model_credit_required(tools.model_credit_required)
-            .with_model_funding(tools.model_funding);
+            .with_model_funding(tools.model_funding)
+            .with_financial_admission(tools.financial_admission);
     let service = AgentAccessService::new(stores.sandbox_model.clone(), auth.clone(), policy);
     let service = if tools.github_connection_approval {
         service.with_github_approval(auth.clone(), broker.clone())

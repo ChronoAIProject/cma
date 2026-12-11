@@ -14,10 +14,14 @@ use std::{
 
 mod admission;
 mod evidence;
+pub(crate) mod financial_authority;
 mod model;
 mod mongo;
 mod nyxid;
 mod runtime_scope;
+mod shadow;
+mod standing;
+mod standing_wire;
 pub(crate) use runtime_scope::{FundedRuntime, FundingRuntime};
 mod recovery;
 #[cfg(test)]
@@ -318,20 +322,26 @@ pub(crate) fn production(
     store: Arc<MongoSandboxStore>,
     adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
     deployment: String,
+    financial: Option<Arc<financial_authority::FinancialAuthority>>,
 ) -> Result<Arc<dyn SandboxFundingAdapter>, String> {
-    let Some(config) = config else {
-        return Ok(Arc::new(NoopFundingAdapter));
+    let legacy: Arc<dyn SandboxFundingAdapter> = if let Some(config) = config {
+        tracing::info!(producer_id = %config.producer_id, "NyxID Sandbox funding enabled");
+        ProviderFundingAdapter::new(
+            NyxIdFundingProvider::new(config)?,
+            Arc::new(mongo::MongoFundingStateStore(store.clone())),
+            Arc::new(mongo::RuntimeControl {
+                store,
+                adapter,
+                deployment,
+            }),
+        )
+    } else {
+        Arc::new(NoopFundingAdapter)
     };
-    tracing::info!(producer_id = %config.producer_id, "NyxID Sandbox funding enabled");
-    Ok(ProviderFundingAdapter::new(
-        NyxIdFundingProvider::new(config)?,
-        Arc::new(mongo::MongoFundingStateStore(store.clone())),
-        Arc::new(mongo::RuntimeControl {
-            store,
-            adapter,
-            deployment,
-        }),
-    ))
+    Ok(match financial {
+        Some(authority) => shadow::ShadowFunding::new(legacy, authority),
+        None => legacy,
+    })
 }
 
 pub(crate) struct FundingRenewalWorker {

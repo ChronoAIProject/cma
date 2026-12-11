@@ -50,7 +50,9 @@ pub use agent_artifacts::agent_artifacts_router;
 #[cfg(test)]
 mod agent_artifacts_tests;
 mod agent_channel_usage;
+pub mod sandbox_funding_problem;
 pub(crate) mod sandbox_metrics;
+pub mod sandbox_standing;
 mod sandbox_usage;
 pub use sandbox_metrics::{sandbox_metrics_router, UsageReportViewDisabled};
 pub use sandbox_usage::sandbox_usage_router;

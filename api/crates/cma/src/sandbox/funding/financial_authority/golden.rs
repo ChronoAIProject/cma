@@ -1,0 +1,219 @@
+use std::{
+    path::Path,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+use axum::{http::StatusCode, response::IntoResponse, routing::get, Router};
+use serde_json::{json, Value};
+
+use crate::producer_token::{ProducerToken, ProducerTokenError, ProducerTokenProvider};
+
+use super::{
+    super::standing_wire::{FundingState, Validation},
+    *,
+};
+
+#[tokio::test]
+#[ignore = "requires the pinned external golden manifest"]
+async fn c4_golden_client_cases() {
+    let root = std::env::var_os("CMA_SANDBOX_GOLDEN_DIR").expect("golden fixture directory");
+    let root = Path::new(&root);
+    let manifest: Value =
+        serde_json::from_slice(&std::fs::read(root.join("CASES.json")).unwrap()).unwrap();
+    let cases: Vec<_> = manifest["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|case| {
+            case["id"].as_str().unwrap().starts_with("c4-")
+                && case["consumers"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("cma_client"))
+        })
+        .collect();
+    assert_eq!(cases.len(), 49, "C4 client inventory");
+    for case in cases {
+        run_case(root, case).await;
+    }
+    println!("C4 golden 49/49 cases");
+}
+
+async fn run_case(root: &Path, case: &Value) {
+    let id = case["id"].as_str().unwrap();
+    let mapping = &case["auth"]["owner_mapping"];
+    let owner = OwnerRef {
+        issuer: mapping["issuer"].as_str().unwrap().into(),
+        subject: mapping["subject"].as_str().unwrap().into(),
+        kind: serde_json::from_value(mapping["kind"].clone()).unwrap(),
+    };
+    let mut retained: Option<(Retained, Observation)> = None;
+    let origin = "https://identity.example".parse().unwrap();
+    let return_url = "https://cma.example/usage?billing_return=1"
+        .parse()
+        .unwrap();
+    let start_clock: u64 = case["clock_ms"].as_str().unwrap().parse().unwrap();
+    let start = Instant::now();
+    for step in case["steps"].as_array().unwrap() {
+        let clock = step["clock_ms"]
+            .as_str()
+            .map_or(start_clock, |clock| clock.parse().unwrap());
+        let now = start + Duration::from_millis(clock.saturating_sub(start_clock));
+        match step["kind"].as_str().unwrap() {
+            "observe" => {
+                let path = step["body_file"].as_str().unwrap();
+                let bytes = std::fs::read(root.join(path)).unwrap();
+                let response = Validation {
+                    owner: &owner,
+                    checkout_base: &origin,
+                    return_url: &return_url,
+                    minimum_revision: retained
+                        .as_ref()
+                        .map(|(record, _)| record.standing_revision),
+                    wall_ms: clock,
+                    monotonic: now,
+                }
+                .decode(&bytes)
+                .and_then(|observation| {
+                    if let Some((record, _)) = &retained {
+                        record.accept(&observation)?;
+                    }
+                    Ok(observation)
+                });
+                match step["result"].as_str().unwrap() {
+                    "accept" => {
+                        let observation = response.unwrap_or_else(|error| panic!("{id}: {error}"));
+                        retained = Some((Retained::new(&observation), observation));
+                    }
+                    "reject" => assert!(response.is_err(), "{id} accepted invalid standing"),
+                    "ignore" => assert_eq!(
+                        response.err(),
+                        Some(StandingError::RevisionUnavailable),
+                        "{id}"
+                    ),
+                    result => panic!("unsupported golden observation result: {result}"),
+                }
+            }
+            "operation" => match step["operation"].as_str().unwrap() {
+                "fail_authoritative_observation" => {
+                    let failure = step["failure"].as_str().unwrap();
+                    let observation = &retained.as_ref().unwrap().1;
+                    assert!(
+                        observation.expires > now,
+                        "{id} should begin with a live lease"
+                    );
+                    assert!(failed_read(failure, &owner).await.is_err(), "{id}");
+                }
+                "check_lease" => {
+                    assert_eq!(step["expected_result"], "expired");
+                    assert!(
+                        retained.as_ref().unwrap().1.expires <= now,
+                        "{id} extended a lease"
+                    );
+                }
+                "recheck_after_return" => {
+                    assert_eq!(step["expected_unlock"], false);
+                    assert_eq!(
+                        retained.as_ref().unwrap().1.standing.funding_state,
+                        FundingState::Restricted
+                    );
+                }
+                operation => panic!("unsupported C4 golden operation: {operation}"),
+            },
+            kind => panic!("unsupported C4 golden step: {kind}"),
+        }
+        assert_retained(
+            id,
+            retained.as_ref().map(|(_, observation)| observation),
+            &step["retained_authority"],
+        );
+    }
+}
+
+fn assert_retained(case: &str, retained: Option<&Observation>, expected: &Value) {
+    if expected.is_null() {
+        return;
+    }
+    let decision = serde_json::to_value(&retained.unwrap().standing).unwrap();
+    if expected.is_string() {
+        assert_eq!(&decision["standing_revision"], expected, "{case}");
+    } else {
+        for (field, value) in expected.as_object().unwrap() {
+            assert_eq!(&decision[field], value, "{case} retained {field}");
+        }
+    }
+}
+
+struct SyntheticProducer(AtomicUsize);
+
+#[async_trait::async_trait]
+impl ProducerTokenProvider for SyntheticProducer {
+    async fn token(&self) -> Result<ProducerToken, ProducerTokenError> {
+        Ok(ProducerToken::new("synthetic-producer".into()))
+    }
+
+    async fn rejected(
+        &self,
+        _: &ProducerToken,
+    ) -> Result<Option<ProducerToken>, ProducerTokenError> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Ok(Some(ProducerToken::new(
+            "synthetic-refreshed-producer".into(),
+        )))
+    }
+}
+
+async fn failed_read(failure: &str, owner: &OwnerRef) -> Result<Observation, StandingError> {
+    let failure = failure.to_owned();
+    let expect_refresh = failure == "401_and_token_refresh";
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/", listener.local_addr().unwrap())
+        .parse()
+        .unwrap();
+    let app = Router::new().route(
+        "/account-standing",
+        get(move || async move {
+            match failure.as_str() {
+                "timeout" => {
+                    tokio::time::sleep(Duration::from_secs(3)).await;
+                    StatusCode::SERVICE_UNAVAILABLE.into_response()
+                }
+                "401_and_token_refresh" => StatusCode::UNAUTHORIZED.into_response(),
+                "304" => StatusCode::NOT_MODIFIED.into_response(),
+                "cached_response" => (
+                    [("age", "1"), ("cache-control", "no-store")],
+                    axum::Json(json!({})),
+                )
+                    .into_response(),
+                other => panic!("unsupported outage: {other}"),
+            }
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let producer = Arc::new(SyntheticProducer(AtomicUsize::new(0)));
+    let client = StandingClient::with_producer(
+        SandboxFinancialConfig {
+            producer: crate::config::SandboxBillingConfig {
+                base_url: base,
+                credential_ref: String::new(),
+                client_credentials: None,
+                producer_id: "synthetic-producer".into(),
+            },
+            issuer: owner.issuer.clone(),
+            checkout_base: "https://identity.example".parse().unwrap(),
+            return_url: "https://cma.example/usage?billing_return=1"
+                .parse()
+                .unwrap(),
+            enforce: false,
+        },
+        producer.clone(),
+    )
+    .unwrap();
+    let result = client.read(owner, Some(Decimal(42))).await;
+    server.abort();
+    assert_eq!(
+        producer.0.load(Ordering::SeqCst),
+        usize::from(expect_refresh)
+    );
+    result
+}
