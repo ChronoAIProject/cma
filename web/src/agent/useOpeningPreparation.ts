@@ -1,5 +1,5 @@
 import { useTransientRead } from '../data/transientRead';
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { CmaWebClient } from '../api/client';
 import type { AgentOpeningPreparation } from './transport/preparation';
 import type { AgentLoadLineage } from './loadAgent';
@@ -14,11 +14,17 @@ export function useOpeningPreparation(
   authorized: boolean,
   refused: boolean,
   lineage?: AgentLoadLineage,
+  epoch = 0,
 ) {
   const transport = client.agentTransport;
   const active = useRef<AgentOpeningPreparation | undefined>(undefined);
+  const scope = useMemo(
+    () => ({ client, owner, agentId, epoch, lineage }),
+    [client, owner, agentId, epoch, lineage],
+  );
+  const handedOff = useRef<typeof scope>(undefined);
   useEffect(() => {
-    if (!transport || !agentId || refused) return;
+    if (!transport || !agentId || refused || handedOff.current === scope) return;
     // A remounted route must not bypass the controller's retained server floor.
     // Its existing retry owner starts the normal load once that deadline expires.
     if (readCooldown(client, owner, agentId) > Date.now()) return;
@@ -28,15 +34,16 @@ export function useOpeningPreparation(
       preparation.release();
       if (active.current === preparation) active.current = undefined;
     };
-  }, [client, transport, agentId, owner, refused]);
+  }, [client, transport, agentId, owner, refused, scope]);
   // Register before the controller's load effect so only a classified personal
   // view consumes this selection. authorizeLoad still makes a fresh request.
   useEffect(() => {
     if (!authorized || refused || !agentId || !active.current) return;
     active.current.handoff();
+    handedOff.current = scope;
     const reads = prepareOpeningReads(client, agentId, active.current, lineage);
     return () => reads.release();
-  }, [client, transport, agentId, owner, authorized, refused, lineage]);
+  }, [client, transport, agentId, owner, authorized, refused, lineage, scope]);
 }
 
 interface NavigationPreparation {

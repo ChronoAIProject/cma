@@ -77,13 +77,11 @@ export function useConsoleAgentAccess(
   // A returning personal view already owns a transport. Its reopen path checks
   // identity itself; preparing another selection would add competing reads.
   const [opening, setOpening] = useState({
-    client,
-    agentId,
-    viewerId,
+    scope: downloadScope,
     retained: agentAccess.personalReady,
   });
-  if (opening.client !== client || opening.agentId !== agentId || opening.viewerId !== viewerId)
-    setOpening({ client, agentId, viewerId, retained: agentAccess.personalReady });
+  if (opening.scope !== downloadScope)
+    setOpening({ scope: downloadScope, retained: agentAccess.personalReady });
   const accessUncertain = !visible || identityUncertain || agentAccess.personalReadOnly;
   useEffect(() => {
     if (
@@ -114,6 +112,7 @@ export function useConsoleAgentAccess(
       (client.resourceViews !== undefined && detail === undefined) ||
       retired,
     agentAccess.personalLineage,
+    authEpoch,
   );
   const fileDownload = {
     message: downloadNotice.scope === downloadScope ? downloadNotice.message : undefined,
