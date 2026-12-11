@@ -97,7 +97,7 @@ pub(super) async fn record(
     let configured = if matches!(mode, Cutoff::LostAck) {
         Some(admin.run_command(doc! {
             "configureFailPoint":"failCommand", "mode":{"times":5_i32},
-            "data":{"failCommands":["commitTransaction"], "appName":db.name(),
+            "data":{"failCommands":["commitTransaction"], "appName":db.client().default_database().unwrap().name(),
                 "writeConcernError":{"code":50_i32,"codeName":"MaxTimeMSExpired","errmsg":"fixture lost commit acknowledgement"}}
         }).await.unwrap())
     } else {

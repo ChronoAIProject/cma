@@ -4,6 +4,9 @@ use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::{AgentMessageAssembly, AgentUpdateRecorder};
 use layer3_adapter::{ContentBlock, ContentChunk, ConversationMetadata, MessageId, SessionUpdate};
 
+mod fixture;
+use fixture::with_mongo;
+
 mod atomicity;
 mod replacement;
 use replacement::Cutoff;
@@ -38,31 +41,13 @@ async fn responses_v2_recovers_lost_cancel_receipt_after_the_turn_closes() {
     with_mongo(Scenario::LostAcknowledgement).await;
 }
 
-async fn with_mongo(scenario: Scenario) {
-    let key = if matches!(scenario, Scenario::Replacement(Cutoff::LostAck)) {
-        "CHRONO_TEST_MONGODB_FAILPOINT_URI"
-    } else {
-        "CHRONO_TEST_MONGODB_URI"
-    };
-    let uri = std::env::var(key).expect("test Mongo replica URI");
-    let name = format!("cma_stream_cancel_{}", AgentId::generate());
-    let mut options = mongodb::options::ClientOptions::parse(&uri).await.unwrap();
-    options.app_name = Some(name.clone());
-    let client = Client::with_options(options).unwrap();
-    let result = std::panic::AssertUnwindSafe(exercise(&client, &name, scenario))
-        .catch_unwind()
-        .await;
-    client.database(&name).drop().await.unwrap();
-    if let Err(error) = result {
-        std::panic::resume_unwind(error);
-    }
-}
-
-async fn exercise(client: &Client, name: &str, scenario: Scenario) {
-    let store = Arc::new(MongoSandboxStore::open(client, name).await.unwrap());
-    let harness = Harness::with_store(store, Arc::new(EmptyAgentSkillResolver), 1).await;
-    let agent = harness.admit("streaming-response-cancel", vec![]).await;
-    let agent = harness.drive_ready(&agent.id).await;
+async fn exercise(
+    harness: Harness<MongoSandboxStore>,
+    client: &Client,
+    name: &str,
+    agent: Agent,
+    scenario: Scenario,
+) {
     if matches!(scenario, Scenario::Replacement(_)) {
         crate::store::agent_log_segments::startup_failure::tests::configure_funding(
             &client.database(name),
@@ -88,7 +73,14 @@ async fn exercise(client: &Client, name: &str, scenario: Scenario) {
     let router = authenticated(router, &harness);
     let request = Route::ResponsesV2.request(&agent.id, "Continue until interrupted.");
     let posting = router.clone();
-    let pending = tokio::spawn(async move { posting.oneshot(request).await.unwrap() });
+    let authority = layer2_core::agent_ownership::execution_authority().unwrap();
+    let pending = tokio::spawn(async move {
+        authority
+            .run(posting.oneshot(request))
+            .await
+            .unwrap()
+            .unwrap()
+    });
     let original = commands(&harness.store, 1).await.remove(0);
     let command_id = &original.receipt.envelope.command_id;
     let response_id = original.receipt.response_id.as_ref().unwrap();
