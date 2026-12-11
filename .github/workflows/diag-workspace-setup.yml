@@ -5,10 +5,9 @@ on:
 
 permissions:
   contents: read
-  actions: read
 
 env:
-  CANDIDATE: 1c970f9507cf6ba6d4901859b0d9fbfa04792fd9
+  CANDIDATE: 7b4090d200ef0791f9bf88be0dba1cd272f15d57
   BASE_TAG: manual-20261210-26fd80696b95
 
 defaults:
@@ -17,7 +16,53 @@ defaults:
 
 
 jobs:
+  release-binary:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+      - name: Prepare hosted capacity
+        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS python3 .github/scripts/backend-capacity.py
+      - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e
+        with:
+          cache-binary: false
+      - name: Select the existing dependency build stage
+        run: |
+          cp api/crates/layer4-runtime/Dockerfile "$RUNNER_TEMP/candidate.Dockerfile"
+          cat >> "$RUNNER_TEMP/candidate.Dockerfile" <<'DOCKER'
+
+          FROM dependencies AS candidate-release
+          COPY api/ /subject/
+          WORKDIR /subject
+          ARG CHRONO_BUILD_SHA
+          RUN --mount=type=cache,id=cma-runtime-registry,target=/usr/local/cargo/registry,sharing=locked \
+            CHRONO_BUILD=setup-finality CARGO_TARGET_DIR=/build/target cargo build --jobs 2 --release --locked -p layer4-runtime --bin layer4-runtime
+          FROM scratch AS candidate-output
+          COPY --from=candidate-release /build/target/release/layer4-runtime /layer4-runtime
+          DOCKER
+      - name: Build the candidate release executable with the runtime cache
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
+        with:
+          context: .
+          file: ${{ runner.temp }}/candidate.Dockerfile
+          platforms: linux/amd64
+          target: candidate-output
+          build-args: CHRONO_BUILD_SHA=${{ env.CANDIDATE }}
+          cache-from: type=gha,version=2,scope=runtime
+          push: false
+          outputs: type=local,dest=${{ runner.temp }}/runtime-release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: layer4-release
+          path: ${{ runner.temp }}/runtime-release/layer4-runtime
+          if-no-files-found: error
+          retention-days: 2
+
   canary:
+    needs: release-binary
     name: Image campaign (${{ matrix.profile }})
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -42,8 +87,6 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: layer4-release
-          run-id: 48761632171
-          github-token: ${{ github.token }}
           path: ${{ runner.temp }}/context
       - name: Prepare hosted capacity
         run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS python3 .github/scripts/backend-capacity.py
@@ -76,3 +119,84 @@ jobs:
           test "$status" -eq 0
           grep -Fxq 'Runtime image contract and exact cleanup passed' "$RUNNER_TEMP/campaign.out"
           node .github/scripts/runtime-image-evidence.mjs verify "$IMAGE" "$CANDIDATE" "$evidence"
+
+  unit:
+    name: Layer 4 (${{ matrix.cut }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - cut: setup
+            ref: af3b3dec343e26dc1ac2de6ddf32d5c6eb2a0d20
+          - cut: stack
+            ref: 7b4090d200ef0791f9bf88be0dba1cd272f15d57
+          - cut: previous-setup
+            ref: 9f89d47d74b9e32607eeed24114794254d2edad6
+          - cut: previous-stack
+            ref: 1c970f9507cf6ba6d4901859b0d9fbfa04792fd9
+          - cut: develop
+            ref: 70c87605b119663b63612dc96efd02b177c181e3
+          - cut: reversed
+            ref: 7b4090d200ef0791f9bf88be0dba1cd272f15d57
+    env:
+      RUST_MIN_STACK: 33554432
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f
+        with:
+          tool: cargo-nextest@0.9.151
+          fallback: none
+      - name: Reverse both finality requirements
+        if: matrix.cut == 'reversed'
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          src = Path("api/crates/layer4-runtime/src")
+          path = src / "bridge_custody.rs"
+          old = "Ok(Some(status)) if crate::slot_custodian::closed(status).is_ok()"
+          text = path.read_text()
+          assert text.count(old) == 1
+          path.write_text(text.replace(old, "Ok(Some(_))"))
+          path = src / "git.rs"
+          text = path.read_text()
+          for i in (0, 1):
+              setting = f'.env("GIT_CONFIG_VALUE_{i}", "false")'
+              assert text.count(setting) == 1
+              text = text.replace(setting, setting.replace("false", "true"))
+          path.write_text(text)
+          PY
+      - name: Run the Layer 4 suite
+        if: matrix.cut != 'reversed'
+        working-directory: api
+        run: cargo nextest run --locked -p layer4-runtime --no-fail-fast --status-level all
+      - name: Verify both negative controls
+        if: matrix.cut == 'reversed'
+        working-directory: api
+        run: |
+          log="$RUNNER_TEMP/negative.log"
+          code=0
+          cargo nextest run --locked -p layer4-runtime --no-fail-fast -E 'test(runtime_git_waits_for_maintenance_in_both_source_modes) | test(failed_pin_retains_the_durable_writer_until_the_tree_is_proved_empty)' >"$log" 2>&1 || code=$?
+          if [[ "$code" != 100 ]]; then tail -40 "$log"; exit 1; fi
+          grep -F 'runtime Git must finish maintenance before setup' "$log"
+          grep -F 'failed pin must retain the durable writer without zero-live-process proof' "$log"
+          grep -E '2 tests run: 0 passed, 2 failed' "$log"
+
+  qualification-check:
+    name: Qualification build check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+      - name: Check qualification composition
+        working-directory: api
+        run: cargo check --locked -p cma --features qualification-hooks
