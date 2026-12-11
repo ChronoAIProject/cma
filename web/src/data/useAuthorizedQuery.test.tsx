@@ -14,28 +14,36 @@ afterEach(() => {
 const identity = { userId: 'fixture-a', authEpoch: 0 };
 const key = ['resource'];
 
-it('keeps a confirmed refusal after a transient failure on explicit retry', async () => {
-  let failRetry: ((error: Error) => void) | undefined;
-  const read = vi
-    .fn()
-    .mockRejectedValueOnce(new ApiError(403, 'Access refused'))
-    .mockImplementationOnce(() => new Promise((_resolve, reject) => (failRetry = reject)))
-    .mockResolvedValue({ value: 'verified' });
-  const hook = renderHook(() => useAuthorizedQuery({ identity, key, read }), {
-    wrapper: provider(new QueryClient()),
-  });
-  await act(async () => {});
-  expect(hook.result.current.state).toMatchObject({ status: 'error', httpStatus: 403 });
-  await act(async () => hook.result.current.reload());
-  expect(read).toHaveBeenCalledTimes(2);
-  expect(hook.result.current.retrying).toBe(true);
-  expect(hook.result.current.state).toMatchObject({ status: 'error', httpStatus: 403 });
-  await act(async () => failRetry?.(new ApiError(503, 'Unavailable')));
-  expect(hook.result.current.retrying).toBe(false);
-  expect(hook.result.current.state).toMatchObject({ status: 'error', httpStatus: 403 });
-  await act(async () => hook.result.current.reload());
-  expect(hook.result.current.state).toEqual({ status: 'ready', value: 'verified' });
-});
+it.each([false, true])(
+  'keeps a confirmed refusal after a transient failure on explicit retry (cached: %s)',
+  async (cached) => {
+    let failRetry: ((error: Error) => void) | undefined;
+    const read = vi.fn();
+    if (cached) read.mockResolvedValueOnce({ value: 'previous access' });
+    read
+      .mockRejectedValueOnce(new ApiError(403, 'Access refused'))
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => (failRetry = reject)))
+      .mockResolvedValue({ value: 'verified' });
+    const hook = renderHook(() => useAuthorizedQuery({ identity, key, read }), {
+      wrapper: provider(new QueryClient()),
+    });
+    await act(async () => {});
+    if (cached) {
+      expect(hook.result.current.state).toEqual({ status: 'ready', value: 'previous access' });
+      await act(async () => hook.result.current.reload());
+    }
+    expect(hook.result.current.state).toMatchObject({ status: 'error', httpStatus: 403 });
+    await act(async () => hook.result.current.reload());
+    expect(read).toHaveBeenCalledTimes(cached ? 3 : 2);
+    expect(hook.result.current.retrying).toBe(true);
+    expect(hook.result.current.state).toMatchObject({ status: 'error', httpStatus: 403 });
+    await act(async () => failRetry?.(new ApiError(503, 'Unavailable')));
+    expect(hook.result.current.retrying).toBe(false);
+    expect(hook.result.current.state).toMatchObject({ status: 'error', httpStatus: 403 });
+    await act(async () => hook.result.current.reload());
+    expect(hook.result.current.state).toEqual({ status: 'ready', value: 'verified' });
+  },
+);
 
 it('withdraws a cached page immediately and discards a predecessor after a confirmed refusal', async () => {
   const read = vi

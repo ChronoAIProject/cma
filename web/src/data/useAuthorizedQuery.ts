@@ -119,9 +119,8 @@ export function useAuthorizedQuery<Value>(
     runtime,
   );
   const observation = active.kind === 'ready' ? active.result.value : undefined;
-  const query = client
-    .getQueryCache()
-    .find({ queryKey: scheduledReadKey(readIdentity), exact: true });
+  const queryKey = scheduledReadKey(readIdentity);
+  const query = client.getQueryCache().find({ queryKey, exact: true });
   const rechecking = active.kind === 'pending' ? active.rechecking : undefined;
   const refusal = active.kind === 'error' ? query?.state.error : rechecking;
   const retained = observation?.kind === 'failure' ? observation.retained : observation;

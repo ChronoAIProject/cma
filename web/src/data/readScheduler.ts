@@ -287,11 +287,12 @@ export function watchRead<T>(
   const snapshot = (): ReadObservation<T> => {
     if (!descriptor.enabled || !authority.canRead()) return { kind: 'pending' };
     const current = observer.getCurrentResult();
+    if (current.isFetching && rechecking) return { kind: 'pending', rechecking };
     const error = failure();
     if (error) return error;
-    if (current.data && !expired(current.data.result))
-      return ready(current.data, current.isFetching);
-    return current.isFetching && rechecking ? { kind: 'pending', rechecking } : { kind: 'pending' };
+    return current.data && !expired(current.data.result)
+      ? ready(current.data, current.isFetching)
+      : { kind: 'pending' };
   };
   let disposed = false;
   let pending: RefreshReason | undefined;
