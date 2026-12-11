@@ -98,10 +98,11 @@ async fn original_ordinary_waiter_observes_durable_expiry_without_relay() {
 }
 
 #[tokio::test]
-async fn original_waiter_observes_remote_binding_refusal_before_start() {
+async fn original_waiter_observes_remote_provider_refusal_before_start() {
     for (code, status) in [
         ("binding_not_found", 404),
         ("binding_resources_unavailable", 409),
+        ("sandbox_funding_restricted", 402),
     ] {
         let (setup, monitor, _waiter) = setup().await;
         let mut lease = setup
