@@ -167,7 +167,7 @@ impl AgentCommandService {
                         .await
                         .map_err(AgentOperationError::Financial)?;
                 }
-                Ok(self.store.reserve_command(request.clone()).await?)
+                Ok::<_, CommandAdmissionError>(self.store.reserve_command(request.clone()).await?)
             })
             .await;
         self.fence(&authorized, &target, ResourceCapability::Interact)
