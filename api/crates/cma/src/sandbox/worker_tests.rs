@@ -135,3 +135,17 @@ mod base_credential_rotation;
 mod base_lease;
 mod base_retirement;
 mod retirement_credentials_tests;
+
+async fn wait_for_outbox_due(store: &crate::store::outbox_debts::OutboxDebtStore, due: i64) -> i64 {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let now = store.server_time_ms().await.unwrap();
+            if now >= due {
+                return now;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis((due - now) as u64)).await;
+        }
+    })
+    .await
+    .expect("Mongo clock must reach the scheduled debt")
+}

@@ -37,8 +37,7 @@ function fixture(): AgentSurfaceProps {
     selectedRetired: retired,
     accessAuthorized: true,
     firstSendContext: { authEpoch: 2, visible: true },
-    detailsOpen: false,
-    onDetailsOpenChange: vi.fn(),
+
     onNavigate: vi.fn(),
     permissions: {
       deleteSandbox: true,

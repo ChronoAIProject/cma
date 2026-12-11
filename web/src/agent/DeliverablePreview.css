@@ -55,8 +55,6 @@
 }
 .delivery-preview__actions {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 .delivery-preview .button {
   min-height: 44px;

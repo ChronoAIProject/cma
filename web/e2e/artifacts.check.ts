@@ -9,6 +9,21 @@ test('LOCAL approved artifacts preserve personal work, publish once and revoke c
   const boundary = new LocalStartup();
   boundary.sandbox = { ...boundary.sandbox, owner: 'local-owner' };
   await boundary.route(page, baseURL!);
+  await page.route('**/api/v1/agents/agt_contract', (route) =>
+    route.fulfill({
+      json: {
+        access: 'shared',
+        id: 'agt_contract',
+        title: 'Shared investigation',
+        status: 'ready',
+        created_at: localTime,
+        updated_at: localTime,
+      },
+    }),
+  );
+  await page.route('**/api/v2/agents/agt_contract/events/head', (route) =>
+    route.fulfill({ status: 404, json: { code: 'not_found' } }),
+  );
   const artifact = {
     id: `art_${'a'.repeat(64)}`,
     agent_id: 'agt_contract',
@@ -21,7 +36,7 @@ test('LOCAL approved artifacts preserve personal work, publish once and revoke c
   let revoked = false;
   let published = false;
   let lost = false;
-  let accessReads = 0;
+
   const writes: { body: unknown; key: string | undefined }[] = [];
   await page.route('**/auth/connections/check', (route) =>
     route.fulfill({
@@ -29,13 +44,18 @@ test('LOCAL approved artifacts preserve personal work, publish once and revoke c
     }),
   );
   await page.route('**/api/v1/resource-access/agent/agt_contract', (route) => {
-    accessReads += 1;
     return route.fulfill(
       revoked
         ? { status: 404, json: { code: 'resource_not_found', detail: 'Artifact access removed' } }
         : {
             json: {
-              capabilities: ['view_details', 'view_history', 'view_artifacts', 'manage_sharing'],
+              capabilities: [
+                'view_details',
+                'view_history',
+                'interact',
+                'view_artifacts',
+                'manage_sharing',
+              ],
               revalidate_at: null,
               policy_revision: 1,
             },
@@ -63,12 +83,11 @@ test('LOCAL approved artifacts preserve personal work, publish once and revoke c
     return route.fulfill({ json: { items: published ? [artifact] : [] } });
   });
   await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.clock.install();
   await page.goto('/agents/agt_contract');
   const composer = page.getByRole('textbox', { name: 'Message' });
   await composer.fill('Keep this draft while reviewing files');
   const node = await composer.elementHandle();
-  await page.getByRole('button', { name: 'More Agent actions' }).click();
-  await page.getByRole('menuitem', { name: 'Show Agent details' }).click();
   await page.getByRole('button', { name: 'Artifacts', exact: true }).click();
   const modal = page.getByRole('dialog', { name: 'Agent artifacts' });
   await expect(modal.getByText('No published artifacts on this page.')).toBeVisible();
@@ -78,9 +97,9 @@ test('LOCAL approved artifacts preserve personal work, publish once and revoke c
   await expect(modal.getByRole('button', { name: 'Publish artifact', exact: true })).toBeDisabled();
   await modal.getByRole('checkbox').check();
   const fileInput = await modal.getByLabel('Artifact file').elementHandle();
-  const beforeFocus = accessReads;
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await expect.poll(() => accessReads).toBeGreaterThan(beforeFocus);
+  const nextAccessCheck = page.waitForResponse('**/api/v1/resource-access/agent/agt_contract');
+  await page.clock.fastForward(31_000);
+  expect((await nextAccessCheck).ok()).toBe(true);
   await expect(modal.getByRole('button', { name: 'Publish artifact', exact: true })).toBeEnabled();
   expect(
     await modal
@@ -91,9 +110,6 @@ test('LOCAL approved artifacts preserve personal work, publish once and revoke c
   await modal.getByRole('button', { name: 'Publish artifact', exact: true }).click();
   await expect(modal.getByRole('button', { name: 'Retry artifact publication' })).toBeEnabled();
   await modal.getByRole('button', { name: 'Close', exact: true }).click();
-  await page.getByRole('button', { name: 'Close Agent details', exact: true }).click();
-  await page.getByRole('button', { name: 'More Agent actions' }).click();
-  await page.getByRole('menuitem', { name: 'Show Agent details' }).click();
   await page.getByRole('button', { name: 'Artifacts', exact: true }).click();
   await modal.getByRole('button', { name: 'Retry artifact publication' }).click();
   await expect(modal.getByText('Artifact published.')).toBeVisible();
@@ -188,7 +204,6 @@ test('LOCAL shared Agent artifact read announces through the application announc
   try {
     await page.setViewportSize({ width: 1600, height: 900 });
     await page.goto('/agents/agt_contract');
-    await page.getByRole('button', { name: 'Show Agent details' }).press('Enter');
     await page.getByRole('button', { name: 'Artifacts', exact: true }).press('Enter');
     const dialog = page.getByRole('dialog', { name: 'Agent artifacts' });
     await expect(dialog.getByText('Loading approved artifacts')).toBeVisible();

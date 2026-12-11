@@ -207,6 +207,7 @@ for (const viewport of [
       .locator('..')
       .getByRole('button', { name: 'Try again' })
       .click();
+    await page.getByRole('textbox', { name: 'Search services' }).fill('GitHub');
     await page.getByRole('checkbox', { name: 'GitHub' }).check();
     await page.getByLabel('CPU cores').scrollIntoViewIfNeeded();
     await layout(page);

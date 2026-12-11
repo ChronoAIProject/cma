@@ -100,7 +100,7 @@ function fixture() {
 it('restores owner Sandbox and child details immediately but holds commands until both fresh checks finish', async () => {
   const f = fixture();
   const view = render(f.draw(true));
-  await screen.findByText('gpt-5');
+  await screen.findByText('Agent one');
   expect(screen.getByRole('button', { name: 'Pause' })).toBeEnabled();
   const nextAccess = deferred<Awaited<ReturnType<typeof f.access>>>();
   const nextSandbox = deferred<typeof sandbox>();
@@ -109,8 +109,8 @@ it('restores owner Sandbox and child details immediately but holds commands unti
   view.rerender(f.draw(false));
   view.rerender(f.draw(true));
   expect(screen.getByRole('heading', { name: 'Atlas' })).toBeInTheDocument();
-  expect(screen.getByRole('link', { name: 'chrono-bot', hidden: true })).toBeInTheDocument();
-  expect(screen.getByText('gpt-5')).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Agent one' })).toBeVisible();
+  expect(screen.queryByText('Loading tasks')).not.toBeInTheDocument();
   expect(screen.queryByText('Loading workspaces')).not.toBeInTheDocument();
   expect(screen.queryByText('Opening Sandbox')).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Pause' })).toBeDisabled();
@@ -132,16 +132,16 @@ it('restores owner Sandbox and child details immediately but holds commands unti
 it('removes retained owner content on access refusal and does not restore it on another visit', async () => {
   const f = fixture();
   const view = render(f.draw(true));
-  await screen.findByText('gpt-5');
+  await screen.findByText('Agent one');
   const nextAccess = deferred<Awaited<ReturnType<typeof f.access>>>();
   f.access.mockImplementation(() => nextAccess.promise);
   f.readSandbox.mockImplementation(() => new Promise(() => {}));
   view.rerender(f.draw(false));
   view.rerender(f.draw(true));
-  expect(screen.getByText('gpt-5')).toBeInTheDocument();
+  expect(screen.getByText('Agent one')).toBeInTheDocument();
   await act(async () => nextAccess.reject(new ApiError(403, 'Access removed')));
   await screen.findByRole('heading', { name: 'Sandbox unavailable' });
-  expect(screen.queryByText('gpt-5')).not.toBeInTheDocument();
+  expect(screen.queryByText('Agent one')).not.toBeInTheDocument();
   f.access.mockImplementation(() => new Promise(() => {}));
   view.rerender(f.draw(false));
   view.rerender(f.draw(true));
@@ -154,7 +154,7 @@ it.each(['owner', 'client', 'resource'] as const)(
   async (changed) => {
     const f = fixture();
     const view = render(f.draw(true));
-    await screen.findByText('gpt-5');
+    await screen.findByText('Agent one');
     f.access.mockImplementation(() => new Promise(() => {}));
     f.readSandbox.mockImplementation(() => new Promise(() => {}));
     view.rerender(f.draw(false));
@@ -168,14 +168,14 @@ it.each(['owner', 'client', 'resource'] as const)(
     );
     expect(screen.getByRole('heading', { name: 'Opening Sandbox' })).toBeInTheDocument();
     expect(screen.queryByText('Atlas')).not.toBeInTheDocument();
-    expect(screen.queryByText('gpt-5')).not.toBeInTheDocument();
+    expect(screen.queryByText('Agent one')).not.toBeInTheDocument();
   },
 );
 
 it('discards a retired snapshot so revisits cannot revive its old active controls', async () => {
   const f = fixture();
   const view = render(f.draw(true));
-  await screen.findByText('gpt-5');
+  await screen.findByText('Agent one');
   f.readSandbox.mockResolvedValue({ ...sandbox, status: 'retired' });
   view.rerender(f.draw(false));
   view.rerender(f.draw(true));
@@ -191,13 +191,13 @@ it('discards a retired snapshot so revisits cannot revive its old active control
 it('replaces cached personal content with the shared projection and forgets the owner snapshot', async () => {
   const f = fixture();
   const view = render(f.draw(true));
-  await screen.findByText('gpt-5');
+  await screen.findByText('Agent one');
   f.shared.value = true;
   f.readSandbox.mockImplementation(() => new Promise(() => {}));
   view.rerender(f.draw(false));
   view.rerender(f.draw(true));
   await screen.findByRole('heading', { name: 'Shared Sandbox' });
-  expect(screen.queryByText('gpt-5')).not.toBeInTheDocument();
+  expect(screen.queryByText('Agent one')).not.toBeInTheDocument();
   expect(screen.queryByText('Agent access')).not.toBeInTheDocument();
   f.access.mockImplementation(() => new Promise(() => {}));
   view.rerender(f.draw(false));
@@ -235,7 +235,7 @@ it.each(['owner', 'client'] as const)(
       </CmaClientProvider>
     );
     const view = render(draw(route));
-    await screen.findByText('gpt-5');
+    await screen.findByText('Agent one');
     expect(readWorkspace).toHaveBeenCalledTimes(1);
     expect(readAgent).toHaveBeenCalledTimes(1);
     expect(readSandboxProfileSettings).toHaveBeenCalledTimes(1);
@@ -244,7 +244,7 @@ it.each(['owner', 'client'] as const)(
     view.rerender(draw(away));
     view.rerender(draw(route));
     expect(screen.getByRole('heading', { name: 'Atlas' })).toBeInTheDocument();
-    expect(screen.getByText('gpt-5')).toBeInTheDocument();
+    expect(screen.getByText('Agent one')).toBeInTheDocument();
     expect(screen.queryByLabelText('Loading Sandbox')).not.toBeInTheDocument();
     expect(screen.queryByText('Loading workspaces')).not.toBeInTheDocument();
     await act(async () => pending.resolve(structuredClone(sandbox)));
@@ -261,6 +261,6 @@ it.each(['owner', 'client'] as const)(
       ),
     );
     expect(screen.queryByRole('heading', { name: 'Atlas' })).not.toBeInTheDocument();
-    expect(screen.queryByText('gpt-5')).not.toBeInTheDocument();
+    expect(screen.queryByText('Agent one')).not.toBeInTheDocument();
   },
 );

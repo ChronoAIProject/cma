@@ -59,7 +59,7 @@ export async function waitForRetryFloor(client: QueryClient, scope: string, sign
   }
 }
 
-function waitForRetryDeadline(delay: number, signal: AbortSignal) {
+export function waitForRetryDeadline(delay: number, signal: AbortSignal) {
   signal.throwIfAborted();
   return new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -74,7 +74,7 @@ function waitForRetryDeadline(delay: number, signal: AbortSignal) {
   });
 }
 
-function waitForRetryFocus(signal: AbortSignal) {
+export function waitForRetryFocus(signal: AbortSignal) {
   signal.throwIfAborted();
   return new Promise<void>((resolve, reject) => {
     const unsubscribe = focusManager.subscribe((focused) => {

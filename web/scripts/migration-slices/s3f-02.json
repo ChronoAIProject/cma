@@ -1,1 +1,1 @@
-[{ "source": "src/services/ChannelEditor.tsx", "rules": ["data", "state"] }]
+[{ "source": "src/services/studio/useStudioSession.ts", "rules": ["data", "state"] }]

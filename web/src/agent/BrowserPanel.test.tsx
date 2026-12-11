@@ -3,7 +3,6 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createClient, type AgentEnvironment } from '@cma/client';
 import { CmaClientProvider } from '../api/context';
-import { ArtifactPublicationScope } from '../resources/artifactRecovery';
 import { agentClient } from '../test/agent';
 import { AgentSidePanel } from './AgentSidePanel';
 import { AgentComputerObservation } from './environment/observation';
@@ -44,7 +43,6 @@ it('releases hidden and closed observation, reconnects without enablement, and w
     },
     browser: sdk.agentBrowser,
   });
-  const scope = new ArtifactPublicationScope();
   const view = (open: boolean) => (
     <CmaClientProvider client={client}>
       <AgentSidePanel
@@ -54,7 +52,6 @@ it('releases hidden and closed observation, reconnects without enablement, and w
         panel={open ? 'browser' : undefined}
         onClose={() => {}}
         onAccessChanged={() => {}}
-        publicationScope={scope}
       />
     </CmaClientProvider>
   );
@@ -133,7 +130,6 @@ it('keeps the live Browser observer across pending environment reads and clears 
         panel="browser"
         onClose={() => {}}
         onAccessChanged={() => {}}
-        publicationScope={new ArtifactPublicationScope()}
       />
     </CmaClientProvider>,
   );
@@ -200,7 +196,6 @@ it('shows ordered frames, rejects delayed A, loses Live on disconnect, and resum
     },
     browser: sdk.agentBrowser,
   });
-  const scope = new ArtifactPublicationScope();
   const { rerender } = render(
     <CmaClientProvider client={client}>
       <AgentSidePanel
@@ -210,7 +205,6 @@ it('shows ordered frames, rejects delayed A, loses Live on disconnect, and resum
         panel="browser"
         onClose={() => {}}
         onAccessChanged={() => {}}
-        publicationScope={scope}
       />
     </CmaClientProvider>,
   );
@@ -271,7 +265,6 @@ it('shows ordered frames, rejects delayed A, loses Live on disconnect, and resum
         panel="browser"
         onClose={() => {}}
         onAccessChanged={() => {}}
-        publicationScope={scope}
       />
     </CmaClientProvider>,
   );
@@ -305,7 +298,6 @@ it('enables only after owner action, exposes failure, and preserves the explicit
     },
     browser: sdk.agentBrowser,
   });
-  const scope = new ArtifactPublicationScope();
   const onSelect = vi.fn();
   const view = (panel: 'browser' | 'files') => (
     <CmaClientProvider client={client}>
@@ -317,7 +309,6 @@ it('enables only after owner action, exposes failure, and preserves the explicit
         onSelect={onSelect}
         onClose={() => {}}
         onAccessChanged={() => {}}
-        publicationScope={scope}
       />
     </CmaClientProvider>
   );
@@ -374,7 +365,6 @@ it('keeps an explicit Operations jump when an enabled browser becomes available'
         observation={selected}
         onClose={() => {}}
         onAccessChanged={() => {}}
-        publicationScope={new ArtifactPublicationScope()}
       />
     </CmaClientProvider>
   );
@@ -458,7 +448,6 @@ it('returns to Screen when a selected Operations tab is unavailable for the next
         onSelect={onSelect}
         onClose={vi.fn()}
         onAccessChanged={vi.fn()}
-        publicationScope={new ArtifactPublicationScope()}
       />
     </CmaClientProvider>,
   );

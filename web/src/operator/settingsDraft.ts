@@ -1,10 +1,21 @@
-import type { PlatformSettings } from '@cma/client';
+import { object, platformSettings, type PlatformSettings } from '@cma/client';
+import { structuredResolver } from '../ui/forms/structuredResolver';
 import { budgetChanged, reviewSpendBudget } from './spendBudget';
 
-export const MAX_SANDBOX_LIMIT = 65_535;
-export const MAX_U32_LIMIT = 4_294_967_295;
-export const MIN_PAUSE_AFTER_SECONDS = 60;
-export const MAX_PAUSE_AFTER_SECONDS = 86_400;
+import {
+  scalarDefinitions,
+  restoreScalar,
+  scalarValue,
+  MIN_PAUSE_AFTER_SECONDS,
+  MAX_PAUSE_AFTER_SECONDS,
+} from './scalarSettings';
+
+export {
+  MAX_SANDBOX_LIMIT,
+  MAX_U32_LIMIT,
+  MIN_PAUSE_AFTER_SECONDS,
+  MAX_PAUSE_AFTER_SECONDS,
+} from './scalarSettings';
 
 export function validateIdleThreshold(seconds: number): string | undefined {
   if (!Number.isInteger(seconds))
@@ -20,129 +31,46 @@ export function validateSettingsNumericFields(
   settings: PlatformSettings,
 ): Readonly<Record<string, string>> {
   const errors: Record<string, string> = {};
-  const check = (path: string, value: number, min: number, max: number) => {
-    if (!Number.isInteger(value) || value < min || value > max)
-      errors[path] = `Enter a whole number from ${min} to ${max}.`;
-  };
-  if (settings.inactivity.auto_pause_enabled === true) {
-    const thresholdError = validateIdleThreshold(settings.inactivity.pause_after_seconds);
-    if (thresholdError !== undefined) errors['inactivity.pause_after_seconds'] = thresholdError;
-  } else {
-    check(
-      'inactivity.pause_after_seconds',
-      settings.inactivity.pause_after_seconds,
-      MIN_PAUSE_AFTER_SECONDS,
-      MAX_PAUSE_AFTER_SECONDS,
-    );
+  for (const definition of scalarDefinitions) {
+    if (definition.type === 'boolean') continue;
+    const value = scalarValue(settings, definition);
+    const path = definition.path.join('.');
+    if (definition.id === 'idle_threshold' && settings.inactivity.auto_pause_enabled) {
+      const error = validateIdleThreshold(Number(value));
+      if (error) errors[path] = error;
+    } else if (
+      typeof value !== 'number' ||
+      !Number.isInteger(value) ||
+      value < definition.minimum ||
+      value > definition.maximum
+    ) {
+      errors[path] = `Enter a whole number from ${definition.minimum} to ${definition.maximum}.`;
+    }
   }
-  check('retention.agent_log_days', settings.retention.agent_log_days, 0, MAX_U32_LIMIT);
-  check(
-    'limits.max_sandboxes_per_user',
-    settings.limits.max_sandboxes_per_user,
-    0,
-    MAX_SANDBOX_LIMIT,
-  );
-  check(
-    'limits.visitor_max_sandboxes',
-    settings.limits.visitor_max_sandboxes,
-    0,
-    MAX_SANDBOX_LIMIT,
-  );
-  check(
-    'limits.visitor_max_launches_per_day',
-    settings.limits.visitor_max_launches_per_day,
-    0,
-    MAX_U32_LIMIT,
-  );
   return errors;
 }
 
-export const SETTING_FIELD_PATHS: Readonly<Record<string, string>> = {
-  auto_pause: 'inactivity.auto_pause_enabled',
-  idle_threshold: 'inactivity.pause_after_seconds',
-  measured_usage: 'usage_reporting.measured_visible',
-  agent_log_retention: 'retention.agent_log_days',
-  sandboxes_per_user: 'limits.max_sandboxes_per_user',
-  visitor_sandboxes: 'limits.visitor_max_sandboxes',
-  visitor_launches: 'limits.visitor_max_launches_per_day',
-  triggers_enabled: 'triggers.enabled',
-  trigger_orchestration: 'triggers.orchestration_paused',
-};
+export const settingsResolver = structuredResolver(
+  object({ settings: platformSettings }),
+  ({ settings }: { settings: PlatformSettings }) =>
+    Object.entries(validateSettingsNumericFields(settings)).map(([path, message]) => ({
+      path: ['settings', ...path.split('.')],
+      code: 'range',
+      message,
+    })),
+);
+
+export const SETTING_FIELD_PATHS: Readonly<Record<string, string>> = Object.fromEntries(
+  scalarDefinitions.map(({ id, path }) => [id, path.join('.')]),
+);
 
 export function revertSettingDraft(
   base: PlatformSettings,
   draft: PlatformSettings,
   settingId: string,
-): PlatformSettings {
-  switch (settingId) {
-    case 'auto_pause': {
-      const inactivity = { ...draft.inactivity };
-      if (Object.hasOwn(base.inactivity, 'auto_pause_enabled')) {
-        inactivity.auto_pause_enabled = base.inactivity.auto_pause_enabled;
-      } else {
-        delete inactivity.auto_pause_enabled;
-      }
-      return { ...draft, inactivity };
-    }
-    case 'idle_threshold':
-      return {
-        ...draft,
-        inactivity: {
-          ...draft.inactivity,
-          pause_after_seconds: base.inactivity.pause_after_seconds,
-        },
-      };
-    case 'measured_usage': {
-      if (base.usage_reporting === undefined) {
-        const next = { ...draft };
-        delete next.usage_reporting;
-        return next;
-      }
-      return {
-        ...draft,
-        usage_reporting: {
-          ...base.usage_reporting,
-          ...draft.usage_reporting,
-          measured_visible: base.usage_reporting.measured_visible,
-        },
-      };
-    }
-    case 'agent_log_retention':
-      return {
-        ...draft,
-        retention: { ...draft.retention, agent_log_days: base.retention.agent_log_days },
-      };
-    case 'sandboxes_per_user':
-      return {
-        ...draft,
-        limits: { ...draft.limits, max_sandboxes_per_user: base.limits.max_sandboxes_per_user },
-      };
-    case 'visitor_sandboxes':
-      return {
-        ...draft,
-        limits: { ...draft.limits, visitor_max_sandboxes: base.limits.visitor_max_sandboxes },
-      };
-    case 'visitor_launches':
-      return {
-        ...draft,
-        limits: {
-          ...draft.limits,
-          visitor_max_launches_per_day: base.limits.visitor_max_launches_per_day,
-        },
-      };
-    case 'triggers_enabled':
-      return {
-        ...draft,
-        triggers: { ...draft.triggers, enabled: base.triggers.enabled },
-      };
-    case 'trigger_orchestration':
-      return {
-        ...draft,
-        triggers: { ...draft.triggers, orchestration_paused: base.triggers.orchestration_paused },
-      };
-    default:
-      return draft;
-  }
+) {
+  const definition = scalarDefinitions.find(({ id }) => id === settingId);
+  return definition ? restoreScalar(draft, base, definition) : draft;
 }
 
 // Rebase only fields this editor changed; newer server fields and unedited values win.
@@ -151,16 +79,6 @@ export function reviewSettingsDraft(
   draft: PlatformSettings,
   current: PlatformSettings,
 ): PlatformSettings {
-  const merge = <T extends object>(
-    before: T,
-    edited: T,
-    latest: T,
-    keys: readonly (keyof T)[],
-  ): T => {
-    const result = { ...latest };
-    for (const key of keys) if (edited[key] !== before[key]) result[key] = edited[key];
-    return result;
-  };
   const reference = (kind: 'sandbox_profile' | 'workspace_profile' | 'agent_profile') => {
     const before = base.defaults[kind];
     const edited = draft.defaults[kind];
@@ -168,7 +86,7 @@ export function reviewSettingsDraft(
       ? { ...current.defaults[kind], id: edited.id, revision: edited.revision }
       : current.defaults[kind];
   };
-  return {
+  let reviewed: PlatformSettings = {
     ...current,
     ...(budgetChanged(base.model_budget, draft.model_budget)
       ? {
@@ -185,29 +103,19 @@ export function reviewSettingsDraft(
       workspace_profile: reference('workspace_profile'),
       agent_profile: reference('agent_profile'),
     },
-    inactivity: merge(base.inactivity, draft.inactivity, current.inactivity, [
-      'auto_pause_enabled',
-      'pause_after_seconds',
-      'grace_started_at',
-    ]),
-    ...(draft.usage_reporting?.measured_visible !== base.usage_reporting?.measured_visible
-      ? {
-          usage_reporting: {
-            ...current.usage_reporting,
-            measured_visible: draft.usage_reporting?.measured_visible ?? false,
-          },
-        }
-      : {}),
-    retention: merge(base.retention, draft.retention, current.retention, ['agent_log_days']),
-    limits: merge(base.limits, draft.limits, current.limits, [
-      'max_sandboxes_per_user',
-      'visitor_max_sandboxes',
-      'visitor_max_launches_per_day',
-    ]),
-    triggers: merge(base.triggers, draft.triggers, current.triggers, [
-      'enabled',
-      'orchestration_paused',
-    ]),
-    marketplace: merge(base.marketplace, draft.marketplace, current.marketplace, ['enabled']),
+    inactivity:
+      base.inactivity.grace_started_at === draft.inactivity.grace_started_at
+        ? current.inactivity
+        : { ...current.inactivity, grace_started_at: draft.inactivity.grace_started_at },
+    marketplace:
+      base.marketplace.enabled === draft.marketplace.enabled
+        ? current.marketplace
+        : { ...current.marketplace, enabled: draft.marketplace.enabled },
   };
+  for (const definition of scalarDefinitions) {
+    if (scalarValue(draft, definition) !== scalarValue(base, definition)) {
+      reviewed = restoreScalar(reviewed, draft, definition);
+    }
+  }
+  return reviewed;
 }

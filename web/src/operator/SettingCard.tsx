@@ -1,7 +1,9 @@
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { StoredPlatformSettings } from '@cma/client';
+import { focusWhenUnclaimed } from '../ui/focusWhenUnclaimed';
 import { Button } from '../ui/Button';
 import { Timestamp } from './records';
+import { settingsLinkTitle } from './settingsSections';
 import type { Setting } from './settingsInventory';
 
 type Change = NonNullable<StoredPlatformSettings['setting_changes']>[string];
@@ -14,7 +16,7 @@ export function SettingsOverview({ inventory }: { readonly inventory: readonly S
         {inventory.map(({ id, title, value }) => (
           <div key={id}>
             <dt>
-              <a href={'#setting-' + id}>{title}</a>
+              <a href={'#setting-' + id}>{settingsLinkTitle(title)}</a>
             </dt>
             <dd>{value}</dd>
           </div>
@@ -44,9 +46,11 @@ export function SettingCard({
   disabled,
   onCancel,
   showCancel = false,
+  hidden = false,
   children,
 }: {
   readonly setting: Setting;
+  readonly hidden?: boolean;
   readonly change?: Change;
   readonly canReadAudit: boolean;
   readonly disabled: boolean;
@@ -59,6 +63,10 @@ export function SettingCard({
   const editButtonRef = useRef<HTMLButtonElement>(null);
   const restoreEditFocus = useRef(false);
   const heading = 'setting-' + setting.id;
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    if (!hidden && window.location.hash === '#' + heading) focusWhenUnclaimed(headingRef.current);
+  }, [heading, hidden]);
   const focusEditor = useCallback((editor: HTMLDivElement | null) => {
     editor?.focus();
   }, []);
@@ -74,10 +82,10 @@ export function SettingCard({
     setEditing(false);
   };
   return (
-    <section className="operator-setting-card" aria-labelledby={heading}>
+    <section hidden={hidden} className="operator-setting-card" aria-labelledby={heading}>
       <header>
         <div>
-          <h3 id={heading} tabIndex={-1}>
+          <h3 ref={headingRef} id={heading} tabIndex={-1}>
             {setting.title}
           </h3>
           <p className="operator-setting-value">{setting.value}</p>

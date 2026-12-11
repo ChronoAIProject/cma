@@ -151,10 +151,10 @@ export function ChannelNodeTests({
     ) : null;
   return (
     <section className="channel-inspector__test" aria-label="Node test">
-      <h3>{source ? 'Check this producer' : 'Test delivery to the agent'}</h3>
+      <h3>{source ? 'Check saved configuration' : 'Test delivery to the agent'}</h3>
       <p>
         {source
-          ? 'Checks the saved configuration and credential references. To verify incoming delivery, send a message from this platform.'
+          ? `Checks saved version ${channelVersion ?? 'unknown'} and its credential references. To verify incoming delivery, send a message from this platform.`
           : selection.kind === 'consumer'
             ? 'Starts a short test turn with this consumer’s saved settings. It does not send a message to the external platform.'
             : 'Starts a short test turn with the default consumer. It does not test platform ingress or external message delivery.'}

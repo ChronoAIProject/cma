@@ -155,13 +155,19 @@ export class QueuedCommandTracker {
   finishMutation(
     item: QueuedInputRow,
     result?: { response: V2CommandStatus; row?: QueuedInputRow },
+    retryingRemoval = false,
   ) {
     const entry = this.retain(item.commandId, item.responseId, item.input);
     entry.mutating = false;
     entry.revision += 1;
     this.generation += 1;
     entry.due = 0;
-    if (!result) return;
+    if (!result) {
+      // A user retry can recheck a parked removal. A fresh review pauses reads again.
+      if (retryingRemoval && entry.outcome.kind === 'review' && !entry.outcome.terminal)
+        entry.outcome = { kind: 'unknown', terminal: false };
+      return;
+    }
     this.validate(entry, result.response);
     entry.outcome = commandOutcome(result.response);
     entry.row = result.row;

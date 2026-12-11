@@ -164,7 +164,8 @@ def public_texts(outputs):
     return "\n".join(part for part in outputs if part is not None)
 
 
-EXPLAINED = re.compile(r"(?P<line>.*?)(?: component=[a-z,-]+| at=(?:\?|(?:[A-Za-z0-9_-]+/){0,2}[A-Za-z0-9_-]+\.py:\d+))*"
+EXPLAINED = re.compile(r"(?P<line>.*?)(?: component=[a-z,-]+| at=(?:\?|(?:[A-Za-z0-9_-]+/){0,2}[A-Za-z0-9_-]+\.py:\d+)"
+                       r"| canary=(?:\?|[a-z0-9:-]{1,64}))*"
                        r" cause=(?:change|transient|operator|unknown)")
 
 
@@ -458,6 +459,9 @@ class RenderTests(unittest.TestCase):
             dict(subject="publication", pr="12"), dict(subject="publication", pr=-1),
             dict(subject="publication", sha=PRIVATE), dict(subject="publication", sha="A" * 40),
             dict(subject="publication", attempts=0), dict(subject="publication", recovery=hostile),
+            dict(subject="publication", canary=hostile), dict(subject="publication", canary="Probe"),
+            dict(subject="publication", canary="probe_" + PRIVATE), dict(subject="publication", canary=""),
+            dict(subject="publication", canary="a" * 65), dict(subject="publication", canary=["probe"]),
         ]
         for kwargs in cases:
             with self.subTest(kwargs=kwargs):
@@ -476,6 +480,29 @@ class RenderTests(unittest.TestCase):
         line, _, _ = render("publication", "build_failed", subject="publication", pr=2810, attempts=3,
                             sha="0123abc", site="ci_tracks/selection_cache.py:12")
         self.assertTrue(line.endswith(" at=ci_tracks/selection_cache.py:12 pr=2810 sha=0123abc attempts=3 cause=change"))
+
+    def test_a_failed_runtime_canary_names_its_stage_in_the_line_the_annotation_and_the_summary(self):
+        site = "staging_cd_runtime_smoke.py:1"
+        line, annotation, row = render("publication", "runtime_smoke_failed", subject="publication",
+                                       stage="runtime_smoke", component="runtime", site=site,
+                                       canary="bootstrap-probe:fenced-replay")
+        self.assertEqual(line, "FAIL publication stage=runtime_smoke reason=runtime_smoke_failed component=runtime"
+                               f" at={site} canary=bootstrap-probe:fenced-replay cause=change")
+        self.assertIn("%0ACanary stage: bootstrap-probe:fenced-replay%0A", annotation)
+        self.assertIn("title=publication%3A Runtime canary failed::", annotation)
+        self.assertIn("| stage runtime_smoke; runtime; " + site + "; canary stage bootstrap-probe:fenced-replay |", row)
+        self.assertEqual(legacy(line + "\n" + annotation + "\n"),
+                         "FAIL publication stage=runtime_smoke reason=runtime_smoke_failed\n")
+        # A line without a canary stays exactly as it was, and the plain fallback carries the same field.
+        line, annotation, _ = render("publication", "runtime_smoke_failed", subject="publication", stage="runtime_smoke")
+        self.assertEqual(line, "FAIL publication stage=runtime_smoke reason=runtime_smoke_failed cause=change")
+        self.assertNotIn("Canary stage", annotation)
+        self.assertEqual(ci_outcome.plain("publication", "runtime_smoke_failed", subject="publication",
+                                          stage="runtime_smoke", canary="probe"),
+                         "FAIL publication stage=runtime_smoke reason=runtime_smoke_failed canary=probe")
+        self.assertEqual(ci_outcome.plain("publication", "runtime_smoke_failed", subject="publication",
+                                          stage="runtime_smoke", canary=PRIVATE + " x"),
+                         "FAIL publication stage=runtime_smoke reason=runtime_smoke_failed canary=?")
 
     def test_annotation_and_summary_escaping(self):
         self.assertEqual(ci_outcome.escape_data("100%\r\n::x"), "100%25%0D%0A::x")

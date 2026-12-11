@@ -5,14 +5,13 @@ import { createClient } from '@cma/client';
 import { AgentSidePanel, type AgentPanel } from './AgentSidePanel';
 import { CmaClientProvider } from '../api/context';
 import { AGENT_DETAIL, agentClient } from '../test/agent';
-import { ArtifactPublicationScope } from '../resources/artifactRecovery';
 import { conversationFromTranscript } from './conversation';
 
 const base = conversationFromTranscript({ agentId: 'agt_1', throughSeq: 0, turns: [] });
 const workingDirectory = '/home/cma/project/.worktrees/wt-fixture';
 
 it.each([false, true])(
-  'opens Computer and Details at the same conversation path (shared=%s)',
+  'opens Computer Files at the conversation path (shared=%s)',
   async (shared) => {
     const user = userEvent.setup();
     const clipboard = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
@@ -66,11 +65,10 @@ it.each([false, true])(
           panel={panel}
           onClose={vi.fn()}
           onAccessChanged={vi.fn()}
-          publicationScope={new ArtifactPublicationScope()}
         />
       </CmaClientProvider>
     );
-    const { rerender } = render(view('files'));
+    render(view('files'));
     const computer = screen.getByRole('tabpanel', { name: 'Files' });
     await waitFor(() =>
       expect(files.list).toHaveBeenCalledWith(
@@ -82,18 +80,14 @@ it.each([false, true])(
     expect(within(computer).getByLabelText('Working directory')).toHaveTextContent(
       workingDirectory,
     );
-    rerender(view('details'));
-    await user.click(await screen.findByRole('button', { name: 'Browse files' }));
-    const dialog = screen.getByRole('dialog', { name: 'Files' });
-    expect(within(dialog).getByLabelText('Working directory')).toHaveTextContent(workingDirectory);
-    await user.click(await within(dialog).findByRole('button', { name: 'note.md' }));
-    await user.click(within(dialog).getByRole('button', { name: 'Copy path' }));
+    await user.click(await within(computer).findByRole('button', { name: 'note.md' }));
+    await user.click(within(computer).getByRole('button', { name: 'Copy path' }));
     expect(clipboard).toHaveBeenCalledWith(`/home/${path}`);
     if (shared) {
-      expect(within(dialog).queryByRole('button', { name: 'New file' })).toBeNull();
-      expect(within(dialog).getByRole('textbox', { name: 'Contents of note.md' })).toHaveAttribute(
-        'readonly',
-      );
+      expect(within(computer).queryByRole('button', { name: 'New file' })).toBeNull();
+      expect(
+        within(computer).getByRole('textbox', { name: 'Contents of note.md' }),
+      ).toHaveAttribute('readonly');
     }
     expect(files.write).not.toHaveBeenCalled();
     expect(files.remove).not.toHaveBeenCalled();

@@ -31,8 +31,6 @@ export interface AgentSurfaceProps {
   readonly filesOpen?: boolean;
   readonly onFilesOpenChange?: (open: boolean, opener: HTMLButtonElement) => void;
   readonly onOpenFiles?: (opener: HTMLButtonElement) => void;
-  readonly detailsOpen: boolean;
-  readonly onDetailsOpenChange: (open: boolean) => void;
   readonly onNavigate: (route: AppRoute) => void;
   readonly permissions?: TreePermissions;
   /** Another resource action is still being confirmed. */

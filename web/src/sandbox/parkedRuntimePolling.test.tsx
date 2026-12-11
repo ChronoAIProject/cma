@@ -69,7 +69,10 @@ for (const surface of ['Sandbox', 'Workspace', 'Picker', 'Launch'] as const) {
       );
       await tick();
       if (surface === 'Sandbox') {
-        fireEvent.click(screen.getByRole('tab', { name: 'Activity' }));
+        expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute(
+          'aria-selected',
+          'true',
+        );
         await tick();
       }
       const events = readSandboxEvents.mock.calls.length;

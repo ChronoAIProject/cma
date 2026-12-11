@@ -12,7 +12,16 @@ from unittest.mock import patch
 
 from staging_cd_build import command
 from staging_cd_canary_process_tests import alive
+from staging_cd_common import Refusal
 from staging_cd_runtime_smoke import CleanupIncomplete, qualify
+
+
+def fixture_image(config, source):
+    return {"Id": config, "Os": "linux", "Architecture": "amd64", "Config": {
+        "User": "10001:10001", "Labels": {"org.opencontainers.image.revision": source,
+            "org.opencontainers.image.source": "https://github.com/ChronoAIProject/cma",
+            "dev.chrono.cma.runtime-contract": "4", "dev.chrono.cma.runtime-bootstrap": "1",
+            "dev.chrono.cma.home-layout": "2"}}}
 
 
 class CanaryTimeoutTests(unittest.TestCase):
@@ -26,11 +35,7 @@ class CanaryTimeoutTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             config, source = "sha256:" + "a" * 64, "b" * 40
-            image = {"Id": config, "Os": "linux", "Architecture": "amd64", "Config": {
-                "User": "10001:10001", "Labels": {"org.opencontainers.image.revision": source,
-                    "org.opencontainers.image.source": "https://github.com/ChronoAIProject/cma",
-                    "dev.chrono.cma.runtime-contract": "4", "dev.chrono.cma.runtime-bootstrap": "1",
-                    "dev.chrono.cma.home-layout": "2"}}}
+            image = fixture_image(config, source)
             pidfile, resource = root / "pid", root / "late-resource"
             docker = root / "docker"
             docker.write_text(f"#!{sys.executable}\n" +
@@ -87,3 +92,46 @@ class CanaryTimeoutTests(unittest.TestCase):
                                 for value in inventories))
             self.assertFalse(alive(int(pidfile.read_text())))
             self.assertFalse(resource.exists())
+
+    def test_campaign_that_fails_by_itself_names_its_stage_after_reconciliation(self):
+        # The real campaign against a daemon that refuses the volume: it reports
+        # its stage, cleans up and exits non-zero without leaving a helper.
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            config, source = "sha256:" + "a" * 64, "b" * 40
+            image = fixture_image(config, source)
+            docker = root / "docker"
+            docker.write_text(f"#!{sys.executable}\n" +
+                "import sys\n"
+                "if sys.argv[1:3] == ['image', 'inspect']:\n"
+                f"    print({json.dumps([image])!r})\n"
+                "elif sys.argv[1:3] == ['volume', 'create']:\n"
+                "    sys.stderr.write('private-daemon-value\\n')\n"
+                "    raise SystemExit(1)\n"
+                "elif sys.argv[1] != 'ps' and sys.argv[1:3] != ['volume', 'ls']:\n"
+                "    raise SystemExit(2)\n")
+            docker.chmod(0o700)
+            inventories = []
+            def runner(args, *, timeout, env=None):
+                if args[0] == "node":
+                    loader = {key: os.environ[key] for key in ("LD_LIBRARY_PATH",) if key in os.environ}
+                    return command([shutil.which("node"), *args[1:]], timeout=60,
+                                   env=dict(env, PATH=str(root), **loader))
+                if args[:3] == ["skopeo", "inspect", "--raw"]:
+                    return json.dumps({"config": {"digest": config}}).encode()
+                if args[:3] == ["docker", "image", "inspect"]:
+                    return json.dumps([image]).encode()
+                if args[0] == "docker" and (args[1] == "ps" or args[1:3] == ["volume", "ls"]):
+                    inventories.append(args[-1])
+                return b""
+            with self.assertRaises(Refusal) as raised:
+                qualify(root / "fixture.oci.tar", {"component": "runtime", "source": source},
+                        "sha256:" + "d" * 64, "e" * 64, root, runner,
+                        source=Path(__file__).resolve().parents[2])
+            failure = raised.exception
+            self.assertNotIsInstance(failure, CleanupIncomplete)
+            self.assertEqual(failure.canary_stage, "volume-create")
+            self.assertNotIn("private", str(failure) + repr(vars(failure)))
+            self.assertEqual(len(inventories), 4)
+            self.assertEqual(json.loads((root / "runtime-smoke.json").read_text())["cleanup"],
+                             {"containers": 0, "volumes": 0})

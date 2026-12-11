@@ -21,7 +21,7 @@ it('identifies the pool and current target before disabling, with a no-write can
   await waitFor(() => expect(disable).toHaveFocus());
   await user.click(disable);
   await user.dblClick(screen.getByRole('button', { name: 'Confirm disable' }));
-  await screen.findByText('Target saved.');
+  await waitFor(() => expect(client.admin.listWarmPools).toHaveBeenCalledTimes(2));
   expect(client.admin.resizeWarmPool).toHaveBeenCalledExactlyOnceWith(warmPool.id, {
     expected_revision: warmPool.revision,
     target_replicas: 0,
@@ -47,6 +47,7 @@ it('holds confirmation after the recorded pool revision changes', async () => {
 });
 
 it('removes pending confirmation when configuration authority is revoked', async () => {
+  window.history.replaceState(null, '', '/operations?tab=settings&section=warm-pools');
   const client = operatorClient();
   const user = userEvent.setup();
   const view = render(<Operations client={client} capabilities={['configure_platform']} />);

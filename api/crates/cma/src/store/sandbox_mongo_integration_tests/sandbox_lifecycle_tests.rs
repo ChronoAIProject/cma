@@ -168,9 +168,104 @@ async fn repeated_pause_custody_preserves_parked_agents_and_the_latest_offline_a
     client.database(&name).drop().await.unwrap();
 }
 
+/// Pause a fresh Active Sandbox whose Agents the caller prepared, and return
+/// each original Agent with its parked row and stored log.
+async fn pause_prepared_agents(
+    suffix: &str,
+    prepare: impl Fn(&mut Agent),
+) -> Vec<(Agent, Agent, Vec<layer2_core::sandbox::AgentLogEntry>)> {
+    let (client, name) = database(&format!("lifecycle_{suffix}")).await;
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let (parent, agents) = active_pause_fixture_with(&store, suffix, prepare).await;
+    let mut session = client.start_session().await.unwrap();
+    let (session, _, _) = stage_pause(&store, &mut session, &parent, suffix, NOW)
+        .await
+        .unwrap();
+    assert!(matches!(
+        commit_transaction(session).await,
+        CommitOutcome::Committed
+    ));
+    let mut parked = Vec::new();
+    for original in agents {
+        let stored = store.get_agent(&original.id).await.unwrap().unwrap();
+        assert_eq!(stored.status, AgentStatus::Paused);
+        let log = store.agent_log(&stored.id, 0, 10).await.unwrap();
+        assert_eq!(log.last().unwrap().seq, stored.conversation.last_seq);
+        assert!(matches!(
+            log.last().unwrap().kind,
+            AgentLogKind::StatusChanged {
+                from: AgentStatus::Ready,
+                to: AgentStatus::Paused,
+            }
+        ));
+        parked.push((original, stored, log));
+    }
+    client.database(&name).drop().await.unwrap();
+    parked
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn pause_admission_forgets_a_write_the_outgoing_runtime_cannot_report() {
+    use layer2_core::sandbox::{AgentOperationIntent, AgentOperationRecord};
+
+    let parked = pause_prepared_agents("unresolved", |agent| {
+        let payload_sha256 = "a".repeat(64);
+        let intent = AgentOperationIntent::SendMessage { payload_sha256 };
+        let unresolved = AgentOperationRecord::new(1, 1, 1, intent, NOW.into()).unwrap();
+        agent.conversation.operation = Some(unresolved);
+    })
+    .await;
+    for (original, parked, log) in parked {
+        assert_eq!(
+            parked.conversation.operation, None,
+            "a parked Agent must not keep a write that blocks dispatch"
+        );
+        assert_eq!(log.len() as u64, original.conversation.last_seq + 1);
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn pause_admission_fails_a_first_message_the_outgoing_runtime_cannot_complete() {
+    use layer2_core::sandbox::{FirstMessageDelivery, FirstMessageRecord};
+
+    let parked = pause_prepared_agents("firstmessage", |agent| {
+        let mut first = FirstMessageRecord::new("origin", "do the task", NOW).unwrap();
+        first.fence_dispatch(1, 1, NOW.into()).unwrap();
+        first.mark_execution_observed(NOW.into()).unwrap();
+        agent.conversation.first_message = Some(first);
+    })
+    .await;
+    for (original, parked, log) in parked {
+        let first = parked.conversation.first_message.as_ref().unwrap();
+        assert_eq!(
+            first.state,
+            FirstMessageDelivery::Failed,
+            "a parked Agent must not keep a first message that blocks later messages"
+        );
+        assert_eq!(log.len() as u64, original.conversation.last_seq + 2);
+        assert!(matches!(
+            log[log.len() - 2].kind,
+            AgentLogKind::FirstMessageChanged {
+                state: FirstMessageDelivery::Failed,
+                ..
+            }
+        ));
+    }
+}
+
 pub(in crate::store) async fn active_pause_fixture(
     store: &MongoSandboxStore,
     suffix: &str,
+) -> (Sandbox, Vec<Agent>) {
+    active_pause_fixture_with(store, suffix, |_| {}).await
+}
+
+async fn active_pause_fixture_with(
+    store: &MongoSandboxStore,
+    suffix: &str,
+    prepare: impl Fn(&mut Agent),
 ) -> (Sandbox, Vec<Agent>) {
     let mut parent = sandbox(&format!("sbx_lifecycle_{suffix}"));
     parent.name = format!("lifecycle-{suffix}");
@@ -196,6 +291,7 @@ pub(in crate::store) async fn active_pause_fixture(
                 &format!("agt_{suffix}_{label}"),
             );
             agent.work = AgentWorkState::settled(NOW.into());
+            prepare(&mut agent);
             agent
         })
         .to_vec();

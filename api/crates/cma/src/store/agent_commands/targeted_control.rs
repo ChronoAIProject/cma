@@ -16,6 +16,8 @@ use crate::store::sandbox_mongo::{
 
 mod apply;
 mod fences;
+mod publication;
+pub(in crate::store) use publication::settle_published_interrupt;
 mod settlement;
 #[cfg(test)]
 pub(in crate::store) use settlement::TurnInterruptPublication;

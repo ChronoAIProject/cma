@@ -338,7 +338,10 @@ for (const theme of ['light', 'dark']) {
       ).toBeVisible();
       await expect(progress).toHaveCount(0);
       const recoverySlot = page.locator('.message-stream__live-recovery-slot');
-      const refreshing = recoverySlot.getByText('Refreshing live updates…', { exact: true });
+      const refreshing = recoverySlot.getByText(
+        'Live reply may be incomplete. Waiting for recorded output.',
+        { exact: true },
+      );
       fixture.gap(1);
       await expect(refreshing).toHaveCount(1);
       await expect(refreshing).toBeVisible();

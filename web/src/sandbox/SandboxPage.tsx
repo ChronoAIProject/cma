@@ -1,4 +1,3 @@
-import { Presence } from '../ui/Presence';
 import { SkeletonRows } from '../ui/Skeleton';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '@cma/client';
@@ -13,17 +12,12 @@ import { Button } from '../ui/Button';
 import { IconPauseOutline16, IconPlayOutline16 } from '../ui/icons';
 import { MoreActions } from '../ui/MoreActions';
 import { sandboxCreateReason, sandboxHeaderMenu } from './sandboxHeaderActions';
-import {
-  sandboxLifecycleAction,
-  sandboxLifecycleLabel,
-  sandboxRefreshDelay,
-  sandboxTone,
-} from './lifecycle';
+import { sandboxLifecycleAction, sandboxRefreshDelay, sandboxTone } from './lifecycle';
+import { environmentActivityLabel } from '../vocabulary/sandboxProgress';
 import { Badge } from '../ui/Badge';
 import { SandboxRuntimeUpdate } from './SandboxRuntimeUpdate';
 import { sandboxHasParkedRuntimeUpdate } from './parkedRuntimeUpdate';
 import { SandboxRetainedRecovery } from './SandboxRetainedRecovery';
-import { SandboxAdvanced } from './SandboxAdvanced';
 import { SandboxAlerts } from './SandboxAlerts';
 import { SandboxSections } from './SandboxSections';
 import { useSandboxPageNavigation } from './useSandboxPageNavigation';
@@ -114,8 +108,6 @@ export function SandboxPage({
     if (!canResume || resumeCheck?.request !== request) resumeCheck?.controller.abort();
     return () => resumeCheck?.controller.abort();
   }, [canResume, request, resumeCheck]);
-  const [advanced, setAdvanced] = useState(false);
-  const moreActions = useRef<HTMLButtonElement>(null);
   const runtimePanel = useRef<HTMLDivElement>(null);
   const sharingClient = stale ? undefined : client.resourceViews;
   const sharingAllowed = useSharingAllowed(sharingClient, { kind: 'sandbox', id: sandboxId });
@@ -132,7 +124,7 @@ export function SandboxPage({
     connectionScope?.viewerId === viewerId;
   const lifecycleReasonId = useId();
   const createReasonId = useId();
-  const { heading, activityTab, tab, selectTab, viewProgress } = useSandboxPageNavigation(
+  const { heading, progress, workspaces, tab, selectTab, viewProgress } = useSandboxPageNavigation(
     sandboxId,
     state.status,
     state.status === 'ready' ? state.sandbox : undefined,
@@ -339,7 +331,7 @@ export function SandboxPage({
         headingRef={heading}
         badge={
           <Badge tone={sandboxTone(sandbox)} live>
-            {sandboxLifecycleLabel(sandbox)}
+            {environmentActivityLabel(sandbox)}
           </Badge>
         }
         meta={<span>Shared environment for your Agents</span>}
@@ -349,7 +341,7 @@ export function SandboxPage({
               <Button
                 size="sm"
                 onClick={() => {
-                  selectTab('overview');
+                  selectTab('machine');
                   requestAnimationFrame(() => runtimePanel.current?.focus());
                 }}
               >
@@ -385,14 +377,13 @@ export function SandboxPage({
               </Button>
             ) : null}
             <MoreActions
-              anchorRef={moreActions}
               items={sandboxHeaderMenu(sandbox, permissions, actionContext, sharingAllowed)}
               onSelect={(id) => {
                 if (id === 'new_agent') onAction({ kind: 'new_agent', sandboxId });
                 else if (id === 'new_workspace') onAction({ kind: 'new_workspace', sandboxId });
                 else if (id === 'delete_sandbox') onAction({ kind: 'delete_sandbox', sandboxId });
                 else if (id === 'sharing') setSharingFor(sharingClient);
-                else if (id === 'technical_details') setAdvanced(true);
+                else if (id === 'machine') selectTab('machine');
               }}
             />
           </>
@@ -420,7 +411,7 @@ export function SandboxPage({
         pollError={pollError}
         stale={stale}
         heading={heading}
-        onViewProgress={tab === 'activity' ? undefined : viewProgress}
+        onViewProgress={viewProgress}
       />
       {viewerId !== undefined && sandbox.owner === viewerId && client.inspectSandboxRecovery ? (
         <SandboxRetainedRecovery
@@ -449,7 +440,8 @@ export function SandboxPage({
         createReason={childReason}
         runtime={runtime}
         selected={tab}
-        activityTab={activityTab}
+        progressRef={progress}
+        workspacesRef={workspaces}
         onSelect={selectTab}
         onAction={onAction}
         onNavigate={onNavigate}
@@ -481,16 +473,6 @@ export function SandboxPage({
           onClose={() => setSharingFor(undefined)}
         />
       )}
-      <Presence>
-        {advanced ? (
-          <SandboxAdvanced
-            client={client}
-            sandbox={sandbox}
-            onClose={() => setAdvanced(false)}
-            getReturnFocus={() => moreActions.current}
-          />
-        ) : null}
-      </Presence>
     </section>
   );
 }

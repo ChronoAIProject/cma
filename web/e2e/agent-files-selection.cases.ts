@@ -23,6 +23,11 @@ export function registerComputerFilesSelectionCases() {
       baseURL,
     }) => {
       const boundary = new LocalStartup();
+      boundary.sandbox = {
+        ...boundary.sandbox,
+        runtime_version: 'runtime-fixture',
+        lifecycle: { pause: { allowed: true }, revive: { allowed: false } },
+      };
       await boundary.route(page, baseURL!);
       const filesystem = await files(page, access !== 'reader');
       let accessUnavailable = false;
@@ -75,16 +80,11 @@ export function registerComputerFilesSelectionCases() {
           ),
         );
       }
-      let started!: () => void;
       let complete!: () => void;
-      const pending = new Promise<void>((resolve) => {
-        started = resolve;
-      });
       const completion = new Promise<void>((resolve) => {
         complete = resolve;
       });
-      await page.route('**/api/v1/agents/agt_contract/environment', async (route) => {
-        started();
+      await page.route(/\/api\/v1\/agents\/agt_contract\/environment(?:\?|$)/, async (route) => {
         await completion;
         await revalidation;
         if (unavailable) {
@@ -141,13 +141,22 @@ export function registerComputerFilesSelectionCases() {
       await page.setViewportSize({ width: 1440, height: 1000 });
       try {
         await page.goto('/agents/agt_contract');
-        await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
-        await pending;
+        const environmentRequest = page.waitForRequest(
+          /\/api\/v1\/agents\/agt_contract\/environment(?:\?|$)/,
+        );
         const computer = page.getByRole('complementary', { name: 'Agent computer' });
         const filesTab = computer.getByRole('tab', { name: 'Files' });
-        await filesTab.click();
+        if (access === 'owner') {
+          await page.getByRole('button', { name: 'Show Agent files', exact: true }).click();
+        } else {
+          await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+          await filesTab.click();
+        }
         await expect(filesTab).toHaveAttribute('aria-selected', 'true');
-        await expect(computer.getByText('Checking file access…')).toBeVisible();
+        await environmentRequest;
+        await expect(computer.getByRole('button', { name: 'New file', exact: true })).toHaveCount(
+          0,
+        );
         complete();
         if (unavailable) {
           await expect(computer.getByText('We couldn’t check file availability.')).toBeVisible();

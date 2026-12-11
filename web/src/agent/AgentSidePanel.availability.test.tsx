@@ -4,7 +4,6 @@ import { ApiError, createClient, type AgentEnvironment } from '@cma/client';
 import { CmaClientProvider } from '../api/context';
 import type { ReadOptions } from '../api/client';
 import { computerClient } from '../api/rest/computer';
-import { ArtifactPublicationScope } from '../resources/artifactRecovery';
 import { agentClient, AGENT_DETAIL } from '../test/agent';
 import { AgentSidePanel } from './AgentSidePanel';
 import {
@@ -218,7 +217,6 @@ it.each(['loading', 'failed', 'missing-detail', 'unsupported'] as const)(
           detail={mode === 'missing-detail' ? undefined : { ...AGENT_DETAIL, desktop: false }}
           onClose={vi.fn()}
           onAccessChanged={vi.fn()}
-          publicationScope={new ArtifactPublicationScope()}
         />
       </CmaClientProvider>,
     );
@@ -299,7 +297,7 @@ it('recovers all views on the existing visible 30-second refresh without enablin
   await act(async () => {});
   expect(fileClient.list).toHaveBeenCalledTimes(1);
   expect(currentTab().queryByText('We couldn’t check file availability.')).not.toBeInTheDocument();
-  view.rerender(panel(client, 'details'));
+  view.rerender(panel(client, null));
   view.rerender(panel(client));
   expect(fileClient.list).toHaveBeenCalledTimes(1);
   expect(configure).not.toHaveBeenCalled();
@@ -356,7 +354,7 @@ it('honors the owner retry header across first open and same-scope reopen', asyn
   await act(async () => {});
   fireEvent.focus(window);
   fireEvent.focus(window);
-  view.rerender(panel(client, 'details'));
+  view.rerender(panel(client, null));
   await act(() => vi.advanceTimersByTimeAsync(200));
   expect(fetch).toHaveBeenCalledTimes(1);
   view.rerender(panel(client));

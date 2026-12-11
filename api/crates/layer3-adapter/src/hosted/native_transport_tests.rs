@@ -49,6 +49,7 @@ struct State {
     wrong_owner: AtomicBool,
     duplicate_owned_pod: AtomicBool,
     restarted: AtomicBool,
+    stop_forwarders: tokio::sync::Notify,
     missing_incarnation: AtomicBool,
     hold_response: AtomicBool,
     hold_open_response: AtomicBool,
@@ -184,6 +185,27 @@ impl Fixture {
     async fn endpoint(&self) -> RuntimeEndpoint {
         self.transport.endpoint(&handle()).await.unwrap()
     }
+    async fn restart_container(&self) {
+        self.state.restarted.store(true, Ordering::SeqCst);
+        self.state.stop_forwarders.notify_waiters();
+        self.drained().await;
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let state = self.transport.state.lock().await;
+                if state
+                    .native_http
+                    .values()
+                    .all(|slot| !slot.has_idle_live_connection())
+                {
+                    break;
+                }
+                drop(state);
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("old exec streams must close on container restart");
+    }
     async fn drained(&self) {
         tokio::time::timeout(Duration::from_secs(2), async {
             while self.state.active.load(Ordering::SeqCst) != 0 {
@@ -245,13 +267,19 @@ async fn api_request(
         let token = state.runtimes.lock().unwrap()[name].clone();
         assert!(!text.contains(&token));
         if is_exec {
-            assert_eq!(
-                url.query_pairs()
-                    .filter(|(k, _)| k == "command")
-                    .map(|(_, v)| v.into_owned())
-                    .collect::<Vec<_>>(),
-                crate::runtime_control_relay::native_command()
-            );
+            let command: Vec<_> = url
+                .query_pairs()
+                .filter(|(key, _)| key == "command")
+                .map(|(_, value)| value.into_owned())
+                .collect();
+            if matches!(mode, Mode::SilentClose | Mode::ErrorChannel)
+                && state.opened.load(Ordering::SeqCst) != 0
+            {
+                assert_eq!(state.opened.load(Ordering::SeqCst), 1);
+                assert_eq!(command, crate::runtime_control_relay::command());
+            } else {
+                assert_eq!(command, crate::runtime_control_relay::native_command());
+            }
             let fields: std::collections::BTreeMap<_, _> = url.query_pairs().collect();
             assert_eq!(fields.get("container").map(|v| v.as_ref()), Some("runtime"));
             assert_eq!(fields.get("stdin").map(|v| v.as_ref()), Some("true"));
@@ -301,7 +329,10 @@ async fn api_request(
         let current = state.active.fetch_add(1, Ordering::SeqCst) + 1;
         state.peak_active.fetch_max(current, Ordering::SeqCst);
         let _active = Active(state.clone());
-        serve_forwarder(ws, mode, is_exec, state, token).await;
+        tokio::select! {
+            _ = state.stop_forwarders.notified() => {}
+            _ = serve_forwarder(ws, mode, is_exec, state.clone(), token) => {}
+        }
     } else {
         if matches!(mode, Mode::StallAfterOpen) && state.opened.load(Ordering::SeqCst) > 0 {
             std::future::pending::<()>().await;
@@ -309,11 +340,7 @@ async fn api_request(
         let body = if let Some(name) =
             path.strip_prefix("/apis/agents.x-k8s.io/v1beta1/namespaces/fixture/sandboxes/")
         {
-            let mut object = object(name);
-            if state.retained_evidence.load(Ordering::SeqCst) {
-                object["metadata"]["annotations"] = json!({"cma/runtime-generation":"1"});
-            }
-            object
+            object(name)
         } else if let Some(pod_path) = path.strip_prefix("/api/v1/namespaces/fixture/pods/") {
             state.pod_reads.fetch_add(1, Ordering::SeqCst);
             state.pod_get_reads.fetch_add(1, Ordering::SeqCst);

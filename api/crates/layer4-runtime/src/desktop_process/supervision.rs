@@ -166,7 +166,6 @@ impl Recovery {
     ) where
         Fut: Future<Output = crate::failure::Result<Option<DesktopProcess>>>,
     {
-        let initial_started = Instant::now();
         let mut next = Ok(Some(initial));
         let mut attempt = 0_u64;
         loop {
@@ -177,16 +176,6 @@ impl Recovery {
                         self.drive(&mut child, attempt, first_ready.take()).await;
                     let failed_at = Instant::now();
                     let delay = match &end {
-                        End::Exit | End::StartupTimeout
-                            if attempt == 0 && ready_since.is_none() =>
-                        {
-                            tracing::error!(
-                                elapsed_ms = initial_started.elapsed().as_millis(),
-                                "initial desktop did not become ready"
-                            );
-                            self.state.send_replace(State::Failed);
-                            None
-                        }
                         End::Exit | End::StartupTimeout => {
                             self.record_failure(failed_at, ready_since)
                         }

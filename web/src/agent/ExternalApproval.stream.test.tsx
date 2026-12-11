@@ -78,14 +78,16 @@ it('keeps at most one secondary live recovery notice during the approval wait', 
     ...waiting(),
     recovery: ['first', 'second'].map((id) => ({
       id,
-      title: 'Refreshing live updates…',
+      title: 'Live reply may be incomplete. Waiting for recorded output.',
       detail: 'Reconnect',
       runId: '1',
       clearsOn: 'live-update' as const,
     })),
   };
   render(<MessageStream conversation={state} onApproval={vi.fn()} />);
-  expect(screen.getAllByText('Refreshing live updates…')).toHaveLength(1);
+  expect(
+    screen.getAllByText('Live reply may be incomplete. Waiting for recorded output.'),
+  ).toHaveLength(1);
   expect(screen.getByRole('heading', { name: 'Waiting for your approval' })).toBeVisible();
 });
 

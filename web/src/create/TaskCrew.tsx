@@ -2,7 +2,6 @@ import type { NavigationState } from '../shell/navigation';
 import type { AppRoute } from '../routing/routes';
 import type { AssistantReplyPreview } from '../api/replyPreview';
 import { taskTitle } from '../shell/taskTitle';
-import { taskColor } from '../shell/taskGroups';
 import { activityLabel, agentListAction, agentSignal } from '../shell/treePresentation';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
@@ -52,7 +51,6 @@ export function TaskCrew({
                 agentListAction(agent.status, sandbox, presentation),
                 presentation.label,
                 32,
-                sandbox.color ?? taskColor(agent.id),
               )}
               {!commonStatus ? (
                 <Badge

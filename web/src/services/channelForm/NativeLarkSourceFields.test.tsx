@@ -1,16 +1,17 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ChannelEditor } from '../ChannelEditor';
+import { ChannelStudio } from '../studio/ChannelStudio';
 import {
   RelayCapabilitiesContext,
   nativeLarkUnavailable,
   type RelayDiscovery,
 } from '../RelayCapabilities';
-import { NodeFields, nodeCredentials } from './NodeFields';
-import { SourceFields } from './SourceFields';
-import { ChannelPolicyFields } from './ChannelPolicyFields';
+import { SourceRowWithFacts } from './studio.test-support';
+import { nodeCredentials } from '../studio/contracts/credentials';
+import { SourceFields } from '../studio/ConnectionPanel';
+import { ChannelPolicyFields } from './studio.test-support';
 import { channelRequest, credentialsPatch, defaultSource } from './model';
-import { validateRelayAuthoring } from './relayAuthoring';
+import { validateRelayAuthoring } from '../studio/contracts/sourceValidation';
 
 import {
   available,
@@ -230,13 +231,11 @@ it('discovers native controls and forms independently and explains the callback 
 it('gates producer selection and places all masked credentials beside the producer', () => {
   const view = (discovery: RelayDiscovery) => (
     <RelayCapabilitiesContext value={discovery}>
-      <NodeFields
-        draft={{ sources: [source] }}
+      <SourceRowWithFacts
+        value={{ sources: [source] }}
         onChange={vi.fn()}
-        credentials={{}}
-        onCredentials={vi.fn()}
-        section={{ kind: 'channel' }}
-        create
+        credentials={{ value: {}, onChange: vi.fn() }}
+        section={{ kind: 'producer', index: 0 }}
         sourceCount={0}
         denied={vi.fn()}
       />
@@ -287,7 +286,7 @@ it('submits one atomic rotation and clears confirmed secret fields', async () =>
   vi.stubGlobal('fetch', fetcher);
   render(
     <RelayCapabilitiesContext value={available}>
-      <ChannelEditor
+      <ChannelStudio
         channel={channel}
         section={{ kind: 'producer', index: 0 }}
         onDone={vi.fn()}

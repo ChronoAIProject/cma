@@ -460,7 +460,7 @@ async fn checked_file_read_sends_one_control_exchange_and_refuses_replaced_pod()
     assert!(matches!(response, Some(ResponseFrame::ReadAgentFile(_))));
     assert_eq!(control_requests(&fixture), 2);
     assert_eq!(authority.renewals.load(Ordering::SeqCst), 2);
-    fixture.state.restarted.store(true, Ordering::SeqCst);
+    fixture.restart_container().await;
     assert!(scope(
         authority,
         fixture

@@ -182,14 +182,9 @@ it.each(['ready', 'error'] as const)(
     expect(screen.getByText('The repository is ready.')).toBeVisible();
     await waitFor(() => expect(replay).toHaveBeenCalled());
     const liveSignal = replay.mock.lastCall![1].signal;
-    if (outcome === 'ready') {
-      fireEvent.click(screen.getByRole('button', { name: 'Show Agent computer' }));
-      fireEvent.click(screen.getByRole('tab', { name: 'Files' }));
-    } else {
-      fireEvent.click(screen.getByRole('button', { name: 'Show Agent details' }));
-    }
-    const selection = outcome === 'ready' ? 'Agent computer' : 'Agent details';
-    expect(screen.getByRole('complementary', { name: selection })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Show Agent computer' }));
+    if (outcome === 'ready') fireEvent.click(screen.getByRole('tab', { name: 'Files' }));
+    expect(screen.getByRole('complementary', { name: 'Agent computer' })).toBeVisible();
     const storedDraft = readAgentDraft('owner', 'agt_1');
     expect(storedDraft.content).toBe('Keep this unsent draft');
     const storedBytes = sessionStorage.getItem(agentDraftKey('owner', 'agt_1'));
@@ -253,7 +248,7 @@ it.each(['ready', 'error'] as const)(
       releaseAccess();
     });
     await waitFor(() => expect(replay.mock.calls.length).toBeGreaterThan(replays));
-    expect(screen.getByRole('complementary', { name: selection })).toBeVisible();
+    expect(screen.getByRole('complementary', { name: 'Agent computer' })).toBeVisible();
     if (outcome === 'ready')
       expect(screen.getByRole('tab', { name: 'Files' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('Keep this unsent draft');

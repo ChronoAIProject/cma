@@ -17,6 +17,7 @@ export interface TreeRowAction {
   readonly label: string;
   readonly icon: ReactNode;
   readonly danger?: boolean;
+  readonly quick?: boolean;
   readonly disabled?: boolean;
   readonly reason?: string;
   readonly route?: AppRoute;
@@ -244,6 +245,31 @@ export function TreeRow({
             {labelContent}
           </a>
         )}
+        {actions.some(({ quick }) => quick) ? (
+          <span className="tree-row__quick-actions">
+            {actions
+              .filter(({ quick }) => quick)
+              .map((action) => (
+                <button
+                  key={action.id}
+                  type="button"
+                  className="tree-row__menu"
+                  aria-label={`${action.label} ${actionTarget}`}
+                  title={action.reason ?? action.label}
+                  disabled={action.disabled}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') event.stopPropagation();
+                  }}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onAction?.(action.id);
+                  }}
+                >
+                  {action.icon}
+                </button>
+              ))}
+          </span>
+        ) : null}
         {actions.length === 0 ? null : (
           <Menu
             id={menuId}

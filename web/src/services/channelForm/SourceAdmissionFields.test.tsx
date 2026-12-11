@@ -1,9 +1,9 @@
 import { useState, type ComponentType } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
-import { ChannelPolicyFields } from './ChannelPolicyFields';
-import { SetupPolicy } from './SetupSections';
-import { SourceAdmissionFields } from './SourceAdmissionFields';
+import { ChannelPolicyFields } from './studio.test-support';
+import { SetupPolicy } from './studio.test-support';
+import { SourceAdmissionFields } from '../studio/AdmissionFields';
 import type { Fields } from './model';
 
 const admission = { type: 'allowlist', sender_ids: ['sender-z', '', 'sender-a'] };

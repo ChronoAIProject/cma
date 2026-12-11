@@ -136,8 +136,7 @@ async function setup(legacy = false) {
           accessUncertain={accessUncertain}
           lifecycleClient={fixture.client}
           controller={controller}
-          detailsOpen={false}
-          onDetailsOpenChange={() => {}}
+
           onNavigate={() => {}}
         />
       </CmaClientProvider>

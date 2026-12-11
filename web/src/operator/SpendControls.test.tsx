@@ -258,7 +258,7 @@ describe('admin spend controls', () => {
     const { client } = setup();
     render(<Operations client={client} capabilities={['read_activity_log']} />);
     await screen.findByRole('tab', { name: 'Activity' });
-    expect(screen.queryByRole('tab', { name: 'Platform settings' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Platform Settings' })).not.toBeInTheDocument();
     expect(screen.queryByText('Spend controls')).not.toBeInTheDocument();
     expect(client.admin.readSettings).not.toHaveBeenCalled();
   });

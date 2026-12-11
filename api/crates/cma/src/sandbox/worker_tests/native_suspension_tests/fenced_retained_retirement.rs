@@ -12,7 +12,7 @@ use crate::store::MongoSandboxStore;
 use layer2_core::sandbox::store::AgentLogStore;
 use layer2_core::sandbox::{AgentEffect, AgentLogKind, AgentWorkReceipt, SandboxCredentialSource};
 use layer2_core::{sandbox_shard_id, OutboxStatus};
-use mongodb::bson::{doc, DateTime, Document};
+use mongodb::bson::{doc, Document};
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
@@ -139,7 +139,7 @@ async fn verify_retirement_of_suspended_runtime(lose_response: bool) {
             owner: &active.owner,
             op_id: "fixture-retire-suspended-runtime",
             member: "fixture-retirer",
-            now_ms: DateTime::now().timestamp_millis(),
+            now_ms: store.outbox_debts().server_time_ms().await.unwrap(),
         })
         .await
         .unwrap()
@@ -191,7 +191,7 @@ async fn verify_retirement_of_suspended_runtime(lose_response: bool) {
         write_fence: receipt.op_fence,
     };
     let retention = Duration::from_secs(60);
-    let now_ms = DateTime::now().timestamp_millis();
+    let now_ms = store.outbox_debts().server_time_ms().await.unwrap();
     assert_eq!(
         store
             .publish_retirement(&target, now_ms, retention)
@@ -272,7 +272,7 @@ async fn verify_retirement_of_suspended_runtime(lose_response: bool) {
         let Err(crate::outbox::home::HomeReleaseFailure::Retry(error)) = first else {
             panic!("the lost provider delete must be retryable: {first:?}");
         };
-        let failed_at = DateTime::now().timestamp_millis();
+        let failed_at = writer.server_time_ms().await.unwrap();
         let retry_at = failed_at + 1;
         assert_eq!(
             writer
@@ -295,6 +295,7 @@ async fn verify_retirement_of_suspended_runtime(lose_response: bool) {
                 .unwrap(),
             RetirementPublication::Pending
         );
+        let retry_at = crate::sandbox::worker_tests::wait_for_outbox_due(&writer, retry_at).await;
         let due = writer.due_in(&[shard], retry_at, 8).await.unwrap();
         let [retry] = due.as_slice() else {
             panic!("exact original Home must retry")
@@ -317,12 +318,20 @@ async fn verify_retirement_of_suspended_runtime(lose_response: bool) {
             .await
             .unwrap();
         writer
-            .finish_claim(&replacement, evidence, DateTime::now().timestamp_millis())
+            .finish_claim(
+                &replacement,
+                evidence,
+                writer.server_time_ms().await.unwrap(),
+            )
             .await
             .unwrap()
     } else {
         writer
-            .finish_claim(&claim, first.unwrap(), DateTime::now().timestamp_millis())
+            .finish_claim(
+                &claim,
+                first.unwrap(),
+                writer.server_time_ms().await.unwrap(),
+            )
             .await
             .unwrap()
     };
@@ -340,7 +349,7 @@ async fn verify_retirement_of_suspended_runtime(lose_response: bool) {
     }
     assert!(matches!(
         store
-            .publish_retirement(&target, DateTime::now().timestamp_millis(), retention)
+            .publish_retirement(&target, writer.server_time_ms().await.unwrap(), retention)
             .await
             .unwrap(),
         RetirementPublication::Retired { .. }

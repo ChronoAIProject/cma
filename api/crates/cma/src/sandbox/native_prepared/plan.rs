@@ -47,13 +47,17 @@ impl PreparedPlans {
         &self,
         lane: WarmPoolLane,
         image: &str,
+        capacity: layer3_adapter::SandboxCapacity,
     ) -> Result<Option<NativePreparedPlan>, String> {
         let plan = match lane {
             WarmPoolLane::Agent => &self.agent,
             WarmPoolLane::Machine => &self.machine,
         };
         plan.as_ref()
-            .map(|plan| plan.for_runtime(image).map_err(|error| error.to_string()))
+            .map(|plan| {
+                plan.for_runtime(image, capacity)
+                    .map_err(|error| error.to_string())
+            })
             .transpose()
     }
 }

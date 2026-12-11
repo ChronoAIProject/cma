@@ -6,7 +6,7 @@ use cma_am_mongo_primitives::guarded::{
 };
 use futures_util::TryStreamExt as _;
 use layer2_core::warm_pool::{
-    pool_shard_id, validate_status_transition, PoolOpKind, PoolOpLease, WarmPoolLane, WarmPoolMode,
+    pool_shard_id, validate_status_transition, PoolOpKind, PoolOpLease, WarmPoolMode,
     WarmPoolStatus, WarmPoolTarget, DEFAULT_COLD_IDLE_TTL_MS,
 };
 use mongodb::bson::{doc, Bson, Document};
@@ -20,7 +20,7 @@ use super::{
     ReconcileObservation, WarmPoolTargetDoc, WarmPoolV2StoreError,
 };
 
-const NON_RETIRED_STATUSES: [&str; 4] = ["preparing", "active", "draining", "removing"];
+use super::NON_RETIRED_STATUSES;
 
 impl MongoWarmPoolV2Store {
     pub(super) async fn tx_ensure_on_demand_cold_target_impl(
@@ -116,21 +116,25 @@ impl MongoWarmPoolV2Store {
                     .await?
                     .ok_or(WarmPoolV2StoreError::NotFound)?;
                 let current = decode_target(&raw)?;
-                if current.target.status != input.from {
+                if current.revision != input.expected_revision
+                    || current.target.status != input.from
+                {
                     return Ok(TransitionOutcome::Superseded);
                 }
                 validate_status_transition(input.from, input.to, current.target.active_claims)?;
 
-                let mut predicate = if input.to.requires_zero_active_claims() {
-                    doc! { "active_claims": 0_i64 }
-                } else {
-                    Document::new()
-                };
+                // Historical documents can omit revision; decode_target reads them as revision one.
+                let mut predicate =
+                    doc! { "revision": raw.get("revision").cloned().unwrap_or(Bson::Null) };
+                if input.to.requires_zero_active_claims() {
+                    predicate.insert("active_claims", 0_i64);
+                }
                 // Removal waits until no admitted provider reconcile is recorded.
                 if matches!(input.to, WarmPoolStatus::Removing | WarmPoolStatus::Retired) {
                     predicate.insert(PERMIT_FIELD, doc! { "$exists": false });
                 }
                 let mut set_doc = doc! {
+                    "revision": super::documents::next_revision(input.expected_revision)?,
                     "status": input.to.as_str(),
                     "updated_at_ms": input.now_ms,
                 };
@@ -143,10 +147,7 @@ impl MongoWarmPoolV2Store {
                 ) {
                     set_doc.insert("target_replicas", 0_i64);
                 }
-                let update = doc! {
-                    "$set": set_doc,
-                    "$inc": { "revision": 1_i64 },
-                };
+                let update = doc! { "$set": set_doc };
 
                 match input.expected_fence {
                     Some(fence) if input.to == WarmPoolStatus::Retired => {
@@ -325,6 +326,7 @@ impl MongoWarmPoolV2Store {
                             settle,
                             &settled,
                             observation.now_ms,
+                            None,
                         )
                         .await?;
                     }
@@ -471,29 +473,5 @@ impl MongoWarmPoolV2Store {
     ) -> Result<Option<WarmPoolTargetDoc>, WarmPoolV2StoreError> {
         let raw = self.targets.find_one(doc! { "_id": pool_id }).await?;
         raw.as_ref().map(decode_target).transpose()
-    }
-
-    pub(super) async fn list_targets_for_admin_impl(
-        &self,
-        lane: Option<WarmPoolLane>,
-        include_retired: bool,
-    ) -> Result<Vec<WarmPoolTargetDoc>, WarmPoolV2StoreError> {
-        let mut filter = Document::new();
-        if let Some(lane) = lane {
-            filter.insert("lane_machine", lane.is_machine());
-        }
-        if !include_retired {
-            filter.insert("status", doc! { "$in": NON_RETIRED_STATUSES });
-        }
-        let mut cursor = self
-            .targets
-            .find(filter)
-            .sort(doc! { "lane_machine": 1, "release_seq": -1, "_id": 1 })
-            .await?;
-        let mut rows = Vec::new();
-        while let Some(doc) = cursor.try_next().await? {
-            rows.push(decode_target(&doc)?);
-        }
-        Ok(rows)
     }
 }

@@ -31,9 +31,11 @@ function driftPool(overrides: Partial<WarmPoolView> = {}): WarmPoolView {
   };
 }
 
-function listResponse(items: readonly WarmPoolView[]) {
+function listResponse(items: readonly WarmPoolView[], standardId = items[0]!.id) {
   return {
     items: [...items],
+    default_selectable_pool_id: standardId,
+    machine_selectable_pool_id: items.find((item) => item.machine)?.id ?? null,
     default_cpu_millis: 1000,
     default_memory_mib: 4096,
     default_config_sha256: warmPool.config_sha256,
@@ -337,7 +339,7 @@ describe('warm pool Retry now, watermark reconciliation, subreason, and unique a
     const unknownDrift = driftPool({
       id: 'wp_drift_unknown',
       revision: 4,
-      target_replicas: 0,
+      target_replicas: 1,
       provider_target_replicas: undefined,
       ready_replicas: null,
     });
@@ -360,8 +362,8 @@ describe('warm pool Retry now, watermark reconciliation, subreason, and unique a
     const input = within(row).getByLabelText(/^Ready Sandbox target/) as HTMLInputElement;
     const updateButton = within(row).getByRole('button', { name: /^Update target/ });
 
-    // Non-zero is disallowed when live count is unknown; same-value 0 IS enabled.
-    expect(updateButton).toBeEnabled();
+    // An unknown live count permits only an explicit drain to zero.
+    expect(updateButton).toBeDisabled();
     fireEvent.change(input, { target: { value: '2' } });
     expect(updateButton).toBeDisabled();
     fireEvent.change(input, { target: { value: '0' } });
@@ -446,7 +448,7 @@ describe('warm pool Retry now, watermark reconciliation, subreason, and unique a
         error: 'Provider timeout',
       },
     ];
-    client.admin.listWarmPools.mockResolvedValue(listResponse(items));
+    client.admin.listWarmPools.mockResolvedValue(listResponse(items, items[1]!.id));
 
     render(<WarmPools client={client} />);
     await screen.findByRole('table', { name: 'Shared desktop pool' });
@@ -458,7 +460,7 @@ describe('warm pool Retry now, watermark reconciliation, subreason, and unique a
           (button.textContent ?? '').trim(),
         ),
       );
-    expect(actionButtons.length).toBeGreaterThanOrEqual(9);
+    expect(actionButtons.length).toBeGreaterThanOrEqual(8);
     const buttonNames = actionButtons.map((button) =>
       (button.getAttribute('aria-label') ?? button.textContent ?? '').trim(),
     );
@@ -469,7 +471,7 @@ describe('warm pool Retry now, watermark reconciliation, subreason, and unique a
       expect(accessible.startsWith(`${visible} for `)).toBe(true);
     }
     expect(buttonNames).toContain(
-      'Update target for Standard, cma-runtime 1.4.0, 1000 millicores / 4096 MiB, pool 1111aaaa',
+      'Disable pool for Standard, cma-runtime 1.4.0, 1000 millicores / 4096 MiB, pool 1111aaaa',
     );
     expect(buttonNames).toContain(
       'Reconcile watermark for Standard, cma-runtime 1.4.0, 1000 millicores / 4096 MiB, pool 2222bbbb',
@@ -482,7 +484,7 @@ describe('warm pool Retry now, watermark reconciliation, subreason, and unique a
     );
 
     const targetInputs = screen.getAllByLabelText(/^Ready Sandbox target for /);
-    expect(targetInputs).toHaveLength(3);
+    expect(targetInputs).toHaveLength(2);
     const inputNames = targetInputs.map((input) => input.getAttribute('aria-label')!);
     expect(new Set(inputNames).size).toBe(inputNames.length);
   });

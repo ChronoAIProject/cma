@@ -20,6 +20,7 @@ use super::ports::{
 };
 
 mod dispatch;
+mod legacy;
 
 /// What one target evaluation did.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -137,8 +138,21 @@ impl PoolTargetReconciler {
             "evaluating warm pool v2 target"
         );
         metrics::record_target(record, observation, now_ms);
+        // Old operator definitions can only drain. An ambiguous legacy choice stays visible
+        // for the operator to disable; it must never prepare or claim new capacity.
+        if record.target.mode == WarmPoolMode::OperatorCustom
+            && matches!(
+                record.target.status,
+                WarmPoolStatus::Preparing | WarmPoolStatus::Active
+            )
+        {
+            return self.reconcile_legacy(record, lanes, now_ms).await;
+        }
         let step = match record.target.status {
-            WarmPoolStatus::Preparing => self.prepare(record, observation, member, now_ms).await,
+            WarmPoolStatus::Preparing => {
+                self.prepare(record, observation, lanes, member, now_ms)
+                    .await
+            }
             WarmPoolStatus::Active => self.serve(record, observation, member, now_ms).await,
             WarmPoolStatus::Draining => {
                 self.drain(record, observation, lanes, member, now_ms).await
@@ -156,6 +170,7 @@ impl PoolTargetReconciler {
         &self,
         record: &PoolTargetRecord,
         observation: Option<PoolObservation>,
+        lanes: &[LaneRelease],
         member: &str,
         now_ms: i64,
     ) -> Result<PoolStep, WarmPoolV2Error> {
@@ -171,10 +186,10 @@ impl PoolTargetReconciler {
             return Ok(PoolStep::Steady);
         }
         if needs_converge(record, observation, target.target_replicas) {
-            let kind = match target.mode {
-                WarmPoolMode::LaneDefault => PoolOpKind::PrepareCandidate,
-                WarmPoolMode::OperatorCustom => PoolOpKind::ResizePool,
-                WarmPoolMode::OnDemandCold => PoolOpKind::EnsureColdPool,
+            let kind = if target.mode == WarmPoolMode::OnDemandCold {
+                PoolOpKind::EnsureColdPool
+            } else {
+                PoolOpKind::PrepareCandidate
             };
             return Ok(self
                 .converge(record, false, kind, member, now_ms)
@@ -184,7 +199,11 @@ impl PoolTargetReconciler {
         // A lane default stays prepared until its lane controller promotes it.
         let provisioned =
             observation.is_some_and(|observed| observed.observed && !observed.deleting);
-        if target.mode == WarmPoolMode::LaneDefault || !provisioned {
+        let selected = lanes.iter().any(|lane| {
+            lane.lane == target.lane()
+                && lane.active_default_pool_id.as_deref() == Some(target.pool_id.as_str())
+        });
+        if (target.mode == WarmPoolMode::LaneDefault && !selected) || !provisioned {
             return Ok(PoolStep::Steady);
         }
         self.advance(
@@ -319,6 +338,7 @@ impl PoolTargetReconciler {
                         pool_id,
                         from: WarmPoolStatus::Removing,
                         to: WarmPoolStatus::Retired,
+                        expected_revision: held.revision,
                         expected_op_fence: Some(lease.op_fence),
                         retire_eligible_after_ms: None,
                         now_ms,
@@ -419,6 +439,7 @@ impl PoolTargetReconciler {
                 pool_id: &target.pool_id,
                 from: target.status,
                 to,
+                expected_revision: record.revision,
                 expected_op_fence: target.op_lease.as_ref().map(|lease| lease.op_fence),
                 retire_eligible_after_ms,
                 now_ms,

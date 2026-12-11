@@ -1,150 +1,154 @@
-import { useState, type ReactNode } from 'react';
-import type { SandboxDetail, SandboxProfileSettings } from '../api/types';
-import { Button } from '../ui/Button';
-import { codexProviderName } from '../profiles/modelProvider';
-import { Resources } from '../agent/Resources';
+import { useState } from 'react';
+import type { SandboxDetail } from '../api/types';
+import { agentDisplayTitle } from '../agent/presentation';
+import type { AppRoute } from '../routing/routes';
+import { ResourceLink } from '../resources/ResourceLink';
 import type { SandboxContents } from '../resources/retainedOwnerViews';
-import { sandboxCheckpointCaptureHeld } from './lifecycle';
+import { ReferenceLink } from '../profiles/ReferenceLink';
+import { Button } from '../ui/Button';
+import { IconPlusOutline16 } from '../ui/icons';
+import type { TreeAction, TreePermissions } from '../shell/Tree';
+import { SkeletonRows } from '../ui/Skeleton';
+import { sandboxChildrenReadable } from './lifecycle';
+import { SandboxChildBadge } from './SandboxChildBadge';
+import { optionalSandboxServices } from './SandboxAccess';
+import type { SandboxTab } from './sandboxTabRoute';
 
-/**
- * The Overview tab: the runtime, live machine resources and the facts of the
- * environment Agents run in — the shared style contracts
- */
+const taskPreviewLimit = 5;
+
 export function SandboxOverview({
   sandbox,
   contents,
-  settings,
-  settingsLoaded,
+  stale,
+  permissions,
+  createReason,
+  onAction,
   onRetry,
-  runtime,
-  busy,
-  stale = false,
-  onAlwaysOnChange,
+  onSelect,
+  onNavigate,
 }: {
   readonly sandbox: SandboxDetail;
   readonly contents?: SandboxContents;
-  readonly settings?: SandboxProfileSettings;
-  readonly settingsLoaded: boolean;
+  readonly stale: boolean;
+  readonly permissions: TreePermissions;
+  readonly createReason?: string;
+  readonly onAction: (action: TreeAction) => void;
   readonly onRetry: () => void;
-  /** The owner's Runtime card, when the public update projection is available. */
-  readonly runtime?: ReactNode;
-  readonly busy: boolean;
-  readonly stale?: boolean;
-  readonly onAlwaysOnChange?: (alwaysOn: boolean) => Promise<void>;
+  readonly onSelect: (tab: SandboxTab) => void;
+  readonly onNavigate: (route: AppRoute) => void;
 }) {
-  const [alwaysOnBusy, setAlwaysOnBusy] = useState(false);
-  const [alwaysOnError, setAlwaysOnError] = useState<string>();
-  const resourceAgent = contents?.agents.find((agent) => agent.status !== 'deleted');
-  const workspaces = sandbox.workspaces.filter((workspace) => workspace.status !== 'removed');
+  const [showAll, setShowAll] = useState(false);
+  const tasks = contents?.workspaces.flatMap((workspace) =>
+    workspace.agents
+      .filter((agent) => agent.status !== 'deleted')
+      .map((agent) => ({ agent, workspace })),
+  );
+  const tools = optionalSandboxServices(sandbox, contents);
+  const directories = sandbox.workspaces.filter(({ status }) => status !== 'removed').length;
+  const workspacePath = directories === 1 ? contents?.workspaces[0]?.path : undefined;
   return (
     <>
-      {runtime}
-      <section className="sandbox-page__band">
-        {onAlwaysOnChange === undefined ? null : (
-          <div>
-            <h2>Sandbox controls</h2>
-            <h3>Always on</h3>
-            <p className="sandbox-page__hint">
-              {sandbox.alwaysOn === true
-                ? 'An administrator approved Always on, so automatic pause skips this Sandbox.'
-                : 'Always on is off. Only an administrator can approve an exception.'}
-            </p>
-            {sandbox.alwaysOn === true ? (
-              <Button
-                size="sm"
-                disabled={alwaysOnBusy || busy || stale}
-                onClick={() => {
-                  setAlwaysOnBusy(true);
-                  setAlwaysOnError(undefined);
-                  void onAlwaysOnChange(false)
-                    .catch((error: unknown) => {
-                      setAlwaysOnError(
-                        error instanceof Error ? error.message : 'Could not turn off Always on.',
-                      );
-                    })
-                    .finally(() => setAlwaysOnBusy(false));
-                }}
-              >
-                Turn off Always on
+      <section className="sandbox-page__band" aria-label="Tasks">
+        <div className="sandbox-page__toolbar">
+          <h2>Tasks</h2>
+          {permissions.createAgent ? (
+            <Button
+              size="sm"
+              icon={<IconPlusOutline16 />}
+              disabled={createReason !== undefined}
+              title={createReason}
+              onClick={() => onAction({ kind: 'new_agent', sandboxId: sandbox.id })}
+            >
+              New task
+            </Button>
+          ) : null}
+        </div>
+        {stale ? <p>This is the last confirmed status. Refresh to check again.</p> : null}
+        {!sandboxChildrenReadable(sandbox) ? (
+          <p>Tasks appear when the environment is ready.</p>
+        ) : tasks === undefined ? (
+          <SkeletonRows rows={2} label="Loading tasks" />
+        ) : (
+          <>
+            {contents?.failed ? (
+              <p>
+                Some tasks could not be loaded.{' '}
+                <Button size="sm" onClick={onRetry}>
+                  Try again
+                </Button>
+              </p>
+            ) : tasks.length === 0 ? (
+              <p>No tasks yet</p>
+            ) : null}
+            <ul className="sandbox-table__agents sandbox-overview__tasks">
+              {(showAll ? tasks : tasks.slice(0, taskPreviewLimit)).map(({ agent, workspace }) => (
+                <li key={agent.id}>
+                  <div className="sandbox-table__agent">
+                    <ResourceLink
+                      route={{ kind: 'agent', agentId: agent.id }}
+                      onNavigate={onNavigate}
+                    >
+                      {agentDisplayTitle(agent)}
+                    </ResourceLink>
+                    <SandboxChildBadge sandbox={sandbox} status={agent.status} agent={agent} />
+                  </div>
+                  {directories > 1 ? (
+                    <span className="sandbox-page__hint">{workspace.name}</span>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+            {tasks.length > taskPreviewLimit ? (
+              <Button size="sm" onClick={() => setShowAll((current) => !current)}>
+                {showAll ? 'Show fewer tasks' : 'View all tasks'}
               </Button>
             ) : null}
-            {alwaysOnError === undefined ? null : <p role="alert">{alwaysOnError}</p>}
-          </div>
+          </>
         )}
       </section>
-      <section className="sandbox-page__band">
-        <h2>Machine resources</h2>
-        <p className="sandbox-page__hint">
-          How much memory, processing power and network the Agent’s computer is using.
-        </p>
-        {sandbox.status === 'retired' ? (
-          <p>This environment is no longer running. Live resource usage is no longer available.</p>
-        ) : sandbox.status === 'retiring' ? (
-          <p>Live resource usage is unavailable while this environment is retiring.</p>
-        ) : resourceAgent === undefined ? (
-          <p>Resources are available when this Sandbox has an Agent.</p>
-        ) : (
-          <Resources
-            agentId={resourceAgent.id}
-            sandboxId={sandbox.id}
-            availability={
-              sandbox.status === 'active' &&
-              sandbox.runtimeVersion &&
-              !busy &&
-              !stale &&
-              sandbox.lifecycle !== undefined &&
-              !sandboxCheckpointCaptureHeld(sandbox) &&
-              !sandbox.lifecycle.operation
-                ? { state: 'live', runtimeVersion: sandbox.runtimeVersion }
-                : sandbox.status === 'paused'
-                  ? {
-                      state: 'paused',
-                      notice: 'Sandbox paused. Live resources resume when it is active.',
-                    }
-                  : {
-                      state: 'unavailable',
-                      notice: 'Live resources will be available when the Sandbox is active.',
-                    }
-            }
-          />
-        )}
-      </section>
-      <section className="sandbox-page__band">
-        <h2>Environment</h2>
-        <dl>
+      <section className="sandbox-page__band" aria-label="Tools and skills summary">
+        <h2>Tools &amp; Skills</h2>
+        <div className="sandbox-overview__summary">
           <div>
-            <dt>Owner</dt>
-            <dd>{sandbox.ownerName?.trim() || 'Name unavailable'}</dd>
+            <h3>Authorized tools</h3>
+            {tools === undefined ? (
+              <p>Access not yet confirmed</p>
+            ) : tools.length ? (
+              <ul className="sandbox-page__references">
+                {tools.map((id) => (
+                  <li key={id}>
+                    <ReferenceLink kind="service" id={id} />
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p>No optional tools</p>
+            )}
           </div>
-          <div>
-            <dt>Model access</dt>
-            <dd>
-              {settings === undefined
-                ? settingsLoaded
-                  ? 'Unavailable'
-                  : 'Loading'
-                : codexProviderName(settings.modelAccess)}
-            </dd>
-          </div>
-          <div>
-            <dt>Workspaces</dt>
-            <dd>
-              {workspaces.length} of {sandbox.limits.maxWorkspaces}
-            </dd>
-          </div>
-          <div>
-            <dt>Agents per workspace</dt>
-            <dd>Up to {sandbox.limits.maxAgentsPerWorkspace}</dd>
-          </div>
-        </dl>
-        {settingsLoaded && settings === undefined ? (
-          <p>
-            Agent access settings could not be loaded.{' '}
-            <Button size="sm" onClick={onRetry}>
-              Try again
+          <div className="sandbox-page__toolbar">
+            <h3>Skills</h3>
+            <Button size="sm" onClick={() => onSelect('tools')}>
+              Manage tools and skills
             </Button>
-          </p>
-        ) : null}
+          </div>
+        </div>
+      </section>
+      <section className="sandbox-page__band" aria-label="Machine summary">
+        <div className="sandbox-page__toolbar">
+          <h2>Machine</h2>
+          <Button size="sm" onClick={() => onSelect('machine')}>
+            Machine details
+          </Button>
+        </div>
+        <p>
+          {workspacePath ? (
+            <code>{workspacePath}</code>
+          ) : (
+            <>
+              {directories} {directories === 1 ? 'Workspace' : 'Workspaces'}
+            </>
+          )}
+        </p>
       </section>
     </>
   );

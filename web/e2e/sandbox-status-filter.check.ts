@@ -92,7 +92,6 @@ for (const [width, height, entry] of [
     fixture.expectNoEffects();
   });
 }
-
 test('LOCAL distinct lifecycle states preserve filters through Tasks, reload and clear', async ({
   page,
   baseURL,
@@ -113,7 +112,9 @@ test('LOCAL distinct lifecycle states preserve filters through Tasks, reload and
     await expect(group.locator('.resource-tree__count')).toHaveText('1');
     await expect(group.getByRole('treeitem')).toHaveCount(1);
     await expect(group.getByRole('treeitem')).toContainText(`${status.toLowerCase()} fixture`);
-    await expect(group.locator('.tree-row__state')).toHaveText(status);
+    await expect(group.locator('.tree-row__state')).toHaveText(
+      status === 'Provisioning' ? 'Starting' : status,
+    );
     await expect(
       page.getByRole('button', { name: 'Filter', exact: true }),
     ).toHaveAccessibleDescription(status);
@@ -198,7 +199,6 @@ for (const scope of ['Shared', 'Synthetic research (Organization)']) {
     fixture.expectNoEffects();
   });
 }
-
 test('LOCAL corrupt or unavailable storage keeps safe, usable filters', async ({
   page,
   baseURL,
@@ -329,9 +329,13 @@ for (const scope of ['Personal', 'Shared', 'Synthetic research (Organization)'])
     await page.goto('/agent-manager');
     await environments(page);
     if (scope !== 'Personal') await choose(page, 'Navigation scope', scope);
+    await page.getByRole('button', { name: 'Expand Paused sandboxes', exact: true }).click();
+    await page
+      .getByRole('button', { name: 'Expand Idle · No tasks sandboxes', exact: true })
+      .click();
     for (const [label, count] of [
-      ['Live', 2],
-      ['Changing', 7],
+      ['Active', 8],
+      ['Idle · No tasks', 1],
       ['Paused', 1],
       ['Needs attention', 2],
     ] as const) {
@@ -339,15 +343,13 @@ for (const scope of ['Personal', 'Shared', 'Synthetic research (Organization)'])
       await expect(region.locator('.resource-tree__count')).toHaveText(String(count));
       await expect(region.locator('[role="treeitem"][aria-level="1"]')).toHaveCount(count);
     }
-    const live = page.getByRole('tree', { name: 'Live sandboxes', exact: true });
-    await expect(live).not.toContainText('failed');
-    await expect(live).not.toContainText('operation fixture');
-    const liveRows = live.locator('[role="treeitem"][aria-level="1"]');
-    await expect(liveRows).toHaveCount(2);
-    const liveNames = await liveRows.allTextContents();
+    const active = page.getByRole('tree', { name: 'Active sandboxes', exact: true });
+    await expect(active).not.toContainText('failed');
+    await expect(active).toContainText('operation fixture');
     await choose(page, 'Sandbox status filter', 'Live');
-    await expect(liveRows).toHaveCount(2);
-    expect(await liveRows.allTextContents()).toEqual(liveNames);
+    const live = page.getByRole('tree', { name: 'Live sandboxes', exact: true });
+    await expect(live.getByRole('treeitem', { level: 1 })).toHaveCount(2);
+    await expect(live).not.toContainText('operation fixture');
     await page.getByRole('button', { name: 'Sandbox status filter' }).click();
     const updateOption = page.getByRole('option', { name: 'Updating runtime', exact: true });
     await expect(updateOption).toHaveCount(1);
@@ -356,17 +358,16 @@ for (const scope of ['Personal', 'Shared', 'Synthetic research (Organization)'])
     await expect(updating.locator('.resource-tree__count')).toHaveText('2');
     await expect(updating.getByText('runtime update before status publish')).toBeVisible();
     await expect(updating.getByText('rotating fixture', { exact: true })).toBeVisible();
-    await expect(updating.locator('.tree-row__state')).toHaveText([
-      'Updating runtime',
-      'Updating runtime',
-    ]);
+    await expect(updating.locator('.tree-row__state')).toHaveText(
+      Array(2).fill('Updating environment'),
+    );
     await choose(page, 'Sandbox status filter', 'Paused');
     await expect(
       page.getByRole('tree', { name: 'Paused sandboxes' }).getByRole('treeitem'),
     ).toContainText('paused fixture');
     await expect(page.getByText('retired fixture', { exact: true })).toHaveCount(0);
     await page
-      .getByText('Cleaning up 1 sandboxes', { exact: true })
+      .getByText('Cleaning up 1 sandbox', { exact: true })
       .filter({ visible: true })
       .click();
     await expect(
@@ -380,7 +381,7 @@ for (const scope of ['Personal', 'Shared', 'Synthetic research (Organization)'])
     ).toHaveText('2');
     await expect(page.getByRole('tree')).toHaveCount(1);
     await page.getByRole('button', { name: 'Clear filters' }).click();
-    const changing = page.getByRole('tree', { name: 'Changing sandboxes', exact: true });
+    const changing = page.getByRole('tree', { name: 'Active sandboxes', exact: true });
     const rows = changing.getByRole('treeitem');
     await rows.first().focus();
     await page.keyboard.press('ArrowDown');
@@ -419,6 +420,9 @@ test('LOCAL observed lifecycle transitions move a focused Sandbox exactly once w
   const row = page
     .getByRole('treeitem')
     .filter({ has: page.getByText('Moving fixture', { exact: true }) });
+  const idle = page.getByRole('button', { name: 'Expand Idle · No tasks sandboxes' });
+  if (await idle.isVisible()) await idle.click();
+  await page.getByRole('button', { name: 'Expand Paused sandboxes', exact: true }).click();
   await row.focus();
   const moving = fixture.sandboxes[index]!;
   fixture.sandboxes[index] = {
@@ -434,22 +438,20 @@ test('LOCAL observed lifecycle transitions move a focused Sandbox exactly once w
   };
   await page.clock.runFor(15_100);
   await expect(
-    page.getByRole('tree', { name: 'Changing sandboxes' }).getByText('Moving fixture'),
+    page.getByRole('tree', { name: 'Active sandboxes' }).getByText('Moving fixture'),
   ).toBeVisible();
-  await expect(row).toContainText('Updating runtime');
+  await expect(row).toContainText('Updating environment');
   await expect(row).toHaveCount(1);
   await expect(row).toBeFocused();
   fixture.sandboxes[index] = moving;
   await page.clock.runFor(15_100);
-  await expect(
-    page.getByRole('tree', { name: 'Live sandboxes' }).getByText('Moving fixture'),
-  ).toBeVisible();
+  await expect(row.getByText('Moving fixture')).toBeVisible();
   await expect(row).toHaveCount(1);
   for (const [status, label] of [
-    ['pausing', 'Changing'],
+    ['pausing', 'Active'],
     ['paused', 'Paused'],
-    ['reviving', 'Changing'],
-    ['active', 'Live'],
+    ['reviving', 'Active'],
+    ['active', 'Idle · No tasks'],
     ['failed', 'Needs attention'],
   ] as const) {
     fixture.sandboxes[index] = { ...fixture.sandboxes[index]!, status };
@@ -491,7 +493,7 @@ test('LOCAL rejects an unknown wire status with a safe error before rendering an
   await expect(
     page.getByRole('complementary', { name: 'Application navigation' }).getByRole('alert'),
   ).toContainText('The Sandbox hierarchy could not be loaded.');
-  await expect(page.getByRole('tree', { name: 'Live sandboxes' })).toHaveCount(0);
+  await expect(page.getByRole('tree', { name: 'Active sandboxes' })).toHaveCount(0);
   await expect(page.getByText('Unknown fixture', { exact: true })).toHaveCount(0);
   fixture.expectNoEffects();
 });

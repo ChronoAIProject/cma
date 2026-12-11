@@ -49,8 +49,7 @@ function setup(overrides: Partial<React.ComponentProps<typeof AgentSurface>> = {
     viewerId: 'owner',
     controller: controller(),
     accessAuthorized: true,
-    detailsOpen: false,
-    onDetailsOpenChange: vi.fn(),
+
     onNavigate: vi.fn(),
     ...overrides,
   };

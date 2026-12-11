@@ -111,7 +111,7 @@ describe('SandboxDetail Always on control', () => {
 
 describe('SandboxDetail lifecycle status presentation', () => {
   it.each(['active', 'paused'] as const)(
-    'shows Runtime update needs attention after rollback to %s',
+    'shows Update needs attention after rollback to %s',
     async (status) => {
       const client = operatorClient();
       const parked: AdminSandboxDetail = {
@@ -134,10 +134,10 @@ describe('SandboxDetail lifecycle status presentation', () => {
 
       render(<SandboxDetail client={client} id={detail.sandbox.id} onClose={vi.fn()} />);
 
-      const badge = await screen.findByText('Runtime update needs attention');
+      const badge = await screen.findByText('Update needs attention');
       expect(badge).toBeVisible();
       expect(badge.closest('.badge')).toHaveAttribute('data-tone', 'error');
-      expect(screen.queryByText('Updating runtime')).not.toBeInTheDocument();
+      expect(screen.queryByText('Updating environment')).not.toBeInTheDocument();
       expect(screen.queryByText(status)).not.toBeInTheDocument();
     },
   );
@@ -174,9 +174,9 @@ describe('SandboxDetail lifecycle status presentation', () => {
 
     render(<SandboxDetail client={client} id={detail.sandbox.id} onClose={vi.fn()} />);
 
-    const badge = await screen.findByText('Updating runtime');
+    const badge = await screen.findByText('Updating environment');
     expect(badge.closest('.badge')).toHaveAttribute('data-tone', 'active');
-    expect(screen.queryByText('Runtime update needs attention')).not.toBeInTheDocument();
+    expect(screen.queryByText('Update needs attention')).not.toBeInTheDocument();
   });
 
   it('shows canonical badges for active update, live, and failed sandboxes', async () => {
@@ -208,13 +208,13 @@ describe('SandboxDetail lifecycle status presentation', () => {
       'aria-live',
       'polite',
     );
-    expect((await screen.findByText('Updating runtime')).closest('.badge')).toHaveAttribute(
+    expect((await screen.findByText('Updating environment')).closest('.badge')).toHaveAttribute(
       'data-tone',
       'active',
     );
     expect(screen.queryByRole('status', { name: 'Loading details' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Refresh details' }));
-    expect((await screen.findByText('Live')).closest('.badge')).toHaveAttribute(
+    expect((await screen.findByText('Running')).closest('.badge')).toHaveAttribute(
       'data-tone',
       'neutral',
     );

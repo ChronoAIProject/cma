@@ -20,6 +20,7 @@ export function LiveActivity({
   stale = false,
   loading = false,
   status,
+  history = false,
 }: {
   readonly entries: readonly ActivityEntry[];
   readonly agentNames?: ReadonlyMap<string, string>;
@@ -27,30 +28,35 @@ export function LiveActivity({
   readonly stale?: boolean;
   readonly loading?: boolean;
   readonly status?: ReactNode;
+  readonly history?: boolean;
 }) {
   const scroll = useRef<HTMLDivElement>(null);
   const following = useRef(true);
-  const displayed = useMemo(() => activityDisplayEntries(entries), [entries]);
+  const displayed = useMemo(
+    () => activityDisplayEntries(entries, history ? entries.length : undefined),
+    [entries, history],
+  );
   const last = displayed.at(-1)?.id;
   const hasEntries = displayed.length > 0;
   useEffect(() => {
     const node = scroll.current;
-    if (node === null || typeof ResizeObserver === 'undefined') return;
+    if (history || node === null || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => {
       if (following.current) node.scrollTop = node.scrollHeight;
     });
     observer.observe(node);
     if (node.firstElementChild !== null) observer.observe(node.firstElementChild);
     return () => observer.disconnect();
-  }, [hasEntries]);
+  }, [hasEntries, history]);
   useEffect(() => {
-    if (following.current && scroll.current !== null)
+    if (!history && following.current && scroll.current !== null)
       scroll.current.scrollTop = scroll.current.scrollHeight;
-  }, [last]);
+  }, [last, history]);
+  const heading = history ? 'Activity history' : 'Live activity';
   return (
-    <section className="live-activity" aria-label="Live activity">
+    <section className="live-activity" aria-label={heading}>
       <div className="live-activity__heading">
-        <strong>Live activity</strong>
+        <strong>{heading}</strong>
         {syncedAt === undefined ? null : (
           <span>
             Last synced: <time dateTime={syncedAt}>{localDateTime.format(new Date(syncedAt))}</time>
@@ -67,7 +73,7 @@ export function LiveActivity({
         className="live-activity__scroll"
         ref={scroll}
         role="region"
-        aria-label="Recorded activity"
+        aria-label={history ? 'History events' : 'Recorded activity'}
         aria-live="off"
         tabIndex={0}
         onScroll={(event) => {

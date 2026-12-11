@@ -29,6 +29,7 @@ const currentDefaultPool: WarmPoolView = {
 
 const currentUnavailablePool: WarmPoolView = {
   id: 'wp_current_unavail',
+  machine: true,
   revision: 2,
   image: currentImage,
   config_sha256: 'c'.repeat(64),
@@ -110,6 +111,12 @@ function warmPoolPayload(items: readonly WarmPoolView[]): WarmPoolList {
     default_cpu_millis: 1000,
     default_memory_mib: 4096,
     default_config_sha256: 'a'.repeat(64),
+    default_selectable_pool_id:
+      items.find((pool) => !pool.machine && pool.current_runtime && pool.target_replicas > 0)?.id ??
+      null,
+    machine_selectable_pool_id:
+      items.find((pool) => pool.machine && pool.target_replicas > 0)?.id ?? null,
+    machine_image: items.find((pool) => pool.machine)?.image ?? null,
     default_claim_pool_id: currentDefaultPool.id,
     default_capacity_pool_id: currentDefaultPool.id,
     runtime_versions: [
@@ -185,11 +192,12 @@ for (const [width, height, theme] of [
     }));
     expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth);
 
-    const regionBox = (await activeRegion.boundingBox())!;
     const disableButtons = activeRegion.getByRole('button', { name: /^Disable pool/ });
-    await expect(disableButtons).toHaveCount(2);
-    for (let index = 0; index < 2; index += 1) {
-      const button = disableButtons.nth(index);
+    await expect(disableButtons).toHaveCount(1);
+    for (const label of ['Current runtime pools', 'Shared desktop pool']) {
+      const region = page.getByRole('region', { name: label, exact: true });
+      const regionBox = (await region.boundingBox())!;
+      const button = region.getByRole('button', { name: /^Disable pool/ });
       await expect(button).toBeVisible();
       const box = (await button.boundingBox())!;
       expect(box.x).toBeGreaterThanOrEqual(regionBox.x);
@@ -197,9 +205,7 @@ for (const [width, height, theme] of [
       expect(box.x + box.width).toBeLessThanOrEqual(width);
     }
 
-    await expect(
-      page.getByText(/Previous runtime pools still have spare capacity or need attention/),
-    ).toBeVisible();
+    await expect(page.getByText(/Other pools have spare capacity or need attention/)).toBeVisible();
 
     const previousTable = page.getByRole('table', { name: 'Standard runtime previous pools' });
     await expect(previousTable).toBeVisible();
@@ -266,10 +272,8 @@ test('LOCAL Warm pools suppresses warning banner when only drained 0/0/0/0 histo
     'light',
   );
 
-  await expect(
-    page.getByText(/Previous runtime pools still have spare capacity or need attention/),
-  ).toHaveCount(0);
-  await expect(page.getByText(/Previous runtime pools \(/)).toHaveCount(0);
+  await expect(page.getByText(/Other pools have spare capacity or need attention/)).toHaveCount(0);
+  await expect(page.getByText(/Pool history \(/)).toHaveCount(0);
 
   const retainedSummary = page.getByText('Retained previous templates (1)', { exact: true });
   await expect(retainedSummary).toBeVisible();
@@ -327,7 +331,7 @@ test('LOCAL #4868 Warm pools Retry now and watermark drift confirmation cover kn
     ...currentUnavailablePool,
     id: 'wp_drift_unknown',
     revision: 2,
-    target_replicas: 0,
+    target_replicas: 1,
     provider_target_replicas: undefined,
     observed: false,
     status: 'unavailable',
@@ -443,7 +447,7 @@ test('LOCAL #4868 Warm pools Retry now and watermark drift confirmation cover kn
   });
 
   // 3. Unknown live count: Read current target observes live count (3), then Confirm drain to zero.
-  const unknownRow = currentTable.getByRole('row', {
+  const unknownRow = page.getByRole('table', { name: 'Shared desktop pool' }).getByRole('row', {
     name: 'Warm pool 2000 millicores / 8192 MiB',
   });
   await unknownRow
@@ -465,7 +469,7 @@ test('LOCAL #4868 Warm pools Retry now and watermark drift confirmation cover kn
   ).toBeVisible();
   await unknownModal.getByRole('radio', { name: 'Drain to zero (0)' }).check();
   await unknownModal.getByRole('button', { name: 'Drain to zero (0)' }).click();
-  await expect(unknownRow.locator('+ tr').getByText('Target saved.')).toBeVisible();
+  await expect(unknownRow).toHaveCount(0);
   expect(calls[2]).toEqual({
     kind: 'resize',
     id: 'wp_drift_unknown',
@@ -479,5 +483,67 @@ test('LOCAL #4868 Warm pools Retry now and watermark drift confirmation cover kn
     clientWidth: el.clientWidth,
   }));
   expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth);
+  expect(boundary.errors).toEqual([]);
+});
+
+test('LOCAL replaces a runtime pool with one confirmed command and shows the disable receipt in history', async ({
+  page,
+  baseURL,
+}) => {
+  const boundary = await openWarmPools(page, baseURL!, [currentDefaultPool], {
+    width: 1280,
+    height: 800,
+  });
+  const next = { ...currentDefaultPool, id: 'wp_next', cpu_millis: 2000, target_replicas: 2 };
+  const old: WarmPoolView = {
+    ...currentDefaultPool,
+    target_replicas: 0,
+    current_runtime: false,
+    status: 'disabled',
+    retirement_status: 'pending',
+  };
+  let replaced = false;
+  const writes: string[] = [];
+  await page.route('**/api/v1/admin/warm-pools**', async (route) => {
+    const method = route.request().method();
+    if (method === 'GET')
+      return route.fulfill({
+        json: warmPoolPayload(replaced ? [next, old] : [currentDefaultPool]),
+      });
+    writes.push(method);
+    expect(route.request().postDataJSON()).toEqual({
+      runtime: 'standard',
+      cpu_millis: 2000,
+      memory_mib: 4096,
+      target_replicas: 2,
+    });
+    replaced = true;
+    return route.fulfill({
+      status: 202,
+      json: {
+        ...next,
+        disabled_pool: {
+          id: old.id,
+          cpu_millis: 1000,
+          memory_mib: 4096,
+          target_replicas: 3,
+          ready_replicas: 1,
+        },
+      },
+    });
+  });
+  await page.getByText('Configure a warm pool', { exact: true }).click();
+  await page.getByLabel('CPU (millicores)', { exact: true }).fill('2000');
+  await expect(
+    page.getByText(/Creating this pool disables wp_current_default.*target 3, Ready 2/),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Create pool and disable wp_current_default' }).click();
+  const active = page.getByRole('table', { name: 'Current runtime pools' });
+  await expect(active.getByRole('row', { name: /2000 millicores/ })).toContainText('Default pool');
+  const history = page.getByRole('table', { name: 'Standard runtime previous pools' });
+  await expect(history.getByRole('row', { name: /1000 millicores/ })).toContainText(
+    /Disabled wp_current_default.*target 3, Ready 1/,
+  );
+  expect(writes).toEqual(['POST']);
   expect(boundary.errors).toEqual([]);
 });

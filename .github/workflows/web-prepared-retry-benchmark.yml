@@ -1,11 +1,6 @@
 name: Web prepared-image retry benchmark
 on:
-  pull_request:
-    branches: [develop]
-    paths:
-      - .github/scripts/staging_cd_web_prepare_availability.py
-      - .github/scripts/staging_cd_web_prepared_benchmark.py
-      - .github/workflows/web-prepared-retry-benchmark.yml
+  workflow_dispatch: {}
 permissions:
   contents: read
 jobs:

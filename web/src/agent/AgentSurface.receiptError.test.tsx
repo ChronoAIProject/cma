@@ -37,8 +37,7 @@ async function setup() {
           viewerId="alice"
           lifecycleClient={h.client}
           controller={controller}
-          detailsOpen={false}
-          onDetailsOpenChange={() => {}}
+
           onNavigate={() => {}}
         />
       </CmaClientProvider>

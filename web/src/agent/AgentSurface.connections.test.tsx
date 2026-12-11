@@ -45,7 +45,7 @@ afterEach(() => {
   sessionStorage.clear();
 });
 
-async function setup(prepared = false, detailsOpen = false, finishConnections?: () => void) {
+async function setup(prepared = false, finishConnections?: () => void) {
   const lifecycleClient = agentClient();
   if (prepared) prepareAgentConnections(lifecycleClient, 'agt_1', 'owner').handoff();
   const send = vi.fn<AgentController['send']>().mockResolvedValue(undefined);
@@ -83,8 +83,7 @@ async function setup(prepared = false, detailsOpen = false, finishConnections?: 
       viewerId="owner"
       controller={nextController}
       lifecycleClient={prepared ? lifecycleClient : undefined}
-      detailsOpen={detailsOpen}
-      onDetailsOpenChange={vi.fn()}
+
       onNavigate={vi.fn()}
     />
   );
@@ -120,7 +119,7 @@ it('sends ordinary live v2 messages without repeating the initial connection cat
   );
 });
 
-it('keeps a live v2 send independent of the connection catalog after opening settings', async () => {
+it('keeps a live v2 send independent of the connection catalog while Desktop is open', async () => {
   const test = await setup(true);
   test.rerender(
     <AgentSurface
@@ -128,8 +127,7 @@ it('keeps a live v2 send independent of the connection catalog after opening set
       viewerId="owner"
       lifecycleClient={test.lifecycleClient}
       controller={test.controller}
-      detailsOpen
-      onDetailsOpenChange={vi.fn()}
+      filesOpen
       onNavigate={vi.fn()}
     />,
   );
@@ -140,12 +138,12 @@ it('keeps a live v2 send independent of the connection catalog after opening set
   expect(connectionClient.check).toHaveBeenCalledOnce();
 });
 
-it('sends after initial readiness completes with settings open without a new catalog request', async () => {
+it('sends after initial readiness completes with its retained draft without a new catalog request', async () => {
   let finish!: (report: ConnectionReport) => void;
   vi.mocked(connectionClient.check).mockReturnValueOnce(
     new Promise((resolve) => (finish = resolve)),
   );
-  const test = await setup(true, true, () => finish(connected));
+  const test = await setup(true, () => finish(connected));
   expect(connectionClient.check).toHaveBeenCalledOnce();
   test.rerender(
     <AgentSurface
@@ -153,8 +151,7 @@ it('sends after initial readiness completes with settings open without a new cat
       viewerId="owner"
       lifecycleClient={test.lifecycleClient}
       controller={test.controller}
-      detailsOpen={false}
-      onDetailsOpenChange={vi.fn()}
+      filesOpen
       onNavigate={vi.fn()}
     />,
   );
@@ -180,8 +177,7 @@ it('lets live v2 admission and runtime permission requests own changed service g
           detail: { ...test.controller.state.detail, reach: ['new-service'] },
         },
       }}
-      detailsOpen={false}
-      onDetailsOpenChange={vi.fn()}
+
       onNavigate={vi.fn()}
     />,
   );
@@ -203,8 +199,7 @@ it('retains the connection gate when a v2 runtime is unavailable', async () => {
         ...test.controller,
         resourceAvailability: { state: 'unavailable', notice: 'The sandbox is paused.' },
       }}
-      detailsOpen
-      onDetailsOpenChange={vi.fn()}
+
       onNavigate={vi.fn()}
     />,
   );
@@ -228,8 +223,7 @@ it('cancels a pending connection check when access becomes uncertain and never r
       viewerId="owner"
       controller={test.controller}
       accessUncertain
-      detailsOpen={false}
-      onDetailsOpenChange={vi.fn()}
+
       onNavigate={vi.fn()}
     />,
   );
@@ -286,18 +280,16 @@ it('checks each send in the background, holds duplicate submissions, and sends t
 
 it('opens connection recovery only for a missing connection and sends once after server verification', async () => {
   const test = await setup();
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] });
   vi.mocked(connectionClient.check).mockResolvedValue(missing);
-  await act(async () => submit());
-  expect(screen.getByRole('dialog', { name: 'Connect your accounts' })).toBeInTheDocument();
+  submit();
+  expect(await screen.findByRole('dialog', { name: 'Connect your accounts' })).toBeInTheDocument();
   expect(screen.getByText('Connection needed')).toBeInTheDocument();
   expect(test.send).not.toHaveBeenCalled();
   expect(test.field).toHaveValue('');
   expect(screen.getByText('Sending…', { selector: '.message__delivery' })).toBeInTheDocument();
   expect(window.open).not.toHaveBeenCalled();
   vi.mocked(connectionClient.check).mockResolvedValue(connected);
-  await act(() => vi.advanceTimersByTimeAsync(2000));
-  expect(test.send).toHaveBeenCalledOnce();
+  await waitFor(() => expect(test.send).toHaveBeenCalledOnce(), { timeout: 4000 });
   expect(test.send).toHaveBeenCalledWith(
     'Keep this message',
     expect.any(Function),
@@ -397,8 +389,7 @@ it('does not clear the draft when an already dispatched send accepts after acces
       viewerId="owner"
       controller={test.controller}
       accessUncertain
-      detailsOpen={false}
-      onDetailsOpenChange={vi.fn()}
+
       onNavigate={vi.fn()}
     />,
   );

@@ -8,11 +8,10 @@ use crate::{
     failure::{Result, RuntimeError},
     workspace_source::trash::{atomic_move_to_trash, OwnedPath},
 };
-use std::{
-    fs::File, io as std_io, os::fd::AsRawFd as _, os::unix::fs::MetadataExt as _, path::Path,
-};
+use std::{fs::File, io as std_io, os::fd::AsRawFd as _, path::Path};
 
 pub(super) fn isolate(
+    root: &Path,
     from: &File,
     name: &str,
     to: &File,
@@ -22,7 +21,7 @@ pub(super) fn isolate(
     let Some(directory) = open_entry(from, name)? else {
         return Ok(false);
     };
-    if DirectoryIdentity::from_file(&directory)? != expected {
+    if !expected.matches(root, &directory)? {
         return Ok(false);
     }
     match fd::stat(to, isolated) {
@@ -50,7 +49,7 @@ pub(super) fn isolate(
         .as_ref()
         .map(DirectoryIdentity::from_file)
         .transpose()?
-        != Some(expected)
+        != Some(DirectoryIdentity::from_file(&directory)?)
     {
         rename(to, isolated, from, name)?;
         return Err(rejected("skill cleanup entry changed before isolation"));
@@ -71,12 +70,8 @@ pub(super) fn queue_tree(
 ) -> Result<()> {
     require_directory(&directory(parent_path)?, parent)?;
     require_child(parent, name, owned)?;
-    let metadata = owned.metadata().map_err(io_error)?;
-    let target = OwnedPath::expected(
-        root,
-        &parent_path.join(name),
-        (metadata.dev(), metadata.ino()),
-    )?;
+    let metadata = DirectoryIdentity::on_volume(root, owned)?;
+    let target = OwnedPath::expected(root, &parent_path.join(name), (metadata.0, metadata.1))?;
     atomic_move_to_trash(root, &target, operation)
 }
 

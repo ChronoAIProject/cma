@@ -121,6 +121,8 @@ it('opens only a durable request, keeps required scopes fixed, and submits only 
     expect(screen.getByRole('checkbox', { name: `${scope} Required` })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: `${scope} Required` })).toBeDisabled();
   }
+  await screen.findByText('Search to find services.');
+  await userEvent.type(screen.getByRole('textbox', { name: 'Search services' }), 'Storage');
   await userEvent.click(await screen.findByRole('checkbox', { name: 'Storage' }));
   vi.mocked(accessRequests.list).mockResolvedValue([{ ...request, status: 'applying' }]);
   await userEvent.click(screen.getByRole('button', { name: 'Approve' }));

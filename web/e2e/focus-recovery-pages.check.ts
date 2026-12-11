@@ -340,7 +340,7 @@ test('LOCAL spend policy removal keeps the next row or Add in keyboard order', a
       json: { metering_enabled: false, settings_revision: settings.revision },
     }),
   );
-  await page.goto('/operations?tab=settings');
+  await page.goto('/operations?tab=settings&section=service-configuration');
   const owners = page.getByRole('region', { name: 'Owner overrides', exact: true });
   await owners.getByRole('button', { name: 'Edit Owner overrides' }).press('Enter');
   const addOwner = owners.getByRole('button', { name: 'Add owner override', exact: true });

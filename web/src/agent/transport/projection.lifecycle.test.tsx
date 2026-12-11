@@ -93,7 +93,9 @@ it.each(['stopped', 'deleted'] as const)(
       ),
     ).toBeVisible();
     expect(document.body.innerHTML).not.toContain('Retained synthetic failure');
-    expect(view.queryByText('Refreshing live updates…')).not.toBeInTheDocument();
+    expect(
+      view.queryByText('Live reply may be incomplete. Waiting for recorded output.'),
+    ).not.toBeInTheDocument();
     expect(view.container.querySelector('[data-streaming]')).toBeNull();
   },
 );

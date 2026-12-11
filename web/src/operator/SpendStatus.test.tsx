@@ -184,14 +184,14 @@ it('distinguishes metering that is not enabled from an unavailable enabled perio
   const { client } = await check({ metering_enabled: false, settings_revision: 1 });
   const status = screen.getByRole('status');
   expect(status).toHaveTextContent(
-    'Platform spend metering is not enabled. Configure Platform period and Cloud metering to enable it.',
+    'Platform spend metering is not enabled. Configure Platform Period and Cloud Metering to enable it.',
   );
   expect(status).not.toHaveTextContent(/in the platform period/i);
-  expect(screen.getByRole('link', { name: 'Platform period' })).toHaveAttribute(
+  expect(screen.getByRole('link', { name: 'Platform Period' })).toHaveAttribute(
     'href',
     '#setting-platform_period',
   );
-  expect(screen.getByRole('link', { name: 'Cloud metering' })).toHaveAttribute(
+  expect(screen.getByRole('link', { name: 'Cloud Metering' })).toHaveAttribute(
     'href',
     '#setting-cloud_metering',
   );
@@ -354,7 +354,7 @@ it('keeps focus on Check platform spend and announces loading and settled status
   await act(async () => finishFirst({ metering_enabled: false, settings_revision: 1 }));
   expect(screen.getByRole('status')).toBe(liveRegion);
   expect(liveRegion).toHaveTextContent(
-    'Platform spend metering is not enabled. Configure Platform period and Cloud metering to enable it.',
+    'Platform spend metering is not enabled. Configure Platform Period and Cloud Metering to enable it.',
   );
   expect(checkButton).not.toHaveAttribute('aria-disabled');
   expect(checkButton).toHaveFocus();

@@ -387,7 +387,7 @@ pub(crate) mod v4_slots {
             worktree: target.clone(),
             operation: open.rt_op_id,
             resources: None,
-            home_identity: DirectoryIdentity::inspect(&home).unwrap(),
+            home_identity: DirectoryIdentity::inspect(&fixture.config.home, &home).unwrap(),
             home_plan_digest: None,
             home_adoption: None,
             worktree_identity: None,

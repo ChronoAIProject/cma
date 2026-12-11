@@ -106,7 +106,7 @@ test('LOCAL Sandbox revision refusal allows an explicit fresh revoke after reloa
 });
 
 // Synthetic HTTP boundaries exercise the real browser; they do not qualify a runtime.
-for (const entry of ['details', 'header', 'success', 'conflicting'] as const) {
+for (const entry of ['header', 'success', 'conflicting'] as const) {
   test(`LOCAL ${entry} revocation preserves the original request through lost reply and reload`, async ({
     page,
     baseURL,

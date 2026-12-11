@@ -11,7 +11,7 @@ impl ReceiverRevocation for ReceiverFence {
     }
 
     fn sandbox_id(&self) -> Option<&str> {
-        self.endpoint.native_identity()?.sandbox_id.as_deref()
+        self.native_stop.as_ref().map(|(id, _)| id.as_str())
     }
 
     async fn revoke(&self) -> crate::Result<()> {
@@ -67,21 +67,21 @@ impl ReceiverRevocation for ReceiverFence {
         let RuntimeDiscovery::AgentSandbox(client) = &self.template.client else {
             return Ok(None);
         };
-        let (Some((runtime, binding)), Some(sandbox_id)) =
-            (self.endpoint.native_binding(), self.sandbox_id())
-        else {
+        let Some((sandbox_id, generation)) = &self.native_stop else {
             return Ok(None);
         };
-        let Some(generation) = binding.runtime_generation else {
-            return Ok(None);
-        };
+        let (runtime, binding) = self
+            .endpoint
+            .native_binding()
+            .ok_or(ReceiverSettlementFailure::Invalid)?;
+        let generation = *generation;
         let unavailable = |_| ReceiverSettlementFailure::Unavailable;
         let stop = pauses
             .committed_receiver_stop(sandbox_id, runtime, generation)
             .await?;
-        if stop.paused {
+        if let Some(stopped) = stop.paused_generation {
             match client
-                .verify_paused_receiver_absent(runtime, binding, sandbox_id, generation)
+                .verify_paused_receiver_absent(runtime, binding, sandbox_id, stopped)
                 .await
             {
                 Ok(()) => return Ok(Some(ReceiverCleanup::StoppedAfterPause)),

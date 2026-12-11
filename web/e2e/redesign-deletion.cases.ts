@@ -176,6 +176,56 @@ export function registerDeletionConfirmationCases() {
 }
 
 export function registerDeletionStatusCases() {
+  test('LOCAL accepted Sandbox cleanup clears after navigating away', async ({ page, baseURL }) => {
+    const fixture = new RedesignDeletionFixture();
+    const { boundary } = fixture;
+    boundary.workspace = {
+      ...boundary.workspace,
+      agents: boundary.workspace.agents.filter(({ id }) => id === boundary.agent.id),
+      agent_count: 1,
+    };
+    boundary.sandbox = { ...boundary.sandbox, workspaces: [boundary.workspace], agent_count: 1 };
+    await fixture.route(page, baseURL!);
+    const path = `/sandboxes/${fixture.boundary.sandbox.id}`;
+    let omitSandbox = false;
+    await page.route('**/api/v1/sandboxes', (route) =>
+      omitSandbox ? route.fulfill({ json: { items: [] } }) : route.fallback(),
+    );
+    await page.goto(path);
+    await page.getByRole('button', { name: 'More actions', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Delete Sandbox', exact: true }).click();
+    const confirm = page.getByRole('dialog', { name: 'Delete Sandbox', exact: true });
+    await confirm.getByRole('checkbox').check();
+    await confirm.getByRole('button', { name: 'Request deletion', exact: true }).click();
+    const notice = page.getByText('Deleting 1 environment', { exact: true });
+    const cleanup = page.getByText('Cleaning up 1 sandbox', { exact: true });
+    await expect(notice).toBeVisible();
+    omitSandbox = true;
+    await page.getByRole('link', { name: 'Agent Manager', exact: true }).last().click();
+    await expect(page).toHaveURL(/\/agent-manager$/);
+    await page
+      .getByLabel('Navigation view')
+      .getByRole('button', { name: 'Environments', exact: true })
+      .click();
+    await expect(cleanup).toBeVisible();
+    await expect(notice).toBeVisible();
+
+    fixture.boundary.sandbox = { ...fixture.boundary.sandbox, status: 'retired' };
+    const [terminal] = await Promise.all([
+      page.waitForResponse(
+        (response) =>
+          response.request().method() === 'GET' &&
+          new URL(response.url()).pathname === `/api/v1${path}`,
+      ),
+      page.clock.runFor(2000),
+    ]);
+    expect(await terminal.json()).toMatchObject({ status: 'retired' });
+    await expect(notice).toHaveCount(0);
+    await expect(cleanup).toHaveCount(0);
+    expect(fixture.commands).toHaveLength(1);
+    fixture.assertNoUnexpected();
+  });
+
   for (const theme of ['dark', 'light'])
     for (const width of [1440, 390])
       test(`LOCAL terminal notice reconciles on existing environment re-entry ${theme} ${width}px`, async ({
@@ -211,9 +261,6 @@ export function registerDeletionStatusCases() {
         await fixture.settled();
         const reads = fixture.reads.length;
         fixture.boundary.sandbox = { ...fixture.boundary.sandbox, status: 'retired' };
-        await page.clock.runFor(10000);
-        await fixture.settled();
-        expect(fixture.reads).toHaveLength(reads);
         await expect(page.getByText('Deleting 1 environment')).toHaveCount(0);
         await page.getByRole('button', { name: 'View deletion status', exact: true }).click();
         const progress = page.getByRole('dialog', { name: 'Deletion progress', exact: true });
@@ -312,9 +359,10 @@ export function registerDeletionStatusCases() {
           await expect(dialog).toHaveCount(0);
           await fixture.settled();
           const reads = fixture.reads.length;
-          await page.clock.runFor(10000);
-          await fixture.settled();
-          expect(fixture.reads).toHaveLength(reads);
+          await page.clock.runFor(2000);
+          await expect
+            .poll(() => fixture.reads.slice(reads))
+            .toEqual([`/api/v1/sandboxes/${fixture.boundary.sandbox.id}`]);
           expect(fixture.commands).toEqual([]);
           fixture.assertNoUnexpected();
         });

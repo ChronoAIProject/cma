@@ -8,6 +8,8 @@ use layer2_core::rfc3339_at;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{AgentWorkerStore, WorkspaceWorkerStore};
 
+#[path = "pause_receiver_epoch_tests.rs"]
+mod pause_receiver_epoch;
 #[path = "runtime_update_receiver_epoch_tests.rs"]
 mod receiver_epoch;
 

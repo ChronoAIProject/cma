@@ -6,6 +6,12 @@ use super::{
     guards, progress, selectors, *,
 };
 
+/// Pages that erase nothing are read on within one run, under its gates: at
+/// most this many before the cursor is stored and the gates are read again.
+/// The page that then erases was therefore gated at most this many page reads
+/// earlier: about 32 000 rows, a few seconds, well inside one lease renewal.
+const UNTOUCHED_PAGES: usize = 64;
+
 /// The caller must prove retired runtimes and final homes, retain the cohort
 /// cursor, and durably union all discovered IDs and keys before acknowledging.
 /// Billing mode is the caller's deployment authority, never inferred from rows.
@@ -83,12 +89,7 @@ pub(crate) async fn erase_records(
     });
     match result {
         Ok(()) => Ok(batch),
-        Err(error)
-            if !batch.deleted.is_empty()
-                || !batch.redacted.is_empty()
-                || !batch.pending_key_ids.is_empty()
-                || !batch.discovered.is_empty() =>
-        {
+        Err(error) if batch.progressed() => {
             batch.has_more = true;
             batch.waiting |= matches!(error, Error::Blocked(_) | Error::CohortBlocked(_));
             Err(Error::Interrupted {
@@ -215,6 +216,7 @@ async fn run(
         return Ok(());
     }
     let operations = progress::operations();
+    let mut untouched = 0;
     while let Some((entry, indexed)) = operations.get(cursor.operation).copied() {
         if receipt.skips(entry.collection) {
             cursor.advance();
@@ -420,6 +422,11 @@ async fn run(
             cursor.after = page.after;
             if page.complete {
                 cursor.advance();
+            }
+            // A page that erased nothing is not a batch: the run reads on.
+            if !batch.progressed() && untouched < UNTOUCHED_PAGES {
+                untouched += 1;
+                continue;
             }
         }
         batch.has_more = cursor.operation < operations.len();

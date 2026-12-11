@@ -79,3 +79,39 @@ it('keeps navigation protection while the same session is being verified', async
   await openSettingsEditors();
   expect(screen.getByLabelText(retentionLabel, { selector: 'input' })).toHaveValue(45);
 });
+
+it('shows only the spend status panel for its item', async () => {
+  render(
+    <PlatformSettings
+      client={operatorClient()}
+      section="service-configuration"
+      item="spend-status"
+    />,
+  );
+  expect(await screen.findByRole('heading', { name: 'Platform spend status' })).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Service Configuration and Spend' })).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Spend controls', hidden: true })).not.toBeVisible();
+  expect(screen.queryByRole('heading', { level: 3 })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Save settings' })).toBeNull();
+  expect(screen.queryByText('Revision 4')).toBeNull();
+});
+
+it('names a hidden item of the section whose numeric field blocks saving', async () => {
+  const user = userEvent.setup();
+  const client = operatorClient();
+  const view = (item: 'sandboxes_per_user' | 'visitor_launches') => (
+    <PlatformSettings client={client} section="sandbox-limits" item={item} />
+  );
+  const { rerender } = render(view('sandboxes_per_user'));
+  await user.click(await screen.findByRole('button', { name: 'Edit Sandboxes per user' }));
+  fireEvent.change(screen.getByLabelText('Sandboxes per user', { selector: 'input' }), {
+    target: { value: '70000' },
+  });
+  expect(screen.queryByText(/Correct the numeric fields/)).toBeNull();
+
+  rerender(view('visitor_launches'));
+  expect(
+    screen.getByText('Correct the numeric fields in Sandboxes per user before saving.'),
+  ).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Save settings' })).toBeDisabled();
+});

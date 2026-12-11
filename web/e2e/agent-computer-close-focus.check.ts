@@ -3,6 +3,44 @@ import { LocalStartup, localTime } from './agent-startup-fixtures';
 import { LocalAgentV2 } from './agent-v2.fixture';
 import { files } from './agent-files-sharing.fixture';
 
+for (const activation of ['click', 'Enter', 'click without native button focus'] as const) {
+  test(`LOCAL Computer close returns focus to Desktop after opening with ${activation}`, async ({
+    page,
+    baseURL,
+    browserName,
+  }) => {
+    if (browserName === 'chromium') {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    }
+    const boundary = new LocalStartup();
+    await boundary.route(page, baseURL!);
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await page.goto(`/agents/${boundary.agent.id}`);
+
+    const showComputer = page.getByRole('button', { name: 'Show Agent computer', exact: true });
+    const hideComputer = page.getByRole('button', { name: 'Hide Agent computer', exact: true });
+    const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
+
+    if (activation === 'click without native button focus') {
+      await showComputer.evaluate((button) => {
+        button.addEventListener('mousedown', (event) => event.preventDefault(), { once: true });
+      });
+    }
+    if (activation === 'Enter') await showComputer.press('Enter');
+    else await showComputer.click();
+
+    await expect(computer).toBeVisible();
+    await computer.getByRole('button', { name: 'Close computer', exact: true }).press('Enter');
+    await expect(showComputer).toBeFocused();
+
+    await showComputer.press('Enter');
+    await expect(computer).toBeVisible();
+    await expect(hideComputer).toBeFocused();
+    expect(boundary.writes).toEqual([]);
+  });
+}
+
 test('LOCAL shared Desktop switches from Files to Screen and restores focus', async ({
   page,
   baseURL,
@@ -43,6 +81,7 @@ test('LOCAL shared Desktop switches from Files to Screen and restores focus', as
   const screen = computer.getByRole('tab', { name: 'Screen', exact: true });
   const filesTab = computer.getByRole('tab', { name: 'Files', exact: true });
   await desktop.press('Enter');
+  await expect(desktop).toBeFocused();
   await expect(screen).toHaveAttribute('aria-selected', 'true');
   await filesTab.click();
   await expect(filesTab).toHaveAttribute('aria-selected', 'true');

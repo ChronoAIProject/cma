@@ -1,45 +1,40 @@
 import { routePath } from '../routing/routes';
 
-/** The Sandbox page's tabs, in display order — the shared style contracts*/
-export const SANDBOX_TABS = ['overview', 'workspaces', 'access', 'activity'] as const;
+export const SANDBOX_TABS = ['overview', 'tools', 'machine'] as const;
 export type SandboxTab = (typeof SANDBOX_TABS)[number];
+type SandboxLinkTab = SandboxTab | 'access' | 'workspaces' | 'activity';
+export type SandboxTabFocus = 'progress' | 'workspaces';
 
-function isSandboxTab(value: string | null): value is SandboxTab {
-  return SANDBOX_TABS.some((tab) => tab === value);
-}
-
-/** The tab a URL names, or undefined when it names none or an unknown one. */
-export function readSandboxTab(search: string): SandboxTab | undefined {
+export function readSandboxTab(search: string, hash = '') {
   const value = new URLSearchParams(search).get('tab');
-  return isSandboxTab(value) ? value : undefined;
+  if (value === 'activity') return { tab: 'overview', focus: 'progress', legacy: true } as const;
+  if (value === 'access') return { tab: 'tools', legacy: true } as const;
+  if (value === 'workspaces') return { tab: 'machine', focus: 'workspaces', legacy: true } as const;
+  const tab = SANDBOX_TABS.find((tab) => tab === value) ?? 'overview';
+  const focus =
+    tab === 'overview' && hash === '#progress'
+      ? 'progress'
+      : tab === 'machine' && hash === '#workspaces'
+        ? 'workspaces'
+        : undefined;
+  return { tab, focus, legacy: false } as const;
 }
 
-/** Overview is the page itself, so it carries no query. */
-export function sandboxTabPath(sandboxId: string, tab: SandboxTab): string {
+export function sandboxTabPath(sandboxId: string, tab: SandboxLinkTab): string {
   const path = routePath({ kind: 'sandbox', sandboxId });
-  return tab === 'overview' ? path : `${path}?tab=${tab}`;
+  if (tab === 'activity') return `${path}#progress`;
+  if (tab === 'workspaces') return `${path}?tab=machine#workspaces`;
+  if (tab === 'overview') return path;
+  return `${path}?tab=${tab === 'access' ? 'tools' : tab}`;
 }
 
-/**
- * Write the selected tab onto the current history entry.
- *
- * Replacing rather than pushing keeps Back meaning "the previous page", not
- * "the previous tab". The write is skipped unless the address bar is still on
- * this Sandbox, so a late selection can never stamp a query onto another page.
- */
-export function rememberSandboxTab(sandboxId: string, tab: SandboxTab): void {
+/** Keep Back as page navigation and reject late writes to a different route. */
+export function rememberSandboxTab(sandboxId: string, tab: SandboxLinkTab): void {
   if (window.location.pathname !== routePath({ kind: 'sandbox', sandboxId })) return;
   window.history.replaceState(window.history.state, '', sandboxTabPath(sandboxId, tab));
 }
 
-/**
- * Navigate to a Sandbox and land on one of its tabs.
- *
- * Routes carry no query, so `navigate` pushes the bare Sandbox path. It does
- * so synchronously and the page reads its tab when it mounts, after this
- * returns, so the query written onto the entry just pushed is what it finds.
- */
-export function openSandboxTab(navigate: () => void, sandboxId: string, tab: SandboxTab): void {
+export function openSandboxTab(navigate: () => void, sandboxId: string, tab: SandboxLinkTab): void {
   navigate();
   rememberSandboxTab(sandboxId, tab);
 }

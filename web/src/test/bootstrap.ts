@@ -1,6 +1,4 @@
 import type { AgentDetail, SandboxDetail } from '../api/types';
-import { sandboxLifecycle as decodeLifecycle } from '../api-client/instances/lifecycle';
-import { sandboxLifecycle } from '../api/rest/hierarchy';
 import observations from '../../../api/crates/layer1-public/tests/fixtures/sandbox-lifecycle-observations.json';
 import { AGENT_DETAIL } from './agent';
 import { sandboxFixture } from './hierarchy';
@@ -20,18 +18,18 @@ export function bootstrapSandbox(
   opKind: 'claim_prepared_sandbox' | 'provision_sandbox' = 'provision_sandbox',
 ): SandboxDetail {
   const observation = observations.find((value) => value.operation?.op_kind === opKind);
-  if (observation === undefined) throw new Error(`Missing public ${opKind} observation`);
+  const operation = observation?.operation;
+  if (operation?.op_kind !== opKind || operation.phase !== 'executing')
+    throw new Error(`Missing public ${opKind} observation`);
   return {
     ...sandboxFixture('provisioning'),
     owner: 'alice',
     runtimeVersion: undefined,
-    lifecycle: sandboxLifecycle(
-      decodeLifecycle({
-        pause: { allowed: false },
-        revive: { allowed: false },
-        operation: observation.operation,
-      }),
-    ),
+    lifecycle: {
+      pause: { allowed: false },
+      revive: { allowed: false },
+      operation: { opId: operation.op_id, opKind, phase: operation.phase },
+    },
   };
 }
 
@@ -39,15 +37,13 @@ export function checkpointHeldSandbox(): SandboxDetail {
   const observation = observations.find(
     (value) => value.status === 'active' && value.pause?.reason === 'checkpoint_in_progress',
   );
-  if (observation === undefined) throw new Error('Missing public checkpoint hold observation');
+  if (observation?.pause?.reason !== 'checkpoint_in_progress')
+    throw new Error('Missing public checkpoint hold observation');
   return {
     ...sandboxFixture('active'),
-    lifecycle: sandboxLifecycle(
-      decodeLifecycle({
-        pause: observation.pause,
-        revive: { allowed: false, reason: 'not_paused' },
-        operation: observation.operation,
-      }),
-    ),
+    lifecycle: {
+      pause: { allowed: observation.pause.allowed, reason: observation.pause.reason },
+      revive: { allowed: false, reason: 'not_paused' },
+    },
   };
 }

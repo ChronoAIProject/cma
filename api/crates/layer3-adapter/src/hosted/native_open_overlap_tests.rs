@@ -53,7 +53,7 @@ async fn await_open_request(fixture: &Fixture) {
     })
     .await
     .expect("OpenComplete reaches the held receiver");
-    assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 2);
+    assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 1);
     let requests = fixture.state.requests.lock().unwrap();
     assert!(requests[1].contains(&launch().request.rt_op_id));
     assert!(requests

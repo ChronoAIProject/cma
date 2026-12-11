@@ -38,7 +38,7 @@ it('replaces parked revival recovery animation with static attention and observe
     'data-state',
     'failed',
   );
-  expect(screen.getByText('Runtime update needs attention')).toBeVisible();
+  expect(screen.getByText('Update needs attention')).toBeVisible();
   expect(screen.getByText(/Last confirmed stage/)).toBeVisible();
   view.rerender(
     <SandboxRecoveryNotice
@@ -86,7 +86,9 @@ it('keeps the recorded stage and request time without ticking or promising conti
     />,
   );
   await tick();
-  expect(screen.getByText('Runtime update needs attention')).toBeVisible();
+  expect(
+    screen.getByText('Update needs attention', { selector: '.lifecycle-progress__stage' }),
+  ).toBeVisible();
   expect(screen.getByText('Last confirmed stage')).toBeInTheDocument();
   expect(screen.queryByText('In progress')).not.toBeInTheDocument();
   expect(screen.queryByText(/This operation continues|Elapsed:/)).not.toBeInTheDocument();
@@ -101,7 +103,7 @@ it('keeps the recorded stage and request time without ticking or promising conti
   expect(readSandboxEvents).toHaveBeenCalledTimes(3);
   expect(screen.queryByText('private error')).not.toBeInTheDocument();
   expect(screen.getByRole('region', { name: 'Recorded activity' })).toHaveTextContent(
-    'Sandbox needs attention',
+    'Environment needs attention',
   );
   view.unmount();
   expect(vi.getTimerCount()).toBe(0);
@@ -120,7 +122,7 @@ it('renders the authorized sidebar observation without a revival animation or ta
     />,
   );
   await act(async () => {});
-  expect(screen.getAllByText('Runtime update needs attention').length).toBeGreaterThan(0);
+  expect(screen.getAllByText('Update needs attention').length).toBeGreaterThan(0);
   expect(view.container.querySelector('[data-reviving="true"]')).toBeNull();
   expect(screen.queryByText('Resuming')).not.toBeInTheDocument();
 });
@@ -144,10 +146,10 @@ it('Review runtime update opens the existing owner panel without submitting a co
   );
   const view = render(draw('owner'));
   await tick();
-  fireEvent.click(screen.getByRole('tab', { name: 'Activity' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Overview' }));
   fireEvent.click(screen.getByRole('button', { name: 'Review runtime update' }));
   await tick(20);
-  expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByRole('tab', { name: 'Machine' })).toHaveAttribute('aria-selected', 'true');
   expect(screen.getByRole('region', { name: 'Runtime' })).toBeVisible();
   expect(updateSandboxRuntime).not.toHaveBeenCalled();
   view.rerender(draw('another-owner'));

@@ -296,7 +296,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
               onSave={save}
             />
           ) : (
-            <h1>{pendingTitle}</h1>
+            <h1 aria-busy={!error}>{pendingTitle}</h1>
           )}
         </div>
         {loaded ? (

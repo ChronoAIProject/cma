@@ -46,7 +46,7 @@ test('LOCAL cloud controls validate the pair and save exact accounting units', a
   baseURL,
 }, testInfo) => {
   const local = await fixture(page, baseURL!, true);
-  await page.goto('/operations?tab=settings');
+  await page.goto('/operations?tab=settings&section=service-configuration');
   await page.getByRole('button', { name: 'Edit Cloud metering', exact: true }).click();
   await page.getByRole('button', { name: 'Configure cloud metering' }).click();
   const rate = page.getByLabel(rateLabel);
@@ -89,7 +89,7 @@ for (const available of [false, undefined]) {
     baseURL,
   }) => {
     const local = await fixture(page, baseURL!, available, true);
-    await page.goto('/operations?tab=settings');
+    await page.goto('/operations?tab=settings&section=service-configuration');
     await page.getByRole('button', { name: 'View fields for Cloud metering', exact: true }).click();
     await expect(page.getByLabel(rateLabel)).toHaveValue('12');
     await expect(page.getByLabel(rateLabel)).toBeDisabled();

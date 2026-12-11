@@ -127,7 +127,7 @@ impl GitRunner {
             )
         })?;
         let managed = spawn.register(child.id());
-        let session = child.id().and_then(|pid| i32::try_from(pid).ok());
+        let mut session = SessionGuard(child.id().and_then(|pid| i32::try_from(pid).ok()));
         let stdout = child.stdout.take().ok_or_else(|| {
             RuntimeError::unavailable("git_io_failed", "git stdout was not piped")
         })?;
@@ -138,14 +138,18 @@ impl GitRunner {
         let stderr = tokio::spawn(read_bounded(stderr));
 
         let status = match tokio::time::timeout(timeout, child.wait()).await {
-            Ok(status) => status.map_err(|error| {
-                RuntimeError::unavailable(
-                    "git_wait_failed",
-                    format!("wait for git {operation}: {error}"),
-                )
-            })?,
+            Ok(status) => {
+                // A reaped leader's process ID can be reused by another session.
+                session.0 = None;
+                status.map_err(|error| {
+                    RuntimeError::unavailable(
+                        "git_wait_failed",
+                        format!("wait for git {operation}: {error}"),
+                    )
+                })?
+            }
             Err(_) => {
-                terminate_session(session);
+                terminate_session(session.0.take());
                 let _ = child.kill().await;
                 let _ = child.wait().await;
                 return Err(RuntimeError::unavailable(
@@ -224,6 +228,16 @@ fn clean(bytes: &[u8]) -> String {
         .collect::<String>()
         .trim()
         .to_string()
+}
+
+/// Kills the whole git session when its wait is abandoned before the leader is
+/// reaped, as the timeout does, so no descendant keeps writing afterwards.
+struct SessionGuard(Option<i32>);
+
+impl Drop for SessionGuard {
+    fn drop(&mut self) {
+        terminate_session(self.0.take());
+    }
 }
 
 #[cfg(unix)]

@@ -89,6 +89,10 @@ for (const viewportWidth of [390, 1600]) {
       baseURL,
     }, info) => {
       const fixture = new LocalAgentV2();
+      let releaseFirst!: () => void;
+      const heldFirst = new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      });
       let releaseLookup!: () => void;
       const heldLookup = new Promise<void>((resolve) => {
         releaseLookup = resolve;
@@ -110,6 +114,7 @@ for (const viewportWidth of [390, 1600]) {
           return route.fallback();
         });
         const posts = await routeFollowupStop(page, fixture, async (attempt) => {
+          if (attempt === 1) await heldFirst;
           if (attempt === 2) await heldRetry;
           return attempt <= 2;
         });
@@ -118,6 +123,9 @@ for (const viewportWidth of [390, 1600]) {
         // Pause only after the lazy Agent route has finished mounting.
         await page.clock.pauseAt(now);
         await stopButton(page).click();
+        await expect.poll(() => posts.length).toBe(1);
+        await expect(page.getByText('We can’t confirm this response action')).toHaveCount(0);
+        releaseFirst();
         const statuses = page.getByRole('status');
         const waiting = statuses.filter({ hasText: /^Stop is waiting to retry…$/ });
         const retrying = statuses.filter({ hasText: /^Retrying Stop…$/ });
@@ -177,6 +185,7 @@ for (const viewportWidth of [390, 1600]) {
         expect(fixture.errors).toEqual([]);
         expect(fixture.boundary.errors).toEqual([]);
       } finally {
+        releaseFirst();
         releaseLookup();
         releaseRetry();
         await fixture.close(page);
@@ -298,3 +307,79 @@ test('LOCAL a follow-up Stop recovers busy on its original request and both tabs
     await fixture.close(page);
   }
 });
+
+for (const failed of [false, true]) {
+  test(`LOCAL live gap keeps Stop feedback visible through ${failed ? 'failed delivery' : 'the deadline'}`, async ({
+    page,
+    baseURL,
+  }) => {
+    const fixture = new LocalAgentV2();
+    fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let submitted = false;
+    try {
+      await page.clock.install();
+      await fixture.route(page, baseURL!);
+      await page.route('**/responses/resp_1/controls', async (route) => {
+        if (route.request().method() === 'POST') {
+          submitted = true;
+          await held;
+        }
+        return route.fallback();
+      });
+      if (failed) {
+        await page.route('**/api/v2/commands/cmd_control', (route) =>
+          route.fulfill({
+            json: {
+              ...commandStatus(fixture.started, true),
+              status: 'failed',
+              delivery: 'runtime_lost',
+              failure: 'runtime_lost',
+            },
+          }),
+        );
+      }
+      await page.goto(agentUrl);
+      await expect(stopButton(page)).toBeEnabled();
+      await expect.poll(() => fixture.streams.size).toBe(1);
+      fixture.gap(1);
+      await expect(
+        page.getByText('Live reply may be incomplete. Waiting for recorded output.', {
+          exact: true,
+        }),
+      ).toBeVisible();
+      await stopButton(page).click();
+      await expect.poll(() => submitted).toBe(true);
+      const stopping = page.getByRole('status').filter({ hasText: /^Stopping…$/ });
+      const stopPending = page.getByRole('button', { name: 'Stopping response', exact: true });
+      await expect(stopping).toHaveCount(1);
+      await expect(stopping).toBeVisible();
+      await expect(stopPending).toBeDisabled();
+      release();
+      await expect.poll(() => fixture.writes.length).toBe(1);
+      if (!failed) {
+        await expect(stopping).toHaveCount(1);
+        await expect(stopping).toBeVisible();
+        await expect(stopPending).toBeDisabled();
+        await page.clock.fastForward(30_001);
+      }
+      const feedback = failed
+        ? page
+            .getByRole('status')
+            .filter({ hasText: /^The Stop request could not be delivered\.$/ })
+        : waitingNotice(page);
+      await expect(feedback).toHaveCount(1);
+      await expect(feedback).toBeVisible();
+      await expect(stopping).toHaveCount(0);
+      await expect(checkStatus(page)).toBeEnabled();
+      if (failed) await expect(stopButton(page)).toBeEnabled();
+      else await expect(stopPending).toBeDisabled();
+    } finally {
+      release();
+      await fixture.close(page);
+    }
+  });
+}

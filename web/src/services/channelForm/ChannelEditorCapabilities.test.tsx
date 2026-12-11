@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ChannelEditor, type Channel } from '../ChannelEditor';
+import { ChannelStudio } from '../studio/ChannelStudio';
+import type { Channel } from '../channelTypes';
 import { RelayCapabilitiesContext, type RelayDiscovery } from '../RelayCapabilities';
 afterEach(() => vi.unstubAllGlobals());
 const channel: Channel = {
@@ -49,7 +50,7 @@ it('retries the exact uncertain request even if capability discovery changes', a
   vi.stubGlobal('fetch', fetcher);
   const view = (discovery: RelayDiscovery) => (
     <RelayCapabilitiesContext value={discovery}>
-      <ChannelEditor
+      <ChannelStudio
         channel={channel}
         section={{ kind: 'producer', index: 0 }}
         onDone={vi.fn()}
@@ -72,7 +73,7 @@ it('retains an unsupported raw draft and does not send or downgrade it', () => {
   const fetcher = vi.fn();
   vi.stubGlobal('fetch', fetcher);
   render(
-    <ChannelEditor
+    <ChannelStudio
       channel={channel}
       section={{ kind: 'producer', index: 0 }}
       onDone={vi.fn()}

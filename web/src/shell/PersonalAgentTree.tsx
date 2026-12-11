@@ -4,14 +4,7 @@ import { RuntimeAttentionDisclosure } from './RuntimeAttentionDisclosure';
 import { runtimeAttention } from './runtimeAttention';
 import { Button } from '../ui/Button';
 import { useEffect, useMemo } from 'react';
-import {
-  TASK_GROUPS,
-  taskGroup,
-  taskTime,
-  taskColor,
-  runningTaskTime,
-  taskActivityOrder,
-} from './taskGroups';
+import { TASK_GROUPS, taskGroup, taskTime, runningTaskTime, taskActivityOrder } from './taskGroups';
 import { useTaskClock } from './useTaskClock';
 import type { TreeProps } from './Tree';
 import { TreeRow } from './TreeRow';
@@ -184,12 +177,7 @@ export function PersonalAgentTree({
         accessibleLabel={`${title}, ${label}${parentNotice && parentNotice !== label ? `, ${parentNotice}` : ''}${displayedTime ? `, ${displayedTime}` : ''}`}
         actionTargetLabel={actionTargetLabels.get(agent.id)}
         layout={environmentNotice ? 'stacked' : 'line'}
-        icon={agentSignal(
-          agentListAction(agent.status, sandbox, presentation),
-          label,
-          32,
-          sandbox.color ?? taskColor(agent.id),
-        )}
+        icon={agentSignal(agentListAction(agent.status, sandbox, presentation), label, 32)}
         route={{ kind: 'agent', agentId: agent.id }}
         selected={route.kind === 'agent' && route.agentId === agent.id}
         dimmed={sandbox.status === 'paused'}

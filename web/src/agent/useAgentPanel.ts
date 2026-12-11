@@ -34,9 +34,8 @@ export function useAgentPanel(
           ? {
               scope,
               panel,
-              expanded: panel !== undefined && panel !== 'details' && current.expanded,
-              computerOpener:
-                panel !== undefined && panel !== 'details' ? current.computerOpener : undefined,
+              expanded: panel !== undefined && current.expanded,
+              computerOpener: panel !== undefined ? current.computerOpener : undefined,
             }
           : current,
       ),
@@ -58,14 +57,12 @@ export function useAgentPanel(
   const setComputerExpanded = useCallback(
     (expanded: boolean) =>
       setSelection((current) =>
-        current.scope === scope && current.panel !== undefined && current.panel !== 'details'
-          ? { ...current, expanded }
-          : current,
+        current.scope === scope && current.panel !== undefined ? { ...current, expanded } : current,
       ),
     [scope],
   );
   const closePanel = () => {
-    if (panel !== undefined && panel !== 'details')
+    if (panel !== undefined)
       returnComputerFocus.current = { scope, computerOpener: selection.computerOpener };
     setPanel(undefined);
   };
@@ -104,7 +101,5 @@ export function useAgentPanel(
     setComputerExpanded,
     closePanel,
     dismissDetails,
-    detailsOpen: panel === 'details',
-    setDetailsOpen: (open: boolean) => setPanel(open ? 'details' : undefined),
   };
 }

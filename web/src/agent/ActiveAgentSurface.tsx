@@ -1,7 +1,7 @@
 import { ComputerContext } from './environment/context';
 import { SuggestedReplies } from './SuggestedReplies';
 import { useAgentSuggestions } from './useAgentSuggestions';
-import { useLayoutEffect, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useConnectionGate } from '../connections/useConnectionGate';
 import { subscriptionService } from '../connections/client';
 import type { AgentResourceState } from './controller';
@@ -19,7 +19,7 @@ import { OwnerAgentHeader } from './OwnerAgentHeader';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import { agentHeaderMenu, agentHeaderActionHandler } from './headerActions';
 import { AgentStatusPanel, agentPreparation } from './AgentStatusPanel';
-import { ownerTurnAvailability, turnStatus } from './turnPresentation';
+import { ownerTurnAvailability, turnShowsStop, turnStatus } from './turnPresentation';
 import type { SteeringMode } from './SteeringMode';
 import {
   AgentOpening,
@@ -47,6 +47,7 @@ import { useFirstTextSend } from './useFirstTextSend';
 import { composerInputAvailability } from './composerPresentation';
 import { turnRetryAvailable } from './turnRetryAvailability';
 import { agentHistoryIssue, WORKSPACE_READ_RECONNECTING } from './controllerError';
+import { openSandboxTab, sandboxTabPath } from '../sandbox/sandboxTabRoute';
 import { useComposerViewport } from './useComposerViewport';
 const SIGN_IN_AGAIN = 'subscription-sign-in';
 const SIGN_IN_AGAIN_LABEL = 'Sign in to your ChatGPT subscription again';
@@ -60,11 +61,9 @@ export function ActiveAgentSurface({
   agentId,
   controller,
   viewPosition,
-  detailsOpen,
   filesOpen,
   onFilesOpenChange,
   onOpenFiles,
-  onDetailsOpenChange,
   onNavigate,
   viewerId,
   user,
@@ -143,9 +142,6 @@ export function ActiveAgentSurface({
     connection,
     connections,
   });
-  useLayoutEffect(() => {
-    discardPrepared();
-  }, [detailsOpen, discardPrepared]);
   usePreparedConfiguration(state, connection.scope, discardPrepared);
   if (state.status === 'idle' || state.status === 'loading') return <AgentOpening />;
   if (state.status === 'error')
@@ -189,7 +185,6 @@ export function ActiveAgentSurface({
     readOnly,
     running,
     steeringMode,
-    detailsOpen,
     v2: state.v2,
   });
   const approvalBusy =
@@ -226,10 +221,9 @@ export function ActiveAgentSurface({
     preparation !== undefined || (recoveryNotice && issue !== undefined && !controller.stopRetry),
     recoveryNotice || accessUncertain || observed?.stale === true,
   );
-  const stopRetry =
-    !readOnly && turnStatus(conversation, turnAvailability) !== 'covered'
-      ? controller.stopRetry
-      : undefined;
+  const stopRetry = readOnly ? undefined : controller.stopRetry;
+  const stopDisplay = readOnly ? undefined : (stopRetry ?? controller.stopPresentation);
+  const conversationTurn = turnStatus(conversation, turnAvailability, stopping || !!stopDisplay);
   const headerMenu = agentHeaderMenu(status, readOnly ? undefined : permissions, {
     sandbox: currentSandbox,
     viewerId,
@@ -239,6 +233,8 @@ export function ActiveAgentSurface({
   const signInAgain =
     !readOnly && verified?.services.some((service) => service.service === subscriptionService);
   const canReadFiles = accessAuthorized && !readOnly;
+  const sandboxId = detail.sandbox.id;
+  const openEnvironment = () => onNavigate({ kind: 'sandbox', sandboxId });
   const showTerminal =
     canReadFiles &&
     currentHistory &&
@@ -260,6 +256,11 @@ export function ActiveAgentSurface({
           onTitleUpdated={controller.applyAgentTitle}
           detail={detail}
           parentSandbox={parentSandbox}
+          environmentHref={readOnly ? undefined : sandboxTabPath(sandboxId, 'overview')}
+          onOpenEnvironment={readOnly ? undefined : openEnvironment}
+          onOpenProgress={
+            readOnly ? undefined : () => openSandboxTab(openEnvironment, sandboxId, 'activity')
+          }
           readOnly={readOnly}
           actionsBusy={commandPending || !controlReady}
           requestPending={commandPending}
@@ -275,11 +276,7 @@ export function ActiveAgentSurface({
           turnId={currentHistory && !running ? latestTurnId : undefined}
           taskAcceptance={accessUncertain ? undefined : detail.taskAcceptance}
           viewerId={viewerId}
-          detailsOpen={detailsOpen}
-          detailsUnavailable={accessUncertain}
-          onDetailsOpenChange={(open) => {
-            if (!accessUncertain) onDetailsOpenChange(open);
-          }}
+          accessUncertain={accessUncertain}
           menu={[
             ...agentOriginEntries(source, provenance, originLabel),
             ...(signInAgain ? [{ id: SIGN_IN_AGAIN, label: SIGN_IN_AGAIN_LABEL }] : []),
@@ -293,7 +290,7 @@ export function ActiveAgentSurface({
             agentId,
             readOnly,
             onAgentAction,
-            () => onNavigate({ kind: 'sandbox', sandboxId: detail.sandbox.id }),
+            openEnvironment,
             currentSandbox?.id,
           )}
         />
@@ -337,7 +334,7 @@ export function ActiveAgentSurface({
             historyLoading={historyIncomplete}
             conversation={conversation}
             stopping={!readOnly && stopping}
-            stopPresentation={readOnly ? undefined : (stopRetry ?? controller.stopPresentation)}
+            stopPresentation={stopDisplay}
             turnAvailability={turnAvailability}
             agentStatus={status}
             optimisticMessages={messageQueue.messages}
@@ -455,8 +452,8 @@ export function ActiveAgentSurface({
             responseStopState={{
               turn: activeRunId,
               request: controller.stopRequest,
-              statusInConversation:
-                stopping || (stopRetry ?? controller.stopPresentation) !== undefined,
+              statusInConversation: turnShowsStop(conversationTurn, stopDisplay),
+              presentation: stopDisplay,
             }}
             inputCoolingDown={controller.inputCoolingDown}
             requestPending={inputPending}

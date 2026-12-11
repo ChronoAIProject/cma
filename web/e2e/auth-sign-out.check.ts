@@ -147,8 +147,7 @@ test('LOCAL sign-out hides protected views in sibling tabs and fences late ident
     await shared.goto('/agents/agt_contract');
     await gateway.goto('/event-gateway');
     await sender.goto('/event-gateway');
-    await files.getByRole('button', { name: 'Show Agent details', exact: true }).click();
-    await files.getByRole('button', { name: 'Browse files' }).click();
+    await files.getByRole('button', { name: 'Show Agent files' }).click();
     await files.getByRole('button', { name: 'Sandbox root /home/', exact: true }).click();
     const composer = agent.getByRole('textbox', { name: 'Message', exact: true });
     await composer.fill('Unsubmitted private message');

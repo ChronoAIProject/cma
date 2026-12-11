@@ -108,24 +108,37 @@ pub(crate) struct Stage {
 }
 
 impl StageIdentity {
-    fn from_directory(directory: &File, attempt: usize) -> Result<Self> {
-        let metadata = directory.metadata().map_err(io_error)?;
+    fn from_directory(home: &Path, directory: &File, attempt: usize) -> Result<Self> {
+        let DirectoryIdentity(device, inode) = DirectoryIdentity::on_volume(home, directory)?;
         Ok(Self {
             attempt,
-            device: metadata.dev(),
-            inode: metadata.ino(),
+            device,
+            inode,
         })
     }
 
-    fn matches(self, metadata: &fs::Metadata) -> bool {
-        metadata.is_dir() && metadata.dev() == self.device && metadata.ino() == self.inode
+    fn matches(self, home: &Path, directory: &File) -> Result<bool> {
+        DirectoryIdentity(self.device, self.inode).matches(home, directory)
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-pub(crate) struct DirectoryIdentity(u64, u64);
+pub(crate) struct DirectoryIdentity(pub(super) u64, pub(super) u64);
 
 impl DirectoryIdentity {
+    pub(super) fn on_volume(root: &Path, directory: &File) -> Result<Self> {
+        let metadata = directory.metadata().map_err(io_error)?;
+        let volume = fs::symlink_metadata(root).map_err(io_error)?;
+        if !volume.is_dir() || !metadata.is_dir() || volume.dev() != metadata.dev() {
+            return Err(stage_changed());
+        }
+        Ok(Self(metadata.dev(), metadata.ino()))
+    }
+
+    pub(super) fn matches(self, root: &Path, directory: &File) -> Result<bool> {
+        Ok(self.1 == Self::on_volume(root, directory)?.1)
+    }
+
     pub(crate) fn from_file(file: &File) -> Result<Self> {
         let metadata = file.metadata().map_err(io_error)?;
         Ok(Self(metadata.dev(), metadata.ino()))
@@ -206,7 +219,7 @@ impl Stage {
         let name = staging_name(prefix, identity.attempt);
         let pending = Self::stage_root(config, evidence)?;
         let private = directory(pending.parent().expect("skill staging root"))?;
-        validate_allocation(evidence, &private)?;
+        validate_allocation(&config.home, evidence, &private)?;
         Ok(Some(Self {
             path: parent.join(name),
             evidence: evidence.to_owned(),
@@ -242,13 +255,13 @@ impl Stage {
             return Err(rejected("skill destination is on another filesystem"));
         }
         let pending_name = path_name(&pending)?;
-        if !validate_allocation(evidence, &private)? {
+        if !validate_allocation(&config.home, evidence, &private)? {
             match fd::stat(&private, pending_name) {
                 Ok(_) => return Err(rejected("skill allocation name is already occupied")),
                 Err(error) if error.code == "file_not_found" => {}
                 Err(error) => return Err(error),
             }
-            publish_record(&allocation, &allocation_record(&private)?)?;
+            publish_record(&allocation, &allocation_record(&config.home, &private)?)?;
         }
         let pending_cstr = std::ffi::CString::new(pending_name)
             .map_err(std_io::Error::other)
@@ -283,7 +296,7 @@ impl Stage {
                 Err(error) => return Err(error),
             }
             let path = parent.join(&name);
-            let identity = StageIdentity::from_directory(&candidate, attempt)?;
+            let identity = StageIdentity::from_directory(&config.home, &candidate, attempt)?;
             let bytes = serde_json::to_vec(&identity).expect("serializable stage identity");
             publish_record(evidence, &bytes)?;
             match rename_new_at(
@@ -322,7 +335,7 @@ impl Stage {
 
     pub(crate) fn open(&self) -> Result<File> {
         let dir = open_entry(&self.parent, path_name(&self.path)?)?.ok_or_else(stage_changed)?;
-        if !self.identity.matches(&dir.metadata().map_err(io_error)?) {
+        if !self.identity.matches(&self.home, &dir)? {
             return Err(stage_changed());
         }
         Ok(dir)
@@ -355,7 +368,7 @@ impl Stage {
         let directory = self.open()?;
         tree::require_child(&directory, entry, expected)?;
         let target_name = path_name(target)?;
-        Self::record_publication(&self.evidence, &self.parent, expected, None)?;
+        Self::record_publication(&self.home, &self.evidence, &self.parent, expected, None)?;
         rename_new_at(
             directory.as_raw_fd(),
             Path::new(entry),
@@ -377,16 +390,27 @@ fn stage_changed() -> RuntimeError {
     )
 }
 
-fn allocation_record(private: &File) -> Result<Vec<u8>> {
-    let DirectoryIdentity(device, inode) = DirectoryIdentity::from_file(private)?;
+fn allocation_record(home: &Path, private: &File) -> Result<Vec<u8>> {
+    let DirectoryIdentity(device, inode) = DirectoryIdentity::on_volume(home, private)?;
     Ok(format!("{device}:{inode}").into_bytes())
 }
 
-fn validate_allocation(evidence: &Path, private: &File) -> Result<bool> {
+fn validate_allocation(home: &Path, evidence: &Path, private: &File) -> Result<bool> {
     let parent = directory(evidence.parent().expect("evidence parent"))?;
     let allocation = evidence.with_extension("allocate");
     match fd::read_regular(&parent, path_name(&allocation)?, 64) {
-        Ok(bytes) if bytes == allocation_record(private)? => Ok(true),
+        Ok(bytes)
+            if {
+                let inode = DirectoryIdentity::on_volume(home, private)?.1;
+                std::str::from_utf8(&bytes)
+                    .ok()
+                    .and_then(|text| text.split_once(':'))
+                    .and_then(|(dev, _)| dev.parse::<u64>().ok())
+                    .is_some_and(|dev| bytes == format!("{dev}:{inode}").as_bytes())
+            } =>
+        {
+            Ok(true)
+        }
         Ok(_) => Err(rejected(
             "skill allocation belongs to a different staging root",
         )),

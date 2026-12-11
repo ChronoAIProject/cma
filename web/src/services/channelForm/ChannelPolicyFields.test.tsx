@@ -1,8 +1,9 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { RelayCapabilitiesContext } from '../RelayCapabilities';
-import { ChannelEditor, type Channel } from '../ChannelEditor';
-import { ChannelPolicyFields } from './ChannelPolicyFields';
+import { ChannelStudio } from '../studio/ChannelStudio';
+import type { Channel } from '../channelTypes';
+import { ChannelPolicyFields } from './studio.test-support';
 import { defaultSource, type Fields } from './model';
 
 const guidance =
@@ -31,7 +32,7 @@ it.each(sources)('shows neutral saved connection guidance for %s and on reopen',
     definition: { name: 'Saved channel', sources: producers },
     endpoints: { custom_event_url: '', nyxid_callback_url: '' },
   };
-  const editor = <ChannelEditor channel={channel} onDone={vi.fn()} denied={vi.fn()} />;
+  const editor = <ChannelStudio channel={channel} onDone={vi.fn()} denied={vi.fn()} />;
   const check = () => {
     const reference = screen.getByRole('textbox', { name: 'Connection reference' });
     expect(reference).toHaveValue('No shared connection');
@@ -73,14 +74,14 @@ it('updates the displayed reference and neutral guidance when the channel change
 it('keeps the existing Telegram connection selector in new-channel setup', () => {
   render(
     <RelayCapabilitiesContext value={{ status: 'ready', managedTelegramSetup: true }}>
-      <ChannelEditor onDone={vi.fn()} denied={vi.fn()} />
+      <ChannelStudio onDone={vi.fn()} denied={vi.fn()} />
     </RelayCapabilitiesContext>,
   );
   expect(screen.queryByLabelText('Connection reference')).not.toBeInTheDocument();
-  expect(screen.getByLabelText('Use an existing CMA-managed Telegram connection')).toBeVisible();
-  expect(
-    screen.getByLabelText('Use an existing CMA-managed Telegram connection'),
-  ).not.toBeChecked();
+  const telegram = screen.getByRole('radio', { name: 'Telegram' });
+  expect(telegram).not.toBeChecked();
+  fireEvent.click(telegram);
+  expect(screen.getByRole('radio', { name: 'Managed' })).toBeEnabled();
 });
 
 it.each(['a'.repeat(80), '测'.repeat(26) + 'AB'])(

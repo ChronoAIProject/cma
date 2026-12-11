@@ -1,7 +1,11 @@
 use super::*;
+use crate::agent_manager::shard_router::{preferred_member, ShardRouter};
 use crate::agent_manager::takeover::receiver_gate_port::{GateEvent, ReceiverGatePort};
 use crate::agent_manager::takeover::SandboxEpochReceiver;
 use crate::sandbox::worker::fenced_timeout::OperationResource;
+use layer2_core::agent_ownership::{
+    ConfirmedMembership, Member, Membership, MembershipUpdate, PROTOCOL_VERSION,
+};
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer3_adapter::owner_protocol::{
     SandboxOwnerAcknowledgement, SandboxOwnerConfirmation, SandboxTransportOwner,
@@ -346,53 +350,140 @@ async fn placement_renewal_keeps_the_same_provider_future_pending() {
     assert_eq!(calls.get(), 1);
 }
 
-#[tokio::test(start_paused = true)]
-async fn provider_future_stops_at_expiry_or_a_changed_placement_revision() {
-    use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
-
-    for renew_with_new_revision in [false, true] {
-        let id = SandboxId("fixture-sandbox".into());
-        let shard = layer2_core::sandbox_shard_id(id.as_str());
-        let candidate = ScopedCandidate {
-            id: id.clone(),
-            sandbox_id: id,
-            shard_id: shard,
-            placement_revision: 1,
-        };
-        let started = Instant::now();
-        let revision_changes_at = started + Duration::from_secs(1);
-        let initial = started + Duration::from_secs(2);
-        let placement = Cell::new((1, initial));
-        let (result, ()) = tokio::join!(
-            while_placed(
-                || {
-                    let (placement_revision, deadline) = placement.get();
-                    let buckets = [shard];
-                    let scope = WorkScope {
-                        member_instance_id: "fixture-member",
-                        protocol: PROTOCOL_VERSION,
-                        buckets: &buckets,
-                        placement_revision,
-                    };
-                    scope.accepts(&candidate).then_some(deadline)
-                },
-                async {
-                    tokio::time::sleep_until(started + Duration::from_secs(3)).await;
-                    panic!("provider mutation proceeded without its original placement");
-                },
-            ),
-            async {
-                if renew_with_new_revision {
-                    tokio::time::sleep_until(revision_changes_at).await;
-                    placement.set((2, started + Duration::from_secs(5)));
-                }
-            },
-        );
-        assert_eq!(result, None::<()>);
-        if renew_with_new_revision {
-            assert!((revision_changes_at..=initial).contains(&Instant::now()));
-        } else {
-            assert_eq!(Instant::now(), initial);
-        }
+fn placement_members(ids: &[&str]) -> Membership {
+    Membership {
+        now_ms: 0,
+        members: ids
+            .iter()
+            .map(|id| Member {
+                instance_id: (*id).into(),
+                protocol: PROTOCOL_VERSION,
+                relay_address: "http://example.invalid".into(),
+                expires_at_ms: 60_000,
+                draining: false,
+                owned_agents: 0,
+                max_owned_agents: 1,
+            })
+            .collect(),
     }
+}
+
+/// Publish `members` as routing generation `generation`, valid for ten seconds.
+fn publish_placement(router: &ShardRouter, generation: u64, members: &[&str]) {
+    let now = Instant::now();
+    let update = MembershipUpdate::Confirmed(ConfirmedMembership {
+        sequence: generation,
+        routing_generation: generation,
+        membership: placement_members(members),
+        sample_started_at: now,
+        valid_until: now + Duration::from_secs(10),
+    });
+    router.replace_membership(&update, now).unwrap();
+}
+
+/// A Sandbox claimed by member `a` alone, whose shard member `b` takes once
+/// both members are placed.
+fn claimed_by_a(routing: &DispatchRouting) -> ScopedCandidate<SandboxId> {
+    let both = placement_members(&["a", "b"]);
+    let id = (0_u32..)
+        .map(|n| SandboxId(format!("fixture-sandbox-{n}")))
+        .find(|id| {
+            preferred_member(id, &both)
+                .unwrap()
+                .is_some_and(|member| member.instance_id == "b")
+        })
+        .unwrap();
+    let view = routing.snapshot(Instant::now()).unwrap();
+    let scope = view.work_scope().unwrap();
+    let candidate = ScopedCandidate {
+        id: id.clone(),
+        shard_id: layer2_core::sandbox_shard_id(id.as_str()),
+        sandbox_id: id,
+        placement_revision: scope.placement_revision,
+    };
+    assert!(scope.member_instance_id == "a" && scope.accepts(&candidate));
+    candidate
+}
+
+#[tokio::test(start_paused = true)]
+async fn running_effect_outlives_a_new_revision_that_keeps_its_shard() {
+    let (router, routing) = DispatchRouting::fixture_router("a");
+    publish_placement(&router, 1, &["a"]);
+    let candidate = claimed_by_a(&routing);
+    let mut revisions = routing.subscribe_placement_revision();
+    let started = Instant::now();
+    let publisher = tokio::spawn(async move {
+        tokio::time::sleep_until(started + Duration::from_secs(1)).await;
+        publish_placement(&router, 2, &["a"]);
+    });
+    let output = placement::while_held(
+        &mut revisions,
+        || placement::held_placement(&routing, &candidate, "a"),
+        async {
+            tokio::time::sleep_until(started + Duration::from_secs(2)).await;
+            42_u8
+        },
+    )
+    .await;
+    publisher.await.unwrap();
+    assert_eq!(output, Some(42));
+    assert_eq!(Instant::now(), started + Duration::from_secs(2));
+    // The effect observed the new revision while it was parked.
+    assert!(!revisions.has_changed().unwrap());
+    let view = routing.snapshot(Instant::now()).unwrap();
+    assert!(view.placement_revision() > candidate.placement_revision);
+}
+
+#[tokio::test(start_paused = true)]
+async fn running_effect_stops_when_its_shard_moves_to_another_member() {
+    let (router, routing) = DispatchRouting::fixture_router("a");
+    publish_placement(&router, 1, &["a"]);
+    let candidate = claimed_by_a(&routing);
+    let mut revisions = routing.subscribe_placement_revision();
+    let started = Instant::now();
+    // Publish from another task: only the revision watch wakes the parked effect.
+    let publisher = tokio::spawn(async move {
+        tokio::time::sleep_until(started + Duration::from_secs(1)).await;
+        publish_placement(&router, 2, &["a", "b"]);
+    });
+    let output = placement::while_held(
+        &mut revisions,
+        || placement::held_placement(&routing, &candidate, "a"),
+        async {
+            tokio::time::sleep_until(started + Duration::from_secs(3)).await;
+            panic!("provider mutation continued after its shard moved");
+        },
+    )
+    .await;
+    publisher.await.unwrap();
+    assert_eq!(output, None::<()>);
+    assert_eq!(Instant::now(), started + Duration::from_secs(1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn running_effect_needs_the_lease_member_and_an_unexpired_placement() {
+    let (router, routing) = DispatchRouting::fixture_router("a");
+    publish_placement(&router, 1, &["a"]);
+    let candidate = claimed_by_a(&routing);
+    let mut revisions = routing.subscribe_placement_revision();
+    let other_member = placement::while_held(
+        &mut revisions,
+        || placement::held_placement(&routing, &candidate, "b"),
+        async { panic!("effect polled for a lease another member holds") },
+    )
+    .await;
+    assert_eq!(other_member, None::<()>);
+
+    let started = Instant::now();
+    let expired = placement::while_held(
+        &mut revisions,
+        || placement::held_placement(&routing, &candidate, "a"),
+        async {
+            tokio::time::sleep_until(started + Duration::from_secs(20)).await;
+            panic!("provider mutation outlived its placement");
+        },
+    )
+    .await;
+    assert_eq!(expired, None::<()>);
+    assert_eq!(Instant::now(), started + Duration::from_secs(10));
 }

@@ -67,6 +67,16 @@
     ]
   },
   {
+    "name": "simple-icons-service-brands",
+    "version": "16.40.0",
+    "license": "CC0-1.0",
+    "files": ["web/src/ui/icons/brands/paths.ts"],
+    "evidence": [
+      "web/src/ui/icons/brands/SOURCES.json",
+      "web/src/ui/icons/brands/LICENSE-simple-icons.txt"
+    ]
+  },
+  {
     "name": "Archivo-font",
     "version": "UNRESOLVED",
     "license": "OFL-1.1",

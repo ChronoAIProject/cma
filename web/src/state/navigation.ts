@@ -42,14 +42,28 @@ export function useTreeCollapse(viewerId: string) {
   useEffect(() => preference.start(), [preference]);
   const value = preference.useValue();
   const collapsed = useMemo(() => new Set(decodeCollapsed(value)), [value]);
+  const isExpanded = (node: string, defaultExpanded = true) =>
+    !collapsed.has(node) && (defaultExpanded || collapsed.has(`expanded:${node}`));
+  function setExpanded(node: string, expanded: boolean, defaultExpanded: boolean) {
+    const next = new Set(decodeCollapsed(preference.read()));
+    const expansion = `expanded:${node}`;
+    if (expanded) {
+      next.delete(node);
+      if (!defaultExpanded) next.add(expansion);
+    } else {
+      next.delete(expansion);
+      next.add(node);
+    }
+    preference.set(JSON.stringify([...next]));
+  }
   return {
     collapsed,
-    toggle(node: string) {
-      const next = new Set(decodeCollapsed(preference.read()));
-      // Merge unrelated updates from storage while honoring the action the user saw.
-      if (collapsed.has(node)) next.delete(node);
-      else next.add(node);
-      preference.set(JSON.stringify([...next]));
+    isExpanded,
+    toggle(node: string, defaultExpanded = true) {
+      setExpanded(node, !isExpanded(node, defaultExpanded), defaultExpanded);
+    },
+    collapse(node: string) {
+      setExpanded(node, false, true);
     },
   };
 }

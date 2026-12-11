@@ -51,7 +51,10 @@ for (const scenario of [
     await page.goto(path);
     expect(await initialRead).toMatchObject({ id: boundary.agent.id, status: scenario.initial });
     const toolbarStatus = page.locator('.agent-toolbar__status');
-    await expect(toolbarStatus).toHaveText(scenario.before);
+    await expect(toolbarStatus.getByText(scenario.before, { exact: true })).toBeVisible();
+    await expect(toolbarStatus.locator('[data-sandbox-status="active"]')).toHaveText(
+      'Sandbox · Live',
+    );
     const taskRow = page
       .locator(`[data-node-id="agent:${boundary.agent.id}"]`)
       .filter({ visible: true });
@@ -79,7 +82,7 @@ for (const scenario of [
         expect.objectContaining({ id: boundary.agent.id, status: scenario.final }),
       ]),
     });
-    await expect(toolbarStatus).toContainText(scenario.after);
+    await expect(toolbarStatus.getByText(scenario.after, { exact: true })).toBeVisible();
     await expect(taskRow).toHaveCount(0);
     if (scenario.filter !== undefined) {
       await choose(page, 'Agent status filter', scenario.filter);

@@ -27,7 +27,9 @@ async fn worktree_reverse_link_recovers_after_move_and_preserves_existing_stage(
     let registration = slot_registration(&config.home, &worktree, &stage, &operation)
         .unwrap()
         .unwrap();
-    let identity = DirectoryIdentity::inspect(&registration).unwrap().unwrap();
+    let identity = DirectoryIdentity::inspect(&config.home, &registration)
+        .unwrap()
+        .unwrap();
     let slot = plan.resources.agent_id;
     let binding = SlotBinding {
         slot: slot.clone(),
@@ -44,7 +46,7 @@ async fn worktree_reverse_link_recovers_after_move_and_preserves_existing_stage(
         home_identity: None,
         home_plan_digest: None,
         home_adoption: None,
-        worktree_identity: DirectoryIdentity::inspect(&stage).unwrap(),
+        worktree_identity: DirectoryIdentity::inspect(&config.home, &stage).unwrap(),
         worktree_stage_attempt: 0,
         worktree_conflict_cleanup: false,
         checkout_refusal: None,
@@ -106,7 +108,11 @@ async fn worktree_reverse_link_recovers_after_move_and_preserves_existing_stage(
         )
         .unwrap();
     }
-    binding.worktree_identity.unwrap().require(&target).unwrap();
+    binding
+        .worktree_identity
+        .unwrap()
+        .require(&config.home, &target)
+        .unwrap();
     for _ in 0..2 {
         publish_worktree(config, &binding, &target).unwrap();
         assert_eq!(

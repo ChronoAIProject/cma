@@ -44,8 +44,7 @@ it.each([false, true])(
             viewerId="alice"
             lifecycleClient={h.client}
             controller={controller}
-            detailsOpen={false}
-            onDetailsOpenChange={() => {}}
+
             onNavigate={() => {}}
           />
         </CmaClientProvider>
@@ -138,8 +137,7 @@ it.each([false, true])(
             viewerId="alice"
             lifecycleClient={h.client}
             controller={controller}
-            detailsOpen={false}
-            onDetailsOpenChange={() => {}}
+
             onNavigate={() => {}}
           />
         </CmaClientProvider>

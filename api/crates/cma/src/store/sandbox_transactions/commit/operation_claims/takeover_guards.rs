@@ -17,6 +17,17 @@ use mongodb::options::{ReadConcern, ReadPreference};
 
 use super::super::super::atomic_retire::guard_error;
 
+/// Whose reservation of a Create's credential dispatch may be ruled lost.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LostIssuance {
+    /// Claim qualification after takeover: only a predecessor's reservation, so
+    /// the claimant's own dispatch is never ruled on while it may be in flight.
+    Predecessor,
+    /// The caller's issuance call for this attempt has returned: no attempt
+    /// still holds the dispatch, whoever reserved it.
+    Settled,
+}
+
 impl MongoSandboxPhases<'_> {
     /// Query the exact foreign owners of active candidate operations in `scope`
     /// and return those durably marked terminated in `cma_agent_manager_members`.
@@ -77,10 +88,11 @@ impl MongoSandboxPhases<'_> {
             .collect())
     }
 
-    pub(super) async fn apply_lost_prepared_issuance_rollback(
+    pub(super) async fn apply_lost_create_issuance_rollback(
         &self,
         ctx: &OperationContext,
         session: &mut mongodb::ClientSession,
+        lost: LostIssuance,
     ) -> Result<Confirmed<RollbackMarker>, ApplyError> {
         match check_fence(
             &self.store.sandboxes,
@@ -143,10 +155,11 @@ impl MongoSandboxPhases<'_> {
             || intent.operation_id != expected_op_id.as_str()
             || intent.generation != 1
             || intent.original_fence != ctx.lease.originating_fence()
-            || ctx.lease.op_fence <= intent.original_fence
             || intent.original_holder.is_empty()
-            || intent.original_holder == ctx.lease.owner_member
             || intent.state != IssuanceState::Unknown
+            || (lost == LostIssuance::Predecessor
+                && (ctx.lease.op_fence <= intent.original_fence
+                    || intent.original_holder == ctx.lease.owner_member))
         {
             return Ok(Confirmed::Superseded);
         }
@@ -213,9 +226,11 @@ impl MongoSandboxPhases<'_> {
         };
         if issuing_member.is_empty()
             || issuing_member != intent.original_holder
-            || issuing_member == ctx.lease.owner_member
             || issuing_fence < ctx.lease.originating_fence()
-            || issuing_fence >= ctx.lease.op_fence
+            || issuing_fence > ctx.lease.op_fence
+            || (lost == LostIssuance::Predecessor
+                && (issuing_member == ctx.lease.owner_member
+                    || issuing_fence == ctx.lease.op_fence))
         {
             return Ok(Confirmed::Superseded);
         }

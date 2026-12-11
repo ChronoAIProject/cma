@@ -6,6 +6,8 @@ import {
 } from '../../state/channels';
 import { newChannelDraft, object, without, type Fields } from './model';
 
+import { persistableJson } from '../studio/contracts/fields';
+
 export const newChannelDraftKey = 'cma:event-gateway:new-channel:v1';
 const recordId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const draftKeys = [
@@ -35,15 +37,17 @@ function hasPrivateProfile(fields: Fields) {
 
 function draftSettings(fields: Fields): Fields {
   const profile = object(fields.profile);
-  return {
-    ...Object.fromEntries(
-      draftKeys.filter((key) => Object.hasOwn(fields, key)).map((key) => [key, fields[key]]),
-    ),
-    profile: {
-      ...without(profile, ['environment']),
-      context: { ...without(object(profile.context), ['mcp_servers']), mcp_servers: [] },
-    },
-  };
+  return object(
+    persistableJson({
+      ...Object.fromEntries(
+        draftKeys.filter((key) => Object.hasOwn(fields, key)).map((key) => [key, fields[key]]),
+      ),
+      profile: {
+        ...without(profile, ['environment']),
+        context: { ...without(object(profile.context), ['mcp_servers']), mcp_servers: [] },
+      },
+    }),
+  );
 }
 
 export function parseNewChannelDraft(owner: string, raw: string): NewChannelDraft | undefined {
@@ -60,6 +64,9 @@ function decodeDraft(owner: string, value: unknown): NewChannelDraft | undefined
   const restored = draftSettings(fields);
   const profile = object(initial.profile);
   const savedProfile = object(restored.profile);
+  const savedReply = object(restored.reply);
+  // JSON stores a cleared number field as null. Restore the invalid input value.
+  if (savedReply.ack_after_ms === null) restored.reply = { ...savedReply, ack_after_ms: NaN };
   return {
     fields: {
       ...initial,

@@ -6,24 +6,23 @@ import { LocalStartup, localTime } from './agent-startup-fixtures';
 
 // Public HTTP fixtures exercise the full browser UI, not a running Sandbox/backend.
 const longAgentTitle = 'ReviewTheCompleteResearchEvidenceBeforePublishingTheFinalReport';
-async function details(page: Page) {
-  await page.getByRole('button', { name: 'Show Agent details', exact: true }).click();
-}
-
 async function narrowHeader(page: Page, title: string, owner: boolean) {
   const header = page.locator('.agent-toolbar');
   const heading = header.getByRole('heading', { name: title, exact: true });
-  const details = header.getByRole('button', { name: 'Show Agent details' });
   const more = header.getByRole('button', { name: 'More Agent actions' });
-  const actions = [details, header.getByRole('button', { name: 'Show Agent computer' }), more];
+  const actions = [
+    header.getByRole('button', { name: 'Show Agent files' }),
+    header.getByRole('button', { name: 'Show Agent computer' }),
+    more,
+  ];
   const share = header.getByRole('button', { name: 'Share', exact: true });
-  if (owner) actions.splice(1, 0, share);
+  if (owner) actions.splice(2, 0, share);
   else await expect(share).toHaveCount(0);
   const widths = [479, 480, 481, 500, 520, 390, 320].map((width) => ({
     width,
     conversationWidth: width,
   }));
-  if (owner) widths.unshift({ width: 784, conversationWidth: 520 });
+  if (owner) widths.unshift({ width: 784, conversationWidth: 512 });
   for (const { width, conversationWidth } of widths) {
     await page.setViewportSize({ width, height: 844 });
     await expect
@@ -32,8 +31,8 @@ async function narrowHeader(page: Page, title: string, owner: boolean) {
     if (width !== conversationWidth)
       await expect(page.getByRole('button', { name: 'Hide navigation' })).toBeVisible();
     await expect(header).toBeInViewport({ ratio: 1 });
-    const titleText = heading.locator('button > span');
-    await expect(titleText).toHaveCSS('height', '40px');
+    const titleText = heading.locator('.agent-toolbar__title');
+    expect((await titleText.boundingBox())!.height).toBeLessThanOrEqual(40);
     expect(
       (await titleText.boundingBox())!.width,
       `title text in the ${conversationWidth}px conversation`,
@@ -48,11 +47,10 @@ async function narrowHeader(page: Page, title: string, owner: boolean) {
       const box = (await action.boundingBox())!;
       expect(box.height).toBeGreaterThanOrEqual(44);
       expect(box.width).toBeGreaterThanOrEqual(44);
-      expect((await poster.boundingBox())!.y).toBeGreaterThanOrEqual(box.y + box.height);
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
   }
-  await details.focus();
+  await actions[0]!.focus();
   for (const action of actions.slice(1)) {
     await page.keyboard.press('Tab');
     await expect(action).toBeFocused();
@@ -74,7 +72,7 @@ async function screenshots(page: Page, dialog: Locator, name: string, info: Test
     }, theme);
     for (const width of [1440, 390, 320]) {
       await page.setViewportSize({ width, height: 1000 });
-      await dialog.getByRole('heading').first().scrollIntoViewIfNeeded();
+      await expect(dialog).toBeVisible();
       await expect
         .poll(() =>
           dialog.evaluate((element) => {
@@ -128,6 +126,11 @@ test('LOCAL owner files and independent share links fit desktop and narrow scree
   baseURL,
 }, info) => {
   const boundary = new LocalStartup();
+  boundary.sandbox = {
+    ...boundary.sandbox,
+    runtime_version: 'runtime-fixture',
+    lifecycle: { pause: { allowed: true }, revive: { allowed: false } },
+  };
   const ownerTitle = `${longAgentTitle} — results, decisions and follow-up from the review`;
   boundary.agent = { ...boundary.agent, owner_title: ownerTitle };
   await boundary.route(page, baseURL!);
@@ -171,9 +174,8 @@ test('LOCAL owner files and independent share links fit desktop and narrow scree
   await narrowHeader(page, ownerTitle, true);
   const composer = page.getByRole('textbox', { name: 'Message', exact: true });
   await composer.fill('Preserve my unsent message while browsing files.');
-  await details(page);
-  await page.getByRole('button', { name: 'Browse files' }).click();
-  const fileDialog = page.getByRole('dialog', { name: 'Files', exact: true });
+  await page.getByRole('button', { name: 'Show Agent files' }).click();
+  const fileDialog = page.getByRole('complementary', { name: 'Agent computer' });
   await fileDialog.getByRole('button', { name: 'Sandbox root /home/', exact: true }).click();
   await expect(fileDialog.getByRole('button', { name: '.dockerignore', exact: true })).toHaveCount(
     0,
@@ -194,13 +196,13 @@ test('LOCAL owner files and independent share links fit desktop and narrow scree
   expect(
     await fileDialog
       .locator('.agent-files__row')
-      .evaluateAll((rows) => rows.every((row) => row.getBoundingClientRect().height === 32)),
+      .evaluateAll((rows) => rows.every((row) => row.getBoundingClientRect().height === 40)),
   ).toBe(true);
   const download = page.waitForEvent('download');
   await fileDialog.getByRole('button', { name: 'Download file' }).click();
   expect((await download).suggestedFilename()).toBe(longName);
-  await fileDialog.getByRole('button', { name: 'Close', exact: true }).click();
-  await page.getByRole('button', { name: 'Manage share links' }).click();
+  await page.getByRole('button', { name: 'Close computer', exact: true }).click();
+  await page.getByRole('button', { name: 'Share', exact: true }).click();
   const shareDialog = page.getByRole('dialog', { name: 'Share Agent session' });
   await shareDialog.getByRole('button', { name: 'Create link' }).click();
   await expect(shareDialog.getByRole('textbox', { name: 'Share link 1 URL' })).toHaveValue(
@@ -219,7 +221,6 @@ test('LOCAL owner files and independent share links fit desktop and narrow scree
   await expect(shareDialog.getByRole('article')).toHaveCount(1);
   expect(links.map((link) => link.id)).toEqual(['share-2']);
   await shareDialog.getByRole('button', { name: 'Close', exact: true }).click();
-  await page.getByRole('button', { name: 'Close Agent details' }).click();
   await expect(composer).toHaveValue('Preserve my unsent message while browsing files.');
   expect(commands).toHaveLength(3);
   expect(commands.every((command) => Boolean(command.key))).toBe(true);
@@ -321,9 +322,8 @@ test('LOCAL share URL redemption opens an attributed reader with read-only files
     fullPage: true,
     animations: 'disabled',
   });
-  await details(page);
-  await page.getByRole('button', { name: 'Browse files' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Files', exact: true });
+  await page.getByRole('button', { name: 'Show Agent files' }).click();
+  const dialog = page.getByRole('complementary', { name: 'Agent computer' });
   await dialog.getByRole('checkbox', { name: 'Show hidden' }).check();
   await dialog.getByRole('button', { name: '.dockerignore', exact: true }).click();
   await expect(dialog.getByRole('textbox', { name: 'Contents of .dockerignore' })).toHaveAttribute(

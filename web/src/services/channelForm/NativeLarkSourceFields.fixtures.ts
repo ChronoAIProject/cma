@@ -1,5 +1,5 @@
 import { enterChannelField as enter } from './fields.test-support';
-import type { Channel } from '../ChannelEditor';
+import type { Channel } from '../channelTypes';
 import type { RelayDiscovery } from '../RelayCapabilities';
 import { defaultSource } from './model';
 

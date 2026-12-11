@@ -125,14 +125,23 @@ export function AgentCommandNotices({
   starting,
   stopRetry,
 }: {
-  readonly controller: AgentController;
+  readonly controller: React.ComponentProps<typeof PendingRequestPanel>['controller'] &
+    Pick<
+      AgentController,
+      'initialSendPending' | 'stopRequest' | 'stopRetryElsewhere' | 'controlNotice'
+    >;
   readonly unavailable: boolean;
   readonly starting: boolean;
   readonly stopRetry?: AgentController['stopRetry'];
 }) {
   const pendingMessage = controller.initialSendPending ? undefined : controller.pendingMessage;
+  const initialStop =
+    controller.pending === 'interrupt' &&
+    controller.stopRequest === 'checking-request' &&
+    !controller.stopRetryElsewhere;
   const showPendingControl =
-    controller.pendingControl && (stopRetry === undefined || stopRetry.phase === 'needs-recovery');
+    controller.pendingControl &&
+    (stopRetry === undefined ? !initialStop : stopRetry.phase === 'needs-recovery');
   return (
     <>
       {pendingMessage === undefined && !showPendingControl ? null : (

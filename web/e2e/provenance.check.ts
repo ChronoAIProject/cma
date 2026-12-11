@@ -61,9 +61,7 @@ test('LOCAL creation labels, tree filtering and details preserve original facts 
   await page.keyboard.press('Escape');
   await filter.selectOption('manual');
   await expect(page.getByTitle('Created manually')).toBeVisible();
-  await page.getByRole('button', { name: 'More Agent actions' }).click();
-  await page.getByRole('menuitem', { name: 'Show Agent details' }).click();
-  const details = page.getByRole('complementary', { name: 'Agent details' });
+  const details = page.getByRole('region', { name: 'Shared Agent access' });
   await expect(details.getByText('Created manually')).toBeVisible();
   await expect(page.getByText('private-creator-reference')).toHaveCount(0);
   for (const width of [1440, 390, 320]) {

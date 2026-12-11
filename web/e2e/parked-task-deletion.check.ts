@@ -16,8 +16,8 @@ async function captureThemes(page: Page, info: TestInfo, name: string) {
   }
 }
 
-for (const purpose of ['image_rotation', 'revive'] as const) {
-  test(`LOCAL task menu retires its parked ${purpose} environment through explicit confirmation`, async ({
+for (const parkedStatus of ['active', 'paused'] as const) {
+  test(`LOCAL task menu retires its parked ${parkedStatus} environment through explicit confirmation`, async ({
     page,
     baseURL,
   }, info) => {
@@ -25,11 +25,10 @@ for (const purpose of ['image_rotation', 'revive'] as const) {
     const boundary = new LocalStartup();
     boundary.sandbox = {
       ...boundary.sandbox,
-      status: purpose === 'revive' ? 'reviving' : 'rotating',
+      status: parkedStatus,
       lifecycle: {
         pause: { allowed: false },
         revive: { allowed: false },
-        operation: { purpose, phase: 'conversation_reopen', started_at: localTime },
         result: {
           state: 'failed',
           code: 'runtime_update_parked',
@@ -72,7 +71,7 @@ for (const purpose of ['image_rotation', 'revive'] as const) {
     );
     const deletes: { path: string; key?: string; body: string | null }[] = [];
     let inaccessible = false;
-    const uncertain = purpose === 'revive';
+    const uncertain = parkedStatus === 'paused';
     await page.route(`**/api/v1/sandboxes/${boundary.sandbox.id}`, async (route) => {
       const request = route.request();
       if (request.method() === 'GET')
@@ -107,9 +106,13 @@ for (const purpose of ['image_rotation', 'revive'] as const) {
     await menu.click();
     const remove = page.getByRole('menuitem', { name: /^Delete environment…/ });
     await expect(remove).not.toHaveAttribute('aria-disabled', 'true');
-    await expect(page.getByRole('menuitem', { name: /^Stop\b/ })).toContainText(
-      'Delete environment',
-    );
+    const stop = page.getByRole('menuitem', { name: /^Stop\b/ });
+    if (parkedStatus === 'paused') {
+      await expect(stop).toHaveAttribute('aria-disabled', 'true');
+      await expect(stop).toContainText('Delete environment');
+    } else {
+      await expect(stop).toBeEnabled();
+    }
     await expect(page.getByRole('menuitem', { name: /^Delete (?!environment)/ })).toHaveAttribute(
       'aria-disabled',
       'true',

@@ -256,19 +256,29 @@ impl InlineAgentLifecycle {
         };
         let lane = crate::store::managed_lifecycle_release_lane(&request, behavior);
         for attempt in 0..4 {
+            let selected = if parent.is_none() {
+                self.selected_pool(&request).await?
+            } else {
+                None
+            };
+            let capacity = selected
+                .as_ref()
+                .map_or(self.capacity, |pool| pool.capacity);
+            let managed_selection = selected.filter(|_| request.image.is_none());
             let captured = lane
+                .filter(|_| managed_selection.is_none())
                 .and_then(|_| self.released.get())
                 .map(|source| source.snapshot());
-            let image = match (lane, &captured) {
-                (Some(ReleasedLane::Machine), snapshot) => snapshot
+            let image = match (managed_selection.as_ref(), lane, &captured) {
+                (Some(pool), _, _) => Some(pool.image.clone()),
+                (None, Some(ReleasedLane::Machine), snapshot) => snapshot
                     .as_ref()
                     .and_then(|release| release.machine.clone())
                     .or_else(|| {
-                        if snapshot.is_none() {
-                            self.machine_sandbox_image.clone()
-                        } else {
-                            None
-                        }
+                        snapshot
+                            .is_none()
+                            .then(|| self.machine_sandbox_image.clone())
+                            .flatten()
                     })
                     .ok_or_else(|| {
                         AgentLifecycleProvisioningError::Invalid(
@@ -276,11 +286,11 @@ impl InlineAgentLifecycle {
                         )
                     })
                     .map(Some)?,
-                (Some(ReleasedLane::Agent), Some(release)) => Some(release.agent.clone()),
+                (None, Some(ReleasedLane::Agent), Some(release)) => Some(release.agent.clone()),
                 _ => explicit.clone(),
             };
             let resolved_image = self
-                .resolve_desktop_image(caller, context, &request, image)
+                .resolve_desktop_image(caller, context, &request, image, capacity)
                 .await?;
             let input = LifecycleInput {
                 behavior,
@@ -292,7 +302,7 @@ impl InlineAgentLifecycle {
                 }),
                 request: request.clone(),
                 resolved_image,
-                capacity: Some(self.capacity),
+                capacity: Some(capacity),
                 sandbox_availability: layer2_core::profiles::SandboxProfileAvailability {
                     always_keep_alive: true,
                     ..Default::default()
@@ -300,12 +310,14 @@ impl InlineAgentLifecycle {
                 capabilities: caller.authorization.iter().collect(),
                 actor: context.map(|context| context.actor.clone()),
             };
+            let mut admission = crate::store::LifecycleAdmission::from((input, parent.clone()));
+            admission.selection = managed_selection;
             match self
                 .operations
                 .create_with_submission(
                     &caller.subject,
                     idempotency_key,
-                    (input, parent.clone()),
+                    admission,
                     submission.clone(),
                     captured.as_ref().zip(lane),
                 )

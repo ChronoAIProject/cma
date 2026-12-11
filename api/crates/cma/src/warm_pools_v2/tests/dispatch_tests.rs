@@ -19,7 +19,7 @@ const SECOND: &str = "cma-1";
 fn active(harness: &Harness, version: u32, replicas: u32) -> String {
     let record = target(
         WarmPoolLane::Agent,
-        WarmPoolMode::OperatorCustom,
+        WarmPoolMode::LaneDefault,
         WarmPoolStatus::Active,
         version,
         replicas,
@@ -50,6 +50,7 @@ async fn hold_member_a(
 async fn begin_draining(harness: &Harness, pool_id: &str, now_ms: i64) {
     let edge = PoolTransition {
         pool_id,
+        expected_revision: harness.store.target(pool_id).revision,
         from: WarmPoolStatus::Active,
         to: WarmPoolStatus::Draining,
         expected_op_fence: None,
@@ -169,6 +170,7 @@ async fn removal_waits_for_an_admitted_reconcile_until_it_settles() {
     }
     let removing = PoolTransition {
         pool_id: &pool_id,
+        expected_revision: harness.store.target(&pool_id).revision,
         from: WarmPoolStatus::Draining,
         to: WarmPoolStatus::Removing,
         expected_op_fence: Some(permit.op_fence),
@@ -234,6 +236,7 @@ async fn removal_waits_for_a_held_permit_although_the_pool_already_carries_its_f
     }
     let removing = PoolTransition {
         pool_id: &pool_id,
+        expected_revision: harness.store.target(&pool_id).revision,
         from: WarmPoolStatus::Draining,
         to: WarmPoolStatus::Removing,
         expected_op_fence: None,
@@ -317,6 +320,7 @@ async fn an_unanswered_create_keeps_its_permit_and_blocks_removal() {
         }
         let removing = PoolTransition {
             pool_id: &pool_id,
+            expected_revision: harness.store.target(&pool_id).revision,
             from: WarmPoolStatus::Draining,
             to: WarmPoolStatus::Removing,
             expected_op_fence: Some(permit.op_fence),

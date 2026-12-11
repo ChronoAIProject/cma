@@ -7,7 +7,7 @@ import { formatActivityTimestamp } from './ChannelActivityStatus';
 import type { Channel } from './channelTypes';
 import type { Denied } from './client';
 import { object } from './channelForm/model';
-import { validateProfile } from './channelForm/profileIdentifiers';
+import { validateProfile } from './studio/contracts/profile';
 import { channelNodes } from './channelTopology';
 import { PartitionComparison } from './PartitionComparison';
 import { revisionFields } from './channelProfileRevision';

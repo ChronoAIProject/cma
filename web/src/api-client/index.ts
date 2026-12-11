@@ -156,6 +156,8 @@ export {
   AdmissionPolicySchema,
   ChannelCreateRequestSchema,
   ChannelUpdateRequestSchema,
+  RoutingUpdateRequestSchema,
+  validateChannelUpdateProjection,
   ConnectionPageSchema,
   ConsumerStateSchema,
   EventWorkerProfileSchema,
@@ -166,6 +168,10 @@ export {
   QuotedContextSummarySchema,
   SourceRequestSchema,
 } from './cmaeg/types.js';
+
+export { PartitionRuleSchema, ReplyPolicySchema } from './cmaeg/types/channels.js';
+export { ResourceConnectionListSchema } from './cmaeg/types/connections.js';
+export { AppListSchema, BindingSchema, GitHubCapabilitiesSchema } from './cmaeg/types/github.js';
 
 export * from './event-worker-profiles.js';
 

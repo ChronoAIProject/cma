@@ -211,7 +211,10 @@ it.each([1, null])(
         messages: [expect.objectContaining({ content: 'Uncommitted text' })],
         reasoning: [expect.objectContaining({ content: 'Uncommitted thought' })],
         recovery: [
-          expect.objectContaining({ id: 'live-gap:1', title: 'Refreshing live updates…' }),
+          expect.objectContaining({
+            id: 'live-gap:1',
+            title: 'Live reply may be incomplete. Waiting for recorded output.',
+          }),
         ],
       },
     });
@@ -321,7 +324,7 @@ it('reconnects a typed stream failure from applied durable activity without repl
   unmount();
 });
 
-it('clears uncommitted fragments on a gap and suppresses text already covered by a durable message', async () => {
+it('holds partial reply text across a decoded reconnect until recorded output arrives', async () => {
   const h = harness();
   const { result, unmount } = renderHook(() => useAgentController(h.client, 'agt_1'));
   await waitFor(() => expect(h.streaming).toBe(true));
@@ -329,28 +332,67 @@ it('clears uncommitted fragments on a gap and suppresses text already covered by
     h.durable(1, { type: 'turn_started', turn_sequence: 1 }, binding);
     h.live('text_delta', 'prefix', 1);
     h.live('reasoning_summary_delta', 'thought', 1);
-    h.gap();
-    h.live('text_delta', 'suffix', 1);
   });
+  if (result.current.state.status !== 'ready') throw new Error('Agent did not load');
+  const prefix = result.current.state.conversation.messages[0];
+  await act(async () => h.end());
+  const subscriptions = () =>
+    h.fetch.mock.calls.filter(([url]) => String(url).includes('/events?'));
+  await waitFor(() => expect(subscriptions()).toHaveLength(2));
+  expect(
+    new URL(String(subscriptions()[1]![0]), 'https://example.test').searchParams.get(
+      'after_cursor',
+    ),
+  ).toBe(cursor(1));
+  await act(async () => {
+    h.gap('reconnected', 1);
+    h.durable(2, {
+      type: 'tool_started',
+      call_id: 'read',
+      title: 'Read a file',
+      kind: 'read',
+      status: 'running',
+    });
+    h.live('text_delta', 'suffix-with-a-hole', 2);
+  });
+  expect(result.current.actionError).toBeUndefined();
   expect(result.current.state).toMatchObject({
     conversation: {
-      cursor: 1,
-      messages: [expect.objectContaining({ content: 'prefix' })],
+      activeRunId: '1',
+      cursor: 2,
+      agentCursor: cursor(2),
+      responseBinding: { responseId: binding.response_id },
+      liveGapRuns: new Set(['1']),
+      messages: [prefix],
       reasoning: [expect.objectContaining({ content: 'thought' })],
-      recovery: [expect.objectContaining({ title: 'Refreshing live updates…' })],
+      toolCalls: [expect.objectContaining({ id: 'read', status: 'running' })],
+      recovery: [
+        expect.objectContaining({
+          title: 'Live reply may be incomplete. Waiting for recorded output.',
+        }),
+      ],
     },
   });
   await act(async () => {
-    h.durable(2, { type: 'message', role: 'assistant', content: 'Complete recorded message' });
-    h.live('text_delta', 'old prefix', 1);
+    h.durable(3, { type: 'message', role: 'assistant', content: 'Complete recorded message' });
+    h.live('text_delta', 'old prefix', 2);
   });
   expect(result.current.state).toMatchObject({
     conversation: {
+      cursor: 3,
+      activeRunId: '1',
+      recovery: [],
       messages: [
         expect.objectContaining({ content: 'Complete recorded message', status: 'complete' }),
       ],
     },
   });
+  if (result.current.state.status !== 'ready') throw new Error('Agent did not load');
+  expect(result.current.state.conversation.liveGapRuns?.has('1')).not.toBe(true);
+  expect(result.current.state.conversation.turnOutcomes?.['1']).toBeUndefined();
+  expect(result.current.state.conversation.messages.some((message) => message.liveOnly)).toBe(
+    false,
+  );
   unmount();
 });
 

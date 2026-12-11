@@ -187,7 +187,7 @@ impl MongoAgentLifecycleStore {
     }
 
     fn member_rows(&self) -> Collection<Document> {
-        self.canary_database()
+        self.database()
             .collection(crate::store::agent_ownership::MEMBERS)
     }
 

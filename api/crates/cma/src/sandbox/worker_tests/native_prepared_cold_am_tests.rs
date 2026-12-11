@@ -491,3 +491,6 @@ fn response_leg_lease_takeover_blocks_delayed_ok() -> Pin<Box<dyn Future<Output 
         env.cleanup().await;
     })
 }
+
+#[path = "native_prepared_cold_am_tests/receiver_recovery.rs"]
+mod receiver_recovery;

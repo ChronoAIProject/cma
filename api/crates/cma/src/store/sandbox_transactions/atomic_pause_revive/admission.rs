@@ -1,5 +1,5 @@
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
-use crate::store::sandbox_transactions::ApplyError;
+use crate::store::sandbox_transactions::{atomic_update::receiver_epoch, ApplyError};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, AdmissionRequest, MajorOpKind};
 use layer2_core::sandbox::store::{SandboxLifecycleAgentMutation, SandboxStoreError};
 use layer2_core::sandbox::{Agent, AgentLogKind, AgentStatus, Sandbox, SandboxReviveCause};
@@ -87,6 +87,9 @@ impl MongoSandboxStore {
             return Err(conflict());
         }
         let mut fields = retained_operation_fields(row, &next, request.owner_epoch)?;
+        let observed = signed(request.owner_epoch, "owner epoch").map_err(corrupt)?;
+        let epoch = receiver_epoch(row, expected, request.owner_member, observed)?;
+        fields.insert("owner_epoch", epoch);
         fields.insert("runtime_generation", generation);
         fields.insert("runtime_image", &runtime.runtime_version);
         fields.insert("op_pause_cause", cause);
@@ -459,8 +462,12 @@ fn prepare_parked_agent(
     at: &str,
 ) -> Result<SandboxLifecycleAgentMutation, ApplyError> {
     let mut agent = current.clone();
-    let mut logs = Vec::with_capacity(2);
+    let mut logs = Vec::with_capacity(3);
     logs.extend(agent.conversation.interrupt_active_turn());
+    // Nothing that only the outgoing runtime could settle stays open across the park.
+    agent.conversation.drop_unresolved_operation();
+    let first = agent.conversation.fail_interrupted_first_message(at);
+    logs.extend(first.map_err(|error| corrupt(error.to_string()))?);
     agent.conversation.turn_timeout = None;
     agent
         .transition(AgentStatus::Paused, at.to_owned(), None)
@@ -485,3 +492,7 @@ fn prepare_parked_agent(
         logs,
     })
 }
+
+#[cfg(test)]
+#[path = "admission_park_tests.rs"]
+mod park_tests;

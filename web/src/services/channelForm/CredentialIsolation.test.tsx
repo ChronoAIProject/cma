@@ -1,10 +1,12 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ChannelEditor, type Channel, type EditorSection } from '../ChannelEditor';
+import { ChannelStudio } from '../studio/ChannelStudio';
+import type { Channel } from '../channelTypes';
+import type { EditorSection } from '../channelForm/model';
 import { RelayCapabilitiesContext, type RelayDiscovery } from '../RelayCapabilities';
 import { channelCredentials, channelRequest, defaultSource } from './model';
-import { enterChannelField } from './fields.test-support';
-import { validateRelayAuthoring } from './relayAuthoring';
+import { chooseStudioSource, nextStudioStep, enterChannelField } from './fields.test-support';
+import { validateRelayAuthoring } from '../studio/contracts/sourceValidation';
 
 const available: RelayDiscovery = {
   status: 'ready',
@@ -71,7 +73,7 @@ it.each([
     vi.stubGlobal('fetch', fetcher);
     const view = (section: EditorSection, discovery = available) => (
       <RelayCapabilitiesContext value={discovery}>
-        <ChannelEditor channel={channel} section={section} onDone={done} denied={vi.fn()} />
+        <ChannelStudio channel={channel} section={section} onDone={done} denied={vi.fn()} />
       </RelayCapabilitiesContext>
     );
     const { rerender } = render(view({ kind: 'producer', index: 0 }));
@@ -106,7 +108,7 @@ it('keeps uncertain rotation bytes and clears only its submitted fields after re
   vi.stubGlobal('fetch', fetcher);
   const view = (section: EditorSection) => (
     <RelayCapabilitiesContext value={available}>
-      <ChannelEditor channel={channel} section={section} onDone={done} denied={vi.fn()} />
+      <ChannelStudio channel={channel} section={section} onDone={done} denied={vi.fn()} />
     </RelayCapabilitiesContext>
   );
   const { rerender } = render(view({ kind: 'producer', index: 1 }));
@@ -204,24 +206,22 @@ it('creates from the visible producer after switching types without submitting h
   vi.stubGlobal('fetch', fetcher);
   render(
     <RelayCapabilitiesContext value={available}>
-      <ChannelEditor ownerSubject="owner" onDone={done} denied={vi.fn()} />
+      <ChannelStudio ownerSubject="owner" onDone={done} denied={vi.fn()} />
     </RelayCapabilitiesContext>,
   );
   enterChannelField('Channel name', 'Fresh Discord');
-  enterChannelField('Provider agent key', 'provider-private');
-  const select = (label: string) => {
-    fireEvent.click(screen.getByRole('button', { name: 'Producer 1 connection type' }));
-    fireEvent.click(screen.getByRole('option', { name: label }));
-  };
-  select('Direct Telegram bot');
+  chooseStudioSource('Telegram');
   enterChannelField('Telegram bot token', 'hidden-telegram-private');
   enterChannelField('Telegram webhook secret', 'hidden-webhook-private');
-  select('Direct WhatsApp Business');
+  chooseStudioSource('WhatsApp');
   enterChannelField('Meta access token', bundle.access_token);
-  select('Direct Discord bot');
+  chooseStudioSource('Discord');
   enterChannelField('Discord bot user ID', '77');
-  enterChannelField('Model', 'gpt-fixture');
   enterChannelField('Discord bot token', 'visible-discord-private');
+  nextStudioStep();
+  enterChannelField('Model', 'gpt-fixture');
+  enterChannelField('Provider agent key', 'provider-private');
+  nextStudioStep();
   const create = screen.getByRole('button', { name: 'Create channel' });
   await act(async () => fireEvent.click(create));
   expect(done).toHaveBeenCalledOnce();

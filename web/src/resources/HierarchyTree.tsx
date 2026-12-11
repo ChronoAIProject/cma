@@ -10,7 +10,6 @@ import type { AppRoute } from '../routing/routes';
 import { TreeRow } from '../shell/TreeRow';
 import { stateMeta } from '../shell/treePresentation';
 import { IconAgentPresetOutline16, IconDataOutline16, IconFolderOpenOutline16 } from '../ui/icons';
-import { resourceCount } from '../vocabulary/count';
 import type { ResourceViewsClient } from './client';
 import type { AccessSummaryState } from './accessSummary';
 import { ResourceAccessSummary } from './ResourceAccessSummary';
@@ -19,10 +18,12 @@ import { useChannelFacts } from './useChannelFacts';
 import { channelLabel } from './channelLabels';
 import { sandboxStatusPresentation, type SandboxStatusObservation } from '../sandbox/presentation';
 import { sandboxChildStatus } from '../sandbox/lifecycle';
+import { groupEnvironmentDirectories } from '../shell/navigationStatuses';
+import type { SandboxLifecycle } from '../api/types';
 
 export function accessibleSandboxObservation(
   sandbox: AccessibleSandboxSummary | AccessibleSandboxDetail,
-): SandboxStatusObservation & { readonly id: string } {
+): SandboxStatusObservation & { readonly id: string; readonly lifecycle?: SandboxLifecycle } {
   return sandbox.access === 'shared'
     ? { id: sandbox.id, status: sandbox.status }
     : {
@@ -35,8 +36,8 @@ export function accessibleSandboxObservation(
 }
 
 export interface TreeExpansion {
-  readonly collapsed: ReadonlySet<string>;
-  readonly toggle: (id: string) => void;
+  readonly isExpanded: (id: string, defaultExpanded?: boolean) => boolean;
+  readonly toggle: (id: string, defaultExpanded?: boolean) => void;
   readonly collapse: (id: string) => void;
 }
 
@@ -65,8 +66,8 @@ export function SandboxBranch({
 }) {
   const childrenId = useId();
   const node = `sandbox:${sandbox.id}`;
-  const { status } = sandboxStatusPresentation(accessibleSandboxObservation(sandbox));
-  const open = !expansion.collapsed.has(node);
+  const { status, label, tone } = sandboxStatusPresentation(accessibleSandboxObservation(sandbox));
+  const open = expansion.isExpanded(node, false);
   const collapse = expansion.collapse;
   const accessChanged = useCallback(() => {
     collapse(node);
@@ -76,12 +77,13 @@ export function SandboxBranch({
   const workspaces =
     current.state.status === 'ready' ? current.state.value.detail.workspaces : undefined;
 
+  const directories = workspaces?.filter(({ status }) => status !== 'removed');
+  const grouped = groupEnvironmentDirectories(directories?.map(() => ({})) ?? []);
   useEffect(() => {
-    if (!workspaces?.length) return;
-    return registerWorkspaces(
-      sandbox.id,
-      workspaces.map(({ id }) => `workspace:${id}`),
+    const keys = workspaces?.flatMap(({ id, status }) =>
+      status === 'removed' ? [] : [`workspace:${id}`],
     );
+    if (keys?.length) return registerWorkspaces(sandbox.id, keys);
   }, [registerWorkspaces, sandbox.id, workspaces]);
 
   return (
@@ -95,22 +97,20 @@ export function SandboxBranch({
       expanded={open}
       controlsId={childrenId}
       reviving={status === 'reviving'}
-      meta={stateMeta(
-        status,
-        <>
-          <span>{resourceCount(sandbox.agent_count, 'Agent')}</span>
-          <ResourceAccessSummary compact value={accessSummary} />
-        </>,
-      )}
+      meta={stateMeta(status, <ResourceAccessSummary compact value={accessSummary} />, {
+        label,
+        tone,
+      })}
       onNavigate={onNavigate}
-      onToggle={() => expansion.toggle(node)}
+      onToggle={() => expansion.toggle(node, false)}
       branchNotice={hierarchyNotice(current.state, 'Workspaces', workspaces?.length)}
     >
-      {workspaces?.map((workspace) => (
+      {directories?.map((workspace) => (
         <WorkspaceTreeBranch
           key={workspace.id}
           client={client}
           workspace={workspace}
+          grouped={grouped || workspace.status !== 'ready'}
           sandbox={sandbox}
           route={route}
           onNavigate={onNavigate}
@@ -126,18 +126,21 @@ function WorkspaceTreeBranch({
   client,
   expansion,
   workspace,
+  grouped,
   sandbox,
   route,
   onNavigate,
   onAccessChanged,
 }: BranchProps & {
   readonly workspace: AccessibleWorkspaceSummary;
+  readonly grouped: boolean;
   readonly sandbox: AccessibleSandboxSummary;
 }) {
   const { id, name, status } = workspace;
   const childrenId = useId();
   const node = `workspace:${id}`;
-  const open = !expansion.collapsed.has(node);
+  const open = expansion.isExpanded(node);
+  const hasDisclosure = grouped || !open;
   const collapse = expansion.collapse;
   const accessChanged = useCallback(() => {
     collapse(node);
@@ -150,6 +153,37 @@ function WorkspaceTreeBranch({
     agents?.map((agent) => agent.id) ?? [],
     agents !== undefined,
   );
+  const rows = agents
+    ?.filter((agent) => agent.status !== 'deleted')
+    .map((agent) => (
+      <TreeRow
+        key={agent.id}
+        nodeId={`agent:${agent.id}`}
+        parentId={grouped ? node : `sandbox:${sandbox.id}`}
+        level={grouped ? 3 : 2}
+        label={agent.title?.trim() || 'Untitled agent'}
+        icon={<IconAgentPresetOutline16 />}
+        route={{ kind: 'agent', agentId: agent.id }}
+        selected={route.kind === 'agent' && route.agentId === agent.id}
+        meta={stateMeta(
+          sandboxChildStatus(accessibleSandboxObservation(sandbox), agent.status),
+          <>
+            {!grouped &&
+            current.state.status === 'ready' &&
+            'path' in current.state.value.detail &&
+            current.state.value.detail.path !== '/home/cma/workspace' ? (
+              <span>{name}</span>
+            ) : null}
+            {channelFacts.get(agent.id)?.has_history ? (
+              <span>{channelLabel(channelFacts.get(agent.id))}</span>
+            ) : null}
+          </>,
+        )}
+        onNavigate={onNavigate}
+      />
+    ));
+  const notice = hierarchyNotice(current.state, 'Agents', agents?.length);
+  if (!grouped && open && notice === null) return rows;
   return (
     <TreeRow
       nodeId={node}
@@ -159,32 +193,18 @@ function WorkspaceTreeBranch({
       icon={<IconFolderOpenOutline16 />}
       route={{ kind: 'workspace', workspaceId: id }}
       selected={route.kind === 'workspace' && route.workspaceId === id}
-      expanded={open}
-      controlsId={childrenId}
-      meta={stateMeta(sandboxChildStatus(accessibleSandboxObservation(sandbox), status))}
+      expanded={hasDisclosure ? open : undefined}
+      controlsId={hasDisclosure ? childrenId : undefined}
+      meta={
+        status === 'ready'
+          ? undefined
+          : stateMeta(sandboxChildStatus(accessibleSandboxObservation(sandbox), status))
+      }
       onNavigate={onNavigate}
-      onToggle={() => expansion.toggle(node)}
-      branchNotice={hierarchyNotice(current.state, 'Agents', agents?.length)}
+      onToggle={hasDisclosure ? () => expansion.toggle(node) : undefined}
+      branchNotice={notice}
     >
-      {agents
-        ?.filter((agent) => agent.status !== 'deleted')
-        .map((agent) => (
-          <TreeRow
-            key={agent.id}
-            nodeId={`agent:${agent.id}`}
-            parentId={node}
-            level={3}
-            label={agent.title?.trim() || 'Untitled agent'}
-            icon={<IconAgentPresetOutline16 />}
-            route={{ kind: 'agent', agentId: agent.id }}
-            selected={route.kind === 'agent' && route.agentId === agent.id}
-            meta={stateMeta(
-              sandboxChildStatus(accessibleSandboxObservation(sandbox), agent.status),
-              <span>{channelLabel(channelFacts.get(agent.id))}</span>,
-            )}
-            onNavigate={onNavigate}
-          />
-        ))}
+      {hasDisclosure ? (rows ?? []) : undefined}
     </TreeRow>
   );
 }

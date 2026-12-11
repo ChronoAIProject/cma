@@ -11,8 +11,8 @@ import {
   text,
 } from '@cma/client';
 import { blankContent, validateStep } from '../../trigger-publisher/model';
-import { botIdMessage } from '../../services/channelForm/connectorValidation';
-import { modelNameError } from '../../services/channelForm/profileIdentifiers';
+import { botIdMessage } from '../../services/studio/contracts/fields';
+import { modelNameError } from '../../services/studio/contracts/profile';
 import { channelRequest, newChannelDraft, object } from '../../services/channelForm/model';
 import {
   checkSchema,

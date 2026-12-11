@@ -60,9 +60,9 @@ test('Operations shows consistent failure categories and keeps refresh focus', a
           seq: 1,
           appended_at: now,
           kind: {
-            type: 'work_step_failed',
-            step: { kind: 'run_install' },
-            failure: { class: 'retryable_transient', detail: 'Work step diagnostic' },
+            type: 'workspace_failed',
+            workspace_id: 'wks_route',
+            failure: { class: 'retryable_transient', detail: 'Workspace diagnostic' },
           },
         },
         {
@@ -84,7 +84,7 @@ test('Operations shows consistent failure categories and keeps refresh focus', a
   const modal = page.getByRole('dialog', { name: 'Sandbox details' });
   await expect(modal.getByText('Retryable failure', { exact: true })).toHaveCount(2);
   await expect(modal.getByText('Unknown failure category')).toBeVisible();
-  await expect(modal.getByText('Work step diagnostic')).toBeVisible();
+  await expect(modal.getByText('Workspace diagnostic')).toBeVisible();
   const ax = (await chromiumAXTree(page)).map((node) => node.name?.value);
   expect(ax).toContain('Retryable failure');
   expect(ax).toContain('Unknown failure category');
@@ -160,13 +160,33 @@ test('Service picker shows zero matches, retains selected and required services,
     }),
   );
   await page.goto('/sandboxes/sbx_route?tab=access');
-  const access = page.getByRole('region', { name: 'Service access' });
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await page.getByText('Add or remove tools', { exact: true }).click();
+  const access = page.getByRole('region', { name: 'Authorized tools' });
   const picker = access.getByRole('group', { name: 'Agent key scope' });
+  const label = picker.locator('label').filter({ hasText: /^Search services$/ });
   const search = picker.getByRole('textbox', { name: 'Search services' });
   const status = picker.getByRole('status');
   const github = picker.getByRole('checkbox', { name: 'GitHub' });
   const storage = picker.getByRole('checkbox', { name: 'Storage' });
   const required = picker.getByRole('checkbox', { name: 'ornn-api Required' });
+  await expect(status).toHaveText('Search to find services.');
+  await expect(search).toHaveAccessibleDescription(/^Search to find services\./);
+  await expect(label).toBeVisible();
+  const labelBounds = (await label.boundingBox())!;
+  const searchBounds = (await search.locator('..').boundingBox())!;
+  const hintBounds = (await status.boundingBox())!;
+  const rowsBounds = (await picker.getByRole('list', { name: 'Services' }).boundingBox())!;
+  expect(labelBounds.height).toBeGreaterThan(1);
+  expect(labelBounds.y + labelBounds.height).toBeLessThanOrEqual(searchBounds.y);
+  const hintGap = hintBounds.y - (searchBounds.y + searchBounds.height);
+  expect(hintGap).toBeGreaterThanOrEqual(0);
+  expect(hintGap).toBeLessThanOrEqual(16);
+  expect(hintBounds.y + hintBounds.height).toBeLessThanOrEqual(rowsBounds.y);
+  await expect(storage).toHaveCount(0);
+  await search.fill('Storage');
+  await expect(status).toHaveText('1 service matches your search');
   await expect(storage).toBeVisible();
   await search.fill('missing');
   await expect(status).toHaveText('No services match your search.');
@@ -179,8 +199,10 @@ test('Service picker shows zero matches, retains selected and required services,
   await search.press('Home');
   await search.press('Shift+End');
   await search.press('Backspace');
-  await expect(status).toHaveText('4 services');
-  await expect(storage).toBeVisible();
+  await expect(status).toHaveText('Search to find services.');
+  await expect(storage).toHaveCount(0);
+  await expect(github).toBeChecked();
+  await expect(required).toBeChecked();
   await expect(search).toBeFocused();
   expect(boundary.writes).toEqual([]);
   expect(boundary.errors).toEqual([]);

@@ -93,6 +93,7 @@ describe('warm pool previous history separation and diagnostics', () => {
     const user = userEvent.setup();
     client.admin.listWarmPools.mockResolvedValue({
       items: [{ ...warmPool, current_runtime: true, provider_target_replicas: 3 }, drainedBase],
+      default_selectable_pool_id: warmPool.id,
       default_cpu_millis: warmPool.cpu_millis,
       default_memory_mib: warmPool.memory_mib,
       default_config_sha256: warmPool.config_sha256,
@@ -103,8 +104,8 @@ describe('warm pool previous history separation and diagnostics', () => {
     render(<WarmPools client={client} />);
     await screen.findByRole('table', { name: 'Current runtime pools' });
 
-    expect(screen.queryByText(/Previous runtime pools still have spare capacity/)).toBeNull();
-    expect(screen.queryByText(/Previous runtime pools \(/)).toBeNull();
+    expect(screen.queryByText(/Other pools have spare capacity/)).toBeNull();
+    expect(screen.queryByText(/Pool history \(/)).toBeNull();
 
     const retainedSummary = screen.getByText('Retained previous templates (1)');
     expect(retainedSummary.closest('details')).not.toHaveAttribute('open');
@@ -176,6 +177,7 @@ describe('warm pool previous history separation and diagnostics', () => {
         unknownProviderTarget,
         drainedBase,
       ],
+      default_selectable_pool_id: warmPool.id,
       default_cpu_millis: warmPool.cpu_millis,
       default_memory_mib: warmPool.memory_mib,
       default_config_sha256: warmPool.config_sha256,
@@ -185,10 +187,10 @@ describe('warm pool previous history separation and diagnostics', () => {
 
     render(<WarmPools client={client} />);
     expect(
-      await screen.findByText(/Previous runtime pools still have spare capacity or need attention/),
+      await screen.findByText(/Other pools have spare capacity or need attention/),
     ).toBeVisible();
 
-    const previousSummary = screen.getByText('Previous runtime pools (3)');
+    const previousSummary = screen.getByText('Pool history (3)');
     expect(previousSummary.closest('details')).toHaveAttribute('open');
     const previousTable = screen.getByRole('table', { name: 'Standard runtime previous pools' });
     expect(previousTable).toBeVisible();
@@ -246,6 +248,7 @@ describe('warm pool previous history separation and diagnostics', () => {
           },
         },
       ],
+      default_selectable_pool_id: warmPool.id,
       default_cpu_millis: warmPool.cpu_millis,
       default_memory_mib: warmPool.memory_mib,
       default_config_sha256: warmPool.config_sha256,
@@ -316,6 +319,8 @@ describe('warm pool previous history separation and diagnostics', () => {
         desktopPreviousActive,
         desktopDrained,
       ],
+      default_selectable_pool_id: null,
+      machine_selectable_pool_id: desktopActive.id,
       default_cpu_millis: warmPool.cpu_millis,
       default_memory_mib: warmPool.memory_mib,
       default_config_sha256: warmPool.config_sha256,
@@ -327,7 +332,7 @@ describe('warm pool previous history separation and diagnostics', () => {
 
     render(<WarmPools client={client} />);
     const standardCurrent = await screen.findByRole('table', { name: 'Current runtime pools' });
-    expect(within(standardCurrent).getByRole('button', { name: /^Disable pool/ })).toBeDisabled();
+    expect(within(standardCurrent).queryByRole('button', { name: /^Disable pool/ })).toBeNull();
 
     const standardPrevious = screen.getByRole('table', {
       name: 'Standard runtime previous pools',
@@ -338,7 +343,7 @@ describe('warm pool previous history separation and diagnostics', () => {
 
     const standardSection = screen.getByRole('region', { name: 'Standard runtime' });
     const desktopSection = screen.getByRole('region', { name: 'Shared desktop runtime' });
-    await user.click(within(standardSection).getByText('Retained previous templates (1)'));
+    await user.click(within(standardSection).getByText('Retained previous templates (2)'));
     await user.click(within(desktopSection).getByText('Retained previous templates (1)'));
 
     for (const tableName of [

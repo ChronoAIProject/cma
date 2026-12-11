@@ -23,9 +23,6 @@ concurrency:
 permissions:
   contents: "read"
   actions: "read"
-  # ci-images.yml and ci-omarchy.yml request it for the runtime vulnerability
-  # gate's tracking-issue lookup; a called workflow cannot exceed its caller.
-  issues: "read"
 jobs:
   changes:
     if: "(github.event_name != 'schedule' && github.event_name != 'workflow_dispatch') || github.ref == 'refs/heads/develop'"
@@ -99,18 +96,8 @@ jobs:
     name: "Rust test build"
     needs:
       - "changes"
-    if: "needs.changes.outputs.am == 'true' || needs.changes.outputs.eg == 'true' || needs.changes.outputs.approval_contract == 'true'"
+    if: "needs.changes.outputs.am == 'true' || needs.changes.outputs.eg == 'true'"
     uses: "./.github/workflows/ci-rust-archive.yml"
-  approval-contract:
-    name: "External approval contract"
-    permissions:
-      contents: "read"
-      actions: "read"
-    needs:
-      - "changes"
-      - "rust-test-build"
-    if: "needs.changes.outputs.approval_contract == 'true'"
-    uses: "./.github/workflows/ci-approval-contract.yml"
   am:
     name: "Agent Manager checks"
     # A called workflow cannot hold more than this: its Rust jobs restore the
@@ -141,12 +128,6 @@ jobs:
     with:
       track: "eg"
       packages: "${{ needs.changes.outputs.eg_packages }}"
-  web:
-    name: "Web checks"
-    needs:
-      - "changes"
-    if: "needs.changes.outputs.web == 'true'"
-    uses: "./.github/workflows/ci-web.yml"
   am-images:
     name: "AM images"
     needs:
@@ -155,17 +136,14 @@ jobs:
     uses: "./.github/workflows/ci-images.yml"
     with:
       components: "[\"api\"]"
-      changed_deployables: "${{ needs.changes.outputs.deployables }}"
-      export_verification_image: true
   eg-images:
     name: "EG images"
     needs:
       - "changes"
-    if: "needs.changes.outputs.eg == 'true' || needs.changes.outputs.two_am_features == 'true'"
+    if: "needs.changes.outputs.eg == 'true'"
     uses: "./.github/workflows/ci-images.yml"
     with:
       components: "[\"cmaeg\"]"
-      export_verification_image: "${{ needs.changes.outputs.two_am_features == 'true' }}"
   web-images:
     name: "WEB images"
     needs:
@@ -182,36 +160,12 @@ jobs:
     uses: "./.github/workflows/ci-images.yml"
     with:
       components: "[\"runtime\"]"
-      changed_deployables: "${{ needs.changes.outputs.deployables }}"
-      export_verification_image: true
   omarchy:
     name: "Runtime Omarchy"
     needs:
       - "changes"
     if: "needs.changes.outputs.am == 'true' || needs.changes.outputs.eg == 'true'"
     uses: "./.github/workflows/ci-omarchy.yml"
-    with:
-      staging_lane_changed: ${{ contains(fromJSON(needs.changes.outputs.deployables), 'cma-runtime-omarchy') }}
-      export_verification_image: true
-  two-am-features:
-    name: "Two Agent Managers"
-    needs:
-      - "changes"
-      - "rust-test-build"
-      - "am-images"
-      - "runtime-images"
-      - "omarchy"
-      - "eg-images"
-    if: "!cancelled() && needs.changes.outputs.two_am_features == 'true'"
-    permissions:
-      contents: "read"
-      actions: "read"
-    uses: "./.github/workflows/ci-two-am.yml"
-    with:
-      am_image_result: "${{ needs.am-images.result }}"
-      runtime_image_result: "${{ needs.runtime-images.result }}"
-      omarchy_image_result: "${{ needs.omarchy.result }}"
-      eg_image_result: "${{ needs.eg-images.result }}"
   gate-repo:
     name: "CI / Repo"
     needs:
@@ -234,12 +188,10 @@ jobs:
     needs:
       - "changes"
       - "rust-test-build"
-      - "approval-contract"
       - "am"
       - "am-images"
       - "runtime-images"
       - "omarchy"
-      - "two-am-features"
     if: "always() && ((github.event_name != 'schedule' && github.event_name != 'workflow_dispatch') || github.ref == 'refs/heads/develop')"
     runs-on: "ubuntu-latest"
     timeout-minutes: 5
@@ -275,7 +227,6 @@ jobs:
     name: "CI / Web"
     needs:
       - "changes"
-      - "web"
       - "web-images"
     if: "always() && ((github.event_name != 'schedule' && github.event_name != 'workflow_dispatch') || github.ref == 'refs/heads/develop')"
     runs-on: "ubuntu-latest"

@@ -129,6 +129,8 @@ it('converts custom cores and GiB, selects services, and saves environment and o
   await actor.click(screen.getByRole('radio', { name: 'Custom' }));
   fireEvent.change(screen.getByLabelText('CPU cores'), { target: { value: '1.5' } });
   fireEvent.change(screen.getByLabelText('Memory (GiB)'), { target: { value: '2.25' } });
+  await screen.findByText('Search to find services.');
+  await actor.type(screen.getByRole('textbox', { name: 'Search services' }), 'Storage');
   await actor.click(await screen.findByRole('checkbox', { name: /Storage/ }));
   await actor.click(screen.getByRole('radio', { name: 'Your ChatGPT subscription' }));
   await actor.click(await screen.findByRole('button', { name: 'Add Research workspace' }));

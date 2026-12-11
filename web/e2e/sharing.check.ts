@@ -121,12 +121,13 @@ for (const origin of ['manual', 'trigger'] as const) {
       creationLabel,
     );
     await page.keyboard.press('Escape');
-    await page.getByRole('button', { name: 'Show Agent details' }).click();
-    const details = page.getByRole('complementary', { name: 'Agent details' });
-    await expect(
-      details.getByText('Share this Agent conversation and files in its Sandbox home.'),
-    ).toBeVisible();
-    await details.getByRole('button', { name: 'Sandbox operation progress' }).click();
+    await page.getByRole('button', { name: 'Share', exact: true }).click();
+    const share = page.getByRole('dialog', { name: 'Share Agent session' });
+    await expect(share.getByRole('button', { name: 'Create link' })).toBeVisible();
+    await share.getByRole('button', { name: 'Close', exact: true }).click();
+    await page.getByRole('button', { name: 'More Agent actions' }).click();
+    await page.getByRole('menuitem', { name: 'Sandbox operation progress' }).click();
+    await expect(page).toHaveURL(/#progress$/);
     await page.getByRole('button', { name: 'More actions', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Sharing', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Sandbox sharing' });

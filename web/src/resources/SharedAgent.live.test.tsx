@@ -123,14 +123,7 @@ function fixture({
   const show = () =>
     render(
       <CmaClientProvider client={web}>
-        <SharedAgent
-          client={client}
-          web={web}
-          detail={detail}
-          onAccessChanged={onAccessChanged}
-          detailsOpen={false}
-          onDetailsOpenChange={vi.fn()}
-        />
+        <SharedAgent client={client} web={web} detail={detail} onAccessChanged={onAccessChanged} />
       </CmaClientProvider>,
     );
   return {

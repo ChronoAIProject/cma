@@ -109,8 +109,9 @@ test('LOCAL selected Usage names survive Apply, reopen and exact URL recovery', 
     .getByRole('button', { name: 'Agent: All Agents in this Sandbox', exact: true })
     .click();
   await dialog.getByRole('button', { name: 'Usage Agent', exact: true }).click();
-  await page.getByRole('option', { name: `${agentName} (agt_usage)`, exact: true }).click();
+  await page.getByRole('option', { name: `${agentName} (agt_usage)`, exact: true }).press('Enter');
   await expect(agentButton).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Usage Agent', exact: true })).toBeFocused();
   expect(new URL(page.url()).searchParams.has('agent')).toBe(false);
   metrics.pending = true;
   await dialog.getByRole('button', { name: 'Apply usage filters' }).click();

@@ -48,6 +48,7 @@ export function sandboxActions(
     const action = sandboxLifecycleAction(sandbox, stale);
     actions.push({
       id: action.kind,
+      quick: true,
       label: action.label,
       icon: action.kind === 'revive_sandbox' ? <IconPlayOutline16 /> : <IconPauseOutline16 />,
       disabled: busy || !action.allowed,
@@ -58,6 +59,7 @@ export function sandboxActions(
     const reason = sandboxDeletionReason(sandbox, { busy: submitting, stale, lifecycleBusy });
     actions.push({
       id: 'delete_sandbox',
+      quick: true,
       label: 'Delete',
       icon: <IconTrashOutline16 />,
       danger: true,

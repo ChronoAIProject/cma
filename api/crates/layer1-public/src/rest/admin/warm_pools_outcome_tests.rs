@@ -164,7 +164,11 @@ async fn warm_pool_apis_replay_the_same_key_only_for_the_same_payload() {
             assert_eq!(response.status(), expected_status, "{method} {path}");
             let document = response_json(response).await;
             if expected_status == StatusCode::OK {
-                assert_eq!(document, serde_json::to_value(view()).unwrap());
+                let mut expected = serde_json::to_value(view()).unwrap();
+                if path == "/api/v1/admin/warm-pools" {
+                    expected["disabled_pool"] = Value::Null;
+                }
+                assert_eq!(document, expected, "{method} {path}");
             } else {
                 assert_eq!(document["code"], "idempotency_key_reused");
             }
@@ -193,6 +197,11 @@ async fn resize_and_reconcile_keys_stay_optional_but_must_be_well_formed() {
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
     let document = crate::rest::openapi::document();
+    let list = document.paths.paths["/api/v1/admin/warm-pools"]
+        .get
+        .as_ref()
+        .unwrap();
+    assert!(list.responses.responses.contains_key("409"));
     let resize = document.paths.paths["/api/v1/admin/warm-pools/{id}"]
         .put
         .as_ref()

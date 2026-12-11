@@ -73,13 +73,14 @@ for (const width of [1440, 390]) {
       boundary.agent = { ...boundary.agent, sandbox: { ...boundary.agent.sandbox, status } };
       await page.goto(`/sandboxes/${boundary.sandbox.id}`);
       await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeDisabled();
-      await page.getByRole('tab', { name: 'Workspaces', exact: true }).click();
+      await page.getByRole('tab', { name: 'Machine', exact: true }).click();
       await expect(page.getByRole('button', { name: 'New workspace', exact: true })).toBeDisabled();
       await expect(
         page.getByRole('button', { name: 'New agent in project', exact: true }),
       ).toBeDisabled();
+      await page.getByRole('tab', { name: 'Overview', exact: true }).click();
       const retained = page
-        .getByRole('region', { name: 'Workspaces', exact: true })
+        .getByRole('region', { name: 'Tasks', exact: true })
         .getByRole('link')
         .and(page.locator(`a[href="/agents/${boundary.agent.id}"]`));
       await expect(retained).toBeVisible();

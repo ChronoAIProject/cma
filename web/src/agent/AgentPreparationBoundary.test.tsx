@@ -116,8 +116,7 @@ function fixture(readStatus?: NonNullable<ReturnType<typeof agentClient>['readAg
           lifecycleClient={client}
           draft={draft}
           accessAuthorized
-          detailsOpen={false}
-          onDetailsOpenChange={vi.fn()}
+
           onNavigate={vi.fn()}
           firstSendContext={{ authEpoch, visible: true }}
           controller={controller(state, undefined, {

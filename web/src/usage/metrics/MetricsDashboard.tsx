@@ -1,5 +1,6 @@
 import { AsyncStatus } from '../../ui/AsyncStatus';
 import {
+  Fragment,
   useCallback,
   useContext,
   useLayoutEffect,
@@ -8,7 +9,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import type { Cma, UsageMetricRow } from '@cma/client';
+import type { Cma, UsageMetricReport, UsageMetricRow } from '@cma/client';
 import { focusLostToDocument, focusTarget } from '../../ui/focus';
 import { UsageReportProgress } from './UsageReportProgress';
 import { useWarmUsageRanges } from '../../data/warmUsageRanges';
@@ -17,12 +18,15 @@ import { Picker } from '../../ui/Picker';
 import { MetricCharts } from './MetricCharts';
 import { MetricDetail } from './MetricDetail';
 import { MetricFilters } from './MetricFilters';
+import { matchesAgentReport } from './agentReportScope';
 import { OpsMetricFilters } from './OpsMetricFilters';
 import { MetricSummary } from './MetricSummary';
 import { UsageAllocationOverview } from './UsageAllocationOverview';
 import { MetricTable } from './MetricTable';
 import { MetricsNotice } from './MetricsNotice';
 import { QueryIdentity } from '../../data/queryIdentity';
+import { useAuthenticatedSubject } from '../../auth/context';
+import { resourceScopeId } from '../../data/sourceIdentity';
 import { useUsageReport, useUsageVisible } from '../../data/usageReport';
 import { clearReportOwner, reportKey } from '../../data/reportCache';
 import {
@@ -72,13 +76,19 @@ function MetricsDashboardContent({
   readonly active?: boolean;
   readonly measured?: boolean;
   readonly actions?: (row: UsageMetricRow, disabled: boolean, identity?: string) => ReactNode;
-  readonly agentPicker?: (draft: Selection, update: (value: Selection) => void) => ReactNode;
+  readonly agentPicker?: (
+    draft: Selection,
+    update: (value: Selection) => void,
+    authorized: boolean,
+    reportScope: string,
+  ) => ReactNode;
 }) {
   const effectiveSelection = useMemo(
     () => (measured ? selection : allocationSelection(selection)),
     [measured, selection],
   );
   const authority = useContext(QueryIdentity);
+  const subject = useAuthenticatedSubject();
   const visible = useUsageVisible(active);
   const state = useUsageReport(
     api,
@@ -166,6 +176,15 @@ function MetricsDashboardContent({
   const failure = blocked?.report === reportId ? blocked?.failure : undefined;
   // A replacement snapshot in the same selection can update an open detail in place.
   const detailScope = reportKey(effectiveSelection, admin, principal.cacheKey);
+  const agentReportScope = JSON.stringify([
+    subject,
+    principal.principal,
+    principal.cacheKey,
+    authority.epoch,
+    resourceScopeId(authority.sessionSignal),
+    resourceScopeId(api),
+    detailScope,
+  ]);
   const report = !failure ? displayedReport : undefined;
   if (
     detail &&
@@ -338,12 +357,27 @@ function MetricsDashboardContent({
           agentPicker={
             agentPicker
               ? (draft, update) => {
-                  const ownsSelection =
+                  const ownsSelection = (candidate: UsageMetricReport | undefined) =>
                     !admin &&
-                    sandboxReport?.query.filters.sandbox_id === draft.sandbox &&
-                    Number(sandboxReport.summary?.sandbox_count) > 0;
-                  return ownsSelection ? (
-                    agentPicker(draft, update)
+                    authority.ready &&
+                    authority.canRead() &&
+                    !authority.sessionSignal?.aborted &&
+                    candidate?.scope.admin === false &&
+                    (subject === undefined || candidate.scope.principal === subject) &&
+                    (principal.principal === undefined ||
+                      candidate.scope.principal === principal.principal) &&
+                    matchesAgentReport(candidate, effectiveSelection) &&
+                    candidate.query.filters.sandbox_id === draft.sandbox &&
+                    Number(candidate.summary?.sandbox_count) > 0;
+                  const authorized = ownsSelection(sandboxReport);
+                  // state.report is the committed snapshot for the current report key.
+                  // Preserve its picker during revalidation, while the settled gate controls new reads.
+                  const rechecking =
+                    !currentFailure && state.refreshing && ownsSelection(state.report);
+                  return authorized || rechecking ? (
+                    <Fragment key={agentReportScope}>
+                      {agentPicker(draft, update, authorized, agentReportScope)}
+                    </Fragment>
                   ) : (
                     <p>Choose a Sandbox and apply filters to select an Agent.</p>
                   );

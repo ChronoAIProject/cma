@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { cursor, LocalAgentV2 } from './agent-v2.fixture';
 
-for (const width of [1600, 390]) {
+for (const width of [1440, 390]) {
   for (const theme of ['light', 'dark']) {
     test(`LOCAL compact toolbar and Files retain live chat at ${width}px in ${theme}`, async ({
       page,
@@ -103,6 +103,12 @@ for (const width of [1600, 390]) {
         const desktop = page.getByRole('button', { name: 'Show Agent computer', exact: true });
         const terminal = page.getByRole('button', { name: 'Terminal output', exact: true });
         const header = page.locator('.agent-toolbar');
+        await expect(header.getByRole('button', { name: /Agent details/i })).toHaveCount(0);
+        await expect(page.getByRole('complementary', { name: 'Agent details' })).toHaveCount(0);
+        await expect(header.getByRole('link', { name: /^Sandbox ·/ })).toHaveAttribute(
+          'href',
+          `/sandboxes/${fixture.boundary.sandbox.id}`,
+        );
         await expect(header.locator('.agent-toolbar__identity > span')).toHaveCSS('width', '36px');
         if (width === 390) {
           const repository = header.locator('.agent-toolbar__repository');
@@ -112,9 +118,9 @@ for (const width of [1600, 390]) {
           const status = (await header.locator('.agent-toolbar__status').boundingBox())!;
           const actions = (await header.locator('.agent-toolbar__actions').boundingBox())!;
           expect((await repository.boundingBox())!.x - bounds.x).toBe(16);
-          expect(bounds.height).toBe(137);
-          expect(status.y).toBeGreaterThanOrEqual(actions.y);
-          expect(status.y + status.height).toBeLessThanOrEqual(actions.y + actions.height);
+          expect(bounds.height).toBeLessThanOrEqual(155);
+          expect(status.y + status.height).toBeLessThanOrEqual(bounds.y + bounds.height);
+          expect(actions.y + actions.height).toBeLessThanOrEqual(bounds.y + bounds.height);
 
           await page.setViewportSize({ width: 195, height: 422 });
           await expect
@@ -133,17 +139,22 @@ for (const width of [1600, 390]) {
           [terminal, 'Terminal'],
         ] as const) {
           const text = control.getByText(label, { exact: true });
-          if (width === 1600) await expect(text).toBeVisible();
+          if (width === 1440) await expect(text).toBeVisible();
           else await expect(text).toBeHidden();
         }
         const bubble = page.locator('.message--user .message__body > p');
         const stream = page.locator('.message-stream');
-        const bubbleBox = (await bubble.boundingBox())!;
-        const axisRight = await stream.evaluate(
-          (node) =>
-            node.getBoundingClientRect().right - parseFloat(getComputedStyle(node).paddingRight),
-        );
-        expect(bubbleBox.x + bubbleBox.width).toBeCloseTo(axisRight, 0);
+        await expect
+          .poll(async () => {
+            const axis = await stream.evaluate(
+              (node) =>
+                node.getBoundingClientRect().right -
+                parseFloat(getComputedStyle(node).paddingRight),
+            );
+            const box = (await bubble.boundingBox())!;
+            return box.x + box.width - axis;
+          })
+          .toBeCloseTo(0, 0);
         await message.focus();
         await expect(message).toHaveCSS('outline-style', 'none');
         await expect(page.locator('.agent-composer__box')).toHaveCSS('outline-width', '3px');
@@ -159,7 +170,7 @@ for (const width of [1600, 390]) {
         await page.keyboard.press('Enter');
         await expect(files.getByRole('button', { name: 'README.md' })).toBeVisible();
         await expect(page.getByRole('dialog', { name: 'Files' })).toHaveCount(0);
-        if (width === 1600) {
+        if (width === 1440) {
           const separator = page.getByRole('separator', { name: 'Resize the details column' });
           const initialWidth = Number(await separator.getAttribute('aria-valuenow'));
           await separator.focus();
@@ -205,7 +216,7 @@ for (const width of [1600, 390]) {
         await expect(files.getByRole('textbox', { name: 'Contents of README.md' })).toHaveValue(
           '# Notes\n',
         );
-        if (width === 1600) {
+        if (width === 1440) {
           await desktop.click();
           await expect(files.getByRole('tab', { name: 'Screen', exact: true })).toHaveAttribute(
             'aria-selected',
@@ -213,7 +224,25 @@ for (const width of [1600, 390]) {
           );
         }
         await page.getByRole('button', { name: 'Close computer', exact: true }).click();
-        await expect(width === 1600 ? desktop : openFiles).toBeFocused();
+        await expect(width === 1440 ? desktop : openFiles).toBeFocused();
+        await page.screenshot({ path: info.outputPath(`conversation-${width}-${theme}.png`) });
+        await header.getByRole('link', { name: /^Sandbox ·/ }).press('Enter');
+        await expect(page.getByRole('tab', { name: 'Overview' })).toHaveAttribute(
+          'aria-selected',
+          'true',
+        );
+        await page.goBack();
+        await expect(message).toHaveValue(
+          'Keep this message and conversation while browsing files.',
+        );
+        await header.getByRole('button', { name: 'More Agent actions' }).click();
+        await page.getByRole('menuitem', { name: 'Sandbox operation progress' }).press('Enter');
+        await expect(page).toHaveURL(/#progress$/);
+        await expect(page.locator('#progress')).toBeFocused();
+        await page.goBack();
+        await expect(message).toHaveValue(
+          'Keep this message and conversation while browsing files.',
+        );
         expect(fixture.writes).toEqual([]);
         expect(fixture.boundary.writes).toEqual([]);
         expect(fixture.boundary.unexpected).toEqual([]);

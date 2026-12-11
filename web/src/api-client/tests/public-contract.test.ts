@@ -49,7 +49,6 @@ import { registerOwnerReads } from './public-contract/owner-reads.js';
 const corpus = loadCorpus();
 // These REST operations use the shared HTTP transport without an SDK method.
 const restOnlyOperations = new Set([
-  'GET /api/v1/admin/settings/runtime-switches',
   'PATCH /api/v1/admin/settings/runtime-switches',
   'GET /api/v1/admin/settings/runtime-switches/changes',
   'GET /api/v1/admin/settings/runtime-switches/changes/{operation_id}',

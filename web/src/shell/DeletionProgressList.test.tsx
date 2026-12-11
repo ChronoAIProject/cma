@@ -69,6 +69,11 @@ it.each(['denied', 'missing'] as const)(
   },
 );
 
+it('uses the singular for one Sandbox being cleaned up', () => {
+  render(<DeletionProgressList sandboxes={sandboxes.slice(0, 1)} onViewStatus={vi.fn()} />);
+  expect(screen.getByText('Cleaning up 1 sandbox')).toBeVisible();
+});
+
 it('does not render an empty disclosure', () => {
   const { container } = render(<DeletionProgressList sandboxes={[]} onViewStatus={vi.fn()} />);
   expect(container).toBeEmptyDOMElement();

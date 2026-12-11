@@ -91,8 +91,9 @@ export class SkillCatalogFixture extends LocalStartup {
 }
 
 export async function openSkills(page: Page) {
-  await page.getByRole('button', { name: 'Show Agent details' }).click();
-  const details = page.getByRole('complementary', { name: 'Agent details' });
+  await page.getByRole('button', { name: 'More Agent actions' }).click();
+  await page.getByRole('menuitem', { name: /^Update skills/ }).click();
+  const details = page.getByRole('dialog', { name: 'Choose skills' });
   const summary = details.getByText('Add skills', { exact: true });
   if (!(await summary.evaluate((element) => element.closest('details')?.open)))
     await summary.click();

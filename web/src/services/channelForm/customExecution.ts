@@ -1,4 +1,5 @@
-import type { RelayDiscovery } from '../RelayCapabilities';
+import { throwFirst, type RuleIssue } from '../studio/contracts/issues';
+import type { RelayDiscovery } from '../studio/contracts/capabilities';
 import { object, records, text, type Fields } from './model';
 
 export function hasCustomSource(draft: Fields): boolean {
@@ -29,12 +30,23 @@ export function requiresAutomaticReplies(discovery: RelayDiscovery, draft: Field
   );
 }
 
+export function customExecutionIssue(
+  discovery: RelayDiscovery,
+  draft: Fields,
+): RuleIssue | undefined {
+  if (customExecutionWaiting(discovery, draft))
+    return {
+      path: '/sources',
+      message: 'Check channel support before creating this channel. Your draft is retained.',
+    };
+  if (object(draft.reply).auto_final !== true && requiresAutomaticReplies(discovery, draft))
+    return { path: '/reply/auto_final', message: automaticRepliesRequired };
+}
+
 /** Only submission creates the channel; discovery never admits or upgrades work. */
 export function customExecutionRequest(discovery: RelayDiscovery, draft: Fields): Fields {
-  if (customExecutionWaiting(discovery, draft))
-    throw new Error('Check channel support before creating this channel. Your draft is retained.');
-  if (object(draft.reply).auto_final !== true && requiresAutomaticReplies(discovery, draft))
-    throw new Error(`/reply/auto_final: ${automaticRepliesRequired}`);
+  const issue = customExecutionIssue(discovery, draft);
+  if (issue) throwFirst([issue]);
   return customExecutionSelected(discovery, draft) ? { durable_custom_execution: true } : {};
 }
 

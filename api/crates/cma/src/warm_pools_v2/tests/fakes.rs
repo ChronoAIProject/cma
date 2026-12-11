@@ -22,7 +22,7 @@ use super::super::ports::{
 };
 use super::super::reconciler::PoolTargetReconciler;
 use super::super::release_controller::LaneReleaseController;
-use super::super::release_source::{DesiredLaneRelease, ReleaseDesiredSource};
+use super::super::release_source::{DesiredLaneRelease, ReleaseCapacity, ReleaseDesiredSource};
 use super::super::scheduler::ReconcileScheduler;
 use super::fake_store::{record_for, FakeStore};
 
@@ -408,25 +408,21 @@ impl FakeSource {
 
 #[async_trait]
 impl ReleaseDesiredSource for FakeSource {
-    async fn desired_for_lane(
-        &self,
-        lane: WarmPoolLane,
-    ) -> Result<Option<DesiredLaneRelease>, WarmPoolV2Error> {
-        Ok(self.desired.lock().unwrap().get(&lane).cloned())
-    }
-
     async fn desired_for_lane_generation(
         &self,
         lane: WarmPoolLane,
         generation: u64,
+        capacity: ReleaseCapacity,
     ) -> Result<Option<DesiredLaneRelease>, WarmPoolV2Error> {
         let Some(base) = self.desired.lock().unwrap().get(&lane).cloned() else {
             return Ok(None);
         };
-        if generation == 0 {
-            return Ok(Some(base));
+        let mut spec = base.configuration.spec.with_generation(generation);
+        if let ReleaseCapacity::Inventory(Some(size)) = capacity {
+            spec.cpu_millis = size.cpu_millis;
+            spec.memory_mib = size.memory_mib;
         }
-        let next_cfg = configuration(base.configuration.spec.with_generation(generation));
+        let next_cfg = configuration(spec);
         Ok(Some(DesiredLaneRelease {
             lane: base.lane,
             image: base.image,

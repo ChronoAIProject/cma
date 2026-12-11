@@ -168,9 +168,7 @@ pub(super) async fn reopen_with_renewal(peer: bool) {
     assert_eq!(lease.op_fence, placed.lease.op_fence);
     assert_eq!(lease.op_id, placed.lease.op_id);
     assert_eq!(lease.deadline_at_ms, placed.lease.deadline_at_ms);
-    while phases.server_time_ms().await.unwrap() < original_expiry - 500 {
-        sleep(Duration::from_millis(15)).await;
-    }
+    // Dispatch after the observed renewal. Hold the reply across the old expiry below.
     resume_pause.release.notify_one();
     let opened = timeout(Duration::from_secs(1), reply)
         .await

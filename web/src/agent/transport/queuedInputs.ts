@@ -2,6 +2,21 @@ import { ApiError } from '@cma/client';
 import type { AgentV2Session } from './client';
 import type { QueuedInputIntent } from './queuedInputJournal';
 
+export const queuedInputFeedback = {
+  edit: {
+    uncertain: "We couldn't confirm that this message was edited.",
+    retry: 'Retry edit',
+    retrying: 'Retrying edit…',
+    description: 'Retry the saved edit.',
+  },
+  remove: {
+    uncertain: "We couldn't confirm that this message was removed. It may still be sent.",
+    retry: 'Retry removal',
+    retrying: 'Retrying removal…',
+    description: 'Retry the saved removal.',
+  },
+} as const;
+
 export async function sendQueuedInputIntent(
   session: AgentV2Session,
   intent: QueuedInputIntent,

@@ -230,6 +230,10 @@ export function useWarmPools(client: OperatorClient) {
       const wasRefreshing = cache.getQueryState(query.queryKey)?.fetchStatus === 'fetching';
       await cache.cancelQueries({ queryKey: query.queryKey, exact: true });
       if (!query.authority.canRead()) return;
+      const slot = pool.machine ? 'machine_selectable_pool_id' : 'default_selectable_pool_id';
+      const disabling =
+        pool.target_replicas === 0 &&
+        cache.getQueryData<WarmPoolList>(query.queryKey)?.[slot] === pool.id;
       cache.setQueryData<WarmPoolList>(query.queryKey, (current) =>
         current === undefined
           ? current
@@ -244,7 +248,23 @@ export function useWarmPools(client: OperatorClient) {
                 : [...current.items, pool],
             },
       );
-      if (wasRefreshing) void cache.invalidateQueries({ queryKey: query.queryKey, exact: true });
+      if (wasRefreshing || disabling)
+        void cache.invalidateQueries({ queryKey: query.queryKey, exact: true });
+    },
+    refreshSelection: async (runtime: 'standard' | 'machine') => {
+      if (!query.authority.canRead()) return;
+      await cache.cancelQueries({ queryKey: query.queryKey, exact: true });
+      if (!query.authority.canRead()) return;
+      // A write receipt cannot prove which pool owns the slot now, even on replay.
+      cache.setQueryData<WarmPoolList>(query.queryKey, (current) => {
+        if (!current) return current;
+        const next = { ...current };
+        delete next[
+          runtime === 'machine' ? 'machine_selectable_pool_id' : 'default_selectable_pool_id'
+        ];
+        return next;
+      });
+      await cache.invalidateQueries({ queryKey: query.queryKey, exact: true });
     },
   };
 }

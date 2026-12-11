@@ -3,7 +3,8 @@ import { renderServiceWithQueryClient as render } from '../data/services/test-su
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { EventGateway } from './EventGateway';
-import { ChannelEditor, type Channel } from './ChannelEditor';
+import { ChannelStudio } from './studio/ChannelStudio';
+import type { Channel } from './channelTypes';
 
 // Render the real graph without React's deferred Suspense reveal in jsdom.
 vi.mock('./DeliveryFlow', async () => ({
@@ -108,10 +109,10 @@ it.each([undefined, { type: 'existing_agent' as const, agent_id: 'agt_borrowed' 
     const fetcher = vi.fn().mockResolvedValue(Response.json(saved));
     vi.stubGlobal('fetch', fetcher);
     const done = vi.fn();
-    render(<ChannelEditor channel={channel} denied={vi.fn()} onDone={done} />);
+    render(<ChannelStudio channel={channel} denied={vi.fn()} onDone={done} />);
     const input = screen.getByLabelText('Channel name');
     fireEvent.change(input, { target: { value: 'Renamed channel' } });
-    await userEvent.click(screen.getByRole('button', { name: 'Save channel' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save configuration' }));
     await waitFor(() => expect(done).toHaveBeenCalledOnce());
     expect(fetcher).toHaveBeenCalledOnce();
     const [url, request] = fetcher.mock.calls[0]!;
@@ -208,6 +209,7 @@ it('puts channels in the sidebar and shows only the selected channel details', a
   const details = within(screen.getByRole('region', { name: 'Modern channel details' }));
   await userEvent.click(await details.findByRole('button', { name: /Channel: Modern channel/ }));
   expect(screen.getByRole('button', { name: 'Send test event' })).toBeEnabled();
+  fireEvent.click(screen.getByRole('tab', { name: 'Advanced / JSON' }));
   expect(screen.getByRole('button', { name: 'Delete channel' })).toBeEnabled();
   expect(
     within(sidebar).getByRole('button', { name: /Modern channel/, hidden: true }),

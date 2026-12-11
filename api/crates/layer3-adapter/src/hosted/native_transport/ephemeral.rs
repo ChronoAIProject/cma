@@ -143,7 +143,7 @@ impl ProviderHostedControlTransport {
         let slot = state
             .native_http
             .get(&(handle.clone(), NativeHttpLane::Control))?;
-        if slot.is_checked_out() {
+        if !slot.has_idle_live_connection() {
             return None;
         }
         let active = state.open_control_active.clone();

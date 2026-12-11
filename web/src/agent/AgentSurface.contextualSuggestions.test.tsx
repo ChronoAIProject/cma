@@ -78,8 +78,7 @@ async function setup(read: () => Promise<SuggestedReplyReading>) {
           accessUncertain={accessUncertain}
           lifecycleClient={fixture.client}
           controller={controller}
-          detailsOpen={false}
-          onDetailsOpenChange={() => {}}
+
           onNavigate={() => {}}
         />
       </CmaClientProvider>

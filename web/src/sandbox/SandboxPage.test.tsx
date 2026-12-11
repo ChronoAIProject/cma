@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createClient } from '@cma/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { SandboxDetail } from '../api/types';
@@ -57,9 +57,9 @@ const savingSandbox = (): SandboxDetail => ({
 
 it('explains provider persistence while workspace, pause and delete actions remain usable', async () => {
   lifecyclePage(async () => sandboxFixture());
-  fireEvent.click(await screen.findByRole('tab', { name: 'Activity' }));
+  fireEvent.click(await screen.findByRole('tab', { name: 'Machine' }));
   expect(
-    await screen.findByText(/keeps its files and installed software on its saved home/),
+    await screen.findByText(/Files and installed software are saved with this environment/),
   ).toBeInTheDocument();
   expect(screen.queryByText(/S3 transfers/)).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Pause' })).toBeEnabled();
@@ -80,6 +80,7 @@ it.each(['active', 'paused'] as const)(
       owner: 'creator-private-subject',
       ownerName: 'Sam Lee',
     }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Machine' }));
     const owner = await screen.findByText('Owner');
     expect(owner.parentElement?.querySelector('dd')).toHaveTextContent('Sam Lee');
     expect(screen.queryByText('creator-private-subject')).not.toBeInTheDocument();
@@ -88,6 +89,7 @@ it.each(['active', 'paused'] as const)(
 
 it('does not replace a missing creator name with their subject ID', async () => {
   lifecyclePage(async () => ({ ...sandboxFixture(), owner: 'creator-private-subject' }));
+  fireEvent.click(await screen.findByRole('tab', { name: 'Machine' }));
   expect(await screen.findByText('Name unavailable')).toBeInTheDocument();
   expect(screen.queryByText('creator-private-subject')).not.toBeInTheDocument();
 });
@@ -117,7 +119,7 @@ it.each(['https://catalog.example.test', 'https://second.example.test'])(
         />
       </NamedReferences>,
     );
-    fireEvent.click(await screen.findByRole('tab', { name: 'Access' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Tools & Skills' }));
     expect(await screen.findByRole('link', { name: 'Chrono Storage' })).toHaveAttribute(
       'href',
       `${catalogOrigin}/services/catalog-storage`,
@@ -140,11 +142,13 @@ it('explains persistent PV storage in Technical details and exposes no snapshot 
   await act(async () => {});
   expect(screen.queryByText('Latest snapshot')).not.toBeInTheDocument();
   openMoreActions();
-  await act(async () => fireEvent.click(menuItem('Technical details')));
-  expect(screen.getByRole('dialog', { name: 'Technical details' })).toBeInTheDocument();
-  expect(screen.getByText('Persistent storage')).toBeInTheDocument();
+  await act(async () => fireEvent.click(menuItem('Machine details')));
+  expect(screen.getByRole('tabpanel', { name: 'Machine' })).toBeVisible();
+  expect(screen.getByText('Saved files')).toBeInTheDocument();
   expect(
-    screen.getByText(/CMA does not create, schedule, download or delete S3 snapshots/),
+    within(screen.getByRole('tabpanel', { name: 'Machine' })).getByText(
+      /Files and installed software are saved with this environment/,
+    ),
   ).toBeInTheDocument();
   expect(screen.queryByRole('link', { name: 'Download snapshot' })).not.toBeInTheDocument();
 });
@@ -163,7 +167,7 @@ it('refreshes save eligibility and restores Pause only after the server clears i
   expect(screen.getByRole('button', { name: 'Pause' })).toBeEnabled();
   await act(() => vi.advanceTimersByTimeAsync(5000));
   expect(
-    screen.getByText('Live', { selector: '[role="status"] .badge__word' }),
+    screen.getByText('Running', { selector: '[role="status"] .badge__word' }),
   ).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Pause' })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Pause' })).toHaveAccessibleDescription(
@@ -171,18 +175,20 @@ it('refreshes save eligibility and restores Pause only after the server clears i
   );
   expect(screen.queryByText(/Saving started/)).not.toBeInTheDocument();
   openMoreActions();
-  await act(async () => fireEvent.click(menuItem('Technical details')));
+  await act(async () => fireEvent.click(menuItem('Machine details')));
   expect(
-    screen.getByText(/CMA does not create, schedule, download or delete S3 snapshots/),
+    within(screen.getByRole('tabpanel', { name: 'Machine' })).getByText(
+      /Files and installed software are saved with this environment/,
+    ),
   ).toBeInTheDocument();
-  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Close' })));
+  fireEvent.click(screen.getByRole('tab', { name: 'Overview' }));
   openMoreActions();
   expect(menuItem('New agent')).not.toHaveAttribute('aria-disabled', 'true');
   expect(menuItem('New workspace')).not.toHaveAttribute('aria-disabled', 'true');
   fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
   await act(() => vi.advanceTimersByTimeAsync(1500));
   expect(
-    screen.getByText('Live', { selector: '[role="status"] .badge__word' }),
+    screen.getByText('Running', { selector: '[role="status"] .badge__word' }),
   ).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Pause' })).toBeDisabled();
   await act(() => vi.advanceTimersByTimeAsync(2999));
@@ -202,7 +208,6 @@ it('keeps loaded content on a failed refresh but holds stale Pause eligibility u
     .mockResolvedValue(sandboxFixture());
   lifecyclePage(readSandbox);
   await act(async () => {});
-  fireEvent.click(screen.getByRole('tab', { name: 'Workspaces' }));
   await act(() => vi.advanceTimersByTimeAsync(5000));
   expect(screen.getByRole('heading', { name: 'Atlas' })).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Agent one' })).toBeInTheDocument();
@@ -279,7 +284,7 @@ it.each(['active'] as const)(
     fireEvent.click(menuItem('New workspace'));
     openMoreActions();
     fireEvent.click(menuItem('New agent'));
-    fireEvent.click(screen.getByRole('tab', { name: 'Workspaces' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Machine' }));
     const here = await screen.findByRole('button', { name: 'New agent in chrono-bot' });
     expect(here).toBeEnabled();
     here.click();
@@ -310,10 +315,11 @@ it.each(['paused', 'reviving', 'rotating', 'provisioning', 'pausing', 'retiring'
     expect(menuItem('New agent')).toHaveAttribute('aria-disabled', 'true');
     expect(menuItem('New workspace')).toHaveAttribute('aria-disabled', 'true');
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
-    fireEvent.click(screen.getByRole('tab', { name: 'Workspaces' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Machine' }));
     if (['paused', 'pausing', 'reviving', 'rotating'].includes(status)) {
-      expect(await screen.findByRole('link', { name: 'Agent one' })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'New agent in chrono-bot' })).toBeDisabled();
+      expect(await screen.findByRole('button', { name: 'New agent in chrono-bot' })).toBeDisabled();
+      fireEvent.click(screen.getByRole('tab', { name: 'Overview' }));
+      expect(await screen.findByRole('link', { name: 'Agent one' })).toBeVisible();
     } else {
       expect(
         screen.queryByRole('button', { name: 'New agent in chrono-bot' }),
@@ -366,7 +372,7 @@ it.each(['atlas', 'boreal'])(
         onNavigate={onNavigate}
       />,
     );
-    fireEvent.click(await screen.findByRole('tab', { name: 'Workspaces' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Machine' }));
     const link = await screen.findByRole('link', { name: workspace.name });
     expect(link).toHaveAttribute('href', `/workspaces/${workspace.id}`);
     expect(link.closest('tr')).toHaveTextContent('Needs attention');

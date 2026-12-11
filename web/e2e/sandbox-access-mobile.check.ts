@@ -107,7 +107,7 @@ async function assertAccessFits375(page: Page) {
     const frame = document.querySelector('.frame');
     const center = document.querySelector('.frame__center');
     const sandboxPage = document.querySelector('.sandbox-page');
-    const accessBand = document.querySelector('section[aria-label="Service access"]');
+    const accessBand = document.querySelector('section[aria-label="Authorized tools"]');
     const fieldset = document.querySelector('fieldset.agent-settings-scopes');
     const searchInput = accessBand?.querySelector('input.input__control') ?? null;
     const searchWrap = searchInput?.closest('.input') ?? null;
@@ -173,14 +173,17 @@ test('LOCAL paused Sandbox Access tab fits 375x812 on direct load and preserves 
   });
 
   await page.goto('/sandboxes/sbx_route?tab=access');
-  const access = page.getByRole('region', { name: 'Service access' });
+  await page.getByText('Add or remove tools', { exact: true }).click();
+  const access = page.getByRole('region', { name: 'Authorized tools' });
   const services = access.getByRole('list', { name: 'Services', exact: true });
   await expect(
     access.getByText('The Sandbox is paused. Saved access will be applied when you resume it.'),
   ).toBeVisible();
   const search = access.getByRole('textbox', { name: 'Search services' });
   await expect(search).toBeEnabled();
-  await expect(access.getByRole('checkbox', { name: new RegExp(longServiceName) })).toBeVisible();
+  await expect(services.getByRole('checkbox', { name: new RegExp(longServiceName) })).toHaveCount(
+    0,
+  );
 
   await assertAccessFits375(page);
 
@@ -190,10 +193,11 @@ test('LOCAL paused Sandbox Access tab fits 375x812 on direct load and preserves 
   await expect(services.getByRole('checkbox', { name: new RegExp(longServiceName) })).toBeVisible();
   await expect(services.getByRole('checkbox', { name: /GitHub/ })).toHaveCount(0);
   await assertAccessFits375(page);
-  await search.fill('');
 
   // Selecting a long service name with missing connection wraps cleanly and keeps Save gated.
   await access.getByRole('checkbox', { name: new RegExp(longServiceName) }).check();
+  await search.fill('');
+  await expect(services.getByRole('checkbox', { name: new RegExp(longServiceName) })).toBeChecked();
   await expect(access.getByText(`Verify connections for ${longServiceName}`)).toBeVisible();
   await expect(access.getByRole('button', { name: 'Save scope' })).toBeDisabled();
   await assertAccessFits375(page);
@@ -222,13 +226,14 @@ test('LOCAL paused Sandbox Access tab stays within 375x812 immediately across de
   const { boundary } = await mountPausedSandbox(page, baseURL!);
 
   await page.goto('/sandboxes/sbx_route');
-  await page.getByRole('tab', { name: 'Access' }).click();
-  const access = page.getByRole('region', { name: 'Service access' });
+  await page.getByRole('tab', { name: 'Tools & Skills' }).click();
+  await page.getByText('Add or remove tools', { exact: true }).click();
+  const access = page.getByRole('region', { name: 'Authorized tools' });
   const services = access.getByRole('list', { name: 'Services', exact: true });
   const search = access.getByRole('textbox', { name: 'Search services' });
   const github = access.getByRole('checkbox', { name: /GitHub/ });
   await expect(search).toBeEnabled();
-  await expect(github).toBeEnabled();
+  await expect(github).toHaveCount(0);
 
   for (let cycle = 0; cycle < 2; cycle += 1) {
     await page.setViewportSize({ width: 375, height: 812 });

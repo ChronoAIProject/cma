@@ -221,7 +221,7 @@ async fn prepared_agent_status_rejects_stale_bridge_after_slot_replacement() {
     wrong_path.resources.as_mut().unwrap().worktree_path =
         other_worktree.to_str().unwrap().to_owned();
     wrong_path.worktree_identity = Some(
-        DirectoryIdentity::inspect(&other_worktree)
+        DirectoryIdentity::inspect(&config.home, &other_worktree)
             .unwrap()
             .unwrap(),
     );
