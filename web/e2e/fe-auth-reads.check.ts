@@ -227,14 +227,14 @@ test.describe('layout and false-status regressions', () => {
     const initial = heldResponse();
     const detail = heldResponse();
     let accessStatus: 403 | 503 | undefined = 503;
-    let detailReads = 0;
+    let accessReads = 0;
     await page.route('**/api/v1/resource-access/sandbox/sbx_route', async (route) => {
+      accessReads += 1;
       await initial.ready;
       if (accessStatus === undefined) return route.fallback();
       await route.fulfill({ status: accessStatus, json: { detail: 'Private upstream details' } });
     });
     await page.route('**/api/v1/sandboxes/sbx_route', async (route) => {
-      detailReads += 1;
       await detail.ready;
       await route.fallback();
     });
@@ -264,9 +264,10 @@ test.describe('layout and false-status regressions', () => {
       await expect(retry).toHaveAttribute('aria-busy', 'true');
       await expect(retry).toBeFocused();
       expect(await retry.boundingBox()).toEqual(retryBounds);
+      const readsWhileHeld = accessReads;
       await retry.press('Space');
       await wait(100);
-      expect(detailReads).toBe(1);
+      expect(accessReads).toBe(readsWhileHeld);
       await expect(pause).toHaveCount(0);
       detail.release();
       await expect(heading).toHaveText(fixture.boundary.sandbox.name);
