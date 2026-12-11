@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { AccessibleAgent, EffectiveAccess } from '@cma/client';
 import type { ResourceViewsClient } from '../resources/client';
 import type { AuthorizedRead, AuthorizedValue } from './authorizedTypes';
@@ -43,22 +43,18 @@ export function useAgentAccess(
       workspaceId: handoff.workspaceId,
       sandboxId: handoff.sandboxId,
     });
-  const read = useMemo(
-    () =>
-      client === undefined || agentId === undefined || !visible
-        ? undefined
-        : async (signal: AbortSignal): Promise<AuthorizedValue<AccessibleAgent>> => {
+  const detail = useResourceQuery(client, {
+    key: ['agent-detail', agentId ?? null, viewerId ?? null, resourceScopeId(context)],
+    resourceClass: authority === undefined ? 'authority' : 'detail',
+    read:
+      client && agentId !== undefined && visible
+        ? async (signal): Promise<AuthorizedValue<AccessibleAgent>> => {
             const detail = await client.agents.readAccessible(agentId, { signal });
             signal.throwIfAborted();
             if (detail.id !== agentId) throw new Error('Agent access identity changed.');
             return { value: detail };
-          },
-    [client, agentId, visible],
-  );
-  const detail = useResourceQuery(client, {
-    key: ['agent-detail', agentId ?? null, viewerId ?? null, resourceScopeId(context)],
-    resourceClass: authority === undefined ? 'authority' : 'detail',
-    read,
+          }
+        : undefined,
   });
   const shared = detail.state.status === 'ready' && detail.state.value.access === 'shared';
   const sharedAuthority = useEffectiveResourceAccess(
