@@ -113,7 +113,19 @@ async fn run_case(root: &Path, case: &Value) {
                         observation.expires > now,
                         "{id} should begin with a live lease"
                     );
-                    assert!(failed_read(failure, &owner).await.is_err(), "{id}");
+                    if failure == "cached_response" {
+                        assert!(
+                            fixture_read("fresh_response", &observation.standing)
+                                .await
+                                .is_ok(),
+                            "{id} control"
+                        );
+                    }
+                    assert_eq!(
+                        fixture_read(failure, &observation.standing).await.err(),
+                        Some(StandingError::Unavailable),
+                        "{id}"
+                    );
                 }
                 "check_lease" => {
                     assert_eq!(step["expected_result"], "expired");
@@ -174,7 +186,12 @@ impl ProducerTokenProvider for SyntheticProducer {
     }
 }
 
-async fn failed_read(failure: &str, owner: &OwnerRef) -> Result<Observation, StandingError> {
+async fn fixture_read(failure: &str, standing: &Standing) -> Result<Observation, StandingError> {
+    let owner = &standing.owner_ref;
+    let mut current = standing.clone();
+    let now = crate::sandbox::funding::standing::wall_ms().unwrap();
+    current.observed_at_ms = Decimal(now);
+    current.valid_until_ms = Decimal(now + 120_000);
     let failure = failure.to_owned();
     let expect_refresh = failure == "401_and_token_refresh";
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -191,9 +208,12 @@ async fn failed_read(failure: &str, owner: &OwnerRef) -> Result<Observation, Sta
                 }
                 "401_and_token_refresh" => StatusCode::UNAUTHORIZED.into_response(),
                 "304" => StatusCode::NOT_MODIFIED.into_response(),
+                "fresh_response" => {
+                    ([("cache-control", "no-store")], axum::Json(current)).into_response()
+                }
                 "cached_response" => (
                     [("age", "1"), ("cache-control", "no-store")],
-                    axum::Json(json!({})),
+                    axum::Json(current),
                 )
                     .into_response(),
                 other => panic!("unsupported outage: {other}"),

@@ -88,3 +88,50 @@ fn c6_handover_same_revision_refresh_supersedes_the_earlier_expiry() {
     assert!(!expiry.matches_runtime(&sandbox, &refreshed, 120_000));
     assert!(refreshed.expired_lease(120_000).is_none());
 }
+
+#[test]
+fn c6_handover_requires_the_suspended_generation_and_expected_revision() {
+    let mut sandbox = sandbox();
+    let owner = sandbox.owner.clone();
+    let observation = HoldStanding {
+        owner: &owner,
+        account_ref: "synthetic-account",
+        standing_revision: 42,
+        policy_version: "synthetic-policy",
+        valid_until_ms: 120_000,
+        restriction: Some(RestrictionReason::ServiceLimit),
+    };
+    let mut suspended = sandbox.runtime.take().unwrap();
+    suspended.provision_generation = None;
+    sandbox.lifecycle.runtime_generation_high_water = 2;
+    sandbox.lifecycle.suspended_runtime = Some(Box::new(suspended));
+    assert!(HoldIntent::for_observation(&sandbox, &observation).is_none());
+
+    sandbox
+        .lifecycle
+        .suspended_runtime
+        .as_mut()
+        .unwrap()
+        .provision_generation = Some(1);
+    assert!(HoldIntent::for_observation(&sandbox, &observation).is_none());
+
+    sandbox
+        .lifecycle
+        .suspended_runtime
+        .as_mut()
+        .unwrap()
+        .provision_generation = Some(2);
+    let intent = HoldIntent::for_observation(&sandbox, &observation).unwrap();
+    assert_eq!(intent.reason, HoldReason::PolicyRestricted);
+    assert!(intent.matches_runtime(&sandbox, &intent, 90_000));
+
+    let mut wire = serde_json::to_value(&intent).unwrap();
+    assert_eq!(wire["runtime_generation"], "2");
+    assert_eq!(wire["standing_revision"], "42");
+    assert_eq!(wire["valid_until_ms"], "120000");
+    wire["runtime_generation"] = "02".into();
+    assert!(serde_json::from_value::<HoldIntent>(wire).is_err());
+
+    sandbox.revision += 1;
+    assert!(!intent.matches_runtime(&sandbox, &intent, 90_000));
+}

@@ -152,6 +152,12 @@ mod tests {
             response: Ok(Some(standing.clone())),
         });
         let app = router(Some(reader.clone()));
+        let mut binding_request = request("", Body::empty(), Some("owner"));
+        binding_request
+            .extensions_mut()
+            .insert(AuthMethod::BindingKey {
+                binding_id: "synthetic-binding".into(),
+            });
         for (request, status) in [
             (
                 Request::builder()
@@ -161,6 +167,7 @@ mod tests {
                 StatusCode::UNAUTHORIZED,
             ),
             (request("", Body::empty(), None), StatusCode::FORBIDDEN),
+            (binding_request, StatusCode::FORBIDDEN),
             (
                 request("", Body::empty(), Some("another-owner")),
                 StatusCode::FORBIDDEN,
@@ -183,6 +190,21 @@ mod tests {
         assert_eq!(off.status(), StatusCode::OK);
         assert_eq!(json_body(off).await, json!({"enabled":false}));
         assert!(reader.calls.lock().unwrap().is_empty());
+
+        let shadow = Arc::new(FixtureReader {
+            calls: Mutex::default(),
+            response: Ok(None),
+        });
+        let off = router(Some(shadow.clone()))
+            .oneshot(options())
+            .await
+            .unwrap();
+        assert_eq!(off.status(), StatusCode::OK);
+        assert_eq!(json_body(off).await, json!({"enabled":false}));
+        assert_eq!(
+            *shadow.calls.lock().unwrap(),
+            [(SubjectId::new("owner"), Some(41))]
+        );
 
         let on = app.oneshot(options()).await.unwrap();
         assert_eq!(on.status(), StatusCode::OK);
