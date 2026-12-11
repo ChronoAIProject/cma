@@ -282,6 +282,7 @@ async fn a_cancelled_reconcile_keeps_removal_waiting_although_the_pool_shows_its
     assert_still_waiting(&harness, &pool_id, &permit, 0);
 
     let shown = ProviderPool {
+        binding: None,
         desired: permit.target_replicas,
         ready: 1,
         op_fence: permit.op_fence,
@@ -335,6 +336,7 @@ async fn an_unanswered_create_keeps_its_permit_and_blocks_removal() {
         assert_still_waiting(&harness, &pool_id, &permit, 1);
 
         let landed = ProviderPool {
+            binding: None,
             desired: permit.target_replicas,
             ready: 0,
             op_fence: permit.op_fence,
