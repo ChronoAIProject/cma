@@ -66,8 +66,13 @@ impl MongoSandboxStore {
         &self,
         after: Option<&str>,
         limit: u32,
+        include_suspended: bool,
     ) -> Result<Vec<(String, SubjectId)>, SandboxStoreError> {
-        let mut filter = doc! {"status":"active"};
+        let mut filter = if include_suspended {
+            doc! {"status":{"$in":["active", "pausing", "paused"]}}
+        } else {
+            doc! {"status":"active"}
+        };
         if let Some(after) = after {
             filter.insert("_id", doc! {"$gt":after});
         }
@@ -162,7 +167,7 @@ impl MongoSandboxStore {
             .map_err(|_| SandboxStoreError::Corrupt("funding deadline overflow".into()))?;
         let mut cursor = self
             .sandbox_billing
-            .find(doc! {"unbilled_generation":mongodb::bson::Bson::Null,"retry_at":{"$lte":before},"$or":[
+            .find(doc! {"_id":{"$type":"string"},"unbilled_generation":mongodb::bson::Bson::Null,"retry_at":{"$lte":before},"$or":[
                 {"stopped":false}, {"windows.0":{"$exists":true}},
                 {"retained_disk_gib":{"$gt":0}}, {"pending":{"$ne":mongodb::bson::Bson::Null}}
             ]})

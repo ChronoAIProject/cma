@@ -128,7 +128,7 @@ impl FinancialAuthority {
     pub(super) async fn refresh_if_due(
         &self,
         subject: &layer2_core::SubjectId,
-    ) -> Result<bool, StandingError> {
+    ) -> Result<Option<Observation>, StandingError> {
         let owner = OwnerRef {
             issuer: self.issuer.clone(),
             subject: subject.to_string(),
@@ -144,10 +144,46 @@ impl FinancialAuthority {
             .await
             .map_err(|_| StandingError::Unavailable)?;
         if recent.is_some() {
+            return Ok(None);
+        }
+        self.refresh(&owner, None).await.map(Some)
+    }
+
+    pub(super) async fn is_current_hold(
+        &self,
+        reference: &Document,
+        observed_at: Decimal,
+        intent: &layer2_core::sandbox::financial_admission::hold::HoldIntent,
+    ) -> Result<bool, StandingError> {
+        use layer2_core::sandbox::financial_admission::hold::DesiredHold;
+        let owner = OwnerRef {
+            issuer: self.issuer.clone(),
+            subject: intent.owner.to_string(),
+            kind: OwnerKind::User,
+        };
+        if reference != &identity(&owner) {
             return Ok(false);
         }
-        self.refresh(&owner, None).await?;
-        Ok(true)
+        let row = self
+            .records
+            .find_one(doc! {"_id": reference})
+            .await
+            .map_err(|_| StandingError::Unavailable)?;
+        Ok(row.is_some_and(|row| {
+            row.document_schema_version == 1
+                && row.standing_schema_version == 2
+                && row.owner_ref == owner
+                && row.service_id == SERVICE_ID
+                && row.account_ref == intent.account_ref
+                && row.policy_version == intent.policy_version
+                && row.standing_revision.0 == intent.standing_revision
+                && row.observed_at_ms == observed_at
+                && row.valid_until_ms.0 == intent.valid_until_ms
+                && (intent.desired == DesiredHold::Eligible)
+                    == row
+                        .allowed_actions
+                        .contains(&super::standing_wire::Action::ContinueCompute)
+        }))
     }
 
     pub(crate) async fn owner_observation(
@@ -232,7 +268,7 @@ impl FinancialAuthority {
 #[cfg(test)]
 mod golden;
 
-fn identity(owner: &OwnerRef) -> Document {
+pub(super) fn identity(owner: &OwnerRef) -> Document {
     doc! {"standing_v2": SERVICE_ID, "issuer": &owner.issuer, "subject": &owner.subject, "kind": owner.kind.as_str()}
 }
 

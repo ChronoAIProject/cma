@@ -91,6 +91,23 @@ impl DeterministicKeyTree {
         ])
     }
 
+    pub fn financial_hold_key(
+        sandbox_id: &str,
+        generation: u64,
+        account_ref: &str,
+        standing_revision: u64,
+        action: &str,
+    ) -> DerivedOpKey {
+        DerivedOpKey::from_parts(&[
+            "sandbox-financial-hold",
+            sandbox_id,
+            &generation.to_string(),
+            account_ref,
+            &standing_revision.to_string(),
+            action,
+        ])
+    }
+
     /// Identify one reservation window within that funding operation. Persist
     /// the slot before dispatch and reuse the resulting identity on release.
     pub fn funding_reservation_key(

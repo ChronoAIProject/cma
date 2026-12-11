@@ -18,8 +18,8 @@ pub(crate) mod financial_authority;
 mod model;
 mod mongo;
 mod nyxid;
+mod reconcile;
 mod runtime_scope;
-mod shadow;
 mod standing;
 mod standing_wire;
 pub(crate) use runtime_scope::{FundedRuntime, FundingRuntime};
@@ -339,7 +339,7 @@ pub(crate) fn production(
         Arc::new(NoopFundingAdapter)
     };
     Ok(match financial {
-        Some(authority) => shadow::ShadowFunding::new(legacy, authority),
+        Some(authority) => reconcile::StandingReconciler::new(legacy, authority, None),
         None => legacy,
     })
 }

@@ -14,6 +14,9 @@ use super::{
     *,
 };
 
+mod mongo_race;
+mod reconciler;
+
 #[tokio::test]
 #[ignore = "requires the pinned external golden manifest"]
 async fn c4_golden_client_cases() {

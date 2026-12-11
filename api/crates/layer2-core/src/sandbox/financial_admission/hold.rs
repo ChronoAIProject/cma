@@ -45,6 +45,16 @@ pub enum HoldAction {
     ExpireLease(u64),
 }
 
+impl HoldAction {
+    pub fn name(self) -> String {
+        match self {
+            Self::Restrict => "restrict".into(),
+            Self::Clear => "clear".into(),
+            Self::ExpireLease(until) => format!("expire_lease:{until}"),
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct HoldIdentity<'a> {
     pub sandbox: &'a SandboxId,
@@ -65,6 +75,19 @@ pub struct HoldStanding<'a> {
 }
 
 impl HoldIntent {
+    pub fn delivery_key(&self) -> Option<crate::operation_keys::DerivedOpKey> {
+        let identity = self.identity()?;
+        Some(
+            crate::operation_keys::DeterministicKeyTree::financial_hold_key(
+                identity.sandbox.as_str(),
+                identity.generation,
+                identity.account,
+                identity.standing_revision,
+                &identity.action.name(),
+            ),
+        )
+    }
+
     pub fn for_observation(
         sandbox: &super::super::Sandbox,
         standing: &HoldStanding<'_>,
