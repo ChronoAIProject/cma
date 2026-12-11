@@ -200,10 +200,13 @@ async fn native_prepared_restarts_keep_exact_hierarchy_without_key_or_prompt() {
     assert_eq!(home.request.policy, prepared_home_policy());
     assert_eq!(
         home.request.scope,
-        Some(layer3_adapter::HomeVolumeScope::from_authority(
-            "kubernetes-pvc-v1",
-            &["remote", "runtime", "deployment"],
-        ).unwrap())
+        Some(
+            layer3_adapter::HomeVolumeScope::from_authority(
+                "kubernetes-pvc-v1",
+                &["remote", "runtime", "deployment"],
+            )
+            .unwrap()
+        )
     );
     assert_eq!(
         home.native_pool
@@ -293,8 +296,11 @@ async fn native_prepared_invalid_install_receipt_never_publishes_ready() {
     while record.state == WarmSandboxState::Preparing {
         record = advance(&harness, &pools, &record).await.unwrap();
     }
-    harness.backend.corrupt_next_install_receipt();
-    assert!(advance(&harness, &pools, &record).await.is_err());
+    pools.fail_next("invalid-prepared-install-receipt");
+    assert!(matches!(
+        advance(&harness, &pools, &record).await,
+        Err(AdapterError::Rejected(_))
+    ));
     assert!(record.installed_request_sha256.is_none());
     assert!(record.workspaces[0].resolved_commit.is_none());
     assert!(harness.actions.snapshot().is_empty());
@@ -324,14 +330,9 @@ async fn native_prepared_owner_credential_contamination_retires_exact_runtime() 
     let pools = pools(&harness, &[]);
     let prepared = ready(&harness, &pools, reservation(&harness).await).await;
     let adapter = adapter(&harness, pools.clone());
-    prepare_step(
-        adapter.as_ref(),
-        "test",
-        &prepared,
-        &prepared_home_policy(),
-    )
-    .await
-    .unwrap();
+    prepare_step(adapter.as_ref(), "test", &prepared, &prepared_home_policy())
+        .await
+        .unwrap();
     let binding = prepared.runtime.as_ref().unwrap();
     let home = prepared.home.as_ref().unwrap().attachment().unwrap();
     let handle = RuntimeHandle::new(&binding.runtime_id);

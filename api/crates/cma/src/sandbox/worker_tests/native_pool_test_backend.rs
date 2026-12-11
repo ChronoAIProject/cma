@@ -75,7 +75,24 @@ impl HostedBackend for Backend {
         handle: &RuntimeHandle,
         request: &HostedMutation,
     ) -> layer3_adapter::Result<HostedMutationReceipt> {
-        self.backend.exchange_mutation(handle, request).await
+        let mut reply = self.backend.exchange_mutation(handle, request).await?;
+        match &mut reply {
+            HostedMutationReceipt::BootstrapPrepared(prepared)
+                if self.pools.take_failure("invalid-prepared-install-receipt") =>
+            {
+                prepared
+                    .receipt
+                    .install_commands
+                    .push(layer3_adapter::CommandReceipt {
+                        index: u32::MAX,
+                        exit_code: 0,
+                        stdout_sha256: "0".repeat(64),
+                        stderr_sha256: "0".repeat(64),
+                    });
+            }
+            _ => {}
+        }
+        Ok(reply)
     }
     async fn attach_agent(
         &self,

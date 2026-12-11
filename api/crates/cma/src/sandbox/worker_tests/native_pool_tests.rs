@@ -68,16 +68,25 @@ impl Pools {
             .unwrap()
             .clone()
     }
-    fn lose(&self, operation: &'static str) -> layer3_adapter::Result<()> {
-        self.calls.lock().unwrap().push(operation);
+    fn take_failure(&self, operation: &'static str) -> bool {
         let mut failures = self.failures.lock().unwrap();
         if failures.front() == Some(&operation) {
             failures.pop_front();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn lose(&self, operation: &'static str) -> layer3_adapter::Result<()> {
+        self.calls.lock().unwrap().push(operation);
+        if self.take_failure(operation) {
             Err(unavailable())
         } else {
             Ok(())
         }
     }
+
     pub(super) fn binding(home: &HomeVolumeRequest) -> NativePoolBinding {
         NativePoolBinding {
             spec: NativePoolSpec {
