@@ -162,9 +162,13 @@ async fn a_prepared_claim_allows_the_same_erasure_receipt_to_complete() {
     qualify(&f.db, DEPLOYMENT).await;
     let store = MongoAccountDeletionStore::open(&f.db).await.unwrap();
     let key = "erase-prepared";
-    let request = || store.request(&f.parent.owner, key, "2026-01-01T00:00:00Z");
+    let at = layer2_core::now_rfc3339();
+    let request = || store.request(&f.parent.owner, key, &at);
     let id = request().await.unwrap().id;
-    let effects = executor(&f.db, Arc::default(), Arc::default()).await;
+    let effects = executor(&f.db, Arc::default(), Arc::default())
+        .await
+        .with_blobs(Some(Arc::new(Objects::default())))
+        .with_gateway(Some(Arc::new(Gateway::default())));
     let worker = worker(&store, effects, "erasure-worker");
     drive(&worker, &store, &id, Duration::from_secs(10), |r| {
         r.step == ErasureStep::ReleaseHomes
