@@ -13,6 +13,9 @@ enum Report {
         boot_id: &'static str,
         credential_ready: bool,
     },
+    Unavailable,
+    Missing,
+    NoStatus,
 }
 
 /// One retained provider runtime whose supervisor may have restarted in place.
@@ -42,6 +45,13 @@ impl SandboxAdapter for RestartAdapter {
             );
         }
         let (boot_id, credential_ready) = match self.report {
+            Report::Unavailable => {
+                return Err(layer3_adapter::AdapterError::Unavailable(
+                    "provider read failed".into(),
+                ))
+            }
+            Report::Missing => return Ok(None),
+            Report::NoStatus => ("", false),
             Report::Boot {
                 boot_id,
                 credential_ready,
@@ -55,7 +65,7 @@ impl SandboxAdapter for RestartAdapter {
             .unwrap()
             .identity()
             .unwrap();
-        let status = Some(
+        let status = (!boot_id.is_empty()).then(|| {
             serde_json::from_value(serde_json::json!({
                 "sandbox_id": request.spec.sandbox_id,
                 "generation": request.generation,
@@ -66,8 +76,8 @@ impl SandboxAdapter for RestartAdapter {
                 "restore_pending": false,
                 "agent_processes": 0,
             }))
-            .unwrap(),
-        );
+            .unwrap()
+        });
         Ok(Some(RuntimeInspection {
             observation: RuntimeObservation {
                 sandbox_id: request.spec.sandbox_id.clone(),
@@ -187,6 +197,7 @@ struct Routed {
     store: Arc<RaceStore>,
     adapter: Arc<RestartAdapter>,
     reconciler: SandboxReconciler,
+    holds: Arc<dyn crate::binding_diagnostics::LocalSource>,
     publisher: GuardedPublisher,
     routing: DispatchRouting,
 }
@@ -213,6 +224,8 @@ async fn routed(row: Sandbox, report: Report) -> Routed {
         Arc::new(SandboxPolicy::default()),
         "test".into(),
     );
+    // Hold diagnostics record only once enabled, before the first page.
+    let holds = reconciler.binding_diagnostics();
     let publisher = GuardedPublisher {
         store: store.clone(),
         publications: AtomicUsize::new(0),
@@ -223,6 +236,7 @@ async fn routed(row: Sandbox, report: Report) -> Routed {
         store,
         adapter,
         reconciler,
+        holds,
         publisher,
         routing: DispatchRouting::fixture(),
     }
@@ -244,6 +258,15 @@ impl Routed {
 
     fn wakes(&self) -> Vec<SandboxId> {
         self.publisher.wakes.lock().unwrap().clone()
+    }
+
+    fn hold_reasons(&self) -> Vec<HoldReason> {
+        self.holds
+            .sample()
+            .holds
+            .into_iter()
+            .map(|hold| hold.reason)
+            .collect()
     }
 }
 
@@ -289,4 +312,118 @@ async fn routed_binding_page_schedules_recovery_for_a_replaced_runtime_process()
     assert_eq!(fixture.stored().await, recovering);
     assert_eq!(fixture.adapter.inspections.load(Ordering::SeqCst), 1);
     assert_eq!(fixture.wakes(), [row.id]);
+}
+
+#[tokio::test]
+async fn routed_binding_page_publishes_a_matching_boot_without_recovery() {
+    let fixture = routed(
+        recorded_active(0),
+        Report::Boot {
+            boot_id: RECORDED_BOOT,
+            credential_ready: true,
+        },
+    )
+    .await;
+    let row = fixture.row.clone();
+    let page = fixture.page().await.unwrap();
+    assert!(matches!(page, StartupPage::Settled { next: None }));
+    // The publication path still owns a matching boot: already observed.
+    assert_eq!(fixture.publisher.publications.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.stored().await, row);
+    assert!(fixture.wakes().is_empty());
+    assert!(!fixture.reconciler.binding_is_held(&row.id));
+}
+
+#[tokio::test]
+async fn routed_binding_page_never_recovers_without_a_provider_status() {
+    for report in [Report::Unavailable, Report::Missing, Report::NoStatus] {
+        let fixture = routed(recorded_active(0), report).await;
+        let row = fixture.row.clone();
+        let page = fixture.page().await;
+        match report {
+            Report::Unavailable => assert!(
+                matches!(page, Err(SandboxStoreError::Unavailable(_))),
+                "{report:?}"
+            ),
+            _ => assert!(
+                matches!(page, Ok(StartupPage::Settled { next: None })),
+                "{report:?}"
+            ),
+        }
+        assert_eq!(fixture.stored().await, row, "{report:?}");
+        assert_eq!(fixture.adapter.inspections.load(Ordering::SeqCst), 1);
+        assert_eq!(fixture.publisher.publications.load(Ordering::SeqCst), 0);
+        assert!(fixture.wakes().is_empty(), "{report:?}");
+        let expected = match report {
+            Report::Unavailable => HoldReason::Unavailable,
+            Report::Missing => HoldReason::Raced,
+            _ => HoldReason::Refused,
+        };
+        assert_eq!(fixture.hold_reasons(), [expected], "{report:?}");
+    }
+}
+
+#[tokio::test]
+async fn routed_binding_page_defers_a_replaced_process_behind_a_newer_durable_write() {
+    let mut row = recorded_active(0);
+    // A durable write the provider read cannot have observed.
+    row.updated_at = rfc3339_at(SystemTime::now() + Duration::from_secs(3_600));
+    row.validate().unwrap();
+    let fixture = routed(
+        row.clone(),
+        Report::Boot {
+            boot_id: REPLACED_BOOT,
+            credential_ready: false,
+        },
+    )
+    .await;
+    let page = fixture.page().await.unwrap();
+    assert!(matches!(page, StartupPage::Settled { next: None }));
+    assert_eq!(fixture.stored().await, row);
+    assert_eq!(fixture.publisher.publications.load(Ordering::SeqCst), 0);
+    assert!(fixture.wakes().is_empty());
+    assert_eq!(fixture.hold_reasons(), [HoldReason::Raced]);
+}
+
+#[tokio::test]
+async fn routed_binding_page_never_repeats_a_recovery_committed_after_its_read() {
+    let row = recorded_active(0);
+    let fixture = routed(
+        row.clone(),
+        Report::Boot {
+            boot_id: REPLACED_BOOT,
+            credential_ready: false,
+        },
+    )
+    .await;
+    // Another owner commits the same recovery after this page's lease read.
+    *fixture.adapter.concurrent_loss.lock().unwrap() = Some((
+        fixture.store.clone(),
+        SandboxRuntimeLossRequest {
+            sandbox_id: row.id.clone(),
+            expected_revision: row.revision,
+            expected_runtime: row.runtime.clone(),
+            native_retirement_finality: false,
+            retain_runtime: true,
+            interruption_cause: Default::default(),
+            observed_at: rfc3339_at(SystemTime::now()),
+        },
+    ));
+    let page = fixture.page().await.unwrap();
+    assert!(matches!(page, StartupPage::Settled { next: None }));
+    let recovered = fixture.stored().await;
+    assert_eq!(recovered.status, SandboxStatus::Reviving);
+    assert_eq!(recovered.revision, row.revision + 1);
+    // This page's own loss write was Superseded: nothing was published or
+    // woken, and the binding is held for a later page.
+    assert_eq!(fixture.adapter.inspections.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.publisher.publications.load(Ordering::SeqCst), 0);
+    assert!(fixture.wakes().is_empty());
+    assert_eq!(fixture.hold_reasons(), [HoldReason::Raced]);
+    // The later page leaves the single recorded recovery untouched.
+    let next = fixture.page().await.unwrap();
+    assert!(matches!(next, StartupPage::Settled { next: None }));
+    assert_eq!(fixture.stored().await, recovered);
+    assert_eq!(fixture.adapter.inspections.load(Ordering::SeqCst), 1);
+    assert!(fixture.wakes().is_empty());
 }
