@@ -54,12 +54,11 @@ it('lists second-level links only under the current section, nested in its list 
     <SectionNavigation label="Categories" current="limits" items={tree} onNavigate={vi.fn()} />,
   );
   const nav = screen.getByRole('navigation', { name: 'Categories' });
-  expect(within(nav).getAllByRole('link').map(({ textContent }) => textContent)).toEqual([
-    'Pools',
-    'Limits',
-    'Users',
-    'Visitors',
-  ]);
+  expect(
+    within(nav)
+      .getAllByRole('link')
+      .map(({ textContent }) => textContent),
+  ).toEqual(['Pools', 'Limits', 'Users', 'Visitors']);
   const limits = within(nav).getByRole('link', { name: 'Limits' });
   const nested = within(nav).getByRole('list', { name: 'Limits' });
   expect(nested.parentElement).toBe(limits.parentElement);

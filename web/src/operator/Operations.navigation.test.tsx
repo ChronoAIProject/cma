@@ -114,7 +114,11 @@ it('lists the items of the current section only and shows a selected panel alone
     within(nav).getByRole('link', { name: 'Runtime switches' }),
   ]);
   const items = within(nav).getByRole('list', { name: 'Feature switches' });
-  expect(within(items).getAllByRole('link').map(({ textContent }) => textContent)).toEqual([
+  expect(
+    within(items)
+      .getAllByRole('link')
+      .map(({ textContent }) => textContent),
+  ).toEqual([
     'Measured usage',
     'Triggers',
     'Trigger orchestration',
