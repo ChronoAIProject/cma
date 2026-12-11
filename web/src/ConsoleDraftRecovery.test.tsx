@@ -29,6 +29,8 @@ it('preserves multiple owned drafts through a valid shared Agent visit, return a
   for (const [id, text] of drafts) {
     view.rerender(test.show('owner', id));
     await act(() => vi.advanceTimersByTimeAsync(0));
+    await act(async () => vi.dynamicImportSettled());
+    await act(() => vi.advanceTimersByTimeAsync(0));
     fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), {
       target: { value: text },
     });

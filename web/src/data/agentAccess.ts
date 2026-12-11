@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { AccessibleAgent, EffectiveAccess } from '@cma/client';
 import type { ResourceViewsClient } from '../resources/client';
 import type { AuthorizedRead, AuthorizedValue } from './authorizedTypes';
@@ -87,7 +87,15 @@ export function useAgentAccess(
     reloadDetail();
     reloadProof?.();
   }, [reloadDetail, reloadProof]);
-  const state = projectAccess(detail.state, proof?.state);
+  const proofValue = proof?.state.status === 'ready' ? proof.state.value : undefined;
+  const changedToShared =
+    detail.state.status === 'ready' && !shared && proofValue?.shared_by !== undefined;
+  useEffect(() => {
+    if (changedToShared) reloadDetail();
+  }, [changedToShared, proofValue?.policy_revision, reloadDetail]);
+  const state = changedToShared
+    ? { status: 'loading' as const }
+    : projectAccess(detail.state, proof?.state);
   const observed = state.status === 'ready' ? state.value.detail : undefined;
   const observedWorkspaceId = observed?.access === undefined ? observed?.workspace.id : undefined;
   const observedSandboxId = observed?.access === undefined ? observed?.sandbox.id : undefined;
@@ -129,7 +137,8 @@ export function useAgentAccess(
     seeded.viewerId === viewerId &&
     seeded.context === context &&
     (state.status !== 'error' || state.transient === true) &&
-    !shared;
+    !shared &&
+    !changedToShared;
   return {
     state,
     reload,

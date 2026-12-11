@@ -75,6 +75,7 @@ async function setup(paused = false) {
   );
   const journal = agentTransportJournal(sessionStorage, owner, agent);
   const view = render(show());
+  await flush();
   await act(async () => vi.dynamicImportSettled());
   await flush();
   expect(h.streaming).toBe(true);

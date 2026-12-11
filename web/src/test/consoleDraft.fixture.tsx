@@ -34,6 +34,7 @@ export function consoleDraftFixture(overrides: Partial<CmaWebClient> = {}) {
       id === sharedAgent
         ? {
             capabilities: ['view_details', 'view_history'],
+            owner: { kind: 'person', is_current_person: false },
             revalidate_at: new Date(Date.now() + 50_000).toISOString(),
             policy_revision: 2,
             shared_by: {
