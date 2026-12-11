@@ -173,7 +173,9 @@ function TextareaExample() {
   const [draft, setDraft] = useState('');
   return (
     <Sample state="Empty, filled, invalid, read-only and disabled">
-      <div className={styles['catalogue-foundation-fields']}>
+      <div
+        className={`${styles['catalogue-foundation-fields']} ${styles['catalogue-textarea-example']}`}
+      >
         <Textarea
           label="Task notes"
           value={draft}

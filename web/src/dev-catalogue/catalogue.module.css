@@ -173,6 +173,12 @@
   align-items: center;
 }
 
+.catalogue-textarea-example {
+  width: 100%;
+  max-width: 480px;
+  min-width: 0;
+}
+
 .catalogue-task-slot {
   block-size: 174px;
   overflow: auto;
