@@ -199,6 +199,15 @@ pub(crate) struct Batch {
     pub has_more: bool,
     pub waiting: bool,
 }
+impl Batch {
+    /// Whether the batch erased, redacted or discovered any record.
+    pub(crate) fn progressed(&self) -> bool {
+        !self.deleted.is_empty()
+            || !self.redacted.is_empty()
+            || !self.pending_key_ids.is_empty()
+            || !self.discovered.is_empty()
+    }
+}
 pub(crate) struct Target<'a> {
     pub subject: &'a SubjectId,
     pub inventory: &'a ErasureInventory,
