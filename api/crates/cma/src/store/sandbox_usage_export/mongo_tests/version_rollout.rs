@@ -66,10 +66,12 @@ async fn allocated_writer_preserves_v1_bytes_and_continues_the_chain_with_v2() {
         commit_transaction(&mut session).await,
         CommitOutcome::Committed
     ));
+    let mut enabled = config();
+    enabled.completeness_enabled = true;
     let store = fixture
         .store
         .clone()
-        .with_usage_capture(Some(config()))
+        .with_usage_capture(Some(enabled))
         .await
         .unwrap();
     let promoted_reader = store.usage_capture.clone().unwrap();
@@ -116,9 +118,10 @@ async fn allocated_writer_preserves_v1_bytes_and_continues_the_chain_with_v2() {
     let born_id = source_id(&born, 1);
     assert!(promoted_reader.project_one(&born_id, now()).await.unwrap());
     assert_eq!(events(&promoted_fixture, born.id.as_str()).await.len(), 1);
+    let midpoint = "2026-09-05T00:00:30Z";
     promoted_fixture
         .store
-        .checkpoint_usage_one(born.id.as_str(), MINUTE)
+        .checkpoint_usage_one(born.id.as_str(), midpoint)
         .await
         .unwrap();
     assert!(promoted_reader
@@ -130,5 +133,53 @@ async fn allocated_writer_preserves_v1_bytes_and_continues_the_chain_with_v2() {
     let first: Value = serde_json::from_slice(&born_events[0].payload).unwrap();
     assert_eq!(first["schema_version"], 2);
     assert_eq!(first["kind"], "stream_open");
+
+    let mut renamed = born.clone();
+    renamed.name = "same-second-rename".into();
+    renamed.revision += 1;
+    renamed.updated_at = midpoint.into();
+    promoted_fixture
+        .store
+        .save_sandbox(born.revision, renamed)
+        .await
+        .unwrap();
+    assert!(promoted_reader
+        .project_one(&source_id(&born, 3), now())
+        .await
+        .unwrap());
+    assert_eq!(events(&promoted_fixture, born.id.as_str()).await.len(), 2);
+    promoted_fixture
+        .store
+        .checkpoint_usage_one(born.id.as_str(), MINUTE)
+        .await
+        .unwrap();
+    assert!(promoted_reader
+        .project_one(&source_id(&born, 4), now())
+        .await
+        .unwrap());
+    assert!(promoted_reader
+        .backfill_completeness(&born_events[0].stream_id)
+        .await
+        .unwrap());
+    let pending = promoted_reader
+        .completeness_delivery_page("")
+        .await
+        .unwrap();
+    assert_eq!(pending.len(), 1);
+    let attempt = promoted_reader
+        .claim_completeness(&pending[0], &"a".repeat(64))
+        .await
+        .unwrap()
+        .unwrap();
+    let statement = crate::sandbox_usage_export::completeness_contract::Statement::from_value(
+        serde_json::from_slice(&attempt.payload).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(statement.capture_revision.0, 4);
+    assert_eq!(statement.timeline.len(), 2);
+    assert_eq!(
+        statement.timeline[0].interval.end_ms,
+        statement.timeline[1].interval.start_ms
+    );
     promoted_fixture.db.drop().await.unwrap();
 }
