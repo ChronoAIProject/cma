@@ -1,0 +1,77 @@
+name: Verify runtime tool layer separation
+on:
+  push:
+    branches: [diag/provider-layer-size-proof]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: cma-runtime
+            layer: 7
+          - image: cma-runtime-omarchy
+            layer: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Compare published tool payloads
+        env:
+          REPOSITORY: chronoaiproject/${{ matrix.image }}
+          LAYER: ${{ matrix.layer }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, shutil, urllib.parse, urllib.request
+          repo = os.environ["REPOSITORY"]
+          scope = urllib.parse.urlencode({"service": "ghcr.io", "scope": "repository:" + repo + ":pull"})
+          with urllib.request.urlopen("https://ghcr.io/token?" + scope) as response:
+              token = json.load(response)["token"]
+          class PublicRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, *args):
+                  redirected = super().redirect_request(req, *args)
+                  if redirected is not None and redirected.host != req.host:
+                      redirected.remove_header("Authorization")
+                  return redirected
+          opener = urllib.request.build_opener(PublicRedirect)
+          base = "https://ghcr.io/v2/" + repo
+          def request(path):
+              return opener.open(urllib.request.Request(base + path, headers={"Authorization": "Bearer " + token, "Accept": "application/vnd.oci.image.manifest.v1+json"}), timeout=120)
+          for label, tag in [("before", "manual-20261210-26fd80696b95"), ("after", "manual-20261211-ead3856415eb")]:
+              with request("/manifests/" + tag) as response:
+                  layer = json.load(response)["layers"][int(os.environ["LAYER"])]
+              dest = pathlib.Path(os.environ["RUNNER_TEMP"]) / (label + ".tgz")
+              with request("/blobs/" + layer["digest"]) as response, dest.open("wb") as out:
+                  shutil.copyfileobj(response, out)
+              with dest.open("rb") as f:
+                  assert "sha256:" + hashlib.file_digest(f, "sha256").hexdigest() == layer["digest"]
+          PY
+          for label in before after; do
+            docker run --rm --network=none --user 0 \
+              -v "$RUNNER_TEMP/$label.tgz:/tmp/tools.tgz:ro" \
+              -v "$PWD/api/crates/layer4-runtime/image/split-provider-layers.sh:/tmp/split.sh:ro" \
+              debian:trixie-slim@sha256:d7e12182ce18b85b93007c1dedf31f2d29e01ccf3182cc4017c709b6259bc132 \
+              sh -eu -c '
+                mkdir /payload /reassembled
+                tar -xzf /tmp/tools.tgz -C /payload
+                tree_hash() { (cd "$1" && tar --sort=name --format=gnu --numeric-owner --mtime=@0 -cf - .) | sha256sum | cut -d" " -f1; }
+                original=$(tree_hash /payload)
+                sh /tmp/split.sh
+                for tree in payload provider-support provider-native; do
+                  tar -C "/$tree" --sort=name --format=gnu --numeric-owner --mtime=@0 -cf - . | gzip -n -6 > "/tmp/$tree.tgz"
+                  echo "$tree $(wc -c < "/tmp/$tree.tgz") $(sha256sum "/tmp/$tree.tgz" | cut -d" " -f1)"
+                  tar -xzf "/tmp/$tree.tgz" -C /reassembled
+                done
+                test "$original" = "$(tree_hash /reassembled)"
+                echo "Reassembled tree matches $original"
+              ' | tee "$RUNNER_TEMP/$label-layers.txt"
+          done
+          for name in payload provider-support provider-native; do
+            echo "$name before and after"
+            grep "^$name " "$RUNNER_TEMP/before-layers.txt" "$RUNNER_TEMP/after-layers.txt"
+          done
