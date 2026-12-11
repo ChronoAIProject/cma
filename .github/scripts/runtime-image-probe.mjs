@@ -253,7 +253,47 @@ async function workspaceProof(base, token, runtime, requestHttp, responseJson) {
   return published.receipt.workspace;
 }
 
-export async function qualifySlotControls(issue, provenance, plan, opened, credential, complete) {
+// The slot's program leaves this process in a session of its own after its
+// parent exits. Only the slot's custodian can still reach it.
+const slotOrphan = '/home/cma/ci-slot-orphan';
+
+function liveProcess(pid) {
+  let stat;
+  try { stat = readFileSync(`/proc/${pid}/stat`, 'utf8'); }
+  catch (error) { if (error.code === 'ENOENT' || error.code === 'ESRCH') return undefined; throw error; }
+  const [state, , , session, ...rest] = stat.slice(stat.lastIndexOf(')') + 2).trim().split(' ');
+  return 'ZX'.includes(state) ? undefined : { session: Number(session), start: rest[15] };
+}
+
+// Stop ends the slot's detached orphan, identified by PID and start time,
+// while the installation's detached writer outside every slot keeps running.
+function slotStopProof() {
+  let orphan;
+  return {
+    async before() {
+      const deadline = performance.now() + 5000;
+      while (!orphan) {
+        let pid;
+        try { pid = Number(readFileSync(slotOrphan, 'utf8')); }
+        catch (error) { if (error.code !== 'ENOENT') throw error; }
+        const live = Number.isSafeInteger(pid) && pid > 1 ? liveProcess(pid) : undefined;
+        if (live) orphan = { pid, ...live };
+        else if (performance.now() < deadline) await delay(25);
+        else assert.fail('slot orphan did not start');
+      }
+      assert.equal(orphan.session, orphan.pid);
+      // Session containment: no slot cgroup holds the orphan, so only the
+      // custodian can end it and the check below is not vacuous.
+      assert.equal(readFileSync(`/proc/${orphan.pid}/cgroup`, 'utf8'), readFileSync('/proc/1/cgroup', 'utf8'));
+    },
+    async after() {
+      assert.notEqual(liveProcess(orphan.pid)?.start, orphan.start, 'slot stop left its detached orphan');
+      await waitForWriterProgress(() => readFileSync('/home/cma/ci-writer', 'utf8'));
+    },
+  };
+}
+
+export async function qualifySlotControls(issue, provenance, plan, opened, credential, complete, stopProof) {
   const authority_fence = provenance.originating_fence;
   const { resources, conversation_id } = opened;
   const { launch } = plan;
@@ -266,7 +306,9 @@ export async function qualifySlotControls(issue, provenance, plan, opened, crede
     rt_op_id: operation.prepare, credential, resources: plan.resources, conversation_id, launch,
   }, { resources, conversation_id });
   complete('slot-prepare-retains-identity');
+  await stopProof?.before();
   await control('stop_agent', { rt_op_id: operation.stop, slot }, { slot, live_processes: 0 });
+  await stopProof?.after();
   await control('restart_agent', { rt_op_id: operation.restart, agent: {
     agent_id: slot, conversation_id, cwd: resources.worktree_path, home: resources.home, launch,
   } }, { reopened: { agent_id: slot, conversation_id } });
@@ -277,6 +319,7 @@ async function slotProof(base, token, runtime, workspace, credential, requestHtt
   const slot = 'ci-batch-agent';
   const worktree = { workspace: workspace.name, name: slot };
   const shell = [
+    `test -e ${slotOrphan} || setsid -f /bin/sh -c 'echo "$$" > ${slotOrphan}; exec sleep 600' </dev/null >/dev/null 2>&1`,
     'while IFS= read -r request; do',
     '  case "$request" in',
     `    *session/new*) test ! -e .cma-probe-conversation || exit 1`,
@@ -325,7 +368,8 @@ async function slotProof(base, token, runtime, workspace, credential, requestHtt
   assert.equal(readFileSync(dirty, 'utf8'), 'retained work');
   assert.equal(readFileSync(instructions, 'utf8'), 'owner-edited profile');
   complete('slot-replay-retains-files');
-  await qualifySlotControls(issue, { ...origin, originating_fence: 3 }, open.request, saved.receipt, credential, complete);
+  await qualifySlotControls(issue, { ...origin, originating_fence: 3 }, open.request, saved.receipt, credential, complete,
+    slotStopProof());
   assert.equal(readFileSync(dirty, 'utf8'), 'retained work');
   const purged = await issue('/runtime/agents/' + slot + '/purge', {
     authority_fence: 4, provenance: { ...origin, originating_fence: 4 },
