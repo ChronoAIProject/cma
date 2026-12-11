@@ -1,3 +1,4 @@
+import { focusManager } from '@tanstack/react-query';
 import { act, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { AuthorizedValue } from './authorizedTypes';
@@ -168,7 +169,7 @@ it('does not refresh or clear when the tab becomes hidden', async () => {
   expect(read).toHaveBeenCalledTimes(1);
   hook.unmount();
   visibility.mockRestore();
-  act(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
+  focusManager.setFocused(undefined);
 });
 
 it.each(['invalid timestamp', new Date(0).toISOString()])(
