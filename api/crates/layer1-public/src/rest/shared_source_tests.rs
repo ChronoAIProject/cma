@@ -93,7 +93,12 @@ async fn buffered_shared_source_refuses_revoked_or_expired_access() {
             .state
             .reads
             .with_resource_access(Arc::new(ResourceAccessService::new(
-                gate_snapshot(fixture.store.clone(), 2, entered.clone(), resume.clone()),
+                Arc::new(GatedPolicy {
+                    inner: fixture.store.clone(),
+                    calls: AtomicUsize::new(0),
+                    entered: entered.clone(),
+                    resume: resume.clone(),
+                }),
                 authority,
             )));
         let task = tokio::spawn(async move {
@@ -148,23 +153,7 @@ async fn buffered_shared_source_refuses_revoked_or_expired_access() {
     }
 }
 
-pub(super) fn gate_snapshot(
-    inner: Arc<layer2_core::sandbox::store::InMemorySandboxStore>,
-    prior_reads: usize,
-    entered: Arc<tokio::sync::Notify>,
-    resume: Arc<tokio::sync::Notify>,
-) -> Arc<dyn ResourceShareStore> {
-    Arc::new(GatedPolicy {
-        inner,
-        prior_reads,
-        calls: AtomicUsize::new(0),
-        entered,
-        resume,
-    })
-}
-
 struct GatedPolicy {
-    prior_reads: usize,
     inner: Arc<layer2_core::sandbox::store::InMemorySandboxStore>,
     calls: AtomicUsize,
     entered: Arc<tokio::sync::Notify>,
@@ -201,7 +190,7 @@ impl ResourceAccessStore for GatedPolicy {
         &self,
         target: &ResourceTarget,
     ) -> Result<ResourceAccessSnapshot, ResourceAccessStoreError> {
-        if self.calls.fetch_add(1, Ordering::SeqCst) == self.prior_reads {
+        if self.calls.fetch_add(1, Ordering::SeqCst) == 2 {
             self.entered.notify_one();
             self.resume.notified().await;
         }

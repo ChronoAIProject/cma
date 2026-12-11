@@ -112,13 +112,7 @@ pub(super) fn apply(release: &str, file: &str, corpus: &mut Corpus) -> usize {
                 .is_none());
             continue;
         }
-        if id == "sandbox-create" {
-            case.response.body["lifecycle"]["operation"] = json!({
-                "op_id": "create:$sandbox_id",
-                "op_kind": "provision_sandbox",
-                "phase": "executing"
-            });
-        } else if id == "sandbox-pause" {
+        if id == "sandbox-pause" {
             case.response.body["lifecycle"]["operation"] = json!({
                 "op_id": "sbx_route:revision:1",
                 "op_kind": "pause_sandbox",
@@ -127,7 +121,7 @@ pub(super) fn apply(release: &str, file: &str, corpus: &mut Corpus) -> usize {
         }
         case.response.body["lifecycle"]["result"] = json!({
             "state": "in_progress",
-            "operation_id": if id == "sandbox-create" { "create:$sandbox_id" } else { "sbx_route:revision:1" },
+            "operation_id": if id == "sandbox-create" { "$sandbox_id:create:$sandbox_created" } else { "sbx_route:revision:1" },
             "started_at": "2026-09-05T00:00:00Z",
             "result_due_at": "2026-09-05T00:01:30Z",
             "continuing": true, "actions": ["observe"], "retry_after_seconds": 5
@@ -171,9 +165,7 @@ fn retained_addition_preserves_all_frozen_fields_and_refuses_changed_lifecycle()
                     case.captures.remove("retire_due").unwrap();
                     case.captures.remove("retire_operation_id").unwrap();
                 } else {
-                    if case.id == "sandbox-create" {
-                        lifecycle.remove("operation").unwrap();
-                    } else if case.id == "sandbox-pause" {
+                    if case.id == "sandbox-pause" {
                         lifecycle.insert(
                             "operation".into(),
                             json!({"purpose": "pause", "phase": "capture_and_publish_checkpoint", "started_at": "2026-09-05T00:00:00Z"}),

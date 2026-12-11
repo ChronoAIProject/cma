@@ -36,12 +36,10 @@ async fn inspection_reports_the_retained_mapping_and_agent_lifecycle_without_reb
             Some(AgentStopReason::Owner),
         )
         .unwrap();
-    fixture.store.save_agent(revision, agent).await.unwrap();
-    let mut agent = fixture
+    fixture
         .store
-        .get_agent(&conversation.agent_id)
+        .save_agent(revision, agent.clone())
         .await
-        .unwrap()
         .unwrap();
     let revision = agent.revision;
     agent

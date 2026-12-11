@@ -119,8 +119,10 @@ fn provisioning_profile_workspace_requires_its_declared_slot_and_bound_runtime()
 #[tokio::test]
 async fn paused_workspace_removal_records_one_incarnation() {
     let store = InMemorySandboxStore::default();
-    let mut parent = crate::sandbox::runtime_update_test_support::native();
-    crate::sandbox::runtime_update_lifecycle_tests::pause(&mut parent);
+    let mut parent = sandbox();
+    bind_home(&mut parent);
+    parent.status = SandboxStatus::Paused;
+    parent.runtime = None;
     parent.revision = 1;
     let original = workspace(
         &parent,

@@ -120,16 +120,7 @@ async fn native_api_stream_scrubs_refusals_channel_errors_and_runtime_error_bodi
                 assert!(matches!(error, AdapterError::AtCapacity(_)));
             }
             fixture.drained().await;
-            let attempts = fixture.state.opened.load(Ordering::SeqCst);
-            if transport_mode == NativeRuntimeTransport::KubernetesExec
-                && matches!(mode, Mode::ErrorChannel)
-            {
-                // The error can close stdout before the first relay marker is read.
-                assert!((1..=2).contains(&attempts));
-                assert!(fixture.state.requests.lock().unwrap().is_empty());
-            } else {
-                assert_eq!(attempts, 1);
-            }
+            assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 1);
         }
     }
 }

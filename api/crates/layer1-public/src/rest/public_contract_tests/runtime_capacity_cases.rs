@@ -85,7 +85,7 @@ async fn owner_admission_is_bounded_and_preserves_durable_replay_or_named_refusa
         let response = router
             .oneshot(request(
                 Method::GET,
-                "/api/v1/agui/events?thread_id=agt_admission&turn_id=3&follow=true",
+                "/api/v1/agui/events?thread_id=agt_admission&follow=false",
                 "owner-a",
                 None,
                 None,
