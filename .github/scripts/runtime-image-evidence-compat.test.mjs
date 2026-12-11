@@ -5,7 +5,7 @@ import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpath
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { qualifySlotControls, waitForWriterProgress } from './runtime-image-probe.mjs';
+import { qualifySlotControls, slotConversationCases, waitForWriterProgress } from './runtime-image-probe.mjs';
 import { assertPublicHomeSeed, sha256 } from './runtime-home-probe.mjs';
 import { assertInstallReceipt, assertInstallReplay, bootstrapPayloadSha256, bootstrapRequest, responseJson } from './runtime-bootstrap-probe.mjs';
 import { pins, probeModules, validateEvidence, validateHistoricalEvidence } from './runtime-image-evidence.mjs';
@@ -50,6 +50,36 @@ test('runtime response readback bounds bytes before decoding and rejects sensiti
   assert.equal(cancelled, true);
   await assert.rejects(responseJson(new Response(Buffer.from([0xff]))), TypeError);
   await assert.rejects(responseJson(new Response('{"value":"private-marker"}'), ['private-marker']));
+});
+
+test('the slot fixture reopens the exact conversation recorded in the retained Agent home', () => {
+  const root = mkdtempSync(join(tmpdir(), 'cma-slot-fixture-'));
+  const home = join(root, 'home');
+  const cwd = join(root, 'worktree');
+  const shell = `read -r request
+case "$request" in
+${slotConversationCases}
+esac
+printf '%s\\n' "$result"`;
+  const call = (method, params = {}) => spawnSync('/bin/sh', ['-c', shell], {
+    cwd, env: { ...process.env, HOME: home }, encoding: 'utf8',
+    input: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) + '\n',
+  });
+  try {
+    mkdirSync(home);
+    mkdirSync(cwd);
+    const opened = call('session/new');
+    assert.equal(opened.status, 0);
+    const { sessionId } = JSON.parse(opened.stdout);
+    const record = join(home, 'sessions', 'rollout.jsonl');
+    assert.ok(lstatSync(record, { throwIfNoEntry: false })?.isFile(), 'session/new must persist a retained conversation record');
+    assert.equal(JSON.parse(readFileSync(record, 'utf8')).payload.id, sessionId);
+    assert.notEqual(call('session/new').status, 0);
+    assert.equal(call('session/load', { sessionId }).status, 0);
+    assert.notEqual(call('session/load', { sessionId: 'other-conversation' }).status, 0);
+    rmSync(record);
+    assert.notEqual(call('session/load', { sessionId }).status, 0);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 test('v4 slot qualification refuses failed preparation and mismatched retained restart receipts', async () => {

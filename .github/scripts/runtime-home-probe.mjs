@@ -4,7 +4,9 @@
 // awaiting at top level never settles.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { lstatSync, readFileSync, readdirSync, readlinkSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 export const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -37,4 +39,61 @@ export function assertPublicHomeSeed(source) {
   const skill = join(source, '.codex', 'skills', 'nyxid');
   assert.deepEqual(readFileSync(join(skill, 'POST_INSTALL.md')), readFileSync(join(skill, 'references', 'post-install.md')));
   assert.equal(homeSnapshot(join(skill, 'tools')), homeSnapshot(join(skill, 'scripts')));
+}
+
+export function initializeEmptyVolume(onStage, fullHome = false) {
+  const volume = mkdtempSync(join(tmpdir(), 'cma-empty-home-'));
+  const source = '/usr/share/cma-runtime-home';
+  const command = fullHome ? '--initialize-home-tree' : '--initialize-home';
+  const marker = fullHome ? '.cma-home-layout-v2' : '.cma-home-layout-v1';
+  const seededHome = join(volume, 'home', ...(fullHome ? ['cma'] : []));
+  const initialize = () => execFileSync('/usr/local/bin/layer4-runtime', [command, volume], {
+    encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const before = homeSnapshot('/home/cma');
+  const publicHome = homeSnapshot(source);
+  try {
+    onStage('empty-volume-public-seed');
+    assert.equal(lstatSync(source).uid, 0);
+    assertPublicHomeSeed(source);
+    for (const path of ['.codex/auth.json', '.nyxid/access_token', '.cma/provider/codex/auth.json']) {
+      assert.equal(existsSync(join(source, path)), false);
+    }
+    onStage('empty-volume-first-initialization');
+    initialize();
+    onStage('empty-volume-owned-layout');
+    for (const name of ['home', 'state', 'transfer', marker, ...(fullHome ? ['home/cma', 'home/.codex'] : [])]) {
+      const metadata = lstatSync(join(volume, name));
+      assert.ok(metadata.isDirectory() && !metadata.isSymbolicLink());
+      assert.equal(metadata.uid, 10001);
+    }
+    onStage('empty-volume-seeded-skills');
+    assertPublicHomeSeed(seededHome);
+    for (const name of ['nyxid', 'ornn-agent-manual-cli']) {
+      const relative = join('.codex', 'skills', name, 'SKILL.md');
+      assert.deepEqual(readFileSync(join(seededHome, relative)), readFileSync(join(source, relative)));
+    }
+    assert.deepEqual(readdirSync(join(volume, 'state')), []);
+    assert.deepEqual(readdirSync(join(volume, 'transfer')), []);
+    writeFileSync(join(seededHome, 'uncommitted-work'), 'preserve across suspension');
+    writeFileSync(join(volume, 'state', 'retained-binding'), 'same identity');
+    symlinkSync('uncommitted-work', join(seededHome, 'user-link'));
+    if (fullHome) writeFileSync(join(volume, 'home', '.codex', 'retained-session'), 'synthetic codex session');
+    writeFileSync(join(volume, 'transfer', 'retained-data'), 'unfinished transfer');
+    const retained = homeSnapshot(volume);
+    assert.throws(() => execFileSync('/usr/local/bin/layer4-runtime', [
+      fullHome ? '--initialize-home' : '--initialize-home-tree', volume,
+    ], { timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'] }));
+    assert.equal(homeSnapshot(volume), retained);
+    onStage('empty-volume-retained-replay');
+    initialize();
+    onStage('empty-volume-content-preserved');
+    assert.equal(homeSnapshot(volume), retained);
+    assert.equal(homeSnapshot('/home/cma'), before);
+    assert.equal(homeSnapshot(source), publicHome);
+    rmSync(join(volume, marker), { recursive: true });
+    onStage('empty-volume-uncommitted-layout-refused');
+    assert.throws(initialize);
+    assert.equal(readFileSync(join(seededHome, 'uncommitted-work'), 'utf8'), 'preserve across suspension');
+  } finally { rmSync(volume, { recursive: true, force: true }); }
 }
