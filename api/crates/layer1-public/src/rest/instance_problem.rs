@@ -240,7 +240,9 @@ impl IntoResponse for InstanceProblem {
             Self::RuntimeCapacity(capacity) => return super::problems::runtime_capacity(*capacity),
             Self::HistoryExport(error) => return super::agent_history::problem(*error),
             Self::AdmissionPaused => return super::admission_problem::paused(),
-            Self::SandboxFunding(error) => return super::sandbox_funding_problem::from_admission(error),
+            Self::SandboxFunding(error) => {
+                return super::sandbox_funding_problem::from_admission(error.clone())
+            }
             Self::ModelFundingUnsupported => crate::model_funding_problem::projection(
                 layer2_core::sandbox::model_credit::FundingError::Unsupported,
             ),
