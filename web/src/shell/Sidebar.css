@@ -182,6 +182,7 @@
 /* The available navigation height also depends on the sidebar controls. */
 .sidebar__navigation:has(> .manager-navigation[data-navigation-view='sandbox']) {
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 .manager-navigation[data-navigation-view='sandbox'],
 .manager-navigation[data-navigation-view='sandbox'] > .manager-navigation__list {

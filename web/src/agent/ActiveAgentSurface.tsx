@@ -50,6 +50,7 @@ import { agentHistoryIssue, WORKSPACE_READ_RECONNECTING } from './controllerErro
 import { openSandboxTab, sandboxTabPath } from '../sandbox/sandboxTabRoute';
 import { useComposerViewport } from './useComposerViewport';
 import { currentSandboxLifecycle } from './retiredPresentation';
+import styles from './AgentSurfaceStates.module.css';
 const SIGN_IN_AGAIN = 'subscription-sign-in';
 const SIGN_IN_AGAIN_LABEL = 'Sign in to your ChatGPT subscription again';
 export function ActiveAgentSurface({
@@ -320,7 +321,7 @@ export function ActiveAgentSurface({
           />
           {lifecycleFeedback}
         </div>
-        <div className="agent-surface__conversation">
+        <div className={`agent-surface__conversation ${styles.conversationScroll}`}>
           <OwnerMessageStream
             taskAcceptance={accessUncertain ? undefined : detail.taskAcceptance}
             onTaskDeliveryConfirmed={controller.refreshDetail}

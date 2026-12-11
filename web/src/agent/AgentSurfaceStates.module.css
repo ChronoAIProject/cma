@@ -1,3 +1,7 @@
 .sandboxStatus {
   inline-size: 12rem;
 }
+
+.conversationScroll {
+  scrollbar-gutter: stable;
+}
