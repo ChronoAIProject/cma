@@ -72,6 +72,5 @@ export function usePreviewRead(selected: DeliverableSelection) {
       resourceScopeId(selected),
     ],
     read,
-    observerOwned: true,
   });
 }

@@ -89,7 +89,6 @@ export function useAgentArtifacts(
 ) {
   return useResourceQuery(client, {
     key: ['artifacts', id, cursor ?? null],
-    observerOwned: true,
     read: !enabled
       ? undefined
       : async (signal: AbortSignal) => {
@@ -128,7 +127,6 @@ export function useSharedAgentHistory(
 ) {
   return useResourceQuery(client, {
     key: ['shared-agent-history', agentId],
-    observerOwned: true,
     read: async (signal: AbortSignal) => {
       try {
         return await loadSharedAgentAccess(client, agentId, signal);

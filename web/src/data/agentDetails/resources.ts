@@ -73,7 +73,6 @@ export function useAgentResourceReadings(
     key: ['agent-resources', agentId ?? null, sandboxId, runtimeVersion ?? null],
     read,
     retainStale: true,
-    observerOwned: true,
   });
   if (state.status === 'ready') {
     if (state.value.unsupported) return { error: 'This Sandbox does not report usage readings.' };
@@ -110,7 +109,6 @@ export function useAgentSandboxCapacity(
   const { state } = useResourceQuery(client, {
     key: ['agent-sandbox-capacity', agentId ?? null, sandboxId, runtimeVersion ?? null],
     read,
-    observerOwned: true,
   });
   return state.status === 'ready' ? state.value : undefined;
 }
