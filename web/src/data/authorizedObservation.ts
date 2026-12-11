@@ -1,4 +1,9 @@
-import { createRequestCancellation, ApiError, TransportError } from '@cma/client';
+import {
+  createRequestCancellation,
+  ApiError,
+  TransportError,
+  raceWithAbortSignal,
+} from '@cma/client';
 import type { QueryClient } from '@tanstack/react-query';
 import { clearObservedRetryFloor, rememberRetryFloor, retryFloor } from './authorizedRetry';
 import { readRetryDelay } from '../agent/transport/readRetry';
@@ -61,14 +66,8 @@ export async function observeAuthority<Value>({
   const timeout = createRequestCancellation();
   const request = AbortSignal.any([signal, timeout.signal]);
   const timer = setTimeout(() => timeout.abort(new Error(TIMEOUT)), 15_000);
-  let onAbort = () => {};
-  const cancelled = new Promise<never>((_resolve, reject) => {
-    onAbort = () => reject(request.reason);
-    request.addEventListener('abort', onAbort, { once: true });
-  });
   try {
-    request.throwIfAborted();
-    const result = await Promise.race([read(request), cancelled]);
+    const result = await raceWithAbortSignal(request, () => read(request));
     request.throwIfAborted();
     const deadline = Math.min(
       authority || result.revalidateAt != null ? started + 55_000 : Infinity,
@@ -124,6 +123,5 @@ export async function observeAuthority<Value>({
     };
   } finally {
     clearTimeout(timer);
-    request.removeEventListener('abort', onAbort);
   }
 }

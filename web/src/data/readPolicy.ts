@@ -1,22 +1,7 @@
 import type { ReadDescriptor, ReadObservation } from './readScheduler';
 
-export type ReadClass =
-  | 'authority'
-  | 'lifecycle'
-  | 'operation'
-  | 'accessRequests'
-  | 'conversation'
-  | 'membership'
-  | 'hierarchy'
-  | 'detail'
-  | 'facts'
-  | 'usage'
-  | 'report'
-  | 'document'
-  | 'browser';
-
 const second = 1000;
-const stale: Record<ReadClass, number> = {
+const stale = {
   authority: 30 * second,
   lifecycle: 60 * second,
   operation: 2 * second,
@@ -31,6 +16,8 @@ const stale: Record<ReadClass, number> = {
   document: Infinity,
   browser: Infinity,
 };
+
+export type ReadClass = keyof typeof stale;
 
 export function readStaleTime(resourceClass: ReadClass): number {
   return stale[resourceClass];
@@ -63,23 +50,17 @@ export function readInterval<T>(
     if (!observation.transient && activity === 'idle') return false;
     if (activity !== 'idle') return 5000;
   }
-  const active = activity !== 'idle';
-  let interval =
-    descriptor.resourceClass === 'authority'
-      ? 30 * second
-      : descriptor.resourceClass === 'lifecycle'
-        ? (active ? 2 : 60) * second
-        : descriptor.resourceClass === 'accessRequests'
-          ? (active ? 2 : 60) * second
-          : active && descriptor.resourceClass !== 'conversation'
-            ? 2 * second
-            : false;
-  if (
-    active &&
-    interval === 2 * second &&
-    !(descriptor.resourceClass === 'accessRequests' && activity === 'pending')
-  )
-    interval = [2, 5, 15][Math.min(unchanged, 2)]! * second;
+  const { resourceClass } = descriptor;
+  let interval: number | false = false;
+  if (resourceClass === 'authority') interval = 30 * second;
+  else if (activity === 'idle') {
+    if (resourceClass === 'lifecycle' || resourceClass === 'accessRequests') interval = 60 * second;
+  } else if (resourceClass !== 'conversation') {
+    interval =
+      resourceClass === 'accessRequests' && activity === 'pending'
+        ? 2 * second
+        : [2, 5, 15][Math.min(unchanged, 2)]! * second;
+  }
   if (observation?.kind === 'ready') {
     const { validUntil, refreshAt, recovery } = observation.result;
     if (recovery?.kind === 'settled') return false;
