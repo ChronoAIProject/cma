@@ -16,6 +16,7 @@ use super::{
 };
 
 mod mongo_race;
+mod producer_scope;
 pub(in crate::sandbox::funding) mod reconciler;
 
 #[tokio::test]
