@@ -47,7 +47,11 @@ impl Dispatcher {
                 Ok(RunResult::Done(DispatchOutcome::Retry(delay)))
             }
             StartResult::NotAcceptedWithCode { code, retry_after } => {
-                self.journal.record_non_admission(lease, &code).await?;
+                // Older replicas only recognize the original diagnostic codes
+                // in v1 receipts. Funding uses the durable schedule and activity.
+                if code != "sandbox_funding_unavailable" {
+                    self.journal.record_non_admission(lease, &code).await?;
+                }
                 let Some(delay) = self.journal.defer_retry(lease, retry_after).await? else {
                     return Ok(RunResult::Done(DispatchOutcome::Terminal(
                         lease.state.phase.clone(),
