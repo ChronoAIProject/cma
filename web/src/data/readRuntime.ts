@@ -89,6 +89,7 @@ export function registerReadAuthority(runtime: ReadRuntime, authority: Authority
 export function readAuthority(runtime: ReadRuntime, identity: ReadIdentity) {
   const bootstrap = identity[0] === null && identity[2] === 'auth' && identity[3] === 'account';
   return {
+    bootstrap,
     get signal() {
       return bootstrap ? undefined : authorities.get(runtime)?.signal;
     },

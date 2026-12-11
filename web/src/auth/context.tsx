@@ -327,7 +327,7 @@ export function AuthContextProvider({
     refresh(true);
     window.addEventListener('popstate', navigation);
     window.addEventListener('cma:navigate', navigation);
-    if (!runtime) window.addEventListener('online', backgroundRefresh);
+    window.addEventListener('online', backgroundRefresh);
     const unsubscribeVisibility = runtime ? undefined : subscribeToPageFocus(visible);
 
     return () => {

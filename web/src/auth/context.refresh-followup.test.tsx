@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { bindAuthRuntime, createReadRuntime } from '../data/readRuntime';
 import { AuthContextProvider, useAuth } from './context';
 import { SIGN_OUT_NOTICE_KEY } from './signOutNotice';
 import type { AuthProvider, AuthState } from './types';
@@ -94,6 +95,36 @@ it.each(['focus', 'online', 'visibilitychange', 'retry'])(
     expect(screen.getByText('owner-b')).toBeInTheDocument();
     await advance(60_000);
     expect(current).toHaveBeenCalledTimes(3);
+  },
+);
+
+it.each(['already online', 'returning online'])(
+  'queues one bound account follow-up when %s',
+  async (connection) => {
+    const current = vi.fn<AuthProvider['current']>().mockResolvedValue(owner('owner-a'));
+    const provider: AuthProvider = { current, signIn: vi.fn(), signOut: vi.fn() };
+    const runtime = createReadRuntime();
+    bindAuthRuntime(provider, runtime);
+    const view = mount(provider);
+    try {
+      await act(async () => {});
+      expect(current).toHaveBeenCalledOnce();
+      const held = deferred();
+      current.mockReturnValueOnce(held.promise).mockResolvedValue(owner('owner-b'));
+      if (connection === 'returning online') await hint('offline');
+      await hint('online');
+      expect(current).toHaveBeenCalledTimes(2);
+      await hint('online');
+      await hint('online');
+      expect(current).toHaveBeenCalledTimes(2);
+      await act(async () => held.resolve(owner('owner-a')));
+      await advance(0);
+      expect(current).toHaveBeenCalledTimes(3);
+      expect(screen.getByText('owner-b')).toBeInTheDocument();
+    } finally {
+      view.unmount();
+      runtime.queryClient.clear();
+    }
   },
 );
 

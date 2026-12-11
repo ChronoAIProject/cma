@@ -259,7 +259,7 @@ function readOptions<T>(
       (state()?.data?.result.activity ?? descriptor.activity) !== 'idle'
         ? ('always' as const)
         : true),
-    refetchOnReconnect: permitted,
+    refetchOnReconnect: () => !authority.bootstrap && permitted(),
     refetchOnMount: permitted,
     refetchIntervalInBackground: false as const,
     refetchInterval: () => {
