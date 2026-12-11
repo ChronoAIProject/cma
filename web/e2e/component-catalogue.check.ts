@@ -366,6 +366,17 @@ test('AsyncStatus announces the sample only after the demo action', async ({ pag
   await expect(show).toBeFocused();
 });
 
+test('the catalogue publishes and dismisses a sample notification', async ({ page }) => {
+  await page.goto('/_dev/components');
+  const example = page.locator('#ToastRegion');
+  const trigger = example.getByRole('button', { name: 'Show sample notification' });
+  const notifications = example.getByRole('region', { name: 'Notifications' });
+  await trigger.click();
+  await expect(notifications.getByRole('listitem')).toContainText('Sample saved.');
+  await notifications.getByRole('button', { name: 'Dismiss notification' }).click();
+  await expect(notifications.getByRole('listitem')).toHaveCount(0);
+});
+
 test('catalogue menus stay open after keyboard navigation scrolls the trigger into view', async ({
   page,
 }) => {
