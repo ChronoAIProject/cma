@@ -54,7 +54,7 @@ const defaults = {
 } as const;
 
 it('reads an older Agent whose profile leaves the model to the runtime', async () => {
-  const legacy = { ...defaults, model: '' };
+  const legacy = { ...defaults, model: '', pending: false };
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(legacy))));
   await expect(
     agentSettingsClient(createClient().agents).readAgentSettings!('agent-one'),
@@ -64,7 +64,7 @@ it('reads an older Agent whose profile leaves the model to the runtime', async (
 it.each([undefined, '   '])('rejects an invalid settings model (%j)', async (model) => {
   vi.stubGlobal(
     'fetch',
-    vi.fn().mockResolvedValue(new Response(JSON.stringify({ ...defaults, model }))),
+    vi.fn().mockResolvedValue(new Response(JSON.stringify({ ...defaults, model, pending: false }))),
   );
   await expect(
     agentSettingsClient(createClient().agents).readAgentSettings!('agent-one'),
@@ -74,11 +74,13 @@ it.each([undefined, '   '])('rejects an invalid settings model (%j)', async (mod
 it('routes settings updates to Agent Manager with command identity and validates the response', async () => {
   const fetch = vi
     .spyOn(globalThis, 'fetch')
-    .mockResolvedValue(new Response(JSON.stringify(defaults), { status: 200 }));
+    .mockResolvedValue(
+      new Response(JSON.stringify({ ...defaults, pending: false }), { status: 200 }),
+    );
   const client = agentSettingsClient(createClient().agents);
   await expect(
     client.updateAgentSettings!('agent-one', defaults, { idempotencyKey: 'fixed-key' }),
-  ).resolves.toEqual(defaults);
+  ).resolves.toEqual({ ...defaults, pending: false });
   expect(fetch).toHaveBeenCalledWith(
     '/api/agent-manager/v1/agents/agent-one/settings',
     expect.objectContaining({
@@ -133,16 +135,14 @@ it('validates scoped Chrono model responses and preserves same-origin authentica
   }
 });
 
-it('treats a missing model capability as unavailable and rejects a malformed flag', async () => {
+it('rejects missing or malformed model availability evidence', async () => {
   const fetch = vi.spyOn(globalThis, 'fetch');
   try {
     const client = agentSettingsClient(createClient().agents);
     fetch.mockResolvedValue(
       new Response(JSON.stringify({ models: [{ id: 'gpt-6', label: 'GPT-6' }] })),
     );
-    await expect(client.readAgentModels!('agent-one')).resolves.toEqual([
-      { id: 'gpt-6', label: 'GPT-6', available: false },
-    ]);
+    await expect(client.readAgentModels!('agent-one')).rejects.toThrow('invalid model catalog');
     fetch.mockResolvedValue(
       new Response(
         JSON.stringify({ models: [{ id: 'gpt-6', label: 'GPT-6', available: 'true' }] }),

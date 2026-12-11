@@ -52,9 +52,9 @@ export function readAgentPreferences(
 ) {
   return read(config, `/api/v1/agents/${segment(id)}/preferences`, agentPreferences, {
     ...options,
-    cache: 'no-store',
-    credentials: 'same-origin',
-    legacyProblem: options.settingsReasons,
+    ...(options.settingsReasons
+      ? ({ cache: 'no-store', credentials: 'same-origin' } as const)
+      : {}),
   });
 }
 export function changeAgentPreferences(
@@ -71,8 +71,8 @@ export function changeAgentPreferences(
     headers,
     method: 'PATCH',
     body: input(updatePreferences, body),
-    cache: 'no-store',
-    credentials: 'same-origin',
-    legacyProblem: options.settingsReasons,
+    ...(options.settingsReasons
+      ? ({ cache: 'no-store', credentials: 'same-origin' } as const)
+      : {}),
   });
 }

@@ -15,7 +15,7 @@ const agentModel = object({
     if (!label.trim()) throw new ProtocolError('invalid model label');
     return label;
   },
-  available: (value) => (value === undefined ? false : boolean(value)),
+  available: boolean,
 });
 /** An admitted model; available also reflects the Agent's current runtime support. */
 export type AgentModel = Output<typeof agentModel>;
@@ -31,11 +31,13 @@ const agentModels = object({
 });
 export type AgentModels = Output<typeof agentModels>;
 
-export function listAgentModels(config: ResolvedConfig, id: string, options: OperationOptions) {
+export interface AgentModelsOptions extends OperationOptions {
+  readonly agentManager?: boolean;
+}
+
+export function listAgentModels(config: ResolvedConfig, id: string, options: AgentModelsOptions) {
   return read(config, `/api/v1/agents/${segment(id)}/models`, agentModels, {
     ...options,
-    cache: 'no-store',
-    credentials: 'same-origin',
-    legacyProblem: true,
+    ...(options.agentManager ? ({ cache: 'no-store', credentials: 'same-origin' } as const) : {}),
   });
 }

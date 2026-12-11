@@ -1,7 +1,7 @@
 import type { ResolvedConfig } from '../config.js';
 import type { OperationOptions } from '../http.js';
 import { ProtocolError } from '../errors.js';
-import { boolean, object, optional, text, type Output } from '../schema.js';
+import { boolean, object, text, type Output } from '../schema.js';
 import { permissionLevel, thinkingEffort } from '../profiles/types.js';
 import { command, input, read, segment, type CommandOptions } from '../resources.js';
 
@@ -27,21 +27,13 @@ const updateAgentSettings = object({
 export type UpdateAgentSettingsRequest = Output<typeof updateAgentSettings>;
 const settingFields = {
   // Historical profiles may delegate model choice to the runtime (empty string).
-  model: (value: unknown) => (value === '' ? value : model(value)),
+  model: text,
   reasoning_effort: thinkingEffort,
   permission_mode: permissionLevel,
-};
-const agentSettings = object({
-  ...settingFields,
   pending: boolean,
-});
-const historicalSettings = object({ ...settingFields, pending: optional(boolean) });
-const updatedSettings = object({ ...settingFields, model, pending: boolean });
-const historicalUpdatedSettings = object({
-  ...settingFields,
-  model,
-  pending: optional(boolean),
-});
+};
+const agentSettings = object(settingFields);
+const updatedSettings = object({ ...settingFields, model });
 
 export interface AgentSettingsOptions extends OperationOptions {
   readonly agentManager?: boolean;
@@ -58,17 +50,10 @@ export function readAgentSettings(
   id: string,
   options: AgentSettingsOptions,
 ) {
-  return read(
-    config,
-    settingsRoute(id, options.agentManager),
-    options.agentManager ? historicalSettings : agentSettings,
-    {
-      ...options,
-      cache: 'no-store',
-      credentials: 'same-origin',
-      legacyProblem: options.agentManager,
-    },
-  );
+  return read(config, settingsRoute(id, options.agentManager), agentSettings, {
+    ...options,
+    ...(options.agentManager ? ({ cache: 'no-store', credentials: 'same-origin' } as const) : {}),
+  });
 }
 export function changeAgentSettings(
   config: ResolvedConfig,
@@ -82,15 +67,13 @@ export function changeAgentSettings(
   return read(
     config,
     settingsRoute(id, options.agentManager),
-    options.agentManager ? historicalUpdatedSettings : updatedSettings,
+    options.agentManager ? updatedSettings : agentSettings,
     {
       ...keyed,
       headers,
       method: 'PATCH',
       body: input(updateAgentSettings, body),
-      cache: 'no-store',
-      credentials: 'same-origin',
-      legacyProblem: options.agentManager,
+      ...(options.agentManager ? ({ cache: 'no-store', credentials: 'same-origin' } as const) : {}),
     },
   );
 }

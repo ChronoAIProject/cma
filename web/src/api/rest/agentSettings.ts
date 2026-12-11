@@ -59,7 +59,7 @@ export function agentSettingsClient(
     ...agentPreferencesClient(sdk),
     readAgentModels: async (id, options) => {
       try {
-        return (await sdk.models(id, options)).models;
+        return (await sdk.models(id, { ...options, agentManager: true })).models;
       } catch (cause) {
         if (cause instanceof ApiError)
           throw settingsError('Available models could not be loaded.', cause);
@@ -69,7 +69,12 @@ export function agentSettingsClient(
       }
     },
     readAgentSettings: (id, options) =>
-      settings(() => sdk.settings(id, { ...compatibility, ...options })),
+      settings(async () => {
+        const value = await sdk.settings(id, { ...compatibility, ...options });
+        if (value.model !== '' && !value.model.trim())
+          throw new ProtocolError('Agent Manager returned invalid Agent settings.');
+        return value;
+      }),
     updateAgentSettings: (id, input, options) =>
       settings(() => sdk.updateSettings(id, input, { ...compatibility, ...options })),
   };

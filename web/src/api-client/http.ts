@@ -45,8 +45,6 @@ export interface RequestOptions extends OperationOptions {
   readonly headers?: HeadersInit;
   readonly requireJson?: boolean;
   readonly expectedStatus?: number | readonly number[];
-  /** Older business routes may reply with only a problem code or an empty body. */
-  readonly legacyProblem?: boolean;
   readonly decodeFailure?: (response: Response, signal: AbortSignal) => Promise<ApiError>;
 }
 
@@ -92,13 +90,7 @@ export function requestDecoded<T>(
   return withDeadline(config, options, async (signal, requestId) => {
     const { response, metadata } = await send(config, path, options, signal, requestId);
     if (!response.ok && options.decodeFailure) throw await options.decodeFailure(response, signal);
-    await requireSuccess(
-      response,
-      options.expectedStatus,
-      signal,
-      metadata.requestId,
-      options.legacyProblem,
-    );
+    await requireSuccess(response, options.expectedStatus, signal, metadata.requestId);
     return decode(response, signal);
   });
 }
@@ -281,10 +273,9 @@ export async function requireSuccess(
   expected: number | readonly number[] | undefined,
   signal?: AbortSignal,
   requestId?: string,
-  legacyProblem = false,
 ): Promise<void> {
   if (!response.ok) {
-    throw await errorFromResponse(response, signal, requestId, legacyProblem);
+    throw await errorFromResponse(response, signal, requestId);
   }
   if (expected === undefined) {
     return;
@@ -302,7 +293,6 @@ export async function errorFromResponse(
   response: Response,
   signal?: AbortSignal,
   requestId = responseRequestId(response),
-  legacyProblem = false,
 ): Promise<ApiError | ProtocolError> {
   const text = await readText(response, signal);
   let raw: unknown;
@@ -312,26 +302,10 @@ export async function errorFromResponse(
     const { status } = response;
     const message = `HTTP ${String(status)} did not carry a machine-readable problem document`;
     // Proxy error bodies and parse diagnostics can contain private upstream data.
-    if (legacyProblem || [429, 502, 503, 504].includes(status)) {
+    if ([429, 502, 503, 504].includes(status)) {
       return new ApiError(status, message, undefined, requestId, retryAfterMilliseconds(response));
     }
     return new ProtocolError(message);
-  }
-  if (
-    legacyProblem &&
-    raw !== null &&
-    typeof raw === 'object' &&
-    !Array.isArray(raw) &&
-    'code' in raw &&
-    typeof raw.code === 'string' &&
-    /^[a-z][a-z0-9_]{0,127}$/.test(raw.code) &&
-    !('detail' in raw) &&
-    !('title' in raw)
-  ) {
-    raw = {
-      ...raw,
-      title: `Request failed (HTTP ${String(response.status)}).`,
-    };
   }
   return errorFromBody(response, raw, requestId);
 }
