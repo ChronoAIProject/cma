@@ -126,6 +126,7 @@ export function useConsoleAgentAccess(
   return {
     agentAccess,
     accessUncertain,
+    canKeepPersonalView: personalAgentId !== undefined && !identityUncertain,
     shared,
     personalAgentId,
     fileDownload,

@@ -76,15 +76,13 @@ export function ConsoleContent({
   const surfaceRef = useViewArrival(routePath(route), true, false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const selectedAgent = route.kind === 'agent' ? route.agentId : undefined;
-  const panels = useAgentPanel(user.id, selectedAgent, surfaceRef);
-  const { panel, setPanel } = panels;
+  const { panel, setPanel, ...panels } = useAgentPanel(user.id, selectedAgent, surfaceRef);
   const positions = useMemo(() => new AgentViewPositions(user.id), [user.id]);
   const viewPosition = useMemo(() => positions.forAgent(selectedAgent), [positions, selectedAgent]);
   const [artifactPublicationScope] = useState(() => new ArtifactPublicationScope());
   const client = useCmaClient();
-  const computerScope = { client, subject: user.id, agentId: selectedAgent, authEpoch };
   const computerObservation = useConsoleComputerObservation(
-    computerScope,
+    { client, subject: user.id, agentId: selectedAgent, authEpoch },
     setPanel,
     panels.openOperations,
   );
@@ -92,7 +90,7 @@ export function ConsoleContent({
   const scope = useConsoleScope(scopeClient, user.id, route, visible);
   const { value: navigationScope, select: setNavigationScope, scopeAccess } = scope;
   const scopeChoices = useNavigationScope(scopeClient, navigationScope);
-  const draft = useAgentDraft(client, user.id, route.kind === 'agent' ? route.agentId : undefined);
+  const draft = useAgentDraft(client, user.id, selectedAgent);
   const sandboxCommandScope = useMemo(() => ({ client, viewerId: user.id }), [client, user.id]);
   const access = useConsoleAgentAccess(
     client,
@@ -120,14 +118,16 @@ export function ConsoleContent({
     settlements,
     route.kind === 'sandbox' ? route.sandboxId : agentAccess.personalLineage?.sandboxId,
   );
-  const located = navigationAgent(navigation, route.kind === 'agent' ? route.agentId : undefined);
+  const routeNavigation = useContext(RouteNavigationContext);
+  const usageOverlay = routeNavigation?.path === '/usage' && access.canKeepPersonalView;
   const agent = useAgentController(client, personalAgentId, {
     viewerId: user.id,
     authEpoch,
     selectedRetired,
     suspended: accessUncertain || retirementPending,
+    keepLegacyReplay: usageOverlay && !retirementPending && client.resourceViews === undefined,
     authorizedLineage: agentAccess.personalLineage,
-    summary: located?.agent,
+    summary: navigationAgent(navigation, selectedAgent)?.agent,
     onHierarchyChange: refresh,
     onDeleted: () => leaveDeletedAgent(user.id, onNavigate),
   });
@@ -176,7 +176,6 @@ export function ConsoleContent({
     { accessUncertain, access: agentAccess.state, agent },
   );
   const pendingAccess = client.resourceViews && !personalAgentId && !taskPreparation.operation;
-  const routeNavigation = useContext(RouteNavigationContext);
   const content =
     route.kind === 'artifacts' || route.kind === 'document' ? (
       <Documents route={route} user={user} onNavigate={onNavigate} />
@@ -237,6 +236,7 @@ export function ConsoleContent({
         viewPosition={viewPosition}
         accessUncertain={accessUncertain || retirementPending}
         accessAuthorized={agentAccess.personalReady && !accessUncertain}
+        keepSettings={usageOverlay && !retirementPending}
         firstSendContext={{ authEpoch, visible: visible && !user.visitor }}
         filesOpen={panel === 'browser'}
         onFilesOpenChange={panels.setScreenOpen}

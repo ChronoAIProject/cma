@@ -71,6 +71,7 @@ export function ActiveAgentSurface({
   user,
   accessUncertain = false,
   accessAuthorized = false,
+  keepSettings = false,
   firstSendContext,
   permissions,
   actionsBusy = false,
@@ -408,7 +409,7 @@ export function ActiveAgentSurface({
             editorRef={editing.editorRef}
             suggestionScope={suggestions?.id}
             settings={
-              readOnly ? undefined : (
+              ownerMismatch || (readOnly && !keepSettings) ? undefined : (
                 <SessionSettings
                   usage={conversation?.usage}
                   key={`settings:${viewerId}:${agentId}`}
