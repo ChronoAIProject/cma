@@ -63,7 +63,11 @@ pub fn admit(state: AdmissionState<'_>, request: AdmissionRequest<'_>) -> Admiss
         Retire => destructive_admission(sandbox),
         DeleteAgent(agent) => match agent {
             AgentStatus::Deleting | AgentStatus::Deleted => Idempotent,
-            AgentStatus::Starting | AgentStatus::Stopping | AgentStatus::Restarting => Preempt,
+            AgentStatus::Starting | AgentStatus::Restarting => Preempt,
+            // Delete takes over an unfinished Stop only where the offline parent
+            // proves the Stop final. Elsewhere the Stop settles first.
+            AgentStatus::Stopping if sandbox == Paused => Preempt,
+            AgentStatus::Stopping => Conflict409,
             // Stop settles unfinished commands before a running agent can be purged.
             AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
                 if sandbox == Active =>

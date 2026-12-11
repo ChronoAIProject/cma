@@ -10,6 +10,7 @@ describe('warm pool tables', () => {
     const client = operatorClient();
     client.admin.listWarmPools.mockResolvedValue({
       items: [{ ...warmPool, provider_target_replicas: 2 }],
+      default_selectable_pool_id: warmPool.id,
       default_cpu_millis: warmPool.cpu_millis,
       default_memory_mib: warmPool.memory_mib,
       default_image: warmPool.image,
@@ -48,6 +49,7 @@ describe('warm pool tables', () => {
     const client = operatorClient();
     client.admin.listWarmPools.mockResolvedValue({
       items: [{ ...warmPool, observed: false, ready_replicas: null, status: 'unavailable' }],
+      default_selectable_pool_id: warmPool.id,
       default_cpu_millis: 1000,
       default_memory_mib: 1024,
       default_image: warmPool.image,
@@ -68,15 +70,14 @@ describe('warm pool tables', () => {
     const client = operatorClient();
     client.admin.listWarmPools.mockResolvedValue({
       items: [],
+      default_selectable_pool_id: null,
       default_cpu_millis: 1000,
       default_memory_mib: 1024,
       default_image: warmPool.image,
       available: true,
     });
     render(<WarmPools client={client} />);
-    expect(
-      await screen.findByRole('cell', { name: /No warm pools configured for the current runtime/ }),
-    ).toBeVisible();
+    expect(await screen.findByRole('cell', { name: 'No active pool.' })).toBeVisible();
     const table = screen.getByRole('table', { name: 'Current runtime pools' });
     expect(within(table).getByRole('columnheader', { name: 'Provider target' })).toBeVisible();
     expect(within(table).getAllByRole('columnheader')).toHaveLength(8);

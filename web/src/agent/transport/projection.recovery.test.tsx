@@ -5,6 +5,8 @@ import { conversationFromTranscript } from '../conversation';
 import { mergeTranscriptSnapshot } from '../chronology';
 import { MessageStream } from '../MessageStream';
 import type { ConversationState } from '../model';
+import { recordedTurnActivity } from '../ThinkingProgress';
+import { turnStatus } from '../turnPresentation';
 import { foldV2Frame, foldV2Item } from './projection';
 
 const agent = 'synthetic-agent';
@@ -165,6 +167,50 @@ it.each(terminals)('reconciles terminal %s snapshots without losing partial outp
   expect(state.recovery.filter((notice) => notice.clearsOn)).toEqual([
     expect.objectContaining({ runId: '4', title: activeNotice }),
   ]);
+});
+
+it('keeps the activity row on recorded tool state while a live gap notice is shown (#6350)', () => {
+  let state = gap(partial(start()), 1);
+  expect(state.liveGapRuns).toEqual(new Set(['1']));
+  expect(state.messages[0]).toMatchObject({ liveOnly: true, status: 'streaming' });
+  // Gap mode drops later live text, so the frozen live-only reply is no phase.
+  expect(turnStatus(state)).toBe('activity');
+  expect(recordedTurnActivity(state).phase).toBe('Waiting for more activity');
+
+  state = event(state, 2, {
+    type: 'tool_started',
+    call_id: 'read',
+    title: 'Read the notes',
+    kind: 'read',
+    status: 'running',
+  });
+  const view = render(<MessageStream conversation={state} onApproval={vi.fn()} />);
+  const slot = () => view.container.querySelector('.message-stream__live-recovery-slot');
+  const row = () => view.getByRole('region', { name: 'What the agent is working through' });
+  expect(slot()).toHaveTextContent(activeNotice);
+  expect(turnStatus(state)).toBe('activity');
+  expect(recordedTurnActivity(state).phase).toBe('Running a tool');
+  expect(row()).toHaveTextContent('Running a tool');
+  expect(view.getByRole('button', { name: 'View activity' })).toBeVisible();
+
+  state = event(state, 3, {
+    type: 'tool_updated',
+    call_id: 'read',
+    title: null,
+    status: 'completed',
+    output: { text: 'Synthetic notes', truncated: false },
+  });
+  view.rerender(<MessageStream conversation={state} onApproval={vi.fn()} />);
+  expect(state.liveGapRuns).toEqual(new Set(['1']));
+  expect(state.recovery.filter((notice) => notice.clearsOn)).toEqual([
+    expect.objectContaining({ runId: '1', title: activeNotice }),
+  ]);
+  expect(slot()).toHaveTextContent(activeNotice);
+  expect(turnStatus(state)).toBe('activity');
+  expect(recordedTurnActivity(state).phase).toBe('Waiting for more activity');
+  expect(row()).toHaveTextContent('Working');
+  expect(row()).not.toHaveTextContent('Responding');
+  expect(view.getByRole('button', { name: 'View activity' })).toBeVisible();
 });
 
 it('deduplicates idle connection gaps without claiming a reply is being restored', () => {

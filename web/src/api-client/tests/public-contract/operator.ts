@@ -11,6 +11,7 @@ export const operatorDispatch: Record<string, Dispatch> = {
   'GET /api/v1/admin/settings': ({ client }) => client.admin.readSettings(),
   'GET /api/v1/admin/effective-config': ({ client }) =>
     client.admin.readEffectiveConfig('agent-manager'),
+  'GET /api/v1/admin/settings/runtime-switches': ({ client }) => client.admin.readRuntimeSwitches(),
   'GET /api/v1/admin/spend': ({ client }) => client.admin.readSpend(),
   'POST /api/v1/admin/spend/observations': ({ client, body }) =>
     client.admin.recordSpendObservation(body),

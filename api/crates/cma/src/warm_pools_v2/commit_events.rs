@@ -21,6 +21,21 @@ use crate::{
     telemetry::evidence::{process, Stamp},
 };
 
+/// The operator's selection and predecessor disable committed together.
+pub(crate) fn pool_selected(
+    target: &layer2_core::warm_pool::WarmPoolTarget,
+    operator: &str,
+    disabled_pool: Option<&layer1_public::rest::admin::warm_pools::DisabledWarmPool>,
+) {
+    tracing::info!(pool_id = %target.pool_id, runtime = %target.lane().as_str(),
+                        operator = %operator, disabled_pool_id = disabled_pool.map(|p| p.id.as_str()),
+                        disabled_cpu_millis = disabled_pool.map(|p|p.cpu_millis),
+                        disabled_memory_mib = disabled_pool.map(|p|p.memory_mib),
+                        disabled_target_replicas = disabled_pool.map(|p|p.target_replicas),
+                        disabled_ready_replicas = disabled_pool.and_then(|p|p.ready_replicas),
+                        "warm_pool_v2_selection_committed");
+}
+
 /// A winning expiry abort withdrew the lane's candidate.
 pub(crate) fn candidate_expired(lane: &LaneRelease, candidate: &LaneCandidateRelease) {
     let at = Stamp::now();

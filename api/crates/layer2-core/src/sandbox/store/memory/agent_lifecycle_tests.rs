@@ -436,12 +436,9 @@ async fn late_worktree_conflict_rolls_back_agent_log_and_event() {
             .unwrap(),
         AgentStartupPublication::Superseded,
     );
-    let mut expected = claim.agent.clone();
-    expected.hydrate_operation_lease(None);
-    expected.work.operation_fence = 0;
     assert_eq!(
         store.get_agent(&creation.agent.id).await.unwrap(),
-        Some(expected)
+        Some(claim.agent.clone())
     );
     assert_eq!(
         store.get_worktree(&changed_tree.id).await.unwrap(),

@@ -1,6 +1,7 @@
 import { useEffectEvent, useLayoutEffect, useState } from 'react';
 import { registerNavigationGuard, type NavigationConfirmation } from '../routing/navigationGuard';
 import { useDraftReloadWarning } from '../routing/useDraftReloadWarning';
+import { settingsSection } from './settingsSections';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 
@@ -25,7 +26,8 @@ export function SettingsDraftGuard({
         return (
           next.origin !== from.origin ||
           next.pathname !== from.pathname ||
-          next.searchParams.get('tab') !== from.searchParams.get('tab')
+          next.searchParams.get('tab') !== from.searchParams.get('tab') ||
+          (settingsSection(next) === 'warm-pools' && settingsSection(from) !== 'warm-pools')
         );
       },
       showConfirmation: setConfirmation,

@@ -8,10 +8,7 @@ use cma_service_migrations::{
     warm_pool_v2::{POOL_CLAIM_LEASES, WARM_POOL_TARGETS_V2},
 };
 use layer2_core::{
-    warm_pool::{
-        pool_shard_id, WarmPoolLane, WarmPoolMode, WarmPoolStatus, WarmPoolTarget,
-        WarmPoolTransitionError,
-    },
+    warm_pool::{WarmPoolLane, WarmPoolMode, WarmPoolStatus, WarmPoolTransitionError},
     OutboxStatus, SandboxId, SubjectId,
 };
 use mongodb::bson::{doc, Bson, Document};
@@ -25,7 +22,7 @@ use crate::store::{
     warm_pools_v2::{
         documents::encode_target, Op1BClaimGuardInput, PoolStatusTransitionInput,
         PreparedRefillGuardInput, PromoteLaneCandidateInput, StageLaneCandidateInput,
-        WarmPoolTargetDoc, WarmPoolV2Store as _, WarmPoolV2StoreError,
+        WarmPoolV2Store as _, WarmPoolV2StoreError,
     },
 };
 
@@ -36,50 +33,14 @@ async fn seed_active_pool(
     status: WarmPoolStatus,
     now: i64,
 ) {
-    let row = WarmPoolTargetDoc {
-        target: WarmPoolTarget {
-            pool_id: pool_id.to_owned(),
-            shard_id: pool_shard_id(pool_id),
-            lane_machine: false,
-            mode,
-            status,
-            isolation_profile_sha256: profile_sha256(),
-            target_replicas: if mode == WarmPoolMode::OnDemandCold {
-                0
-            } else {
-                2
-            },
-            operator_replicas: None,
-            active_claims: 0,
-            release_seq: 1,
-            retire_eligible_after_ms: None,
-            last_detached_at_ms: now,
-            idle_ttl_ms: None,
-            op_lease: Some(
-                layer2_core::warm_pool::PoolOpLease::successor(
-                    None,
-                    format!("seed:{pool_id}"),
-                    layer2_core::warm_pool::PoolOpKind::PrepareCandidate,
-                    "member-a".into(),
-                    now,
-                )
-                .unwrap(),
-            ),
-        },
-        image: "example.invalid/runtime:v1".into(),
-        configuration: None,
-        binding: None,
-        revision: 1,
-        last_op_fence: 1,
-        reconcile_requested: false,
-        pending_admin_settlement: None,
-        observed_ready_replicas: 2,
-        observed_spec_replicas: 2,
-        last_reconciled_at_ms: Some(now),
-        last_error: None,
-        created_at_ms: now,
-        updated_at_ms: now,
-    };
+    let row = super::synthetic_pool_target(
+        WarmPoolLane::Agent,
+        pool_id,
+        "example.invalid/runtime:v1",
+        mode,
+        status,
+        now,
+    );
     db.collection::<Document>(WARM_POOL_TARGETS_V2)
         .insert_one(encode_target(&row).unwrap())
         .await
@@ -153,6 +114,7 @@ async fn tx_claim_guard_replay_and_adoption_preserve_exact_i64_active_claims() {
     let draining = store
         .tx_transition_pool_status(&PoolStatusTransitionInput {
             pool_id: "pool-a".into(),
+            expected_revision: store.get_target("pool-a").await.unwrap().unwrap().revision,
             expected_fence: Some(1),
             from: WarmPoolStatus::Active,
             to: WarmPoolStatus::Draining,
@@ -168,6 +130,7 @@ async fn tx_claim_guard_replay_and_adoption_preserve_exact_i64_active_claims() {
     let err = store
         .tx_transition_pool_status(&PoolStatusTransitionInput {
             pool_id: "pool-a".into(),
+            expected_revision: store.get_target("pool-a").await.unwrap().unwrap().revision,
             expected_fence: Some(1),
             from: WarmPoolStatus::Draining,
             to: WarmPoolStatus::Removing,

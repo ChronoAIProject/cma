@@ -42,6 +42,17 @@ pub(super) struct GuardClaimParams<'a> {
     pub(super) now_ms: i64,
 }
 
+fn fresh_claim_filter(params: &GuardClaimParams<'_>) -> Document {
+    let mut filter = doc! {"_id":params.pool_id, "status":WarmPoolStatus::Active.as_str()};
+    let enabled = doc! {"mode":"lane_default", "target_replicas":{"$gt":0_i64}};
+    if params.is_prepared_refill {
+        filter.extend(enabled);
+    } else {
+        filter.insert("$or", vec![enabled, doc! {"mode":"on_demand_cold"}]);
+    }
+    filter
+}
+
 impl GuardClaimParams<'_> {
     pub(super) fn receipt(
         &self,
@@ -150,10 +161,7 @@ impl MongoWarmPoolV2Store {
                 models.push(
                     UpdateOneModel::builder()
                         .namespace(self.targets.namespace())
-                        .filter(doc! {
-                            "_id": params.pool_id,
-                            "status": WarmPoolStatus::Active.as_str(),
-                        })
+                        .filter(fresh_claim_filter(params))
                         .update(doc! {
                             "$inc": { "active_claims": 1_i64 },
                             "$set": { "updated_at_ms": params.now_ms },

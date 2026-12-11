@@ -45,7 +45,7 @@ impl RuntimeCanaryService for Canaries {
             return Err(CanaryRefusal::Closed);
         }
         let revision = CanaryPolicy::configure(
-            &self.lifecycle.operations.canary_database(),
+            &self.lifecycle.operations.database(),
             request.expected_revision,
             request.open,
             self.catalog_sha256.clone(),
@@ -74,7 +74,7 @@ impl RuntimeCanaryService for Canaries {
         let store = &self.lifecycle.operations;
         let grant = store
             .issue_canary_grant(
-                &store.canary_database(),
+                &store.database(),
                 &PrepareCanaryGrant {
                     owner: request.owner,
                     expected_revision: request.expected_revision,
@@ -99,7 +99,7 @@ impl RuntimeCanaryService for Canaries {
         let store = &self.lifecycle.operations;
         let grant = store
             .revoke_canary_grant(
-                &store.canary_database(),
+                &store.database(),
                 &RevokeCanaryGrant {
                     owner: request.owner,
                     release_key: request.release_key,
@@ -156,7 +156,7 @@ impl RuntimeCanaryService for Canaries {
         let store = &self.lifecycle.operations;
         let accepted = store
             .redeem_canary(
-                &store.canary_database(),
+                &store.database(),
                 PreparedCanaryRedemption {
                     owner: owner.clone(),
                     key: key.to_owned(),

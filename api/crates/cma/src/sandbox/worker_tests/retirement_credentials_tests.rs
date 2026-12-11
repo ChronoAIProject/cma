@@ -268,8 +268,12 @@ impl MongoCredFixture {
         }
     }
 
+    async fn now_ms(&self) -> i64 {
+        self.store.outbox_debts().server_time_ms().await.unwrap()
+    }
+
     async fn seal(&self) -> Result<RetirementOutcome, SandboxStoreError> {
-        let now_ms = DateTime::now().timestamp_millis();
+        let now_ms = self.now_ms().await;
         self.store
             .seal_retirement(&RetireRequest {
                 sandbox_id: &self.parent.id,
@@ -321,7 +325,7 @@ impl MongoCredFixture {
     }
 
     async fn settle_home_debt(&self) {
-        let now_ms = DateTime::now().timestamp_millis();
+        let now_ms = self.now_ms().await;
         let writer = self.store.outbox_debts();
         let candidates = writer
             .due_in(&[sandbox_shard_id(self.parent.id.as_str())], now_ms, 10)
@@ -371,7 +375,7 @@ impl MongoCredFixture {
     }
 
     async fn publish(&self, receipt: &RetirementReceipt) -> RetirementPublication {
-        let now_ms = DateTime::now().timestamp_millis();
+        let now_ms = self.now_ms().await;
         self.store
             .publish_retirement(
                 &RetireTarget {
@@ -580,7 +584,7 @@ async fn unavailable_or_untrusted_retirement_census_retains_authority_and_paces_
             let sealed_raw = f.raw_parent().await;
             let origin = sealed_raw.get("owner_slot_release_origin").cloned();
             assert!(sealed_raw.get_bool("owner_slot_released").unwrap());
-            let now_ms = DateTime::now().timestamp_millis();
+            let now_ms = f.now_ms().await;
             let [debt] = f.due_credential_debts(now_ms).await.try_into().unwrap();
             let tokens = MockTokens::static_grant();
             assert_eq!(
@@ -888,7 +892,7 @@ async fn missing_provider_authority_cannot_authorize_cleanup_from_empty_parent_m
         .unwrap();
     let tokens = MockTokens::static_grant();
     tokens.unavailable.store(true, Ordering::SeqCst);
-    let now_ms = DateTime::now().timestamp_millis();
+    let now_ms = f.now_ms().await;
     let [debt] = f.due_credential_debts(now_ms).await.try_into().unwrap();
     assert_eq!(
         f.attempt_credential_debt(&debt, tokens.as_ref(), false)
@@ -1068,7 +1072,7 @@ async fn verified_reauthorization_requeues_parked_retirement_once_across_workers
         };
 
         // Race two workers on the same durable debt; exactly one wins and revokes once.
-        let now_ms = DateTime::now().timestamp_millis();
+        let now_ms = f.now_ms().await;
         let [debt] = f.due_credential_debts(now_ms).await.try_into().unwrap();
         let writer = f.store.outbox_debts();
         let (peer_claim, successor_claim) = tokio::join!(
@@ -1082,7 +1086,7 @@ async fn verified_reauthorization_requeues_parked_retirement_once_across_workers
         };
         let revoke_result = scoped_revoke(&controller, &admitted, KEY).await;
         assert_eq!(f.revoke_calls(), vec![KEY.to_owned()]);
-        let finished_ms = DateTime::now().timestamp_millis();
+        let finished_ms = f.now_ms().await;
         if lose_reply {
             assert!(revoke_result.is_err());
             assert_eq!(

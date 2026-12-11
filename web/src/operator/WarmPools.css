@@ -181,3 +181,13 @@
 .warm-pool-runtime h3 {
   margin: 0;
 }
+
+/* The settings navigation reduces the width available to a desktop pool table. */
+@container (min-width: 40rem) and (max-width: 54rem) {
+  .warm-pool-target,
+  .warm-pool-row-actions,
+  .warm-pool-table .table__actions {
+    flex-wrap: wrap;
+    white-space: normal;
+  }
+}

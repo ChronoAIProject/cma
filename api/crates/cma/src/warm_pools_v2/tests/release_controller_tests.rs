@@ -1,12 +1,14 @@
 //! `PoolOp 1`: single-track lane releases, symmetric across both lanes.
 use layer2_core::warm_pool::{
-    WarmPoolLane, WarmPoolMode, WarmPoolStatus, CANDIDATE_PREWARM_DEADLINE_MS,
-    DEFAULT_SUPERSEDED_COOLDOWN_MS,
+    pool_shard_id, LaneRelease, WarmPoolLane, WarmPoolMode, WarmPoolStatus,
+    CANDIDATE_PREWARM_DEADLINE_MS, DEFAULT_SUPERSEDED_COOLDOWN_MS,
 };
 
 use super::super::ports::PoolStore;
 use super::super::release_controller::{AbortReason, LaneStep};
-use super::fakes::{image, target, Harness, StaticShards, Wake, MEMBER};
+use super::fakes::{
+    binding, configuration, image, spec, target, Harness, StaticShards, Wake, MEMBER,
+};
 use super::NOW;
 
 /// Make `lane` serve release `version` from an active default with `replicas` Ready members.
@@ -29,6 +31,115 @@ async fn serving(harness: &Harness, lane: WarmPoolLane, version: u32, replicas: 
     harness.store.set_lane(release);
     harness.source.release(lane, version, replicas);
     pool_id
+}
+
+/// Generation `generation` of `lane` release 1 at the size every fixture here uses.
+fn generation_id(lane: WarmPoolLane, generation: u64) -> String {
+    configuration(spec(&image(lane, 1), 1000, 1024).with_generation(generation)).config_sha256
+}
+
+/// The state an operator create commits when generation 0 of the released shape is a
+/// retired tombstone: the lane selects generation 1 at the selection's sequence, 7.
+async fn selected_later_generation(
+    harness: &Harness,
+    lane: WarmPoolLane,
+    status: WarmPoolStatus,
+) -> (LaneRelease, String) {
+    harness.store.seed_lane_releases(NOW).await.unwrap();
+    let desired = harness.source.release(lane, 1, 2);
+    let tombstone = target(
+        lane,
+        WarmPoolMode::LaneDefault,
+        WarmPoolStatus::Retired,
+        1,
+        0,
+    );
+    assert_eq!(tombstone.target.pool_id, desired.pool_id);
+    harness.store.insert(tombstone);
+    let selected = configuration(spec(&image(lane, 1), 1000, 1024).with_generation(1));
+    let pool_id = selected.config_sha256.clone();
+    let mut record = target(lane, WarmPoolMode::LaneDefault, status, 1, 3);
+    record.target.pool_id = pool_id.clone();
+    record.target.shard_id = pool_shard_id(&pool_id);
+    record.target.operator_replicas = Some(3);
+    record.target.release_seq = 7;
+    record.binding = Some(binding(&selected));
+    record.configuration = selected;
+    harness.store.insert(record);
+    let mut release = harness.store.lane(lane);
+    release.release_seq = 7;
+    release.active_image = Some(image(lane, 1));
+    release.active_default_pool_id = Some(pool_id.clone());
+    release.active_operator_replicas = Some(3);
+    harness.store.set_lane(release.clone());
+    (release, pool_id)
+}
+
+#[tokio::test]
+async fn a_preparing_selection_at_a_later_generation_is_kept_like_generation_zero() {
+    for lane in WarmPoolLane::ALL {
+        let harness = Harness::new();
+        let (release, selected) =
+            selected_later_generation(&harness, lane, WarmPoolStatus::Preparing).await;
+        assert_eq!(selected, generation_id(lane, 1));
+        let controller = harness.lanes();
+
+        // The target reconciler activates a selected default. The lane controller must not
+        // stage the lane's own default as its candidate and later promote it to a new sequence.
+        let step = controller.evaluate(&release, MEMBER, NOW).await.unwrap();
+        assert_eq!(step, LaneStep::Current);
+        assert_eq!(harness.store.lane(lane), release);
+        assert_eq!(
+            harness.store.target(&selected).target.release_seq,
+            release.release_seq
+        );
+        assert!(harness.wake.take().is_empty());
+
+        // A slow provider never reaches a candidate deadline, so the selection is never drained.
+        let late = NOW + CANDIDATE_PREWARM_DEADLINE_MS;
+        let step = controller
+            .evaluate(&harness.store.lane(lane), MEMBER, late)
+            .await
+            .unwrap();
+        assert_eq!(step, LaneStep::Current);
+        let kept = harness.store.target(&selected).target;
+        assert_eq!(
+            (kept.status, kept.target_replicas),
+            (WarmPoolStatus::Preparing, 3)
+        );
+        assert_eq!(harness.store.lane(lane), release);
+    }
+}
+
+#[tokio::test]
+async fn a_retiring_selection_at_a_later_generation_is_still_replaced() {
+    let lane = WarmPoolLane::Agent;
+    for status in [
+        WarmPoolStatus::Draining,
+        WarmPoolStatus::Removing,
+        WarmPoolStatus::Retired,
+    ] {
+        let harness = Harness::new();
+        let (release, selected) = selected_later_generation(&harness, lane, status).await;
+        let step = harness
+            .lanes()
+            .evaluate(&release, MEMBER, NOW)
+            .await
+            .unwrap();
+        assert_eq!(
+            step,
+            LaneStep::Staged {
+                pool_id: generation_id(lane, 2)
+            },
+            "{status:?}"
+        );
+        let staged = harness.store.lane(lane);
+        assert_eq!(
+            staged.active_default_pool_id.as_deref(),
+            Some(selected.as_str())
+        );
+        assert_eq!(staged.candidate.unwrap().release_seq, 8);
+    }
 }
 
 #[tokio::test]

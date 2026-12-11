@@ -235,9 +235,18 @@ async fn retirement_rolls_back_payable_debt_slot_release_and_fence_on_seal_error
 
     let (database, store) = mongo().await;
     let mut parent = Fixture::new().await.harness.create().await;
-    parent.lifecycle.home = Some(confirmed_home(&parent.id, "fixture-rollback-home"));
+    let (home, binding) = crate::store::MongoSandboxStore::native_retained_home_and_runtime_fixture(
+        parent.id.as_str(),
+    );
     let at_ms = i64::try_from(seconds_from_rfc3339(&parent.created_at).unwrap()).unwrap() * 1_000;
-    seed_retained_retirement_predecessor(&mut parent, SandboxStatus::Pausing, MEMBER, at_ms);
+    seed_retained_retirement_predecessor_with_native_pair(
+        &mut parent,
+        SandboxStatus::Pausing,
+        MEMBER,
+        at_ms,
+        home,
+        binding,
+    );
     parent.lifecycle.paused_notice = Some("fixture pause notice".into());
     parent.revision = 1;
     assert!(parent.lifecycle.home_recovery.is_some());

@@ -344,9 +344,17 @@ impl PoolStore for FakeStore {
         Ok(state.targets.get(pool_id).cloned())
     }
 
-    async fn admin_pool_targets(&self) -> Result<Vec<PoolTargetRecord>, WarmPoolV2Error> {
-        let shards: Vec<u16> = (0..layer2_core::warm_pool::SHARD_BUCKET_COUNT).collect();
-        self.pool_targets(&shards).await
+    async fn admin_inventory(
+        &self,
+    ) -> Result<(Vec<PoolTargetRecord>, Vec<LaneRelease>), WarmPoolV2Error> {
+        let state = self.state();
+        let rows = state
+            .targets
+            .values()
+            .filter(|r| r.target.status != WarmPoolStatus::Retired)
+            .cloned()
+            .collect();
+        Ok((rows, state.lanes.values().cloned().collect()))
     }
 
     async fn ensure_cold_target(
@@ -457,7 +465,8 @@ impl PoolStore for FakeStore {
         let record = state.targets.get_mut(edge.pool_id).unwrap();
         let target = &mut record.target;
         let fence = target.op_lease.as_ref().map(|lease| lease.op_fence);
-        if target.status != edge.from
+        if record.revision != edge.expected_revision
+            || target.status != edge.from
             || edge
                 .expected_op_fence
                 .is_some_and(|expected| fence != Some(expected))
@@ -524,6 +533,7 @@ impl PoolStore for FakeStore {
     async fn admit_admin_write(
         &self,
         write: &AdminPoolWrite,
+        _ready: &crate::store::warm_pools_v2::types::PoolReadyCount<'_>,
     ) -> Result<AdminAdmission, WarmPoolV2Error> {
         super::fake_admin::admit(&mut self.state(), write)
     }

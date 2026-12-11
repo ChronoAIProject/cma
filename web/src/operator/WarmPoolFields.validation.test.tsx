@@ -3,14 +3,22 @@ import { renderWithQueryClient as render } from '../test/query';
 import userEvent from '@testing-library/user-event';
 import { expect, it } from 'vitest';
 import { WarmPools } from './WarmPools';
-import { operatorClient } from './testFixtures';
+import { operatorClient, warmPool } from './testFixtures';
 
 it.each([
   ['CPU (millicores)', '0'],
   ['Memory (MiB)', '0'],
-  ['Ready Sandbox target', '-1'],
+  ['Ready Sandbox target', '0'],
 ])('explains invalid %s before saving a pool', async (label, invalid) => {
   const client = operatorClient();
+  client.admin.listWarmPools.mockResolvedValue({
+    items: [],
+    available: true,
+    default_selectable_pool_id: null,
+    default_image: warmPool.image,
+    default_cpu_millis: 1000,
+    default_memory_mib: 4096,
+  });
   const user = userEvent.setup();
   render(<WarmPools client={client} />);
   await user.click(await screen.findByText('Configure a warm pool'));

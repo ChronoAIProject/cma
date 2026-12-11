@@ -352,6 +352,54 @@ async fn agent_control_receipts_and_lineage_fences_survive_worker_progression() 
     client.database(&name).drop().await.unwrap();
 }
 
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn agent_control_delete_is_refused_unwritten_while_a_stop_is_unfinished() {
+    let (client, name) = database("agent_control_delete_stopping").await;
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let (parent, _, claimed) = claimed_agent_work_fixture(&store, "delete_stopping").await;
+    assert_eq!(parent.status, SandboxStatus::Active);
+    let stopping = store
+        .schedule_agent_stop(AgentStopRequest {
+            target: AgentControlTarget::from(&claimed),
+            reason: AgentStopReason::Owner,
+            requested_at: NOW.into(),
+        })
+        .await
+        .unwrap()
+        .into_agent();
+    assert_eq!(stopping.status, AgentStatus::Stopping);
+
+    // Before a worker claims the Stop and while one holds it, the Stop has no
+    // finality evidence, so Delete is refused and nothing is written.
+    let agent_key = doc! {"_id": stopping.id.as_str()};
+    let mut unfinished = stopping.clone();
+    for claimed_by_a_worker in [false, true] {
+        if claimed_by_a_worker {
+            unfinished = claim_control_fixture(&store, &stopping, "stop-worker", MINUTE).await;
+        }
+        let before = store.agents.find_one(agent_key.clone()).await.unwrap();
+        assert_eq!(
+            store
+                .schedule_agent_delete(AgentDeleteRequest {
+                    target: AgentControlTarget::from(&unfinished),
+                    requested_at: MINUTE.into(),
+                })
+                .await,
+            Err(AgentControlStoreError::StatusConflict {
+                status: AgentStatus::Stopping
+            }),
+            "claimed by a worker: {claimed_by_a_worker}"
+        );
+        assert_eq!(
+            store.agents.find_one(agent_key.clone()).await.unwrap(),
+            before
+        );
+    }
+
+    client.database(&name).drop().await.unwrap();
+}
+
 async fn claim_control_fixture(
     store: &MongoSandboxStore,
     agent: &Agent,

@@ -52,6 +52,42 @@ impl ConversationState {
         }
         Some(terminal)
     }
+
+    /// Forget a write whose outcome only the runtime being left could report.
+    pub fn drop_unresolved_operation(&mut self) {
+        if self
+            .operation
+            .as_ref()
+            .is_some_and(AgentOperationRecord::blocks_dispatch)
+        {
+            self.operation = None;
+        }
+    }
+
+    /// Fail a first message that was attempted and that the runtime being left
+    /// can no longer complete. One still queued is delivered after the reopen.
+    pub fn fail_interrupted_first_message(
+        &mut self,
+        at: &str,
+    ) -> Result<Option<super::AgentLogKind>, super::SandboxModelError> {
+        let attempted = |first: &&mut FirstMessageRecord| {
+            !first.is_terminal() && first.state != super::FirstMessageDelivery::Queued
+        };
+        let Some(first) = self.first_message.as_mut().filter(attempted) else {
+            return Ok(None);
+        };
+        let detail = "the first-message turn was interrupted";
+        first.fail(super::FirstMessageFailure::new(
+            "agent_turn_failed",
+            detail,
+            false,
+            at,
+        )?)?;
+        Ok(Some(super::AgentLogKind::FirstMessageChanged {
+            state: first.state,
+            recovery_generation: first.recovery_generation,
+        }))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

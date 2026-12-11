@@ -241,6 +241,7 @@ impl SandboxWorker {
                         image,
                         isolation_profile_sha256: v2.default_isolation_profile_sha256.clone(),
                         home_volume_request: home.request.clone(),
+                        capacity: request.spec.capacity,
                         custom_pool_id: guarded_pool_id.clone(),
                         #[cfg(feature = "qualification-hooks")]
                         sandbox_name: parent.name.clone(),
@@ -251,9 +252,7 @@ impl SandboxWorker {
                             .await
                             .map(Some)
                     } else {
-                        v2_req
-                            .adopt_matching_pool(v2, adapter, request.spec.capacity)
-                            .await
+                        v2_req.adopt_matching_pool(v2, adapter).await
                     }
                     .map_err(|error| {
                         tracing::warn!(

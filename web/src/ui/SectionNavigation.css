@@ -1,0 +1,37 @@
+.section-navigation ul {
+  display: grid;
+  gap: var(--space-1);
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.section-navigation a {
+  display: block;
+  padding: var(--space-2) var(--space-3);
+  border-left: 2px solid transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-s-14);
+  text-decoration: none;
+}
+.section-navigation a:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+.section-navigation a[aria-current='page'] {
+  background: var(--dsw-alias-interactive-bg-active);
+  border-left-color: var(--dsw-alias-brand-primary);
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-s-strong-14);
+}
+/* The second level is indented and lighter; its current link keeps the same treatment. */
+.section-navigation ul ul {
+  margin-block-start: var(--space-1);
+  padding-inline-start: var(--space-3);
+}
+.section-navigation ul ul a {
+  color: var(--dsw-alias-label-tertiary);
+  font: var(--dsw-font-xs-13);
+}
+.section-navigation ul ul a[aria-current='page'] {
+  font: var(--dsw-font-xs-strong-13);
+}

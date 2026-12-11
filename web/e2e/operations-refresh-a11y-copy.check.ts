@@ -274,12 +274,12 @@ test('LOCAL #4930 Warm pools Refresh pools restores focus and announces counts i
 
   poolsGate.release();
   await expect(warmPools.getByRole('status')).toHaveText(
-    'Warm pools updated (3 active, 5 previous).',
+    'Warm pools updated (2 active, 6 previous).',
   );
   await expect(refreshPools).toBeFocused();
   if (info.project.use.browserName === 'chromium') {
     expect(await politeStatusTextsInAXTree(page)).toContain(
-      'Warm pools updated (3 active, 5 previous).',
+      'Warm pools updated (2 active, 6 previous).',
     );
   }
 
@@ -335,7 +335,7 @@ test('LOCAL #4930 #4955 #4956 Platform settings Check platform spend and Preview
     });
   });
 
-  await page.goto('/operations?tab=settings');
+  await page.goto('/operations?tab=settings&section=service-configuration');
 
   // Verify Platform period and Cloud metering are peer cards showing Not configured.
   const platformCard = page.getByRole('region', { name: 'Platform period', exact: true });
@@ -381,6 +381,14 @@ test('LOCAL #4930 #4955 #4956 Platform settings Check platform spend and Preview
   await expect(spendStatusRegion).toHaveText(expectedSpendCopy);
   await expect(checkSpend).toBeFocused();
 
+  if (info.project.use.browserName === 'chromium') {
+    expect(await politeStatusTextsInAXTree(page)).toContain(expectedSpendCopy);
+    const axText = await combinedAXText(page);
+    expect(axText).toContain('Platform spend metering is not enabled.');
+    expect(axText).toContain('Platform period');
+    expect(axText).toContain('Cloud metering');
+  }
+  await page.getByRole('link', { name: 'Sandbox limits' }).click();
   // Control 6 + #4956: Preview idle Sandboxes
   const idleSection = page.getByRole('region', { name: 'Idle Sandbox operations' });
   const previewButton = idleSection.getByRole('button', {
@@ -425,13 +433,9 @@ test('LOCAL #4930 #4955 #4956 Platform settings Check platform spend and Preview
 
   if (info.project.use.browserName === 'chromium') {
     const statuses = await politeStatusTextsInAXTree(page);
-    expect(statuses).toContain(expectedSpendCopy);
     expect(statuses).toContain(expectedPreviewAnnouncement);
 
     const axText = await combinedAXText(page);
-    expect(axText).toContain('Platform spend metering is not enabled.');
-    expect(axText).toContain('Platform period');
-    expect(axText).toContain('Cloud metering');
     expect(axText).toContain(legacyCopy);
     expect(axText).toContain(inactiveCopy);
     expect(axText).toContain(unknownCopy);

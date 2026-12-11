@@ -24,7 +24,7 @@ pub(super) enum StartupControl {
 impl StartupControl {
     pub(super) async fn admit(self, fixture: &scoped_startup::Fixture, agent: &Agent) {
         use layer2_core::sandbox::store::{
-            AgentControlTarget, AgentDeleteRequest, AgentStopRequest,
+            AgentControlStoreError, AgentControlTarget, AgentDeleteRequest, AgentStopRequest,
         };
 
         let store = &fixture.harness.store;
@@ -40,17 +40,19 @@ impl StartupControl {
         assert_eq!(stopping.status, AgentStatus::Stopping);
         assert!(stopping.operation_fence() > agent.operation_fence());
         if matches!(self, Self::Delete) {
-            // Ready requires Stop admission before Delete can preempt the operation.
-            let deleting = store
-                .schedule_agent_delete(AgentDeleteRequest {
-                    target: AgentControlTarget::from(&stopping),
-                    requested_at: rfc3339_at(SystemTime::now()),
+            // Delete waits for the unfinished Stop, which alone preempts the operation.
+            assert_eq!(
+                store
+                    .schedule_agent_delete(AgentDeleteRequest {
+                        target: AgentControlTarget::from(&stopping),
+                        requested_at: rfc3339_at(SystemTime::now()),
+                    })
+                    .await,
+                Err(AgentControlStoreError::StatusConflict {
+                    status: AgentStatus::Stopping
                 })
-                .await
-                .unwrap()
-                .into_agent();
-            assert_eq!(deleting.status, AgentStatus::Deleting);
-            assert!(deleting.operation_fence() > stopping.operation_fence());
+            );
+            assert_eq!(fixture.stored(&stopping.id).await, stopping);
         }
     }
 }

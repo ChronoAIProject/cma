@@ -199,9 +199,12 @@ test('LOCAL Platform settings retry keeps loading and recovered controls in keyb
   await page.route('**/api/v1/admin/spend', (route) =>
     route.fulfill({ json: { metering_enabled: false, settings_revision: stored.revision } }),
   );
-  await page.goto('/operations?tab=settings');
+  await page.goto('/operations?tab=settings&section=service-configuration');
   const settings = page.getByRole('region', { name: 'Platform settings' });
-  const heading = settings.getByRole('heading', { name: 'Platform settings', exact: true });
+  const heading = settings.getByRole('heading', {
+    name: 'Service configuration and spend',
+    exact: true,
+  });
   const loading = settings.getByRole('status', { name: 'Loading settings' });
   const retry = settings.getByRole('button', { name: 'Retry settings' });
   await expect(loading).toBeVisible();

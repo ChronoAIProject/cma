@@ -74,7 +74,12 @@ impl ColdPools {
                 .pool_target(&planned.configuration.config_sha256)
                 .await?
             {
-                Some(existing) if existing.target.status == WarmPoolStatus::Retired => {
+                Some(existing)
+                    if existing.target.mode
+                        != layer2_core::warm_pool::WarmPoolMode::OnDemandCold
+                        || existing.target.lane() != lane
+                        || existing.target.status == WarmPoolStatus::Retired =>
+                {
                     if offset + 1 == MAX_COLD_GENERATIONS {
                         return Err(WarmPoolV2Error::Source(
                             "exhausted cold pool generations".into(),

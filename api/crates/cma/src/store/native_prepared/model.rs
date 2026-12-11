@@ -121,17 +121,22 @@ impl NativePreparedPlan {
         &self.warm
     }
 
-    pub(crate) fn for_runtime(&self, image: &str) -> Result<Self, SandboxStoreError> {
+    pub(crate) fn for_runtime(
+        &self,
+        image: &str,
+        capacity: layer3_adapter::SandboxCapacity,
+    ) -> Result<Self, SandboxStoreError> {
         let mut plan = self.clone();
-        if plan.warm.runtime_version != image {
-            plan.warm.runtime_version = image.into();
-            if plan.machine() {
-                let profile = &mut plan.warm.profile;
-                profile.content.runtime_image = Some(image.into());
-                profile.digest = digest(&profile.content)?;
-            }
-            plan.validate()?;
+        let machine = plan.machine();
+        plan.warm.runtime_version = image.to_owned();
+        let profile = &mut plan.warm.profile;
+        if machine {
+            profile.content.runtime_image = Some(image.to_owned());
         }
+        profile.content.cpu_millis = capacity.cpu_millis;
+        profile.content.memory_mib = capacity.memory_mib;
+        profile.digest = digest(&profile.content)?;
+        plan.validate()?;
         Ok(plan)
     }
 
