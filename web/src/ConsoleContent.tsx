@@ -88,6 +88,7 @@ export function ConsoleContent({
     value: navigationScope,
     select: setNavigationScope,
     ready: scopeReady,
+    scopeAccess,
   } = useConsoleScope(scopeClient, user.id, route);
   const scopeChoices = useNavigationScope(scopeClient, navigationScope);
   const draft = useAgentDraft(client, user.id, route.kind === 'agent' ? route.agentId : undefined);
@@ -131,7 +132,7 @@ export function ConsoleContent({
     if (!accessUncertain && agent.state.status === 'ready')
       agent.state.v2?.journal.reconcileDraft();
   }, [accessUncertain, agent.state, draft.recoveryBlocked]);
-  const creationScope = { epoch: authEpoch, navigationScope, scopeReady, accessUncertain };
+  const creationScope = { epoch: authEpoch, navigationScope, scopeAccess, accessUncertain };
   const creationAccess = managerAccess(user, creationScope, onCreate !== undefined);
   const { canStartNewAgent, canCreateInScope, newAgentUnavailable, permissions } = creationAccess;
   const actions = useResourceActions(

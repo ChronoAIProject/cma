@@ -3,24 +3,25 @@ import type { AuthState, Capability, User } from './types';
 import type { TreePermissions } from '../shell/Tree';
 import type { AuthorizedRead } from '../data/authorizedTypes';
 
-export function observedAccess(state: AuthorizedRead<unknown>, refreshing = false) {
-  let observation: AccessObservation;
+export function readAccessObservation(
+  state: AuthorizedRead<unknown>,
+  refreshing = false,
+): AccessObservation {
   switch (state.status) {
     case 'loading':
-      observation = { kind: 'pending' };
-      break;
+      return { kind: 'pending' };
     case 'error':
-      observation =
-        state.httpStatus === undefined
-          ? { kind: 'failed', retryAt: state.retryAt }
-          : { kind: 'refused', status: state.httpStatus };
-      break;
+      return state.httpStatus !== undefined && [401, 403, 404, 410].includes(state.httpStatus)
+        ? { kind: 'refused', status: state.httpStatus }
+        : { kind: 'failed', retryAt: state.retryAt };
     case 'ready':
       // The authorized query only publishes retained data within its proof deadline.
-      observation = { kind: 'granted', canAct: state.stale !== true, refreshing };
-      break;
+      return { kind: 'granted', canAct: state.stale !== true, refreshing };
   }
-  return evaluateAccessGate({ account: observation });
+}
+
+export function observedAccess(state: AuthorizedRead<unknown>, refreshing = false) {
+  return evaluateAccessGate({ account: readAccessObservation(state, refreshing) });
 }
 
 export function accountAccess(
@@ -48,17 +49,27 @@ export function accountCan(user: User, capability: Capability): boolean {
   }).canAct;
 }
 
+const creationGuidance = {
+  checking: 'Checking your access.',
+  allowed: undefined,
+  sign_in_required: 'Sign in again to create an Agent.',
+  forbidden: 'You don’t have access to this view. Open Agent Manager to create an Agent.',
+  wrong_scope: 'Switch to Personal to create an Agent.',
+  unavailable: 'Open Agent Manager to create an Agent.',
+  error: 'CMA could not verify your access.',
+} satisfies Record<ReturnType<typeof evaluateAccessGate>['state'], string | undefined>;
+
 export function managerAccess(
   user: User,
   {
     epoch,
     navigationScope,
-    scopeReady,
+    scopeAccess,
     accessUncertain,
   }: {
     readonly epoch: number;
     readonly navigationScope: string;
-    readonly scopeReady: boolean;
+    readonly scopeAccess: AccessObservation;
     readonly accessUncertain: boolean;
   },
   creationAvailable: boolean,
@@ -68,21 +79,15 @@ export function managerAccess(
   const canUse = evaluateAccessGate({ account: useSandbox }).canAct;
   const canStartNewAgent = !user.visitor && useSandbox.kind === 'granted' && creationAvailable;
   const scope = { viewerId: user.id, epoch, service: 'agent-manager', resource: 'creation' };
-  const observation =
-    !scopeReady || accessUncertain
-      ? ({ kind: 'pending' } as const)
-      : navigationScope !== ''
-        ? ({ kind: 'wrong_scope' } as const)
-        : ({ kind: 'granted', scope } as const);
+  let observation = scopeAccess;
+  if (scopeAccess.kind === 'granted') {
+    if (accessUncertain || scopeAccess.canAct === false) observation = { kind: 'pending' };
+    else if (navigationScope !== '') observation = { kind: 'wrong_scope' };
+    else observation = { ...scopeAccess, scope };
+  }
   const gate = evaluateAccessGate({ account: useSandbox, resource: { scope, observation } });
   const canCreate = canStartNewAgent && canUse;
   const canCreateInScope = canStartNewAgent && gate.canAct;
-  const newAgentUnavailable =
-    gate.state === 'wrong_scope'
-      ? 'Switch to Personal to create an Agent.'
-      : !canCreateInScope
-        ? 'Checking your access.'
-        : undefined;
   const permissions: TreePermissions = {
     createAgent: canCreate,
     createWorkspace: canCreate,
@@ -98,7 +103,7 @@ export function managerAccess(
   return {
     canStartNewAgent,
     canCreateInScope,
-    newAgentUnavailable,
+    newAgentUnavailable: creationGuidance[gate.state],
     checkingCreationAccess: gate.state === 'checking',
     permissions,
   };

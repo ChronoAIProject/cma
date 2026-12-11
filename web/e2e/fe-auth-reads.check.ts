@@ -122,6 +122,39 @@ test('keeps the visible and hidden idle conversation within the read budget', as
 });
 
 test.describe('layout and false-status regressions', () => {
+  test('settles a refused sidebar scope check without moving navigation', async ({
+    page,
+    baseURL,
+  }) => {
+    await recordLayout(page);
+    const { close } = await routeSettledConversation(page, baseURL!);
+    const { ready, release } = heldResponse();
+    await page.route('**/api/v1/resource-access/agent/agt_contract', async (route) => {
+      await ready;
+      await route.fulfill({ status: 403, json: { detail: 'Private upstream details' } });
+    });
+    try {
+      await page.goto(agentPath);
+      const create = page.getByRole('button', { name: 'New agent', exact: true });
+      await expect(create).toHaveAttribute('aria-busy', 'true');
+      await watchLandmarks(page, ['.sidebar__navigation', '.sidebar__new']);
+      await wait(250);
+      release();
+      await expect(create).not.toHaveAttribute('aria-busy', 'true');
+      await expect(create).toBeDisabled();
+      await expect(create).toHaveAccessibleDescription(
+        'You don’t have access to this view. Open Agent Manager to create an Agent.',
+      );
+      await wait(250);
+      const sidebar = await layoutResult(page);
+      expect(Math.max(...Object.values(sidebar.drift))).toBeLessThanOrEqual(1);
+      await expect(page.getByText('Private upstream details')).toHaveCount(0);
+    } finally {
+      release();
+      await close();
+    }
+  });
+
   test('preserves conversation, Connect dialog and Sandbox landmarks', async ({
     browser,
     baseURL,
