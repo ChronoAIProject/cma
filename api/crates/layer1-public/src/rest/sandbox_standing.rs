@@ -208,6 +208,7 @@ mod tests {
 
         let on = app.oneshot(options()).await.unwrap();
         assert_eq!(on.status(), StatusCode::OK);
+        assert!(!on.headers().contains_key(header::ETAG));
         assert_eq!(
             json_body(on).await,
             json!({"enabled":true,"standing":standing})

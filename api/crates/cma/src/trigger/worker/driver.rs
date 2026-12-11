@@ -399,7 +399,7 @@ fn connection_error(error: ServiceConnectionError) -> LaunchResourceError {
     }
 }
 
-fn sandbox_service_error(error: SandboxServiceError) -> LaunchResourceError {
+pub(in crate::trigger) fn sandbox_service_error(error: SandboxServiceError) -> LaunchResourceError {
     match error {
         SandboxServiceError::Financial(error) => financial::classify(error),
         SandboxServiceError::CredentialSetupRequired => LaunchResourceError::terminal(

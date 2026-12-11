@@ -101,6 +101,115 @@ async fn public_paid_control_requires_current_owner_standing_before_reservation(
 }
 
 #[tokio::test]
+async fn targeted_allow_requires_standing_while_deny_and_cancel_do_not() {
+    for command in [
+        AgentCommand::AnswerApproval {
+            approval_id: "synthetic-approval".into(),
+            decision: AgentApprovalDecision::Allow,
+        },
+        AgentCommand::AnswerApproval {
+            approval_id: "synthetic-approval".into(),
+            decision: AgentApprovalDecision::Deny,
+        },
+        AgentCommand::Interrupt,
+    ] {
+        let (store, service, _, mut request) = fixture().await;
+        let approval = matches!(&command, AgentCommand::AnswerApproval { .. });
+        let paid = matches!(
+            &command,
+            AgentCommand::AnswerApproval {
+                decision: AgentApprovalDecision::Allow,
+                ..
+            }
+        );
+        if approval {
+            let row = store
+                .append_agent_log(
+                    &request.agent_id,
+                    NOW.into(),
+                    AgentLogKind::ApprovalRequested {
+                        approval_id: "synthetic-approval".into(),
+                        action: None,
+                        detail: None,
+                        runtime_locator: None,
+                    },
+                )
+                .await
+                .unwrap();
+            let mut agent = store.get_agent(&request.agent_id).await.unwrap().unwrap();
+            let previous = agent.revision;
+            agent.conversation.last_seq = row.seq;
+            agent.revision += 1;
+            store.save_agent(previous, agent.clone()).await.unwrap();
+            request.expected_agent_revision = agent.revision;
+        }
+        request.command = command;
+        let unavailable = crate::sandbox::financial_admission::FinancialAdmissionError::Unavailable;
+        let standing = Arc::new(ScriptedStanding::new(paid.then_some(Err(unavailable))));
+        let service = service.with_financial_admission(Some(standing.clone()));
+        let result = service
+            .admit_targeted_control(
+                &context("owner"),
+                "selected-credential",
+                CommandSubmissionSource::Api,
+                request,
+            )
+            .await;
+        if paid {
+            assert!(matches!(
+                result,
+                Err(CommandAdmissionError::Input(
+                    crate::sandbox::AgentOperationError::Financial(_)
+                ))
+            ));
+            standing.assert_calls(&[(SubjectId::new("owner"), SpendingAction::ContinueCompute)]);
+        } else {
+            result.unwrap();
+            standing.assert_calls(&[]);
+        }
+    }
+}
+
+#[tokio::test]
+async fn interrupting_message_requires_standing_before_the_cancel_is_reserved() {
+    let (_store, service, _, request) = fixture().await;
+    let refusal = restricted();
+    let standing = Arc::new(ScriptedStanding::new([Err(refusal.clone()), Ok(())]));
+    let service = service.with_financial_admission(Some(standing.clone()));
+    let owner = context("owner");
+    let source = CommandSubmissionSource::Api;
+    let pair = InterruptingMessageSubmission {
+        agent_id: request.agent_id.clone(),
+        target: request.target.clone(),
+        expected_agent_revision: request.expected_agent_revision,
+        text: "synthetic input".into(),
+        idempotency_key: request.idempotency_key.clone(),
+    };
+    assert!(
+        matches!(service.interrupt_with_message(&owner, "selected-credential", source, pair.clone()).await,
+        Err(TargetedControlError::Admission(CommandAdmissionError::Input(crate::sandbox::AgentOperationError::Financial(error)))) if error == refusal)
+    );
+    assert!(service
+        .lookup_targeted_control(&owner, "selected-credential", source, request)
+        .await
+        .unwrap()
+        .is_none());
+    let accepted = service
+        .interrupt_with_message(&owner, "selected-credential", source, pair.clone())
+        .await
+        .unwrap();
+    let replay = service
+        .interrupt_with_message(&owner, "selected-credential", source, pair)
+        .await
+        .unwrap();
+    assert_eq!(accepted, replay);
+    standing.assert_calls(&[
+        (SubjectId::new("owner"), SpendingAction::ContinueCompute),
+        (SubjectId::new("owner"), SpendingAction::ContinueCompute),
+    ]);
+}
+
+#[tokio::test]
 async fn control_observation_is_safe_current_history_and_not_operation_authority() {
     let (store, service, authority, request) = fixture().await;
     share(&store, None).await;

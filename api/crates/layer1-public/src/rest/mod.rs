@@ -195,6 +195,8 @@ mod sandbox_colors;
 mod sandbox_commands;
 #[cfg(test)]
 mod sandbox_commands_tests;
+#[cfg(test)]
+mod sandbox_funding_route_tests;
 mod sandbox_retained_recovery;
 mod sandbox_runtime_update;
 mod sandbox_service_access;

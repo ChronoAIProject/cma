@@ -1,6 +1,61 @@
 use super::{custom_http_fixture::App, Phase, TargetState};
 
 #[tokio::test]
+async fn public_custom_waiter_receives_terminal_funding_refusal_from_put_and_post() {
+    use std::time::Duration;
+
+    for during_preparation in [true, false] {
+        let mut app = App::new(true).await;
+        let problem = super::provider_start_tests::funding_problem().to_string();
+        {
+            let mut memory = app.provider.memory.lock().unwrap();
+            if during_preparation {
+                memory.config.conversation_status = 402;
+                memory.config.conversation_problem = Some(problem);
+            } else {
+                memory.config.post_status = 402;
+                memory.config.post_error_body = Some(problem);
+            }
+        }
+        let body = app.event("synthetic-funding-refusal").to_string();
+        let response = app.request(body.clone(), true).send().await.unwrap();
+        assert_eq!(response.status(), 200);
+        let stream = tokio::time::timeout(Duration::from_secs(3), response.text())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stream.matches("event: cmaeg.failed").count(), 1);
+        assert!(stream.contains("sandbox_funding_restricted"));
+        assert!(stream.contains("402"));
+        assert!(!stream.contains("event: cmaeg.completed"));
+        assert!(app.waiters.is_empty());
+
+        let response = app.request(body, false).send().await.unwrap();
+        assert!(response.status().is_success());
+        app.drain().await;
+        let plans = app.plans().await;
+        assert_eq!(plans.len(), 1);
+        let (state, _) = app
+            .journal
+            .read::<TargetState>(&plans[0].targets[0].id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            matches!(state.phase, Phase::Refused { code } if code == "sandbox_funding_restricted")
+        );
+        let seen = app.provider.seen();
+        let methods: Vec<_> = seen.iter().map(|request| request.method.as_str()).collect();
+        let expected: &[&str] = if during_preparation {
+            &["PUT"]
+        } else {
+            &["PUT", "POST"]
+        };
+        assert_eq!(methods, expected);
+    }
+}
+
+#[tokio::test]
 async fn public_media_stream_negotiation_rejects_nonstream_or_invalid_queries_before_admission() {
     let mut app = App::new(true).await;
     for query in [
