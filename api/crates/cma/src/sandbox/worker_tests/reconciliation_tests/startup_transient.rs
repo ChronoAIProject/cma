@@ -1,7 +1,5 @@
+use super::super::{fenced::MongoReconciliation, inventory::RetainedHomes};
 use super::*;
-use crate::sandbox::worker_tests::harness::fenced_mongo::{Fixture as MongoFixture, LeaseTiming};
-use layer2_core::sandbox::store::SandboxStore;
-use layer2_core::sandbox::RuntimeBinding;
 use layer3_adapter::hosted::{
     HostedAgentOpenSettings, HostedBackend, HostedMutation, HostedMutationReceipt,
 };
@@ -11,7 +9,6 @@ use layer3_adapter::{
     ConversationChannel, ConversationUpdate, HomeVolumeAttachment, HomeVolumeReceipt,
     HomeVolumeRequest, HomeVolumeStore, RuntimeObservation,
 };
-use mongodb::bson::doc;
 use std::sync::atomic::AtomicBool;
 use tokio::sync::mpsc;
 
@@ -62,7 +59,6 @@ impl Control {
             return;
         }
         assert_eq!(self.settled.load(Ordering::SeqCst), self.count);
-        assert!(self.fail.is_none());
     }
 }
 
@@ -98,13 +94,9 @@ impl HostedBackend for Backend {
         self.inner.provision(request).await
     }
     async fn inventory(&self) -> layer3_adapter::Result<Vec<RuntimeObservation>> {
-        let call = self.control.inventory_calls.fetch_add(1, Ordering::SeqCst);
+        self.control.inventory_calls.fetch_add(1, Ordering::SeqCst);
         if !self.control.refuse_binding_inventory.load(Ordering::SeqCst) {
             return self.inner.inventory().await;
-        }
-        if call == 0 {
-            // Omit the binding from startup's initial snapshot so it refreshes.
-            return Ok(Vec::new());
         }
         Err(layer3_adapter::AdapterError::Rejected(
             "native home identity changed or disappeared".into(),
@@ -184,20 +176,24 @@ impl HostedBackend for Backend {
     }
 }
 
-struct Homes(Arc<Control>);
+struct Homes(Arc<Control>, Arc<RetainedHomes>);
 
 #[async_trait::async_trait]
 impl HomeVolumeStore for Homes {
+    fn allocation_scope(&self) -> Option<layer3_adapter::HomeVolumeScope> {
+        self.1.allocation_scope()
+    }
+
     async fn inventory(&self) -> layer3_adapter::Result<Vec<HomeVolumeAttachment>> {
         self.0.cleanup_barrier();
         self.0.homes.fetch_add(1, Ordering::SeqCst);
-        Ok(Vec::new())
+        self.1.inventory().await
     }
     async fn prepare(&self, _: &HomeVolumeRequest) -> layer3_adapter::Result<HomeVolumeReceipt> {
         panic!("startup cannot create a home")
     }
-    async fn verify(&self, _: &HomeVolumeAttachment) -> layer3_adapter::Result<()> {
-        panic!("fixture has no bound homes")
+    async fn verify(&self, home: &HomeVolumeAttachment) -> layer3_adapter::Result<()> {
+        self.1.verify(home).await
     }
     async fn remove(
         &self,
@@ -209,7 +205,7 @@ impl HomeVolumeStore for Homes {
 }
 
 struct MongoTransientFixture {
-    mongo: MongoFixture,
+    mongo: MongoReconciliation,
     reconciler: SandboxReconciler,
     control: Arc<Control>,
     authority: BTreeMap<SandboxId, Sandbox>,
@@ -224,85 +220,35 @@ impl MongoTransientFixture {
         transient: Option<&'static str>,
         delay: Duration,
     ) -> Self {
-        let mongo = MongoFixture::open("CHRONO_TEST_MONGODB_URI", LeaseTiming::ActiveBudget).await;
-        mongo
-            .rows
-            .delete_one(doc! { "_id": mongo.ctx.resource_id() })
-            .await
-            .unwrap();
-        let store = Arc::new(mongo.store.clone());
-        let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-        let mut base = harness.create().await;
+        let mongo = MongoReconciliation::open().await;
+        let harness = &mongo.harness;
+        let base = harness.create().await;
         let now = SystemTime::now();
-        let handle = harness
-            .adapter
-            .provision_runtime(&layer3_adapter::RuntimeProvisionRequest::new(
-                1,
-                sandbox_spec(&base, "test").unwrap(),
-            ))
-            .await
-            .unwrap();
-        let material = harness.credentials.issue(&base, 1, now).await.unwrap();
-        base.status = SandboxStatus::Active;
-        base.credential.key_generation = 1;
-        base.credential.delivered = true;
-        base.credential.current = Some(material.authority);
-        base.runtime = Some(RuntimeBinding {
-            runtime_id: handle.0,
-            runtime_version: CodexSandboxSpec::default().deployment.image.uri,
-            provision_generation: Some(1),
-            boot_id: None,
-            bound_at: rfc3339_at(now),
-        });
-        base.lifecycle.runtime_generation_high_water = 1;
-        base.hydrate_operation_lease(None);
-        base.work = SandboxWorkState::settled(rfc3339_at(now));
-        base.updated_at = rfc3339_at(now);
-        base.last_activity_at = rfc3339_at(now);
-        base.revision = 1;
-        assert!(base.lifecycle.home.is_none());
-        base.validate().unwrap();
-        store.create_sandbox(base.clone()).await.unwrap();
-        let mut authority = BTreeMap::from([(base.id.clone(), base.clone())]);
-        for index in 1..count {
+        let mut authority = BTreeMap::new();
+        for index in 0..count {
             let mut sandbox = base.clone();
             sandbox.id = SandboxId(format!("sbx_startup_{index:03}"));
             sandbox.name = format!("startup-{index}");
-            sandbox.revision = 1;
-            let handle = harness
-                .adapter
-                .provision_runtime(&layer3_adapter::RuntimeProvisionRequest::new(
-                    1,
-                    sandbox_spec(&sandbox, "test").unwrap(),
-                ))
-                .await
-                .unwrap();
-            let binding = sandbox.runtime.as_mut().unwrap();
-            binding.runtime_id = handle.0;
-            binding.boot_id = None;
-            sandbox.validate().unwrap();
-            store.create_sandbox(sandbox.clone()).await.unwrap();
-            authority.insert(sandbox.id.clone(), sandbox);
+            let (active, _) = mongo.bootstrap_snapshot(sandbox).await;
+            mongo.seed(&active).await;
+            authority.insert(active.id.clone(), active);
         }
         let mut orphan = sandbox_spec(&base, "test").unwrap();
         orphan.sandbox_id = "sbx_startup_orphan".into();
         harness.adapter.provision(&orphan).await.unwrap();
         let control = Control::new(count, fail, transient, delay);
+        let mut spec = CodexSandboxSpec::default();
+        spec.deployment.image.uri = pinned_runtime_image();
         let adapter = CodexAdapter::with_backend(
             Backend {
                 inner: harness.backend.clone(),
                 control: control.clone(),
                 headroom,
             },
-            CodexSandboxSpec::default(),
+            spec,
         )
-        .with_home_volumes(Arc::new(Homes(control.clone())));
-        let reconciler = SandboxReconciler::new(
-            store,
-            Arc::new(adapter),
-            Arc::new(harness.policy.clone()),
-            "test".into(),
-        );
+        .with_home_volumes(Arc::new(Homes(control.clone(), mongo.homes.clone())));
+        let reconciler = mongo.reconciler(Arc::new(adapter));
         Self {
             mongo,
             reconciler,
@@ -313,7 +259,7 @@ impl MongoTransientFixture {
     }
 
     async fn close(self) {
-        self.mongo.drop_database().await;
+        self.mongo.close().await;
     }
 }
 
@@ -321,7 +267,7 @@ fn held(fixture: &MongoTransientFixture) -> usize {
     fixture
         .authority
         .keys()
-        .filter(|id| fixture.reconciler.binding_held(id.as_str()))
+        .filter(|id| fixture.reconciler.binding_is_held(id))
         .count()
 }
 
@@ -340,14 +286,15 @@ async fn startup_defers_one_unreachable_runtime_and_the_sweep_recovers_it() {
             Duration::from_millis(20),
         )
         .await;
-        fixture
+        let error = fixture
             .reconciler
-            .initialize_before_workers(fixture.now)
+            .initialize(fixture.now)
             .await
-            .unwrap();
-        // Admission stayed open: every other binding was still reconciled.
-        assert_eq!(fixture.control.started.load(Ordering::SeqCst), 12);
-        assert_eq!(fixture.control.settled.load(Ordering::SeqCst), 12);
+            .unwrap_err();
+        assert!(matches!(error, SandboxStoreError::Unavailable(message)
+            if message == "startup binding observation is unavailable"));
+        let started = fixture.control.started.load(Ordering::SeqCst);
+        assert_eq!(fixture.control.settled.load(Ordering::SeqCst), started);
         assert_eq!(fixture.control.cancelled.load(Ordering::SeqCst), 0);
         // One deferred binding leaves every startup cleanup to the sweep.
         assert_eq!(fixture.control.cleanup.load(Ordering::SeqCst), 0);
@@ -387,39 +334,38 @@ async fn startup_defers_one_unreachable_runtime_and_the_sweep_recovers_it() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn startup_still_stops_on_a_non_transient_runtime_refusal() {
+async fn startup_holds_a_refused_binding_and_cleans_only_independent_orphans() {
     let fixture =
         MongoTransientFixture::open(12, Some(12), Some(2), None, Duration::from_millis(20)).await;
-    let error = fixture
-        .reconciler
-        .initialize_before_workers(fixture.now)
-        .await
-        .unwrap_err();
-    assert!(matches!(error, SandboxStoreError::Unavailable(ref message)
-        if message.contains("runtime rejected request")));
-    assert_eq!(fixture.control.cleanup.load(Ordering::SeqCst), 0);
-    assert_eq!(fixture.control.homes.load(Ordering::SeqCst), 0);
+    fixture.reconciler.initialize(fixture.now).await.unwrap();
+    assert_eq!(held(&fixture), 1);
+    assert_eq!(fixture.control.settled.load(Ordering::SeqCst), 12);
+    assert_eq!(fixture.control.cancelled.load(Ordering::SeqCst), 0);
+    assert_eq!(fixture.control.cleanup.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.control.homes.load(Ordering::SeqCst), 1);
+    for (id, row) in &fixture.authority {
+        assert_eq!(fixture.mongo.stored(id).await, *row);
+    }
     fixture.close().await;
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn startup_native_home_hold_does_not_cover_the_binding_inventory_read() {
-    let mut fixture = MongoTransientFixture::open(1, Some(1), None, None, Duration::ZERO).await;
+async fn provider_inventory_failure_prevents_orphan_cleanup() {
+    let fixture = MongoTransientFixture::open(1, Some(1), None, None, Duration::ZERO).await;
     fixture
         .control
         .refuse_binding_inventory
         .store(true, Ordering::SeqCst);
-    fixture.reconciler = fixture.reconciler.with_startup_native_home_hold(true);
     let error = fixture
         .reconciler
-        .initialize_before_workers(fixture.now)
+        .initialize(fixture.now)
         .await
         .unwrap_err();
     assert!(matches!(error, SandboxStoreError::Unavailable(ref message)
         if message.ends_with("native home identity changed or disappeared")));
-    assert_eq!(fixture.control.inventory_calls.load(Ordering::SeqCst), 2);
-    assert_eq!(fixture.control.started.load(Ordering::SeqCst), 0);
+    assert_eq!(fixture.control.inventory_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.control.settled.load(Ordering::SeqCst), 1);
     assert_eq!(fixture.control.cleanup.load(Ordering::SeqCst), 0);
     assert_eq!(fixture.control.homes.load(Ordering::SeqCst), 0);
     fixture.close().await;

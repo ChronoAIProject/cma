@@ -9,7 +9,7 @@ use layer2_core::{
     sandbox::{
         lifecycle::ActiveOpLease,
         store::{Page, PageRequest, ReconciliationSandbox},
-        Sandbox, SandboxStoreError,
+        Sandbox, SandboxStatus, SandboxStoreError,
     },
     sandbox_shard_id, SandboxId,
 };
@@ -58,6 +58,43 @@ pub(super) trait ScopedBindingStore: Send + Sync {
     ) -> Result<Publication, SandboxStoreError>;
 
     fn wake_sandbox(&self, id: &SandboxId);
+}
+
+impl BindingObservation<'_> {
+    /// Decide the publication against the same snapshot whose row and lease were fenced.
+    pub(in crate::sandbox::reconciliation) fn apply_status(
+        &self,
+        next: &mut Sandbox,
+    ) -> Result<Publication, SandboxStoreError> {
+        let sandbox = self.sandbox;
+        if matches!(
+            sandbox.status,
+            SandboxStatus::Active | SandboxStatus::Pausing
+        ) && (!self.status.installation_ready || !self.status.credential_ready)
+        {
+            return Ok(Publication::Superseded);
+        }
+        if !sandbox
+            .runtime_process_matches(self.status)
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?
+        {
+            return Ok(Publication::Superseded);
+        }
+        let runtime = sandbox
+            .runtime
+            .as_ref()
+            .ok_or(SandboxStoreError::Conflict)?;
+        next.record_runtime_boot(
+            runtime,
+            self.status,
+            layer2_core::rfc3339_at(self.observed_at),
+        )
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        if next == sandbox {
+            return Ok(Publication::AlreadyObserved);
+        }
+        Ok(Publication::Published)
+    }
 }
 
 pub(super) enum StartupPage {
@@ -149,7 +186,24 @@ impl SandboxReconciler {
         .await
     }
 
-    async fn settle_discovered_binding_page(
+    pub(in crate::sandbox) fn binding_concurrency<'a>(
+        &self,
+        sandboxes: impl Iterator<Item = &'a Sandbox>,
+    ) -> usize {
+        match targets::independent(sandboxes) {
+            Ok(handles)
+                if self
+                    .adapter
+                    .startup_binding_headroom(&handles)
+                    .is_some_and(|capacity| capacity >= handles.len()) =>
+            {
+                BINDING_CONCURRENCY
+            }
+            _ => 1,
+        }
+    }
+
+    pub(super) async fn settle_discovered_binding_page(
         &self,
         scope: &WorkScope<'_>,
         request: &PageRequest,
@@ -162,17 +216,7 @@ impl SandboxReconciler {
             return Ok(StartupPage::AuthorityLost);
         }
         validate_page(scope, request, &page)?;
-        let limit = match targets::independent(page.items.iter(), &[]) {
-            Ok(handles)
-                if self
-                    .adapter
-                    .startup_binding_headroom(&handles)
-                    .is_some_and(|capacity| capacity >= handles.len()) =>
-            {
-                BINDING_CONCURRENCY
-            }
-            _ => 1,
-        };
+        let limit = self.binding_concurrency(page.items.iter());
         let _holds_report = self.binding_holds.report_on_drop();
         let admit_until = Instant::now() + PAGE_ADMISSION;
         let report = batch::run(
@@ -223,10 +267,10 @@ impl SandboxReconciler {
         let mut candidate = Cow::Borrowed(sandbox);
         let mut revision_churn = false;
         for attempt in 1..=REVISION_CONFLICT_ATTEMPTS {
-            match self
-                .recover_binding_attempt(scope, publisher, &candidate, current, &mut hold)
-                .await?
-            {
+            let step: futures_util::future::BoxFuture<'_, _> = Box::pin(
+                self.recover_binding_attempt(scope, publisher, &candidate, current, &mut hold),
+            );
+            match step.await? {
                 binding::BindingStep::Settled => return Ok(true),
                 binding::BindingStep::AuthorityLost => return Ok(false),
                 binding::BindingStep::RevisionConflict { from_publication } => {

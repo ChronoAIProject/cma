@@ -56,6 +56,7 @@ pub(crate) trait SandboxOperationEffects: Send + Sync {
     async fn prove_stopped_source(
         &self,
         _ctx: &OperationContext,
+        _current: &(dyn Fn() -> bool + Sync),
     ) -> Result<Option<layer3_adapter::RetainedStartupPolicyPredecessor>, PhaseBError> {
         Ok(None)
     }

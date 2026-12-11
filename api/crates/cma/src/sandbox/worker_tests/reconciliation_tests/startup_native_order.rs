@@ -84,6 +84,14 @@ impl Control {
             .iter()
             .any(|(kind, _)| kind == "HOME_PHASE"));
     }
+    fn assert_retained_cleanup(&self, id: &SandboxId) {
+        self.assert_siblings_settled();
+        let api = self.api.lock().unwrap();
+        assert!(api.calls.iter().any(|(kind, _)| kind == "HOME_PHASE"));
+        assert!(!api.calls.iter().any(|(kind, resource)| kind == "DELETE"
+            || (kind == "ORPHAN_PHASE" && resource == id.as_str())));
+    }
+
     fn assert_siblings_settled(&self) {
         let settled = self.other_settled.load(Ordering::SeqCst);
         if self.background_sweep.load(Ordering::SeqCst) {
@@ -129,6 +137,19 @@ impl SandboxStore for ObservedMongoStore {
     }
 
     async fn get_sandbox(&self, id: &SandboxId) -> Result<Option<Sandbox>, SandboxStoreError> {
+        if *id == self.native
+            && self
+                .control
+                .api
+                .lock()
+                .unwrap()
+                .calls
+                .iter()
+                .any(|(kind, _)| kind == "STATUS_RETURN")
+        {
+            self.control.record("DURABLE_READ", id.as_str());
+            self.control.fenced.notify_one();
+        }
         self.inner.get_sandbox(id).await
     }
 
@@ -273,7 +294,7 @@ fn startup_native_proof_status_and_durable_fence_keep_order_with_held_siblings()
     run_native_startup_test(|| async {
         for record_boot in [false, true] {
             let fixture = FencedNativeStartup::open(record_boot, false, None).await;
-            let startup = fixture.reconciler.initialize_before_workers(fixture.now);
+            let startup = fixture.reconciler.initialize(fixture.now);
             tokio::pin!(startup);
             until(&mut startup, fixture.control.status_entered.notified()).await;
             until(&mut startup, fixture.control.siblings_started(7)).await;
@@ -337,15 +358,11 @@ mod conflicts;
 fn startup_native_false_is_nonfatal_and_defers_cleanup_with_a_binding_hold() {
     run_native_startup_test(|| async {
         let fixture = FencedNativeStartup::open(false, true, None).await;
-        // A deliberately future caller floor makes the fresh provider observation
-        // stale for recovery. The production binding result is Ok(false), with no
-        // recovery mutation or invented success for the refused installation state.
-        let floor = SystemTime::now() + Duration::from_secs(3600);
-        let startup = fixture.reconciler.initialize_before_workers(floor);
+        let startup = fixture.reconciler.initialize(fixture.now);
         tokio::pin!(startup);
         until(&mut startup, fixture.control.status_entered.notified()).await;
         until(&mut startup, fixture.control.siblings_started(7)).await;
-        fixture.control.status_gate.add_permits(2);
+        fixture.control.status_gate.add_permits(1);
         until(&mut startup, fixture.control.siblings_started(8)).await;
         fixture.control.assert_no_cleanup();
         {
@@ -355,12 +372,9 @@ fn startup_native_false_is_nonfatal_and_defers_cleanup_with_a_binding_hold() {
                     .iter()
                     .filter(|(kind, _)| kind == "STATUS_RETURN")
                     .count(),
-                2
+                1
             );
-            assert!(!api
-                .calls
-                .iter()
-                .any(|(kind, _)| matches!(kind.as_str(), "DURABLE_READ" | "DURABLE_CAS")));
+            assert!(!api.calls.iter().any(|(kind, _)| kind == "DURABLE_CAS"));
         }
         assert_eq!(
             fixture
@@ -378,7 +392,9 @@ fn startup_native_false_is_nonfatal_and_defers_cleanup_with_a_binding_hold() {
             .unwrap();
         assert_eq!(fixture.control.other_settled.load(Ordering::SeqCst), 8);
         assert_eq!(fixture.control.cancelled.load(Ordering::SeqCst), 0);
-        fixture.control.assert_no_cleanup();
+        fixture
+            .control
+            .assert_retained_cleanup(&fixture.original.id);
         assert!(fixture.reconciler.binding_is_held(&fixture.original.id));
         assert_eq!(
             fixture

@@ -27,7 +27,6 @@ mod fixture {
         base.hydrate_operation_lease(None);
         base.lifecycle.runtime_generation_high_water = 1;
         assert!(base.lifecycle.home.is_none());
-        let mut authority = BTreeMap::new();
         for index in 0..count {
             let mut sandbox = base.clone();
             sandbox.id = SandboxId(format!("sbx_startup_{index:03}"));
@@ -48,14 +47,12 @@ mod fixture {
                 boot_id: None,
                 bound_at: at.clone(),
             });
-            store.create_sandbox(sandbox.clone()).await.unwrap();
-            authority.insert(sandbox.id.clone(), sandbox);
+            store.create_sandbox(sandbox).await.unwrap();
         }
         let mut orphan = sandbox_spec(&base, "test").unwrap();
         orphan.sandbox_id = "sbx_startup_orphan".into();
         harness.adapter.provision(&orphan).await.unwrap();
-        let inventory = harness.adapter.runtime_inventory().await.unwrap();
-        let control = Control::new(count, fail, None, Duration::ZERO);
+        let control = Control::new(count, fail);
         let adapter = CodexAdapter::with_backend(
             Backend {
                 inner: harness.backend.clone(),
@@ -75,8 +72,6 @@ mod fixture {
             Fixture {
                 reconciler,
                 control,
-                authority,
-                inventory,
                 now,
             },
             database,
@@ -106,18 +101,9 @@ async fn wait_for_count<T>(
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn startup_thirty_four_bindings_finish_before_orphan_and_home_cleanup() {
-    for (exclusive, peak, seconds) in [(false, 1, 102), (true, 8, 15)] {
-        let (fixture, database) = fixture::fenced(34, Some(34), None).await;
-        let startup = async {
-            if exclusive {
-                fixture
-                    .reconciler
-                    .initialize_before_workers(fixture.now)
-                    .await
-            } else {
-                fixture.reconciler.initialize(fixture.now).await
-            }
-        };
+    for (headroom, peak, seconds) in [(None, 1, 102), (Some(34), 8, 15)] {
+        let (fixture, database) = fixture::fenced(34, headroom, None).await;
+        let startup = fixture.reconciler.initialize(fixture.now);
         tokio::pin!(startup);
         drive_batch(
             &mut startup,
@@ -138,13 +124,11 @@ async fn startup_thirty_four_bindings_finish_before_orphan_and_home_cleanup() {
     }
 }
 
-/// A non-transient runtime refusal still stops startup; see `transient` for the
-/// unreachable-runtime case that defers one binding instead.
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn startup_error_waits_for_started_adoptions_and_never_enters_cleanup() {
     let (fixture, database) = fixture::fenced(12, Some(12), Some(2)).await;
-    let startup = fixture.reconciler.initialize_before_workers(fixture.now);
+    let startup = fixture.reconciler.initialize(fixture.now);
     tokio::pin!(startup);
     wait_for_count(&mut startup, &fixture.control.started, 8).await;
     fixture.control.gates[2].add_permits(1);
@@ -168,32 +152,10 @@ async fn startup_error_waits_for_started_adoptions_and_never_enters_cleanup() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn startup_full_batch_capacity_and_exclusive_context_select_the_real_path() {
-    for (headroom, exclusive, expected_peak, reason) in [
-        (Some(9), true, 8, "none"),
-        (Some(8), true, 1, "capacity_limited"),
-        (None, true, 1, "capacity_unknown"),
-        (Some(100), false, 1, "nonexclusive_context"),
-    ] {
+async fn startup_limits_each_binding_page_to_the_available_provider_capacity() {
+    for (headroom, expected_peak) in [(Some(9), 8), (Some(8), 1), (None, 1)] {
         let (fixture, database) = fixture::fenced(9, headroom, None).await;
-        assert_eq!(
-            fixture.reconciler.startup_binding_schedule(
-                &fixture.authority,
-                &fixture.inventory,
-                exclusive
-            ),
-            (expected_peak, reason)
-        );
-        let startup = async {
-            if exclusive {
-                fixture
-                    .reconciler
-                    .initialize_before_workers(fixture.now)
-                    .await
-            } else {
-                fixture.reconciler.initialize(fixture.now).await
-            }
-        };
+        let startup = fixture.reconciler.initialize(fixture.now);
         tokio::pin!(startup);
         for offset in (0..9).step_by(expected_peak) {
             let end = (offset + expected_peak).min(9);
