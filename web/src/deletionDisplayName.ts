@@ -1,6 +1,8 @@
 import { ApiError } from '@cma/client';
 import { DeletionBlocked } from './agent/stopDeletion';
 
+const displayName = /^[\p{L}\p{N}][\p{L}\p{M}\p{N} .’'\p{Pd}]*$/u;
+
 /** Resource names may be generated identifiers or transport diagnostics. */
 export function deletionDisplayName(
   name: string | undefined,
@@ -9,14 +11,11 @@ export function deletionDisplayName(
 ): string {
   const label = name?.trim() ?? '';
   if (
-    !label ||
+    !displayName.test(label) ||
     (id !== '' && label.toLowerCase().includes(id.toLowerCase())) ||
     /[a-z0-9_-]{32,}/i.test(label) ||
     /\b(?:agent|agt|sandbox|sbx|workspace|wsp|worktree|wkt)[-_][a-z0-9_]+\b/i.test(label) ||
-    /\b(?:chrono-llm-public|ornn-api|authority|idempotency|raw.error|http \d{3})\b|\berror\s*:/i.test(
-      label,
-    ) ||
-    /[\r\n{}<>]/.test(label)
+    /\b(?:chrono-llm-public|ornn-api|authority|idempotency|raw.error|http \d{3})\b/i.test(label)
   )
     return fallback;
   return label;

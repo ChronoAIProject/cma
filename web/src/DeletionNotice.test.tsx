@@ -6,15 +6,42 @@ import { useDeletionToast } from './useDeletionNotice';
 import { ToastRegion } from './ui/ToastRegion';
 import { invalidateToasts } from './state/toasts';
 import type { DeletionRequest } from './deletion';
+import { sandboxFixture } from './test/hierarchy';
 
 afterEach(() => invalidateToasts({}));
 
 const sentinel = '02468ace13579bdf02468ace13579bdf';
+const rawError = 'SYNTHETIC_RAW_ERROR: upstream deletion failed';
 const requests: DeletionRequest[] = [
   { action: { kind: 'delete_sandbox', sandboxId: sentinel }, key: 'first', accepted: true },
   { action: { kind: 'delete_agent', agentId: 'task' }, key: 'second', accepted: false },
   { action: { kind: 'remove_workspace', workspaceId: 'workspace' }, key: 'third', accepted: true },
 ];
+
+it.each([
+  ['safe name', 'Research environment', 'Research environment'],
+  ['ID only', sentinel, 'Sandbox 1'],
+  ['raw error only', rawError, 'Sandbox 1'],
+  ['raw error and ID', `${rawError} ${sentinel}`, 'Sandbox 1'],
+])('uses human receipt copy for a %s and retains the exact request', (_, name, label) => {
+  const request = requests[0]!;
+  const sandbox = { ...sandboxFixture('retiring'), id: sentinel, name };
+  const onViewStatus = vi.fn();
+  render(
+    <DeletionProgress
+      requests={[request]}
+      navigation={{ status: 'ready', items: [{ sandbox, workspaces: [] }] }}
+      onClose={vi.fn()}
+      onViewStatus={onViewStatus}
+    />,
+  );
+  const modal = screen.getByRole('dialog', { name: 'Deletion progress' });
+  expect(modal.outerHTML).not.toContain(rawError);
+  expect(modal.outerHTML).not.toContain(sentinel);
+  expect(within(modal).getByText(label, { exact: true })).toBeVisible();
+  fireEvent.click(within(modal).getByRole('button', { name: 'View Sandbox deletion status (1)' }));
+  expect(onViewStatus).toHaveBeenCalledExactlyOnceWith(request);
+});
 
 it('keeps every mixed and unconfirmed request reachable with its original identity', () => {
   const select = vi.fn();

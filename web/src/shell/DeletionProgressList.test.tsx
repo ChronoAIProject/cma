@@ -1,9 +1,10 @@
 import { ToastRegion } from '../ui/ToastRegion';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { DeletionProgressList } from './DeletionProgressList';
 import { delayedRetirementFixture } from '../test/hierarchy';
+import { QueryIdentityReady } from '../data/queryIdentity';
 
 const sentinel = '02468ace13579bdf02468ace13579bdf';
 const rawError = 'SYNTHETIC_RAW_ERROR: upstream deletion failed';
@@ -128,19 +129,96 @@ it('does not treat a delayed non-retirement operation as a deletion deadline', a
   expect(within(rows[1]!).queryByText(/expected deletion time has passed/)).not.toBeInTheDocument();
 });
 
-it('falls back to human copy for generated names and passes the exact reference to recovery', async () => {
+it.each([
+  ['safe name', 'Équipe’s Research – Sandbox 2', 'Équipe’s Research – Sandbox 2'],
+  ['ID only', sentinel, 'Environment'],
+  ['raw error only', rawError, 'Environment'],
+  ['raw error and ID', `${rawError} ${sentinel}`, 'Environment'],
+])('uses human copy for a %s and retains the recovery target', async (_, name, label) => {
   const user = userEvent.setup();
   const onViewStatus = vi.fn();
   const { container } = render(
-    <DeletionProgressList
-      sandboxes={[{ ...sandboxes[0]!, name: `${rawError} ${sentinel}` }]}
-      onViewStatus={onViewStatus}
-    />,
+    <DeletionProgressList sandboxes={[{ ...sandboxes[0]!, name }]} onViewStatus={onViewStatus} />,
   );
   await user.click(screen.getByText('Cleaning up 1 sandbox'));
-  expect(screen.getByText('Environment')).toHaveAttribute('title', 'Environment');
+  expect(screen.getByText(label)).toHaveAttribute('title', label);
   expect(container.outerHTML).not.toContain(sentinel);
   expect(container.outerHTML).not.toContain(rawError);
-  await user.click(screen.getByRole('button', { name: 'View status for Environment' }));
+  expect(screen.getByRole('button', { name: `Copy support reference for ${label}` })).toBeEnabled();
+  await user.click(screen.getByRole('button', { name: `View status for ${label}` }));
   expect(onViewStatus).toHaveBeenCalledExactlyOnceWith(sentinel);
 });
+
+it.each(['success', 'failure'] as const)(
+  'announces repeat %s after the first copy feedback is dismissed',
+  async (outcome) => {
+    const user = userEvent.setup();
+    const write = vi.spyOn(navigator.clipboard, 'writeText');
+    if (outcome === 'success') write.mockResolvedValue();
+    else write.mockRejectedValue(new Error(rawError));
+    const message =
+      outcome === 'success'
+        ? 'Support reference copied.'
+        : 'Copy unavailable. Try again or contact support.';
+    render(
+      <>
+        <DeletionProgressList sandboxes={sandboxes.slice(0, 1)} onViewStatus={vi.fn()} />
+        <ToastRegion />
+      </>,
+    );
+    await user.click(screen.getByText('Cleaning up 1 sandbox'));
+    const copy = screen.getByRole('button', {
+      name: 'Copy support reference for Readable environment name',
+    });
+    await user.click(copy);
+    expect(await screen.findByText(message, { selector: 'li span' })).toBeVisible();
+    expect(write).toHaveBeenCalledExactlyOnceWith(sentinel);
+    await user.click(screen.getByRole('button', { name: 'Dismiss notification' }));
+    expect(screen.queryByText(message, { selector: 'li span' })).not.toBeInTheDocument();
+    await user.click(copy);
+    expect(write.mock.calls).toEqual([[sentinel], [sentinel]]);
+    expect(await screen.findByText(message, { selector: 'li span' })).toBeVisible();
+  },
+);
+
+it.each(['a newer copy', 'access loss'] as const)(
+  'ignores late clipboard feedback after %s',
+  async (change) => {
+    const user = userEvent.setup();
+    let rejectFirstCopy!: (error: Error) => void;
+    const firstCopy = new Promise<void>((_, reject) => {
+      rejectFirstCopy = reject;
+    });
+    const write = vi
+      .spyOn(navigator.clipboard, 'writeText')
+      .mockReturnValueOnce(firstCopy)
+      .mockResolvedValue();
+    const content = (ready: boolean) => (
+      <QueryIdentityReady.Provider value={ready}>
+        <DeletionProgressList sandboxes={sandboxes.slice(0, 1)} onViewStatus={vi.fn()} />
+        <ToastRegion />
+      </QueryIdentityReady.Provider>
+    );
+    const view = render(content(true));
+    await user.click(screen.getByText('Cleaning up 1 sandbox'));
+    const copy = screen.getByRole('button', {
+      name: 'Copy support reference for Readable environment name',
+    });
+    await user.click(copy);
+    expect(write).toHaveBeenCalledExactlyOnceWith(sentinel);
+    if (change === 'access loss') {
+      view.rerender(content(false));
+      expect(copy).toBeDisabled();
+    } else {
+      await user.click(copy);
+      expect(write.mock.calls).toEqual([[sentinel], [sentinel]]);
+      expect(
+        await screen.findByText('Support reference copied.', { selector: 'li span' }),
+      ).toBeVisible();
+    }
+    await act(async () => rejectFirstCopy(new Error(rawError)));
+    expect(screen.queryByText(/Copy unavailable/)).not.toBeInTheDocument();
+    if (change === 'a newer copy')
+      expect(screen.getByText('Support reference copied.', { selector: 'li span' })).toBeVisible();
+  },
+);

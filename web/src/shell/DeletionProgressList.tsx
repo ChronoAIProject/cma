@@ -34,38 +34,35 @@ function DeletionProgressRow({
       viewerId: subject ?? null,
       authEpoch: epoch,
       resource: `agent-manager:deletion-reference:${copyAction}`,
-      stateRevision: JSON.stringify([sandbox.status, sandbox.unknown]),
     }),
-    [subject, epoch, copyAction, sandbox.status, sandbox.unknown],
+    [subject, epoch, copyAction],
   );
-  useLayoutEffect(() => {
-    if (!ready) return;
-    setToastScope(scope);
-    return () => invalidateToasts(scope);
-  }, [ready, scope]);
-  const copyReference = () => {
+  useLayoutEffect(
+    () => () => invalidateToasts(scope),
+    [ready, scope, signal, sandbox.status, sandbox.unknown],
+  );
+  const copyReference = async () => {
     if (!ready || signal?.aborted) return;
-    void Promise.resolve()
-      .then(() => {
-        signal?.throwIfAborted();
-        return navigator.clipboard.writeText(sandbox.id);
-      })
-      .then(
-        () =>
-          publishToast({
-            id: scope.resource,
-            scope,
-            tone: 'success',
-            message: 'Support reference copied.',
-          }),
-        () =>
-          publishToast({
-            id: scope.resource,
-            scope,
-            tone: 'error',
-            message: 'Copy unavailable. Try again or contact support.',
-          }),
-      );
+    const attempt = { ...scope, stateRevision: crypto.randomUUID() };
+    // Supersede pending feedback so a late result cannot replace the latest copy.
+    setToastScope(attempt);
+    let copied: boolean;
+    try {
+      await navigator.clipboard.writeText(sandbox.id);
+      copied = true;
+    } catch {
+      // Browser diagnostics can contain the reference itself.
+      copied = false;
+    }
+    if (signal?.aborted) return;
+    publishToast({
+      id: scope.resource,
+      scope: attempt,
+      tone: copied ? 'success' : 'error',
+      message: copied
+        ? 'Support reference copied.'
+        : 'Copy unavailable. Try again or contact support.',
+    });
   };
   const delayed = !sandbox.unknown && sandboxRetirementWaitExceeded(sandbox);
   const failed = !sandbox.unknown && sandboxRetirementFailed(sandbox);
@@ -109,7 +106,7 @@ function DeletionProgressRow({
           aria-label={`Copy support reference for ${name}`}
           title="Copy support reference"
           disabled={!ready}
-          onClick={copyReference}
+          onClick={() => void copyReference()}
         />
       </div>
     </li>

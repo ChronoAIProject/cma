@@ -276,7 +276,7 @@ for (const width of [1440, 390]) {
       let failedRead = false;
       let backendRefusals = 0;
       const safeName = 'Research environment';
-      const name = theme === 'light' ? safeName : `${recoveryError} ${recoveryId}`;
+      const name = theme === 'light' ? safeName : recoveryError;
       const expectedName = theme === 'light' ? safeName : 'Environment';
       const sandbox = {
         ...boundary.sandbox,
@@ -379,12 +379,17 @@ for (const width of [1440, 390]) {
       );
       const copyAction = await measureControl(copy, size, true);
       await page.screenshot({ path: info.outputPath('recovery-sidebar-expanded.png') });
-      await copy.click();
-      await expect(page.locator('[aria-label="Notifications"]')).toContainText(
-        'Copy unavailable. Try again or contact support.',
-      );
-      expect(await recoveryLeaks(rows)).toEqual([]);
       const toastSurface = page.locator('[aria-label="Notifications"]');
+      const copyError = 'Copy unavailable. Try again or contact support.';
+      await copy.click();
+      await expect(toastSurface).toContainText(copyError);
+      if (width === 390) await navigation(page, false);
+      await dismiss.click();
+      await expect(toastSurface).not.toContainText(copyError);
+      if (width === 390) await navigation(page, true);
+      await copy.click();
+      await expect(toastSurface).toContainText(copyError);
+      expect(await recoveryLeaks(rows)).toEqual([]);
       expect(await recoveryLeaks(toastSurface)).toEqual([]);
       if (width === 390) await navigation(page, true);
       await recovery.click();
