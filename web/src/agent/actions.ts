@@ -1,5 +1,9 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { AgentActionOptions } from './actionOptions';
+import {
+  matchesCurrentAnswer,
+  requireInputAvailability,
+  type AgentActionOptions,
+} from './actionOptions';
 import { useActionFailureReporter, type InputErrorOwner } from './actionError';
 import type { AgentCommand, ApprovalDecision, MessageAcceptance } from './controllerTypes';
 import { ApiError, type AnswerContext } from '@cma/client';
@@ -99,25 +103,15 @@ export function useAgentActions({
         !current.conversation.approvals.some((request) => request.id === approval.id)
       )
         return;
-      if (answerContext) {
-        const answer = current.conversation.messages.at(-1);
-        if (
-          current.conversation.activeRunId ||
-          !answer?.finalAnswer ||
-          answer.sequence !== answerContext.answer_sequence ||
-          answer.runId !== String(answerContext.turn_sequence) ||
-          current.conversation.latestTurnId !== answer.runId
-        ) {
-          onRefused?.('answer_changed');
-          setActionError('This answer has changed. Use the latest answer or the message composer.');
-          return;
-        }
+      if (answerContext && !matchesCurrentAnswer(current.conversation, answerContext)) {
+        onRefused?.('answer_changed');
+        setActionError('This answer has changed. Use the latest answer or the message composer.');
+        return;
       }
-      const session = current.status === 'ready' ? current.v2 : undefined;
-      const legacy =
-        session === undefined
-          ? client.agentTransport?.legacySession(agentId, options.viewerId)
-          : undefined;
+      const session = current.v2;
+      const legacy = session
+        ? undefined
+        : client.agentTransport?.legacySession(agentId, options.viewerId);
       if (
         current.detail.status === 'starting' &&
         (session === undefined || typeof approval !== 'string')
@@ -139,14 +133,8 @@ export function useAgentActions({
       let retainedInput: InputErrorOwner | undefined;
       let checked = false;
       try {
-        const retained =
-          session?.journal.read()?.state === 'pending' ||
-          legacy?.journal.legacySuggestion.read()?.state === 'pending';
-        const proof = retained ? undefined : await verifyInput?.(controller.signal);
-        controller.signal.throwIfAborted();
+        await requireInputAvailability(verifyInput, controller.signal, session, legacy);
         if (currentContext.current !== context) return;
-        if (proof && !proof.allowed)
-          throw new Error(proof.notice ?? 'Sandbox status is unavailable.');
         checked = true;
         if (session !== undefined) {
           const sendInput = async (text: string) => {

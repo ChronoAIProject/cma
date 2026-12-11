@@ -1,3 +1,5 @@
+import type { AnswerContext } from '@cma/client';
+import type { ConversationState } from './model';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import type { CmaWebClient, CommandKeys } from '../api/client';
 import type { AgentLiveEvent } from '../api/types';
@@ -34,4 +36,29 @@ export interface AgentActionOptions {
     readonly onHierarchyChange?: () => void;
     readonly onDeleted?: () => void;
   };
+}
+
+export async function requireInputAvailability(
+  verify: AgentActionOptions['verifyInput'],
+  signal: AbortSignal,
+  session: AgentV2Session | undefined,
+  legacy: ReturnType<NonNullable<CmaWebClient['agentTransport']>['legacySession']>,
+) {
+  const retained =
+    session?.journal.read()?.state === 'pending' ||
+    legacy?.journal.legacySuggestion.read()?.state === 'pending';
+  const proof = retained ? undefined : await verify?.(signal);
+  signal.throwIfAborted();
+  if (proof && !proof.allowed) throw new Error(proof.notice ?? 'Sandbox status is unavailable.');
+}
+
+export function matchesCurrentAnswer(conversation: ConversationState, context: AnswerContext) {
+  const answer = conversation.messages.at(-1);
+  return (
+    !conversation.activeRunId &&
+    answer?.finalAnswer === true &&
+    answer.sequence === context.answer_sequence &&
+    answer.runId === String(context.turn_sequence) &&
+    conversation.latestTurnId === answer.runId
+  );
 }
