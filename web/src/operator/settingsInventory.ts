@@ -1,5 +1,6 @@
 import type { PlatformSettings } from '@cma/client';
 import { cloudAmounts, ownerAmounts, platformAmounts, spendBudget } from './spendBudget';
+import { scalarDefinitions, scalarDisplay } from './scalarSettings';
 import { storedSetting } from './settingsSections';
 
 type Value = string | number;
@@ -126,51 +127,12 @@ export function settingsInventory(settings: PlatformSettings): readonly Setting[
       description: 'Pinned Agent Profile for historical default-based workflows.',
       readOnly: historical,
     },
-    {
-      ...storedSetting('auto_pause'),
-      value: state(settings.inactivity.auto_pause_enabled === true),
-      description: 'Pauses eligible Sandboxes after their Agents are idle.',
-    },
-    {
-      ...storedSetting('idle_threshold'),
-      value: String(settings.inactivity.pause_after_seconds) + ' seconds',
-      description: 'Time a Sandbox must remain idle before it can be paused.',
-    },
-    {
-      ...storedSetting('measured_usage'),
-      value: settings.usage_reporting?.measured_visible ? 'Shown' : 'Hidden',
-      description: 'Shows measured CPU, memory and disk alongside allocated resources.',
-    },
-    {
-      ...storedSetting('agent_log_retention'),
-      value: String(settings.retention.agent_log_days) + ' days',
-      description: 'Number of days the platform retains Agent logs.',
-    },
-    {
-      ...storedSetting('sandboxes_per_user'),
-      value: settings.limits.max_sandboxes_per_user,
-      description: 'Maximum number of Sandboxes per user.',
-    },
-    {
-      ...storedSetting('visitor_sandboxes'),
-      value: settings.limits.visitor_max_sandboxes,
-      description: 'Maximum number of Sandboxes per visitor.',
-    },
-    {
-      ...storedSetting('visitor_launches'),
-      value: settings.limits.visitor_max_launches_per_day,
-      description: 'Maximum daily Trigger launches per visitor.',
-    },
-    {
-      ...storedSetting('triggers_enabled'),
-      value: state(settings.triggers.enabled),
-      description: 'Controls whether visitors can use CMA Triggers.',
-    },
-    {
-      ...storedSetting('trigger_orchestration'),
-      value: settings.triggers.orchestration_paused ? 'Paused' : 'Running',
-      description: 'Controls whether admission processing is paused.',
-    },
+    ...scalarDefinitions.map((definition) => ({
+      id: definition.id,
+      title: definition.label,
+      description: definition.description,
+      value: scalarDisplay(settings, definition),
+    })),
     {
       ...storedSetting('marketplace'),
       value: state(settings.marketplace.enabled),

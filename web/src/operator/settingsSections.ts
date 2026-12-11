@@ -1,3 +1,5 @@
+import { scalarDefinitions } from './scalarSettings';
+
 // The one table of Platform settings sections and their items. A stored setting's label is
 // also its card title; panels are the tools shown beside the stored settings.
 const table = [
@@ -5,22 +7,14 @@ const table = [
   {
     id: 'sandbox-limits',
     label: 'Sandbox limits',
-    settings: [
-      { id: 'auto_pause', label: 'Automatic pause' },
-      { id: 'idle_threshold', label: 'Idle threshold' },
-      { id: 'sandboxes_per_user', label: 'Sandboxes per user' },
-      { id: 'visitor_sandboxes', label: 'Visitor Sandboxes' },
-      { id: 'visitor_launches', label: 'Visitor launches per day' },
-    ],
+    settings: scalarDefinitions.filter((field) => field.category === 'sandbox-limits'),
     panels: [],
   },
   {
     id: 'feature-switches',
     label: 'Feature switches',
     settings: [
-      { id: 'measured_usage', label: 'Measured usage' },
-      { id: 'triggers_enabled', label: 'Triggers' },
-      { id: 'trigger_orchestration', label: 'Trigger orchestration' },
+      ...scalarDefinitions.filter((field) => field.category === 'feature-switches'),
       { id: 'marketplace', label: 'Marketplace' },
     ],
     panels: [{ id: 'runtime-switches', label: 'Runtime switches' }],
@@ -38,7 +32,7 @@ const table = [
       { id: 'sandbox_profile', label: 'Default Sandbox Profile' },
       { id: 'workspace_profile', label: 'Default Workspace Profile' },
       { id: 'agent_profile', label: 'Default Agent Profile' },
-      { id: 'agent_log_retention', label: 'Agent log retention' },
+      ...scalarDefinitions.filter((field) => field.category === 'service-configuration'),
     ],
     panels: [
       { id: 'spend-status', label: 'Spend status' },
