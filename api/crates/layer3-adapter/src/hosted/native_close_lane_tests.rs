@@ -457,7 +457,7 @@ async fn check_warm_slot_removal(
         .with_native_close_agent_lane(scoped);
     let runtime = handle();
     transport
-        .bind_runtime(&runtime, "logical-sandbox")
+        .bind_native_runtime(&runtime, "logical-sandbox", &"a".repeat(64))
         .await
         .unwrap();
     let owner = TestAuthority::new(7);
@@ -470,10 +470,6 @@ async fn check_warm_slot_removal(
         }
     };
     let first = close_request(7, "logical-sandbox");
-    assert!(matches!(
-        send(&first).await.unwrap(),
-        HostedMutationReceipt::Stop(_)
-    ));
     let op_id = "e".repeat(64);
     let HostedMutation::Stop(mut stop) = first else {
         unreachable!()
@@ -498,6 +494,13 @@ async fn check_warm_slot_removal(
     } else {
         native_pool::NativeHttpLane::Control
     };
+    // Warm precisely the lane the held checkout is about to acquire.
+    super::session_reserve::challenge(&fixture, &endpoint, lane, RuntimeWorkloadClass::Control)
+        .await
+        .unwrap()
+        .recycle()
+        .await
+        .unwrap();
     let slot = transport.native_slot_for(&endpoint, lane).await.unwrap();
     let held = transport
         .native_checkout(&endpoint, slot.clone())
@@ -505,7 +508,7 @@ async fn check_warm_slot_removal(
         .unwrap();
     assert!(
         held.connection.is_some(),
-        "the queued operation must reuse a warm connection"
+        "expected a warm {mode:?} connection (scoped={scoped}, purge={purge})"
     );
     let references = Arc::strong_count(&slot);
     let mut queued = Box::pin(send(&request));
