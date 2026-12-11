@@ -10,6 +10,8 @@ use mongodb::{
 };
 
 use super::*;
+
+mod sweep_isolation;
 use crate::sandbox::funding::{
     reconcile::StandingReconciler, NoopFundingAdapter, SandboxFundingAdapter,
 };
@@ -177,10 +179,19 @@ async fn c6_reconciler_persists_retry_and_expiry_across_restart() {
     client.database(&name).drop().await.unwrap();
 }
 
-async fn standing_server(
+pub(in crate::sandbox::funding) async fn standing_server(
     store: &Arc<MongoSandboxStore>,
     owner: &OwnerRef,
     replies: Arc<Mutex<VecDeque<Standing>>>,
+) -> (Arc<FinancialAuthority>, tokio::task::JoinHandle<()>) {
+    standing_server_with_minima(store, owner, replies, Arc::default()).await
+}
+
+async fn standing_server_with_minima(
+    store: &Arc<MongoSandboxStore>,
+    owner: &OwnerRef,
+    replies: Arc<Mutex<VecDeque<Standing>>>,
+    requested_minima: Arc<Mutex<Vec<Option<String>>>>,
 ) -> (Arc<FinancialAuthority>, tokio::task::JoinHandle<()>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base_url = format!("http://{}/", listener.local_addr().unwrap())
@@ -188,12 +199,20 @@ async fn standing_server(
         .unwrap();
     let app = Router::new().route(
         "/account-standing",
-        get(move || async move {
-            match replies.lock().unwrap().pop_front() {
-                Some(value) => ([("cache-control", "no-store")], axum::Json(value)).into_response(),
-                None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
-            }
-        }),
+        get(
+            move |Query(query): Query<std::collections::HashMap<String, String>>| async move {
+                requested_minima
+                    .lock()
+                    .unwrap()
+                    .push(query.get("min_standing_revision").cloned());
+                match replies.lock().unwrap().pop_front() {
+                    Some(value) => {
+                        ([("cache-control", "no-store")], axum::Json(value)).into_response()
+                    }
+                    None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+                }
+            },
+        ),
     );
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let authority = FinancialAuthority::with_client(
@@ -286,7 +305,7 @@ async fn c6_reconciles_recent_authority_across_pages_and_workers() {
             .lock()
             .unwrap()
             .extend(std::iter::repeat_n(HoldResult::AlreadyApplied, 65));
-        for page in 0..2 {
+        for (page, expected_deliveries) in [64, 65].into_iter().enumerate() {
             replies.lock().unwrap().push_back(body.clone());
             authority.refresh(&owner, None).await.unwrap();
             let tick = UNIX_EPOCH + Duration::from_millis(observed);
@@ -295,6 +314,7 @@ async fn c6_reconciles_recent_authority_across_pages_and_workers() {
                 0,
                 "page {page} must reuse the recent read"
             );
+            assert_eq!(port.calls.lock().unwrap().len(), expected_deliveries);
         }
         let calls = std::mem::take(&mut *port.calls.lock().unwrap());
         assert_eq!(calls.len(), ids.len());
@@ -324,7 +344,11 @@ fn assert_operation(row: &Document, operation_id: &str) {
     assert_eq!(receipt.get_str("operation_id").unwrap(), operation_id);
 }
 
-pub(super) fn standing(owner: &OwnerRef, observed: u64, expires: u64) -> Standing {
+pub(in crate::sandbox::funding) fn standing(
+    owner: &OwnerRef,
+    observed: u64,
+    expires: u64,
+) -> Standing {
     serde_json::from_value(json!({
         "schema_version": 1, "owner_ref": owner, "account_ref": "synthetic-account",
         "service_id": SERVICE_ID, "standing_revision": "42", "policy_version": "synthetic-policy",
@@ -334,4 +358,81 @@ pub(super) fn standing(owner: &OwnerRef, observed: u64, expires: u64) -> Standin
             "read_history", "download_files", "delete_sandbox", "top_up"],
         "top_up_url": "https://identity.example/billing/top-up?return_to=https%3A%2F%2Fcma.example%2Fusage%3Fbilling_return%3D1"
     })).unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn standing_reload_uses_durable_minimum_and_fails_closed_on_a_corrupt_row() {
+    let client = Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+        .await
+        .unwrap();
+    let name = format!("cma_standing_reload_{}", uuid::Uuid::new_v4().simple());
+    let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
+    let owner = OwnerRef {
+        issuer: "https://identity.example".into(),
+        subject: "synthetic-reload-owner".into(),
+        kind: OwnerKind::User,
+    };
+    let now = crate::sandbox::funding::standing::wall_ms().unwrap();
+    let original = standing(&owner, now, now + 30_000);
+    let mut older = original.clone();
+    older.standing_revision = Decimal(41);
+    let replies = Arc::new(Mutex::new(VecDeque::from([original.clone()])));
+    let (authority, server) = standing_server(&store, &owner, replies.clone()).await;
+    authority.refresh(&owner, None).await.unwrap();
+    server.abort();
+    drop(authority);
+
+    let reopened_store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
+    let requested_minima = Arc::new(Mutex::new(Vec::new()));
+    replies.lock().unwrap().extend([older, original.clone()]);
+    let (reopened, server) = standing_server_with_minima(
+        &reopened_store,
+        &owner,
+        replies.clone(),
+        requested_minima.clone(),
+    )
+    .await;
+    assert_eq!(
+        reopened.refresh(&owner, None).await.unwrap_err(),
+        StandingError::RevisionUnavailable
+    );
+    assert_eq!(
+        reopened.refresh(&owner, None).await.unwrap().standing,
+        original
+    );
+    assert_eq!(
+        *requested_minima.lock().unwrap(),
+        [Some("42".into()), Some("42".into())]
+    );
+
+    let rows = reopened_store.sandbox_standing_records();
+    let filter = doc! { "_id": identity(&owner) };
+    rows.update_one(
+        filter.clone(),
+        doc! { "$set": { "document_schema_version": "invalid" } },
+    )
+    .await
+    .unwrap();
+    replies.lock().unwrap().push_back(original);
+    assert_eq!(
+        reopened.refresh(&owner, None).await.unwrap_err(),
+        StandingError::Unavailable
+    );
+    assert_eq!(
+        replies.lock().unwrap().len(),
+        1,
+        "corrupt local authority must fail before the read"
+    );
+    assert_eq!(
+        rows.find_one(filter)
+            .await
+            .unwrap()
+            .unwrap()
+            .get_str("document_schema_version")
+            .unwrap(),
+        "invalid"
+    );
+    server.abort();
+    client.database(&name).drop().await.unwrap();
 }

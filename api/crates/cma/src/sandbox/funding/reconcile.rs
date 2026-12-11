@@ -23,6 +23,8 @@ use super::{
     FundingError, SandboxFundingAdapter,
 };
 
+#[cfg(test)]
+mod delivery_tests;
 mod intent;
 use intent::{ObservationRef, Record};
 

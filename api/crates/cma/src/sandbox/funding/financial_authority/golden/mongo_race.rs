@@ -34,18 +34,15 @@ struct UpdateGate {
     release: Notify,
 }
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn standing_mongo_cas_preserves_newer_same_revision_lease() {
+async fn gated_client(gate: Arc<UpdateGate>, command: &'static str) -> Client {
     let mut options = ClientOptions::parse(
         std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set required"),
     )
     .await
     .unwrap();
-    let gate = Arc::new(UpdateGate::default());
     let events = gate.clone();
     options.command_event_handler = Some(EventHandler::async_callback(move |event| {
-        let hold = matches!(event, CommandEvent::Started(event) if event.command_name == "update")
+        let hold = matches!(event, CommandEvent::Started(event) if event.command_name == command)
             && events.armed.swap(false, Ordering::SeqCst);
         let events = events.clone();
         Box::pin(async move {
@@ -55,7 +52,14 @@ async fn standing_mongo_cas_preserves_newer_same_revision_lease() {
             }
         })
     }));
-    let mongo = Client::with_options(options).unwrap();
+    Client::with_options(options).unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn standing_mongo_cas_preserves_newer_same_revision_lease() {
+    let gate = Arc::new(UpdateGate::default());
+    let mongo = gated_client(gate.clone(), "update").await;
     let name = format!("cma_standing_race_{}", uuid::Uuid::new_v4().simple());
     let store = Arc::new(MongoSandboxStore::open(&mongo, &name).await.unwrap());
     let owner = OwnerRef {
@@ -139,6 +143,53 @@ async fn standing_mongo_cas_preserves_newer_same_revision_lease() {
     );
     let retained = retained.unwrap().unwrap();
     assert_eq!(retained.standing_revision, newer.standing_revision);
+    assert_eq!(retained.observed_at_ms, newer.observed_at_ms);
+    assert_eq!(retained.valid_until_ms, newer.valid_until_ms);
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn standing_mongo_first_insert_race_preserves_newer_authority() {
+    let gate = Arc::new(UpdateGate::default());
+    let client = gated_client(gate.clone(), "insert").await;
+    let name = format!("cma_standing_insert_{}", uuid::Uuid::new_v4().simple());
+    let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
+    let owner = OwnerRef {
+        issuer: "https://identity.example".into(),
+        subject: "synthetic-first-writer".into(),
+        kind: OwnerKind::User,
+    };
+    let now = wall_ms().unwrap();
+    let older = standing(&owner, now - 2_000);
+    let newer = standing(&owner, now - 1_000);
+    let replies = Arc::new(Mutex::new(VecDeque::from([older, newer.clone()])));
+    let (authority, server) = super::reconciler::standing_server(&store, &owner, replies).await;
+
+    gate.armed.store(true, Ordering::SeqCst);
+    let race = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(authority.refresh_within_budget(&owner, None), async {
+            // Both writers must observe an empty row before the older insert is sent.
+            gate.entered.notified().await;
+            let result = authority.refresh_within_budget(&owner, None).await;
+            gate.release.notify_one();
+            result
+        })
+    })
+    .await;
+    server.abort();
+    let retained = authority
+        .records
+        .find_one(doc! { "_id": identity(&owner) })
+        .await;
+    client.database(&name).drop().await.unwrap();
+
+    let (older_result, newer_result) = race.expect("first inserts must reach the barrier");
+    assert_eq!(newer_result.unwrap().standing, newer);
+    assert_eq!(
+        older_result.unwrap_err(),
+        StandingError::RevisionUnavailable
+    );
+    let retained = retained.unwrap().unwrap();
     assert_eq!(retained.observed_at_ms, newer.observed_at_ms);
     assert_eq!(retained.valid_until_ms, newer.valid_until_ms);
 }

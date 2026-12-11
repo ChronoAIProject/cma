@@ -16,7 +16,7 @@ use super::{
 };
 
 mod mongo_race;
-mod reconciler;
+pub(in crate::sandbox::funding) mod reconciler;
 
 #[tokio::test]
 #[ignore = "requires the pinned external golden manifest"]
@@ -199,7 +199,7 @@ async fn fixture_read(failure: &str, standing: &Standing) -> Result<Observation,
     let failure = failure.to_owned();
     let expect_refresh = matches!(
         failure.as_str(),
-        "401_and_token_refresh" | "refresh_success"
+        "401_and_token_refresh" | "refresh_success" | "aggregate_timeout"
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}/", listener.local_addr().unwrap())
@@ -221,6 +221,12 @@ async fn fixture_read(failure: &str, standing: &Standing) -> Result<Observation,
                     assert_eq!(query["owner_kind"], expected.kind.as_str());
                     assert_eq!(query["min_standing_revision"], "42");
                     let attempt = request_count.fetch_add(1, Ordering::SeqCst);
+                    if failure == "aggregate_timeout" {
+                        tokio::time::sleep(Duration::from_millis(1_200)).await;
+                        if attempt == 0 {
+                            return StatusCode::UNAUTHORIZED.into_response();
+                        }
+                    }
                     if failure == "refresh_success" && attempt == 0 {
                         return StatusCode::UNAUTHORIZED.into_response();
                     }
@@ -231,7 +237,7 @@ async fn fixture_read(failure: &str, standing: &Standing) -> Result<Observation,
                         }
                         "401_and_token_refresh" => StatusCode::UNAUTHORIZED.into_response(),
                         "304" => StatusCode::NOT_MODIFIED.into_response(),
-                        "fresh_response" | "refresh_success" => {
+                        "fresh_response" | "refresh_success" | "aggregate_timeout" => {
                             ([("cache-control", "no-store")], axum::Json(current)).into_response()
                         }
                         "cached_response" => (
@@ -352,5 +358,20 @@ async fn c4_transport_requires_fresh_bounded_json_and_retries_one_unauthorized_r
     assert_eq!(
         fixture_read("oversize", &body).await.err(),
         Some(StandingError::Invalid)
+    );
+}
+
+#[tokio::test]
+async fn c4_unauthorized_retry_shares_the_original_read_deadline() {
+    let owner = OwnerRef {
+        issuer: "https://identity.example".into(),
+        subject: "synthetic-budget-owner".into(),
+        kind: OwnerKind::User,
+    };
+    let now = crate::sandbox::funding::standing::wall_ms().unwrap();
+    let body = reconciler::standing(&owner, now, now + 120_000);
+    assert_eq!(
+        fixture_read("aggregate_timeout", &body).await.err(),
+        Some(StandingError::Unavailable)
     );
 }

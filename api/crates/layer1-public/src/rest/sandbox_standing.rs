@@ -183,6 +183,7 @@ mod tests {
         ] {
             let result = app.clone().oneshot(request).await.unwrap();
             assert_eq!(result.status(), status);
+            assert!(!result.headers().contains_key(header::ETAG));
             assert_eq!(result.headers()[header::CACHE_CONTROL], "private, no-store");
         }
         let options = || request("?min_standing_revision=41", Body::empty(), Some("owner"));
@@ -208,7 +209,6 @@ mod tests {
 
         let on = app.oneshot(options()).await.unwrap();
         assert_eq!(on.status(), StatusCode::OK);
-        assert!(!on.headers().contains_key(header::ETAG));
         assert_eq!(
             json_body(on).await,
             json!({"enabled":true,"standing":standing})
@@ -234,6 +234,7 @@ mod tests {
     }
 
     async fn json_body(response: Response) -> Value {
+        assert!(!response.headers().contains_key(header::ETAG));
         assert_eq!(
             response.headers()[header::CACHE_CONTROL],
             "private, no-store"

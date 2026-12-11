@@ -336,7 +336,7 @@ impl FinancialAuthority {
 }
 
 #[cfg(test)]
-mod golden;
+pub(super) mod golden;
 
 pub(super) fn identity(owner: &OwnerRef) -> Document {
     doc! {"standing_v2": SERVICE_ID, "issuer": &owner.issuer, "subject": &owner.subject, "kind": owner.kind.as_str()}
