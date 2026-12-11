@@ -2,7 +2,7 @@ name: Manual runtime image qualification
 
 on:
   push:
-    branches: [diag/staging-fixes-1210]
+    branches: [diag/machine-setup-6329]
 
 permissions:
   contents: read
@@ -20,10 +20,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: cma-runtime
-            target: runtime
-            desktop: "0"
-            base: ""
           - name: cma-runtime-omarchy
             target: supervised-omarchy
             desktop: "1"
