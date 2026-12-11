@@ -21,6 +21,13 @@ const themes = ['light', 'dark'] as const;
 
 test('keeps the visible and hidden idle conversation within the read budget', checkIdleReadBudget);
 
+test('waits for the account response before resuming the settled conversation', async ({
+  page,
+  baseURL,
+}, info) => {
+  await checkIdleReadBudget({ page, baseURL }, info, 'held');
+});
+
 test.describe('layout and false-status regressions', () => {
   test('keeps conversation landmarks fixed when raw history export fails', async ({
     page,

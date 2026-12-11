@@ -197,6 +197,7 @@ export function heldResponse() {
 export async function checkIdleReadBudget(
   { page, baseURL }: { page: Page; baseURL?: string },
   testInfo: TestInfo,
+  foreground: 'prompt' | 'held' = 'prompt',
 ) {
   const sourceSha = process.env.FE_1C_SOURCE_SHA;
   const mode = process.env.FE_1C_MEASUREMENT_MODE ?? 'candidate';
@@ -212,6 +213,7 @@ export async function checkIdleReadBudget(
   const { fixture, close } = await routeSettledConversation(page, baseURL!);
   const activity = recordReadActivity(page);
   const foregroundAccount = heldResponse();
+  const holdAccount = mode === 'candidate' && foreground === 'held';
   const visibility: { at: number; state: string }[] = [];
   const sampleVisibility = async () =>
     visibility.push({
@@ -227,8 +229,9 @@ export async function checkIdleReadBudget(
     expect(visibility[0]?.state).toBe('visible');
     await wait(1500);
     const start = performance.now();
-    await wait(idleWindowMs);
-    const idle = activity.between(start, start + idleWindowMs);
+    const visibleWindow = foreground === 'prompt' ? idleWindowMs : 0;
+    if (visibleWindow) await wait(visibleWindow);
+    const idle = activity.between(start, start + visibleWindow);
     await sampleVisibility();
     const hiddenStart = performance.now();
     await emulateHidden(page, true);
@@ -237,7 +240,7 @@ export async function checkIdleReadBudget(
     await wait(Math.max(0, hiddenStart + hiddenWindowMs - performance.now()));
     const hiddenStreamCount = fixture.streams.size;
     const hidden = activity.between(hiddenStart, hiddenStart + hiddenWindowMs);
-    if (mode === 'candidate') {
+    if (holdAccount) {
       await page.route(`**${accountPath}`, async (route) => {
         await foregroundAccount.ready;
         await route.fallback();
@@ -247,7 +250,7 @@ export async function checkIdleReadBudget(
     await emulateHidden(page, false);
     await sampleVisibility();
     expect(visibility.at(-1)?.state).toBe('visible');
-    if (mode === 'candidate') {
+    if (holdAccount) {
       await expect
         .poll(() => activity.between(returnedAt, performance.now()).totalByEndpoint[accountPath])
         .toBe(1);
@@ -267,6 +270,7 @@ export async function checkIdleReadBudget(
         {
           sourceSha,
           mode,
+          foreground,
           idle,
           hidden,
           hiddenStreamCount,
@@ -282,10 +286,14 @@ export async function checkIdleReadBudget(
     expect(fixture.boundary.errors).toEqual([]);
     expect(fixture.errors).toEqual([]);
     if (mode === 'candidate') {
-      expect(idle.starts).toBeLessThanOrEqual(60);
-      expect(Object.keys(idle.totalByEndpoint).sort()).toEqual(Object.keys(recurringBudget).sort());
-      for (const [endpoint, count] of Object.entries(idle.totalByEndpoint))
-        expect(count, endpoint).toBeLessThanOrEqual(recurringBudget[endpoint]!);
+      if (foreground === 'prompt') {
+        expect(idle.starts).toBeLessThanOrEqual(60);
+        expect(Object.keys(idle.totalByEndpoint).sort()).toEqual(
+          Object.keys(recurringBudget).sort(),
+        );
+        for (const [endpoint, count] of Object.entries(idle.totalByEndpoint))
+          expect(count, endpoint).toBeLessThanOrEqual(recurringBudget[endpoint]!);
+      }
       expect(hidden.starts).toBe(0);
       expect(hiddenStreamCount).toBe(0);
       expect(returnActivity.totalByEndpoint[accountPath]).toBe(1);
