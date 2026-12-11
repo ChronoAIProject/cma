@@ -89,6 +89,36 @@ class ProfileIdentity(unittest.TestCase):
         self.assertFalse(browser.profile_browser(b''))
 
 
+class SessionShutdown(unittest.TestCase):
+    def test_early_shutdown_preserves_live_browser_manager_status(self):
+        # Run the launcher's EXIT trap before it has recorded a display child.
+        fixture = """
+set -euo pipefail
+source <(sed -n '/^children=()/,/^trap /p' "$1")
+mkfifo manager-ready
+python3 -c '
+import signal, sys
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(int(sys.argv[1])))
+signal.alarm(4)
+with open("manager-ready", "w") as pipe:
+    print("ready", file=pipe)
+signal.pause()
+' "$2" &
+browser_manager=$!
+read -r <manager-ready
+exit 0
+"""
+        for launcher in ("desktop-session.sh", "omarchy/inner-session.sh"):
+            for status in (0, 23):
+                with self.subTest(launcher=launcher, status=status), tempfile.TemporaryDirectory() as tmp:
+                    result = subprocess.run(["bash", "-c", fixture, "launcher", SOURCE / launcher,
+                                             str(status)], cwd=tmp, capture_output=True, text=True, timeout=5)
+                    self.assertEqual(result.returncode, status,
+                                     "early shutdown must preserve the live browser manager's exit status")
+                    if status:
+                        self.assertIn(f"desktop browser manager exited with status {status}", result.stderr)
+
+
 class AdoptedChildren(unittest.TestCase):
     def test_incomplete_scan_never_signals_a_partial_inventory(self):
         with tempfile.TemporaryDirectory() as directory:
