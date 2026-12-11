@@ -3,7 +3,7 @@ use layer2_core::sandbox::AgentStatus;
 
 async fn fixture(client: &Client, name: &str) -> (Arc<MongoSandboxStore>, Sandbox, Vec<Agent>) {
     let store = open(client, name).await;
-    let (parent, agents) = active_pause_fixture(&store, "retire").await;
+    let (parent, agents) = active_home_with_worktrees(&store, "retire").await;
     (store, parent, agents)
 }
 

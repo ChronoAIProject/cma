@@ -47,6 +47,25 @@ pub(super) async fn open(client: &Client, name: &str) -> Arc<MongoSandboxStore> 
     Arc::new(store)
 }
 
+pub(super) async fn active_home_with_worktrees(
+    store: &MongoSandboxStore,
+    suffix: &str,
+) -> (Sandbox, Vec<Agent>) {
+    let (parent, agents) = active_pause_fixture(store, suffix).await;
+    let mut workspace = ready_workspace(&parent, agents[0].workspace_id.as_str(), "project");
+    for agent in &agents {
+        let mut admission = agent_admission(&workspace, &agent.creation_key, agent.id.as_str());
+        admission.agent_id = agent.id.clone();
+        admission.worktree_id = agent.worktree_id.clone();
+        let mut tree = admission.materialize(&workspace).unwrap().worktree;
+        tree.status = WorktreeStatus::Ready;
+        store.create_worktree(tree).await.unwrap();
+        workspace.next_worktree_number += 1;
+    }
+    store.create_workspace(workspace).await.unwrap();
+    (parent, agents)
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn uncontested_durable_pause_commits_receipt_lease_and_parked_agents_then_revives() {

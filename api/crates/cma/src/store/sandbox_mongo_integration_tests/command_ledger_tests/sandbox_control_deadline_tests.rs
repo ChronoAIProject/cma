@@ -32,23 +32,9 @@ async fn check_queued_deadline(command: SandboxControl) {
                 .await
         }
         _ => {
-            let (parent, agents) = crate::store::sandbox_mongo_integration_tests::sandbox_lifecycle_tests::active_pause_fixture(&store, "deadline").await;
-            if command == SandboxControl::Pause {
-                let mut workspace =
-                    ready_workspace(&parent, agents[0].workspace_id.as_str(), "project");
-                for agent in agents {
-                    let mut admission =
-                        agent_admission(&workspace, &agent.creation_key, agent.id.as_str());
-                    admission.agent_id = agent.id;
-                    admission.worktree_id = agent.worktree_id;
-                    let mut tree = admission.materialize(&workspace).unwrap().worktree;
-                    tree.status = WorktreeStatus::Ready;
-                    store.create_worktree(tree).await.unwrap();
-                    workspace.next_worktree_number += 1;
-                }
-                store.create_workspace(workspace).await.unwrap();
-            }
-            parent
+            retained::active_home_with_worktrees(&store, "deadline")
+                .await
+                .0
         }
     };
     let owner = context("owner");
