@@ -212,7 +212,7 @@ it('requires fresh bootstrap proof on refresh and expires both evidence reads to
   );
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(view.result.current.inputAvailability.allowed).toBe(true);
-  await act(() => vi.advanceTimersByTimeAsync(1500));
+  await act(() => vi.advanceTimersByTimeAsync(2000));
   expect(view.result.current.inputAvailability.allowed).toBe(false);
   readAgent.mockImplementation(() => new Promise(() => {}));
   await act(() => vi.advanceTimersByTimeAsync(15500));
@@ -254,7 +254,7 @@ it('switches to normal Active eligibility when bootstrap evidence disappears aft
   );
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(view.result.current.inputAvailability.allowed).toBe(true);
-  await act(() => vi.advanceTimersByTimeAsync(1500));
+  await act(() => vi.advanceTimersByTimeAsync(2000));
   expect(view.result.current.inputAvailability.allowed).toBe(true);
   expect(view.result.current.resourceAvailability.state).toBe('live');
 });
@@ -276,6 +276,8 @@ it.each(['owner', 'client', 'operation', 'Agent', 'unmount'] as const)(
         useSandboxInput(client, agentId, 'sbx_1', true, bootstrap, owner),
       { initialProps: original },
     );
+    await act(async () => {});
+    expect(readAgent).toHaveBeenCalledOnce();
     if (change === 'unmount') view.unmount();
     else
       view.rerender({

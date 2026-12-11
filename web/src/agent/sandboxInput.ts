@@ -1,7 +1,7 @@
-import { TimeoutError, raceWithAbortSignal } from '@cma/client';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { ApiError, TimeoutError, raceWithAbortSignal } from '@cma/client';
+import { useEffect, useMemo, useState } from 'react';
 import { resourceScopeId, useResourceAuthority } from '../data/resourceQuery';
-import { useScheduledRead, type ReadDescriptor } from '../data/readScheduler';
+import { useScheduledRead, type ReadDescriptor, type ReadResult } from '../data/readScheduler';
 import { usePageFocused } from '../data/pageFocus';
 import type { CmaWebClient } from '../api/client';
 import type { AgentDetail, SandboxDetail } from '../api/types';
@@ -16,13 +16,12 @@ import { bootstrapInputAllowed, revivalInputAllowed } from './bootstrap';
 
 const settledMs = 60_000;
 const timeoutMs = 10_000;
+const monotonicNow = () => performance.now();
 type StaleReason = 'revalidating' | 'unavailable';
 interface SandboxReadValue {
   readonly sandbox: SandboxDetail;
   readonly bootstrapAllowed: boolean;
   readonly revivalAllowed: boolean;
-  readonly observedAt: string;
-  readonly expiresAt: number;
 }
 
 export interface SandboxInputAvailability {
@@ -79,14 +78,15 @@ async function readLifecycle(scope: LifecycleScope, lifetime: AbortSignal) {
             }),
       ]);
     });
-    if (sandbox.id !== sandboxId) throw new Error('Sandbox identity did not match the Agent.');
+    if (sandbox.id !== sandboxId)
+      throw new ApiError(409, 'Sandbox identity did not match the Agent.');
     if (
       agent &&
       (agent.id !== agentId ||
         agent.sandbox.id !== sandboxId ||
         (bootstrap && agent.workspace.id !== bootstrap.workspaceId))
     )
-      throw new Error('Agent identity did not match its parent Sandbox.');
+      throw new ApiError(409, 'Agent identity did not match its parent Sandbox.');
     return {
       sandbox,
       bootstrapAllowed:
@@ -147,7 +147,6 @@ export function useSandboxInput(
       bootstrapSandboxId,
     ],
   );
-  const revision = useRef<number | undefined>(undefined);
   const enabled = scope !== undefined && authority.enabled && !authority.session?.aborted;
 
   const descriptor: ReadDescriptor<SandboxReadValue> = {
@@ -169,52 +168,45 @@ export function useSandboxInput(
     resourceClass: 'lifecycle',
     activity: 'idle',
     enabled,
-    read: async (signal) => {
+    read: async (signal, _publish, previous) => {
       if (!scope) throw new DOMException('Read unavailable.', 'AbortError');
       const value = await readLifecycle(scope, signal);
       signal.throwIfAborted();
       const { sandbox } = value;
-      if (revision.current !== undefined && sandbox.revision < revision.current)
+      if (previous && sandbox.revision < previous.value.sandbox.revision)
         throw new Error('Sandbox lifecycle revision moved backwards.');
-      revision.current = sandbox.revision;
       const changing = sandboxRefreshDelay(sandbox) < 5000 || sandbox.lifecycle === undefined;
       const parked = sandboxHasParkedRuntimeUpdate(sandbox);
-      const expiresIn = changing
-        ? 1500 + timeoutMs
-        : parked
-          ? 5000 + timeoutMs
-          : settledMs + timeoutMs;
       return {
-        value: {
-          ...value,
-          observedAt: new Date().toISOString(),
-          expiresAt: performance.now() + expiresIn,
-        },
+        value,
+        observedAt: Date.now(),
+        expiresAt: performance.now() + (changing ? 2000 : parked ? 5000 : settledMs) + timeoutMs,
         activity: changing ? 'pending' : undefined,
         refreshAt: parked ? Date.now() + 5000 : undefined,
       };
     },
   };
   const { observation, readFresh } = useScheduledRead(descriptor);
-  const value =
+  const sample =
     observation.kind === 'ready'
-      ? observation.result.value
+      ? observation.result
       : observation.kind === 'error'
-        ? observation.retained?.value
+        ? observation.retained
         : undefined;
-  const [expired, setExpired] = useState<SandboxReadValue>();
+  const value = sample?.value;
+  const [expired, setExpired] = useState<ReadResult<SandboxReadValue>>();
   useEffect(() => {
-    if (!value) return;
-    const remaining = value.expiresAt - performance.now();
-    const timer = setTimeout(() => setExpired(value), Math.max(0, remaining));
+    if (!sample || sample.expiresAt === undefined) return;
+    const remaining = (sample.expiresAt ?? Infinity) - performance.now();
+    const timer = setTimeout(() => setExpired(sample), Math.max(0, remaining));
     return () => clearTimeout(timer);
-  }, [value, focused]);
-  const overdue = value !== undefined && expired === value;
+  }, [sample, focused]);
+  const overdue =
+    sample !== undefined &&
+    (expired === sample || (sample.expiresAt ?? Infinity) <= monotonicNow());
   const stale = overdue || observation.kind === 'error';
   const staleReason =
-    overdue && observation.kind === 'ready' && observation.refreshing
-      ? 'revalidating'
-      : 'unavailable';
+    overdue && focused && observation.kind === 'ready' ? 'revalidating' : 'unavailable';
 
   return {
     inputAvailability: inputAvailabilityFor(value, stale, staleReason, queueWhileStarting),
@@ -224,7 +216,12 @@ export function useSandboxInput(
       const { value } = await readFresh(signal);
       return inputAvailabilityFor(value, false, undefined, queueWhileStarting);
     },
-    progressObservation: value && { sandbox: value.sandbox, stale, observedAt: value.observedAt },
+    progressObservation: value && {
+      sandbox: value.sandbox,
+      stale,
+      observedAt:
+        sample?.observedAt === undefined ? undefined : new Date(sample.observedAt).toISOString(),
+    },
   };
 }
 

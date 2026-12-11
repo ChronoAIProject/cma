@@ -9,29 +9,38 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it('backs off unchanged readiness with jitter, resets on progress and keeps the lifecycle freshness fence', async () => {
+it('backs off unchanged lifecycle evidence despite fresh observation clocks', async () => {
   vi.useFakeTimers();
-  vi.spyOn(Math, 'random').mockReturnValue(0.5);
   let sandbox = sandboxFixture('reviving');
   const read = vi.fn(async () => sandbox);
   const client = agentClient({ readSandbox: read });
   const hook = renderHook(() => useSandboxInput(client, 'agt_1', 'sbx_1'));
-  await act(() => vi.advanceTimersByTimeAsync(30000));
-  expect(read.mock.calls.length).toBeLessThanOrEqual(8);
+  const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+  await advance(0);
+  expect(read).toHaveBeenCalledTimes(1);
+  const firstObservation = hook.result.current.progressObservation?.observedAt;
+  await advance(2000);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(hook.result.current.progressObservation?.observedAt).not.toBe(firstObservation);
+  await advance(4999);
+  expect(read).toHaveBeenCalledTimes(2);
+  await advance(1);
+  expect(read).toHaveBeenCalledTimes(3);
   expect(hook.result.current.inputAvailability.allowed).toBe(false);
+  await advance(14999);
+  expect(read).toHaveBeenCalledTimes(3);
   sandbox = sandboxFixture();
-  await act(() => vi.advanceTimersByTimeAsync(5500));
+  await advance(1);
+  expect(read).toHaveBeenCalledTimes(4);
   expect(hook.result.current.inputAvailability.allowed).toBe(true);
-  const count = read.mock.calls.length;
-  // Once ready, only the separate steady lifecycle fence remains, never the
-  // fast readiness cadence. It still catches checkpoints/revocation promptly.
-  await act(() => vi.advanceTimersByTimeAsync(10000));
-  expect(read).toHaveBeenCalledTimes(count + 2);
+  await advance(59999);
+  expect(read).toHaveBeenCalledTimes(4);
   read.mockImplementation(() => new Promise(() => {}));
-  await act(() => vi.advanceTimersByTimeAsync(15000));
+  await advance(10001);
+  expect(read).toHaveBeenCalledTimes(5);
   expect(hook.result.current.inputAvailability.allowed).toBe(false);
   expect(hook.result.current.resourceAvailability.state).toBe('unavailable');
-  hook.unmount();
 });
 
 it('does not refetch Sandbox detail for rerenders or a focus storm', async () => {
@@ -67,10 +76,40 @@ it('honors a Sandbox 429 through hide/show cycles without renewing input authori
     hidden.mockReturnValue(false);
     act(() => document.dispatchEvent(new Event('visibilitychange')));
   }
-  await act(() => vi.advanceTimersByTimeAsync(20_499));
+  await act(() => vi.advanceTimersByTimeAsync(19_999));
   expect(read).toHaveBeenCalledTimes(1);
   await act(() => vi.advanceTimersByTimeAsync(1));
   expect(read).toHaveBeenCalledTimes(2);
   expect(hook.result.current.inputAvailability.allowed).toBe(true);
   hook.unmount();
+});
+
+it('fences backwards revisions only within the same Sandbox scope', async () => {
+  vi.useFakeTimers();
+  let revision = 20;
+  const readSandbox = vi.fn(async (id: string) => ({
+    ...sandboxFixture(),
+    id,
+    revision: id === 'sandbox-a' ? revision : 1,
+  }));
+  const client = agentClient({ readSandbox });
+  const hook = renderHook(({ id }) => useSandboxInput(client, 'agent', id), {
+    initialProps: { id: 'sandbox-a' },
+  });
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(hook.result.current.progressObservation?.sandbox.revision).toBe(20);
+  revision = 19;
+  await act(async () => {
+    const signal = new AbortController().signal;
+    await expect(hook.result.current.verifyInput(signal)).rejects.toThrow(
+      /revision moved backwards/,
+    );
+  });
+  expect(hook.result.current.inputAvailability.allowed).toBe(false);
+  hook.rerender({ id: 'sandbox-b' });
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(hook.result.current.progressObservation?.sandbox).toMatchObject({
+    id: 'sandbox-b',
+    revision: 1,
+  });
 });

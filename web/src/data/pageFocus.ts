@@ -4,7 +4,7 @@ import { movingFocusFromPreview } from '../ui/focus';
 
 focusManager.setEventListener((notify) => {
   if (typeof document === 'undefined') return;
-  const visibility = () => notify();
+  const visibility = () => notify(!document.hidden);
   const focus = () => {
     if (!movingFocusFromPreview && !document.hidden) notify();
   };

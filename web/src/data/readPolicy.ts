@@ -44,6 +44,7 @@ export function readInterval<T>(
   if (observation?.kind === 'error') {
     if (readIsDenied(observation.httpStatus)) return false;
     if (observation.retryAt !== undefined) return readDelayUntil(observation.retryAt);
+    if (descriptor.resourceClass === 'lifecycle') return 5000;
     if (!observation.transient && activity === 'idle') return false;
     if (activity !== 'idle') return 5000;
   }

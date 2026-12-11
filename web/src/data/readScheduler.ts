@@ -32,6 +32,8 @@ export interface ReadResult<T> {
   readonly value: T;
   readonly validUntil?: number;
   readonly refreshAt?: number;
+  readonly observedAt?: number;
+  readonly expiresAt?: number;
   readonly activity?: 'pending';
   /** Absolute protocol deadlines for a particular recovery, separate from class cadence. */
   readonly recovery?:
@@ -64,7 +66,11 @@ export interface ReadDescriptor<T> {
   readonly notBefore?: number;
   readonly onHidden?: () => void;
   readonly forgetOnDispose?: boolean;
-  readonly read: (signal: AbortSignal, publish: (partial: T) => void) => Promise<ReadResult<T>>;
+  readonly read: (
+    signal: AbortSignal,
+    publish: (partial: T) => void,
+    previous?: ReadResult<T>,
+  ) => Promise<ReadResult<T>>;
 }
 
 export interface ReadSubscription<T> {
@@ -90,10 +96,11 @@ export function watchRecovery(
     | undefined
   >,
 ) {
-  const subscription = watchRead(
+  return watchRead(
     runtime,
     {
       ...options,
+      forgetOnDispose: true,
       resourceClass: 'conversation',
       activity: 'pending',
       enabled: true,
@@ -115,17 +122,6 @@ export function watchRecovery(
     },
     () => {},
   );
-  return {
-    ...subscription,
-    dispose() {
-      subscription.dispose();
-      const queryKey = scheduledReadKey(options.identity);
-      const query = runtime.queryClient.getQueryCache().find({ queryKey, exact: true });
-      if (query?.getObserversCount() === 0) {
-        runtime.queryClient.removeQueries({ queryKey, exact: true });
-      }
-    },
-  };
 }
 
 interface Sample<T> {
@@ -206,15 +202,19 @@ function readOptions<T>(runtime: ReadRuntime, descriptor: ReadDescriptor<T>) {
       const previous = state()?.data;
       const result = await raceWithAbortSignal(lifetime, () => {
         if (!permitted()) throw new DOMException('Read unavailable', 'AbortError');
-        return descriptor.read(lifetime, (value) => {
-          if (!lifetime.aborted && admitted()) {
-            queryClient.setQueryData<Sample<T>>(queryKey, {
-              result: { value },
-              unchanged: 0,
-              activity: descriptor.activity,
-            });
-          }
-        });
+        return descriptor.read(
+          lifetime,
+          (value) => {
+            if (!lifetime.aborted && admitted()) {
+              queryClient.setQueryData<Sample<T>>(queryKey, {
+                result: { value },
+                unchanged: 0,
+                activity: descriptor.activity,
+              });
+            }
+          },
+          previous?.result,
+        );
       });
       lifetime.throwIfAborted();
       if (!admitted() || expired(result)) throw new DOMException('Read unavailable', 'AbortError');
@@ -242,6 +242,7 @@ function readOptions<T>(runtime: ReadRuntime, descriptor: ReadDescriptor<T>) {
     refetchOnMount: permitted,
     refetchIntervalInBackground: false as const,
     refetchInterval: () => {
+      if (!admitted()) return false;
       const current = state();
       if (!permitted() && floor() > Date.now() && !denied() && !settled())
         return readDelayUntil(floor());
@@ -418,11 +419,12 @@ export function useScheduledRead<T>(descriptor: ReadDescriptor<T>): {
           currentRead.current.onHidden?.();
       },
       enabled,
-      read: (signal: AbortSignal, publish: (value: T) => void) => {
+      forgetOnDispose: descriptor.forgetOnDispose,
+      read: (signal: AbortSignal, publish: (value: T) => void, previous?: ReadResult<T>) => {
         const current = currentRead.current;
         if (current.identity !== identity || !current.enabled)
           throw new DOMException('Read unavailable', 'AbortError');
-        return current.read(signal, publish);
+        return current.read(signal, publish, previous);
       },
     };
     const active = watchRead(runtime, stableDescriptor, (observation) =>
@@ -439,6 +441,7 @@ export function useScheduledRead<T>(descriptor: ReadDescriptor<T>): {
     enabled,
     descriptor.activity,
     descriptor.notBefore,
+    descriptor.forgetOnDispose,
     descriptor.resourceClass,
     authority.session,
   ]);
