@@ -83,7 +83,10 @@ impl PoolTargetReconciler {
         {
             return Ok(false);
         }
-        match observed.op_fence {
+        match observed
+            .op_fence
+            .map(|fence| fence.max(record.last_op_fence))
+        {
             Some(fence) if fence >= record.last_op_fence => Ok(fence == record.last_op_fence),
             // An unchanged reconcile may retain an older provider fence. A stale
             // zero from before a resize can carry that same fence. Read the live pair.
