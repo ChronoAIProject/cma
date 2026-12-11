@@ -84,6 +84,7 @@ fn revive_retains_the_exact_suspended_runtime_and_home() {
 #[test]
 fn revive_after_an_unlaunched_rollback_uses_the_suspended_generation() {
     let mut value = paused_sandbox();
+    value.lifecycle.home_recovery = value.lifecycle.select_home_recovery().unwrap();
     let stopped = value
         .lifecycle
         .suspended_runtime
