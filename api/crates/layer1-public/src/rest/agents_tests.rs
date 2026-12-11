@@ -1108,7 +1108,7 @@ async fn stop_is_idempotent_and_delete_names_the_live_state_conflict() {
     let ready = seeded_agent("agt_stop", AgentStatus::Ready, 2, None);
     insert_agent(&fixture.store, ready.clone(), vec![]).await;
     let delete_path = format!("/api/v1/agents/{}", ready.id);
-    // Ready is live and cannot be deleted. Stopping can be preempted by Delete.
+    // Ready is live and Stopping is unfinished on an Active Sandbox: neither can be deleted.
     let (status, problem) = json_response(
         &fixture.router,
         request(
@@ -1156,8 +1156,7 @@ async fn stop_is_idempotent_and_delete_names_the_live_state_conflict() {
 
     let stopping = fixture.store.get_agent(&ready.id).await.unwrap().unwrap();
     assert_eq!(stopping.status, AgentStatus::Stopping);
-    let stopped_revision = stopping.revision;
-    let deletion = response(
+    let (status, problem) = json_response(
         &fixture.router,
         request(
             Method::DELETE,
@@ -1168,12 +1167,12 @@ async fn stop_is_idempotent_and_delete_names_the_live_state_conflict() {
         ),
     )
     .await;
-    assert_eq!(deletion.0, StatusCode::ACCEPTED);
-    assert!(deletion.1.is_empty());
-    let deleting = fixture.store.get_agent(&ready.id).await.unwrap().unwrap();
-    assert_eq!(deleting.status, AgentStatus::Deleting);
-    assert_eq!(deleting.revision, stopped_revision + 1);
-    assert!(deleting.operation_fence() > stopping.operation_fence());
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(problem["code"], "agent_not_stopped");
+    assert_eq!(
+        fixture.store.get_agent(&ready.id).await.unwrap(),
+        Some(stopping)
+    );
 }
 
 #[tokio::test]
