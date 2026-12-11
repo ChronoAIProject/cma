@@ -1,7 +1,7 @@
 use std::{
     collections::VecDeque,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex,
     },
     time::Duration,
@@ -103,7 +103,7 @@ async fn standing_mongo_cas_preserves_newer_same_revision_lease() {
                     .unwrap(),
                 enforce: false,
             },
-            Arc::new(SyntheticProducer::default()),
+            Arc::new(SyntheticProducer(AtomicUsize::new(0))),
         )
         .unwrap(),
         records: store.sandbox_standing_records().clone_with_type(),

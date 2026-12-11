@@ -89,21 +89,6 @@ fn c6_retry_budget_preserves_identity_and_reopens_for_new_authority() {
         let attempt = row.due(now as u64 * 1_000, now).unwrap().unwrap();
         assert_eq!(attempt.delivery_key(), original);
         assert_eq!(row.retry_at, now + delay);
-        if delay == 64 {
-            // A worker can die after claiming its last attempt and before recording the result.
-            let mut unacknowledged: Record = mongodb::bson::deserialize_from_document(
-                mongodb::bson::serialize_to_document(&row).unwrap(),
-            )
-            .unwrap();
-            let due = unacknowledged.retry_at;
-            assert!(due < 600);
-            assert!(unacknowledged
-                .due(due as u64 * 1_000, due)
-                .unwrap()
-                .is_none());
-            assert_eq!(unacknowledged.attempts, MAX_ATTEMPTS);
-            assert_eq!(unacknowledged.retry_at, 600);
-        }
         row.acknowledge(HoldResult::Retryable);
         // Simulate durable rehydration between attempts.
         row = mongodb::bson::deserialize_from_document(

@@ -74,23 +74,34 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn c5_privacy_strips_an_existing_etag() {
-        let mut response = (StatusCode::OK, Json(json!({"enabled": false}))).into_response();
-        response
-            .headers_mut()
-            .insert(header::ETAG, HeaderValue::from_static("\"synthetic\""));
-        assert!(response.headers().contains_key(header::ETAG));
-        let response = private_no_store(response);
+    async fn private_funding_response_strips_an_existing_etag() {
+        let payload = json!({"enabled": true, "standing": {"standing_revision": "42"}});
+        let supplied_etag = HeaderValue::from_static(r#""fixture-v1""#);
+        let input = (
+            StatusCode::OK,
+            [
+                (header::ETAG, supplied_etag.clone()),
+                (
+                    header::CACHE_CONTROL,
+                    HeaderValue::from_static("public, max-age=60"),
+                ),
+            ],
+            Json(payload.clone()),
+        )
+            .into_response();
+        assert_eq!(input.headers().get(header::ETAG), Some(&supplied_etag));
+
+        let response = private_no_store(input);
         assert_eq!(response.status(), StatusCode::OK);
+        assert!(!response.headers().contains_key(header::ETAG));
         assert_eq!(
             response.headers()[header::CACHE_CONTROL],
             "private, no-store"
         );
-        assert!(!response.headers().contains_key(header::ETAG));
-        let body = to_bytes(response.into_body(), 4096).await.unwrap();
+        let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
         assert_eq!(
-            serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
-            json!({"enabled": false})
+            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+            payload
         );
     }
 

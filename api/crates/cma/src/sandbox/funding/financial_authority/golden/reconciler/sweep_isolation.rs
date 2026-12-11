@@ -1,16 +1,24 @@
-use super::*;
-use tokio::sync::Notify;
 use tracing::instrument::WithSubscriber;
-use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::prelude::*;
 
-struct ReleaseHealthyRead(Arc<Notify>);
+use super::*;
 
-impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for ReleaseHealthyRead {
+struct OwnerOutageConsumed(Arc<tokio::sync::Notify>);
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for OwnerOutageConsumed {
     fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
-        let event = event.metadata();
-        if event.target().ends_with("::funding::reconcile")
-            && *event.level() == tracing::Level::WARN
-        {
+        struct Message(String);
+        impl tracing::field::Visit for Message {
+            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                if field.name() == "message" {
+                    self.0 = format!("{value:?}");
+                }
+            }
+        }
+
+        let mut message = Message(String::new());
+        event.record(&mut message);
+        if message.0.trim_matches('"') == "Sandbox standing observation unavailable" {
             self.0.notify_one();
         }
     }
@@ -76,17 +84,24 @@ async fn c6_sweep_isolates_owner_outage_and_legacy_billing_rows() {
     };
     let now = crate::sandbox::funding::standing::wall_ms().unwrap();
     let eligible = standing(&owner, now, now + 90_000);
-    let outage_observed = Arc::new(Notify::new());
-    let gate = outage_observed.clone();
-    let healthy_subject = owner.subject.clone();
+    let outage_consumed = Arc::new(tokio::sync::Notify::new());
+    let release_healthy = outage_consumed.clone();
+    let failed_subject = unavailable.owner.to_string();
     let route = get(
-        move |Query(query): Query<std::collections::HashMap<String, String>>| async move {
-            if query["owner_subject"] != healthy_subject {
-                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        move |Query(query): Query<std::collections::HashMap<String, String>>| {
+            let release_healthy = release_healthy.clone();
+            let failed_subject = failed_subject.clone();
+            let eligible = eligible.clone();
+            async move {
+                let subject = &query["owner_subject"];
+                if subject == &failed_subject {
+                    return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                }
+                assert_eq!(subject, &eligible.owner_ref.subject);
+                // Release only after the sweep has consumed the failed result.
+                release_healthy.notified().await;
+                ([("cache-control", "no-store")], axum::Json(eligible)).into_response()
             }
-            // Gate success on the reconciler observing the failed result.
-            gate.notified().await;
-            ([("cache-control", "no-store")], axum::Json(eligible)).into_response()
         },
     );
     let (authority, server) = standing_server_for_route(&store, &owner, route).await;
@@ -106,13 +121,9 @@ async fn c6_sweep_isolates_owner_outage_and_legacy_billing_rows() {
         Some(37)
     );
     worker.settle(&healthy, tick).await.unwrap();
-    let subscriber = tracing_subscriber::registry().with(ReleaseHealthyRead(outage_observed));
+    let trace = tracing_subscriber::registry().with(OwnerOutageConsumed(outage_consumed));
     assert_eq!(
-        worker
-            .renew_due(tick)
-            .with_subscriber(subscriber)
-            .await
-            .unwrap(),
+        worker.renew_due(tick).with_subscriber(trace).await.unwrap(),
         8
     );
     assert_eq!(
@@ -126,6 +137,21 @@ async fn c6_sweep_isolates_owner_outage_and_legacy_billing_rows() {
     drop(calls);
     let rows = store.sandbox_standing_records();
     assert_eq!(rows.count_documents(doc! {}).await.unwrap(), 3);
+    let retained = rows
+        .find_one(doc! { "_id": identity(&owner) })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(retained.get_str("observed_at_ms").unwrap(), now.to_string());
+    let failed_owner = OwnerRef {
+        subject: unavailable.owner.to_string(),
+        ..owner.clone()
+    };
+    assert!(rows
+        .find_one(doc! { "_id": identity(&failed_owner) })
+        .await
+        .unwrap()
+        .is_none());
     assert_eq!(
         rows.count_documents(doc! { "_id": { "funding_intent_v2": unavailable.id.as_str() } })
             .await

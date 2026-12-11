@@ -54,7 +54,7 @@ async fn standing_startup_refuses_unreviewed_enforcement_and_shadow_has_no_admis
     );
 
     config.enforce = false;
-    let producer = Arc::new(SyntheticProducer::default());
+    let producer = Arc::new(SyntheticProducer(AtomicUsize::new(0)));
     let shadow = FinancialAuthority::with_client(config, store, |config| {
         StandingClient::with_producer(config, producer)
     })
@@ -235,7 +235,9 @@ async fn standing_server_for_route(
             enforce: false,
         },
         store.clone(),
-        |config| StandingClient::with_producer(config, Arc::new(SyntheticProducer::default())),
+        |config| {
+            StandingClient::with_producer(config, Arc::new(SyntheticProducer(AtomicUsize::new(0))))
+        },
     )
     .unwrap();
     (authority, server)
