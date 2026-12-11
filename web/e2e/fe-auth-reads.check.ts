@@ -167,6 +167,60 @@ test.describe('layout and false-status regressions', () => {
     }
   });
 
+  test('keeps the Sandbox header stable through retry and access revocation', async ({
+    page,
+    baseURL,
+  }) => {
+    await recordLayout(page);
+    const { fixture, close } = await routeSettledConversation(page, baseURL!);
+    const initial = heldResponse();
+    const detail = heldResponse();
+    let accessStatus: 403 | 503 | undefined = 503;
+    await page.route('**/api/v1/resource-access/sandbox/sbx_route', async (route) => {
+      await initial.ready;
+      if (accessStatus === undefined) return route.fallback();
+      await route.fulfill({ status: accessStatus, json: { detail: 'Private upstream details' } });
+    });
+    await page.route('**/api/v1/sandboxes/sbx_route', async (route) => {
+      await detail.ready;
+      await route.fallback();
+    });
+
+    try {
+      await page.goto('/sandboxes/sbx_route');
+      const heading = page.locator('.sandbox-page .page-header h1');
+      const pause = page.getByRole('button', { name: 'Pause', exact: true });
+      await expect(heading).toHaveText('Opening Sandbox');
+      await watchLandmarks(page, ['.sandbox-page .page-header', '.sidebar__navigation']);
+      await wait(250);
+      initial.release();
+      const retry = page.getByRole('button', { name: 'Retry environment check' });
+      await expect(retry).toBeEnabled();
+      await expect(heading).toHaveText('Sandbox unavailable');
+      await expect(pause).toHaveCount(0);
+      accessStatus = undefined;
+      await retry.click();
+      await expect(heading).toHaveText('Opening Sandbox');
+      await expect(pause).toHaveCount(0);
+      detail.release();
+      await expect(heading).toHaveText(fixture.boundary.sandbox.name);
+      await expect(pause).toBeEnabled();
+
+      accessStatus = 403;
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await expect(heading).toHaveText('Sandbox unavailable');
+      await expect(pause).toHaveCount(0);
+      await expect(page.getByText('Private upstream details')).toHaveCount(0);
+      await wait(250);
+      const sandbox = await layoutResult(page);
+      expect(Math.max(...Object.values(sandbox.drift))).toBeLessThanOrEqual(1);
+    } finally {
+      initial.release();
+      detail.release();
+      await close();
+    }
+  });
+
   for (const viewport of visualViewports) {
     for (const theme of themes) {
       test(`records stable landmarks at ${viewport.width}×${viewport.height} in ${theme}`, async ({
