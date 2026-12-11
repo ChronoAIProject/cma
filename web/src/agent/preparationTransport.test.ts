@@ -3,7 +3,7 @@ import { AGENT_DETAIL } from '../test/agent';
 import { workspaceFixture } from '../test/hierarchy';
 import { conversationFromTranscript } from './conversation';
 import type { AgentResourceState } from './controllerTypes';
-import { readPreparation } from './preparationRead';
+import { prepareAgentSnapshot } from './preparationProgress';
 import { harness, json, page } from './transport/controller.fixture';
 import { IdentityChangedError } from './transport/identity';
 
@@ -24,7 +24,7 @@ async function preparing() {
   const select = vi.spyOn(h.client.agentTransport!, 'openForLoad');
   const publish = vi.fn();
   const read = () =>
-    readPreparation(h.client, 'agt_1', new AbortController().signal, state.current, publish);
+    prepareAgentSnapshot(h.client, 'agt_1', new AbortController().signal, state.current, publish);
   return { ...h, session, state, select, publish, read };
 }
 

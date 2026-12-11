@@ -14,18 +14,89 @@ import { watchRecovery, useReadRuntime } from '../data/readScheduler';
 import { useResourceAuthority, resourceScopeId } from '../data/resourceQuery';
 import { retrySchedule } from './transport/readRetry';
 import { WorkspaceReadUnavailable } from '../api/rest/workspaceRead';
-import { readPreparation } from './preparationRead';
+import { loadAgent } from './loadAgent';
+import { loadV2Agent } from './transport/load';
 import { isIdentityChanged } from './transport/identity';
 import { refreshConversation } from './reopenAgent';
-import { readinessDelay, type ReadinessWake } from './readinessWait';
 import { WORKSPACE_READ_RECONNECTING } from './controllerError';
+
+/** Observe startup without repeatedly loading the still-empty conversation. */
+export async function prepareAgentSnapshot(
+  client: CmaWebClient,
+  agentId: string,
+  signal: AbortSignal,
+  current: AgentResourceState,
+  publish: (detail: AgentDetail) => void,
+  onAuthorizedRead?: (startedAt: number) => void,
+) {
+  if (current.status !== 'ready' || current.detail.id !== agentId) return;
+  const lineage = {
+    agentId,
+    workspaceId: current.detail.workspace.id,
+    sandboxId: current.detail.sandbox.id,
+  };
+  let publishPreparation: (() => void) | undefined;
+  // V2 has durable replay for an active first message. Retained legacy tabs
+  // still need their JSON reconciliation while first-message delivery is pending.
+  if (
+    current.detail.status === 'starting' ||
+    (current.v2 !== undefined && current.detail.firstMessage !== undefined)
+  ) {
+    await current.v2?.authorize(signal);
+    signal.throwIfAborted();
+    const startedAt = performance.now();
+    const detail = await client.readAgent(agentId, { signal });
+    signal.throwIfAborted();
+    if (
+      detail.id !== agentId ||
+      detail.workspace.id !== lineage.workspaceId ||
+      detail.sandbox.id !== lineage.sandboxId ||
+      detail.worktree.id !== current.detail.worktree.id
+    )
+      throw new Error('Agent projections changed identity.');
+    onAuthorizedRead?.(startedAt);
+    if (
+      detail.status === current.detail.status &&
+      detail.sandbox.status === current.detail.sandbox.status &&
+      JSON.stringify(detail.firstMessage) === JSON.stringify(current.detail.firstMessage)
+    )
+      return undefined;
+    // Keep the pending preparation view alive during history hydration.
+    if (
+      detail.firstMessage &&
+      !['completed', 'failed', 'recovery_required'].includes(detail.firstMessage.state)
+    )
+      publishPreparation = () => publish(detail);
+  }
+  // Keep the selected transport and journal, with a fresh handle so live replay
+  // restarts at the new snapshot cursor. Loading still checks current authority.
+  if (current.v2 === undefined) {
+    publishPreparation?.();
+    return loadAgent(client, agentId, signal, false, undefined, lineage);
+  }
+  return loadV2Agent(
+    client,
+    agentId,
+    signal,
+    current.v2.forSnapshotRefresh(),
+    false,
+    undefined,
+    lineage,
+    undefined,
+    publishPreparation,
+  );
+}
+
+export function preparationBackoff(attempt: number) {
+  return Math.min(1000 * 2 ** Math.min(attempt, 3), 5000) * (0.9 + Math.random() * 0.2);
+}
 
 type PreparationEvidence =
   | { kind: 'authorized'; startedAt: number }
   | { kind: 'progress'; detail: AgentDetail; startedAt?: number }
   | {
       kind: 'ready';
-      next: NonNullable<Awaited<ReturnType<typeof readPreparation>>>;
+      next: NonNullable<Awaited<ReturnType<typeof prepareAgentSnapshot>>>;
       events: readonly SandboxEvent[];
       startedAt?: number;
     }
@@ -44,7 +115,7 @@ interface Options {
   liveCursor: RefObject<number>;
   hierarchyChanged: RefObject<(() => void) | undefined>;
   onIdentityChange: (error: unknown) => boolean;
-  wake: ReadinessWake;
+  hint?: RefObject<(() => void) | undefined>;
   authority?: { readonly viewerId?: string; readonly authEpoch?: number };
 }
 
@@ -59,7 +130,7 @@ export function usePreparationProgress({
   liveCursor: liveCursorRef,
   hierarchyChanged,
   onIdentityChange,
-  wake,
+  hint,
   authority,
 }: Options) {
   const { viewerId, authEpoch } = authority ?? {};
@@ -98,7 +169,7 @@ export function usePreparationProgress({
         let startedAt: number | undefined;
         try {
           const snapshot = stateRef.current;
-          const next = await readPreparation(
+          const next = await prepareAgentSnapshot(
             client,
             agentId,
             signal,
@@ -110,7 +181,7 @@ export function usePreparationProgress({
             },
           );
           failures = 0;
-          if (!next) return { next: readinessDelay(unchanged++), cooldown: 1000 };
+          if (!next) return { next: preparationBackoff(unchanged++), cooldown: 1000 };
           unchanged = 0;
           events = await readSandboxHistory(client, next.detail.sandbox.id, signal, events);
           publish({ kind: 'ready', next, events, startedAt });
@@ -181,9 +252,9 @@ export function usePreparationProgress({
         }
       },
     );
-    const unsubscribe = wake.subscribe(() => observer.refresh('event'));
+    if (hint) hint.current = () => observer.refresh('event');
     return () => {
-      unsubscribe();
+      if (hint) hint.current = undefined;
       observer.dispose();
     };
   }, [
@@ -197,7 +268,7 @@ export function usePreparationProgress({
     liveCursorRef,
     hierarchyChanged,
     onIdentityChange,
-    wake,
+    hint,
     scope,
     readRuntime,
     authorityContext.subject,

@@ -4,7 +4,6 @@ import * as controlReadiness from './controlReadiness';
 import { useAgentTitle } from './useAgentTitle';
 import { usePreparationProgress } from './preparationProgress';
 import { queueObservationRevision } from './queueObservationRevision';
-import { ReadinessWake } from './readinessWait';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useControllerMode } from './controllerMode';
 import { errorMessage } from './controllerError';
@@ -41,7 +40,7 @@ export function useAgentController(
   const [revision, setRevision] = useState(0);
   const [replayRevision, setReplayRevision] = useState(0);
   const [requestRevision, setRequestRevision] = useState(0);
-  const [readinessWake] = useState(() => new ReadinessWake());
+  const preparationHint = useRef<(() => void) | undefined>(undefined);
   const [state, setState, stateRef] = useRetainedAgentState(client, options.viewerId, agentId);
   const { inputAvailability, resourceAvailability, progressObservation, verifyInput } =
     useSandboxInput(
@@ -195,7 +194,7 @@ export function useAgentController(
     liveCursor,
     hierarchyChanged,
     onIdentityChange,
-    wake: readinessWake,
+    hint: preparationHint,
     authority: options,
   });
   useEffect(() => {
@@ -228,7 +227,7 @@ export function useAgentController(
                 frame.type === 'cma.agent.event' &&
                 frame.data.kind?.type === 'conversation_available'
               )
-                readinessWake.hint();
+                preparationHint.current?.();
               const current = stateRef.current;
               if (current.status !== 'ready' || current.detail.id !== agentId)
                 throw new Error('The Agent view no longer accepts live updates.');
@@ -264,7 +263,6 @@ export function useAgentController(
     setState,
     stateRef,
     onIdentityChange,
-    readinessWake,
     stop,
   ]);
   useLayoutEffect(() => {
