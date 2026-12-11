@@ -1,5 +1,5 @@
 import { useAgentDetailRefresh, useAgentReload } from './detailRefresh';
-import { useHistoryPublication, useOpenAgent } from './historyPublication';
+import { useOpenAgent } from './historyPublication';
 import * as controlReadiness from './controlReadiness';
 import { useAgentTitle } from './useAgentTitle';
 import { usePreparationProgress } from './preparationProgress';
@@ -129,13 +129,11 @@ export function useAgentController(
     reload,
     onIdentityChange,
   });
-  const publishHistory = useHistoryPublication(agentId, setState, hydration, liveCursor);
   useOpenAgent({
     agentId,
     viewerId: options.viewerId,
     client,
     lineage,
-    publishHistory,
     revision,
     setActionError,
     setPending,

@@ -1,11 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  type Dispatch,
-  type RefObject,
-  type SetStateAction,
-} from 'react';
+import { useEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import type { AgentCommand, AgentResourceState } from './controllerTypes';
 import {
   loadAgent,
@@ -14,50 +7,15 @@ import {
   type ReadyAgent,
 } from './loadAgent';
 import type { CmaWebClient } from '../api/client';
-import { watchRead, useReadRuntime, type ReadResult } from '../data/readScheduler';
+import { watchRecovery, useReadRuntime } from '../data/readScheduler';
 import { useResourceAuthority, resourceScopeId } from '../data/resourceQuery';
 import { rateLimitDelay, retrySchedule } from './transport/readRetry';
 import { agentReadFailure, agentReadRetryAt, retainHistoryOnFailure } from './controllerError';
 import { reopenAgent } from './reopenAgent';
 import type { ConversationHydration } from './transport/hydration';
 
-/** History publications reconcile hydration with events already received on the live stream. */
-export function useHistoryPublication(
-  agentId: string | undefined,
-  setState: Dispatch<SetStateAction<AgentResourceState>>,
-  hydration: RefObject<ConversationHydration>,
-  liveCursor: RefObject<number>,
-) {
-  return useCallback(
-    (ready: ReadyAgent, preserveEmpty = false, retainMetadata = false) => {
-      if (agentId === undefined) return;
-      setState((current) => {
-        const conversation =
-          preserveEmpty &&
-          current.status === 'ready' &&
-          ready.conversation.agentCursor === undefined &&
-          ready.conversation.cursor === 0 &&
-          ready.conversation.messages.length === 0
-            ? current.conversation
-            : hydration.current.merge(
-                ready.conversation,
-                agentId,
-                !ready.historyLoading && !ready.historyUnavailable,
-              );
-        liveCursor.current = conversation.cursor;
-        return {
-          status: 'ready',
-          ...(retainMetadata ? retainCurrentMetadata(ready, current) : ready),
-          conversation,
-        };
-      });
-    },
-    [agentId, setState, hydration, liveCursor],
-  );
-}
-
 /** Late history pages carry the opening snapshot, not subsequent resource updates. */
-export function retainCurrentMetadata(ready: ReadyAgent, current: AgentResourceState): ReadyAgent {
+function retainCurrentMetadata(ready: ReadyAgent, current: AgentResourceState): ReadyAgent {
   return current.status === 'ready' &&
     current.v2 === ready.v2 &&
     current.detail.id === ready.detail.id &&
@@ -73,8 +31,7 @@ export function retainCurrentMetadata(ready: ReadyAgent, current: AgentResourceS
 }
 
 type OpeningRead =
-  | { readonly kind: 'partial'; readonly ready: ReadyAgent; readonly preserveEmpty: boolean }
-  | { readonly kind: 'ready'; readonly ready: ReadyAgent }
+  | { readonly kind: 'history'; readonly ready: ReadyAgent; readonly preserveEmpty?: boolean }
   | {
       readonly kind: 'reopened';
       readonly detail: ReadyAgent['detail'];
@@ -88,20 +45,11 @@ type OpeningRead =
       readonly repairHistory: boolean;
     };
 
-function openingResult(value: OpeningRead, retryAt?: number): ReadResult<OpeningRead> {
-  return {
-    value,
-    recovery:
-      retryAt === undefined ? { kind: 'settled' } : { kind: 'pending', nextAt: retryAt, retryAt },
-  };
-}
-
 export function useOpenAgent({
   agentId,
   viewerId,
   client,
   lineage,
-  publishHistory,
   revision,
   setActionError,
   setPending,
@@ -119,7 +67,6 @@ export function useOpenAgent({
   readonly viewerId?: string;
   readonly client: CmaWebClient;
   readonly lineage: AgentLoadLineage | undefined;
-  readonly publishHistory: ReturnType<typeof useHistoryPublication>;
   readonly revision: number;
   readonly setActionError: Dispatch<SetStateAction<string | undefined>>;
   readonly setPending: Dispatch<SetStateAction<AgentCommand | undefined>>;
@@ -165,8 +112,7 @@ export function useOpenAgent({
     setStreamError(undefined);
     setPending(undefined);
     const metadataAtStart = metadataVersion.current;
-    let delivered: OpeningRead | undefined;
-    const observer = watchRead(
+    const observer = watchRecovery<OpeningRead>(
       readRuntime,
       {
         identity: [
@@ -182,85 +128,86 @@ export function useOpenAgent({
           lineage?.sandboxId ?? (reopening ? retained.detail.sandbox.id : null),
           reopening ? retained.v2 !== undefined : false,
         ],
-        resourceClass: 'conversation',
-        activity: 'pending',
-        enabled: true,
-        forgetOnDispose: true,
         notBefore: agentReadRetryAt(retained) || (repairing ? Date.now() + 5000 : undefined),
-        read: async (signal, publish, previous): Promise<ReadResult<OpeningRead>> => {
-          const last = previous?.value;
-          const repairHistory =
-            repairing ||
-            (last?.kind === 'failed' && last.repairHistory) ||
-            (last?.kind === 'ready' && last.ready.historyUnavailable === true);
-          const failures = last?.kind === 'failed' ? last.failures + 1 : 1;
-          const operation = new AbortController();
-          const lifetime = AbortSignal.any([signal, operation.signal]);
-          let partial = false;
-          const publishPartial = (ready: ReadyAgent, preserveEmpty: boolean) => {
-            partial = true;
-            publish({ kind: 'partial', ready, preserveEmpty });
-          };
-          try {
-            if (reopening && !repairHistory) {
-              const { detail, workspace } = await reopenAgent(client, retained, lifetime, lineage);
-              return openingResult({ kind: 'reopened', detail, workspace });
-            }
-            const ready = await loadAgent(
-              client,
-              agentId,
-              lifetime,
-              !repairHistory,
-              repairHistory ? undefined : (ready) => publishPartial(ready, false),
-              lineage,
-              repairHistory ? undefined : (ready) => publishPartial(ready, true),
-            );
-            return openingResult(
-              { kind: 'ready', ready },
-              ready.historyUnavailable ? Date.now() + 5000 : undefined,
-            );
-          } catch (error) {
-            signal.throwIfAborted();
-            operation.abort();
-            let retryAt: number | undefined;
-            if (transientReadFailure(error)) {
-              const delay = repairHistory
-                ? rateLimitDelay(
-                    error,
-                    Math.min(5000 * 2 ** Math.min(failures, 3), 30_000),
-                    failures,
-                  )
-                : retrySchedule(error, failures).next;
-              retryAt = Date.now() + delay;
-            }
-            return openingResult(
-              {
-                kind: 'failed',
-                error,
-                retryAt,
-                failures,
-                repairHistory: repairHistory || partial || reopening,
-              },
-              retryAt,
-            );
-          }
-        },
       },
-      (observation) => {
-        if (observation.kind !== 'ready') return;
-        const value = observation.result.value;
-        if (value === delivered) return;
-        delivered = value;
+      async (signal, publish, last) => {
+        const repairHistory =
+          repairing ||
+          (last?.kind === 'failed' && last.repairHistory) ||
+          (last?.kind === 'history' && last.ready.historyUnavailable === true);
+        const failures = last?.kind === 'failed' ? last.failures + 1 : 1;
+        const operation = new AbortController();
+        const lifetime = AbortSignal.any([signal, operation.signal]);
+        let partial = false;
+        const publishPartial = (ready: ReadyAgent, preserveEmpty: boolean) => {
+          partial = true;
+          publish({ kind: 'history', ready, preserveEmpty });
+        };
+        try {
+          if (reopening && !repairHistory) {
+            const { detail, workspace } = await reopenAgent(client, retained, lifetime, lineage);
+            publish({ kind: 'reopened', detail, workspace });
+            return;
+          }
+          const ready = await loadAgent(
+            client,
+            agentId,
+            lifetime,
+            !repairHistory,
+            repairHistory ? undefined : (ready) => publishPartial(ready, false),
+            lineage,
+            repairHistory ? undefined : (ready) => publishPartial(ready, true),
+          );
+          publish({ kind: 'history', ready });
+          if (ready.historyUnavailable) return { next: 5000, cooldown: 5000, failed: true };
+        } catch (error) {
+          signal.throwIfAborted();
+          operation.abort();
+          const delay = transientReadFailure(error)
+            ? repairHistory
+              ? rateLimitDelay(error, Math.min(5000 * 2 ** Math.min(failures, 3), 30_000), failures)
+              : retrySchedule(error, failures).next
+            : undefined;
+          publish({
+            kind: 'failed',
+            error,
+            retryAt: delay === undefined ? undefined : Date.now() + delay,
+            failures,
+            repairHistory: repairHistory || partial || reopening,
+          });
+          if (delay !== undefined) return { next: delay, cooldown: delay, failed: true };
+        }
+      },
+      (value) => {
         const preserveMetadata = metadataVersion.current !== metadataAtStart;
         switch (value.kind) {
-          case 'partial':
-            publishHistory(value.ready, value.preserveEmpty, preserveMetadata);
-            break;
-          case 'ready':
-            if (!value.ready.historyUnavailable)
+          case 'history': {
+            const { ready, preserveEmpty } = value;
+            if (!ready.historyLoading && !ready.historyUnavailable)
               loaded.current = { client, agentId, revision, lineage };
-            publishHistory(value.ready, false, preserveMetadata);
+            setState((current) => {
+              const snapshot = ready.conversation;
+              const conversation =
+                preserveEmpty &&
+                current.status === 'ready' &&
+                snapshot.agentCursor === undefined &&
+                snapshot.cursor === 0 &&
+                snapshot.messages.length === 0
+                  ? current.conversation
+                  : hydration.current.merge(
+                      snapshot,
+                      agentId,
+                      !ready.historyLoading && !ready.historyUnavailable,
+                    );
+              liveCursorRef.current = conversation.cursor;
+              return {
+                status: 'ready',
+                ...(preserveMetadata ? retainCurrentMetadata(ready, current) : ready),
+                conversation,
+              };
+            });
             break;
+          }
           case 'reopened':
             loaded.current = { client, agentId, revision, lineage };
             if (!preserveMetadata)
@@ -294,7 +241,6 @@ export function useOpenAgent({
     client,
     lineage,
     metadataVersion,
-    publishHistory,
     readRuntime,
     revision,
     setActionError,
