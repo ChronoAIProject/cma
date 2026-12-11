@@ -124,7 +124,7 @@ pub(in crate::store) async fn qualify(
     let unsettled = majority_collection::<Document>(db, OUTBOX_DEBTS)
         .find_one(doc! {
             "sandbox_id": sandbox.id.as_str(),
-            "$or": [{"owner_id": {"$ne": sandbox.owner.as_str()}}, {"status": {"$ne": "settled"}}],
+            "status": {"$ne": "settled"},
         })
         .projection(doc! {"_id": 1})
         .session(&mut *session)
