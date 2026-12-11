@@ -71,6 +71,10 @@ class DesktopRecovery(unittest.TestCase):
         self.source = m.OMARCHY_DESKTOP_SOURCE
         self.assertTrue(m.absent(self.plan(), self.live))
 
+    def test_pre_diagnostic_omarchy_launcher_keeps_recovery_authority(self):
+        self.source = "4544b0e5e66adfebc4da6d13a42e79c51133c72488fc8be5d41bf4e64e8948a3"
+        self.assertTrue(m.absent(self.plan(), self.live))
+
     def test_retained_omarchy_launcher_keeps_recovery_authority(self):
         self.source = "b2b88eaf39c2bf6e6018e2a6185d5461cbaabe1f66fa76562c898c24914af609"
         self.assertTrue(m.absent(self.plan(), self.live))
