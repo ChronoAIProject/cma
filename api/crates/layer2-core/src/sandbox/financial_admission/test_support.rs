@@ -37,7 +37,10 @@ impl ScriptedStanding {
 #[async_trait::async_trait]
 impl FinancialAdmission for ScriptedStanding {
     async fn require_current(&self, payer: FinancialPayer<'_>, action: SpendingAction) -> Decision {
-        self.calls.lock().unwrap().push((payer.subject().clone(), action));
+        self.calls
+            .lock()
+            .unwrap()
+            .push((payer.subject().clone(), action));
         self.decisions
             .lock()
             .unwrap()

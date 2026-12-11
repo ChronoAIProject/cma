@@ -442,7 +442,7 @@ impl SandboxService {
             super::financial_admission::FinancialPayer::Person(&caller.subject),
             SpendingAction::CreateSandbox,
         )
-            .await?;
+        .await?;
         let result = self
             .store
             .admit_catalogue_sandbox(admission)

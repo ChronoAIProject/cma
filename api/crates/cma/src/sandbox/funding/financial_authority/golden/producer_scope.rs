@@ -2,8 +2,7 @@ use axum::{extract::Form, http::HeaderMap, routing::post};
 
 use super::*;
 use crate::{
-    config::SandboxBillingConfig,
-    producer_token::oauth::tests::issued,
+    config::SandboxBillingConfig, producer_token::oauth::tests::issued,
     sandbox::funding::standing::wall_ms,
 };
 
@@ -65,13 +64,17 @@ async fn production_standing_requests_only_the_standing_oauth_scope() {
             }
         },
     );
-    let router = Router::new()
-        .route("/oauth/token", oauth)
-        .route("/api/v1/billing/sandboxes/account-standing", account_standing);
+    let router = Router::new().route("/oauth/token", oauth).route(
+        "/api/v1/billing/sandboxes/account-standing",
+        account_standing,
+    );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base_url = format!("http://{}/api/v1/billing/sandboxes/", listener.local_addr().unwrap())
-        .parse()
-        .unwrap();
+    let base_url = format!(
+        "http://{}/api/v1/billing/sandboxes/",
+        listener.local_addr().unwrap()
+    )
+    .parse()
+    .unwrap();
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     let client = StandingClient::new(SandboxFinancialConfig {
         producer: SandboxBillingConfig {
@@ -85,7 +88,9 @@ async fn production_standing_requests_only_the_standing_oauth_scope() {
         },
         issuer: owner.issuer.clone(),
         checkout_base: "https://identity.example".parse().unwrap(),
-        return_url: "https://cma.example/usage?billing_return=1".parse().unwrap(),
+        return_url: "https://cma.example/usage?billing_return=1"
+            .parse()
+            .unwrap(),
         enforce: false,
     })
     .unwrap();

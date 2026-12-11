@@ -5,7 +5,9 @@ use std::{
 };
 
 use layer2_core::{
-    resource_access::{ResourceAccessStore, ResourceAccessStoreError, ResourceOwner, ResourceTarget},
+    resource_access::{
+        ResourceAccessStore, ResourceAccessStoreError, ResourceOwner, ResourceTarget,
+    },
     sandbox::financial_admission::{
         hold::{HoldIntent, HoldStanding},
         FinancialAdmission, FinancialAdmissionError, FinancialPayer, RestrictionReason,
@@ -199,7 +201,9 @@ impl FinancialAuthority {
         if &snapshot.lineage.sandbox.owner != expected_owner {
             return Ok(None);
         }
-        let scope = snapshot.scope(&target).map_err(|_| StandingError::Invalid)?;
+        let scope = snapshot
+            .scope(&target)
+            .map_err(|_| StandingError::Invalid)?;
         let (subject, kind) = match scope.owner {
             ResourceOwner::Person { subject } => (subject, OwnerKind::User),
             ResourceOwner::Organization { subject } => (subject, OwnerKind::Organization),

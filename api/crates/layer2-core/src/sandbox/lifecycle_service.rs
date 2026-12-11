@@ -207,7 +207,7 @@ impl SandboxService {
             },
             SpendingAction::ResumeSandbox,
         )
-            .await?;
+        .await?;
         let command = SandboxLifecycleCommand::revive(
             id.clone(),
             caller.subject.clone(),

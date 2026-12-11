@@ -182,7 +182,10 @@ async fn shadow_sweep_filters_sandboxes_and_wraps_without_repeating_recent_reads
     let client = Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
         .await
         .unwrap();
-    let name = format!("cma_standing_shadow_pages_{}", uuid::Uuid::new_v4().simple());
+    let name = format!(
+        "cma_standing_shadow_pages_{}",
+        uuid::Uuid::new_v4().simple()
+    );
     let database = client.database(&name);
     let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
     let sandboxes = database.collection::<Document>("sandboxes");
@@ -387,8 +390,12 @@ async fn organization_standing_fences_paid_admission_and_hold_delivery() {
         .lock()
         .unwrap()
         .extend([HoldResult::AlreadyApplied, HoldResult::AlreadyApplied]);
-    let worker = StandingReconciler::new(Arc::new(NoopFundingAdapter), authority, Some(port.clone()));
-    worker.renew_due(std::time::SystemTime::now()).await.unwrap();
+    let worker =
+        StandingReconciler::new(Arc::new(NoopFundingAdapter), authority, Some(port.clone()));
+    worker
+        .renew_due(std::time::SystemTime::now())
+        .await
+        .unwrap();
     let calls = port.calls.lock().unwrap().clone();
     assert_eq!(calls.len(), 2);
     for (sandbox, action) in [

@@ -64,10 +64,7 @@ async fn c6_delivery_revalidates_owner_runtime_sandbox_revision_and_account_revi
     let replies = Arc::new(SyncMutex::new(VecDeque::from([current])));
     let (authority, server) = standing_server(&store, &owner, replies.clone()).await;
     authority.refresh(&owner, None).await.unwrap();
-    let (_, observation) = authority
-        .refresh_if_due(&owner, true)
-        .await
-        .unwrap();
+    let (_, observation) = authority.refresh_if_due(&owner, true).await.unwrap();
     let intent = observation.unwrap().hold_for(&sandbox, now).unwrap();
     let reference = ObservationRef {
         account_record_id: identity(&owner),
@@ -233,10 +230,7 @@ async fn c6_unacknowledged_sixth_attempt_stops_delivery_until_lease_renewal() {
     let replies = Arc::new(SyncMutex::new(VecDeque::from([first, renewed.clone()])));
     let (authority, server) = standing_server(&store, &owner, replies).await;
     authority.refresh(&owner, None).await.unwrap();
-    let (_, observation) = authority
-        .refresh_if_due(&owner, true)
-        .await
-        .unwrap();
+    let (_, observation) = authority.refresh_if_due(&owner, true).await.unwrap();
     let observation = observation.unwrap();
 
     let worker = StandingReconciler::new(Arc::new(NoopFundingAdapter), authority.clone(), None);
@@ -280,10 +274,7 @@ async fn c6_unacknowledged_sixth_attempt_stops_delivery_until_lease_renewal() {
     assert_eq!(exhausted.delivery.result, Some(HoldResult::Retryable));
 
     authority.refresh(&owner, None).await.unwrap();
-    let (_, observation) = authority
-        .refresh_if_due(&owner, true)
-        .await
-        .unwrap();
+    let (_, observation) = authority.refresh_if_due(&owner, true).await.unwrap();
     restarted
         .stage(&sandbox.id, &observation.unwrap(), retry_at)
         .await

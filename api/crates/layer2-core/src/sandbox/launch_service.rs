@@ -47,7 +47,7 @@ impl SandboxService {
             },
             SpendingAction::ResumeSandbox,
         )
-            .await?;
+        .await?;
         self.schedule_launch_command(SandboxLaunchCommand::revive(
             id.clone(),
             caller.subject.clone(),

@@ -1,7 +1,10 @@
 //! Server-created, parent-bound input provenance. Source adapters own the opaque
 //! proof schema and revalidate it; ordinary client messages cannot provide it.
 use super::*;
-use crate::sandbox::{financial_admission::{FinancialPayer, SpendingAction}, AgentOperationError};
+use crate::sandbox::{
+    financial_admission::{FinancialPayer, SpendingAction},
+    AgentOperationError,
+};
 use crate::{
     ids::{AgentCommandId, AgentResponseId},
     resource_access::{CallerContext, ResourceCapability, ResourceTarget},
