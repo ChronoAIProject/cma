@@ -91,7 +91,7 @@ async fn absent_reader_and_repeated_readiness_create_no_authority_or_namespace()
         assert!(command.contains_key("find") || command.contains_key("listCollections"));
         if command.contains_key("find") {
             assert_eq!(command.get_str("find").unwrap(), SETTINGS);
-            assert_eq!(command.get_i64("limit").unwrap(), 3);
+            assert_eq!(command.get_i64("limit").unwrap(), 4);
             assert_eq!(command["readConcern"]["level"].as_str(), Some("snapshot"));
         }
     }

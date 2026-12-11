@@ -29,8 +29,10 @@ impl CompletenessReceipt {
         self.statement_id == attempt.id
             && self.statement_digest == attempt.digest
             && self.custody == "persisted"
-            && uuid::Uuid::parse_str(&self.receipt_id)
-                .is_ok_and(|id| id.get_version_num() == 4 && id.to_string() == self.receipt_id)
+            && !self.receipt_id.is_empty()
+            && self.receipt_id.len() <= 256
+            && self.receipt_id.trim() == self.receipt_id
+            && !self.receipt_id.chars().any(char::is_control)
             && self.accepted_at_ms.parse::<u64>().is_ok_and(|value| {
                 value > 0 && value <= i64::MAX as u64 && value.to_string() == self.accepted_at_ms
             })

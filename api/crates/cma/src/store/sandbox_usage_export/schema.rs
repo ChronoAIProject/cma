@@ -72,9 +72,43 @@ async fn changes(database: &Database) -> Result<Vec<Change>, &'static str> {
 }
 
 pub(in crate::store) async fn pending(database: &Database) -> Result<usize, &'static str> {
+    // The additive DDL is shared by both envelopes. Starting capture also
+    // checks the durable writer floor, under the serving role.
+    pending_for_reader(database, true).await
+}
+
+pub(super) async fn pending_for_reader(
+    database: &Database,
+    accepts_v2: bool,
+) -> Result<usize, &'static str> {
     let pending = changes(database).await?.len();
-    crate::store::schema::index_contract_v1::require_binding_versions(database, COLLECTIONS)
+    if accepts_v2 {
+        for &name in &[CAPTURES, OUTBOX] {
+            let unsupported = doc! {"$expr":{"$or":[
+                {"$ne":[{"$type":"$document_schema_version"},"long"]},
+                {"$not":[{"$in":["$document_schema_version",[1_i64,2_i64]]}]}
+            ]}};
+            if database
+                .collection::<Document>(name)
+                .find_one(unsupported)
+                .projection(doc! {"_id":1})
+                .max_time(std::time::Duration::from_secs(5))
+                .await
+                .map_err(|_| "usage version inspection unavailable")?
+                .is_some()
+            {
+                return Err("usage document schema incompatible");
+            }
+        }
+        crate::store::schema::index_contract_v1::require_binding_versions(
+            database,
+            &[EVIDENCE, STREAMS, INVENTORY],
+        )
         .await?;
+    } else {
+        crate::store::schema::index_contract_v1::require_binding_versions(database, COLLECTIONS)
+            .await?;
+    }
     Ok(pending)
 }
 
