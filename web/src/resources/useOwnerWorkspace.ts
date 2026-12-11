@@ -51,14 +51,9 @@ export function useOwnerWorkspace(client: CmaWebClient, workspaceId: string, rev
         }),
         signal,
       );
-      const sample = sandboxLifecycleSample(
-        sandbox,
-        ['preparing', 'removing'].includes(workspace.status),
-      );
       return {
         value: { workspace, sandbox },
-        ...sample,
-        refreshAt: sample.activity === 'pending' ? sample.refreshAt : Date.now() + 5000,
+        ...sandboxLifecycleSample(sandbox, ['preparing', 'removing'].includes(workspace.status)),
       };
     },
   });
