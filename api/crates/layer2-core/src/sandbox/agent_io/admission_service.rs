@@ -82,7 +82,7 @@ pub struct AgentCommandService {
     cancel_wake: Option<Arc<tokio::sync::Notify>>,
     model_credit_required: bool,
     model_funding: Option<Arc<crate::sandbox::model_credit::AgentTurnFunding>>,
-    financial_admission: Option<Arc<dyn FinancialAdmission>>,
+    pub(super) financial_admission: Option<Arc<dyn FinancialAdmission>>,
 }
 
 impl AgentCommandService {

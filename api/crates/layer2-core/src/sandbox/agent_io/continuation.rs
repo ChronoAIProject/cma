@@ -1,6 +1,7 @@
 //! Server-created, parent-bound input provenance. Source adapters own the opaque
 //! proof schema and revalidate it; ordinary client messages cannot provide it.
 use super::*;
+use crate::sandbox::{financial_admission::SpendingAction, AgentOperationError};
 use crate::{
     ids::{AgentCommandId, AgentResponseId},
     resource_access::{CallerContext, ResourceCapability, ResourceTarget},
@@ -147,13 +148,24 @@ impl AgentCommandService {
         let funding = self.require_model_credit(&request.envelope.command);
         let result = self
             .with_authority_bound(&authorized, ResourceCapability::Interact, async {
-                if let Err(error) = funding {
-                    return self
+                if funding.is_err() || self.financial_admission.is_some() {
+                    if let Some(existing) = self
                         .store
                         .get_admitted_command(&request.scope(), &request.key_sha256)
                         .await?
-                        .map(|record| CommandReservationResult::Existing(Box::new(record)))
-                        .ok_or(CommandAdmissionError::Input(error));
+                    {
+                        return Ok(CommandReservationResult::Existing(Box::new(existing)));
+                    }
+                    funding?;
+                }
+                if let Some(financial) = &self.financial_admission {
+                    financial
+                        .require_current(
+                            &authorized.snapshot.lineage.sandbox.owner,
+                            SpendingAction::ContinueCompute,
+                        )
+                        .await
+                        .map_err(AgentOperationError::Financial)?;
                 }
                 Ok(self.store.reserve_command(request.clone()).await?)
             })
