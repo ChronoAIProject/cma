@@ -320,6 +320,7 @@ impl MongoWarmPoolV2Store {
         {
             return Ok(ExistingResizeOutcome::NotWritable(current.target.status));
         }
+        let mut selection_seq = None;
         if override_replicas.is_some()
             && matches!(
                 current.target.status,
@@ -329,22 +330,25 @@ impl MongoWarmPoolV2Store {
             let lane = self.admin_lane(tx, current.target.lane()).await?;
             if lane.active_default_pool_id.as_deref() == Some(req.pool_id.as_str()) {
                 if current.target.operator_replicas != Some(replicas) {
-                    self.write_selection(
-                        tx,
-                        &lane,
-                        &req.pool_id,
-                        &current.image,
-                        replicas,
-                        req.now_ms,
-                    )
-                    .await?;
+                    // The selected target carries the sequence its selection writes, as on create.
+                    selection_seq = Some(
+                        self.write_selection(
+                            tx,
+                            &lane,
+                            &req.pool_id,
+                            &current.image,
+                            replicas,
+                            req.now_ms,
+                        )
+                        .await?,
+                    );
                 }
             } else if replicas > 0 || current.target.mode != WarmPoolMode::OperatorCustom {
                 return Ok(ExistingResizeOutcome::NotWritable(current.target.status));
             }
         }
         match self
-            .apply_resize_in_session(tx, req, &current, replicas, pending, None)
+            .apply_resize_in_session(tx, req, &current, replicas, pending, selection_seq)
             .await?
         {
             Some(updated) => Ok(ExistingResizeOutcome::Updated(Box::new(updated))),
