@@ -9,6 +9,7 @@ import { feedbackExamples } from './feedback';
 import { overlayExamples } from './overlays';
 import { iconExamples } from './icons';
 import { FoundationPage, foundationExamples } from './foundation';
+import type { Example } from './example';
 import '../styles/tokens.css';
 import '../styles/design-platform.css';
 import '../styles/effects-typography.css';
@@ -17,6 +18,10 @@ import '../styles/base.css';
 import '../styles/components.css';
 import styles from './catalogue.module.css';
 
+const discovered = import.meta.glob<{ group: string; examples: readonly Example[] }>(
+  './*/examples.tsx',
+  { eager: true },
+);
 const groups = [
   { label: 'Page foundation', examples: foundationExamples },
   { label: 'Controls', examples: controlExamples },
@@ -24,11 +29,16 @@ const groups = [
   { label: 'Overlays', examples: overlayExamples },
   { label: 'Status and layout', examples: feedbackExamples },
   { label: 'Assets', examples: iconExamples },
+  ...Object.values(discovered).map(({ group, examples }) => ({ label: group, examples })),
 ];
 
 function Catalogue() {
   const [theme, setTheme] = useState(initialTheme);
   useDocumentTitle('Component catalogue', 'task');
+  const focusedName = new URLSearchParams(window.location.search).get('example');
+  const focused = groups
+    .flatMap(({ examples }) => examples)
+    .find(({ name }) => name === focusedName);
 
   function selectTheme(next: 'light' | 'dark') {
     const url = new URL(window.location.href);
@@ -43,6 +53,17 @@ function Catalogue() {
     const id = window.location.hash.slice(1);
     document.getElementById(id)?.scrollIntoView();
   }, []);
+
+  if (focused) {
+    const Sample = focused.render;
+    return (
+      <main className={styles['catalogue']}>
+        <section id={focused.name} aria-label={focused.name}>
+          <Sample />
+        </section>
+      </main>
+    );
+  }
 
   return (
     <main className={styles['catalogue']}>
