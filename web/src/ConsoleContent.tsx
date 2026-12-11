@@ -1,6 +1,6 @@
 import { AgentAccessPending } from './agent/AgentAccessPending';
 import { ComputerContext } from './agent/environment/context';
-import { AgentSurface, Documents, SharedAgent, TriggerPublisherPage } from './ConsolePages';
+import { AgentSurface, Documents, SharedAgent } from './ConsolePages';
 import { BotManagement } from './BotManagement';
 import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useCmaClient, useOperatorClient, usePublisherClient } from './api/context';
@@ -24,12 +24,19 @@ import { useViewArrival } from './ui/arrivalMotion';
 import { DeliverablePreviewFrame as AppFrame } from './agent/DeliverablePreviewFrame';
 import { Sidebar } from './shell/Sidebar';
 import { ManagerNavigation, useEnvironmentNavigation } from './shell/ManagerNavigation';
-import { navigationAgent, useNavigation } from './shell/navigation';
+import { navigationAgent } from './shell/navigation';
+import { useConsoleNavigation } from './data/navigation';
 import { SandboxPage } from './sandbox/SandboxPage';
 import { useResourceActions } from './ResourceActions';
 import { consoleLinks } from './ConsoleLinks';
 import { ShellCommandMenu } from './shell/ShellCommandMenu';
-import { ConsoleNotices, NotFoundView, UnavailableView, useConsoleTitle } from './ConsoleViews';
+import {
+  consoleManagesTitle,
+  ConsolePublisherView,
+  NotFoundView,
+  useConsoleFeedback,
+  useConsoleTitle,
+} from './ConsoleViews';
 import { ConsoleLanding } from './ConsoleLanding';
 import { managerAccess } from './auth/accessPolicy';
 import { useTaskPreparationHandoff } from './preparation/TaskPreparationHandoff';
@@ -75,7 +82,6 @@ export function ConsoleContent({
   const positions = useMemo(() => new AgentViewPositions(user.id), [user.id]);
   const viewPosition = useMemo(() => positions.forAgent(selectedAgent), [positions, selectedAgent]);
   const [artifactPublicationScope] = useState(() => new ArtifactPublicationScope());
-  const [revision, setRevision] = useState(0);
   const client = useCmaClient();
   const computerScope = { client, subject: user.id, agentId: selectedAgent, authEpoch };
   const computerObservation = useConsoleComputerObservation(
@@ -96,13 +102,12 @@ export function ConsoleContent({
   const operator = useOperatorClient();
   const publisher = usePublisherClient();
   const usagePrincipal = useReportOwner(user.id, user.capabilities, authEpoch);
-  const navigation = useNavigation(client);
-  const refreshNavigation = navigation.refresh;
-  useEffect(refreshNavigation, [hierarchyRevision, refreshNavigation, settlements]);
-  const refresh = useCallback(() => {
-    refreshNavigation();
-    setRevision((value) => value + 1);
-  }, [refreshNavigation]);
+  const { navigation, revision, refresh, revise } = useConsoleNavigation(
+    client,
+    hierarchyRevision,
+    visible,
+    settlements,
+  );
   const located = navigationAgent(navigation, route.kind === 'agent' ? route.agentId : undefined);
   const agent = useAgentController(client, personalAgentId, {
     viewerId: user.id,
@@ -147,6 +152,14 @@ export function ConsoleContent({
     authEpoch,
     navigation,
   );
+  useConsoleFeedback({
+    viewerId: user.id,
+    authEpoch,
+    route,
+    error: actions.error,
+    fileDownload,
+    active: visible && !accessUncertain,
+  });
   const environments = useEnvironmentNavigation(
     navigation,
     actions.deletingSandboxIds,
@@ -176,7 +189,7 @@ export function ConsoleContent({
         shareId={route.shareId}
         owner={user.id}
         onScope={setNavigationScope}
-        onRefresh={refreshNavigation}
+        onRefresh={navigation.refresh}
         onNavigate={onNavigate}
       />
     ) : route.kind === 'inventory' ? (
@@ -282,20 +295,12 @@ export function ConsoleContent({
         bindingDiagnostics={user.bindingDiagnostics === true}
       />
     ) : route.kind === 'triggers' || route.kind === 'trigger' || route.kind === 'trigger_embed' ? (
-      publisher !== undefined && !user.visitor && user.capabilities.includes('publish_triggers') ? (
-        <TriggerPublisherPage
-          client={publisher}
-          owner={user.id}
-          triggerId={route.kind === 'triggers' ? undefined : route.triggerId}
-          view={route.kind === 'trigger_embed' ? 'embed' : 'wizard'}
-          onNavigate={onNavigate}
-        />
-      ) : (
-        <UnavailableView
-          title="Publishing unavailable"
-          reason="Your account cannot publish Trigger links. Ask your CMA administrator for publishing access."
-        />
-      )
+      <ConsolePublisherView
+        publisher={publisher}
+        user={user}
+        route={route}
+        onNavigate={onNavigate}
+      />
     ) : route.kind === 'not_found' ? (
       <NotFoundView />
     ) : (
@@ -310,12 +315,12 @@ export function ConsoleContent({
           visible,
           navigation: scope.ready && navigationScope === '' ? navigation : undefined,
           scope: navigationScope,
-          onRetry: refreshNavigation,
+          onRetry: navigation.refresh,
           onNavigate,
           onSetupHandoff: taskPreparation.retain,
         }}
         onCreated={(target) => {
-          setRevision((value) => value + 1);
+          revise();
           onNavigate(target);
         }}
       />
@@ -428,7 +433,6 @@ export function ConsoleContent({
                 deletingSandboxIds={actions.deletingSandboxIds}
                 onViewDeletion={actions.viewDeletion}
                 onViewAllDeletions={actions.viewAllDeletionReceipts}
-                deletionNotice={actions.environmentNotice}
                 onNavigate={(next) => {
                   if (next.kind !== 'usage') onSidebarNavigate();
                   onNavigate(next);
@@ -474,15 +478,9 @@ export function ConsoleContent({
               canOpenOperations={canOpenOperations(user.capabilities)}
             />
             {actions.notice}
-            {route.kind !== 'agent' ? actions.deletionStatusButton : null}
-            <ConsoleNotices error={actions.error} fileDownload={fileDownload} />
             <RouteBoundary
               route={route}
-              managesTitle={
-                route.kind === 'document'
-                  ? 'initial'
-                  : route.kind !== 'agent' && route.kind !== 'sandbox'
-              }
+              managesTitle={consoleManagesTitle(route)}
               fallback={openingPreparationFallback(taskPreparation.operation, {
                 client,
                 viewerId: user.id,

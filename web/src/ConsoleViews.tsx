@@ -1,13 +1,15 @@
 import { AgentMascot } from './brand/AgentMascot';
 import { Button } from './ui/Button';
-import { Alert } from './ui/Alert';
-import { Presence } from './ui/Presence';
 import { IconNewChatOutline16 } from './ui/icons';
+import { TriggerPublisherPage } from './ConsolePages';
+import type { ConsoleProps } from './ConsoleTypes';
+import type { usePublisherClient } from './api/context';
 import type { useConsoleAgentAccess } from './resources/consoleAgentAccess';
-import type { AppRoute } from './routing/routes';
-import { useContext } from 'react';
+import { routePath, type AppRoute } from './routing/routes';
+import { useContext, useLayoutEffect, useRef } from 'react';
 import { RouteNavigationContext } from './routing/RouteNavigation';
 import { useDocumentTitle } from './ui/useDocumentTitle';
+import { invalidateToasts, publishToast, setToastScope } from './state/toasts';
 
 export function useConsoleTitle(route: AppRoute, agentAvailable: boolean) {
   const navigation = useContext(RouteNavigationContext);
@@ -23,47 +25,66 @@ export function useConsoleTitle(route: AppRoute, agentAvailable: boolean) {
   );
 }
 
-/**
- * The centre column's plain states: a view that cannot open for this
- * caller, an address that matches nothing, and Agent Manager home. Kept out
- * of the console's routing so the routing reads as routing.
- */
-
-function ConsoleActionError({ error }: { readonly error?: string }) {
-  return (
-    <Presence>
-      {error === undefined ? null : (
-        <p className="console__action-error" role="alert">
-          {error}
-        </p>
-      )}
-    </Presence>
-  );
+function useConsoleErrorToast(
+  viewerId: string,
+  authEpoch: number,
+  route: string,
+  kind: string,
+  failure: string | undefined,
+  message: string,
+) {
+  const previousFailure = useRef<{ failure: string; route: string }>(undefined);
+  useLayoutEffect(() => {
+    if (!failure) {
+      previousFailure.current = undefined;
+      return;
+    }
+    const previous = previousFailure.current;
+    if (previous?.failure === failure && previous.route !== route) return;
+    previousFailure.current = { failure, route };
+    const scope = {
+      viewerId,
+      authEpoch,
+      resource: `console:${kind}:${route}`,
+      stateRevision: route,
+    };
+    setToastScope(scope);
+    publishToast({ id: scope.resource, scope, tone: 'error', message });
+    return () => invalidateToasts(scope);
+  }, [viewerId, authEpoch, route, kind, failure, message]);
 }
 
-export function ConsoleNotices({
+export function useConsoleFeedback({
+  viewerId,
+  authEpoch,
+  route,
   error,
   fileDownload,
+  active,
 }: {
-  readonly error?: string;
-  readonly fileDownload: ReturnType<typeof useConsoleAgentAccess>['fileDownload'];
+  viewerId: string;
+  authEpoch: number;
+  route: AppRoute;
+  error: string | undefined;
+  fileDownload: ReturnType<typeof useConsoleAgentAccess>['fileDownload'];
+  active: boolean;
 }) {
-  return (
-    <>
-      <ConsoleActionError error={error} />
-      {fileDownload.message ? (
-        <Alert
-          tone="error"
-          actions={
-            <Button size="sm" onClick={fileDownload.dismiss}>
-              Dismiss
-            </Button>
-          }
-        >
-          {fileDownload.message}
-        </Alert>
-      ) : null}
-    </>
+  const resource = routePath(route);
+  useConsoleErrorToast(
+    viewerId,
+    authEpoch,
+    resource,
+    'action',
+    active ? error : undefined,
+    'The operation did not complete. Try again.',
+  );
+  useConsoleErrorToast(
+    viewerId,
+    authEpoch,
+    resource,
+    'download',
+    active ? fileDownload.message : undefined,
+    'The file could not be downloaded. Try again from Files.',
   );
 }
 
@@ -118,5 +139,37 @@ export function WelcomeView({
         </div>
       )}
     </section>
+  );
+}
+
+export function consoleManagesTitle(route: AppRoute) {
+  if (route.kind === 'document') return 'initial';
+  return route.kind !== 'agent' && route.kind !== 'sandbox';
+}
+
+export function ConsolePublisherView({
+  publisher,
+  user,
+  route,
+  onNavigate,
+}: Pick<ConsoleProps, 'user' | 'onNavigate'> & {
+  publisher: ReturnType<typeof usePublisherClient>;
+  route: Extract<AppRoute, { kind: 'triggers' | 'trigger' | 'trigger_embed' }>;
+}) {
+  if (!publisher || user.visitor || !user.capabilities.includes('publish_triggers'))
+    return (
+      <UnavailableView
+        title="Publishing unavailable"
+        reason="Your account cannot publish Trigger links. Ask your CMA administrator for publishing access."
+      />
+    );
+  return (
+    <TriggerPublisherPage
+      client={publisher}
+      owner={user.id}
+      triggerId={route.kind === 'triggers' ? undefined : route.triggerId}
+      view={route.kind === 'trigger_embed' ? 'embed' : 'wizard'}
+      onNavigate={onNavigate}
+    />
   );
 }

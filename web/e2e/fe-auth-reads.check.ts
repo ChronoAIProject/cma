@@ -134,6 +134,57 @@ test('keeps the visible and hidden idle conversation within the read budget', as
 });
 
 test.describe('layout and false-status regressions', () => {
+  test('keeps conversation landmarks fixed when raw history export fails', async ({
+    page,
+    baseURL,
+  }, info) => {
+    await recordLayout(page);
+    const { close } = await routeSettledConversation(page, baseURL!);
+    const { ready, release } = heldResponse();
+    await page.route('**/api/v1/agents/agt_contract/history', async (route) => {
+      await ready;
+      await route.fulfill({
+        status: 503,
+        json: { code: 'history_export_unavailable', detail: 'Private upstream details' },
+      });
+    });
+    try {
+      await page.goto(agentPath);
+      await expect(page.getByText(settledReply)).toBeVisible();
+      await page
+        .getByRole('button', { name: /Options for/ })
+        .first()
+        .click();
+      await page.getByRole('menuitem', { name: 'Export raw history' }).click();
+      await watchLandmarks(page, [
+        '.agent-composer',
+        '#agent-manager-main',
+        '.sidebar__navigation',
+      ]);
+      await wait(250);
+      release();
+      const notifications = page.getByRole('region', { name: 'Notifications' });
+      await expect(notifications).toHaveCount(1);
+      await expect(
+        notifications.getByRole('list', { name: 'Current notifications' }),
+      ).toContainText('The operation did not complete. Try again.');
+      await expect(page.getByText('Private upstream details')).toHaveCount(0);
+      await expect(page.locator('#agent-manager-main .console__action-error')).toHaveCount(0);
+      await notifications.getByRole('button', { name: 'Dismiss notification' }).click();
+      await wait(250);
+      const layout = await layoutResult(page);
+      await info.attach('console-feedback-layout', {
+        contentType: 'application/json',
+        body: JSON.stringify(layout),
+      });
+      expect(layout.cls).toBeLessThanOrEqual(0.01);
+      expect(Math.max(...Object.values(layout.drift))).toBeLessThanOrEqual(1);
+    } finally {
+      release();
+      await close();
+    }
+  });
+
   test('settles a refused sidebar scope check without moving navigation', async ({
     page,
     baseURL,

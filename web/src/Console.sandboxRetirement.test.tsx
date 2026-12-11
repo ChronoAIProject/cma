@@ -112,7 +112,7 @@ it('lets an owner cancel the Resume connection dialog without navigating or resu
   const dialog = await screen.findByRole('dialog', { name: 'Connect your accounts' });
   expect(check).toHaveBeenCalledTimes(2);
   expect(resume).toBeDisabled();
-  await actor.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+  await actor.click(await within(dialog).findByRole('button', { name: 'Cancel' }));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(resume).toBeEnabled();
   expect(onNavigate).not.toHaveBeenCalled();
@@ -151,7 +151,7 @@ it.each(['held check', 'open connection dialog'] as const)(
 
     readSandbox.mockResolvedValue(refusedResume(sandbox));
     await act(async () => fireEvent(document, new Event('visibilitychange')));
-    expect(await screen.findByText(/Sandbox work is in progress/)).toBeVisible();
+    await waitFor(() => expect(resume).toHaveAccessibleDescription(/Sandbox work is in progress/));
     expect(resume).toBeDisabled();
     await waitFor(() => expect(pendingSignal?.aborted).toBe(true));
     if (pending === 'held check') await act(async () => finish(readyReport));
@@ -189,7 +189,7 @@ it('keeps Resume disabled when the server refuses it for the owner', async () =>
   renderOwnedSandbox(agentClient({ readSandbox: async () => sandbox, reviveSandbox }));
   const resume = await screen.findByRole('button', { name: 'Resume' });
   expect(resume).toBeDisabled();
-  expect(screen.getByText(/Sandbox work is in progress/)).toBeVisible();
+  expect(resume).toHaveAccessibleDescription(/Sandbox work is in progress/);
   fireEvent.click(resume);
   expect(reviveSandbox).not.toHaveBeenCalled();
 });

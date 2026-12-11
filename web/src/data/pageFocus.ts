@@ -1,4 +1,19 @@
 import { focusManager } from '@tanstack/react-query';
+import { movingFocusFromPreview } from '../ui/focus';
+
+focusManager.setEventListener((notify) => {
+  if (typeof document === 'undefined') return;
+  const visibility = () => notify();
+  const focus = () => {
+    if (!movingFocusFromPreview && !document.hidden) notify();
+  };
+  document.addEventListener('visibilitychange', visibility);
+  window.addEventListener('focus', focus);
+  return () => {
+    document.removeEventListener('visibilitychange', visibility);
+    window.removeEventListener('focus', focus);
+  };
+});
 
 export function subscribeToPageFocus(listener: (focused: boolean) => void) {
   return focusManager.subscribe(listener);

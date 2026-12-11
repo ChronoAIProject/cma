@@ -1,22 +1,25 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { ApiError } from '@cma/client';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { useAuthenticatedSubject, useSessionReadSignal } from '../auth/context';
+import { useResourceAuthority } from './resourceQuery';
 import { testClient } from '../test/client';
 import { sandboxFixture } from '../test/hierarchy';
 import type { CmaWebClient } from '../api/client';
 import { useNavigation } from './navigation';
 import { deferred } from './testing/deferred.test-support';
 
-vi.mock('../auth/context', async (original) => ({
-  ...(await original<typeof import('../auth/context')>()),
-  useAuthenticatedSubject: vi.fn(),
-  useSessionReadSignal: vi.fn(),
+vi.mock('./resourceQuery', async (original) => ({
+  ...(await original<typeof import('./resourceQuery')>()),
+  useResourceAuthority: vi.fn(),
 }));
 
 beforeEach(() => {
-  vi.mocked(useAuthenticatedSubject).mockReset();
-  vi.mocked(useSessionReadSignal).mockReset();
+  vi.mocked(useResourceAuthority).mockReturnValue({
+    subject: undefined,
+    session: undefined,
+    epoch: 0,
+    enabled: true,
+  });
 });
 
 it('reports loading, an empty hierarchy, and a permanent denial without retrying', async () => {
@@ -42,8 +45,12 @@ it('reports loading, an empty hierarchy, and a permanent denial without retrying
 it('withdraws the former account hierarchy immediately and cancels a late refresh', async () => {
   const former = new AbortController();
   const current = new AbortController();
-  vi.mocked(useAuthenticatedSubject).mockReturnValue('former');
-  vi.mocked(useSessionReadSignal).mockReturnValue(former.signal);
+  vi.mocked(useResourceAuthority).mockReturnValue({
+    subject: 'former',
+    session: former.signal,
+    epoch: 0,
+    enabled: true,
+  });
   const sandbox = { ...sandboxFixture(), workspaces: [] };
   const oldRefresh = deferred<{ items: (typeof sandbox)[] }>();
   const newRead = deferred<{ items: [] }>();
@@ -60,8 +67,12 @@ it('withdraws the former account hierarchy immediately and cancels a late refres
   await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
 
   act(() => former.abort());
-  vi.mocked(useAuthenticatedSubject).mockReturnValue('current');
-  vi.mocked(useSessionReadSignal).mockReturnValue(current.signal);
+  vi.mocked(useResourceAuthority).mockReturnValue({
+    subject: 'current',
+    session: current.signal,
+    epoch: 1,
+    enabled: true,
+  });
   hook.rerender();
   expect.soft(hook.result.current.status).toBe('loading');
   expect.soft(list.mock.calls[1]?.[0]?.signal?.aborted).toBe(true);
