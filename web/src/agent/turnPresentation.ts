@@ -16,11 +16,10 @@ export function turnStatus(
   const runId = conversation.activeRunId;
   if (runId === undefined || availability === 'covered' || conversation.turnOutcomes?.[runId])
     return 'covered';
+  // A live-gap notice says some live text may be missing, not that the turn
+  // stopped: its activity row and Stop feedback stay, on recorded state.
   if (
     currentExternalApproval(conversation) ||
-    conversation.recovery.some(
-      (notice) => notice.runId === runId && notice.clearsOn !== undefined,
-    ) ||
     conversation.approvals.some(
       (item) => item.source !== 'external' && item.runId === runId && item.decision === undefined,
     )

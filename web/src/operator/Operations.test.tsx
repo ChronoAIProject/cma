@@ -24,7 +24,7 @@ describe('operator capabilities and record views', () => {
       />,
     );
     await user.tab();
-    expect(screen.getByRole('tab', { name: 'Platform settings', selected: true })).toHaveFocus();
+    expect(screen.getByRole('tab', { name: 'Platform Settings', selected: true })).toHaveFocus();
 
     view.rerender(
       <Operations client={client} capabilities={['read_all_sandboxes', 'read_activity_log']} />,
@@ -182,16 +182,16 @@ describe('operator capabilities and record views', () => {
     );
     await screen.findByText('Research Sandbox');
     expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
-      'Sandboxes & usage',
+      'Sandboxes & Usage',
       'Activity',
     ]);
-    expect(screen.queryByRole('tab', { name: 'Platform settings' })).not.toBeInTheDocument();
-    act(() => screen.getByRole('tab', { name: 'Sandboxes & usage' }).focus());
+    expect(screen.queryByRole('tab', { name: 'Platform Settings' })).not.toBeInTheDocument();
+    act(() => screen.getByRole('tab', { name: 'Sandboxes & Usage' }).focus());
     await userEvent.keyboard('{ArrowRight}');
     expect(screen.getByRole('tab', { name: 'Activity' })).toHaveFocus();
     await screen.findByRole('cell', { name: 'Morgan Park' });
     await userEvent.keyboard('{Home}');
-    expect(screen.getByRole('tab', { name: 'Sandboxes & usage' })).toHaveFocus();
+    expect(screen.getByRole('tab', { name: 'Sandboxes & Usage' })).toHaveFocus();
     await screen.findByText('Research Sandbox');
     rerender(<Operations client={client} capabilities={['read_activity_log']} />);
     await screen.findByRole('cell', { name: 'Morgan Park' });
@@ -384,7 +384,7 @@ describe('operator record tables', () => {
     expect(screen.getByRole('cell', { name: 'quota_exceeded' })).toHaveAttribute('data-mono');
   });
 
-  it('reveals deep-linked Platform settings on initial load, reload, and tab switches at narrow widths', async () => {
+  it('reveals deep-linked Platform Settings on initial load, reload, and tab switches at narrow widths', async () => {
     const layout = stubHorizontalStripLayout({
       containerSelector: '.operator-tabs',
       left: 0,
@@ -392,9 +392,9 @@ describe('operator record tables', () => {
       paddingLeft: 16,
       paddingRight: 16,
       itemWidths: {
-        'Sandboxes & usage': 170,
+        'Sandboxes & Usage': 170,
         Activity: 88,
-        'Platform settings': 152,
+        'Platform Settings': 152,
       },
     });
     const allCapabilities = [
@@ -408,7 +408,7 @@ describe('operator record tables', () => {
       const client = operatorClient();
       const first = render(<Operations client={client} capabilities={allCapabilities} />);
       const tablist = screen.getByRole('tablist', { name: 'Operations views' });
-      const settingsTab = screen.getByRole('tab', { name: 'Platform settings' });
+      const settingsTab = screen.getByRole('tab', { name: 'Platform Settings' });
       expect(settingsTab).toHaveAttribute('aria-selected', 'true');
       expect(tablist.scrollLeft).toBeGreaterThan(0);
       expect(settingsTab.getBoundingClientRect().right).toBeLessThanOrEqual(
@@ -422,8 +422,8 @@ describe('operator record tables', () => {
       first.unmount();
       render(<Operations client={client} capabilities={allCapabilities} />);
       const reloadedList = screen.getByRole('tablist', { name: 'Operations views' });
-      const reloadedSettings = screen.getByRole('tab', { name: 'Platform settings' });
-      const reloadedSandboxes = screen.getByRole('tab', { name: 'Sandboxes & usage' });
+      const reloadedSettings = screen.getByRole('tab', { name: 'Platform Settings' });
+      const reloadedSandboxes = screen.getByRole('tab', { name: 'Sandboxes & Usage' });
       expect(reloadedSettings).toHaveAttribute('aria-selected', 'true');
       expect(reloadedList.scrollLeft).toBeGreaterThan(0);
       expect(reloadedSettings.getBoundingClientRect().right).toBeLessThanOrEqual(
@@ -440,14 +440,14 @@ describe('operator record tables', () => {
       );
       await screen.findByText('Research Sandbox');
 
-      // Switching back to Platform settings reveals it again.
+      // Switching back to Platform Settings reveals it again.
       await userEvent.click(reloadedSettings);
       expect(reloadedSettings).toHaveAttribute('aria-selected', 'true');
       expect(reloadedList.scrollLeft).toBeGreaterThan(0);
       expect(reloadedSettings.getBoundingClientRect().right).toBeLessThanOrEqual(
         reloadedList.getBoundingClientRect().right,
       );
-      await screen.findByRole('heading', { name: 'Platform settings' });
+      await screen.findByRole('heading', { name: 'Platform Settings' });
     } finally {
       layout.restore();
     }

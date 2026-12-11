@@ -90,7 +90,7 @@ it.each(['account', 'sign-in epoch', 'capability'])(
     if (transition === 'sign-in epoch') {
       identity = alice();
       fireEvent.click(screen.getByRole('button', { name: 'Recheck test identity' }));
-      await screen.findByRole('tab', { name: 'Sandboxes & usage' });
+      await screen.findByRole('tab', { name: 'Sandboxes & Usage' });
     }
     await act(async () =>
       resolveLate({ ...reportFixture(true), scope: { principal: 'realm:alice', admin: true } }),
@@ -172,8 +172,8 @@ it('pauses protected navigation reads through an uncertain session and resumes o
   await act(async () => resolveIdentity(authenticated));
   const activity = await screen.findByRole('tab', { name: 'Activity' }, { timeout: 5000 });
   const operationsTabs = () => {
-    fireEvent.click(screen.getByRole('tab', { name: 'Sandboxes & usage' }));
-    fireEvent.click(screen.getByRole('tab', { name: 'Platform settings' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Sandboxes & Usage' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Platform Settings' }));
     fireEvent.click(screen.getByRole('link', { name: 'Warm pools' }));
     fireEvent.click(activity);
   };

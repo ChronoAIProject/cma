@@ -54,8 +54,15 @@ export function recordedTurnActivity(state: ConversationState): {
   );
   const plans = state.plans.filter((item) => item.runId === runId && item.entries.length > 0);
   const pending = tools.find(isPendingTool);
-  const reply = messages.find((message) => message.status === 'streaming');
-  const activeReasoning = reasoning.find((item) => item.status === 'streaming');
+  // A live gap drops later live text and reasoning of its turn until recorded
+  // output arrives, so a frozen live-only reply or reasoning block is no phase.
+  const liveGap = runId !== undefined && state.liveGapRuns?.has(runId) === true;
+  const reply = messages.find(
+    (message) => message.status === 'streaming' && !(liveGap && message.liveOnly),
+  );
+  const activeReasoning = liveGap
+    ? undefined
+    : reasoning.find((item) => item.status === 'streaming');
   const start = Date.parse(state.activeRunStartedAt ?? '');
   const lastAt = [
     ...messages.map(
