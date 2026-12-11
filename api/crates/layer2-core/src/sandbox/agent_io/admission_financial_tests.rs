@@ -121,3 +121,32 @@ async fn paid_command_rechecks_standing_after_known_aborted_reservation() {
         .unwrap()
         .is_none());
 }
+
+#[tokio::test]
+async fn delegated_paid_command_checks_the_stored_sandbox_owner_standing() {
+    let h = Harness::new(SYNTHETIC_CUSTODY, None).await;
+    mutate_share(
+        &h.store,
+        "synthetic-steady-share",
+        ShareMode::OrgRoles,
+        None,
+    )
+    .await;
+    let delegate = caller_context("member", None);
+    let refusal = restricted();
+    let standing = Arc::new(ScriptedStanding::new([Err(refusal.clone())]));
+    let service = h.service.with_financial_admission(Some(standing.clone()));
+    assert_financial_error(
+        service
+            .admit(
+                &delegate,
+                SYNTHETIC_CUSTODY,
+                CommandSubmissionSource::Api,
+                submission("synthetic-delegated-spend"),
+            )
+            .await,
+        &refusal,
+    );
+    assert_eq!(h.command_store.reserve_calls.load(Ordering::SeqCst), 0);
+    standing.assert_calls(&[(SubjectId::new("owner"), SpendingAction::ContinueCompute)]);
+}
