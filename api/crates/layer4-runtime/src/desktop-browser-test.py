@@ -89,6 +89,25 @@ class ProfileIdentity(unittest.TestCase):
         self.assertFalse(browser.profile_browser(b''))
 
 
+class AdoptedChildren(unittest.TestCase):
+    def test_incomplete_scan_never_signals_a_partial_inventory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            first, vanished, last = (Path(directory) / str(pid) for pid in (101, 102, 103))
+            first.mkdir()
+            last.mkdir()
+            (first / 'stat').write_bytes(b'101 (raw) \xff) S ' + str(os.getpid()).encode())
+            (last / 'stat').write_bytes(b'103 (other) S 0')
+            with patch.object(Path, 'iterdir', return_value=[first, vanished, last]), \
+                    patch.object(os, 'readlink', return_value=str(os.getpid())):
+                self.assertEqual(list(browser.adopted_children()), [101])
+                (last / 'stat').unlink()
+                (last / 'stat').mkdir()
+                manager = browser.Manager(os.getpid(), False)
+                with patch.object(os, 'kill') as signal_child, self.assertRaises(IsADirectoryError):
+                    manager.close()
+                signal_child.assert_not_called()
+
+
 @unittest.skipUnless(sys.platform == 'linux', 'requires Linux desktop process ownership')
 class Launcher(unittest.TestCase):
     def setUp(self):

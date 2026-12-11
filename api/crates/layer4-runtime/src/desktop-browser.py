@@ -56,6 +56,7 @@ def adopted_children():
     parent = os.getpid()
     if os.readlink('/proc/self') != str(parent):
         raise RuntimeError('desktop manager and procfs PID namespaces differ')
+    children = []
     for entry in Path('/proc').iterdir():
         if not entry.name.isdecimal():
             continue
@@ -69,7 +70,8 @@ def adopted_children():
         if not end or len(fields) < 2:
             raise ValueError('invalid proc stat record')
         if int(fields[1]) == parent:
-            yield int(entry.name)
+            children.append(int(entry.name))
+    return children
 
 
 def run(args, deadline, env):
