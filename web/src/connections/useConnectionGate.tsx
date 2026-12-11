@@ -3,7 +3,7 @@ import { ConnectionWizard } from './ConnectionWizard';
 import { isConnectionReport, type ConnectionReport, type ConnectionTarget } from './client';
 import { readConnectionReadiness } from '../data/connections/readiness';
 import { readWithConnectionCooldown } from '../data/connections/readCooldown';
-import { useConnectionRead } from '../data/connections/transientRead';
+import { isTransientReadCancellation, useTransientRead } from '../data/transientRead';
 
 const ACTION_CHECK_TIMEOUT_MS = 15_000;
 
@@ -25,7 +25,7 @@ export function useConnectionGate(
   description?: string,
   repositoryRecovery = false,
 ) {
-  const { start: readConnection } = useConnectionRead();
+  const readConnection = useTransientRead();
   const [actionView, setActionView] = useState<{
     readonly action: PendingAction;
     readonly phase: 'checking' | 'interactive';
@@ -124,11 +124,13 @@ export function useConnectionGate(
       if (active.current !== value) return;
       cancel();
       setError(
-        cause instanceof DOMException && cause.name === 'TimeoutError'
-          ? 'The connection check timed out. Please try sending again.'
-          : cause instanceof Error
-            ? cause.message
-            : 'The connections could not be verified. Please try sending again.',
+        isTransientReadCancellation(cause)
+          ? 'The connections could not be verified. Please try sending again.'
+          : cause instanceof DOMException && cause.name === 'TimeoutError'
+            ? 'The connection check timed out. Please try sending again.'
+            : cause instanceof Error
+              ? cause.message
+              : 'The connections could not be verified. Please try sending again.',
       );
     }
   };

@@ -2,11 +2,9 @@ import { type ConnectionClient, type ConnectionReport } from '../../connections/
 import { POLL_MS, type useConnectionRetry } from '../../connections/connectionRetry';
 import { watchRecovery, type ReadIdentity } from '../readScheduler';
 import type { ReadRuntime } from '../readRuntime';
-import { focusManager, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { useCallback } from 'react';
+import type { QueryClient } from '@tanstack/react-query';
 import { authorityQueryKey } from '../authorityQueryKey';
 import { startTransientRead } from '../transientRead';
-import { useResourceAuthority, useResourceQueryClient } from '../resourceQuery';
 
 let nextRead = 0;
 
@@ -18,25 +16,7 @@ interface ConnectionReadScope {
 
 const cancelledError = () => new DOMException('Connection check cancelled.', 'AbortError');
 
-export function useConnectionRead() {
-  const client = useQueryClient(useResourceQueryClient());
-  const { subject, epoch, session, enabled } = useResourceAuthority();
-  const start = useCallback(
-    <Value>(owner: string | undefined, read: (signal: AbortSignal) => Promise<Value>) => {
-      if (!enabled || session?.aborted || (subject && owner && subject !== owner))
-        return { result: Promise.reject<Value>(cancelledError()), cancelled: true, cancel() {} };
-      return startConnectionRead(client, read, { owner: subject ?? owner, epoch, signal: session });
-    },
-    [client, enabled, epoch, session, subject],
-  );
-  return { start, subject, epoch, enabled };
-}
-
 export { useResourceAuthority as useConnectionWizardRead } from '../resourceQuery';
-
-export function invalidatePreparedReadOnVisibility(invalidate: () => void) {
-  return focusManager.subscribe(invalidate);
-}
 
 /** An explicit readiness check owns its response and can be cancelled independently. */
 export function startConnectionRead<Value>(
