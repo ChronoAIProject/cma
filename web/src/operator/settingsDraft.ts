@@ -1,4 +1,5 @@
-import type { PlatformSettings } from '@cma/client';
+import { object, platformSettings, type PlatformSettings } from '@cma/client';
+import { structuredResolver } from '../ui/forms/structuredResolver';
 import { budgetChanged, reviewSpendBudget } from './spendBudget';
 
 export const MAX_SANDBOX_LIMIT = 65_535;
@@ -56,6 +57,16 @@ export function validateSettingsNumericFields(
   );
   return errors;
 }
+
+export const settingsResolver = structuredResolver(
+  object({ settings: platformSettings }),
+  ({ settings }: { settings: PlatformSettings }) =>
+    Object.entries(validateSettingsNumericFields(settings)).map(([path, message]) => ({
+      path: ['settings', ...path.split('.')],
+      code: 'range',
+      message,
+    })),
+);
 
 export const SETTING_FIELD_PATHS: Readonly<Record<string, string>> = {
   auto_pause: 'inactivity.auto_pause_enabled',

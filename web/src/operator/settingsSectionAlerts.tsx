@@ -1,9 +1,10 @@
 import type { PlatformSettings } from '@cma/client';
 import type { CancelableSpendSection } from './SpendControls';
-import { budgetChanged, type SpendBudget } from './spendBudget';
+import { budgetChanged, spendBudget, type SpendBudget } from './spendBudget';
 import { validateSpendBudget, type SpendErrors } from './spendValidation';
 import { SETTING_FIELD_PATHS, revertSettingDraft } from './settingsDraft';
-import { settingsSections, storedSettingSection, type SettingsSection } from './settingsSections';
+import { settingsSections, showsSettingsItem, storedSettingSection } from './settingsSections';
+import type { SettingsItemId, SettingsSection } from './settingsSections';
 
 export function clearSpendSectionErrors(
   previous: SpendErrors,
@@ -26,42 +27,83 @@ export function clearSpendSectionErrors(
   return next;
 }
 
+// Spend errors and edits belong to the card that edits them.
+const spendErrorSettings = [
+  ['platform.cloud.', 'cloud_metering'],
+  ['platform.', 'platform_period'],
+  ['default_policy.', 'default_owner_policy'],
+  ['owners', 'owner_overrides'],
+  ['request_models', 'request_models'],
+] as const;
+const spendErrorSetting = (key: string) =>
+  spendErrorSettings.find(([prefix]) => key.startsWith(prefix))?.[1] ?? 'spend_controls';
+const spendParts: Readonly<Record<string, (budget: SpendBudget) => unknown>> = {
+  spend_controls: (budget) => budget.enabled,
+  platform_period: ({ platform }) => platform && { ...platform, cloud: undefined },
+  cloud_metering: ({ platform }) => platform?.cloud,
+  default_owner_policy: (budget) => budget.default_policy,
+  owner_overrides: (budget) => budget.owners,
+  request_models: (budget) => budget.request_models,
+};
+
+function changedSpendSettings(before: unknown, after: unknown): string[] {
+  if (!budgetChanged(before, after)) return [];
+  const base = spendBudget(before);
+  const draft = spendBudget(after);
+  if (!base || !draft) return ['spend_controls'];
+  const changed = Object.entries(spendParts)
+    .filter(([, part]) => budgetChanged(part(base), part(draft)))
+    .map(([id]) => id);
+  return changed.length > 0 ? changed : ['spend_controls'];
+}
+
+// Labels of where a view hides the given settings: other sections, or the selected item's siblings.
+function hiddenPlaces(
+  section: SettingsSection,
+  item: SettingsItemId | undefined,
+  ids: readonly string[],
+): string[] {
+  return settingsSections.flatMap((entry) => {
+    if (entry.id !== section)
+      return ids.some((id) => storedSettingSection(id) === entry.id) ? [entry.label] : [];
+    if (item === undefined) return [];
+    return entry.settings
+      .filter((setting) => setting.id !== item && ids.includes(setting.id))
+      .map((setting) => setting.label);
+  });
+}
+
 export function SettingsSectionAlerts({
   section,
+  item,
   numericErrors,
   spendErrors,
 }: {
   readonly section?: SettingsSection;
+  readonly item?: SettingsItemId;
   readonly numericErrors: Readonly<Record<string, string>>;
   readonly spendErrors: SpendErrors;
 }) {
-  const hasSpendErrors = Object.keys(spendErrors).length > 0;
-  // Spend fields are highlighted only where their section is visible.
-  const spendVisible = !section || section === 'service-configuration';
+  const spendSettings = Object.keys(spendErrors).map(spendErrorSetting);
+  // Spend fields are highlighted only where their card is visible.
+  const spendVisible = spendSettings.some((id) => !section || showsSettingsItem(section, item, id));
   const hasSpendFieldAlert =
-    spendVisible &&
-    hasSpendErrors &&
-    !spendErrors.enabled &&
-    !spendErrors.owners &&
-    !spendErrors.request_models;
-  const invalidSections = settingsSections.filter(
-    (item) =>
-      item.id !== section &&
-      Object.entries(SETTING_FIELD_PATHS).some(
-        ([id, path]) => storedSettingSection(id) === item.id && numericErrors[path],
-      ),
-  );
+    spendVisible && !spendErrors.enabled && !spendErrors.owners && !spendErrors.request_models;
+  const invalid = Object.entries(SETTING_FIELD_PATHS)
+    .filter(([, path]) => numericErrors[path])
+    .map(([id]) => id);
+  const invalidPlaces = section ? hiddenPlaces(section, item, invalid) : [];
+  const spendPlaces = section ? hiddenPlaces(section, item, spendSettings) : [];
   return (
     <>
-      {section && invalidSections.length > 0 && (
+      {invalidPlaces.length > 0 && (
         <p role="alert" className="operator-failure">
-          Correct the numeric fields in {invalidSections.map((item) => item.label).join(', ')}{' '}
-          before saving.
+          Correct the numeric fields in {invalidPlaces.join(', ')} before saving.
         </p>
       )}
-      {!spendVisible && hasSpendErrors && (
+      {spendPlaces.length > 0 && (
         <p role="alert" className="operator-failure">
-          Review Service configuration and spend before saving.
+          Review {spendPlaces.join(', ')} before saving.
         </p>
       )}
       {hasSpendFieldAlert ? (
@@ -73,13 +115,15 @@ export function SettingsSectionAlerts({
   );
 }
 
-// Save writes the whole draft, including edits in sections that are not visible.
+// Save writes the whole draft, including edits that the current view does not show.
 export function UnsavedSectionsNotice({
   section,
+  item,
   base,
   draft,
 }: {
   readonly section?: SettingsSection;
+  readonly item?: SettingsItemId;
   readonly base: PlatformSettings;
   readonly draft: PlatformSettings;
 }) {
@@ -88,11 +132,10 @@ export function UnsavedSectionsNotice({
   const changed = Object.keys(SETTING_FIELD_PATHS).filter(
     (id) => JSON.stringify(revertSettingDraft(base, draft, id)) !== current,
   );
-  if (budgetChanged(base.model_budget, draft.model_budget)) changed.push('spend_controls');
-  const unsavedSections = settingsSections.filter(
-    (item) => item.id !== section && changed.some((id) => storedSettingSection(id) === item.id),
+  changed.push(...changedSpendSettings(base.model_budget, draft.model_budget));
+  const places = hiddenPlaces(section, item, changed);
+  if (places.length === 0) return null;
+  return (
+    <p className="operator-notice">Unsaved changes in {places.join(', ')} will also be saved.</p>
   );
-  if (unsavedSections.length === 0) return null;
-  const labels = unsavedSections.map((item) => item.label).join(', ');
-  return <p className="operator-notice">Unsaved changes in {labels} will also be saved.</p>;
 }
