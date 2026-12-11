@@ -221,6 +221,88 @@ async fn live_text_keeps_pace(wake: Wake) {
 }
 
 #[tokio::test(start_paused = true)]
+async fn first_live_fragment_of_a_new_turn_follows_its_recorded_predecessor() {
+    use crate::responses::v2::controls::fixtures as controls;
+
+    let f = fixture(false, true).await;
+    let updates = incremental(&f);
+    let probe = Probe::new(f.store.clone());
+    let mut state = f.state.with_updates(updates.clone());
+    state.reads = probe.reads();
+    let id = AgentId("agt_fixture".into());
+    let auth = AuthenticatedResourceCaller {
+        context: context("owner-a"),
+        credential: None,
+    };
+    let mut open = open(state, auth, id.clone(), None, HeaderMap::new())
+        .await
+        .unwrap();
+    open.pending.clear();
+    let idle_head = open.after;
+    let generation = open.header.runtime_generation.unwrap();
+    probe.delay_ms.store(SNAPSHOT_DELAY_MS, Ordering::Relaxed);
+    let control = controls::Fixture {
+        router: f.router,
+        store: f.store,
+        access: f.access,
+    };
+
+    // The poll reads the idle head, then awaits its closing authority check.
+    // Start the queued Turn and publish its first chunk during that check.
+    let poll = async {
+        tokio::time::sleep(CHUNK_INTERVAL / 2).await;
+        open.fill().await.unwrap();
+    };
+    let first_chunk = async {
+        tokio::time::sleep(CHUNK_INTERVAL).await;
+        controls::execute_next(&control).await;
+        say(
+            &updates,
+            &id,
+            generation,
+            &mut AgentMessageAssembly::default(),
+            "reply",
+            "first chunk",
+        )
+        .await;
+    };
+    tokio::join!(poll, first_chunk);
+    assert_eq!(open.after, idle_head);
+    assert_eq!(open.header.active_turn, None);
+    assert!(open.pending.is_empty());
+
+    let agent = control.store.get_agent(&id).await.unwrap().unwrap();
+    let turn = agent.conversation.active_turn.unwrap();
+    let anchor = agent.conversation.last_seq;
+    assert!(idle_head < turn && turn <= anchor);
+    let mut body = response(open).into_body().into_data_stream();
+    let data = |wire: &str| -> serde_json::Value {
+        serde_json::from_str(
+            wire.lines()
+                .find_map(|line| line.strip_prefix("data: "))
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    for sequence in idle_head + 1..=anchor {
+        let wire = next_wire(&mut body).await;
+        assert!(wire.contains("event: cma.agent.event\n"), "{wire}");
+        assert_eq!(data(&wire)["sequence"], sequence);
+        if sequence == turn {
+            assert!(wire.contains("\"turn_started\""), "{wire}");
+        }
+    }
+    let live = tokio::time::timeout(Duration::from_secs(1), next_wire(&mut body))
+        .await
+        .expect("a fragment whose recorded predecessor has not been read yet is held and released after it, never dropped");
+    assert!(live.contains("event: cma.agent.live\n"), "{live}");
+    let fragment = data(&live);
+    assert_eq!(fragment["turn_sequence"], turn);
+    assert_eq!(fragment["after_sequence"], anchor);
+    assert_eq!(fragment["delta"], "first chunk");
+}
+
+#[tokio::test(start_paused = true)]
 async fn fallback_poll_streams_live_text_while_its_deltas_are_recorded() {
     live_text_keeps_pace(Wake::Poll).await;
 }

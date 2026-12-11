@@ -208,6 +208,18 @@ async fn live_fragments_require_exact_runtime_turn_and_caught_up_anchor() {
 }
 
 #[tokio::test]
+async fn a_future_anchor_from_another_agent_does_not_occupy_the_held_slot() {
+    let (mut open, _) = following().await;
+    let mut foreign = fragment(&open);
+    foreign.agent_id = AgentId("agt_other".into());
+    foreign.after_seq += 1;
+    open.held = Some(foreign.into());
+    open.queue_live(false);
+    assert!(open.held.is_none());
+    assert!(open.pending.is_empty());
+}
+
+#[tokio::test]
 async fn turn_change_does_not_drop_a_held_fragment_for_the_new_turn() {
     let (mut open, _) = following().await;
     let mut held = fragment(&open);
