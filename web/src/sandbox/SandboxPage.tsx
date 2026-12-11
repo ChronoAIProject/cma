@@ -1,12 +1,11 @@
-import { SkeletonRows } from '../ui/Skeleton';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '@cma/client';
 import type { CmaWebClient } from '../api/client';
 import { detailReadSource } from '../api/detailReads';
 import { createPagePollDelay, sandboxPollKey } from './pollDelay';
 import type { SandboxDetail } from '../api/types';
-import { routePath, type AppRoute } from '../routing/routes';
-import { PageHeader } from '../ui/PageHeader';
+import type { AppRoute } from '../routing/routes';
+import { SandboxPageHeader, SandboxPlaceholderBody } from '../resources/SandboxAccessPage';
 import type { TreeAction, TreePermissions } from '../shell/Tree';
 import { Button } from '../ui/Button';
 import { IconPauseOutline16, IconPlayOutline16 } from '../ui/icons';
@@ -29,7 +28,7 @@ import { useOwnerViews } from '../resources/retainedOwnerViews';
 
 type State =
   | { status: 'loading' }
-  | { status: 'error'; message: string }
+  | { status: 'error' }
   | { status: 'ready'; sandbox: SandboxDetail; observedAt: string };
 
 const POLL_ERROR_DELAY = 5000;
@@ -211,10 +210,7 @@ export function SandboxPage({
                   ? current
                   : !denied && cached !== undefined
                     ? { status: 'ready', ...cached }
-                    : {
-                        status: 'error',
-                        message: error instanceof Error ? error.message : 'Sandbox unavailable.',
-                      },
+                    : { status: 'error' },
             };
           });
           const retryAfter =
@@ -245,23 +241,24 @@ export function SandboxPage({
       document.removeEventListener('visibilitychange', visible);
     };
   }, [client, sandboxId, request, views, viewerId, pollScope]);
-  if (state.status === 'loading')
+  if (state.status !== 'ready')
     return (
-      <section className="sandbox-page" aria-busy="true">
-        <h1 ref={heading} tabIndex={-1}>
-          Sandbox
-        </h1>
-        <SkeletonRows rows={4} label="Loading Sandbox" />
-      </section>
-    );
-  if (state.status === 'error')
-    return (
-      <section className="sandbox-page" role="alert">
-        <h1 ref={heading} tabIndex={-1}>
-          Sandbox unavailable
-        </h1>
-        <p>{state.message}</p>
-        <Button onClick={() => pollNow.current?.()}>Try again</Button>
+      <section className="sandbox-page" aria-busy={state.status === 'loading' || undefined}>
+        <SandboxPageHeader
+          heading={state.status === 'loading' ? 'Sandbox' : 'Sandbox unavailable'}
+          headingRef={heading}
+          onNavigate={onNavigate}
+          actions={
+            <Button disabled={state.status === 'loading'} onClick={() => pollNow.current?.()}>
+              Try again
+            </Button>
+          }
+        />
+        <SandboxPlaceholderBody
+          pending={state.status === 'loading'}
+          label="Loading Sandbox"
+          message="The current environment status could not be checked."
+        />
       </section>
     );
   const { sandbox } = state;
@@ -318,16 +315,9 @@ export function SandboxPage({
     ) : undefined;
   return (
     <section className="sandbox-page">
-      <PageHeader
-        breadcrumb={[
-          {
-            label: 'Agent Manager',
-            href: routePath({ kind: 'agent_manager' }),
-            onSelect: () => onNavigate({ kind: 'agent_manager' }),
-          },
-          { label: sandbox.name },
-        ]}
-        title={sandbox.name}
+      <SandboxPageHeader
+        heading={sandbox.name}
+        onNavigate={onNavigate}
         headingRef={heading}
         badge={
           <Badge tone={sandboxTone(sandbox)} live>

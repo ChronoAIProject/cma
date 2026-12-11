@@ -2,6 +2,7 @@
   min-width: 0;
   padding: 24px;
   overflow: auto;
+  scrollbar-gutter: stable;
 }
 .sandbox-page h1 {
   margin: 0;
