@@ -152,7 +152,7 @@ impl ProviderHostedControlTransport {
                 "native runtime request digest is invalid".into(),
             ));
         }
-        self.publish_native_identity(handle, sandbox_id, digest, &mut || {})
+        self.publish_native_identity(handle, sandbox_id, digest, &mut || Ok(()))
             .await
     }
 
@@ -161,7 +161,7 @@ impl ProviderHostedControlTransport {
         handle: &RuntimeHandle,
         sandbox_id: &str,
         digest: &str,
-        publish: &mut (dyn FnMut() + Send),
+        publish: &mut (dyn FnMut() -> crate::Result<()> + Send),
     ) -> crate::Result<()> {
         if digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err(AdapterError::Rejected(
@@ -177,7 +177,7 @@ impl ProviderHostedControlTransport {
         handle: &RuntimeHandle,
         sandbox_id: &str,
     ) -> crate::Result<()> {
-        self.bind_identity(handle, sandbox_id, None, &mut || {})
+        self.bind_identity(handle, sandbox_id, None, &mut || Ok(()))
             .await
     }
 
@@ -186,7 +186,7 @@ impl ProviderHostedControlTransport {
         handle: &RuntimeHandle,
         sandbox_id: &str,
         digest: Option<&str>,
-        publish: &mut (dyn FnMut() + Send),
+        publish: &mut (dyn FnMut() -> crate::Result<()> + Send),
     ) -> crate::Result<()> {
         if sandbox_id.is_empty()
             || sandbox_id.len() > 256
@@ -205,6 +205,7 @@ impl ProviderHostedControlTransport {
                     "runtime handle is already bound to another sandbox".into(),
                 ));
             }
+            publish()?;
         } else {
             let store = self
                 .archive_factory
@@ -213,6 +214,7 @@ impl ProviderHostedControlTransport {
                 .transpose()?;
             #[cfg(not(test))]
             drop(store);
+            publish()?;
             state.bindings.insert(
                 handle.clone(),
                 BoundRuntime {
@@ -240,9 +242,6 @@ impl ProviderHostedControlTransport {
                 evicted = state.evict_receiver_leases(handle);
             }
         }
-        // Both caches are inaccessible to their readers until the caller's
-        // hosted-state guard and this transport guard have both been released.
-        publish();
         drop(state);
         drop(evicted);
         Ok(())
