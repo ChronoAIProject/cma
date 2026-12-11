@@ -36,7 +36,7 @@ export function useOwnerWorkspace(client: CmaWebClient, workspaceId: string, rev
     resourceClass: 'lifecycle',
     activity: 'idle',
     enabled,
-    read: async (signal) => {
+    read: async (signal, _publish, _previous, recheck) => {
       const workspace = await client.readWorkspace(workspaceId, { signal });
       signal.throwIfAborted();
       if (workspace.id !== workspaceId) {
@@ -53,6 +53,7 @@ export function useOwnerWorkspace(client: CmaWebClient, workspaceId: string, rev
           enabled,
         }),
         signal,
+        recheck,
       );
       return {
         value: { workspace, sandbox },

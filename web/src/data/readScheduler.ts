@@ -17,9 +17,8 @@ import {
   type ReadClass,
 } from './readPolicy';
 
-export type { ReadIdentity } from './readIdentity';
-
 export type { ReadClass } from './readPolicy';
+export type { ReadIdentity } from './readIdentity';
 export type RefreshReason = 'user' | 'mutation' | 'event' | 'foreground';
 
 export interface ReadResult<T> {
@@ -67,6 +66,7 @@ export interface ReadDescriptor<T> {
     signal: AbortSignal,
     publish: (partial: T) => void,
     previous?: ReadResult<T>,
+    recheck?: boolean,
   ) => Promise<ReadResult<T>>;
 }
 
@@ -147,6 +147,10 @@ interface Sample<T> {
   readonly activity: ReadDescriptor<T>['activity'];
 }
 
+function ready<T>(sample: Sample<T>, refreshing = false): ReadObservation<T> {
+  return { kind: 'ready', result: sample.result, refreshing };
+}
+
 function expired<T>(result: ReadResult<T>) {
   return (result.validUntil ?? Infinity) <= Date.now();
 }
@@ -175,7 +179,11 @@ function describeError<T>(
   };
 }
 
-function readOptions<T>(runtime: ReadRuntime, descriptor: ReadDescriptor<T>) {
+function readOptions<T>(
+  runtime: ReadRuntime,
+  descriptor: ReadDescriptor<T>,
+  recheck = () => false,
+) {
   const queryClient = runtime.queryClient;
   const queryKey = scheduledReadKey(descriptor.identity);
   const authority = readAuthority(runtime, descriptor.identity);
@@ -184,14 +192,13 @@ function readOptions<T>(runtime: ReadRuntime, descriptor: ReadDescriptor<T>) {
   const state = () => queryClient.getQueryState<Sample<T>, Error>(queryKey);
   const failure = () => {
     const current = state();
-    return current?.error
-      ? describeError(
-          current.error,
-          current.errorUpdatedAt,
-          current.data?.result,
-          descriptor.resourceClass,
-        )
-      : undefined;
+    if (current?.error)
+      return describeError(
+        current.error,
+        current.errorUpdatedAt,
+        current.data?.result,
+        descriptor.resourceClass,
+      );
   };
   const recovery = () => state()?.data?.result.recovery;
   const floor = () => {
@@ -199,9 +206,13 @@ function readOptions<T>(runtime: ReadRuntime, descriptor: ReadDescriptor<T>) {
     const retryAt = plan?.kind === 'pending' ? plan.retryAt : undefined;
     return Math.max(descriptor.notBefore ?? 0, retryAt ?? 0, failure()?.retryAt ?? 0);
   };
-  const denied = () => readIsDenied(failure()?.httpStatus);
+  const denied = () => {
+    const error = state()?.error;
+    return error instanceof ApiError && readIsDenied(error.status) ? error : undefined;
+  };
   const settled = () => recovery()?.kind === 'settled';
-  const permitted = () => admitted() && !denied() && !settled() && floor() <= Date.now();
+  const permitted = () =>
+    admitted() && (recheck() || !denied()) && !settled() && floor() <= Date.now();
   // The semantic identity already contains the authority epoch; its signal is a lifetime, not a cache dimension.
   // eslint-disable-next-line @tanstack/query/exhaustive-deps
   const options = {
@@ -224,6 +235,7 @@ function readOptions<T>(runtime: ReadRuntime, descriptor: ReadDescriptor<T>) {
             }
           },
           previous?.result,
+          recheck(),
         );
       });
       lifetime.throwIfAborted();
@@ -262,19 +274,9 @@ function readOptions<T>(runtime: ReadRuntime, descriptor: ReadDescriptor<T>) {
       const current = state();
       if (!permitted() && floor() > Date.now() && !denied() && !settled())
         return readDelayUntil(floor());
-      const error = failure();
-      return readInterval(
-        descriptor,
-        error ??
-          (current?.data
-            ? {
-                kind: 'ready',
-                result: current.data.result,
-                refreshing: false,
-              }
-            : undefined),
-        current?.data?.unchanged ?? 0,
-      );
+      const sample = current?.data;
+      const observation = failure() ?? (sample && ready(sample));
+      return readInterval(descriptor, observation, sample?.unchanged ?? 0);
     },
   };
   return { options, authority, admitted, permitted, denied, settled, floor, recovery, failure };
@@ -285,8 +287,9 @@ export function watchRead<T>(
   descriptor: ReadDescriptor<T>,
   listener: (observation: ReadObservation<T>) => void,
 ): ReadSubscription<T> {
+  let rechecking = false;
   const { options, authority, admitted, permitted, denied, settled, floor, recovery, failure } =
-    readOptions(runtime, descriptor);
+    readOptions(runtime, descriptor, () => rechecking);
   const observer = new QueryObserver<Sample<T>, Error>(runtime.queryClient, options);
   const snapshot = (): ReadObservation<T> => {
     if (!descriptor.enabled || !authority.canRead()) return { kind: 'pending' };
@@ -294,7 +297,7 @@ export function watchRead<T>(
     const error = failure();
     if (error) return error;
     return current.data && !expired(current.data.result)
-      ? { kind: 'ready', result: current.data.result, refreshing: current.isFetching }
+      ? ready(current.data, current.isFetching)
       : { kind: 'pending' };
   };
   let disposed = false;
@@ -302,7 +305,8 @@ export function watchRead<T>(
   let timer: ReturnType<typeof setTimeout> | undefined;
   const runPending = () => {
     clearTimeout(timer);
-    if (disposed || !admitted() || settled() || observer.getCurrentResult().isFetching) return;
+    if (!pending || disposed || !admitted() || settled() || observer.getCurrentResult().isFetching)
+      return;
     if (denied() && pending !== 'user') {
       pending = undefined;
       return;
@@ -312,11 +316,7 @@ export function watchRead<T>(
     if (pending === 'event' && descriptor.resourceClass === 'accessRequests') {
       const current = observer.getCurrentResult();
       if (current.data) {
-        const interval = readInterval(
-          descriptor,
-          { kind: 'ready', result: current.data.result, refreshing: false },
-          current.data.unchanged,
-        );
+        const interval = readInterval(descriptor, ready(current.data), current.data.unchanged);
         if (interval !== false) hintAt = current.dataUpdatedAt + interval;
       }
     }
@@ -325,14 +325,10 @@ export function watchRead<T>(
       timer = setTimeout(runPending, readDelayUntil(due));
       return;
     }
-    if (pending === undefined) return;
-    const recheck = pending === 'user' && denied();
+    rechecking = pending === 'user' && !!denied();
     pending = undefined;
-    if (recheck) {
-      void runtime.queryClient.resetQueries({ queryKey: options.queryKey, exact: true });
-    } else if (permitted()) {
-      void observer.refetch({ cancelRefetch: false });
-    }
+    if (permitted())
+      void observer.refetch({ cancelRefetch: false }).finally(() => (rechecking = false));
   };
   const wake = () => {
     observer.setOptions(options);
@@ -413,20 +409,16 @@ export function useScheduledRead<T>(
   const pause = useEffectEvent((scope: string) => {
     if (scope === identity && enabled) descriptor.onHidden?.();
   });
-  const initial = useEffectEvent(() => descriptor.initial);
+  const currentDescriptor = useEffectEvent(() => descriptor);
   const subscription = useRef<ReadSubscription<T>>(undefined);
   const [current, setCurrent] = useState<{ identity: string; observation: ReadObservation<T> }>();
   useEffect(() => {
     if (!enabled) return;
     const stableDescriptor = {
+      ...currentDescriptor(),
       identity: JSON.parse(identity) as ReadIdentity,
-      resourceClass: descriptor.resourceClass,
-      activity: descriptor.activity,
-      notBefore: descriptor.notBefore,
-      initial: initial(),
       onHidden: () => pause(identity),
       enabled,
-      forgetOnDispose: descriptor.forgetOnDispose,
       read: (...args: Parameters<ReadDescriptor<T>['read']>) => readCurrent(identity, ...args),
     };
     const active = watchRead(runtime, stableDescriptor, (observation) =>
@@ -460,24 +452,27 @@ export async function readOnce<T>(
   runtime: ReadRuntime,
   descriptor: ReadDescriptor<T>,
   signal?: AbortSignal,
+  recheck = false,
 ): Promise<ReadResult<T>> {
-  const { options, admitted, permitted } = readOptions(runtime, descriptor);
+  const { options, admitted, permitted, denied } = readOptions(runtime, descriptor, () => recheck);
   signal?.throwIfAborted();
+  const refusal = denied();
+  if (admitted() && refusal && !recheck) throw refusal;
   if (!permitted()) throw new DOMException('Read unavailable', 'AbortError');
-  const observer = new QueryObserver<Sample<T>, Error>(runtime.queryClient, {
-    ...options,
-    enabled: false,
-  });
+  const queryClient = runtime.queryClient;
+  const observer = new QueryObserver<Sample<T>, Error>(queryClient, { ...options, enabled: false });
   const unsubscribe = observer.subscribe(() => {});
+  signal?.addEventListener('abort', unsubscribe, { once: true });
   const release = retainReadRuntime(runtime);
   try {
-    const load = () => runtime.queryClient.fetchQuery({ ...options, staleTime: 0 });
+    const load = () => queryClient.fetchQuery({ ...options, staleTime: 0 });
     const sample = await (signal ? raceWithAbortSignal(signal, load) : load());
     signal?.throwIfAborted();
     if (!admitted() || expired(sample.result))
       throw new DOMException('Read unavailable', 'AbortError');
     return sample.result;
   } finally {
+    signal?.removeEventListener('abort', unsubscribe);
     unsubscribe();
     release();
   }

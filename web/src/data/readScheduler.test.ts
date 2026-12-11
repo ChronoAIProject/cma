@@ -78,6 +78,41 @@ it('aborts an imperative caller without aborting an identical outstanding subscr
   runtime.queryClient.clear();
 });
 
+it('rechecks a refused parent only on an admitted explicit retry', async () => {
+  const runtime = createReadRuntime();
+  const refusal = new ApiError(403, 'Denied', undefined, undefined, 5000);
+  const read = vi
+    .fn<ReadDescriptor<string>['read']>()
+    .mockRejectedValueOnce(refusal)
+    .mockResolvedValue({ value: 'verified' });
+  const parent = descriptor(read);
+  const child = watchRead(
+    runtime,
+    {
+      ...parent,
+      identity: ['owner', 1, 'manager', 'workspace', 'fixture', 'hierarchy'],
+      read: (signal, _publish, _previous, recheck) => readOnce(runtime, parent, signal, recheck),
+    },
+    vi.fn(),
+  );
+  await tick();
+  expect(child.getSnapshot()).toMatchObject({ kind: 'error', httpStatus: 403 });
+  await expect(readOnce(runtime, parent)).rejects.toBe(refusal);
+  await expect(readOnce(runtime, parent, undefined, true)).rejects.toMatchObject({
+    name: 'AbortError',
+  });
+  focusManager.setFocused(false);
+  child.refresh('user');
+  await tick(5000);
+  expect(read).toHaveBeenCalledOnce();
+  focusManager.setFocused(true);
+  await tick();
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(child.getSnapshot()).toMatchObject({ kind: 'ready', result: { value: 'verified' } });
+  child.dispose();
+  runtime.queryClient.clear();
+});
+
 it('does not let a disabled hook retain an enabled peer’s request', async () => {
   const runtime = createReadRuntime();
   let incoming!: AbortSignal;
