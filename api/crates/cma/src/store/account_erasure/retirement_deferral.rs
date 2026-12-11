@@ -5,7 +5,7 @@ use crate::{
     store::{
         durability::majority_collection,
         outbox_debts::{
-            CredentialTarget, CREDENTIAL_ISSUANCE_AUTHORITY as AUTHORITY,
+            CredentialTarget, WriterError, CREDENTIAL_ISSUANCE_AUTHORITY as AUTHORITY,
             POOL_CLAIM_ADOPTED_EVIDENCE,
         },
         sandbox_credentials::{self, SANDBOX_CREDENTIALS, SANDBOX_CREDENTIAL_REVOCATIONS},
@@ -151,13 +151,17 @@ pub(in crate::store) async fn qualify(
                 .and_then(|s| s.get_str("evidence_id"))
                 .ok()
                 != Some(POOL_CLAIM_ADOPTED_EVIDENCE)
-            || !store
-                .outbox_debts()
-                .reference_settled(session, &debt, None)
-                .await
-                .map_err(crate::store::native_retirement_action::debt_writer_error)?
         {
             return Ok(Blocked);
+        }
+        match store
+            .outbox_debts()
+            .reference_settled(session, &debt, None)
+            .await
+        {
+            Ok(true) => {}
+            Err(WriterError::Mongo(error)) => return Err(ApplyError::Driver(error)),
+            Ok(false) | Err(_) => return Ok(Blocked),
         }
     }
     let Some(keys) = row.get(SUPPLEMENT_KEYS) else {
