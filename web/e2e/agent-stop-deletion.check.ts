@@ -199,14 +199,13 @@ for (const { combined, uncertain, sharedDesktop } of [
       branch: 'shared-desktop-sibling',
     };
     const siblingWorktree = { ...boundary.workspace.worktrees[0]!, ...siblingAgentWorktree };
-    if (sharedDesktop) {
+    if (sharedDesktop)
       boundary.workspace = {
         ...boundary.workspace,
         agent_count: 2,
         worktree_count: 2,
         worktrees: [...boundary.workspace.worktrees, siblingWorktree],
       };
-    }
     const siblingPath = `/api/v1/agents/${sibling.id}`;
     const siblingReads = {
       [`/api/v1/resource-access/workspace/${boundary.workspace.id}`]: {
@@ -333,7 +332,8 @@ for (const { combined, uncertain, sharedDesktop } of [
     });
     await expect(progress).toBeVisible();
     if (uncertain) {
-      await expect(progress.getByRole('alert')).toContainText('The request could not be confirmed');
+      const message = combined ? 'The request could not be confirmed' : 'Stop response unavailable';
+      await expect(progress.getByRole('alert')).toContainText(message);
       expect(stops).toHaveLength(1);
       await progress.getByRole('button', { name: 'Retry stop request' }).click();
     }
