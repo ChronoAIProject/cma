@@ -234,8 +234,14 @@ export async function qualifySlotControls(issue, provenance, plan, opened, crede
   const { launch } = plan;
   const slot = resources.agent_id;
   const control = async (t, request, receipt) => {
-    assert.deepEqual(await issue('/runtime/control', { t, d: { authority_fence, provenance, request } }),
-      { t, d: { authority_fence, receipt: { rt_op_id: request.rt_op_id, ...receipt } } });
+    const response = await issue('/runtime/control', { t, d: { authority_fence, provenance, request } });
+    if (t === 'prepare_agent_resources_v4') {
+      const stream = response.d.receipt.output_stream_id;
+      assert.match(stream, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+      assert.notEqual(stream, '00000000-0000-0000-0000-000000000000');
+      receipt = { ...receipt, output_stream_id: stream };
+    }
+    assert.deepEqual(response, { t, d: { authority_fence, receipt: { rt_op_id: request.rt_op_id, ...receipt } } });
   };
   await control('prepare_agent_resources_v4', {
     rt_op_id: operation.prepare, credential, resources: plan.resources, conversation_id, launch,

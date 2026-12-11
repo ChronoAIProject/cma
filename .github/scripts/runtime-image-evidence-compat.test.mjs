@@ -64,13 +64,14 @@ test('v4 slot qualification refuses failed preparation and mismatched retained r
     home: '/agents/agent-fixture/home', branch: 'agent-fixture', base_commit: plan.resources.base };
   const conversation_id = 'retained-conversation';
   const reopened = { agent_id: slot, conversation_id };
+  const output_stream_id = '12345678-1234-4234-8234-123456789abc';
   const commands = [
-    ['prepare_agent_resources_v4', { credential, resources: plan.resources, conversation_id, launch }, { resources, conversation_id }],
+    ['prepare_agent_resources_v4', { credential, resources: plan.resources, conversation_id, launch }, { resources, conversation_id, output_stream_id }],
     ['stop_agent', { slot }, { slot, live_processes: 0 }],
     ['restart_agent', { agent: { ...reopened, cwd: resources.worktree_path, home: resources.home, launch } }, { reopened }],
   ];
   const complete = ['slot-prepare-retains-identity', 'slot-restart-retains-conversation'];
-  for (const fault of ['prepare-refused', 'prepare-mismatch', 'restart-refused', 'restart-mismatch', null]) {
+  for (const fault of [null, 'prepare-refused', 'prepare-mismatch', 'prepare-missing-stream', 'prepare-invalid-stream', 'prepare-nil-stream', 'prepare-extra-field', 'restart-refused', 'restart-mismatch']) {
     const checks = [];
     const opIds = new Set();
     const issue = async (path, { t, d }) => {
@@ -86,11 +87,15 @@ test('v4 slot qualification refuses failed preparation and mismatched retained r
       if (t === 'prepare_agent_resources_v4' && fault === 'prepare-refused') throw new Error('prepare refused');
       if (t === 'restart_agent' && fault === 'restart-refused') throw new Error('restart refused');
       if (t === 'prepare_agent_resources_v4' && fault === 'prepare-mismatch') response.d.receipt.resources.home = '/other/home';
+      if (fault === 'prepare-missing-stream') delete response.d.receipt.output_stream_id;
+      if (fault === 'prepare-invalid-stream') response.d.receipt.output_stream_id = 'invalid';
+      if (fault === 'prepare-nil-stream') response.d.receipt.output_stream_id = '00000000-0000-0000-0000-000000000000';
+      if (fault === 'prepare-extra-field') response.d.receipt.unexpected = true;
       if (t === 'restart_agent' && fault === 'restart-mismatch') response.d.receipt.reopened.conversation_id = 'new-conversation';
       return response;
     };
     const run = qualifySlotControls(issue, provenance, plan, { resources, conversation_id }, credential, value => checks.push(value));
-    if (fault === null) await run;
+    if (fault === null) await assert.doesNotReject(run, 'valid prepare receipt with an output stream must qualify');
     else await assert.rejects(run, fault.endsWith('refused') ? / refused$/ : { code: 'ERR_ASSERTION' });
     assert.equal(opIds.size, fault?.startsWith('prepare') ? 1 : 3);
     assert.deepEqual(checks, complete.slice(0, fault === null ? 2 : fault.startsWith('prepare') ? 0 : 1));
