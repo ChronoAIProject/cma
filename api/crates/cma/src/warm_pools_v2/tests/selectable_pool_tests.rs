@@ -398,6 +398,40 @@ async fn a_bound_legacy_definition_keeps_its_identity_across_replacement() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn resizing_the_selected_pool_stamps_it_with_the_lane_sequence() {
+    use layer2_core::warm_pool::WarmPoolMode;
+    let f = Fixture::start().await;
+    let id = f.seed_serving().await;
+    for replicas in [3_u32, 0] {
+        let revision = f.store.pool_target(&id).await.unwrap().unwrap().revision;
+        let before = f.lane().await.release_seq;
+        let (status, body) = fixture::send(
+            &f.admin,
+            axum::http::Method::PUT,
+            &format!("{}/{id}", fixture::POOLS),
+            &format!("resize-{replicas}"),
+            serde_json::json!({"expected_revision":revision,"target_replicas":replicas}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+        let lane = f.lane().await;
+        assert_eq!(lane.active_operator_replicas, Some(replicas));
+        assert_eq!(lane.release_seq, before + 1);
+        let row = f.store.pool_target(&id).await.unwrap().unwrap();
+        assert_eq!(
+            row.target.release_seq, lane.release_seq,
+            "the selected target must carry the sequence of its selection"
+        );
+        assert_eq!(
+            (row.target.mode, row.target.target_replicas),
+            (WarmPoolMode::LaneDefault, replicas)
+        );
+    }
+    f.db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn inventory_reads_the_runtime_pointer_and_target_at_one_cluster_time() {
     use mongodb::{
         bson::Document,
