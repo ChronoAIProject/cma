@@ -134,4 +134,25 @@ describe('the retained application shell', () => {
     expect(await screen.findByRole('button', { name: 'Get Started' })).toBeInTheDocument();
     expect(current).toHaveBeenCalledTimes(2);
   });
+
+  it('keeps an upstream identity failure out of the recovery view', async () => {
+    window.history.replaceState(null, '', '/agent-manager');
+    const provider = createMockAuthProvider();
+    const internalDetail =
+      'Identity failure for internal resource 9b328f7a41dd408dad48353d015cfb34';
+    vi.spyOn(provider, 'current').mockResolvedValue({
+      status: 'error',
+      reason: 'service_unavailable',
+      message: internalDetail,
+    });
+    render(
+      <AuthContextProvider provider={provider}>
+        <App />
+      </AuthContextProvider>,
+    );
+    expect(
+      await screen.findByRole('heading', { name: 'CMA could not verify your sign-in' }),
+    ).toBeVisible();
+    expect(screen.queryByText(internalDetail)).not.toBeInTheDocument();
+  });
 });

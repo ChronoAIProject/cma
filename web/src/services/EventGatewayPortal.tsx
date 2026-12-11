@@ -191,7 +191,7 @@ function Consumers({
 }) {
   const { state } = useAuth();
   if (state.status === 'checking') return <ShellLoading label="Signing you in" />;
-  if (state.status === 'error') return <p role="alert">{state.message}</p>;
+  if (state.status === 'error') return <p role="alert">CMA could not verify your sign-in.</p>;
   if (state.status === 'anonymous') return null;
   return (
     <ReferenceProvider key={state.user.id} onNavigate={onNavigate}>
