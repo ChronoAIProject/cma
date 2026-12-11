@@ -81,6 +81,28 @@ jobs:
               layers.append(records)
           for left, right in zip(*layers):
               changes = collections.Counter()
+              idx = int(os.environ["LAYER"])
+              def content(version, path):
+                  with tarfile.open(tmp / ("layer" + str(idx) + "-" + version + ".tar")) as archive:
+                      return archive.extractfile(path).read()
+              if repo.endswith("-omarchy") and "usr/share/cma-omarchy/patched-graphics.txt" in left:
+                  path = "usr/share/cma-omarchy/patched-graphics.txt"
+                  first, second = [content(v, path).splitlines() for v in (os.environ["BEFORE"], os.environ["AFTER"])]
+                  assert len(first) == len(second)
+                  for i, (a,b) in enumerate(zip(first, second)):
+                      if a != b:
+                          options = [json.loads(line) for line in (a,b)]
+                          print("GRAPHICS", i, len(options[0]), sorted(x["name"] for x in options[0]) == sorted(x["name"] for x in options[1]))
+                          for key in sorted({x["name"] for x in options[0]}):
+                              old = [x for x in options[0] if x["name"] == key]
+                              new = [x for x in options[1] if x["name"] == key]
+                              if old != new:
+                                  print("OPTION", key, "changed fields", [k for k in old[0] if old[0][k] != new[0][k]])
+              elif not repo.endswith("-omarchy"):
+                  for path in left:
+                      if path.startswith("var/cache/fontconfig/") and left[path] != right[path]:
+                          a, b = [content(v, path) for v in (os.environ["BEFORE"], os.environ["AFTER"])]
+                          print("FONT", path, "byte offsets", [n for n in range(len(a)) if a[n] != b[n]][:25])
               for path in sorted(left.keys() | right.keys()):
                   if path not in left or path not in right:
                       changes["presence"] += 1
