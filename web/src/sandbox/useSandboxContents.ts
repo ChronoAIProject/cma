@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { CmaWebClient } from '../api/client';
 import { detailReadSource } from '../api/detailReads';
 import { useResourceAuthority, resourceScopeId } from '../data/resourceQuery';
-import { useScheduledRead, type ReadObservation } from '../data/readScheduler';
+import { useScheduledRead, type ReadObservation, type ReadResult } from '../data/readScheduler';
 import { PROLONGED_POLL_MS, unchangedPollMaximum } from './pollDelay';
 import type { SandboxDetail } from '../api/types';
 import { useOwnerViews, type SandboxContents } from '../resources/retainedOwnerViews';
@@ -86,22 +86,9 @@ export function useSandboxContents({
         publish,
         previous?.value,
       );
-      const now = Date.now();
       const reset = resetCadence.current;
       resetCadence.current = false;
-      const unchanged =
-        !reset &&
-        !value.failed &&
-        !previous?.value.failed &&
-        JSON.stringify(value) === JSON.stringify(previous?.value);
-      const since = unchanged && previous?.observedAt !== undefined ? previous.observedAt : now;
-      return {
-        value,
-        observedAt: since,
-        refreshAt:
-          now +
-          (value.failed ? 5000 : Math.max(PROLONGED_POLL_MS, unchangedPollMaximum(now - since))),
-      };
+      return scheduleContents(value, reset ? undefined : previous);
     },
   });
   const settings = pinned
@@ -140,6 +127,21 @@ export function useSandboxContents({
 
 function observed<T>(observation: ReadObservation<T>) {
   return observation.kind === 'ready' ? observation.result.value : undefined;
+}
+
+function scheduleContents(value: SandboxContents, previous?: ReadResult<SandboxContents>) {
+  const now = Date.now();
+  const unchanged =
+    !value.failed &&
+    !previous?.value.failed &&
+    JSON.stringify(value) === JSON.stringify(previous?.value);
+  const since = unchanged ? (previous?.observedAt ?? now) : now;
+  return {
+    value,
+    observedAt: since,
+    refreshAt:
+      now + (value.failed ? 5000 : Math.max(PROLONGED_POLL_MS, unchangedPollMaximum(now - since))),
+  };
 }
 
 async function readContents(

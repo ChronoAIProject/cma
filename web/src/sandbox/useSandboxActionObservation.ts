@@ -30,13 +30,12 @@ export function useSandboxActionObservation(
     activity: 'pending',
   });
   const [checkedReceipt, setCheckedReceipt] = useState<string>();
-  const verify = useEffectEvent(async (signal: AbortSignal) => {
-    try {
-      await readFresh(signal);
-    } catch {
-      // The shared observer delivers failure and its retry floor.
-    }
-    if (!signal.aborted) setCheckedReceipt(request.key);
+  const verify = useEffectEvent((signal: AbortSignal) => {
+    const checked = () => {
+      if (!signal.aborted) setCheckedReceipt(request.key);
+    };
+    // The shared observer delivers failures and their retry floor.
+    void readFresh(signal).then(checked, checked);
   });
   useEffect(() => {
     if (!observing) return;
