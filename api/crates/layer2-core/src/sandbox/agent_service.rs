@@ -299,16 +299,24 @@ impl AgentService {
             creation_key,
             event_at: now,
         };
-        if self.model_credit_required && admission.first_message.is_some() {
-            return self
+        let model_credit_required = self.model_credit_required && admission.first_message.is_some();
+        let finances = self.financial_admission.get();
+        if model_credit_required
+            || (finances.is_some() && matches!(&admission.origin, AgentOrigin::Trigger { .. }))
+        {
+            if let Some(replay) = self
                 .store
                 .replay_agent_admission(&admission)
                 .await
                 .map_err(store_error)?
-                .map(|result| result.creation().agent.clone())
-                .ok_or(AgentServiceError::ModelFundingUnsupported);
+            {
+                return Ok(replay.creation().agent.clone());
+            }
+            if model_credit_required {
+                return Err(AgentServiceError::ModelFundingUnsupported);
+            }
         }
-        if let Some(finances) = self.financial_admission.get() {
+        if let Some(finances) = finances {
             finances
                 .require_current(
                     &sandbox.owner,
