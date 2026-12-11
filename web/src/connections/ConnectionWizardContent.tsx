@@ -25,13 +25,11 @@ export function ConnectionWizardContent({
     </RouteContentBoundary>
   );
   if (props.presentation === 'inline') return content;
-  const { done, resumeRequired, retryFloor, error, report, forceSubscription, handoff } = props;
+  const { done, resumeRequired, report, forceSubscription, handoff } = props;
   const open =
     !done &&
     (openWhileChecking ||
       resumeRequired ||
-      retryFloor.remaining() > 0 ||
-      error !== undefined ||
       (report !== undefined && (!report.ready || forceSubscription || handoff !== undefined)));
   return (
     <Modal open={open} title={dialogTitle} onClose={props.cancel}>
