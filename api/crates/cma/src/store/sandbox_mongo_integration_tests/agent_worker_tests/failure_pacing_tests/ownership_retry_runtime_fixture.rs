@@ -274,7 +274,8 @@ async fn serve(mut socket: tokio::net::TcpStream, counts: Arc<Counts>, failure: 
         let body = if header.contains("/sandboxes/claimed ") {
             json!({"apiVersion":"agents.x-k8s.io/v1beta1", "kind":"Sandbox",
                 "metadata":{"name":"claimed", "namespace":"fixture", "uid":"sandbox-uid",
-                    "resourceVersion":"7", "generation":1, "labels":{"cma/control-plane":"fixture"}},
+                    "resourceVersion":"7", "generation":1, "labels":{"cma/control-plane":"fixture"},
+                    "annotations":{"cma/runtime-generation":"1"}},
                 "status":{"conditions":[{"type":"Ready", "status":"True", "observedGeneration":1}]}})
         } else {
             let line = header.lines().next().unwrap();

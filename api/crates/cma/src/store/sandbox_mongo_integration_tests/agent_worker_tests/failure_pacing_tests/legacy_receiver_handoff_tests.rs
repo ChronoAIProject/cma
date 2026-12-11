@@ -55,11 +55,10 @@ impl Handoff {
             observer: None,
             context_id: None,
         });
-        assert!(self
-            .authority
+        self.authority
             .run(self.runtime.transport.exchange(&handle, request))
             .await
-            .is_err());
+            .expect_err("a rejected receiver handshake must cancel the scoped owner");
         assert!(self.authority.receiver_cancelled());
         self.old.begin_drain().await;
     }
