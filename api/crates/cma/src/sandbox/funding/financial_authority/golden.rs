@@ -207,78 +207,88 @@ async fn fixture_read(failure: &str, standing: &Standing) -> Result<Observation,
         .unwrap();
     let requests = Arc::new(AtomicUsize::new(0));
     let request_count = requests.clone();
+    let redirect_count = requests.clone();
+    let redirected = current.clone();
     let expected = owner.clone();
-    let app = Router::new().route(
-        "/account-standing",
-        get(
-            move |Query(query): Query<HashMap<String, String>>| async move {
-                assert_eq!(query.len(), 4);
-                assert_eq!(query["owner_issuer"], expected.issuer);
-                assert_eq!(query["owner_subject"], expected.subject);
-                assert_eq!(query["owner_kind"], expected.kind.as_str());
-                assert_eq!(query["min_standing_revision"], "42");
-                let attempt = request_count.fetch_add(1, Ordering::SeqCst);
-                if failure == "refresh_success" && attempt == 0 {
-                    return StatusCode::UNAUTHORIZED.into_response();
-                }
-                match failure.as_str() {
-                    "timeout" => {
-                        tokio::time::sleep(Duration::from_secs(3)).await;
-                        StatusCode::SERVICE_UNAVAILABLE.into_response()
+    let app = Router::new()
+        .route(
+            "/account-standing",
+            get(
+                move |Query(query): Query<HashMap<String, String>>| async move {
+                    assert_eq!(query.len(), 4);
+                    assert_eq!(query["owner_issuer"], expected.issuer);
+                    assert_eq!(query["owner_subject"], expected.subject);
+                    assert_eq!(query["owner_kind"], expected.kind.as_str());
+                    assert_eq!(query["min_standing_revision"], "42");
+                    let attempt = request_count.fetch_add(1, Ordering::SeqCst);
+                    if failure == "refresh_success" && attempt == 0 {
+                        return StatusCode::UNAUTHORIZED.into_response();
                     }
-                    "401_and_token_refresh" => StatusCode::UNAUTHORIZED.into_response(),
-                    "304" => StatusCode::NOT_MODIFIED.into_response(),
-                    "fresh_response" | "refresh_success" => {
-                        ([("cache-control", "no-store")], axum::Json(current)).into_response()
-                    }
-                    "cached_response" => (
-                        [("age", "1"), ("cache-control", "no-store")],
-                        axum::Json(current),
-                    )
-                        .into_response(),
-                    "etag" => (
-                        [("etag", "\"synthetic\""), ("cache-control", "no-store")],
-                        axum::Json(current),
-                    )
-                        .into_response(),
-                    "cacheable" => (
-                        [("cache-control", "private, max-age=30")],
-                        axum::Json(current),
-                    )
-                        .into_response(),
-                    "wrong_media" => (
-                        [("cache-control", "no-store")],
-                        serde_json::to_string(&current).unwrap(),
-                    )
-                        .into_response(),
-                    "wrong_status" => (
-                        StatusCode::CREATED,
-                        [("cache-control", "no-store")],
-                        axum::Json(current),
-                    )
-                        .into_response(),
-                    "oversize" => {
-                        let mut body = serde_json::to_string(&current).unwrap();
-                        body.push_str(&" ".repeat(32 * 1024));
-                        (
-                            [
-                                ("cache-control", "no-store"),
-                                ("content-type", "application/json"),
-                            ],
-                            body,
+                    match failure.as_str() {
+                        "timeout" => {
+                            tokio::time::sleep(Duration::from_secs(3)).await;
+                            StatusCode::SERVICE_UNAVAILABLE.into_response()
+                        }
+                        "401_and_token_refresh" => StatusCode::UNAUTHORIZED.into_response(),
+                        "304" => StatusCode::NOT_MODIFIED.into_response(),
+                        "fresh_response" | "refresh_success" => {
+                            ([("cache-control", "no-store")], axum::Json(current)).into_response()
+                        }
+                        "cached_response" => (
+                            [("age", "1"), ("cache-control", "no-store")],
+                            axum::Json(current),
                         )
-                            .into_response()
+                            .into_response(),
+                        "etag" => (
+                            [("etag", "\"synthetic\""), ("cache-control", "no-store")],
+                            axum::Json(current),
+                        )
+                            .into_response(),
+                        "cacheable" => (
+                            [("cache-control", "private, max-age=30")],
+                            axum::Json(current),
+                        )
+                            .into_response(),
+                        "wrong_media" => (
+                            [("cache-control", "no-store")],
+                            serde_json::to_string(&current).unwrap(),
+                        )
+                            .into_response(),
+                        "wrong_status" => (
+                            StatusCode::CREATED,
+                            [("cache-control", "no-store")],
+                            axum::Json(current),
+                        )
+                            .into_response(),
+                        "oversize" => {
+                            let mut body = serde_json::to_string(&current).unwrap();
+                            body.push_str(&" ".repeat(32 * 1024));
+                            (
+                                [
+                                    ("cache-control", "no-store"),
+                                    ("content-type", "application/json"),
+                                ],
+                                body,
+                            )
+                                .into_response()
+                        }
+                        "redirect" => (
+                            StatusCode::TEMPORARY_REDIRECT,
+                            [("location", "/redirect-target")],
+                        )
+                            .into_response(),
+                        other => panic!("unsupported outage: {other}"),
                     }
-                    "redirect" => (
-                        StatusCode::TEMPORARY_REDIRECT,
-                        [("location", "/redirect-target")],
-                    )
-                        .into_response(),
-                    other => panic!("unsupported outage: {other}"),
-                }
-            },
-        ),
-    );
+                },
+            ),
+        )
+        .route(
+            "/redirect-target",
+            get(move || async move {
+                redirect_count.fetch_add(1, Ordering::SeqCst);
+                ([("cache-control", "no-store")], axum::Json(redirected))
+            }),
+        );
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let producer = Arc::new(SyntheticProducer(AtomicUsize::new(0)));
     let client = StandingClient::with_producer(
