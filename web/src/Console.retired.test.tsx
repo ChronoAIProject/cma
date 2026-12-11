@@ -5,6 +5,7 @@ import { createClient } from '@cma/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CmaClientProvider } from './api/context';
 import { Console } from './Console';
+import { ToastRegion } from './ui/ToastRegion';
 import { ConsoleContent } from './ConsoleContent';
 import type { ConsoleProps } from './ConsoleTypes';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, agentClient } from './test/agent';
@@ -53,6 +54,7 @@ it('projects the authorized selected retired Agent despite an empty hierarchy an
   const draw = (changes: Partial<ConsoleProps> = {}) => (
     <CmaClientProvider client={client}>
       <Console {...props} {...changes} />
+      <ToastRegion />
     </CmaClientProvider>
   );
   const view = render(draw());
@@ -65,9 +67,11 @@ it('projects the authorized selected retired Agent despite an empty hierarchy an
   expect(group.querySelector('img')?.getAttribute('src')).toContain('/rest/poster-');
   expect(screen.getByText('No other agents to show.')).toBeVisible();
   expect(restoreDeletions('owner')).toEqual([sibling]);
-  expect(screen.queryByRole('region', { name: 'Deletion request' })).not.toBeInTheDocument();
+  expect(screen.getByRole('list', { name: 'Current notifications' })).toHaveTextContent(
+    '1 deletion request · 1 unconfirmed',
+  );
   await userEvent.setup().click(screen.getByRole('button', { name: 'Environments' }));
-  expect(screen.getByRole('region', { name: 'Deletion request' })).toHaveTextContent(
+  expect(screen.getByRole('list', { name: 'Current notifications' })).toHaveTextContent(
     '1 deletion request · 1 unconfirmed',
   );
   expect(
