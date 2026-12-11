@@ -40,6 +40,20 @@ function globalReference(scope, name) {
   return (findVariable(scope, name)?.defs.length ?? 0) === 0;
 }
 
+function directWrite(reference) {
+  const { identifier, writeExpr } = reference;
+  const parent = identifier.parent;
+  // Destructuring writes record the source object, not the value assigned to each binding.
+  if (
+    (parent?.type === 'VariableDeclarator' && parent.id === identifier) ||
+    (parent?.type === 'AssignmentExpression' &&
+      parent.operator === '=' &&
+      parent.left === identifier)
+  )
+    return writeExpr;
+  return undefined;
+}
+
 function nativeHost(source, node, seen = new Set()) {
   if (node?.type === 'TSAsExpression' || node?.type === 'TSNonNullExpression')
     return nativeHost(source, node.expression, seen);
@@ -48,11 +62,11 @@ function nativeHost(source, node, seen = new Set()) {
   if (!variable?.defs.length) return hosts.has(node.name);
   if (seen.has(variable)) return false;
   seen.add(variable);
-  return (
-    variable.defs.length === 1 &&
-    variable.defs[0].type === 'Variable' &&
-    nativeHost(source, variable.defs[0].node.init, seen)
+  const isAlias = variable.references.some(
+    (reference) => reference.isWrite() && nativeHost(source, directWrite(reference), seen),
   );
+  seen.delete(variable);
+  return isAlias;
 }
 
 function callOrReference(node) {
@@ -74,8 +88,9 @@ export default {
     schema: [],
     messages: {
       nativeFetch:
-        'Use the shared API client. Native fetch in {{symbol}} ({{fingerprint}}) is outside the baseline.',
-      stale: 'Remove or update the stale native fetch exception for {{symbol}} ({{fingerprint}}).',
+        'Use the shared API client. Native fetch in {{symbol}} exceeds the baseline ({{found}} found, {{expected}} allowed).',
+      stale:
+        'Remove or update the stale native fetch exception for {{symbol}} ({{found}} found, {{expected}} expected).',
     },
   },
   create(context) {
@@ -133,16 +148,22 @@ export default {
           const id = `${symbol}:${hash}`;
           const count = (counts.get(id) ?? 0) + 1;
           counts.set(id, count);
-          if (count > (exceptions.get(id)?.count ?? 0))
+          const expected = exceptions.get(id)?.count ?? 0;
+          if (count > expected)
             context.report({
               node: access,
               messageId: 'nativeFetch',
-              data: { symbol, fingerprint: hash },
+              data: { symbol, found: count, expected },
             });
         }
         for (const [id, entry] of exceptions) {
-          if ((counts.get(id) ?? 0) < entry.count)
-            context.report({ node, messageId: 'stale', data: entry });
+          const count = counts.get(id) ?? 0;
+          if (count < entry.count)
+            context.report({
+              node,
+              messageId: 'stale',
+              data: { symbol: entry.symbol, found: count, expected: entry.count },
+            });
         }
       },
     };
