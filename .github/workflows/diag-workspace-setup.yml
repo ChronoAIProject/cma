@@ -24,112 +24,38 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - cut: setup
-            ref: af3b3dec343e26dc1ac2de6ddf32d5c6eb2a0d20
-          - cut: stack
-            ref: 7b4090d200ef0791f9bf88be0dba1cd272f15d57
-          - cut: previous-setup
-            ref: 9f89d47d74b9e32607eeed24114794254d2edad6
           - cut: previous-stack
             ref: 1c970f9507cf6ba6d4901859b0d9fbfa04792fd9
+          - cut: stack
+            ref: 7b4090d200ef0791f9bf88be0dba1cd272f15d57
           - cut: develop
             ref: 70c87605b119663b63612dc96efd02b177c181e3
     env:
       RUST_MIN_STACK: 33554432
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
-      CASES: |
-        command::tests::cancelled_workspace_setup_joins_its_writers_and_preserves_a_sibling
-        link::tests::workspace_recovery::workspace_discard_recovery_over_http_after_move_and_sweep
-        link::v4_tests::v4_contract_routes_round_trip
-        supervisor::agent::resources_tests::v4_slots::checkout_refusal_tests::rejected_checkout_retains_git_and_allows_a_numbered_successor
-        supervisor::agent::resources_tests::v4_slots::v4_slot_bad_handshake_rolls_back_git_home_and_process
-        supervisor::agent::resources_tests::v4_slots::v4_slot_open_reply_loss_reuses_conversation_and_pid
-        supervisor::agent::resources_tests::v4_slots::v4_slot_purge_removes_empty_slot_directory
-        supervisor::agent::resources_tests::v4_slots::v4_slot_restart_loads_exact_conversation
-        supervisor::agent::resources_tests::v4_slots::v4_slot_warm_adoption_reuses_process_and_transfers_attachment_key
-        supervisor::agent::resources_tests::v4_slots::worktree_successor_tests::v4_slot_cold_adoption_preserves_an_unclaimed_stage
-        supervisor::agent::resources_tests::v4_slots::worktree_successor_tests::v4_slot_definite_spawn_failure_retries_in_the_same_boot
-        supervisor::agent::resources_tests::v4_slots::worktree_successor_tests::v4_slot_invalid_environment_leaves_the_operation_key_unadmitted
-        supervisor::agent::resources_tests::v4_slots::worktree_successor_tests::v4_slot_retained_worktree_lookup_checks_registered_incarnation
-        supervisor::agent::resources_tests::v4_slots::worktree_successor_tests::v4_slot_stale_purge_cannot_remove_newer_incarnation
-        supervisor::agent::resources_tests::v4_slots::worktree_successor_tests::v4_slot_stop_checks_the_exact_permit_before_reading_optional_binding
-        supervisor::agent::resources_tests::v4_slots::worktree_successor_tests::v4_slot_successor_generation_reopens_only_under_its_own_provenance
-        supervisor::agent_recovery::tests::batch_writer_preflight_retries_and_isolates_a_malformed_slot_in_either_order
-        supervisor::indexed_tests::indexed_stop_recovers_in_current_boot_and_refuses_stale_boot_replay
-        supervisor::indexed_tests::indexed_supervisor_replays_exactly_and_checks_bridge_before_completed_open
-        supervisor::indexed_tests::restart_teardown::confirmed_initial_open_purge_checks_correlation_and_replays
-        supervisor::indexed_tests::restart_teardown::indexed_owner_stop_refuses_stale_authority_after_successor_restart
-        supervisor::mutation_tests::slots::changed_open_fingerprint_does_not_consume_the_reconnect_fence_or_replace_process
-        supervisor::mutation_tests::slots::completed_open_requires_its_live_bridge_after_abrupt_exit
-        supervisor::mutation_tests::slots::v4_slot_adoption_resumes_after_home_exchange
-        supervisor::mutation_tests::slots::v4_slot_skill_install_requires_current_home_and_preserves_foreign_stage
-        supervisor::mutation_tests::warmup_tests::batch::v4_batch_reply_loss_cannot_reopen_an_agent_twice
-        supervisor::mutation_tests::warmup_tests::batch::v4_batch_successor_reloads_conversations_before_receipting
-        supervisor::mutation_tests::warmup_tests::batch::v4_restore_one_bad_session_keeps_two_original_conversations
-        supervisor::mutation_tests::warmup_tests::batch::v4_restore_tombstones_precede_concurrent_reopen
-        supervisor::mutation_tests::warmup_tests::batch::v4_restore_without_tombstones_merges_prior_clear_and_claim_and_isolates_invalid_session
-        supervisor::mutation_tests::warmup_tests::warm_process_and_setup_are_reused_after_credential_binding
-        supervisor::mutation_tests::workspace_reconciliation_tests::archive_scrub_requires_no_live_or_durable_target_agent
-        supervisor::mutation_tests::workspace_reconciliation_tests::replacement_runtime_without_old_journal_reconciles_restored_workspace_after_child_home
-        supervisor::mutation_tests::workspace_removal_tests::workspace_remove_keeps_gate_from_idle_check_through_queued_open
-        supervisor::mutation_tests::workspace_removal_tests::workspace_remove_recovery_preserves_open_agents_until_exact_close
-        supervisor::persistent_home_tests::process_generation::open_retries_from_claimed_partial_resources_and_preserves_namesakes
-        supervisor::persistent_home_tests::process_generation::v4_slot_cleanup_refuses_changed_binding_even_with_equal_operation
-        supervisor::persistent_home_tests::process_generation::v4_slot_purge_reclaims_home_checkout_and_git_registration
-        supervisor::persistent_home_tests::process_generation::v4_slot_rejects_noncanonical_nested_resources_and_preserves_live_writer
-        supervisor::persistent_home_tests::symlinked_or_corrupt_binding_cannot_authorize_home_use
-        supervisor::persistent_home_tests::workspace_preparation::v4_workspace_supervisor_removal_joins_real_slots
-        supervisor::persistent_home_tests::workspace_recovery::preserving_recovery_survives_caller_disconnect_during_real_git_preparation
-        supervisor::tests::complete_frame_sequence_uses_real_git_home_and_process
-        writer_process::slot_process_group::tests::v4_slot_stop_clears_detached_session_without_cgroup
-        writer_process::slot_process_group::tests::v4_slot_stop_clears_nohup_child_and_keeps_home
-        writer_process::slot_process_group::tests::v4_slot_stop_detached_session_preserves_sibling_slot
-      DIFFERENCES: |
-        command::tests::cancelled_workspace_setup_joins_its_writers_and_preserves_a_sibling
-        command::tests::recovered_setup_accepts_proven_exit_in_the_runtime_namespace
-        supervisor::mutation_tests::warmup_tests::batch::v4_batch_successor_reloads_conversations_before_receipting
-        supervisor::mutation_tests::warmup_tests::batch::v4_restore_tombstones_precede_concurrent_reopen
-        supervisor::mutation_tests::warmup_tests::batch::v4_restore_without_tombstones_merges_prior_clear_and_claim_and_isolates_invalid_session
-        supervisor::persistent_home_tests::process_generation::v4_slot_purge_reclaims_home_checkout_and_git_registration
-        supervisor::persistent_home_tests::symlinked_or_corrupt_binding_cannot_authorize_home_use
-        supervisor::persistent_home_tests::workspace_recovery::preserving_recovery_survives_caller_disconnect_during_real_git_preparation
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           ref: ${{ matrix.ref }}
           persist-credentials: false
-      - uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f
-        with:
-          tool: cargo-nextest@0.9.151
-          fallback: none
-      - name: Repeat every failing selector on the matched revision
-        working-directory: api
-        run: |
-          expression=$(printf '%s\n' "$CASES" | awk 'NF {if (n++) printf " | "; printf "test(=%s)",$0}')
-          log="$RUNNER_TEMP/matched.log"
-          code=0
-          cargo nextest run --locked -p layer4-runtime -E "$expression" --no-fail-fast --status-level all >"$log" 2>&1 || code=$?
-          if [[ "$code" != 0 && "$code" != 100 ]]; then tail -40 "$log"; exit 1; fi
-          grep -E '(PASS|FAIL|SIGABRT|TIMEOUT) +\[|Summary \[' "$log" | sort -u
-      - name: Compare varying cases in fresh PID namespaces
+      - name: Compare the retained-home fixture teardown
         working-directory: api
         run: |
           cargo test --locked -p layer4-runtime --bin layer4-runtime --no-run --message-format=json >"$RUNNER_TEMP/build.jsonl"
           binary=$(jq -r 'select(.reason=="compiler-artifact" and .target.name=="layer4-runtime" and .profile.test and .executable!=null) | .executable' "$RUNNER_TEMP/build.jsonl")
           test -x "$binary"
-          user=$(id -u)
-          group=$(id -g)
           cd crates/layer4-runtime
-          while IFS= read -r selector; do
-            [[ -n "$selector" ]] || continue
-            for iteration in 1 2 3; do
-              log="$RUNNER_TEMP/isolated-$iteration.log"
-              code=0
-              sudo --preserve-env=RUST_MIN_STACK timeout -k 5s 90s unshare --kill-child --pid --fork --mount-proc setpriv --reuid="$user" --regid="$group" --init-groups env HOME="$HOME" "$binary" --exact "$selector" --test-threads=1 >"$log" 2>&1 || code=$?
-              if grep -Fq 'running 0 tests' "$log"; then echo "absent $selector"; break; fi
-              grep -Fq 'running 1 test' "$log" || { tail -20 "$log"; exit 1; }
-              echo "isolated $iteration $code $selector"
-              if [[ "$code" != 0 ]]; then grep -m1 'panicked at' "$log" | sed -E "s/.*panicked at /assertion at /" || true; fi
-            done
-          done <<< "$DIFFERENCES"
+          selector=supervisor::persistent_home_tests::symlinked_or_corrupt_binding_cannot_authorize_home_use
+          log="$RUNNER_TEMP/case.log"
+          for i in $(seq 1 512); do
+            if "$binary" --exact "$selector" --test-threads=1 >"$log" 2>&1; then
+              grep -Fq '1 passed' "$log"
+            else
+              grep -Fq 'supervisor_persistent_home_tests.rs:79:' "$log"
+              grep -Fq 'kind: DirectoryNotEmpty' "$log"
+              echo "Same DirectoryNotEmpty in fixture Drop at supervisor_persistent_home_tests.rs:79, iteration $i"
+              exit 0
+            fi
+          done
+          echo "512 executions passed"
