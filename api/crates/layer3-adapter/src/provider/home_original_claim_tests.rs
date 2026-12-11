@@ -108,6 +108,7 @@ async fn original_home_foreign_uid_absent_before_ack_and_lost_delete_ack_remain_
         vec![row(claim("12", "replacement-claim-uid"))],
         vec![status(404)],
         vec![row(claim("12", "original-claim-uid")), status(404)],
+        vec![row(claim("12", "original-claim-uid")), status(409)],
         vec![row(claim("12", "original-claim-uid")), status(500)],
     ] {
         let count = replies.len();

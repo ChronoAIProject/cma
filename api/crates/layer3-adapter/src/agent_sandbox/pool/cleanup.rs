@@ -141,36 +141,45 @@ impl AgentSandboxPools {
         }
         // A PVC can appear after the first plan, including after its Sandbox
         // disappeared. Capture its exact controller UID before cleanup effects.
-        if next.request.home.policy.is_native_vct() {
-            if let Some(claim) = &next.claim {
-                for member in &mut next.members {
-                    let Some(mut volume) = self
-                        .volumes
-                        .get_opt(&format!("home-{}", member.name))
-                        .await
-                        .map_err(api_error)?
-                    else {
-                        continue;
-                    };
-                    let uid = volume
-                        .uid()
-                        .ok_or_else(|| rejected("native PVC UID missing"))?;
-                    if member.pvc_uid.as_ref().is_some_and(|prior| prior != &uid) {
-                        return Err(rejected("native cleanup PVC was replaced"));
-                    }
-                    let mut original_claim = claim.clone();
-                    original_claim.sandbox_name = Some(member.name.clone());
-                    volume.metadata.deletion_timestamp = None;
-                    self.validate_native_volume(
-                        &volume,
-                        &super::NativePoolHomeOrigin {
-                            claim: original_claim,
-                            sandbox_uid: member.uid.clone(),
-                            pvc_uid: uid.clone(),
-                        },
-                    )?;
-                    member.pvc_uid = Some(uid);
+        if let Some(claim) = &next.claim {
+            for member in &mut next.members {
+                let Some(mut volume) = self
+                    .volumes
+                    .get_opt(&format!("home-{}", member.name))
+                    .await
+                    .map_err(api_error)?
+                else {
+                    continue;
+                };
+                let uid = volume
+                    .uid()
+                    .ok_or_else(|| rejected("native PVC UID missing"))?;
+                if member.pvc_uid.as_ref().is_some_and(|prior| prior != &uid) {
+                    return Err(rejected("native cleanup PVC was replaced"));
                 }
+                if !next.request.home.policy.is_native_vct()
+                    && volume
+                        .metadata
+                        .owner_references
+                        .as_ref()
+                        .is_none_or(Vec::is_empty)
+                {
+                    // The retained disk has its own Home receipt and release authority.
+                    continue;
+                }
+                let mut assigned = claim.clone();
+                assigned.sandbox_name = Some(member.name.clone());
+                volume.metadata.deletion_timestamp = None;
+                self.volume_candidate(
+                    &volume,
+                    &super::NativePoolHomeOrigin {
+                        claim: assigned,
+                        sandbox_uid: member.uid.clone(),
+                        pvc_uid: uid.clone(),
+                    },
+                    false,
+                )?;
+                member.pvc_uid = Some(uid);
             }
         }
         next.members.sort_by(|a, b| a.name.cmp(&b.name));
@@ -328,9 +337,9 @@ impl AgentSandboxPools {
             let origin = super::NativePoolHomeOrigin {
                 claim: assigned,
                 sandbox_uid: member.uid.clone(),
-                pvc_uid: volume
-                    .uid()
-                    .ok_or_else(|| rejected("native cleanup volume has no UID"))?,
+                pvc_uid: member.pvc_uid.clone().ok_or_else(|| {
+                    unavailable("native cleanup volume identity must be checkpointed first")
+                })?,
             };
             let mut observed = volume.clone();
             observed.metadata.deletion_timestamp = None;
