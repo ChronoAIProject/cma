@@ -2,14 +2,10 @@ import { type ConnectionClient, type ConnectionReport } from '../../connections/
 import { POLL_MS, type useConnectionRetry } from '../../connections/connectionRetry';
 import { watchRecovery, type ReadIdentity } from '../readScheduler';
 import type { ReadRuntime } from '../readRuntime';
-import {
-  focusManager,
-  isCancelledError,
-  useQueryClient,
-  type QueryClient,
-} from '@tanstack/react-query';
+import { focusManager, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import { authorityQueryKey } from '../authorityQueryKey';
+import { startTransientRead } from '../transientRead';
 import { useBootstrapRead } from '../bootstrapRead';
 import { useResourceAuthority, useResourceQueryClient } from '../resourceQuery';
 
@@ -68,48 +64,7 @@ export function startConnectionRead<Value>(
     'connection-check',
     ++nextRead,
   );
-  let cancelled = false;
-  const cancel = () => {
-    cancelled = true;
-    void client.cancelQueries({ queryKey, exact: true });
-  };
-  session?.addEventListener('abort', cancel, { once: true });
-  let response: { value: Value } | undefined;
-  const result = client
-    .fetchQuery({
-      queryKey,
-      queryFn: async ({ signal }) => {
-        const request = session ? AbortSignal.any([signal, session]) : signal;
-        request.throwIfAborted();
-        const value = await read(request);
-        request.throwIfAborted();
-        response = { value };
-        return true;
-      },
-      networkMode: 'always',
-      retry: false,
-      gcTime: 0,
-    })
-    .then(() => {
-      if (cancelled || !response || session?.aborted) throw cancelledError();
-      return response.value;
-    })
-    .catch((error: unknown) => {
-      if (isCancelledError(error) || session?.aborted) throw cancelledError();
-      throw error;
-    })
-    .finally(() => {
-      session?.removeEventListener('abort', cancel);
-      client.removeQueries({ queryKey, exact: true });
-    });
-
-  return {
-    result,
-    get cancelled() {
-      return cancelled || session?.aborted === true;
-    },
-    cancel,
-  };
+  return startTransientRead(client, queryKey, read, session, cancelledError);
 }
 
 async function awaitConnectionCheck<Value>(

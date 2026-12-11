@@ -128,8 +128,8 @@ it('opens the same focused dialog before explicit Connect readiness resolves', a
       ],
     }),
   );
+  expect(await screen.findByRole('button', { name: 'Connect all' })).toBeEnabled();
   expect(screen.getByRole('dialog', { name: 'Connect required services' })).toBe(dialog);
-  expect(screen.getByRole('button', { name: 'Connect all' })).toBeEnabled();
   expect(close).toHaveFocus();
 });
 
