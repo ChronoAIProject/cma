@@ -1,9 +1,10 @@
 use std::{
+    collections::HashMap,
     path::Path,
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use axum::{http::StatusCode, response::IntoResponse, routing::get, Router};
+use axum::{extract::Query, http::StatusCode, response::IntoResponse, routing::get, Router};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -196,33 +197,97 @@ async fn fixture_read(failure: &str, standing: &Standing) -> Result<Observation,
     current.observed_at_ms = Decimal(now);
     current.valid_until_ms = Decimal(now + 120_000);
     let failure = failure.to_owned();
-    let expect_refresh = failure == "401_and_token_refresh";
+    let expect_refresh = matches!(
+        failure.as_str(),
+        "401_and_token_refresh" | "refresh_success"
+    );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}/", listener.local_addr().unwrap())
         .parse()
         .unwrap();
-    let app = Router::new().route(
-        "/account-standing",
-        get(move || async move {
-            match failure.as_str() {
-                "timeout" => {
-                    tokio::time::sleep(Duration::from_secs(3)).await;
-                    StatusCode::SERVICE_UNAVAILABLE.into_response()
-                }
-                "401_and_token_refresh" => StatusCode::UNAUTHORIZED.into_response(),
-                "304" => StatusCode::NOT_MODIFIED.into_response(),
-                "fresh_response" => {
-                    ([("cache-control", "no-store")], axum::Json(current)).into_response()
-                }
-                "cached_response" => (
-                    [("age", "1"), ("cache-control", "no-store")],
-                    axum::Json(current),
-                )
-                    .into_response(),
-                other => panic!("unsupported outage: {other}"),
-            }
-        }),
-    );
+    let requests = Arc::new(AtomicUsize::new(0));
+    let request_count = requests.clone();
+    let redirects = requests.clone();
+    let expected = owner.clone();
+    let app = Router::new()
+        .route(
+            "/account-standing",
+            get(
+                move |Query(query): Query<HashMap<String, String>>| async move {
+                    assert_eq!(query.len(), 4);
+                    assert_eq!(query["owner_issuer"], expected.issuer);
+                    assert_eq!(query["owner_subject"], expected.subject);
+                    assert_eq!(query["owner_kind"], expected.kind.as_str());
+                    assert_eq!(query["min_standing_revision"], "42");
+                    let attempt = request_count.fetch_add(1, Ordering::SeqCst);
+                    if failure == "refresh_success" && attempt == 0 {
+                        return StatusCode::UNAUTHORIZED.into_response();
+                    }
+                    match failure.as_str() {
+                        "timeout" => {
+                            tokio::time::sleep(Duration::from_secs(3)).await;
+                            StatusCode::SERVICE_UNAVAILABLE.into_response()
+                        }
+                        "401_and_token_refresh" => StatusCode::UNAUTHORIZED.into_response(),
+                        "304" => StatusCode::NOT_MODIFIED.into_response(),
+                        "fresh_response" | "refresh_success" => {
+                            ([("cache-control", "no-store")], axum::Json(current)).into_response()
+                        }
+                        "cached_response" => (
+                            [("age", "1"), ("cache-control", "no-store")],
+                            axum::Json(current),
+                        )
+                            .into_response(),
+                        "etag" => (
+                            [("etag", "\"synthetic\""), ("cache-control", "no-store")],
+                            axum::Json(current),
+                        )
+                            .into_response(),
+                        "cacheable" => (
+                            [("cache-control", "private, max-age=30")],
+                            axum::Json(current),
+                        )
+                            .into_response(),
+                        "wrong_media" => (
+                            [("cache-control", "no-store")],
+                            serde_json::to_string(&current).unwrap(),
+                        )
+                            .into_response(),
+                        "wrong_status" => (
+                            StatusCode::CREATED,
+                            [("cache-control", "no-store")],
+                            axum::Json(current),
+                        )
+                            .into_response(),
+                        "oversize" => {
+                            let mut body = serde_json::to_string(&current).unwrap();
+                            body.push_str(&" ".repeat(32 * 1024));
+                            (
+                                [
+                                    ("cache-control", "no-store"),
+                                    ("content-type", "application/json"),
+                                ],
+                                body,
+                            )
+                                .into_response()
+                        }
+                        "redirect" => (
+                            StatusCode::TEMPORARY_REDIRECT,
+                            [("location", "/redirect-target")],
+                        )
+                            .into_response(),
+                        other => panic!("unsupported outage: {other}"),
+                    }
+                },
+            ),
+        )
+        .route(
+            "/redirect-target",
+            get(move || async move {
+                redirects.fetch_add(1, Ordering::SeqCst);
+                StatusCode::OK
+            }),
+        );
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let producer = Arc::new(SyntheticProducer(AtomicUsize::new(0)));
     let client = StandingClient::with_producer(
@@ -249,5 +314,42 @@ async fn fixture_read(failure: &str, standing: &Standing) -> Result<Observation,
         producer.0.load(Ordering::SeqCst),
         usize::from(expect_refresh)
     );
+    assert_eq!(
+        requests.load(Ordering::SeqCst),
+        1 + usize::from(expect_refresh)
+    );
     result
+}
+
+#[tokio::test]
+async fn c4_transport_requires_fresh_bounded_json_and_retries_one_unauthorized_read() {
+    let owner = OwnerRef {
+        issuer: "https://identity.example".into(),
+        subject: "synthetic-owner".into(),
+        kind: OwnerKind::User,
+    };
+    let now = crate::sandbox::funding::standing::wall_ms().unwrap();
+    let body = reconciler::standing(&owner, now, now + 120_000);
+    for control in ["fresh_response", "refresh_success"] {
+        assert!(fixture_read(control, &body).await.is_ok(), "{control}");
+    }
+    for failure in [
+        "cached_response",
+        "etag",
+        "cacheable",
+        "wrong_media",
+        "wrong_status",
+        "redirect",
+        "401_and_token_refresh",
+    ] {
+        assert_eq!(
+            fixture_read(failure, &body).await.err(),
+            Some(StandingError::Unavailable),
+            "{failure}"
+        );
+    }
+    assert_eq!(
+        fixture_read("oversize", &body).await.err(),
+        Some(StandingError::Invalid)
+    );
 }

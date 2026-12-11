@@ -229,7 +229,7 @@ fn assert_operation(row: &Document, operation_id: &str) {
     assert_eq!(receipt.get_str("operation_id").unwrap(), operation_id);
 }
 
-fn standing(owner: &OwnerRef, observed: u64, expires: u64) -> Standing {
+pub(super) fn standing(owner: &OwnerRef, observed: u64, expires: u64) -> Standing {
     serde_json::from_value(json!({
         "schema_version": 1, "owner_ref": owner, "account_ref": "synthetic-account",
         "service_id": SERVICE_ID, "standing_revision": "42", "policy_version": "synthetic-policy",
