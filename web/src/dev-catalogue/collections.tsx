@@ -1,3 +1,5 @@
+import { SectionNavigation } from '../ui/SectionNavigation';
+import styles from './catalogue.module.css';
 import { useId, useState } from 'react';
 import { ComboBox, type ComboBoxOption } from '../ui/ComboBox';
 import { CommandListBox } from '../ui/CommandListBox';
@@ -25,9 +27,9 @@ function ReviewerExample() {
         open={open}
         options={options}
         className=""
-        inputClassName="catalogue-search"
+        inputClassName={styles['catalogue-search']!}
         placeholder="Find a reviewer"
-        listClassName="catalogue-options"
+        listClassName={styles['catalogue-options']!}
         field={(input) => input}
         onQueryChange={(value) => {
           setQuery(value);
@@ -65,7 +67,7 @@ function CommandExample() {
         options={commands}
         activeIndex={activeIndex}
         onChoose={setActiveIndex}
-        className="catalogue-options"
+        className={styles['catalogue-options']!}
         optionClassName=""
         exiting={false}
         empty={null}
@@ -79,7 +81,7 @@ function TabsExample({ activation }: { readonly activation: 'automatic' | 'manua
   return (
     <Sample state={activation === 'manual' ? 'Manual activation' : 'Automatic activation'}>
       <Tabs selected={selected} onSelect={setSelected} activation={activation}>
-        <TabList className="catalogue-tabs" label="Workspace views">
+        <TabList className={styles['catalogue-tabs']!} label="Workspace views">
           <Tab id="overview">Overview</Tab>
           <Tab id="activity">Activity</Tab>
           <Tab id="settings" isDisabled>
@@ -115,14 +117,32 @@ function TreeExample({ grouped = false }: { readonly grouped?: boolean }) {
   );
   return (
     <Sample state={grouped ? 'Grouped items' : 'Keyboard navigation'}>
-      <Tree aria-label="Documents" className="catalogue-options">
+      <Tree aria-label="Documents" className={styles['catalogue-options']!}>
         {grouped ? <TreeGroup label="Workspace">{items}</TreeGroup> : items}
       </Tree>
     </Sample>
   );
 }
 
+function SectionNavigationExample() {
+  const [current, setCurrent] = useState('#Overview');
+  return (
+    <Sample state="Current section">
+      <SectionNavigation
+        label="Plan sections"
+        items={[
+          { id: '#Overview', label: 'Overview', href: '#Overview' },
+          { id: '#Details', label: 'Details', href: '#Details' },
+        ]}
+        current={current}
+        onNavigate={setCurrent}
+      />
+    </Sample>
+  );
+}
+
 export const collectionExamples: readonly Example[] = [
+  { name: 'SectionNavigation', render: SectionNavigationExample },
   { name: 'ComboBox', render: ReviewerExample },
   { name: 'CommandListBox', render: CommandExample },
   { name: 'Tabs', render: () => <TabsExample activation="automatic" /> },

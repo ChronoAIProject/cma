@@ -108,11 +108,11 @@
   border-color: var(--dsw-alias-border-l4);
 }
 
-.setup-cancel .button--outline {
+[class~='setup-cancel'] .button--outline {
   border-color: var(--dsw-alias-label-secondary);
 }
 
-.setup-cancel .button--outline:hover:not(:disabled, [aria-disabled='true']) {
+[class~='setup-cancel'] .button--outline:hover:not(:disabled, [aria-disabled='true']) {
   border-color: var(--dsw-alias-label-primary);
 }
 
@@ -146,7 +146,7 @@
 
 .button:focus-visible {
   outline: none;
-  box-shadow: var(--focus-ring);
+  box-shadow: var(--dsw-specific-task-focus-ring);
 }
 
 /*
@@ -161,4 +161,35 @@
   justify-content: center;
   width: 16px;
   height: 16px;
+}
+
+.button--responsive {
+  min-height: 36px;
+}
+
+.button--responsive.button--icon-only {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+}
+
+.button--responsive:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+.button--responsive:active:not(:disabled, [aria-disabled='true']) {
+  scale: none;
+}
+
+@media (max-width: 860px) {
+  .button--responsive {
+    min-height: 44px;
+  }
+
+  .button--responsive.button--icon-only {
+    width: 44px;
+    height: 44px;
+  }
 }

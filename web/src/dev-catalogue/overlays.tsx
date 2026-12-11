@@ -1,3 +1,4 @@
+import styles from './catalogue.module.css';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '../ui/Button';
 import { Menu, type MenuEntry } from '../ui/Menu';
@@ -212,7 +213,7 @@ function ScrimExample() {
         Toggle scrim
       </Button>
       {open && (
-        <PlateScrim onClose={close} className="catalogue-dialog-scrim">
+        <PlateScrim onClose={close} className={styles['catalogue-dialog-scrim']}>
           <div ref={panel} role="dialog" aria-modal="true" aria-label="Example scrim">
             <Button onClick={close}>Dismiss scrim</Button>
           </div>
@@ -242,7 +243,7 @@ export const overlayExamples: readonly Example[] = [
     render: () => (
       <Sample state="Show on focus or hover">
         <Tooltip
-          className="catalogue-tooltip"
+          className={styles['catalogue-tooltip']!}
           trigger={<Button variant="outline">Sharing details</Button>}
         >
           Only people with access can open this item.

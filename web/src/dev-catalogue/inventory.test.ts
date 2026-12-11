@@ -3,6 +3,7 @@ import { controlExamples } from './controls';
 import { collectionExamples } from './collections';
 import { feedbackExamples } from './feedback';
 import { overlayExamples } from './overlays';
+import { foundationExamples } from './foundation';
 import * as icons from '../ui/icons';
 import * as glyphs from '../ui/glyphs';
 
@@ -18,9 +19,13 @@ it('lists every shared UI component and glyph', () => {
       .map(([name]) => name),
   );
   const listed = [
-    ...[...controlExamples, ...collectionExamples, ...feedbackExamples, ...overlayExamples].flatMap(
-      ({ name, alsoCovers = [] }) => [name, ...alsoCovers],
-    ),
+    ...[
+      ...controlExamples,
+      ...collectionExamples,
+      ...feedbackExamples,
+      ...overlayExamples,
+      ...foundationExamples,
+    ].flatMap(({ name, alsoCovers = [] }) => [name, ...alsoCovers]),
     ...Object.keys({ ...icons, ...glyphs }),
   ];
   expect(listed.sort()).toEqual(components.sort());

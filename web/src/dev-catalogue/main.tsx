@@ -8,15 +8,17 @@ import { collectionExamples } from './collections';
 import { feedbackExamples } from './feedback';
 import { overlayExamples } from './overlays';
 import { iconExamples } from './icons';
+import { FoundationPage, foundationExamples } from './foundation';
 import '../styles/tokens.css';
 import '../styles/design-platform.css';
 import '../styles/effects-typography.css';
 import '../styles/scrollbar.css';
 import '../styles/base.css';
 import '../styles/components.css';
-import './catalogue.css';
+import styles from './catalogue.module.css';
 
 const groups = [
+  { label: 'Page foundation', examples: foundationExamples },
   { label: 'Controls', examples: controlExamples },
   { label: 'Collections and navigation', examples: collectionExamples },
   { label: 'Overlays', examples: overlayExamples },
@@ -43,10 +45,10 @@ function Catalogue() {
   }, []);
 
   return (
-    <main className="catalogue">
-      <header className="catalogue-header">
+    <main className={styles['catalogue']}>
+      <header className={styles['catalogue-header']}>
         <h1>Component catalogue</h1>
-        <div className="catalogue-row" role="group" aria-label="Theme">
+        <div className={styles['catalogue-row']} role="group" aria-label="Theme">
           <Button
             size="sm"
             variant="outline"
@@ -65,7 +67,7 @@ function Catalogue() {
           </Button>
         </div>
       </header>
-      <nav aria-label="Components" className="catalogue-index">
+      <nav aria-label="Components" className={styles['catalogue-index']}>
         {groups.map(({ label, examples }) => (
           <div key={label}>
             <h2>{label}</h2>
@@ -86,7 +88,7 @@ function Catalogue() {
             id={name}
             aria-labelledby={`${name}-heading`}
             tabIndex={-1}
-            className="catalogue-section"
+            className={styles['catalogue-section']}
           >
             <h2 id={`${name}-heading`}>{name}</h2>
             <Sample />
@@ -103,9 +105,12 @@ function initialTheme() {
 
 const container = document.getElementById('root');
 if (!container) throw new Error('Component catalogue root is missing');
-applyAppearance(initialTheme());
+const theme = initialTheme();
+const environment = new URLSearchParams(window.location.search).get('view') === 'environment';
+applyAppearance(theme);
+if (!environment) document.documentElement.classList.add(styles['catalogue-document']!);
 createRoot(container).render(
   <DocumentTitleScope visible>
-    <Catalogue />
+    {environment ? <FoundationPage catalogueHref={'?theme=' + theme} /> : <Catalogue />}
   </DocumentTitleScope>,
 );

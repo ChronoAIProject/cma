@@ -1,0 +1,76 @@
+.switchLabel {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  width: fit-content;
+  max-width: 100%;
+  font: var(--dsw-font-s-14);
+  color: var(--dsw-alias-label-primary);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.switchLabel small {
+  display: block;
+  font: var(--dsw-font-xs-13);
+  color: var(--dsw-alias-label-secondary);
+}
+
+.switchTrack {
+  appearance: none;
+  display: inline-grid;
+  flex: none;
+  align-items: center;
+  width: 32px;
+  height: 18px;
+  padding-inline: 2px;
+  border: 1px solid var(--dsw-alias-label-secondary);
+  border-radius: 9px;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  cursor: inherit;
+}
+
+.switchTrack::before {
+  content: '';
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.switchTrack:checked {
+  background: var(--dsw-alias-button-primary-fill);
+  color: var(--dsw-alias-button-primary-foreground);
+}
+
+.switchTrack:checked::before {
+  justify-self: end;
+}
+
+.switchTrack:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 2px;
+}
+
+.switchLabel:has(:disabled) {
+  color: var(--dsw-alias-label-dimmed);
+  cursor: default;
+}
+
+.switchTrack:disabled {
+  opacity: 0.55;
+}
+
+@media (max-width: 860px) {
+  .switchLabel {
+    min-height: 44px;
+  }
+}
+
+@media (forced-colors: active) {
+  .switchTrack {
+    appearance: auto;
+  }
+}

@@ -1,0 +1,50 @@
+.textareaField {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  font: var(--dsw-font-s-14);
+  color: var(--dsw-alias-label-primary);
+}
+
+.textareaControl {
+  width: 100%;
+  min-width: 0;
+  padding: 12px;
+  resize: vertical;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-1);
+  font: inherit;
+  color: inherit;
+}
+
+.textareaControl:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 2px;
+}
+
+.textareaControl[aria-invalid='true'] {
+  border-color: var(--dsw-alias-state-error-primary);
+}
+
+.textareaControl:is(:disabled, :read-only) {
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.textareaControl:disabled {
+  color: var(--dsw-alias-label-dimmed);
+}
+
+.textareaHint,
+.textareaError {
+  font: var(--dsw-font-xs-13);
+  overflow-wrap: anywhere;
+}
+
+.textareaHint {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.textareaError {
+  color: var(--dsw-alias-state-error-primary);
+}

@@ -416,3 +416,63 @@ test('catalogue menus stay open after keyboard navigation scrolls the trigger in
     await expect(menu).toBeHidden();
   }
 });
+
+for (const width of [390, 1440]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`foundation keeps async geometry and form controls at ${width}px in ${theme}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.goto(`/_dev/components?view=environment&theme=${theme}`);
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      const tasks = page.getByRole('region', { name: 'Tasks', exact: true });
+      const workspaces = page.getByRole('heading', { name: 'Workspaces' });
+      const states = page.getByRole('group', { name: 'Task states' });
+      const heading = page.getByRole('heading', { level: 1 });
+      const action = page.getByRole('button', { name: 'New task', exact: true }).first();
+      const layout = () =>
+        Promise.all([heading, action, tasks, workspaces].map((item) => item.boundingBox()));
+      const ready = await layout();
+      expect(ready.every(Boolean)).toBe(true);
+      for (const state of ['Loading', 'Empty', 'Error', 'Ready', 'Refresh']) {
+        await states.getByRole('button', { name: state, exact: true }).click();
+        if (state === 'Loading') await expect(tasks.getByRole('status')).toBeVisible();
+        if (state === 'Empty') await expect(tasks.getByText('No tasks yet')).toBeVisible();
+        if (state === 'Error')
+          await expect(tasks.getByRole('alert')).toHaveText(/Couldn’t load tasks/);
+        if (state === 'Refresh') {
+          await expect(tasks.getByRole('link', { name: 'Review the project notes' })).toBeVisible();
+          await expect(tasks.getByRole('status')).toHaveCount(0);
+        }
+        expect(await layout()).toEqual(ready);
+      }
+      await expect(action).toHaveCSS('height', width === 390 ? '44px' : '36px');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+
+      await page.goto(`/_dev/components?theme=${theme}#Switch`);
+      const toggle = page.getByRole('switch', { name: 'Activity updates' });
+      await expect(toggle).toHaveAccessibleDescription('Show updates for tasks in this workspace.');
+      await toggle.press('Space');
+      await expect(toggle).toBeChecked();
+      await expect(toggle).toBeFocused();
+      await expect(page.getByRole('switch', { name: 'Workspace reminders' })).toBeDisabled();
+
+      const checkbox = page.getByRole('checkbox', { name: 'Include all tasks' });
+      await expect(checkbox).toHaveJSProperty('indeterminate', true);
+      await checkbox.click();
+      await expect(checkbox).toBeChecked();
+      await expect(checkbox).toHaveJSProperty('indeterminate', false);
+      const notes = page.getByRole('textbox', { name: 'Task notes' });
+      await notes.fill('Ready to share.');
+      await expect(notes).toHaveValue('Ready to share.');
+      const invalid = page.getByRole('textbox', { name: 'Review summary' });
+      await expect(invalid).toHaveAttribute('aria-invalid', 'true');
+      await expect(invalid).toHaveAccessibleDescription(
+        'Summarize the result. Use a complete sentence.',
+      );
+      await expect(page.getByRole('textbox', { name: 'Saved notes' })).toHaveAttribute('readonly');
+      await expect(page.getByRole('textbox', { name: 'Archived notes' })).toBeDisabled();
+    });
+  }
+}

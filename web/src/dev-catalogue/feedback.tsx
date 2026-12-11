@@ -1,3 +1,4 @@
+import styles from './catalogue.module.css';
 import { useState } from 'react';
 import { Alert, type AlertTone } from '../ui/Alert';
 import { AsyncStatus } from '../ui/AsyncStatus';
@@ -159,7 +160,7 @@ export const feedbackExamples: readonly Example[] = [
     render: () => (
       <Sample state="Done, neutral, warning, ongoing, and error">
         {dotStates.map((state) => (
-          <span className="catalogue-row" key={state}>
+          <span className={styles['catalogue-row']} key={state}>
             <StateDot state={state} />
             {state}
           </span>
@@ -171,14 +172,14 @@ export const feedbackExamples: readonly Example[] = [
     name: 'ServiceBrandIcon',
     render: () => (
       <Sample state="Known, renamed, and unmapped services">
-        <span className="catalogue-row">
+        <span className={styles['catalogue-row']}>
           <ServiceBrandIcon serviceId="api-github" label="GitHub" /> GitHub
         </span>
-        <span className="catalogue-row">
+        <span className={styles['catalogue-row']}>
           <ServiceBrandIcon serviceId="api-github" label="Engineering repositories" /> Engineering
           repositories
         </span>
-        <span className="catalogue-row">
+        <span className={styles['catalogue-row']}>
           <ServiceBrandIcon serviceId="custom-analytics" label="Acme Insights" /> Acme Insights
         </span>
       </Sample>
