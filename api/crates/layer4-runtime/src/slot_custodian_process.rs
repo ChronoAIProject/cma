@@ -15,9 +15,10 @@ use std::time::Duration;
 use super::not_started_status;
 use super::tree::{self, Bounds, ProcessControl, Tree};
 
+/// `CUSTODIAN_CLOSE` in the supervisor allows for the grace and kill bounds.
 const BOUNDS: Bounds = Bounds {
     grace: Duration::from_millis(500),
-    kill: Duration::from_secs(2),
+    kill: Duration::from_secs(10),
     poll: Duration::from_millis(10),
 };
 /// Children that exit without SIGCHLD are still reaped at this interval.
