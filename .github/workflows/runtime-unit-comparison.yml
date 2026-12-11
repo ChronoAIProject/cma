@@ -12,8 +12,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - revision: e3796c7567319f2dd2327655a04883c293195abf
-            suite: drain
+          - revision: d79c73d1ad61e51865fc62735bed56b9f0a6dc87
+            suite: binding
     env:
       RUST_MIN_STACK: 33554432
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -28,26 +28,24 @@ jobs:
         with:
           tool: cargo-nextest@0.9.151
           fallback: none
-      - name: Check planned drain ordering
-        if: matrix.suite == 'drain'
+      - name: Check warm slot removal
         working-directory: api
-        run: cargo nextest run --locked -p layer2-core -E 'test(planned_stop) | test(durable_drain_and_legacy_renewal)' --no-fail-fast --status-level all
-      - name: Reverse the durable drain ordering
-        if: matrix.suite == 'drain' && success()
+        run: cargo nextest run --locked -p layer3-adapter -E 'test(warm_stop_and_purge_recheck)' --no-fail-fast --status-level all
+      - name: Reverse the named binding comparison
         working-directory: api
         run: |
           python3 - <<'PYTHON'
           from pathlib import Path
-          p = Path('crates/layer2-core/src/agent_ownership/coordinator_custody.rs')
-          text = p.read_text()
-          start = text.index('        let _maintenance = if self.contains_failures()')
-          end = text.index('        let membership =', start)
-          p.write_text(text[:start] + text[end:])
+          p = Path('crates/layer3-adapter/src/hosted/native_transport.rs')
+          s = p.read_text()
+          old = '|| endpoint.requires_slot_binding()'
+          assert s.count(old) == 1
+          p.write_text(s.replace(old, ''))
           PYTHON
           set +e
-          cargo nextest run --locked -p layer2-core -E 'test(durable_drain_and_legacy_renewal)' > "$RUNNER_TEMP/drain-reversed.log" 2>&1
+          cargo nextest run --locked -p layer3-adapter -E 'test(warm_stop_and_purge_recheck)' > "$RUNNER_TEMP/reversed.log" 2>&1
           code=$?
           set -e
-          cat "$RUNNER_TEMP/drain-reversed.log"
+          cat "$RUNNER_TEMP/reversed.log"
           test "$code" = 100
-          grep -Fq 'drain raced the renewal at the store' "$RUNNER_TEMP/drain-reversed.log"
+          grep -Fq 'changed controller must refuse the queued slot mutation' "$RUNNER_TEMP/reversed.log"
