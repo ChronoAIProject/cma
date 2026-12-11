@@ -407,8 +407,7 @@
           "resource_name": null,
           "error": null,
           "config_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-          "machine": false,
-          "disabled_pool": null
+          "machine": false
         },
         "bodyKind": "json"
       },
@@ -632,8 +631,7 @@
           "resource_name": null,
           "error": null,
           "config_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-          "machine": false,
-          "disabled_pool": null
+          "machine": false
         },
         "bodyKind": "json"
       },
