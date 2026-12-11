@@ -9,7 +9,7 @@ export type { WizardProps } from './ConnectionWizard.types';
 
 export function ConnectionWizard(props: WizardProps & { readonly openWhileChecking?: boolean }) {
   const [retry, setRetry] = useState(0);
-  const authority = useConnectionWizardRead(props.target.type === 'launch', props.expectedOwner);
+  const authority = useConnectionWizardRead();
   const retryFloor = useConnectionRetry(props, authority);
   // Rechecking this wizard cannot rearm the action that opened it.
   const recoverySelected = useRef(false);
@@ -26,7 +26,6 @@ export function ConnectionWizard(props: WizardProps & { readonly openWhileChecki
       {...props}
       retryFloor={retryFloor}
       expectedOwner={props.expectedOwner ?? authority.subject}
-      read={authority.read}
       onRecoverySelected={() => {
         recoverySelected.current = true;
       }}

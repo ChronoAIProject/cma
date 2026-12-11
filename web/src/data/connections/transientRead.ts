@@ -6,7 +6,6 @@ import { focusManager, useQueryClient, type QueryClient } from '@tanstack/react-
 import { useCallback } from 'react';
 import { authorityQueryKey } from '../authorityQueryKey';
 import { startTransientRead } from '../transientRead';
-import { useBootstrapRead } from '../bootstrapRead';
 import { useResourceAuthority, useResourceQueryClient } from '../resourceQuery';
 
 let nextRead = 0;
@@ -33,18 +32,7 @@ export function useConnectionRead() {
   return { start, subject, epoch, enabled };
 }
 
-export function useConnectionWizardRead(publicLaunch: boolean, owner?: string) {
-  const { start, subject, epoch, enabled } = useConnectionRead();
-  const bootstrap = useBootstrapRead();
-  const useBootstrap = publicLaunch && subject === undefined && owner === undefined;
-  const canRead = enabled && (subject === undefined || owner === undefined || subject === owner);
-  return {
-    subject,
-    epoch,
-    read: <Value>(read: (signal: AbortSignal) => Promise<Value>) =>
-      useBootstrap ? bootstrap(read) : canRead ? start(owner, read) : undefined,
-  };
-}
+export { useResourceAuthority as useConnectionWizardRead } from '../resourceQuery';
 
 export function invalidatePreparedReadOnVisibility(invalidate: () => void) {
   return focusManager.subscribe(invalidate);
@@ -67,29 +55,12 @@ export function startConnectionRead<Value>(
   return startTransientRead(client, queryKey, read, session, cancelledError);
 }
 
-async function awaitConnectionCheck<Value>(
-  request: { result: Promise<Value>; cancelled: boolean; cancel(): void },
-  signal: AbortSignal,
-): Promise<Value | undefined> {
-  const cancel = () => request.cancel();
-  signal.addEventListener('abort', cancel, { once: true });
-  try {
-    const result = await request.result;
-    signal.throwIfAborted();
-    return request.cancelled ? undefined : result;
-  } finally {
-    signal.removeEventListener('abort', cancel);
-  }
-}
-
 export type ConnectionEvidence =
   | { kind: 'report'; result: ConnectionReport; intentId?: string }
   | { kind: 'failure'; cause: unknown };
 
 type ActiveConnection = Parameters<ConnectionClient['check']>[1];
-type Check = (
-  active: ActiveConnection,
-) => ReturnType<typeof startConnectionRead<ConnectionReport>> | undefined;
+type Check = (active: ActiveConnection, signal: AbortSignal) => Promise<ConnectionReport>;
 
 export function watchConnectionChecks({
   runtime,
@@ -120,11 +91,9 @@ export function watchConnectionChecks({
       if (floor > 0) return wait(floor, true);
       if (held()) return wait(POLL_MS);
       const selected = active();
-      const request = check(selected);
-      if (!request) return wait(POLL_MS);
       try {
-        const result = await awaitConnectionCheck(request, signal);
-        if (!result) return wait(POLL_MS);
+        const result = await check(selected, signal);
+        signal.throwIfAborted();
         failures = 0;
         publish({ kind: 'report', result, intentId: selected?.intent_id });
         const delay = next(result, selected);

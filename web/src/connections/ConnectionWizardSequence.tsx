@@ -9,11 +9,7 @@ import { createRequestCancellation } from '@cma/client';
 import { resourceScopeId, useResourceAuthority } from '../data/resourceQuery';
 import { useReadRuntime } from '../data/readScheduler';
 import { useBootstrapMutation } from '../data/bootstrapMutation';
-import {
-  watchConnectionChecks,
-  type ConnectionEvidence,
-  type useConnectionWizardRead,
-} from '../data/connections/transientRead';
+import { watchConnectionChecks, type ConnectionEvidence } from '../data/connections/transientRead';
 import { ConnectionWizardContent } from './ConnectionWizardContent';
 import {
   connectionClient,
@@ -45,12 +41,10 @@ export function ConnectionWizardSequence({
   dialogTitle = 'Connect required services',
   description = 'Connect the accounts this sandbox needs. CMA verifies each connection automatically, then continues opening your Sandbox.',
   client = connectionClient,
-  read,
 }: WizardProps & {
   readonly openWhileChecking?: boolean;
   readonly onRetry: () => void;
   readonly onRecoverySelected: () => void;
-  readonly read: ReturnType<typeof useConnectionWizardRead>['read'];
   readonly retryFloor: ReturnType<typeof useConnectionRetry>;
 }) {
   const key = JSON.stringify(target);
@@ -61,8 +55,9 @@ export function ConnectionWizardSequence({
   const canCheck = publicBootstrap || (enabled && (!subject || subject === expectedOwner));
   const policy = JSON.stringify({ forceSubscription, repositoryRecovery });
   const identity = JSON.stringify([viewer, epoch, key, resourceScopeId(client), policy]);
-  const check = useEffectEvent((active: Parameters<ConnectionClient['check']>[1]) =>
-    read((signal) => client.check(target, active, signal)),
+  const check = useEffectEvent(
+    (active: Parameters<ConnectionClient['check']>[1], signal: AbortSignal) =>
+      client.check(target, active, signal),
   );
   const recoveryEnabled = import.meta.env.VITE_CONNECTION_INTENT_RECOVERY_ENABLED === 'true';
   const [intentRecovery] = useState(
