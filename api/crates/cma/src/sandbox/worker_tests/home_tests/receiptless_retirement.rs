@@ -128,6 +128,8 @@ enum Reply {
     Delivered,
     Lost,
     ReplacedAfterLoss,
+    MissingAfterLoss,
+    DuplicateInFlight,
 }
 
 async fn retire_over_prepare(reply: Reply) {
@@ -153,6 +155,18 @@ async fn retire_over_prepare(reply: Reply) {
     tokio::select! {
         _ = fixture.homes.entered.notified() => {},
         result = &mut create => panic!("Create ended before its scoped Home dispatch: {:?}", result.err()),
+    }
+    if reply == Reply::DuplicateInFlight {
+        // The caller can disappear while its provider POST is still held.
+        // Replay the same durable Create before either POST has returned.
+        drop(create);
+        fixture.homes.block_prepare.store(true, Ordering::SeqCst);
+        create = Box::pin(fixture.create(&fixture.claim));
+        tokio::select! {
+            _ = fixture.homes.entered.notified() => {},
+            result = &mut create => panic!("replayed Create ended before its scoped Home dispatch: {:?}", result.err()),
+        }
+        assert_eq!(fixture.homes.prepare_calls.load(Ordering::SeqCst), 2);
     }
     let parent = fixture.parent().await;
     let home = parent.lifecycle.home.as_ref().unwrap();
@@ -274,7 +288,15 @@ async fn retire_over_prepare(reply: Reply) {
         );
     } else {
         require_pending(&release, &writer, &debt, &claimed).await;
-        assert_eq!(provider.inventory().await.unwrap(), [late]);
+        if reply == Reply::MissingAfterLoss {
+            fixture.homes.lose_disk();
+            assert!(provider.inventory().await.unwrap().is_empty());
+            let (retry, token) = claim_home(&writer, &parent.id, "retry").await;
+            assert_eq!(retry.debt_key, original.debt_key);
+            require_pending(&release, &writer, &retry, &token).await;
+        } else {
+            assert_eq!(provider.inventory().await.unwrap(), [late]);
+        }
         assert!(provider.deleted.lock().unwrap().is_empty());
         assert_eq!(
             peer.publish_retirement(
@@ -287,7 +309,22 @@ async fn retire_over_prepare(reply: Reply) {
             RetirementPublication::Pending
         );
     }
-    assert_eq!(fixture.homes.prepare_calls.load(Ordering::SeqCst), 1);
+    if reply == Reply::DuplicateInFlight {
+        // The first POST completed. The other can still commit under the
+        // same name after a transient absence, even across retirement.
+        fixture.homes.lose_disk();
+        assert!(provider.inventory().await.unwrap().is_empty());
+        let (retry, token) = claim_home(&writer, &parent.id, "retry").await;
+        assert_eq!(retry.debt_key, original.debt_key);
+        require_pending(&release, &writer, &retry, &token).await;
+        fixture.homes.resume.notify_one();
+        provider.completed.notified().await;
+        assert_eq!(provider.inventory().await.unwrap().len(), 1);
+        assert!(provider.deleted.lock().unwrap().is_empty());
+        assert_eq!(fixture.homes.prepare_calls.load(Ordering::SeqCst), 2);
+    } else {
+        assert_eq!(fixture.homes.prepare_calls.load(Ordering::SeqCst), 1);
+    }
     fixture.database.drop().await.unwrap();
 }
 
@@ -307,4 +344,16 @@ async fn lost_original_reply_keeps_custody_across_takeover() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn replacement_after_lost_reply_survives_duplicate_retirement() {
     retire_over_prepare(Reply::ReplacedAfterLoss).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn empty_inventory_after_lost_reply_preserves_the_same_retirement_debt() {
+    retire_over_prepare(Reply::MissingAfterLoss).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn unresolved_duplicate_allocation_keeps_the_same_retirement_debt_pending() {
+    retire_over_prepare(Reply::DuplicateInFlight).await;
 }
