@@ -100,14 +100,20 @@ impl GitRunner {
             .env("GCM_INTERACTIVE", "Never")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_ATTR_NOSYSTEM", "1")
-            .env("GIT_ASKPASS", "/bin/false");
+            .env("GIT_ASKPASS", "/bin/false")
+            // Finish checkout maintenance before setup takes its process snapshot.
+            .env(
+                "GIT_CONFIG_COUNT",
+                if self.allow_local_sources { "3" } else { "2" },
+            )
+            .env("GIT_CONFIG_KEY_0", "gc.autoDetach")
+            .env("GIT_CONFIG_VALUE_0", "false")
+            .env("GIT_CONFIG_KEY_1", "maintenance.autoDetach")
+            .env("GIT_CONFIG_VALUE_1", "false");
         if self.allow_local_sources {
             command
-                .env("GIT_CONFIG_COUNT", "1")
-                .env("GIT_CONFIG_KEY_0", "protocol.file.allow")
-                .env("GIT_CONFIG_VALUE_0", "always");
-        } else {
-            command.env("GIT_CONFIG_COUNT", "0");
+                .env("GIT_CONFIG_KEY_2", "protocol.file.allow")
+                .env("GIT_CONFIG_VALUE_2", "always");
         }
         #[cfg(unix)]
         unsafe {

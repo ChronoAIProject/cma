@@ -156,12 +156,18 @@ impl Supervisor {
         // Spawn a fresh ACP bridge in its preclaimed slot without running
         // startupVerify session/resume so AM executes a single initialize +
         // session/load with cma_access configured on first attach.
+        let mut dormant_slots = self.dormant_slots.write().await;
         let bridge =
             Bridge::start_contained_in(&launch, Path::new(&launch.cwd), &environment, true, entry)
                 .map(Arc::new)
                 .map_err(|error| {
+                    // An unproved writer can no longer be retried or stopped as dormant.
+                    if error.raw_os_error().is_none() {
+                        dormant_slots.remove(&dormant.agent_id);
+                    }
                     RuntimeError::unavailable("agent_spawn_failed", error.to_string())
                 })?;
+        drop(dormant_slots);
         #[cfg(target_os = "linux")]
         let custody = match bridge
             .writer_session_identity()

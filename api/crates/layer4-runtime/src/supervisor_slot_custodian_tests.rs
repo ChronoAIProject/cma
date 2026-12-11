@@ -28,6 +28,87 @@ fn purge_request(fixture: &SlotFixture, fence: u64) -> FencedRequest<PurgeAgentS
     )
 }
 
+#[tokio::test]
+async fn failed_pin_retains_the_durable_writer_until_the_tree_is_proved_empty() {
+    use crate::mutation_ledger::{Descendants, Mutation, MutationLifetime, MutationScope};
+    use crate::supervisor::agent::receipts::{SlotBinding, SlotWriter};
+    use tokio::io::AsyncReadExt as _;
+
+    let fixture = SlotFixture::new().await;
+    let slot = fixture.opened().await.receipt.resources.agent_id;
+    fixture.stop(2).await;
+    let mut binding = SlotBinding::read(&fixture.config, &slot).unwrap().unwrap();
+    let ledger = fixture.supervisor.mutations.mutation_ledger().unwrap();
+    let operation = "d".repeat(64);
+    let permit = ledger
+        .admit_mutation(
+            3,
+            Mutation {
+                action: "restart_agent",
+                scope: MutationScope::AgentSlot {
+                    workspace: binding.workspace.clone(),
+                    slot: slot.as_str().into(),
+                },
+                rt_op_id: operation.clone(),
+                originating_fence: 3,
+                fingerprint: [0; 32],
+                descendants: Descendants::Preserve,
+                lifetime: MutationLifetime::Home,
+                historical_workspace: None,
+                historical_worktree: None,
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    ledger.begin_mutation(&permit).await.unwrap().unwrap();
+    binding.writer = Some(SlotWriter {
+        boot: fixture.supervisor.boot_id().into(),
+        operation,
+    });
+    binding.write(&fixture.config).unwrap();
+
+    for code in [
+        crate::slot_custodian::EXIT_NOT_EMPTIED,
+        crate::slot_custodian::EXIT_CLOSED,
+    ] {
+        // EOF follows exit. Leave the child unreaped for the real failed-pin cleanup.
+        let mut child = tokio::process::Command::new("/bin/sh")
+            .args(["-c", "exit \"$1\"", "fixture", &code.to_string()])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdout
+            .take()
+            .unwrap()
+            .read_to_end(&mut Vec::new())
+            .await
+            .unwrap();
+        let error = crate::bridge::refuse_unpinned(
+            &mut child,
+            std::io::Error::from_raw_os_error(libc::EMFILE),
+        );
+        let refusal = fixture
+            .supervisor
+            .refuse_slot_spawn(&permit, &binding, error)
+            .await;
+        assert_eq!(refusal.err().unwrap().code, "agent_spawn_failed");
+        let writer = SlotBinding::read(&fixture.config, &slot)
+            .unwrap()
+            .unwrap()
+            .writer;
+        if code == crate::slot_custodian::EXIT_NOT_EMPTIED {
+            assert_eq!(
+                writer, binding.writer,
+                "failed pin must retain the durable writer without zero-live-process proof"
+            );
+        } else {
+            assert!(writer.is_none(), "a proved-empty tree releases the writer");
+        }
+    }
+}
+
 /// Mutation: drop `become_subreaper()` from the custodian. The orphan then
 /// leaves the slot's tree and outlives a Purge that reports success.
 #[tokio::test]

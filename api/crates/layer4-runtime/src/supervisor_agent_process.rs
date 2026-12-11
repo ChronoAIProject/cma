@@ -337,6 +337,21 @@ impl Supervisor {
         self.dormant_slots.write().await.remove(agent_id);
     }
 
+    pub(super) async fn refuse_slot_spawn(
+        &self,
+        permit: &MutationPermit,
+        binding: &SlotBinding,
+        error: std::io::Error,
+    ) -> Fenced<SlotProcess> {
+        let failure = RuntimeError::unavailable("agent_spawn_failed", error.to_string());
+        if error.raw_os_error().is_some() {
+            if let Err(refusal) = self.clear_unspawned_writer(permit, binding).await? {
+                return Ok(Err(refusal));
+            }
+        }
+        Err(failure)
+    }
+
     pub(in crate::supervisor) async fn clear_unspawned_writer(
         &self,
         permit: &MutationPermit,
@@ -464,19 +479,7 @@ impl Supervisor {
         let bridge = match Bridge::start_contained_in(&launch, spawn_dir, &environment, true, entry)
         {
             Ok(bridge) => Arc::new(bridge),
-            Err(error) => {
-                // Command::spawn supplies the OS error. Bridge post-spawn
-                // invariant errors carry no OS code and keep the writer held.
-                if error.raw_os_error().is_some() {
-                    if let Err(refusal) = self.clear_unspawned_writer(permit, &binding).await? {
-                        return Ok(Err(refusal));
-                    }
-                }
-                return Err(RuntimeError::unavailable(
-                    "agent_spawn_failed",
-                    error.to_string(),
-                ));
-            }
+            Err(error) => return self.refuse_slot_spawn(permit, &binding, error).await,
         };
 
         #[cfg(target_os = "linux")]
