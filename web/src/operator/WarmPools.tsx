@@ -15,6 +15,7 @@ import type { OperatorClient } from './client';
 import { operatorFailure } from './failure';
 import { useWarmPools } from '../data/operator';
 import { FailureNotice } from './records';
+import { warmPoolsLabel } from './settingsSections';
 import { WarmPoolCreate } from './WarmPoolCreate';
 import { WarmPoolRuntime } from './WarmPoolRuntime';
 import './WarmPools.css';
@@ -94,10 +95,10 @@ export function WarmPools({ client }: { readonly client: OperatorClient }) {
   }
   const changed = (pool: WarmPoolView) => void read.accept(pool);
   return (
-    <section className="warm-pools" aria-label="Warm pools">
+    <section className="warm-pools" aria-label={warmPoolsLabel}>
       <header className="warm-pool-header">
         <div>
-          <h2>Warm pools</h2>
+          <h2>{warmPoolsLabel}</h2>
           <p className="operator-notice">
             Agent Manager reports the selected pool, its resources and its available spares for each
             runtime.
