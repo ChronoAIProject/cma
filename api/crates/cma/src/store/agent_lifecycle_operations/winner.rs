@@ -87,3 +87,7 @@ impl MongoAgentLifecycleStore {
         Ok(record)
     }
 }
+
+#[cfg(test)]
+#[path = "winner_tests.rs"]
+mod tests;
