@@ -1,95 +1,24 @@
-name: Provider Turn failure comparison
+name: Provider Turn base browser tests
 on:
   push:
     branches: [verify/provider-turn-failure-6034]
 permissions:
   contents: read
-  actions: read
 jobs:
-  replay:
+  browser:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - revision: 8542fa116e88f49afb794654d3fe8cdfac6e89d2
-            source-run: "48782560523"
-            artifact-sha: 2a7b13739cd2afa323d9ae63b395e193e7cdd319
-          - revision: 036f41dac68a5ea46c1f40ce7d1f876d59a84c73
-            source-run: "48776363518"
-            artifact-sha: 1462909f365288c3e76331e67aa3b4ae27626482
-    env:
-      SOURCE_RUN: ${{ matrix.source-run }}
-      CMA_NEXTEST_REUSE: "1"
-      RUST_MIN_STACK: "33554432"
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          ref: ${{ matrix.revision }}
+          ref: 8542fa116e88f49afb794654d3fe8cdfac6e89d2
           persist-credentials: false
-      -
-        name: "Read pinned Rust toolchain"
-        id: "toolchain"
-        working-directory: "."
-        run: "python3 -c 'import os,tomllib; v=tomllib.load(open(\"api/rust-toolchain.toml\",\"rb\"))[\"toolchain\"][\"channel\"]; open(os.environ[\"GITHUB_OUTPUT\"],\"a\").write(\"channel=\"+v+\"\\n\")'"
-      -
-        uses: "dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca" # stable
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
-          toolchain: "${{ steps.toolchain.outputs.channel }}"
-      -
-        name: "Install pinned nextest"
-        uses: "taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f" # v2.90.6
-        with:
-          tool: "cargo-nextest@0.9.151"
-          fallback: "none"
-      # Composite steps take no timeout-minutes, so actions/download-artifact
-      # could not be bounded here and once trickled for 76 minutes. The script
-      # stops and repeats each attempt at a fixed bound, and extracts only bytes
-      # that match the digest recorded at upload. Its listing and download need
-      # `actions: read` in every job that uses this action.
-      -
-        name: "Download Backend test archive"
-        working-directory: "."
-        env:
-          GH_TOKEN: "${{ github.token }}"
-          ARTIFACT_NAME: "rust-tests-${{ matrix.artifact-sha }}"
-        run: "GITHUB_RUN_ID=$SOURCE_RUN python3 -B .github/scripts/ci_artifact_download.py --name \"$ARTIFACT_NAME\" --path \"$RUNNER_TEMP\""
-      -
-        name: "Extract Backend test archive once"
-        run: |
-          cargo nextest list --archive-file "$RUNNER_TEMP/backend-tests.tar.zst" --extract-to "$PWD" --list-type binaries-only
-          test -x target/debug/cmaeg
-          test -x target/debug/cmaeg-media-probe
-          test -x target/debug/layer4-runtime
-        working-directory: "api"
-      - name: Select failing cases from the completed candidate jobs
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 - <<'PYTHON'
-          import os
-          import re
-          import subprocess
-          from pathlib import Path
-
-          jobs = (149973034644, 149973034710, 149973034733)
-          cases = set()
-          for job in jobs:
-              log = subprocess.check_output(
-                  ["gh", "api", "--allow-escape-sequences", f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/jobs/{job}/logs"],
-                  text=True,
-              )
-              log = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", log)
-              for binary, name in re.findall(r"\bFAIL\s*\[[^\]]+\]\s*\([^)]*\)\s+([\w./:-]+)\s+([\w:]+)\s*$", log, re.M):
-                  package = binary.partition("::")[0]
-                  cases.add(f"(package(={package}) and test(={name}))")
-          if len(cases) != 157:
-              raise ValueError(f"Expected 157 cases, found {len(cases)}")
-          Path(os.environ["RUNNER_TEMP"], "case-filter").write_text(" or ".join(sorted(cases)))
-          PYTHON
-      - name: Replay the selected cases from the archived binaries
-        working-directory: api
-        run: |
-          filter=$(cat "$RUNNER_TEMP/case-filter")
-          bash ../.github/scripts/backend-nextest.sh run --no-fail-fast -E "$filter"
+          node-version: 24.15.0
+      - run: npm ci --no-fund --no-audit
+      - name: Exercise live, durable and transcript failures
+        run: npm test -- src/agent/failureMessage.test.tsx src/agent/failureMessage.policy.test.tsx src/agent/retainedHistory.test.ts
