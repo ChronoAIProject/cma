@@ -17,7 +17,34 @@ import { type Example, Sample } from './example';
 const taskStates = ['Loading', 'Ready', 'Empty', 'Error', 'Refresh'] as const;
 type TaskState = (typeof taskStates)[number];
 
+const environmentFixture = {
+  id: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+  name: 'agent-internal-environment',
+  displayName: 'Research workspace',
+  protocol: 'AG-UI',
+  workspace: { id: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', displayName: 'Project workspace' },
+};
+
+const taskFixtures = [
+  {
+    id: 'cccccccccccccccccccccccccccccccc',
+    displayName: 'Review the project notes',
+    status: 'Finished · Moments ago',
+  },
+  {
+    id: 'dddddddddddddddddddddddddddddddd',
+    displayName: 'Prepare a summary for the team',
+    status: 'In progress',
+  },
+];
+
+const taskListFailure = {
+  code: 'tasks-unavailable',
+  detail: `RAW_REVIEW_ERROR · ${environmentFixture.protocol} · ${environmentFixture.id}`,
+} as const;
+
 function TaskSlot({ state, onRetry }: { readonly state: TaskState; readonly onRetry: () => void }) {
+  const failure = state === 'Error' ? taskListFailure : undefined;
   return (
     <Card layout="list" placement={styles['catalogue-task-slot']}>
       {state === 'Loading' && (
@@ -36,7 +63,7 @@ function TaskSlot({ state, onRetry }: { readonly state: TaskState; readonly onRe
           }
         />
       )}
-      {state === 'Error' && (
+      {failure?.code === 'tasks-unavailable' && (
         <div className={styles['catalogue-error-body']}>
           <Alert
             tone="error"
@@ -49,20 +76,15 @@ function TaskSlot({ state, onRetry }: { readonly state: TaskState; readonly onRe
           />
         </div>
       )}
-      {(state === 'Ready' || state === 'Refresh') && (
-        <>
+      {(state === 'Ready' || state === 'Refresh') &&
+        taskFixtures.map((task) => (
           <ListRow
-            title="Review the project notes"
-            description="Finished · Moments ago"
+            key={task.id}
+            title={task.displayName}
+            description={task.status}
             href="#workspaces"
           />
-          <ListRow
-            title="Prepare a summary for the team"
-            description="In progress"
-            href="#workspaces"
-          />
-        </>
-      )}
+        ))}
     </Card>
   );
 }
@@ -74,7 +96,7 @@ export function FoundationPage({ catalogueHref }: { readonly catalogueHref: stri
   return (
     <main className={styles['catalogue-foundation']}>
       <PageShell
-        title="Research workspace"
+        title={environmentFixture.displayName}
         breadcrumb={[
           { label: 'Component catalogue', href: catalogueHref },
           { label: 'Environment' },
@@ -95,7 +117,7 @@ export function FoundationPage({ catalogueHref }: { readonly catalogueHref: stri
             <Card layout="list">
               <ListRow
                 leading={<IconFolderOpenOutline16 />}
-                title="Project workspace"
+                title={environmentFixture.workspace.displayName}
                 description="Default workspace"
               />
             </Card>
