@@ -312,6 +312,25 @@ it('cancels hidden recovery and restarts once on foreground, ignoring the late r
   runtime.queryClient.clear();
 });
 
+it('keeps event-driven recovery parked on foreground return until a real hint arrives', async () => {
+  const runtime = createReadRuntime();
+  const identity = descriptor(async () => ({ value: 'fixture' })).identity;
+  const read = vi.fn(async () => ({ cooldown: 2000 }));
+  const watcher = watchRecovery(runtime, { identity }, read);
+  await tick();
+  expect(read).toHaveBeenCalledOnce();
+  focusManager.setFocused(false);
+  await tick(65_000);
+  focusManager.setFocused(true);
+  await tick(1000);
+  expect(read).toHaveBeenCalledOnce();
+  watcher.refresh('event');
+  await tick();
+  expect(read).toHaveBeenCalledTimes(2);
+  watcher.dispose();
+  runtime.queryClient.clear();
+});
+
 it('publishes a settled semantic result to a later subscriber', async () => {
   const runtime = createReadRuntime();
   const read = vi.fn(async () => ({ value: 'shared', recovery: { kind: 'settled' as const } }));

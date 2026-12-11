@@ -326,12 +326,13 @@ export function watchRead<T>(
   };
   const wake = () => {
     observer.setOptions(options);
+    const plan = recovery();
     if (
-      pending === undefined &&
-      !observer.getCurrentResult().isFetching &&
-      recovery()?.kind === 'pending'
+      plan?.kind === 'pending' &&
+      plan.nextAt !== undefined &&
+      !observer.getCurrentResult().isFetching
     )
-      pending = 'event';
+      pending ??= 'event';
     if (pending === undefined && floor() > Date.now() && !denied()) pending = 'foreground';
     runPending();
   };
