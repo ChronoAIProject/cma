@@ -53,7 +53,8 @@ impl PoolTargetReconciler {
             let disabled = target.operator_replicas == Some(0)
                 && target.target_replicas == 0
                 && observed.ready_replicas == 0
-                && observed.matches_binding;
+                && observed.matches_binding
+                && selected;
             if !selected && !disabled {
                 return Ok(PoolStep::Steady);
             }
