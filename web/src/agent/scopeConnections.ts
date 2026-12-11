@@ -6,7 +6,7 @@ import {
   type ConnectionTarget,
 } from '../connections/client';
 import { useResourceAuthority, useResourceQuery } from '../data/resourceQuery';
-import { subscribeForeground } from '../data/foreground';
+import { subscribeToPageFocus } from '../data/pageFocus';
 
 /** Complete optional external sign-in before the owner's final scope approval. */
 export function useScopeConnections(
@@ -58,7 +58,10 @@ export function useScopeConnections(
     : undefined;
   const needsConnection = report?.ready === false;
   useEffect(() => {
-    if (needsConnection) return subscribeForeground(reload);
+    if (needsConnection)
+      return subscribeToPageFocus((focused) => {
+        if (focused) reload();
+      });
   }, [needsConnection, reload]);
   const retry = useCallback(() => {
     if (local) setConfirmed(undefined);
