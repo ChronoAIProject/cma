@@ -71,13 +71,13 @@ fn billing_golden_c1_projects_all_producer_transitions() {
         apply_fixture(&mut parent, &step["prior"]);
         let prior = parent.status;
         let resource = ResourceSnapshot::from_sandbox(&parent);
-        let (previous, _) = observe(None, &parent, 1, &parent.updated_at)
+        let (previous, _) = observe(None, &parent, 1, &parent.updated_at, false)
             .unwrap()
             .unwrap();
         parent.revision += 1;
         parent.updated_at = at(end);
         apply_fixture(&mut parent, &step["next"]);
-        let (_, source) = observe(Some(&previous), &parent, 2, &parent.updated_at)
+        let (_, source) = observe(Some(&previous), &parent, 2, &parent.updated_at, false)
             .unwrap()
             .unwrap();
         let capture = Captured {
