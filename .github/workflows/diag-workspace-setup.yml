@@ -47,15 +47,24 @@ jobs:
           test -x "$binary"
           cd crates/layer4-runtime
           selector=supervisor::persistent_home_tests::symlinked_or_corrupt_binding_cannot_authorize_home_use
-          log="$RUNNER_TEMP/case.log"
-          for i in $(seq 1 512); do
-            if "$binary" --exact "$selector" --test-threads=1 >"$log" 2>&1; then
-              grep -Fq '1 passed' "$log"
+          export selector binary
+          export dir="$RUNNER_TEMP/teardown"
+          mkdir "$dir"
+          # The full nextest suite exercises many temporary homes concurrently.
+          # Keep each real fixture independently owned and report only its result.
+          seq 1 2048 | xargs -P 12 -n 1 bash -ec '
+            [[ -e "$dir/matched" ]] && exit 0
+            if "$binary" --exact "$selector" --test-threads=1 >"$dir/$1.log" 2>&1; then
+              grep -Fq "1 passed" "$dir/$1.log"
             else
-              grep -Fq 'supervisor_persistent_home_tests.rs:79:' "$log"
-              grep -Fq 'kind: DirectoryNotEmpty' "$log"
-              echo "Same DirectoryNotEmpty in fixture Drop at supervisor_persistent_home_tests.rs:79, iteration $i"
-              exit 0
+              grep -Fq "supervisor_persistent_home_tests.rs:79:" "$dir/$1.log"
+              grep -Fq "kind: DirectoryNotEmpty" "$dir/$1.log"
+              echo "$1" >>"$dir/matched"
             fi
-          done
-          echo "512 executions passed"
+            rm "$dir/$1.log"
+          ' fixture
+          if [[ -s "$dir/matched" ]]; then
+            echo "Same DirectoryNotEmpty in fixture Drop at supervisor_persistent_home_tests.rs:79, sample $(head -1 "$dir/matched")"
+          else
+            echo "2048 concurrent-schedule executions passed"
+          fi
