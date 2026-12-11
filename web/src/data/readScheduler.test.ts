@@ -1,5 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
-import { focusManager } from '@tanstack/react-query';
+import { focusManager, QueryClientProvider } from '@tanstack/react-query';
+import { createElement, type ReactNode } from 'react';
+import { useActiveCommandReview } from '../agent/transport/activeCommandReview';
 import { ApiError } from '@cma/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createReadRuntime, registerReadAuthority } from './readRuntime';
@@ -272,5 +274,40 @@ it('publishes a settled semantic result to a later subscriber', async () => {
   });
   expect(read).toHaveBeenCalledOnce();
   second.dispose();
+  runtime.queryClient.clear();
+});
+
+it('delivers an active command review to a second controller on the same source', async () => {
+  const runtime = createReadRuntime();
+  const readCommand = vi.fn().mockResolvedValue({
+    status: 'completed',
+    review_required: true,
+    receipt: { agent_id: 'agent', command_id: 'command', response_id: 'response' },
+    turn_sequence: 1,
+  });
+  const responses = { readCommand };
+  const binding = { commandId: 'command', responseId: 'response', turnSequence: 1 } as
+    Parameters<typeof useActiveCommandReview>[1];
+  const identityChanged = () => false;
+  const wrapper = ({ children }: { children: ReactNode }) =>
+    createElement(QueryClientProvider, { client: runtime.queryClient }, children);
+  const mount = () => {
+    const source = {
+      owner: 'owner',
+      authorize: async () => undefined,
+      journal: { agentId: 'agent', queuedInputs: { managedCommands: () => new Set<string>() } },
+      responses,
+    } as unknown as Parameters<typeof useActiveCommandReview>[0];
+    return renderHook(() => useActiveCommandReview(source, binding, identityChanged), { wrapper });
+  };
+  const first = mount();
+  await act(() => tick());
+  expect(first.result.current).toMatchObject({ commandId: 'command', kind: 'review' });
+  const second = mount();
+  await act(() => tick());
+  expect(second.result.current).toMatchObject({ commandId: 'command', kind: 'review' });
+  expect(readCommand).toHaveBeenCalledOnce();
+  first.unmount();
+  second.unmount();
   runtime.queryClient.clear();
 });

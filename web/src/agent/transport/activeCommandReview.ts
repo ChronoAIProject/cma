@@ -4,7 +4,7 @@ import { transientReadFailure } from '../loadAgent';
 import type { AgentV2Session } from './client';
 import { commandOutcome, type QueuedInputOutcome } from './queuedCommandOutcomes';
 import { retrySchedule } from './readRetry';
-import { watchRecovery, useReadRuntime } from '../../data/readScheduler';
+import { watchRead, useReadRuntime, type ReadResult } from '../../data/readScheduler';
 import { useResourceAuthority, resourceScopeId } from '../../data/resourceQuery';
 
 /** A fresh tab can discover review from the active turn's server-issued binding. */
@@ -25,8 +25,9 @@ export function useActiveCommandReview(
   useEffect(() => {
     const { session, commandId, responseId, turnSequence } = scope;
     if (!session || !commandId || !responseId || turnSequence === undefined) return;
+    if (session.journal.queuedInputs.managedCommands().has(commandId)) return;
     let failures = 0;
-    const observer = watchRecovery(
+    const observer = watchRead(
       runtime,
       {
         identity: [
@@ -39,28 +40,44 @@ export function useActiveCommandReview(
           commandId,
           responseId,
           turnSequence,
-          resourceScopeId(session.journal),
+          resourceScopeId(session.responses),
         ],
+        resourceClass: 'conversation',
+        activity: 'pending',
+        enabled: true,
+        forgetOnDispose: true,
+        read: async (signal): Promise<ReadResult<QueuedInputOutcome | undefined>> => {
+          try {
+            await session.authorize(signal);
+            const status = await session.responses.readCommand(commandId, { signal });
+            await session.authorize(signal);
+            signal.throwIfAborted();
+            const outcome =
+              status.review_required === true &&
+              status.receipt.command_id === commandId &&
+              status.receipt.agent_id === session.journal.agentId &&
+              status.receipt.response_id === responseId &&
+              status.turn_sequence === turnSequence
+                ? { commandId, responseId, ...commandOutcome(status) }
+                : undefined;
+            return { value: outcome, recovery: { kind: 'settled' } };
+          } catch (error) {
+            signal.throwIfAborted();
+            if (!onIdentityChange(error) && transientReadFailure(error) && ++failures < 3) {
+              const due = Date.now() + retrySchedule(error, failures).next;
+              return { value: undefined, recovery: { kind: 'pending', nextAt: due, retryAt: due } };
+            }
+            return { value: undefined, recovery: { kind: 'settled' } };
+          }
+        },
       },
-      async (signal) => {
-        try {
-          await session.authorize(signal);
-          // The queue observer already reads commands retained by this tab.
-          if (session.journal.queuedInputs.managedCommands().has(commandId)) return;
-          const status = await session.responses.readCommand(commandId, { signal });
-          await session.authorize(signal);
-          if (
-            !signal.aborted &&
-            status.review_required === true &&
-            status.receipt.agent_id === session.journal.agentId &&
-            status.receipt.response_id === responseId &&
-            status.turn_sequence === turnSequence
-          )
-            setReview({ scope, outcome: { commandId, responseId, ...commandOutcome(status) } });
-        } catch (error) {
-          if (signal.aborted || onIdentityChange(error)) return;
-          if (transientReadFailure(error) && ++failures < 3) return retrySchedule(error, failures);
-        }
+      (observation) => {
+        if (
+          observation.kind === 'ready' &&
+          observation.result.value &&
+          !session.journal.queuedInputs.managedCommands().has(commandId)
+        )
+          setReview({ scope, outcome: observation.result.value });
       },
     );
     return observer.dispose;
