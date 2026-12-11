@@ -1,0 +1,65 @@
+name: Verify released Codex provider
+on:
+  push:
+    branches: [evidence/children-scan-provider-proof]
+
+permissions:
+  contents: read
+
+jobs:
+  evidence:
+    if: github.event.deleted == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      RELEASE: cma-codex-0.165.0-71dd0da24a45
+    steps:
+      - name: Check out the evidence tools
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+
+      - name: Read the committed recipe from the provider pin branch
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: 5c30dea7c5657f34c1c0f4724715eadcd4eeb3b8
+          path: pin-input
+          sparse-checkout: api/crates/layer4-runtime/Dockerfile
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+
+      - name: Verify scanner sources and install the pinned Gitleaks backend
+        run: |
+          PYTHONPATH=.github/scripts python3 -B -c 'from pathlib import Path; from image_scanner_policy import verify_bundle; verify_bundle(Path.cwd())'
+          bash .github/scripts/install-image-gitleaks.sh
+
+      - name: Download the two release archives
+        run: |
+          work="$RUNNER_TEMP/provider-proof"
+          mkdir -m 700 "$work"
+          echo "CMA recipe commit: $(git -C pin-input rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+            name="codex-package-${target}.tar.gz"
+            curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+              --retry 4 --retry-all-errors --connect-timeout 20 --max-time 240 \
+              --output "$work/$name" "https://github.com/ChronoAIProject/codex/releases/download/$RELEASE/$name"
+          done
+
+      - name: Verify release and member digests and collect detector evidence
+        run: python3 -B .github/scripts/provider_release_evidence.py pin-input/api/crates/layer4-runtime/Dockerfile "$RUNNER_TEMP/provider-proof" "$RELEASE"
+
+      - name: Upload the two member proofs and redacted detector reports
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: provider-proof-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/provider-proof/evidence/codex.member.json
+            ${{ runner.temp }}/provider-proof/evidence/code-mode.member.json
+            ${{ runner.temp }}/provider-proof/evidence/REPORT.json
+            ${{ runner.temp }}/provider-proof/evidence/REPORT.txt
+          if-no-files-found: error
+          retention-days: 14
