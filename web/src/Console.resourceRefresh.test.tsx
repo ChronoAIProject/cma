@@ -234,11 +234,36 @@ it('leaves the existing unavailable state after deleting the current Workspace',
     if (removed) throw new ApiError(404, 'Agent was deleted with its Workspace');
     return { ...AGENT_DETAIL, status: 'stopped' as const };
   });
-  const readWorkspace = vi.fn(async () => ({
-    ...workspaceFixture('stopped'),
-    status: removed ? ('removed' as const) : ('ready' as const),
-  }));
-  const client = agentClient({ readAgent, readWorkspace, removeWorkspace });
+  const otherWorkspace = {
+    ...workspaceFixture(),
+    id: 'wsp_other',
+    name: 'Other directory',
+    path: '/workspaces/other-directory',
+    agents: [],
+    worktrees: [],
+    agentCount: 0,
+    worktreeCount: 0,
+  };
+  const readWorkspace = vi.fn(async (id: string) =>
+    id === otherWorkspace.id
+      ? otherWorkspace
+      : {
+          ...workspaceFixture('stopped'),
+          status: removed ? ('removed' as const) : ('ready' as const),
+        },
+  );
+  const sandbox = {
+    ...sandboxFixture(),
+    workspaceCount: 2,
+    workspaces: [workspaceFixture('stopped'), otherWorkspace],
+  };
+  const client = agentClient({
+    listSandboxes: async () => ({ items: [sandbox] }),
+    readSandbox: async () => sandbox,
+    readAgent,
+    readWorkspace,
+    removeWorkspace,
+  });
   const view = render(
     <CmaClientProvider client={client}>
       <Console
