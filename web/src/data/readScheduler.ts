@@ -70,6 +70,41 @@ export interface ReadSubscription<T> {
   dispose(): void;
 }
 
+export function useReadRuntime() {
+  return queryReadRuntime(useResourceQueryClient()!);
+}
+
+/** Recovery protocols report their next deadline and continue to own receipt publication. */
+export function watchRecovery(
+  runtime: ReadRuntime,
+  options: Pick<ReadDescriptor<null>, 'identity' | 'notBefore' | 'onHidden'>,
+  read: (signal: AbortSignal) => Promise<{
+    next?: number;
+    cooldown: number;
+    failed?: boolean;
+  } | undefined>,
+) {
+  return watchRead(runtime, {
+    ...options,
+    resourceClass: 'conversation',
+    activity: 'pending',
+    enabled: true,
+    read: async (signal) => {
+      const plan = await read(signal);
+      const now = Date.now();
+      return {
+        value: null,
+        recovery: plan ? {
+          kind: 'pending',
+          nextAt: plan.next === undefined ? undefined : now + plan.next,
+          hintAt: now + plan.cooldown,
+          retryAt: plan.failed ? now + plan.cooldown : undefined,
+        } : { kind: 'settled' },
+      };
+    },
+  }, () => {});
+}
+
 interface Sample<T> {
   readonly result: ReadResult<T>;
   readonly unchanged: number;
@@ -272,8 +307,7 @@ export function useScheduledRead<T>(descriptor: ReadDescriptor<T>): {
   readonly observation: ReadObservation<T>;
   readonly refresh: (reason: RefreshReason) => void;
 } {
-  const client = useResourceQueryClient()!;
-  const runtime = queryReadRuntime(client);
+  const runtime = useReadRuntime();
   const authority = useResourceAuthority();
   const identity = JSON.stringify(descriptor.identity);
   const enabled = descriptor.enabled && (descriptor.identity[0] === null || authority.enabled);
