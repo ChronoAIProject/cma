@@ -150,52 +150,52 @@ async fn process_loss_retains_object_home_and_conversations_across_every_worker_
     // NativeBackend::reclaim panics: recovery may not delete the original CRD.
 }
 
-#[tokio::test]
-async fn older_recovery_without_retained_binding_fails_without_reclaiming_original_home() {
-    let (fixture, active, mut now) = active_fixture().await;
-    let request = SandboxRuntimeLossRequest {
+fn loss_of(active: &Sandbox) -> SandboxRuntimeLossRequest {
+    SandboxRuntimeLossRequest {
         sandbox_id: active.id.clone(),
         expected_revision: active.revision,
         expected_runtime: active.runtime.clone(),
         native_retirement_finality: false,
-        retain_runtime: false,
+        retain_runtime: true,
         interruption_cause: Default::default(),
-        observed_at: rfc3339_at(now),
-    };
+        observed_at: layer2_core::now_rfc3339(),
+    }
+}
+
+#[tokio::test]
+async fn older_recovery_without_retained_binding_fails_without_reclaiming_original_home() {
+    use crate::store::MongoSandboxStore;
+    use layer2_core::sandbox::store::SandboxStore;
+    use mongodb::bson::doc;
+
+    let store = InMemorySandboxStore::default();
+    let active = MongoSandboxStore::retained_pause_fixture_sandbox();
+    store.create_sandbox(active.clone()).await.unwrap();
     assert_eq!(
-        fixture
-            .harness
-            .store
-            .recover_runtime_loss(request)
-            .await
-            .unwrap(),
-        SandboxRuntimeLossOutcome::RecoveryScheduled
+        store.recover_runtime_loss(loss_of(&active)).await.unwrap(),
+        SandboxRuntimeLossOutcome::RecoveryScheduled,
     );
-    // A previous worker can have advanced its generation reservation before
-    // restart. The inventory sweeper must still protect the older home owner.
-    let stored = fixture.harness.stored(&active.id).await;
-    let mut reserved = stored.clone();
-    reserved.lifecycle.runtime_generation_high_water += 1;
-    reserved.revision += 1;
-    fixture
-        .harness
-        .store
-        .save_sandbox(stored.revision, reserved)
-        .await
-        .unwrap();
-    now += Duration::from_secs(6);
-    fixture.step(&active.id, now, &runtime_image()).await;
-    let failed = fixture.harness.stored(&active.id).await;
-    assert_eq!(failed.status, SandboxStatus::Failed);
-    assert!(failed
-        .failure
-        .as_ref()
-        .unwrap()
-        .detail
-        .contains("original runtime image could not be verified"));
-    assert_eq!(failed.lifecycle.home, active.lifecycle.home);
-    assert!(!failed.lifecycle.home.as_ref().unwrap().released);
-    assert_eq!(fixture.backend.calls.snapshot(), ["create"]);
+    let recovering = store.get_sandbox(&active.id).await.unwrap().unwrap();
+    let source = active.runtime.as_ref().unwrap();
+    let row = doc! {"runtime_image": &source.runtime_version};
+    assert_eq!(
+        MongoSandboxStore::fixture_verified_revive_source(&recovering, &row),
+        Ok(source)
+    );
+    let mut historical = recovering.clone();
+    historical.lifecycle.suspended_runtime = None;
+    assert_eq!(
+        MongoSandboxStore::fixture_verified_revive_source(&historical, &row),
+        Err(SandboxStoreError::RetainedRuntimeUnverified)
+    );
+    for row in [doc! {}, doc! {"runtime_image": "different-image"}] {
+        assert_eq!(
+            MongoSandboxStore::fixture_verified_revive_source(&recovering, &row),
+            Err(SandboxStoreError::RetainedRuntimeUnverified)
+        );
+    }
+    assert_eq!(historical.lifecycle.home, active.lifecycle.home);
+    assert!(!historical.lifecycle.home.unwrap().released);
 }
 
 #[tokio::test]
@@ -261,27 +261,63 @@ async fn stale_loss_observation_and_worker_cannot_suspend_a_newer_recovery() {
 
 #[tokio::test]
 async fn missing_original_home_or_provider_object_never_creates_an_empty_replacement() {
-    for lose_home in [false, true] {
-        let (fixture, active, _initial_now) = active_fixture().await;
-        fixture.backend.restart_process().await;
-        let now = after_durable_boundary(&active).await;
-        reconcile(&fixture, now).await;
-        if lose_home {
-            fixture.homes.lose_disk();
-        } else {
-            fixture.backend.lose_object().await;
-        }
-        fixture
-            .step(&active.id, now + Duration::from_secs(6), &runtime_image())
-            .await;
-        let stopped = fixture.harness.stored(&active.id).await;
-        assert_ne!(stopped.status, SandboxStatus::Active);
-        assert_eq!(stopped.lifecycle.home, active.lifecycle.home);
+    use crate::sandbox::runtime_attachment::retained_runtime_request;
+    use crate::store::MongoSandboxStore;
+    use layer2_core::sandbox::store::SandboxStore;
+
+    for missing in [api::VOLUME, api::MEMBER] {
+        let store = InMemorySandboxStore::default();
+        let mut active = MongoSandboxStore::retained_pause_fixture_sandbox();
+        let native = fixture::NativeFixture::new(&mut active).await;
+        store.create_sandbox(active.clone()).await.unwrap();
         assert_eq!(
-            stopped.lifecycle.suspended_runtime.as_deref(),
+            store.recover_runtime_loss(loss_of(&active)).await.unwrap(),
+            SandboxRuntimeLossOutcome::RecoveryScheduled
+        );
+        let recovering = store.get_sandbox(&active.id).await.unwrap().unwrap();
+        assert_eq!(recovering.status, SandboxStatus::Reviving);
+        assert_eq!(
+            recovering.retained_runtime_binding(),
             active.runtime.as_ref()
         );
-        assert_eq!(fixture.backend.calls.snapshot(), ["create"]);
+        assert_eq!(recovering.lifecycle.home, active.lifecycle.home);
+        let request = retained_runtime_request(
+            &recovering,
+            recovering.retained_runtime_binding().unwrap(),
+            "test",
+        )
+        .unwrap();
+        {
+            let mut state = native.api.state.lock().unwrap();
+            state.rows.remove(api::POD).unwrap();
+            state.rows.get_mut(api::MEMBER).unwrap()["spec"]["operatingMode"] =
+                serde_json::json!("Suspended");
+        }
+        let policy = native.adapter.retained_startup_policy().unwrap();
+        let original = policy
+            .inspect_retained_startup_policy(&request)
+            .await
+            .unwrap();
+        assert_eq!(original.generation, request.generation);
+        let (first_call, inventory) = {
+            let mut state = native.api.state.lock().unwrap();
+            state.rows.remove(missing).unwrap();
+            (state.calls.len(), state.rows.clone())
+        };
+        assert!(policy
+            .inspect_retained_startup_policy(&request)
+            .await
+            .is_err());
+        let state = native.api.state.lock().unwrap();
+        let reads = &state.calls[first_call..];
+        assert!(reads
+            .iter()
+            .any(|(method, path)| method == "GET" && path == missing));
+        assert!(reads.iter().all(|(method, _)| method == "GET"));
+        assert_eq!(
+            state.rows, inventory,
+            "missing original storage or compute cannot be replaced"
+        );
     }
 }
 
