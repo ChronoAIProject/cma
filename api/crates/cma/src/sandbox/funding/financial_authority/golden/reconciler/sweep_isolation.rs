@@ -175,3 +175,102 @@ async fn c6_sweep_isolates_owner_outage_and_legacy_billing_rows() {
     server.abort();
     client.database(&name).drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn shadow_sweep_filters_sandboxes_and_wraps_without_repeating_recent_reads() {
+    let client = Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+        .await
+        .unwrap();
+    let name = format!("cma_standing_shadow_pages_{}", uuid::Uuid::new_v4().simple());
+    let database = client.database(&name);
+    let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
+    let sandboxes = database.collection::<Document>("sandboxes");
+    let mut sandbox = crate::sandbox::funding::tests::sandbox();
+    sandbox.revision = 1;
+    sandbox.runtime.as_mut().unwrap().provision_generation = Some(1);
+    sandbox.lifecycle.home = None;
+    let first = "synthetic-shadow-first";
+    let second = "synthetic-shadow-second";
+    let wrapped = "synthetic-shadow-wrapped";
+    for index in 16..82 {
+        let subject = if index == 80 { second } else { first };
+        sandbox.id = layer2_core::SandboxId(format!("sbx_{index:032x}"));
+        sandbox.owner = layer2_core::SubjectId::new(subject);
+        sandbox.name = format!("shadow-{index}");
+        store.create_sandbox(sandbox.clone()).await.unwrap();
+    }
+    for (index, subject, fields) in [
+        (0, "synthetic-shadow-paused", doc! {"status": "paused"}),
+        (1, wrapped, doc! {"status": "provisioning"}),
+        (
+            2,
+            "synthetic-shadow-quarantined",
+            doc! {"retained_sandbox_quarantine": {"reason": "invalid_retained_sandbox"}},
+        ),
+    ] {
+        sandbox.id = layer2_core::SandboxId(format!("sbx_{index:032x}"));
+        sandbox.owner = layer2_core::SubjectId::new(subject);
+        sandbox.name = format!("shadow-filtered-{index}");
+        store.create_sandbox(sandbox.clone()).await.unwrap();
+        let result = sandboxes
+            .update_one(doc! {"_id": sandbox.id.as_str()}, doc! {"$set": fields})
+            .await
+            .unwrap();
+        assert_eq!(result.matched_count, 1);
+    }
+
+    let calls = Arc::new(Mutex::new(Vec::<String>::new()));
+    let recorded = calls.clone();
+    let owner = OwnerRef {
+        issuer: "https://identity.example".into(),
+        subject: first.into(),
+        kind: OwnerKind::User,
+    };
+    let route_owner = owner.clone();
+    let route = get(
+        move |Query(query): Query<std::collections::HashMap<String, String>>| {
+            let mut owner = route_owner.clone();
+            let recorded = recorded.clone();
+            async move {
+                owner.subject = query["owner_subject"].clone();
+                recorded.lock().unwrap().push(owner.subject.clone());
+                let now = crate::sandbox::funding::standing::wall_ms().unwrap();
+                (
+                    [("cache-control", "no-store")],
+                    axum::Json(standing(&owner, now, now + 90_000)),
+                )
+                    .into_response()
+            }
+        },
+    );
+    let (authority, server) = standing_server_for_route(&store, &owner, route).await;
+    let shadow = StandingReconciler::new(Arc::new(NoopFundingAdapter), authority, None);
+    let tick = std::time::SystemTime::now();
+    assert_eq!(shadow.renew_due(tick).await.unwrap(), 1);
+    assert_eq!(calls.lock().unwrap().as_slice(), &[first]);
+    assert_eq!(shadow.renew_due(tick).await.unwrap(), 1);
+    assert_eq!(calls.lock().unwrap().as_slice(), &[first, second]);
+
+    let activated = sandboxes
+        .update_one(
+            doc! {"_id": format!("sbx_{:032x}", 1)},
+            doc! {"$set": {"status": "active"}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(activated.matched_count, 1);
+    assert_eq!(shadow.renew_due(tick).await.unwrap(), 1);
+    assert_eq!(calls.lock().unwrap().as_slice(), &[first, second, wrapped]);
+
+    let rows = store.sandbox_standing_records();
+    assert_eq!(rows.count_documents(doc! {}).await.unwrap(), 3);
+    assert_eq!(
+        rows.count_documents(doc! {"_id.funding_intent_v2": {"$exists": true}})
+            .await
+            .unwrap(),
+        0
+    );
+    server.abort();
+    database.drop().await.unwrap();
+}
