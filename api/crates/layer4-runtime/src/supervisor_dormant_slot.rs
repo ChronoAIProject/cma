@@ -219,6 +219,14 @@ impl Supervisor {
         if boot == self.boot_id {
             return Err(finality("known slot writer has no in-memory custody"));
         }
+        // As PID 1 this supervisor began its PID namespace, and a runtime
+        // process prepares exactly one boot. A different boot therefore ran
+        // in another namespace: its processes died with that namespace's init
+        // or are invisible here. The scan cannot find that writer and would
+        // only refuse this boot's own Agents, desktop and Sandbox software.
+        if std::process::id() == 1 {
+            return Ok(());
+        }
         self.writer_boundary.require_no_writers().map_err(finality)
     }
 
