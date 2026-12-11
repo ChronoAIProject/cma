@@ -269,6 +269,7 @@ async fn retire_suspended_member(lost_suspend_response: bool) {
     }
 
     let store = Arc::new(InMemorySandboxStore::default());
+    parent.revision = 1;
     store.create_sandbox(parent.clone()).await.unwrap();
     let retiring = store.admit_operator_retirement(&parent, &at).await.unwrap();
     let seal = retiring.in_flight_operation().unwrap();

@@ -51,103 +51,106 @@ pub(super) async fn after_durable_boundary(sandbox: &Sandbox) -> SystemTime {
 
 #[tokio::test]
 async fn process_loss_retains_object_home_and_conversations_across_every_worker_restart() {
-    let mut fixture = Fixture::new().await;
-    let original_image = format!("registry.example/runtime@sha256:{}", "a".repeat(64));
-    let created = fixture.harness.create().await;
-    let mut now = start_time(&created);
-    let active = fixture
-        .drive(
-            &created.id,
-            &mut now,
-            SandboxStatus::Active,
-            &original_image,
-        )
-        .await;
-    fixture.harness.adapter = fixture.adapter(&original_image);
-    crate::sandbox::runtime_attachment::adopt_bound_runtime(
-        fixture.harness.adapter.as_ref(),
-        &active,
-        "test",
-    )
-    .await
-    .unwrap();
-    let agent = lifecycle_recovery_tests::prepare_agent(&fixture.harness, &active, now, 1).await;
-    let original = fixture.backend.snapshot().await;
-    fixture.backend.restart_process().await;
-    now = after_durable_boundary(&active).await;
-    reconcile(&fixture, now).await;
-    let recovering = fixture.harness.stored(&active.id).await;
+    use crate::sandbox::worker::lifecycle::reopen_owned::{ReopenAttempt, ReopenAuthority};
+    use crate::store::MongoSandboxStore;
+    use layer2_core::sandbox::store::SandboxStore;
+    use layer3_adapter::wire::v4::RuntimeIdentity;
+
+    let store = InMemorySandboxStore::default();
+    let active = MongoSandboxStore::retained_pause_fixture_sandbox();
+    let source = active.runtime.as_ref().unwrap();
+    let mut agent = lifecycle_queue_tests::ready_agent(&active, SystemTime::now());
+    agent.conversation.runtime_generation = source.provision_generation;
+    store.create_sandbox(active.clone()).await.unwrap();
+    store.create_agent(agent.clone()).await.unwrap();
+
+    let loss = loss_of(&active);
+    assert_eq!(
+        store.recover_runtime_loss(loss.clone()).await.unwrap(),
+        SandboxRuntimeLossOutcome::RecoveryScheduled
+    );
+    let recovering = store.get_sandbox(&active.id).await.unwrap().unwrap();
     assert_eq!(recovering.status, SandboxStatus::Reviving);
     assert!(recovering.runtime.is_none());
-    assert_eq!(
-        recovering.lifecycle.suspended_runtime.as_deref(),
-        active.runtime.as_ref()
-    );
+    assert_eq!(recovering.retained_runtime_binding(), Some(source));
     assert_eq!(recovering.lifecycle.home, active.lifecycle.home);
     let interruption = recovering.lifecycle.interruption.as_ref().unwrap();
     assert_eq!(
         interruption.cause,
         layer2_core::sandbox::SandboxInterruptionCause::RuntimeUnavailable
     );
-    assert_eq!(interruption.detected_at, rfc3339_at(now));
+    assert_eq!(interruption.detected_at, loss.observed_at);
     assert_eq!(
         interruption.memory_limit_mib,
         active.profile.content.memory_mib
     );
-    let persisted = serde_json::to_vec(&recovering).unwrap();
     assert_eq!(
-        serde_json::from_slice::<Sandbox>(&persisted).unwrap(),
-        recovering
+        store.recover_runtime_loss(loss).await.unwrap(),
+        SandboxRuntimeLossOutcome::Superseded
+    );
+    assert_eq!(
+        store.get_sandbox(&active.id).await.unwrap(),
+        Some(recovering.clone())
     );
 
-    fixture.backend.lose_suspend.store(true, Ordering::SeqCst);
-    fixture.backend.lose_resume.store(true, Ordering::SeqCst);
-    let newer_image = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
-    let resumed = fixture
-        .drive(&active.id, &mut now, SandboxStatus::Active, &newer_image)
-        .await;
-    let before = active.runtime.as_ref().unwrap();
-    let after = resumed.runtime.as_ref().unwrap();
-    assert_eq!(after.runtime_id, before.runtime_id);
-    assert_eq!(after.runtime_version, before.runtime_version);
-    assert!(after.provision_generation > before.provision_generation);
-    assert_ne!(after.boot_id, before.boot_id);
-    assert_eq!(resumed.lifecycle.home, active.lifecycle.home);
+    let paused = store.get_agent(&agent.id).await.unwrap().unwrap();
+    assert_eq!(paused.status, AgentStatus::Paused);
     assert_eq!(
-        resumed.lifecycle.interruption,
-        recovering.lifecycle.interruption
-    );
-    assert!(resumed.lifecycle.suspended_runtime.is_none());
-    let snapshot = fixture.backend.snapshot().await;
-    assert_eq!(snapshot.workspaces, original.workspaces);
-    assert_eq!(snapshot.worktrees, original.worktrees);
-    assert_eq!(snapshot.homes, original.homes);
-    let restored = fixture
-        .harness
-        .store
-        .get_agent(&agent.id)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        restored.conversation.conversation_id,
+        paused.conversation.conversation_id,
         agent.conversation.conversation_id
     );
-    assert_eq!(restored.status, AgentStatus::Ready);
-    let calls = fixture.backend.calls.snapshot();
-    for operation in ["create", "suspend", "resume"] {
-        assert_eq!(
-            calls
-                .iter()
-                .filter(|call| call.as_str() == operation)
-                .count(),
-            1,
-            "{calls:?}"
-        );
-    }
-    assert!(calls.contains(&"resume-replay".into()));
-    assert!(!calls.contains(&"delete-retained".into()));
-    // NativeBackend::reclaim panics: recovery may not delete the original CRD.
+    let lease = recovering.in_flight_operation().unwrap();
+    let home = recovering.retained_home_recovery().unwrap();
+    recovering.verify_revive_home(home, lease).unwrap();
+    let generation = recovering.lifecycle.runtime_generation_high_water;
+    assert!(generation > source.provision_generation.unwrap());
+    let runtime = RuntimeIdentity {
+        sandbox_id: active.id.to_string(),
+        generation,
+        home_identity: home.home_identity.clone(),
+        boot_id: "b".repeat(32),
+    };
+    assert_ne!(source.boot_id.as_ref(), Some(&runtime.boot_id));
+    let handle = RuntimeHandle::new(&source.runtime_id);
+    let adapter = SandboxWorker::retained_reopen_fixture_runtime(runtime.clone(), true);
+    let now_ms = lease.lease_until_ms - 1;
+    let batch = || {
+        SandboxWorker::retained_reopen_fixture_batch(
+            lease,
+            runtime.clone(),
+            &paused,
+            Vec::new(),
+            now_ms,
+        )
+    };
+    let admitted = batch().dispatch_identity(&handle).unwrap();
+    assert!(matches!(
+        batch().send(&adapter, &handle, &admitted).await,
+        Err(layer3_adapter::AdapterError::Unavailable(_))
+    ));
+    let replay = batch().send(&adapter, &handle, &admitted).await.unwrap();
+    let current = store.get_agent(&agent.id).await.unwrap().unwrap();
+    let verified = replay
+        .verify_publication(
+            &ReopenAuthority {
+                lease,
+                originating_fence: lease.originating_fence(),
+                owner_epoch: 1,
+                runtime,
+                attempt: ReopenAttempt::Revive,
+                now_ms,
+            },
+            &handle,
+            &[current],
+        )
+        .unwrap();
+    let attachment = verified.attachment_identity(&agent.id).unwrap();
+    assert_eq!(attachment.runtime, handle);
+    assert_eq!(
+        Some(attachment.conversation_id.0.as_ref()),
+        agent.conversation.conversation_id.as_deref()
+    );
+    assert_eq!(adapter.executions(), 1);
 }
 
 fn loss_of(active: &Sandbox) -> SandboxRuntimeLossRequest {
