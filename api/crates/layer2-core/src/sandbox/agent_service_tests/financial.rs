@@ -3,6 +3,7 @@ use crate::sandbox::financial_admission::{
     test_support::{restricted, ScriptedStanding},
     FinancialAdmissionError, SpendingAction,
 };
+use crate::sandbox::store::AgentStore;
 
 #[tokio::test]
 async fn trigger_agent_replays_committed_creation_during_financial_refusals() {
