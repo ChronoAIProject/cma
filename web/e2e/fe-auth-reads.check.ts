@@ -129,7 +129,9 @@ test('keeps the visible and hidden idle conversation within the read budget', as
       expect(hiddenStreamCount).toBe(0);
       expect(returnActivity.totalByEndpoint[accountPath]).toBe(1);
       expect(returnActivity.totalByEndpoint[conversationStream]).toBe(1);
-      const resumed = fixture.reads.findLast((path) => path.startsWith(`${conversationStream}?`));
+      const resumed = fixture.reads
+        .filter((path) => path.startsWith(`${conversationStream}?`))
+        .at(-1);
       expect(new URLSearchParams(resumed?.split('?')[1]).get('after_cursor')).toBe(
         fixture.items.at(-1)?.cursor,
       );
