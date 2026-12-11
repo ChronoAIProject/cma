@@ -45,24 +45,6 @@ impl receipts::SlotBinding {
 }
 
 impl Supervisor {
-    pub(in crate::supervisor) async fn refuse_slot_spawn(
-        &self,
-        permit: &crate::mutation_ledger::MutationPermit,
-        binding: &receipts::SlotBinding,
-        error: std::io::Error,
-    ) -> crate::mutation_ledger::Fenced<slot_v4::SlotProcess> {
-        // A raw OS error means spawn failed or the custodian proved its tree empty.
-        if error.raw_os_error().is_some() {
-            if let Err(refusal) = self.clear_unspawned_writer(permit, binding).await? {
-                return Ok(Err(refusal));
-            }
-        }
-        Err(RuntimeError::unavailable(
-            "agent_spawn_failed",
-            error.to_string(),
-        ))
-    }
-
     pub(in crate::supervisor) async fn clear_slot_writer(
         &self,
         permit: &crate::mutation_ledger::MutationPermit,

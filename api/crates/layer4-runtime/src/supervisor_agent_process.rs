@@ -337,6 +337,21 @@ impl Supervisor {
         self.dormant_slots.write().await.remove(agent_id);
     }
 
+    pub(super) async fn refuse_slot_spawn(
+        &self,
+        permit: &MutationPermit,
+        binding: &SlotBinding,
+        error: std::io::Error,
+    ) -> Fenced<SlotProcess> {
+        let failure = RuntimeError::unavailable("agent_spawn_failed", error.to_string());
+        if error.raw_os_error().is_some() {
+            if let Err(refusal) = self.clear_unspawned_writer(permit, binding).await? {
+                return Ok(Err(refusal));
+            }
+        }
+        Err(failure)
+    }
+
     pub(in crate::supervisor) async fn clear_unspawned_writer(
         &self,
         permit: &MutationPermit,
