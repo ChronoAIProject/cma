@@ -31,7 +31,7 @@ it.each([false, true])(
     await flush();
     expect(client.adminUsageMetrics.create).toHaveBeenCalledTimes(1);
     if (prefetched) {
-      fireEvent.click(screen.getByRole('tab', { name: 'Sandboxes & usage' }));
+      fireEvent.click(screen.getByRole('tab', { name: 'Sandboxes & Usage' }));
       await flush();
       expect(client.adminUsageMetrics.create).toHaveBeenCalledTimes(1);
     }
@@ -41,7 +41,7 @@ it.each([false, true])(
     fireEvent.click(screen.getByRole('button', { name: 'Apply usage filters' }));
     await flush();
     expect(client.adminUsageMetrics.create).toHaveBeenCalledTimes(2);
-    const tab = screen.getByRole('tab', { name: 'Sandboxes & usage' });
+    const tab = screen.getByRole('tab', { name: 'Sandboxes & Usage' });
     fireEvent.mouseEnter(tab);
     fireEvent.focus(tab);
     await flush();
@@ -67,7 +67,7 @@ it('adopts an in-flight prefetch when the usage dashboard opens', async () => {
   );
   await flush();
   const signal = client.adminUsageMetrics.create.mock.calls[0]![1].signal as AbortSignal;
-  fireEvent.click(screen.getByRole('tab', { name: 'Sandboxes & usage' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Sandboxes & Usage' }));
   await flush();
   expect(signal.aborted).toBe(false);
   expect(client.adminUsageMetrics.create).toHaveBeenCalledTimes(1);

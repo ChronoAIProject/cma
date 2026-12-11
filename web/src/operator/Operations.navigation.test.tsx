@@ -41,7 +41,7 @@ it.each([
   expect(window.location.search).toContain('section=' + section);
   expect(window.location.search).toContain('owner=example');
   expect(window.history.length).toBe(entries);
-  expect(screen.getByRole('tab', { name: 'Platform settings', selected: true })).toBeVisible();
+  expect(screen.getByRole('tab', { name: 'Platform Settings', selected: true })).toBeVisible();
 });
 
 it('keeps native Settings anchors and restores clean tabs through back/forward (#5972)', async () => {
@@ -73,7 +73,7 @@ it('keeps native Settings anchors and restores clean tabs through back/forward (
   expect(window.location.search + window.location.hash).toBe(
     '?tab=settings#setting-platform_period',
   );
-  expect(screen.getByRole('tab', { name: 'Platform settings', selected: true })).toBeVisible();
+  expect(screen.getByRole('tab', { name: 'Platform Settings', selected: true })).toBeVisible();
   await act(async () => {
     const navigated = new Promise((resolve) =>
       window.addEventListener('popstate', resolve, { once: true }),
