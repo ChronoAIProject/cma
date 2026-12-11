@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { focusManager, QueryObserver } from '@tanstack/react-query';
 import { ApiError, TransportError, raceWithAbortSignal } from '@cma/client';
 import { useResourceAuthority, useResourceQueryClient } from './resourceQuery';
@@ -404,22 +404,16 @@ export function useScheduledRead<T>(
   const authority = useResourceAuthority();
   const identity = JSON.stringify(descriptor.identity);
   const enabled = descriptor.enabled && (descriptor.identity[0] === null || authority.enabled);
-  const currentRead = useRef({
-    identity,
-    enabled,
-    read: descriptor.read,
-    onHidden: descriptor.onHidden,
-    initial: descriptor.initial,
+  const readCurrent = useEffectEvent(
+    (scope: string, ...args: Parameters<ReadDescriptor<T>['read']>) => {
+      if (scope !== identity || !enabled) throw new DOMException('Read unavailable', 'AbortError');
+      return descriptor.read(...args);
+    },
+  );
+  const pause = useEffectEvent((scope: string) => {
+    if (scope === identity && enabled) descriptor.onHidden?.();
   });
-  useLayoutEffect(() => {
-    currentRead.current = {
-      identity,
-      enabled,
-      read: descriptor.read,
-      onHidden: descriptor.onHidden,
-      initial: descriptor.initial,
-    };
-  }, [identity, enabled, descriptor.read, descriptor.onHidden, descriptor.initial]);
+  const initial = useEffectEvent(() => descriptor.initial);
   const subscription = useRef<ReadSubscription<T>>(undefined);
   const [current, setCurrent] = useState<{ identity: string; observation: ReadObservation<T> }>();
   useEffect(() => {
@@ -429,19 +423,11 @@ export function useScheduledRead<T>(
       resourceClass: descriptor.resourceClass,
       activity: descriptor.activity,
       notBefore: descriptor.notBefore,
-      initial: currentRead.current.initial,
-      onHidden: () => {
-        if (currentRead.current.identity === identity && currentRead.current.enabled)
-          currentRead.current.onHidden?.();
-      },
+      initial: initial(),
+      onHidden: () => pause(identity),
       enabled,
       forgetOnDispose: descriptor.forgetOnDispose,
-      read: (signal: AbortSignal, publish: (value: T) => void, previous?: ReadResult<T>) => {
-        const current = currentRead.current;
-        if (current.identity !== identity || !current.enabled)
-          throw new DOMException('Read unavailable', 'AbortError');
-        return current.read(signal, publish, previous);
-      },
+      read: (...args: Parameters<ReadDescriptor<T>['read']>) => readCurrent(identity, ...args),
     };
     const active = watchRead(runtime, stableDescriptor, (observation) =>
       setCurrent({ identity, observation }),
