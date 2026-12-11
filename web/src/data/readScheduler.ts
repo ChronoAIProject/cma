@@ -146,7 +146,8 @@ function describeError<T>(
 ): ReadObservation<T> {
   const httpStatus = error instanceof ApiError ? error.status : undefined;
   const transient =
-    (resourceClass === 'accessRequests' && httpStatus === undefined) ||
+    ((resourceClass === 'accessRequests' || resourceClass === 'lifecycle') &&
+      httpStatus === undefined) ||
     error instanceof TransportError ||
     error instanceof TypeError ||
     (error instanceof ApiError && error.isRetryable);
@@ -228,6 +229,7 @@ function readOptions<T>(runtime: ReadRuntime, descriptor: ReadDescriptor<T>) {
     },
     enabled: () => admitted() && !denied() && !settled() && floor() <= Date.now(),
     retry: false as const,
+    structuralSharing: descriptor.resourceClass !== 'conversation',
     retryOnMount: permitted(),
     staleTime: readStaleTime(descriptor.resourceClass),
     refetchOnWindowFocus: () =>
