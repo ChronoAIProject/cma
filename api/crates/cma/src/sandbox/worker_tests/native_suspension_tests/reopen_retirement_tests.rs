@@ -5,8 +5,6 @@ use axum::{
     Router,
 };
 use layer2_core::{OperationClaim, OperationReservation, OperationStore};
-use layer3_adapter::agent_sandbox::NativePoolControl;
-use layer3_adapter::HomeVolumeStore;
 use serde_json::Value;
 use tower::ServiceExt;
 

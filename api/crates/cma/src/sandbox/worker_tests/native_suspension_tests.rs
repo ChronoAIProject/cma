@@ -231,9 +231,15 @@ async fn retire_suspended_member(lost_suspend_response: bool) {
         .await
         .unwrap();
     {
-        let send = native
-            .adapter
-            .suspend_runtime_with_permit(&request, &permit);
+        // The provider can acknowledge the mode patch while the old Pod exists.
+        // A worker can publish Paused only after its separate readback completes.
+        let send = async {
+            native
+                .adapter
+                .suspend_runtime_with_permit(&request, &permit)
+                .await?;
+            native.adapter.verify_suspended_runtime(&request).await
+        };
         tokio::pin!(send);
         tokio::select! {
             applied = tokio::time::timeout(Duration::from_secs(10), fenced_retained_retirement::wait_for_suspend(&native)) => {
