@@ -205,7 +205,7 @@ export function useOpenAgent({
   suspended,
   metadataVersion,
   hydration,
-  liveCursor,
+  liveCursorRef,
   actionAbortRef,
   replayAbortRef,
 }: {
@@ -223,7 +223,7 @@ export function useOpenAgent({
   readonly suspended: boolean;
   readonly metadataVersion: RefObject<number>;
   readonly hydration: RefObject<ConversationHydration>;
-  readonly liveCursor: RefObject<number>;
+  readonly liveCursorRef: RefObject<number>;
   readonly actionAbortRef: RefObject<AbortController | undefined>;
   readonly replayAbortRef: RefObject<AbortController | undefined>;
 }) {
@@ -253,14 +253,14 @@ export function useOpenAgent({
     const reopening =
       retained.status === 'ready' && !retained.historyLoading && !retained.historyUnavailable;
     hydration.current.reset(reopening ? retained.conversation : undefined);
-    if (reopening) liveCursor.current = retained.conversation.cursor;
+    if (reopening) liveCursorRef.current = retained.conversation.cursor;
     setActionError(undefined);
     setStreamError(undefined);
     setPending(undefined);
     const metadataAtStart = metadataVersion.current;
     let failures = 0;
     let delivered: OpeningRead | undefined;
-    let observerDispose: (() => void) | undefined;
+    const observerDispose: { current?: () => void } = {};
     const observer = watchRead(
       readRuntime,
       {
@@ -337,7 +337,7 @@ export function useOpenAgent({
             const retained = retainHistoryOnFailure(value.error, stateRef.current, agentId);
             if (retained?.status === 'ready') {
               setState({ ...retained, historyRetryAt: value.retryAt });
-              observerDispose?.();
+              observerDispose.current?.();
               break;
             }
             actionAbortRef.current?.abort();
@@ -349,7 +349,7 @@ export function useOpenAgent({
         }
       },
     );
-    observerDispose = observer.dispose;
+    observerDispose.current = observer.dispose;
     if (
       stateRef.current.status === 'ready' &&
       stateRef.current.historyUnavailable &&
@@ -377,6 +377,6 @@ export function useOpenAgent({
     actionAbortRef,
     replayAbortRef,
     hydration,
-    liveCursor,
+    liveCursorRef,
   ]);
 }

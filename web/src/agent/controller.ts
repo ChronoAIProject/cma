@@ -146,7 +146,7 @@ export function useAgentController(
     suspended,
     metadataVersion,
     hydration,
-    liveCursor,
+    liveCursorRef: liveCursor,
     actionAbortRef,
     replayAbortRef,
   });
