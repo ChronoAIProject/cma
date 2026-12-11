@@ -54,7 +54,7 @@ async fn standing_startup_refuses_unreviewed_enforcement_and_shadow_has_no_admis
     );
 
     config.enforce = false;
-    let producer = Arc::new(SyntheticProducer(AtomicUsize::new(0)));
+    let producer = Arc::new(SyntheticProducer::default());
     let shadow = FinancialAuthority::with_client(config, store, |config| {
         StandingClient::with_producer(config, producer)
     })
@@ -193,27 +193,31 @@ async fn standing_server_with_minima(
     replies: Arc<Mutex<VecDeque<Standing>>>,
     requested_minima: Arc<Mutex<Vec<Option<String>>>>,
 ) -> (Arc<FinancialAuthority>, tokio::task::JoinHandle<()>) {
+    let route = get(
+        move |Query(query): Query<std::collections::HashMap<String, String>>| async move {
+            requested_minima
+                .lock()
+                .unwrap()
+                .push(query.get("min_standing_revision").cloned());
+            match replies.lock().unwrap().pop_front() {
+                Some(value) => ([("cache-control", "no-store")], axum::Json(value)).into_response(),
+                None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+            }
+        },
+    );
+    standing_server_for_route(store, owner, route).await
+}
+
+async fn standing_server_for_route(
+    store: &Arc<MongoSandboxStore>,
+    owner: &OwnerRef,
+    route: axum::routing::MethodRouter,
+) -> (Arc<FinancialAuthority>, tokio::task::JoinHandle<()>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base_url = format!("http://{}/", listener.local_addr().unwrap())
         .parse()
         .unwrap();
-    let app = Router::new().route(
-        "/account-standing",
-        get(
-            move |Query(query): Query<std::collections::HashMap<String, String>>| async move {
-                requested_minima
-                    .lock()
-                    .unwrap()
-                    .push(query.get("min_standing_revision").cloned());
-                match replies.lock().unwrap().pop_front() {
-                    Some(value) => {
-                        ([("cache-control", "no-store")], axum::Json(value)).into_response()
-                    }
-                    None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
-                }
-            },
-        ),
-    );
+    let app = Router::new().route("/account-standing", route);
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let authority = FinancialAuthority::with_client(
         SandboxFinancialConfig {
@@ -231,9 +235,7 @@ async fn standing_server_with_minima(
             enforce: false,
         },
         store.clone(),
-        |config| {
-            StandingClient::with_producer(config, Arc::new(SyntheticProducer(AtomicUsize::new(0))))
-        },
+        |config| StandingClient::with_producer(config, Arc::new(SyntheticProducer::default())),
     )
     .unwrap();
     (authority, server)

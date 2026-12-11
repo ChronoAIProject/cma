@@ -47,10 +47,16 @@ async fn c6_delivery_revalidates_owner_runtime_sandbox_revision_and_account_revi
         kind: OwnerKind::User,
     };
     let now = crate::sandbox::funding::standing::wall_ms().unwrap();
+    let foreign_owner = OwnerRef {
+        subject: "synthetic-foreign-owner".into(),
+        ..owner.clone()
+    };
     let current = standing(&owner, now, now + 90_000);
-    let replies = Arc::new(SyncMutex::new(VecDeque::from([current])));
+    let foreign = standing(&foreign_owner, now, now + 90_000);
+    let replies = Arc::new(SyncMutex::new(VecDeque::from([current, foreign])));
     let (authority, server) = standing_server(&store, &owner, replies).await;
     authority.refresh(&owner, None).await.unwrap();
+    authority.refresh(&foreign_owner, None).await.unwrap();
     let (_, observation) = authority
         .refresh_if_due(&sandbox.owner, true)
         .await
@@ -60,6 +66,22 @@ async fn c6_delivery_revalidates_owner_runtime_sandbox_revision_and_account_revi
         account_record_id: identity(&owner),
         observed_at_ms: Decimal(now),
     };
+    let foreign_intent = HoldIntent {
+        owner: SubjectId::new(&foreign_owner.subject),
+        ..intent.clone()
+    };
+    let foreign_reference = ObservationRef {
+        account_record_id: identity(&foreign_owner),
+        observed_at_ms: Decimal(now),
+    };
+    assert!(authority
+        .is_current_hold(
+            &foreign_reference.account_record_id,
+            foreign_reference.observed_at_ms,
+            &foreign_intent,
+        )
+        .await
+        .unwrap());
     let worker = StandingReconciler::new(Arc::new(NoopFundingAdapter), authority, None);
     let records = worker.records();
     let control = RecordingControl::default();
@@ -67,13 +89,14 @@ async fn c6_delivery_revalidates_owner_runtime_sandbox_revision_and_account_revi
 
     for (label, outdated, outdated_ref) in [
         (
-            "owner",
+            "account reference owner",
             HoldIntent {
                 owner: SubjectId::new("synthetic-other-owner"),
                 ..intent.clone()
             },
             reference.clone(),
         ),
+        ("runtime owner", foreign_intent, foreign_reference),
         (
             "runtime generation",
             HoldIntent {

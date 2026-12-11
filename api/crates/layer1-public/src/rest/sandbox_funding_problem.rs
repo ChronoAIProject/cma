@@ -74,6 +74,27 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn c5_privacy_strips_an_existing_etag() {
+        let mut response = (StatusCode::OK, Json(json!({"enabled": false}))).into_response();
+        response
+            .headers_mut()
+            .insert(header::ETAG, HeaderValue::from_static("\"synthetic\""));
+        assert!(response.headers().contains_key(header::ETAG));
+        let response = private_no_store(response);
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers()[header::CACHE_CONTROL],
+            "private, no-store"
+        );
+        assert!(!response.headers().contains_key(header::ETAG));
+        let body = to_bytes(response.into_body(), 4096).await.unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+            json!({"enabled": false})
+        );
+    }
+
+    #[tokio::test]
     async fn c5_spending_error_envelopes_preserve_refusal_and_retry_authority() {
         for (failure, status, expected, retry) in [
             (

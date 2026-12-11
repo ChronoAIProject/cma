@@ -171,7 +171,11 @@ fn assert_retained(case: &str, retained: Option<&Observation>, expected: &Value)
     }
 }
 
-struct SyntheticProducer(AtomicUsize);
+#[derive(Default)]
+struct SyntheticProducer {
+    refreshes: AtomicUsize,
+    refresh_delay: Duration,
+}
 
 #[async_trait::async_trait]
 impl ProducerTokenProvider for SyntheticProducer {
@@ -183,7 +187,10 @@ impl ProducerTokenProvider for SyntheticProducer {
         &self,
         _: &ProducerToken,
     ) -> Result<Option<ProducerToken>, ProducerTokenError> {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.refreshes.fetch_add(1, Ordering::SeqCst);
+        if !self.refresh_delay.is_zero() {
+            tokio::time::sleep(self.refresh_delay).await;
+        }
         Ok(Some(ProducerToken::new(
             "synthetic-refreshed-producer".into(),
         )))
@@ -199,8 +206,13 @@ async fn fixture_read(failure: &str, standing: &Standing) -> Result<Observation,
     let failure = failure.to_owned();
     let expect_refresh = matches!(
         failure.as_str(),
-        "401_and_token_refresh" | "refresh_success" | "aggregate_timeout"
+        "401_and_token_refresh" | "refresh_success" | "aggregate_timeout" | "refresh_timeout"
     );
+    let delay = if failure == "refresh_timeout" {
+        Duration::from_millis(1_200)
+    } else {
+        Duration::ZERO
+    };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}/", listener.local_addr().unwrap())
         .parse()
@@ -230,6 +242,12 @@ async fn fixture_read(failure: &str, standing: &Standing) -> Result<Observation,
                     if failure == "refresh_success" && attempt == 0 {
                         return StatusCode::UNAUTHORIZED.into_response();
                     }
+                    if failure == "refresh_timeout" {
+                        if attempt == 0 {
+                            return StatusCode::UNAUTHORIZED.into_response();
+                        }
+                        tokio::time::sleep(Duration::from_millis(1_200)).await;
+                    }
                     match failure.as_str() {
                         "timeout" => {
                             tokio::time::sleep(Duration::from_secs(3)).await;
@@ -237,7 +255,8 @@ async fn fixture_read(failure: &str, standing: &Standing) -> Result<Observation,
                         }
                         "401_and_token_refresh" => StatusCode::UNAUTHORIZED.into_response(),
                         "304" => StatusCode::NOT_MODIFIED.into_response(),
-                        "fresh_response" | "refresh_success" | "aggregate_timeout" => {
+                        "fresh_response" | "refresh_success" | "aggregate_timeout"
+                        | "refresh_timeout" => {
                             ([("cache-control", "no-store")], axum::Json(current)).into_response()
                         }
                         "cached_response" => (
@@ -296,7 +315,10 @@ async fn fixture_read(failure: &str, standing: &Standing) -> Result<Observation,
             }),
         );
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let producer = Arc::new(SyntheticProducer(AtomicUsize::new(0)));
+    let producer = Arc::new(SyntheticProducer {
+        refresh_delay: delay,
+        ..Default::default()
+    });
     let client = StandingClient::with_producer(
         SandboxFinancialConfig {
             producer: crate::config::SandboxBillingConfig {
@@ -318,7 +340,7 @@ async fn fixture_read(failure: &str, standing: &Standing) -> Result<Observation,
     let result = client.read(owner, Some(Decimal(42))).await;
     server.abort();
     assert_eq!(
-        producer.0.load(Ordering::SeqCst),
+        producer.refreshes.load(Ordering::SeqCst),
         usize::from(expect_refresh)
     );
     assert_eq!(
@@ -370,8 +392,12 @@ async fn c4_unauthorized_retry_shares_the_original_read_deadline() {
     };
     let now = crate::sandbox::funding::standing::wall_ms().unwrap();
     let body = reconciler::standing(&owner, now, now + 120_000);
-    assert_eq!(
-        fixture_read("aggregate_timeout", &body).await.err(),
-        Some(StandingError::Unavailable)
-    );
+    assert!(fixture_read("refresh_success", &body).await.is_ok());
+    for failure in ["aggregate_timeout", "refresh_timeout"] {
+        assert_eq!(
+            fixture_read(failure, &body).await.err(),
+            Some(StandingError::Unavailable),
+            "{failure}"
+        );
+    }
 }
