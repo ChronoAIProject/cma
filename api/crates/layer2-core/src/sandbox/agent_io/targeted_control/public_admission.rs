@@ -90,6 +90,12 @@ impl AgentCommandService {
                 }
                 self.require_model_credit(&request.command.envelope.command)
                     .map_err(CommandAdmissionError::from)?;
+                self.require_financial_current(
+                    &authorized.snapshot.lineage.sandbox.owner,
+                    &request.command.envelope.command,
+                )
+                .await
+                .map_err(CommandAdmissionError::Input)?;
                 Ok(self
                     .store
                     .reserve_targeted_control(request.clone())

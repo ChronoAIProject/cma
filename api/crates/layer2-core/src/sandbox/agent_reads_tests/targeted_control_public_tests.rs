@@ -1,4 +1,8 @@
 use super::*;
+use crate::sandbox::financial_admission::{
+    test_support::{restricted, ScriptedStanding},
+    SpendingAction,
+};
 
 #[tokio::test]
 async fn public_control_capability_refusal_is_distinct_and_replay_precedes_it() {
@@ -56,6 +60,44 @@ async fn public_control_capability_refusal_is_distinct_and_replay_precedes_it() 
             CommandAdmissionError::Ledger(CommandLedgerError::NotAdmissible)
         ))
     ));
+}
+
+#[tokio::test]
+async fn public_paid_control_requires_current_owner_standing_before_reservation() {
+    let (_store, service, _, mut request) = fixture().await;
+    request.command = AgentCommand::Steer {
+        input: AgentInput::text("synthetic steer"),
+    };
+    request.idempotency_key = "synthetic-standing-control".into();
+    let refusal = restricted();
+    let standing = Arc::new(ScriptedStanding::new([Err(refusal.clone()), Ok(())]));
+    let service = service.with_financial_admission(Some(standing.clone()));
+    let owner = context("owner");
+    let source = CommandSubmissionSource::Api;
+    assert!(matches!(
+        service.admit_response_control(&owner, "selected-credential", source, request.clone()).await,
+        Err(TargetedControlError::Admission(CommandAdmissionError::Input(
+            crate::sandbox::AgentOperationError::Financial(error)
+        ))) if error == refusal
+    ));
+    assert!(service
+        .lookup_targeted_control(&owner, "selected-credential", source, request.clone())
+        .await
+        .unwrap()
+        .is_none());
+    let accepted = service
+        .admit_response_control(&owner, "selected-credential", source, request.clone())
+        .await
+        .unwrap();
+    let replay = service
+        .admit_response_control(&owner, "selected-credential", source, request)
+        .await
+        .unwrap();
+    assert_eq!(replay, accepted);
+    standing.assert_calls(&[
+        (SubjectId::new("owner"), SpendingAction::ContinueCompute),
+        (SubjectId::new("owner"), SpendingAction::ContinueCompute),
+    ]);
 }
 
 #[tokio::test]
