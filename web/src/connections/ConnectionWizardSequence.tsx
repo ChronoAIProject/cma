@@ -7,9 +7,13 @@ import { focusPopup } from '../ui/focus/focusElement';
 import { savedConnection, saveLegacyConnection } from '../state/connections';
 import { createRequestCancellation } from '@cma/client';
 import { resourceScopeId, useResourceAuthority } from '../data/resourceQuery';
-import { useReadRuntime, watchRecovery } from '../data/readScheduler';
+import { useReadRuntime } from '../data/readScheduler';
 import { useBootstrapMutation } from '../data/bootstrapMutation';
-import type { useConnectionWizardRead } from '../data/connections/transientRead';
+import {
+  watchConnectionChecks,
+  type ConnectionEvidence,
+  type useConnectionWizardRead,
+} from '../data/connections/transientRead';
 import { ConnectionWizardContent } from './ConnectionWizardContent';
 import {
   connectionClient,
@@ -78,10 +82,7 @@ export function ConnectionWizardSequence({
   const starting = useRef(false);
   const completed = useRef(false);
   const forceDone = useRef(!forceSubscription);
-  const ready = useRef(onReady);
-  useEffect(() => {
-    ready.current = onReady;
-  }, [onReady]);
+  const ready = useEffectEvent(onReady);
   const owner = useRef<string | undefined>(expectedOwner);
   const attempt = useRef<StartedConnection | undefined>(undefined);
   const sequence = useRef(false);
@@ -212,26 +213,27 @@ export function ConnectionWizardSequence({
     completed.current = false;
     forceDone.current = !forceSubscription;
     owner.current = expectedOwner;
-    let failures = 0;
     let saved = savedConnection(key, recoveryEnabled);
-    const wait = (next: number, failed = false) => ({ next, cooldown: next, failed });
-    const poll = async (signal: AbortSignal) => {
-      if (completed.current || cancelled.current) return;
-      if (retryFloor.remaining() > 0) return wait(retryFloor.remaining(), true);
-      if (recovery.current !== null) return wait(POLL_MS);
+    let verifyImmediately = false;
+    const showFailure = (cause: unknown) => {
+      if (recoveryEnabled) setReport(undefined);
+      retryFloor.record(cause);
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : 'The connection could not be verified. Please try again.',
+      );
+    };
+    const apply = (evidence: ConnectionEvidence) => {
+      if (cancelled.current || completed.current || recovery.current !== null) return;
+      if (evidence.kind === 'failure') {
+        showFailure(evidence.cause);
+        return;
+      }
+      const { result, intentId } = evidence;
+      const active = attempt.current ?? intentRecovery.pending;
+      if (active?.intent_id !== intentId) return;
       try {
-        // First establish the current owner before restoring browser recovery.
-        const active = attempt.current ?? intentRecovery.pending;
-        const request = check(active);
-        if (!request) return wait(POLL_MS);
-        const cancel = () => request.cancel();
-        signal.addEventListener('abort', cancel, { once: true });
-        const result = await request.result.finally(() =>
-          signal.removeEventListener('abort', cancel),
-        );
-        signal.throwIfAborted();
-        if (cancelled.current) return;
-        if (request.cancelled || recovery.current !== null) return wait(POLL_MS);
         if (owner.current !== undefined && result.owner !== owner.current)
           throw new Error('Your CMA account changed. Reopen this connection step to continue.');
         owner.current = result.owner;
@@ -251,7 +253,8 @@ export function ConnectionWizardSequence({
           sequence.current = !intentRecovery.needsResume;
           setRunning(sequence.current);
           setReport(result);
-          return wait(0);
+          verifyImmediately = true;
+          return;
         }
         if (saved !== undefined) {
           const restore =
@@ -266,17 +269,12 @@ export function ConnectionWizardSequence({
           saved = undefined;
           if (restore) {
             setReport(result);
-            return wait(0);
+            verifyImmediately = true;
+            return;
           }
         }
         // A sign-in started while this read was in flight; verify that exact intent next.
-        if (
-          (attempt.current ?? intentRecovery.pending)?.intent_id !== active?.intent_id ||
-          starting.current
-        ) {
-          return wait(POLL_MS);
-        }
-        failures = 0;
+        if (starting.current) return;
         setError(undefined);
         setReport(result);
         const current = attempt.current ?? intentRecovery.pending;
@@ -323,7 +321,7 @@ export function ConnectionWizardSequence({
           sequence.current = false;
           setRunning(false);
           popup.current?.close();
-          ready.current(result);
+          ready(result);
           return;
         }
         if (
@@ -331,39 +329,41 @@ export function ConnectionWizardSequence({
           attempt.current === undefined &&
           intentRecovery.pending === undefined
         )
-          await startNext(result);
+          void startNext(result);
         if (attempt.current !== undefined && (popup.current === null || popup.current.closed))
           setBlocked(true);
       } catch (cause) {
-        signal.throwIfAborted();
-        if (cause instanceof DOMException && cause.name === 'AbortError') return wait(POLL_MS);
-        if (recoveryEnabled) setReport(undefined);
-        failures += 1;
-        retryFloor.record(cause);
-        setError(
-          cause instanceof Error
-            ? cause.message
-            : 'The connection could not be verified. Please try again.',
-        );
+        showFailure(cause);
       }
-      return wait(retryFloor.delay(failures), failures > 0);
     };
-    const checks = watchRecovery(
-      readRuntime,
-      {
-        identity: [
-          viewer,
-          epoch,
-          publicBootstrap ? 'auth' : 'manager',
-          publicBootstrap ? 'account' : 'connection',
-          key,
-          'connection-readiness',
-          identity,
-        ],
-        notBefore: Date.now() + retryFloor.remaining(),
+    const checks = watchConnectionChecks({
+      runtime: readRuntime,
+      identity: [
+        viewer,
+        epoch,
+        publicBootstrap ? 'auth' : 'manager',
+        publicBootstrap ? 'account' : 'connection',
+        key,
+        'connection-readiness',
+        identity,
+      ],
+      retry: retryFloor,
+      active: () => attempt.current ?? intentRecovery.pending,
+      held: () => recovery.current !== null,
+      check,
+      next: (result, active) => {
+        const delay = verifyImmediately ? 0 : POLL_MS;
+        verifyImmediately = false;
+        if (
+          completed.current ||
+          cancelled.current ||
+          (!live.current && result.ready && !active && !forceSubscription)
+        )
+          return;
+        return delay;
       },
-      poll,
-    );
+      deliver: apply,
+    });
     return () => {
       live.current = false;
       generation.current += 1;

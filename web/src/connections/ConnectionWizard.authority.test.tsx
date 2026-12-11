@@ -132,3 +132,44 @@ it('opens the same focused dialog before explicit Connect readiness resolves', a
   expect(screen.getByRole('button', { name: 'Connect all' })).toBeEnabled();
   expect(close).toHaveFocus();
 });
+
+it.each([false, true])(
+  'shares readiness with a second wizard after settlement: %s',
+  async (settled) => {
+    const report = { owner: 'viewer-a', ready: true, checked_at: '', services: [] };
+    let finish!: (value: typeof report) => void;
+    const check = vi.fn<ConnectionClient['check']>(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const client = { check, start: vi.fn(), cancel: vi.fn() };
+    const firstReady = vi.fn();
+    const secondReady = vi.fn();
+    const view = (second: boolean) => (
+      <>
+        <ConnectionWizard
+          target={{ type: 'agent', id: 'agent' }}
+          client={client}
+          onReady={firstReady}
+        />
+        {second && (
+          <ConnectionWizard
+            target={{ type: 'agent', id: 'agent' }}
+            client={client}
+            onReady={secondReady}
+          />
+        )}
+      </>
+    );
+    const mounted = renderWithQueryClient(view(false));
+    await act(async () => {});
+    if (settled) await act(async () => finish(report));
+    mounted.rerender(view(true));
+    if (!settled) await act(async () => finish(report));
+    expect(firstReady).toHaveBeenCalledExactlyOnceWith(report);
+    expect(secondReady).toHaveBeenCalledExactlyOnceWith(report);
+    expect(check).toHaveBeenCalledOnce();
+  },
+);

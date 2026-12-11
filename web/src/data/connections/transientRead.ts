@@ -1,3 +1,7 @@
+import { type ConnectionClient, type ConnectionReport } from '../../connections/client';
+import { POLL_MS, type useConnectionRetry } from '../../connections/connectionRetry';
+import { watchRecovery, type ReadIdentity } from '../readScheduler';
+import type { ReadRuntime } from '../readRuntime';
 import {
   focusManager,
   isCancelledError,
@@ -106,4 +110,78 @@ export function startConnectionRead<Value>(
     },
     cancel,
   };
+}
+
+async function awaitConnectionCheck<Value>(
+  request: { result: Promise<Value>; cancelled: boolean; cancel(): void },
+  signal: AbortSignal,
+): Promise<Value | undefined> {
+  const cancel = () => request.cancel();
+  signal.addEventListener('abort', cancel, { once: true });
+  try {
+    const result = await request.result;
+    signal.throwIfAborted();
+    return request.cancelled ? undefined : result;
+  } finally {
+    signal.removeEventListener('abort', cancel);
+  }
+}
+
+export type ConnectionEvidence =
+  | { kind: 'report'; result: ConnectionReport; intentId?: string }
+  | { kind: 'failure'; cause: unknown };
+
+type ActiveConnection = Parameters<ConnectionClient['check']>[1];
+type Check = (
+  active: ActiveConnection,
+) => ReturnType<typeof startConnectionRead<ConnectionReport>> | undefined;
+
+export function watchConnectionChecks({
+  runtime,
+  identity,
+  retry,
+  active,
+  held,
+  check,
+  next,
+  deliver,
+}: {
+  runtime: ReadRuntime;
+  identity: ReadIdentity;
+  retry: ReturnType<typeof useConnectionRetry>;
+  active: () => ActiveConnection;
+  held: () => boolean;
+  check: Check;
+  next: (report: ConnectionReport, active: ActiveConnection) => number | undefined;
+  deliver: (evidence: ConnectionEvidence) => void;
+}) {
+  let failures = 0;
+  const wait = (next: number, failed = false) => ({ next, cooldown: next, failed });
+  return watchRecovery<ConnectionEvidence>(
+    runtime,
+    { identity, notBefore: Date.now() + retry.remaining() },
+    async (signal, publish) => {
+      const floor = retry.remaining();
+      if (floor > 0) return wait(floor, true);
+      if (held()) return wait(POLL_MS);
+      const selected = active();
+      const request = check(selected);
+      if (!request) return wait(POLL_MS);
+      try {
+        const result = await awaitConnectionCheck(request, signal);
+        if (!result) return wait(POLL_MS);
+        failures = 0;
+        publish({ kind: 'report', result, intentId: selected?.intent_id });
+        const delay = next(result, selected);
+        return delay === undefined ? undefined : wait(delay);
+      } catch (cause) {
+        signal.throwIfAborted();
+        if (cause instanceof DOMException && cause.name === 'AbortError') return wait(POLL_MS);
+        retry.record(cause);
+        publish({ kind: 'failure', cause });
+        return wait(retry.delay(++failures), true);
+      }
+    },
+    deliver,
+  );
 }
