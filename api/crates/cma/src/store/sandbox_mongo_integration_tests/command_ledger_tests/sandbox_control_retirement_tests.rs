@@ -16,30 +16,23 @@ fn submission(parent: &Sandbox) -> SandboxControlSubmission {
     }
 }
 
-async fn documents(client: &Client, name: &str) -> Vec<Vec<Document>> {
-    let mut snapshot = Vec::new();
-    for collection in [
-        "sandboxes",
-        "agents",
-        "workspaces",
-        "sandbox_controls",
-        "sandbox_events",
-        "agent_log",
-        "outbox_debts",
-        "sandbox_admissions",
-    ] {
-        snapshot.push(
-            client
-                .database(name)
-                .collection::<Document>(collection)
-                .find(doc! {})
-                .sort(doc! { "_id": 1 })
-                .await
-                .unwrap()
-                .try_collect()
-                .await
-                .unwrap(),
-        );
+async fn documents(
+    client: &Client,
+    name: &str,
+) -> std::collections::BTreeMap<String, Vec<Document>> {
+    let database = client.database(name);
+    let mut snapshot = std::collections::BTreeMap::new();
+    for collection in database.list_collection_names().await.unwrap() {
+        let rows = database
+            .collection::<Document>(&collection)
+            .find(doc! {})
+            .sort(doc! { "_id": 1 })
+            .await
+            .unwrap()
+            .try_collect()
+            .await
+            .unwrap();
+        snapshot.insert(collection, rows);
     }
     snapshot
 }
@@ -282,6 +275,11 @@ async fn owner_delete_replays_original_retirement_and_creates_no_durable_control
     assert_eq!(current.status, SandboxStatus::Retiring);
     assert!(current.retirement_released_owner_slot());
     assert_eq!(current.revision, parent.revision + 1);
+    let body: serde_json::Value = serde_json::from_slice(&previous.unwrap()).unwrap();
+    let lease = current.in_flight_operation().unwrap();
+    assert_eq!(body["lifecycle"]["operation"]["op_id"], lease.op_id);
+    assert_eq!(body["lifecycle"]["result"]["operation_id"], lease.op_id);
+    assert_eq!(lease.op_kind, MajorOpKind::RetireSandbox);
     for agent in agents {
         assert_eq!(
             store.get_agent(&agent.id).await.unwrap().unwrap().status,
