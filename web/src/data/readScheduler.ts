@@ -9,24 +9,17 @@ import {
   type ReadRuntime,
 } from './readRuntime';
 import { scheduledReadKey, type ReadIdentity } from './readIdentity';
-import { readDelayUntil, readInterval, readIsDenied, readStaleTime } from './readPolicy';
+import {
+  readDelayUntil,
+  readInterval,
+  readIsDenied,
+  readStaleTime,
+  type ReadClass,
+} from './readPolicy';
 
 export type { ReadIdentity } from './readIdentity';
 
-export type ReadClass =
-  | 'authority'
-  | 'lifecycle'
-  | 'operation'
-  | 'accessRequests'
-  | 'conversation'
-  | 'membership'
-  | 'hierarchy'
-  | 'detail'
-  | 'facts'
-  | 'usage'
-  | 'report'
-  | 'document'
-  | 'browser';
+export type { ReadClass } from './readPolicy';
 export type RefreshReason = 'user' | 'mutation' | 'event' | 'foreground';
 
 export interface ReadResult<T> {
@@ -95,7 +88,11 @@ interface RecoveryPlan {
 export function watchRecovery<T = never>(
   runtime: ReadRuntime,
   options: Pick<ReadDescriptor<null>, 'identity' | 'notBefore' | 'onHidden'>,
-  read: (signal: AbortSignal, publish: (value: T) => void) => Promise<RecoveryPlan | undefined>,
+  read: (
+    signal: AbortSignal,
+    publish: (value: T) => void,
+    previous?: T,
+  ) => Promise<RecoveryPlan | undefined>,
   deliver?: (value: T) => void,
 ) {
   let delivered: { evidence: T } | undefined;
@@ -109,11 +106,15 @@ export function watchRecovery<T = never>(
       enabled: true,
       read: async (signal, publish, previous): Promise<ReadResult<{ evidence: T } | undefined>> => {
         let latest = previous?.value;
-        const plan = await read(signal, (evidence) => {
-          signal.throwIfAborted();
-          latest = { evidence };
-          publish(latest);
-        });
+        const plan = await read(
+          signal,
+          (evidence) => {
+            signal.throwIfAborted();
+            latest = { evidence };
+            publish(latest);
+          },
+          latest?.evidence,
+        );
         const now = Date.now();
         return {
           value: latest,

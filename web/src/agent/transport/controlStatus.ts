@@ -166,12 +166,21 @@ export function useControlStatus(
           if (earlyRead) earlyRead = { ...earlyRead, expiresAt: 0 };
         },
       },
-      async (signal, publish) => {
+      async (signal, publish, evidence) => {
         let key: string | undefined;
         try {
           const intent = retainedAction(session);
           if (intent?.commandId !== commandId) return;
           key = intent.key;
+          if (
+            intent.cancel &&
+            evidence?.kind === 'command' &&
+            evidence.key === key &&
+            (evidence.command.status === 'failed' || evidence.command.status === 'cancelled')
+          ) {
+            await session.authorize(signal);
+            return { cooldown: 0 };
+          }
           const target = intent.cancel ? { ...intent, journal: session.journal } : undefined;
           const active = target !== undefined && stop?.isCurrent(target);
           if (!started) {
@@ -213,7 +222,13 @@ export function useControlStatus(
           )
             throw new Error('The action receipt changed its conversation target.');
           publish({ kind: 'command', key: intent.key, command });
-          if (commandIsTerminal(command)) return;
+          if (commandIsTerminal(command)) {
+            // Failed Stop keeps an explicit status check available. Its receipt
+            // needs foreground authority even though automatic polling is done.
+            return intent.cancel && (command.status === 'failed' || command.status === 'cancelled')
+              ? { cooldown: 0 }
+              : undefined;
+          }
           failures = 0;
           // An extra probe leaves the ordinary deadline and progress baseline intact.
           const remaining = fastAttempt ? fastAttempt.ordinaryAt - Date.now() : 0;

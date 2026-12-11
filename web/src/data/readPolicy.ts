@@ -1,4 +1,19 @@
-import type { ReadClass, ReadDescriptor, ReadObservation } from './readScheduler';
+import type { ReadDescriptor, ReadObservation } from './readScheduler';
+
+export type ReadClass =
+  | 'authority'
+  | 'lifecycle'
+  | 'operation'
+  | 'accessRequests'
+  | 'conversation'
+  | 'membership'
+  | 'hierarchy'
+  | 'detail'
+  | 'facts'
+  | 'usage'
+  | 'report'
+  | 'document'
+  | 'browser';
 
 const second = 1000;
 const stale: Record<ReadClass, number> = {
