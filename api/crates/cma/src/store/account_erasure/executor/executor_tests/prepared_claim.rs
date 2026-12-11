@@ -146,8 +146,8 @@ async fn a_prepared_claim_allows_due_purge_only_after_adoption() {
     );
     let adopted = f.adopt().await;
     assert_eq!(
-        purge().await.unwrap(),
-        PurgeOutcome::Purged,
+        purge().await,
+        Ok(PurgeOutcome::Purged),
         "an adopted prepared Sandbox must purge after the retention deadline"
     );
     assert_eq!(f.pool_receipt().await, adopted);
