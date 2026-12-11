@@ -298,7 +298,7 @@ it('preserves the draft and withholds upstream details when a shared Agent comma
   await user.click(screen.getByRole('button', { name: 'Send message' }));
   expect(
     await screen.findByText(
-      'The Agent couldn’t complete this action. Refresh the conversation to check what happened.',
+      'The action didn’t complete. Refresh the conversation to check its status.',
     ),
   ).toBeVisible();
   expect(screen.queryByText(upstreamDetail)).not.toBeInTheDocument();

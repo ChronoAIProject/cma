@@ -64,8 +64,8 @@ export function useHistoryExport(
           pending: true,
           completionId: crypto.randomUUID(),
           notice: source.toolEvents
-            ? `Exported recorded messages, tool activity and turn outcomes through sequence ${source.transcript.throughSeq}.`
-            : `Exported recorded messages and turn outcomes through sequence ${source.transcript.throughSeq}.`,
+            ? 'Exported recorded messages, tool activity and turn outcomes.'
+            : 'Exported recorded messages and turn outcomes.',
         });
     } catch {
       if (!timedOut && current.current === scope)

@@ -28,7 +28,7 @@ it('exports only the bounded no-store transcript for a retired Agent', async () 
   expect(downloadAgentHistory).toHaveBeenCalledExactlyOnceWith('agt_1', {
     transcript: AGENT_TRANSCRIPT,
   });
-  expect(hook.result.current.notice).toContain('recorded messages and turn outcomes');
+  expect(hook.result.current.notice).toBe('Exported recorded messages and turn outcomes.');
 });
 
 it.each(['client', 'viewerId', 'enabled', 'authority'] as const)(

@@ -323,9 +323,7 @@ export function SharedAgent({
       return result;
     } catch (caught) {
       if (!request.signal.aborted) {
-        setError(
-          'The Agent couldn’t complete this action. Refresh the conversation to check what happened.',
-        );
+        setError('The action didn’t complete. Refresh the conversation to check its status.');
         if (caught instanceof ApiError && [401, 403, 404, 409, 503].includes(caught.status))
           onAccessChanged();
       }
