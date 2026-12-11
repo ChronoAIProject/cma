@@ -75,7 +75,7 @@ export function useConsoleAgentAccess(
   });
   if (opening.client !== client || opening.agentId !== agentId || opening.viewerId !== viewerId)
     setOpening({ client, agentId, viewerId, retained: agentAccess.personalReady });
-  const accessUncertain = agentAccess.personalReadOnly;
+  const accessUncertain = identityUncertain || agentAccess.personalReadOnly;
   useEffect(() => {
     if (
       agentId !== undefined &&

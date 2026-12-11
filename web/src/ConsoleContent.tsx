@@ -9,7 +9,6 @@ import { AgentViewPositions } from './agent/viewPosition';
 import { useAgentDraft } from './agent/draft';
 import { useDraftAccess } from './agent/useDraftAccess';
 import { clearOwnerDrafts } from './agent/draftStorage';
-import { useIdentityUncertain } from './auth/context';
 import { AgentSidePanel } from './agent/AgentSidePanel';
 import { useAgentPanel } from './agent/useAgentPanel';
 import { useConsoleComputerObservation, prepareComputerReview } from './ConsoleComputer';
@@ -52,6 +51,7 @@ import { OperationsRoute } from './operator/OperationsRoute';
 export function ConsoleContent({
   settlements,
   selectedRetired: observedRetired,
+  retirementPending = false,
   user,
   authEpoch = 0,
   visible = true,
@@ -63,8 +63,10 @@ export function ConsoleContent({
   sidebarCollapsed: sharedCollapsed,
   onSidebarCollapsedChange,
   onServiceNavigate,
-}: ConsoleProps &
-  Pick<ReturnType<typeof useDeletionNoticeReconciliation>, 'settlements' | 'selectedRetired'>) {
+}: ConsoleProps & { readonly retirementPending?: boolean } & Pick<
+    ReturnType<typeof useDeletionNoticeReconciliation>,
+    'settlements' | 'selectedRetired'
+  >) {
   const surfaceRef = useViewArrival(routePath(route), true, false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const selectedAgent = route.kind === 'agent' ? route.agentId : undefined;
@@ -90,14 +92,8 @@ export function ConsoleContent({
   const scopeChoices = useNavigationScope(scopeClient, navigationScope);
   const draft = useAgentDraft(client, user.id, route.kind === 'agent' ? route.agentId : undefined);
   const sandboxCommandScope = useMemo(() => ({ client, viewerId: user.id }), [client, user.id]);
-  const {
-    agentAccess,
-    accessUncertain: agentAccessUncertain,
-    shared,
-    personalAgentId,
-    fileDownload,
-  } = useConsoleAgentAccess(client, selectedAgent, user.id, authEpoch, onNavigate, visible);
-  const accessUncertain = useIdentityUncertain() || agentAccessUncertain;
+  const { agentAccess, accessUncertain, shared, personalAgentId, fileDownload } =
+    useConsoleAgentAccess(client, selectedAgent, user.id, authEpoch, onNavigate, visible);
   const selectedRetired = personalAgentId && !accessUncertain ? observedRetired : undefined;
   const onAgentIntent = useNavigationOpeningPreparation(client, user.id, navigationScope === '');
   const operator = useOperatorClient();
@@ -115,7 +111,7 @@ export function ConsoleContent({
     viewerId: user.id,
     authEpoch,
     selectedRetired,
-    suspended: accessUncertain,
+    suspended: accessUncertain || retirementPending,
     authorizedLineage: agentAccess.personalLineage,
     summary: located?.agent,
     onHierarchyChange: refresh,
@@ -227,7 +223,7 @@ export function ConsoleContent({
         viewerId={user.id}
         controller={agent}
         viewPosition={viewPosition}
-        accessUncertain={accessUncertain}
+        accessUncertain={accessUncertain || retirementPending}
         accessAuthorized={agentAccess.personalReady && !accessUncertain}
         firstSendContext={{ authEpoch, visible: visible && !user.visitor }}
         filesOpen={panel === 'browser'}
