@@ -80,6 +80,28 @@ it('never renders the unavailable fallback while the initial policy read is pend
   expect(screen.getByRole('button', { name: 'Start task' })).toBeEnabled();
 });
 
+it('keeps the task form in place and adds the fallback after Help when Home navigation settles', async () => {
+  const policy = pendingPolicy();
+  const props = {
+    client: policy.client,
+    viewerId: 'owner',
+    canCreateSandbox: true,
+    onCreated: vi.fn(),
+  };
+  const view = render(<TaskHome {...props} home={{ navigation: { status: 'loading' } }} />);
+  const input = screen.getByRole('textbox', { name: 'Your task' });
+  fireEvent.change(input, { target: { value: 'Keep this task' } });
+  await policy.settle(0, false);
+  noFallback();
+  view.rerender(<TaskHome {...props} home={{ navigation: { status: 'ready', items: [] } }} />);
+  expect(screen.getByRole('textbox', { name: 'Your task' })).toBe(input);
+  expect(input).toHaveValue('Keep this task');
+  const help = screen.getByRole('link', { name: 'Help starting a task' });
+  const recovery = screen.getByRole('button', { name: 'New agent' });
+  expect(input.compareDocumentPosition(help) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(help.compareDocumentPosition(recovery) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
 it.each(['focus', 'visibilitychange', 'online'])(
   'keeps admitted content stable during a pending %s refresh, then shows a settled refusal',
   async (event) => {
