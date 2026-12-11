@@ -28,6 +28,7 @@ interface ScopedObservation {
 
 export interface AccessRequirement {
   readonly account: AccessObservation;
+  readonly viewerId?: string;
   readonly service?: ScopedObservation;
   readonly resource?: ScopedObservation;
   readonly lifecycle?: ScopedObservation;
@@ -114,11 +115,13 @@ function classify(
   }
 }
 
-export function evaluateAccessGate(requirement: AccessRequirement, now: number): AccessGate {
+export function evaluateAccessGate(requirement: AccessRequirement, now = 0): AccessGate {
   let gate = classify(requirement.account, undefined, now);
   if (!gate.canRead) return gate;
   for (const proof of [requirement.service, requirement.resource, requirement.lifecycle]) {
     if (proof === undefined) continue;
+    if (requirement.viewerId !== undefined && proof.scope.viewerId !== requirement.viewerId)
+      return denied('checking');
     const next = classify(proof.observation, proof.scope, now);
     if (!next.canRead) return next;
     const validUntil = Math.min(gate.validUntil ?? Infinity, next.validUntil ?? Infinity);

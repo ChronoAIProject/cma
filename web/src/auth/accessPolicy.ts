@@ -20,7 +20,7 @@ export function observedAccess(state: AuthorizedRead<unknown>, refreshing = fals
       observation = { kind: 'granted', canAct: state.stale !== true, refreshing };
       break;
   }
-  return evaluateAccessGate({ account: observation }, Date.now());
+  return evaluateAccessGate({ account: observation });
 }
 
 export function accountAccess(
@@ -43,10 +43,9 @@ export function accountAccess(
 }
 
 export function accountCan(user: User, capability: Capability): boolean {
-  return evaluateAccessGate(
-    { account: accountAccess({ status: 'authenticated', user }, capability) },
-    Date.now(),
-  ).canAct;
+  return evaluateAccessGate({
+    account: accountAccess({ status: 'authenticated', user }, capability),
+  }).canAct;
 }
 
 export function managerAccess(
@@ -64,10 +63,9 @@ export function managerAccess(
   },
   creationAvailable: boolean,
 ) {
-  const now = Date.now();
   const account = { status: 'authenticated', user } as const;
   const useSandbox = accountAccess(account, 'use_own_sandboxes', accessUncertain);
-  const canUse = evaluateAccessGate({ account: useSandbox }, now).canAct;
+  const canUse = evaluateAccessGate({ account: useSandbox }).canAct;
   const canStartNewAgent = !user.visitor && useSandbox.kind === 'granted' && creationAvailable;
   const scope = { viewerId: user.id, epoch, service: 'agent-manager', resource: 'creation' };
   const observation =
@@ -76,7 +74,7 @@ export function managerAccess(
       : navigationScope !== ''
         ? ({ kind: 'wrong_scope' } as const)
         : ({ kind: 'granted', scope } as const);
-  const gate = evaluateAccessGate({ account: useSandbox, resource: { scope, observation } }, now);
+  const gate = evaluateAccessGate({ account: useSandbox, resource: { scope, observation } });
   const canCreate = canStartNewAgent && canUse;
   const canCreateInScope = canStartNewAgent && gate.canAct;
   const newAgentUnavailable =
@@ -93,12 +91,9 @@ export function managerAccess(
     stopAgent: canUse,
     deleteAgent: canUse,
     exportHistory: canUse,
-    deleteSandbox: evaluateAccessGate(
-      {
-        account: accountAccess(account, 'delete_own_sandbox', accessUncertain),
-      },
-      now,
-    ).canAct,
+    deleteSandbox: evaluateAccessGate({
+      account: accountAccess(account, 'delete_own_sandbox', accessUncertain),
+    }).canAct,
   };
   return {
     canStartNewAgent,

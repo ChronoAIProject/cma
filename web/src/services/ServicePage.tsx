@@ -88,7 +88,7 @@ export function ServicePage({
     if (observed.ready && state.confirmedFor === scope) observation = { kind: 'granted' };
     else if (state.error) observation = { kind: 'failed' };
   }
-  const gate = evaluateAccessGate({ account: observation }, Date.now());
+  const gate = evaluateAccessGate({ account: observation });
   const withheld = !gate.canRead;
   useDocumentTitle(name, withheld ? 'task' : 'inherit');
   const notice = state.error ? (
