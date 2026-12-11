@@ -424,6 +424,7 @@ it('pauses hidden access-request reads and resumes without overlapping an unfini
   expect(accessRequests.list).toHaveBeenCalledTimes(1);
   hidden.mockReturnValue(true);
   await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'));
     resolveRead([]);
   });
   await act(() => vi.advanceTimersByTimeAsync(10000));

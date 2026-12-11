@@ -1,6 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { focusManager } from '@tanstack/react-query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CmaClientProvider } from './api/context';
 import type { CmaWebClient } from './api/client';
@@ -11,18 +10,12 @@ import { connectionClient, type ConnectionReport } from './connections/client';
 import { agentClient } from './test/agent';
 import { parkedRuntimeUpdateFixture, sandboxFixture } from './test/hierarchy';
 
-afterEach(() => {
-  focusManager.setFocused(undefined);
-  vi.restoreAllMocks();
-});
+afterEach(() => vi.restoreAllMocks());
 
 async function recheckStaleLifecycleOnFocus() {
   const now = Date.now.bind(Date);
   vi.spyOn(Date, 'now').mockImplementation(() => now() + 60_001);
-  await act(async () => {
-    focusManager.setFocused(undefined);
-    focusManager.setFocused(true);
-  });
+  await act(async () => window.dispatchEvent(new Event('focus')));
 }
 
 function renderOwnedSandbox(client: CmaWebClient) {

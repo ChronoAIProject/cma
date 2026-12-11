@@ -84,6 +84,7 @@ it('drops a confirmed personal view on denial and ignores a late read after unmo
   expect(hook.result.current.personalReady).toBe(false);
   hook.rerender({ viewer: 'account-b' });
   expect(hook.result.current.state.status).toBe('loading');
+  await waitFor(() => expect(readAccessible).toHaveBeenCalledTimes(3));
   const signal = readAccessible.mock.calls[2]?.[1]?.signal;
   hook.unmount();
   expect(signal?.aborted).toBe(true);

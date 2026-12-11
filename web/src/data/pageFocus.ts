@@ -6,7 +6,8 @@ focusManager.setEventListener((notify) => {
   if (typeof document === 'undefined') return;
   const visibility = () => notify(!document.hidden && document.visibilityState !== 'hidden');
   const focus = () => {
-    if (!movingFocusFromPreview && !document.hidden) visibility();
+    if (!movingFocusFromPreview && !document.hidden && document.visibilityState !== 'hidden')
+      notify();
   };
   document.addEventListener('visibilitychange', visibility);
   window.addEventListener('focus', focus);
