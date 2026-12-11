@@ -28,7 +28,7 @@ mod parent_readiness_wake_tests;
 #[path = "sandbox_lifecycle_wake_tests.rs"]
 mod wake_tests;
 
-mod commit_tests;
+pub(super) mod commit_tests;
 pub(super) mod failed_result_tests;
 mod reopen_deadline_tests;
 
@@ -300,6 +300,21 @@ async fn active_pause_fixture_with(
         store.install_segmented_control_fixture(agent).await;
     }
     (parent, agents)
+}
+
+impl MongoSandboxStore {
+    /// Stage Op 6, its parked Agents, and the exact active-turn cutoffs in
+    /// one transaction. The caller adds the control receipt or policy fence
+    /// before committing and wakes the scheduler only after confirmation.
+    pub(in crate::store) async fn stage_retained_pause_with_agents<'session>(
+        &self,
+        scope: crate::store::agent_log_segments::transaction_scope::TransactionScope<'session>,
+        expected: &Sandbox,
+        request: RetainedPause<'_>,
+    ) -> Result<(&'session mut ClientSession, Sandbox, ActiveOpLease), ApplyError> {
+        self.stage_retained_pause_with_agents_at(scope, expected, request, None)
+            .await
+    }
 }
 
 pub(in crate::store) async fn stage_pause<'session>(

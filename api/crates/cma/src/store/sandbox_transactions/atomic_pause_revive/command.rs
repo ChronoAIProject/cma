@@ -51,6 +51,7 @@ pub(super) struct LifecycleCommandReceipt {
 #[derive(Clone, Copy)]
 enum LifecycleAdmission<'a, 'm> {
     Command,
+    DurableControl,
     LostRevive(&'a WorkScope<'m>),
 }
 
@@ -104,7 +105,7 @@ impl MongoSandboxStore {
             LifecycleAdmission::LostRevive(scope) => {
                 (TRANSACTION_ATTEMPTS, Some(scope.member_instance_id))
             }
-            LifecycleAdmission::Command => (1, None),
+            LifecycleAdmission::Command | LifecycleAdmission::DurableControl => (1, None),
         };
         for attempt in 0..limit {
             backoff(attempt).await;
@@ -159,6 +160,17 @@ impl MongoSandboxStore {
             }
         }
         Err(SandboxStoreError::Conflict)
+    }
+
+    pub(in crate::store) async fn stage_owner_lifecycle_command(
+        &self,
+        scope: TransactionScope<'_>,
+        current: &Sandbox,
+        command: &SandboxLifecycleCommand,
+    ) -> Result<SandboxLifecycleCommandResult, ApplyError> {
+        self.stage_lifecycle_command(scope, current, command, LifecycleAdmission::DurableControl)
+            .await
+            .map(|(outcome, _)| outcome)
     }
 
     async fn stage_lifecycle_command(
@@ -296,26 +308,39 @@ impl MongoSandboxStore {
                         0 => return Err(conflict()),
                         epoch => epoch,
                     };
-                    self.stage_pause_cohort(
-                        scope,
-                        expected,
-                        &row,
-                        RetainedPause {
-                            operation_id: &lease.op_id,
-                            owner_member: &lease.owner_member,
-                            owner_epoch: epoch,
-                            at: &command.requested_at,
-                            cause: match cause {
-                                SandboxLifecyclePauseCause::Manual => RetainedPauseCause::Manual,
-                                SandboxLifecyclePauseCause::PrepaidFunding => {
-                                    RetainedPauseCause::PrepaidFunding
-                                }
+                    let cohort = self
+                        .stage_pause_cohort(
+                            scope,
+                            expected,
+                            &row,
+                            RetainedPause {
+                                operation_id: &lease.op_id,
+                                owner_member: &lease.owner_member,
+                                owner_epoch: epoch,
+                                at: &command.requested_at,
+                                cause: match cause {
+                                    SandboxLifecyclePauseCause::Manual => {
+                                        RetainedPauseCause::Manual
+                                    }
+                                    SandboxLifecyclePauseCause::PrepaidFunding => {
+                                        RetainedPauseCause::PrepaidFunding
+                                    }
+                                },
+                                notice: notice.clone(),
                             },
-                            notice: notice.clone(),
-                        },
-                        &lease,
-                    )
-                    .await?
+                            &lease,
+                        )
+                        .await?;
+                    match cohort {
+                        Some(staged) => staged,
+                        None if matches!(authority, LifecycleAdmission::DurableControl) => {
+                            return Ok((
+                                SandboxLifecycleCommandResult::NotEligible(expected.clone()),
+                                None,
+                            ));
+                        }
+                        None => return Err(conflict()),
+                    }
                 }
                 SandboxLifecycleCommandKind::Revive { cause } => {
                     let session = scope.release();
