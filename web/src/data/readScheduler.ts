@@ -27,6 +27,7 @@ export interface ReadResult<T> {
   readonly validUntil?: number;
   readonly refreshAt?: number;
   readonly observedAt?: number;
+  readonly readVersion?: number;
   readonly expiresAt?: number;
   readonly expectedRevision?: number;
   readonly activity?: 'pending';
@@ -422,6 +423,7 @@ export function useScheduledRead<T>(
   const subscription = useRef<ReadSubscription<T>>(undefined);
   const [current, setCurrent] = useState<{ identity: string; observation: ReadObservation<T> }>();
   useEffect(() => {
+    if (!enabled) return;
     const stableDescriptor = {
       identity: JSON.parse(identity) as ReadIdentity,
       resourceClass: descriptor.resourceClass,
