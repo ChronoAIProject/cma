@@ -1,7 +1,6 @@
 mod context;
 mod control;
 mod delegation;
-mod financial;
 mod fixtures;
 mod lifecycle;
 mod profile_provisioning;
