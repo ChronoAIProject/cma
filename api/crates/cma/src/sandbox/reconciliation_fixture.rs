@@ -59,25 +59,6 @@ impl SandboxReconciler {
         self.binding_holds.contains(id)
     }
 
-    pub(crate) fn startup_binding_schedule(
-        &self,
-        authority: &std::collections::BTreeMap<SandboxId, Sandbox>,
-        inventory: &[RuntimeObservation],
-        exclusive: bool,
-    ) -> (usize, &'static str) {
-        if !exclusive {
-            return (1, "nonexclusive_context");
-        }
-        match startup::targets::independent(authority.values(), inventory) {
-            Ok(h) => match self.adapter.startup_binding_headroom(&h) {
-                Some(n) if n >= authority.len() => (8, "none"),
-                Some(_) => (1, "capacity_limited"),
-                None => (1, "capacity_unknown"),
-            },
-            Err(reason) => (1, reason),
-        }
-    }
-
     pub(crate) async fn initialize(&self, _: SystemTime) -> Result<(), SandboxStoreError> {
         let inventory = self
             .adapter

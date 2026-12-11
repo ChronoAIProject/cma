@@ -113,21 +113,13 @@ impl<S: SandboxStore + ReconciliationStore + 'static> NativeStartup<S> {
             .unwrap();
         assert_eq!(inventory.len(), 9);
         assert_eq!(authority.items.len(), 9);
-        let authority = authority
-            .items
-            .into_iter()
-            .map(|row| (row.id.clone(), row))
-            .collect();
         let reconciler = SandboxReconciler::new(
             store.clone(),
             adapter,
             Arc::new(sandbox_policy),
             "test".into(),
         );
-        assert_eq!(
-            reconciler.startup_binding_schedule(&authority, &inventory, true),
-            (8, "none")
-        );
+        assert_eq!(reconciler.binding_concurrency(authority.items.iter()), 8);
         {
             let mut api = native.api.state.lock().unwrap();
             api.calls.clear();

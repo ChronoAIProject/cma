@@ -2,13 +2,12 @@
 use std::collections::BTreeSet;
 
 use layer2_core::sandbox::Sandbox;
-use layer3_adapter::{agent_sandbox::NativePoolClaim, RuntimeHandle, RuntimeObservation};
+use layer3_adapter::{agent_sandbox::NativePoolClaim, RuntimeHandle};
 
 type Aliases = BTreeSet<(&'static str, String)>;
 
 pub(in crate::sandbox::reconciliation) fn independent<'a>(
     sandboxes: impl Iterator<Item = &'a Sandbox>,
-    inventory: &[RuntimeObservation],
 ) -> Result<Vec<RuntimeHandle>, &'static str> {
     let mut seen = Aliases::new();
     let mut handles = Vec::new();
@@ -29,17 +28,6 @@ pub(in crate::sandbox::reconciliation) fn independent<'a>(
                 native = true;
                 add(&mut owned, "native_member", name)?;
                 add(&mut owned, "native_member_uid", uid)?;
-            }
-            let mut observations = inventory.iter().filter(|row| row.handle == handle);
-            if let Some(row) = observations.next() {
-                if observations.next().is_some()
-                    || row.sandbox_id != sandbox.id.as_str()
-                    || binding
-                        .provision_generation
-                        .is_some_and(|generation| generation != row.generation)
-                {
-                    return Err("ambiguous_targets");
-                }
             }
             handles.push(handle);
         }

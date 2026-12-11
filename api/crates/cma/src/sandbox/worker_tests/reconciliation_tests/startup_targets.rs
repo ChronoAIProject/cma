@@ -91,7 +91,6 @@ struct MongoTargetsFixture {
     mongo: MongoFixture,
     reconciler: SandboxReconciler,
     authority: BTreeMap<SandboxId, Sandbox>,
-    inventory: Vec<RuntimeObservation>,
 }
 
 impl MongoTargetsFixture {
@@ -148,10 +147,6 @@ impl MongoTargetsFixture {
             .into_iter()
             .map(|row| (row.id.clone(), row))
             .collect();
-        let mut orphan = sandbox_spec(&base, "test").unwrap();
-        orphan.sandbox_id = "sbx_startup_orphan".into();
-        harness.adapter.provision(&orphan).await.unwrap();
-        let inventory = harness.adapter.runtime_inventory().await.unwrap();
         let adapter = CodexAdapter::with_backend(
             HeadroomBackend {
                 inner: harness.backend.clone(),
@@ -169,7 +164,6 @@ impl MongoTargetsFixture {
             mongo,
             reconciler,
             authority,
-            inventory,
         }
     }
 
@@ -235,18 +229,8 @@ fn native(base: &Sandbox, index: usize) -> Sandbox {
 async fn startup_native_shared_pool_and_repeated_local_aliases_remain_independent() {
     let fixture = MongoTargetsFixture::open().await;
     let base = fixture.authority.values().next().unwrap();
-    let authority = (0..34)
-        .map(|index| {
-            let row = native(base, index);
-            (row.id.clone(), row)
-        })
-        .collect();
-    assert_eq!(
-        fixture
-            .reconciler
-            .startup_binding_schedule(&authority, &[], true),
-        (8, "none")
-    );
+    let authority: Vec<_> = (0..34).map(|index| native(base, index)).collect();
+    assert_eq!(fixture.reconciler.binding_concurrency(authority.iter()), 8);
     fixture.close().await;
 }
 
@@ -290,15 +274,12 @@ async fn startup_aliases_include_suspended_handles_names_claims_and_homes() {
                 .clone_from(&first_home.request.volume_id),
             _ => unreachable!(),
         }
-        let authority = BTreeMap::from([
-            (first.id.clone(), first.clone()),
-            (second.id.clone(), second),
-        ]);
+        let authority = [&first, &second];
         assert_eq!(
             fixture
                 .reconciler
-                .startup_binding_schedule(&authority, &[], true),
-            (1, "overlapping_targets"),
+                .binding_concurrency(authority.into_iter()),
+            1,
             "case {mutation}"
         );
     }
@@ -307,7 +288,7 @@ async fn startup_aliases_include_suspended_handles_names_claims_and_homes() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn startup_ambiguous_native_authority_and_inventory_select_serial() {
+async fn startup_ambiguous_native_authority_selects_serial() {
     let fixture = MongoTargetsFixture::open().await;
     let base = fixture.authority.values().next().unwrap();
     for mutation in 0..4 {
@@ -328,21 +309,12 @@ async fn startup_ambiguous_native_authority_and_inventory_select_serial() {
             }
             _ => unreachable!(),
         }
-        let authority = BTreeMap::from([(row.id.clone(), row)]);
         assert_eq!(
             fixture
                 .reconciler
-                .startup_binding_schedule(&authority, &[], true),
-            (1, "ambiguous_targets")
+                .binding_concurrency(std::iter::once(&row)),
+            1
         );
     }
-    let mut inventory = fixture.inventory.clone();
-    inventory.extend(fixture.inventory.clone());
-    assert_eq!(
-        fixture
-            .reconciler
-            .startup_binding_schedule(&fixture.authority, &inventory, true),
-        (1, "ambiguous_targets")
-    );
     fixture.close().await;
 }

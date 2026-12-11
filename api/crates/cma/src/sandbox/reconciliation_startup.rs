@@ -186,6 +186,23 @@ impl SandboxReconciler {
         .await
     }
 
+    pub(in crate::sandbox) fn binding_concurrency<'a>(
+        &self,
+        sandboxes: impl Iterator<Item = &'a Sandbox>,
+    ) -> usize {
+        match targets::independent(sandboxes) {
+            Ok(handles)
+                if self
+                    .adapter
+                    .startup_binding_headroom(&handles)
+                    .is_some_and(|capacity| capacity >= handles.len()) =>
+            {
+                BINDING_CONCURRENCY
+            }
+            _ => 1,
+        }
+    }
+
     pub(super) async fn settle_discovered_binding_page(
         &self,
         scope: &WorkScope<'_>,
@@ -199,17 +216,7 @@ impl SandboxReconciler {
             return Ok(StartupPage::AuthorityLost);
         }
         validate_page(scope, request, &page)?;
-        let limit = match targets::independent(page.items.iter(), &[]) {
-            Ok(handles)
-                if self
-                    .adapter
-                    .startup_binding_headroom(&handles)
-                    .is_some_and(|capacity| capacity >= handles.len()) =>
-            {
-                BINDING_CONCURRENCY
-            }
-            _ => 1,
-        };
+        let limit = self.binding_concurrency(page.items.iter());
         let _holds_report = self.binding_holds.report_on_drop();
         let admit_until = Instant::now() + PAGE_ADMISSION;
         let report = batch::run(

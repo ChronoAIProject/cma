@@ -213,7 +213,5 @@ impl HomeVolumeStore for Homes {
 pub(super) struct Fixture {
     pub reconciler: SandboxReconciler,
     pub control: Arc<Control>,
-    pub authority: BTreeMap<SandboxId, Sandbox>,
-    pub inventory: Vec<RuntimeObservation>,
     pub now: SystemTime,
 }

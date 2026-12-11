@@ -235,21 +235,13 @@ impl MongoNativeStartup {
         };
         let authority = store.inner.sandbox_runtime_authority(&page).await.unwrap();
         assert_eq!((inventory.len(), authority.items.len()), (9, 9));
-        let authority = authority
-            .items
-            .into_iter()
-            .map(|row| (row.id.clone(), row))
-            .collect();
         let reconciler = SandboxReconciler::new(
             store.clone(),
             adapter,
             Arc::new(harness.policy.clone()),
             "test".into(),
         );
-        assert_eq!(
-            reconciler.startup_binding_schedule(&authority, &inventory, true),
-            (8, "none")
-        );
+        assert_eq!(reconciler.binding_concurrency(authority.items.iter()), 8);
         {
             let mut api = native.api.state.lock().unwrap();
             api.calls.clear();
