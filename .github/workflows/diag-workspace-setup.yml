@@ -1,0 +1,77 @@
+name: Workspace setup finality qualification
+on:
+  push:
+    branches: [diag/se-8-runtime-qualification]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  CANDIDATE: 440aa1834947395ea3bcd033fccc43c971c4d168
+  BASE_TAG: manual-20261210-26fd80696b95
+
+defaults:
+  run:
+    shell: bash
+
+
+jobs:
+  canary:
+    name: Image campaign (${{ matrix.profile }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: default
+            package: cma-runtime
+          - profile: omarchy
+            package: cma-runtime-omarchy
+    env:
+      CMA_RUNTIME_EVIDENCE_PROFILE: ${{ matrix.profile }}
+      IMAGE: workspace-qualification:${{ matrix.profile }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24.15.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: layer4-release
+          run-id: 48579736798
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/context
+      - name: Prepare hosted capacity
+        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS python3 .github/scripts/backend-capacity.py
+      - name: Assemble the existing profile with the candidate release executable
+        id: image
+        run: |
+          base="ghcr.io/chronoaiproject/${{ matrix.package }}:$BASE_TAG"
+          docker pull --quiet "$base"
+          pinned=$(docker image inspect --format '{{index .RepoDigests 0}}' "$base")
+          revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$base")
+          [[ "$revision" == 26fd80696b95* ]]
+          cd "$RUNNER_TEMP/context"
+          chmod 0755 layer4-runtime
+          cat > Dockerfile <<'DOCKER'
+          ARG BASE
+          FROM ${BASE}
+          ARG SOURCE
+          LABEL org.opencontainers.image.revision="${SOURCE}" org.opencontainers.image.version="setup-finality"
+          COPY --chmod=0755 layer4-runtime /usr/local/bin/layer4-runtime
+          DOCKER
+          docker build --quiet --build-arg BASE="$pinned" --build-arg SOURCE="$CANDIDATE" -t "$IMAGE" .
+          docker image inspect --format 'Candidate image {{.Id}}' "$IMAGE"
+      - name: Run and independently verify the original image campaign
+        run: |
+          evidence="$RUNNER_TEMP/evidence.json"
+          status=0
+          node .github/scripts/runtime-image-evidence.mjs run "$IMAGE" "$CANDIDATE" "$evidence" | tee "$RUNNER_TEMP/campaign.out" || status=$?
+          jq -e '.cleanup == {"containers":0,"volumes":0}' "$evidence" >/dev/null
+          test "$status" -eq 0
+          grep -Fxq 'Runtime image contract and exact cleanup passed' "$RUNNER_TEMP/campaign.out"
+          node .github/scripts/runtime-image-evidence.mjs verify "$IMAGE" "$CANDIDATE" "$evidence"
