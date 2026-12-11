@@ -160,8 +160,13 @@ impl LaneReleaseController {
                     .keep_current(lane, active_id, None, &desired, now_ms)
                     .await;
             }
+            // A selection at a later generation is kept exactly like generation 0: the target
+            // reconciler activates a selected default that is still preparing.
             if let Some(record) = self.store.pool_target(active_id).await?.filter(|record| {
-                record.target.status.accepts_claims() && desired.matches_target(record)
+                matches!(
+                    record.target.status,
+                    WarmPoolStatus::Preparing | WarmPoolStatus::Active
+                ) && desired.matches_target(record)
             }) {
                 return self
                     .keep_current(lane, active_id, Some(record), &desired, now_ms)
