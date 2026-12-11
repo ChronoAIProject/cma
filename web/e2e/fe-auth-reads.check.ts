@@ -16,6 +16,7 @@ import {
 
 const idleWindowMs = 600_000;
 const hiddenWindowMs = 65_000;
+const conversationStream = '/api/v2/agents/agt_contract/events';
 
 function heldResponse() {
   let release!: () => void;
@@ -60,16 +61,19 @@ test('keeps the visible and hidden idle conversation within the read budget', as
     await wait(idleWindowMs);
     const idle = activity.between(start, start + idleWindowMs);
     await sampleVisibility();
-    await emulateHidden(page, true);
     const hiddenStart = performance.now();
+    await emulateHidden(page, true);
     await sampleVisibility();
     expect(visibility.at(-1)?.state).toBe('hidden');
-    await wait(hiddenWindowMs);
+    await wait(Math.max(0, hiddenStart + hiddenWindowMs - performance.now()));
+    const hiddenStreamCount = fixture.streams.size;
     const hidden = activity.between(hiddenStart, hiddenStart + hiddenWindowMs);
     const returnedAt = performance.now();
     await emulateHidden(page, false);
     await sampleVisibility();
+    expect(visibility.at(-1)?.state).toBe('visible');
     await expect.poll(() => fixture.streams.size).toBe(1);
+    await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeEnabled();
     await wait(1500);
     const returnActivity = activity.between(returnedAt, performance.now());
     const counts = testInfo.outputPath('read-counts.json');
@@ -82,6 +86,7 @@ test('keeps the visible and hidden idle conversation within the read budget', as
           mode,
           idle,
           hidden,
+          hiddenStreamCount,
           returnActivity,
           visibility,
           browserErrors: activity.browserErrors,
@@ -99,7 +104,9 @@ test('keeps the visible and hidden idle conversation within the read budget', as
       for (const [endpoint, count] of Object.entries(idle.totalByEndpoint))
         expect(count, endpoint).toBeLessThanOrEqual(recurringBudget[endpoint]!);
       expect(hidden.starts).toBe(0);
+      expect(hiddenStreamCount).toBe(0);
       expect(returnActivity.totalByEndpoint['/auth/session']).toBe(1);
+      expect(returnActivity.totalByEndpoint[conversationStream]).toBe(1);
     }
   } catch (error) {
     await testInfo.attach('read-check-diagnostic', {
