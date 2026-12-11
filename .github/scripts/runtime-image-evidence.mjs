@@ -308,6 +308,8 @@ export function campaign(imageRef, commit, output, command = docker, profile = p
   } catch (error) {
     evidence.result = 'fail';
     const detail = String(error?.stderr ?? '').match(/^probe refusal: (prepare_agent_resources_v4|stop_agent|restart_agent|slot) HTTP [1-5][0-9]{2} code=[a-z][a-z0-9_]{0,30}$/m);
+    const location = String(error?.stderr ?? '').match(/^probe location: [a-z-]+\.mjs:[0-9]+:[0-9]+$/m);
+    if (location) process.stderr.write(location[0].replace(/[A-Za-z0-9_-]{32,}/g, '<masked>') + '\n');
     if (detail) process.stderr.write(detail[0].replace(/[A-Za-z0-9_-]{32,}/g, '<masked>') + '\n');
     process.stderr.write(`Runtime image campaign failed at ${safeFailureStage(stage, error)}; raw diagnostics withheld\n`);
   } finally {

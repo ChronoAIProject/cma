@@ -274,7 +274,7 @@ async function slotProof(base, token, runtime, workspace, credential, complete) 
     const response = await requestHttp(base + path, request, token);
     if (response.status !== 200) {
       const refusal = await responseJson(response.clone(), [token, credential.value]);
-      const code = /^[a-z][a-z0-9_]{0,30}$/.test(refusal?.code) ? refusal.code : 'withheld';
+      const code = refusal?.code === 'agent_process_finality_unconfirmed' ? 'slot-finality' : /^[a-z][a-z0-9_]{0,30}$/.test(refusal?.code) ? refusal.code : 'withheld';
       const tag = ['prepare_agent_resources_v4', 'stop_agent', 'restart_agent'].includes(request.t) ? request.t : 'slot';
       process.stderr.write(`probe refusal: ${tag} HTTP ${response.status} code=${code}\n`);
     }
@@ -481,5 +481,8 @@ export async function probe(onStage = () => {}) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   let stage = 'runtime-ready';
   try { process.stdout.write(`${JSON.stringify(await probe((value) => { stage = value; }))}\n`); }
-  catch { process.stderr.write(`runtime image probe failed at ${stage}; raw runtime data withheld\n`); process.exitCode = 1; }
+  catch (error) {
+    const frame = String(error.stack).match(/(?:runtime-(?:image|home|bootstrap|github)-probe|omarchy-codex-aliases)\.mjs:(\d+):(\d+)/);
+    if (frame) process.stderr.write(`probe location: ${frame[0]}\n`);
+    process.stderr.write(`runtime image probe failed at ${stage}; raw runtime data withheld\n`); process.exitCode = 1; }
 }

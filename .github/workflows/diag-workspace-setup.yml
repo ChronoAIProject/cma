@@ -5,10 +5,10 @@ on:
 
 permissions:
   contents: read
-  actions: read
 
 env:
-  CANDIDATE: 440aa1834947395ea3bcd033fccc43c971c4d168
+  CANDIDATE: 9f89d47d74b9e32607eeed24114794254d2edad6
+  COMPILER: rust:1.96.1-alpine@sha256:a41f7740f8b45d45795624eec13a8b42263cc700f19f7e4e86e04d3dda08a479
   BASE_TAG: manual-20261210-26fd80696b95
 
 defaults:
@@ -17,7 +17,106 @@ defaults:
 
 
 jobs:
+  unit:
+    name: Unit controls (${{ matrix.version }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [before, after]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ env.CANDIDATE }}
+          path: subject
+          persist-credentials: false
+      - name: Prepare hosted capacity
+        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS python3 .github/scripts/backend-capacity.py
+      - name: Reverse the exact prelaunch exemption for the negative control
+        if: matrix.version == 'before'
+        run: |
+          python3 - <<'PYCODE'
+          from pathlib import Path
+          path = Path("subject/api/crates/layer4-runtime/src/writer_process.rs")
+          text = path.read_text()
+          exemption = "            || preexisting.contains(&(*pid, record.started))"
+          assert text.count(exemption) == 1
+          path.write_text(text.replace(exemption, ""))
+          PYCODE
+      - name: Compile the Layer 4 test binary
+        run: |
+          mkdir "$RUNNER_TEMP/test-target"
+          docker run --rm --mount "type=bind,src=$GITHUB_WORKSPACE/subject,dst=/source,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/test-target,dst=/out" -w /source/api \
+            -e CARGO_TARGET_DIR=/out -e CARGO_PROFILE_TEST_DEBUG=0 -e CARGO_INCREMENTAL=0 \
+            "$COMPILER" sh -ec 'apk add --no-cache musl-dev && cargo test -j2 --locked -p layer4-runtime --bin layer4-runtime --no-run --message-format=json-render-diagnostics >/out/build.jsonl'
+          binary=$(jq -r 'select(.reason=="compiler-artifact" and .target.name=="layer4-runtime" and .profile.test and .executable!=null) | .executable' "$RUNNER_TEMP/test-target/build.jsonl")
+          test -n "$binary"
+          sudo install -m0755 "$RUNNER_TEMP/test-target/${binary#/out/}" "$RUNNER_TEMP/test-bin"
+      - name: Verify Workspace finality in a private process namespace
+        run: |
+          fixture="ghcr.io/chronoaiproject/cma-runtime:$BASE_TAG"
+          docker pull --quiet "$fixture"
+          run_case() {
+            docker run --rm --init=false --user 10001:10001 --network none \
+              --mount "type=bind,source=$GITHUB_WORKSPACE/subject,target=/source,readonly" \
+              --mount "type=bind,source=$RUNNER_TEMP/test-bin,target=/fixture/test-bin,readonly" \
+              --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777 --shm-size 512m \
+              --workdir /source/api/crates/layer4-runtime --env HOME=/tmp/home --env TMPDIR=/tmp \
+              --entrypoint /bin/sh "$fixture" -ec 'test "$$" -eq 1 && mkdir "$HOME" && exec /fixture/test-bin --include-ignored --test-threads=1 --exact "$1"' sh "$1" >"$RUNNER_TEMP/case.log" 2>&1
+          }
+          positive=command::tests::workspace_setup_finality_ignores_a_process_started_before_it
+          if [[ "${{ matrix.version }}" == before ]]; then
+            if run_case "$positive"; then exit 1; fi
+            grep -Fq 'a process older than the setup is not its writer' "$RUNNER_TEMP/case.log"
+            grep -Fq 'command_writer_unconfirmed' "$RUNNER_TEMP/case.log"
+            grep -Fq "test $positive ... FAILED" "$RUNNER_TEMP/case.log"
+            echo "Reverted comparison failed at the expected live setup assertion"
+            exit 0
+          fi
+          for selector in "$positive" \
+            command::tests::refused_setup_finality_is_joined_against_the_same_record \
+            command::tests::workspace_setup_refuses_finality_for_a_detached_writer \
+            writer_process::tests::setup_absence_exempts_only_exact_preexisting_identities \
+            supervisor::workspace_effects::tests::workspace_setup_attributes_the_current_desktop_session \
+            supervisor::workspace_effects::tests::restarted_setup_join_accepts_only_the_registered_desktop \
+            supervisor::workspace_effects::tests::setup_beside_an_installation_daemon_initializes_and_replays; do
+            if ! run_case "$selector"; then echo "Failed: $selector"; exit 1; fi
+            grep -Fq "test $selector ... ok" "$RUNNER_TEMP/case.log"
+            echo "Passed: $selector"
+          done
+
+  release-binary:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+      - name: Prepare hosted capacity
+        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS python3 .github/scripts/backend-capacity.py
+      - name: Build the candidate runtime with the release compiler
+        run: |
+          mkdir "$RUNNER_TEMP/runtime-release"
+          docker run --rm --mount "type=bind,src=$GITHUB_WORKSPACE/api,dst=/build,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/runtime-release,dst=/out" -w /build -e CARGO_TARGET_DIR=/out \
+            -e CHRONO_BUILD=setup-finality -e CHRONO_BUILD_SHA="$CANDIDATE" "$COMPILER" \
+            sh -ec 'apk add --no-cache musl-dev && cargo build -j2 --release --locked -p layer4-runtime --bin layer4-runtime'
+          sha256sum "$RUNNER_TEMP/runtime-release/release/layer4-runtime"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: layer4-release
+          path: ${{ runner.temp }}/runtime-release/release/layer4-runtime
+          if-no-files-found: error
+          retention-days: 2
+
   canary:
+    needs: release-binary
     name: Image campaign (${{ matrix.profile }})
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -42,8 +141,6 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: layer4-release
-          run-id: 48579736798
-          github-token: ${{ github.token }}
           path: ${{ runner.temp }}/context
       - name: Prepare hosted capacity
         run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS python3 .github/scripts/backend-capacity.py
