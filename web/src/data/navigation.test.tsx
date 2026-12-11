@@ -6,7 +6,10 @@ import { testClient } from '../test/client';
 import { sandboxFixture } from '../test/hierarchy';
 import type { CmaWebClient } from '../api/client';
 import { useNavigation } from './navigation';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-query';
+import { createReadRuntime } from './readRuntime';
+import { readOnce, watchRead } from './readScheduler';
+import { sandboxLifecycleRead } from './resourceAccess';
 import { SandboxPage } from '../sandbox/SandboxPage';
 import { useSandboxInput } from '../agent/sandboxInput';
 import { agentClient } from '../test/agent';
@@ -159,4 +162,37 @@ it('shares the selected Sandbox read between navigation, page, and composer', as
   expect(screen.getByLabelText('Observation')).toHaveTextContent('true');
   view.unmount();
   queryClient.clear();
+});
+
+it('retains an outstanding Sandbox receipt when another subscriber reads fresh proof', async () => {
+  vi.useFakeTimers();
+  focusManager.setFocused(true);
+  const runtime = createReadRuntime();
+  const sandbox = { ...sandboxFixture(), revision: 1 };
+  const readSandbox = vi.fn(async () => sandbox);
+  const client = agentClient({ readSandbox });
+  const scope = { client, sandboxId: sandbox.id, viewer: null, epoch: 0, enabled: true };
+  const page = watchRead(
+    runtime,
+    sandboxLifecycleRead({ ...scope, receiptRevision: () => 2 }),
+    vi.fn(),
+  );
+  try {
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(page.getSnapshot()).toMatchObject({ kind: 'ready', result: { activity: 'pending' } });
+    await act(async () => {
+      await readOnce(runtime, sandboxLifecycleRead(scope));
+    });
+    expect(readSandbox).toHaveBeenCalledTimes(2);
+    expect(page.getSnapshot()).toMatchObject({ kind: 'ready', result: { activity: 'pending' } });
+    readSandbox.mockResolvedValue({ ...sandbox, revision: 2 });
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(page.getSnapshot()).toMatchObject({ kind: 'ready', result: { value: { revision: 2 } } });
+    const observed = page.getSnapshot();
+    expect(observed.kind === 'ready' && observed.result.activity).toBeUndefined();
+  } finally {
+    page.dispose();
+    runtime.queryClient.clear();
+    focusManager.setFocused(undefined);
+  }
 });

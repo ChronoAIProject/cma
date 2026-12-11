@@ -153,14 +153,14 @@ export function sandboxLifecycleRead({
   viewer,
   epoch,
   enabled,
-  awaitingReceipt,
+  receiptRevision,
 }: {
   client: CmaWebClient;
   sandboxId: string;
   viewer: string | null;
   epoch: number;
   enabled: boolean;
-  awaitingReceipt?: (revision: number) => boolean;
+  receiptRevision?: () => number | undefined;
 }): ReadDescriptor<SandboxDetail> {
   return {
     identity: [
@@ -191,9 +191,11 @@ export function sandboxLifecycleRead({
           throw new ApiError(409, 'Sandbox projection referred to another resource.');
         if (prior && sandbox.revision < prior.value.revision)
           throw new Error('Sandbox lifecycle revision moved backwards.');
+        const expected = Math.max(prior?.expectedRevision ?? 0, receiptRevision?.() ?? 0);
         return {
           value: sandbox,
-          ...sandboxLifecycleSample(sandbox, awaitingReceipt?.(sandbox.revision)),
+          ...sandboxLifecycleSample(sandbox, sandbox.revision < expected),
+          expectedRevision: sandbox.revision < expected ? expected : undefined,
         };
       } finally {
         clearTimeout(timer);

@@ -199,8 +199,8 @@ export function SandboxPage({
           viewer: pollScope.subject ?? pollScope.viewerId ?? null,
           epoch: pollScope.epoch,
           enabled: true,
-          awaitingReceipt: (revision) =>
-            accepted.current?.scope === pollScope && revision < accepted.current.revision,
+          receiptRevision: () =>
+            accepted.current?.scope === pollScope ? accepted.current.revision : undefined,
         }),
         forgetOnDispose: true,
       },

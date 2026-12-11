@@ -12,6 +12,7 @@ import { scheduledReadKey, type ReadIdentity } from './readIdentity';
 import { readDelayUntil, readInterval, readIsDenied, readStaleTime } from './readPolicy';
 
 export type { ReadIdentity } from './readIdentity';
+
 export type ReadClass =
   | 'authority'
   | 'lifecycle'
@@ -34,6 +35,7 @@ export interface ReadResult<T> {
   readonly refreshAt?: number;
   readonly observedAt?: number;
   readonly expiresAt?: number;
+  readonly expectedRevision?: number;
   readonly activity?: 'pending';
   /** Absolute protocol deadlines for a particular recovery, separate from class cadence. */
   readonly recovery?:
@@ -83,21 +85,17 @@ export function useReadRuntime() {
   return queryReadRuntime(useResourceQueryClient()!);
 }
 
+interface RecoveryPlan {
+  readonly next?: number;
+  readonly cooldown: number;
+  readonly failed?: boolean;
+}
+
 /** Share evidence and protocol deadlines while subscribers retain their view and receipt state. */
 export function watchRecovery<T = never>(
   runtime: ReadRuntime,
   options: Pick<ReadDescriptor<null>, 'identity' | 'notBefore' | 'onHidden'>,
-  read: (
-    signal: AbortSignal,
-    publish: (value: T) => void,
-  ) => Promise<
-    | {
-        next?: number;
-        cooldown: number;
-        failed?: boolean;
-      }
-    | undefined
-  >,
+  read: (signal: AbortSignal, publish: (value: T) => void) => Promise<RecoveryPlan | undefined>,
   deliver?: (value: T) => void,
 ) {
   let delivered: { evidence: T } | undefined;
