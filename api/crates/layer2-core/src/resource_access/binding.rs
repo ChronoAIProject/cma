@@ -105,6 +105,7 @@ fn binding_error(error: BindingError) -> ResourceAccessError {
             ResourceAccessStoreError::Corrupt.into()
         }
         BindingError::AdmissionPaused
+        | BindingError::Financial(_)
         | BindingError::GlobalCapacityReached
         | BindingError::Unavailable(_)
         | BindingError::ResourcesUnavailable => ResourceAccessStoreError::Unavailable.into(),

@@ -4,7 +4,7 @@ use crate::RuntimeCapability;
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AgentOperationError {
     #[error(transparent)]
-    Financial(#[from] super::financial_admission::FinancialAdmissionError),
+    Financial(#[from] crate::sandbox::financial_admission::FinancialAdmissionError),
     #[error(transparent)]
     Budget(crate::budget::BudgetError),
     #[error("new work is temporarily paused; existing work continues")]
