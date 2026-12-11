@@ -12,7 +12,7 @@ type CapturedRelease<'a> = (
     layer2_core::released_runtime::ReleasedLane,
 );
 
-const CREATE_ROUTE: &str = "create_agent_lifecycle";
+pub(super) const CREATE_ROUTE: &str = "create_agent_lifecycle";
 
 pub(super) async fn ensure_scope_index(
     operations: &Collection<LifecycleRecord>,
@@ -118,40 +118,6 @@ impl LifecycleRecord {
 }
 
 impl MongoAgentLifecycleStore {
-    pub(super) async fn lookup_ingress(
-        &self,
-        owner: &SubjectId,
-        key: &str,
-        request: &AgentLifecycleCreateRequest,
-    ) -> Result<Option<LifecycleRecord>, StoreError> {
-        let scope = DeterministicKeyTree::ingress_scope_key(owner.as_str(), CREATE_ROUTE, key);
-        let record = self
-            .operations
-            .find_one(doc! {
-                "owner": owner.as_str(),
-                "$or": [
-                    { "ingress_scope": scope },
-                    { "ingress_scope": { "$exists": false }, "key": key },
-                ],
-            })
-            .await
-            .map_err(driver)?;
-        if let Some(record) = &record {
-            schema::require_current(record.document_schema_version)?;
-            let saved = match &record.payload_sha256 {
-                Some(digest) => digest.clone(),
-                None => payload_digest(&record.input.request)?,
-            };
-            if saved != payload_digest(request)? {
-                return Err(StoreError::RevisionConflict {
-                    expected: 0,
-                    actual: 1,
-                });
-            }
-        }
-        Ok(record)
-    }
-
     #[cfg(test)]
     pub(crate) async fn create(
         &self,
@@ -306,7 +272,7 @@ impl MongoAgentLifecycleStore {
             record.fresh_machine_origin =
                 Some(crate::store::fresh_machine_origin::Admission::Admitted);
         }
-        let inserted =
+        let (inserted, met_at) =
             if selection.is_some() || release.is_some() || record.creation_fence.is_some() {
                 use crate::store::sandbox_mongo as transaction;
 
@@ -349,10 +315,10 @@ impl MongoAgentLifecycleStore {
                     .map_err(driver)?;
                     if !linked {
                         session.abort_guarded().await.map_err(driver)?;
-                        return self.read_winner(&record).await;
+                        return self.read_winner(&record, session.operation_time()).await;
                     }
                 }
-                match self
+                let inserted = match self
                     .operations
                     .insert_one(&record)
                     .session(&mut session)
@@ -361,15 +327,18 @@ impl MongoAgentLifecycleStore {
                     Ok(_) => match transaction::commit_transaction(&mut session).await {
                         transaction::CommitOutcome::Committed => Ok(()),
                         transaction::CommitOutcome::Unknown(_) => {
-                            return self.read_winner(&record).await
+                            return self.read_winner(&record, session.operation_time()).await
                         }
                         transaction::CommitOutcome::Retry(error)
                         | transaction::CommitOutcome::Failed(error) => Err(error),
                     },
                     Err(error) => Err(error),
-                }
+                };
+                // A conflicting insert has seen the winner no later than this time.
+                (inserted, session.operation_time())
             } else {
-                self.operations.insert_one(&record).await.map(|_| ())
+                let inserted = self.operations.insert_one(&record).await.map(|_| ());
+                (inserted, None)
             };
         match inserted {
             Ok(_) => Ok(CreateResult::Created(record.id)),
@@ -377,7 +346,7 @@ impl MongoAgentLifecycleStore {
                 if is_duplicate_key(&error)
                     || error.contains_label("UnknownTransactionCommitResult") =>
             {
-                self.read_winner(&record).await
+                self.read_winner(&record, met_at).await
             }
             Err(error)
                 if (selection.is_some() || release.is_some())
@@ -387,22 +356,6 @@ impl MongoAgentLifecycleStore {
             }
             Err(error) => Err(driver(error).into()),
         }
-    }
-
-    async fn read_winner(
-        &self,
-        record: &LifecycleRecord,
-    ) -> Result<CreateResult, LifecycleCreateError> {
-        self.lookup_ingress(
-            &SubjectId::new(&record.owner),
-            &record.key,
-            &record.input.request,
-        )
-        .await?
-        .map(|existing| CreateResult::Existing(Box::new(existing)))
-        .ok_or_else(|| {
-            StoreError::Unavailable("lifecycle operation is not majority visible".into()).into()
-        })
     }
 
     pub(crate) async fn fail_fenced_creation(
