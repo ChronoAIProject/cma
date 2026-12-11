@@ -1,8 +1,8 @@
-import { useEffect, useEffectEvent, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { CmaWebClient } from '../api/client';
 import type { AppRoute } from '../routing/routes';
-import { sandboxLifecycleRead } from '../data/resourceAccess';
-import { useScheduledRead } from '../data/readScheduler';
+import { currentSandboxReadVersion, sandboxLifecycleRead } from '../data/resourceAccess';
+import { readOnce, useReadRuntime, watchRead, type ReadObservation } from '../data/readScheduler';
 import { publishToast, invalidateToasts } from '../state/toasts';
 import { sandboxHasParkedRuntimeUpdate } from './parkedRuntimeUpdate';
 import type { SandboxActionRequest } from './sandboxActionRequest';
@@ -19,41 +19,51 @@ export function useSandboxActionObservation(
   const sandboxId = request.action.sandboxId;
   const { scope } = request;
   const observing = enabled && !finished && request.phase === 'accepted';
-  const { observation, readFresh } = useScheduledRead({
-    ...sandboxLifecycleRead({
-      client,
-      sandboxId,
-      viewer: scope.viewerId,
-      epoch: scope.authEpoch,
-      enabled: observing,
-    }),
-    activity: 'pending',
-  });
-  const [receiptRead, setReceiptRead] = useState<{
-    key: string;
-    startedAt: number;
-    checked: boolean;
+  const runtime = useReadRuntime();
+  const [receipt, setReceipt] = useState<{
+    request: SandboxActionRequest;
+    observation: ReadObservation<Awaited<ReturnType<CmaWebClient['readSandbox']>>>;
   }>();
-  const verify = useEffectEvent((signal: AbortSignal) => {
-    const basis = { key: request.key, startedAt: Date.now() };
-    const checked = (confirmed: boolean) => {
-      if (!signal.aborted) setReceiptRead({ ...basis, checked: confirmed });
-    };
-    // A refused dispatch can leave an otherwise ready cache sample untouched.
-    void readFresh(signal).then(
-      () => checked(true),
-      () => checked(false),
-    );
-  });
   useEffect(() => {
     if (!observing) return;
+    // The same lifecycle query can already hold data or a request from before acceptance.
+    const acceptedAfter = currentSandboxReadVersion();
+    const read = {
+      ...sandboxLifecycleRead({
+        client,
+        sandboxId,
+        viewer: scope.viewerId,
+        epoch: scope.authEpoch,
+        enabled: true,
+      }),
+      activity: 'pending' as const,
+    };
     const lifetime = new AbortController();
-    verify(lifetime.signal);
-    return () => lifetime.abort();
-  }, [observing, request.key]);
+    const observer = watchRead(runtime, read, (observation) => {
+      if (observation.kind === 'ready' && (observation.result.readVersion ?? 0) <= acceptedAfter)
+        return;
+      setReceipt({ request, observation });
+    });
+    const refresh = () => {
+      if (!lifetime.signal.aborted) observer.refresh('mutation');
+    };
+    void readOnce(runtime, read, lifetime.signal).then(
+      (result) => {
+        if ((result.readVersion ?? 0) <= acceptedAfter) refresh();
+      },
+      (error: unknown) => {
+        if (error instanceof DOMException && error.name === 'AbortError') refresh();
+      },
+    );
+    return () => {
+      lifetime.abort();
+      observer.dispose();
+    };
+  }, [client, observing, request, runtime, sandboxId, scope.authEpoch, scope.viewerId]);
 
   useEffect(() => {
-    if (!observing || receiptRead?.key !== request.key) return;
+    if (!observing || receipt?.request !== request) return;
+    const { observation } = receipt;
     const settle = (complete: boolean) => {
       setFinished(true);
       onSettled(complete);
@@ -80,12 +90,7 @@ export function useSandboxActionObservation(
       }
       return;
     }
-    if (
-      observation.kind !== 'ready' ||
-      observation.refreshing ||
-      (!receiptRead.checked && (observation.result.observedAt ?? 0) <= receiptRead.startedAt)
-    )
-      return;
+    if (observation.kind !== 'ready' || observation.refreshing) return;
     const sandbox = observation.result.value;
     if (
       sandbox.status === (resume ? 'active' : 'paused') &&
@@ -120,17 +125,7 @@ export function useSandboxActionObservation(
         message: resume ? 'Resume request accepted.' : 'Pause request accepted.',
       });
     }
-  }, [
-    observing,
-    receiptRead,
-    observation,
-    onNavigate,
-    onSettled,
-    request.key,
-    resume,
-    sandboxId,
-    scope,
-  ]);
+  }, [observing, receipt, onNavigate, onSettled, request, resume, sandboxId, scope]);
 }
 
 export function SandboxActionObservation(props: {

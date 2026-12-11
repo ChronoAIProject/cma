@@ -142,34 +142,79 @@ it('cannot republish after a superseding scope withdraws the old operation', asy
   expect(screen.getByRole('status')).toBeEmptyDOMElement();
 });
 
-it('waits for a new observation when a cached terminal state precedes a hidden receipt', async () => {
+it.each([0, 60_000])(
+  'requires a fresh read for a hidden receipt after a %i ms clock rollback',
+  async (rollback) => {
+    const runtime = createReadRuntime();
+    const sandbox = sandboxFixture('paused');
+    const readSandbox = vi.fn(async () => sandbox);
+    const client = agentClient({ readSandbox });
+    await readOnce(
+      runtime,
+      sandboxLifecycleRead({
+        client,
+        sandboxId: sandbox.id,
+        viewer: scope.viewerId,
+        epoch: scope.authEpoch,
+        enabled: true,
+      }),
+    );
+    vi.setSystemTime(Date.now() - rollback);
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    const settled = vi.fn();
+    renderWithQueryClient(
+      <SandboxActionObservation client={client} request={request} enabled onSettled={settled} />,
+      { queryClient: runtime.queryClient },
+    );
+    fireEvent(document, new Event('visibilitychange'));
+    await tick();
+    expect(readSandbox).toHaveBeenCalledTimes(1);
+    expect(settled).not.toHaveBeenCalled();
+    await tick(1);
+    hidden.mockReturnValue(false);
+    fireEvent(document, new Event('visibilitychange'));
+    await tick();
+    expect(readSandbox).toHaveBeenCalledTimes(2);
+    expect(settled).toHaveBeenCalledExactlyOnceWith(true);
+  },
+);
+
+it('requires a Sandbox read started after acceptance even when an older request is in flight', async () => {
   const runtime = createReadRuntime();
-  const sandbox = sandboxFixture('paused');
-  const readSandbox = vi.fn(async () => sandbox);
+  const paused = sandboxFixture('paused');
+  let finish!: (sandbox: typeof paused) => void;
+  const readSandbox = vi
+    .fn<() => Promise<typeof paused>>()
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    )
+    .mockResolvedValue(sandboxFixture('pausing'));
   const client = agentClient({ readSandbox });
-  await readOnce(
+  const beforeReceipt = readOnce(
     runtime,
     sandboxLifecycleRead({
       client,
-      sandboxId: sandbox.id,
+      sandboxId: paused.id,
       viewer: scope.viewerId,
       epoch: scope.authEpoch,
       enabled: true,
     }),
   );
-  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  await tick();
+
   const settled = vi.fn();
   renderWithQueryClient(
     <SandboxActionObservation client={client} request={request} enabled onSettled={settled} />,
     { queryClient: runtime.queryClient },
   );
-  await tick();
-  expect(readSandbox).toHaveBeenCalledTimes(1);
-  expect(settled).not.toHaveBeenCalled();
-  await tick(1);
-  hidden.mockReturnValue(false);
-  fireEvent(document, new Event('visibilitychange'));
+  await act(async () => {
+    finish(paused);
+    await beforeReceipt;
+  });
   await tick();
   expect(readSandbox).toHaveBeenCalledTimes(2);
-  expect(settled).toHaveBeenCalledExactlyOnceWith(true);
+  expect(settled).not.toHaveBeenCalled();
 });

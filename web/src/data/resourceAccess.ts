@@ -129,6 +129,11 @@ export function useAccessibleSandbox(
 }
 
 const lifecycleTimeoutMs = 10_000;
+let sandboxReadVersion = 0;
+
+export function currentSandboxReadVersion() {
+  return sandboxReadVersion;
+}
 
 export function sandboxLifecycleSample(sandbox: SandboxDetail, awaitingReceipt = false) {
   const childrenChanging = sandbox.workspaces.some(
@@ -176,6 +181,7 @@ export function sandboxLifecycleRead({
     activity: 'idle',
     enabled,
     read: async (lifetime, _publish, prior) => {
+      const readVersion = ++sandboxReadVersion;
       const timeout = new AbortController();
       const timer = setTimeout(
         () => timeout.abort(new TimeoutError(lifecycleTimeoutMs)),
@@ -194,6 +200,7 @@ export function sandboxLifecycleRead({
         const expected = Math.max(prior?.expectedRevision ?? 0, receiptRevision?.() ?? 0);
         return {
           value: sandbox,
+          readVersion,
           ...sandboxLifecycleSample(sandbox, sandbox.revision < expected),
           expectedRevision: sandbox.revision < expected ? expected : undefined,
         };
