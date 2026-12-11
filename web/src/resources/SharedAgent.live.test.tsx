@@ -393,7 +393,7 @@ it('withdraws the shared view during a held access refresh after history refusal
   expect(test.onAccessChanged).toHaveBeenCalled();
   await userEvent.click(screen.getByRole('button', { name: 'Refresh access' }));
   expect(access).toHaveBeenCalledTimes(2);
-  expect(stream.aborted).toBe(true);
+  expect(stream?.aborted).toBe(true);
   expect(screen.getByRole('heading', { name: 'Opening Agent' })).toBeInTheDocument();
   expect(screen.queryByRole('heading', { name: detail.title })).not.toBeInTheDocument();
   expect(screen.queryByRole('textbox', { name: 'Message' })).not.toBeInTheDocument();
