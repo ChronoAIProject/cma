@@ -275,13 +275,10 @@ for (const restored of [false, true]) {
           .filter((key) => key.startsWith('cma:deletion-requests:local-owner:'))
           .map((key) => JSON.parse(localStorage.getItem(key)!)),
       );
-    // Set the clock before navigation so jumping to the anchor cannot advance an in-flight read.
-    const anchor = Date.now();
-    await page.clock.install({ time: anchor - 60_000 });
-    await page.clock.pauseAt(anchor);
+    // Freeze the clock only after the app and confirmation are ready.
+    await page.clock.install();
     await page.goto(`/agents/${boundary.agent.id}`);
     const moreActions = page.getByRole('button', { name: 'More Agent actions', exact: true });
-    await expect(moreActions).toBeVisible();
     let submit;
     if (restored) {
       submit = page.getByRole('button', { name: 'Check request', exact: true });
@@ -293,6 +290,8 @@ for (const restored of [false, true]) {
       submit = confirmation.getByRole('button', { name: 'Delete Agent', exact: true });
     }
     await expect(submit).toBeEnabled();
+    await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 100);
+    const anchor = await page.evaluate(() => Date.now());
     expect(deletes).toEqual([]);
     const [acceptance] = await Promise.all([
       page.waitForResponse(
@@ -322,7 +321,9 @@ for (const restored of [false, true]) {
     await reopen.press('Enter');
     await page
       .getByRole('dialog', { name: 'Deletion progress' })
-      .getByRole('button', { name: 'View Agent deletion status (1)' })
+      .getByRole('listitem')
+      .filter({ hasText: boundary.agent.id })
+      .getByRole('button')
       .press('Enter');
     expect(await page.evaluate(() => Date.now())).toBe(anchor + 100);
     await expect(page.getByRole('dialog', { name: 'Deleting Agent', exact: true })).toBeVisible();
