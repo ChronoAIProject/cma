@@ -1,5 +1,5 @@
 import { useAgentDetailRefresh, useAgentReload } from './detailRefresh';
-import { useHistoryPublication, useHistoryRetry, useOpenAgent } from './historyPublication';
+import { useHistoryPublication, useOpenAgent } from './historyPublication';
 import * as controlReadiness from './controlReadiness';
 import { useAgentTitle } from './useAgentTitle';
 import { usePreparationProgress } from './preparationProgress';
@@ -167,19 +167,6 @@ export function useAgentController(
     reload,
     pending,
   );
-  useHistoryRetry({
-    agentId,
-    client,
-    suspended,
-    historyUnavailable,
-    publishHistory,
-    setState,
-    stateRef,
-    actionAbortRef,
-    replayAbortRef,
-    hydration,
-    metadataVersion,
-  });
   const replayEnabled =
     !suspended &&
     agentId !== undefined &&

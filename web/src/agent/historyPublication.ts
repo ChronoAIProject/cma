@@ -72,105 +72,6 @@ export function retainCurrentMetadata(ready: ReadyAgent, current: AgentResourceS
     : ready;
 }
 
-/** Retrying unavailable history is independent of resource-triggered metadata refreshes. */
-export function useHistoryRetry({
-  agentId,
-  client,
-  suspended,
-  historyUnavailable,
-  publishHistory,
-  setState,
-  stateRef,
-  actionAbortRef,
-  replayAbortRef,
-  hydration,
-  metadataVersion,
-}: {
-  readonly agentId?: string;
-  readonly client: CmaWebClient;
-  readonly suspended: boolean;
-  readonly historyUnavailable: boolean;
-  readonly publishHistory: ReturnType<typeof useHistoryPublication>;
-  readonly setState: Dispatch<SetStateAction<AgentResourceState>>;
-  readonly stateRef: RefObject<AgentResourceState>;
-  readonly actionAbortRef: RefObject<AbortController | undefined>;
-  readonly replayAbortRef: RefObject<AbortController | undefined>;
-  readonly hydration: RefObject<ConversationHydration>;
-  readonly metadataVersion: RefObject<number>;
-}) {
-  const readRuntime = useReadRuntime();
-  const authority = useResourceAuthority();
-  useEffect(() => {
-    if (suspended || !historyUnavailable || agentId === undefined) return;
-    let failures = 0;
-    let fallback = 5000;
-    const metadataAtStart = metadataVersion.current;
-    const observer = watchRead(
-      readRuntime,
-      {
-        identity: [
-          authority.subject ?? null,
-          authority.epoch,
-          'manager',
-          'agent',
-          agentId,
-          'history-recovery',
-          resourceScopeId(client),
-        ],
-        resourceClass: 'conversation',
-        activity: 'pending',
-        enabled: true,
-        forgetOnDispose: true,
-        notBefore: agentReadRetryAt(stateRef.current) || Date.now() + 5000,
-        read: async (signal): Promise<ReadResult<OpeningRead>> => {
-          try {
-            return openingResult({
-              kind: 'ready',
-              ready: await loadAgent(client, agentId, signal),
-            });
-          } catch (error) {
-            signal.throwIfAborted();
-            if (transientReadFailure(error)) {
-              fallback = Math.min(fallback * 2, 30000);
-              const next = rateLimitDelay(error, fallback, ++failures);
-              return openingResult({ kind: 'retrying' }, Date.now() + next);
-            }
-            return openingResult({ kind: 'failed', error });
-          }
-        },
-      },
-      (observation) => {
-        if (observation.kind !== 'ready' || observation.refreshing) return;
-        const value = observation.result.value;
-        if (value.kind === 'ready') {
-          publishHistory(value.ready, false, metadataVersion.current !== metadataAtStart);
-        } else if (value.kind === 'failed') {
-          actionAbortRef.current?.abort();
-          replayAbortRef.current?.abort();
-          hydration.current.reset();
-          setState(agentReadFailure(value.error));
-        }
-      },
-    );
-    return () => observer.dispose();
-  }, [
-    agentId,
-    client,
-    historyUnavailable,
-    publishHistory,
-    setState,
-    stateRef,
-    suspended,
-    metadataVersion,
-    actionAbortRef,
-    replayAbortRef,
-    hydration,
-    readRuntime,
-    authority.subject,
-    authority.epoch,
-  ]);
-}
-
 type OpeningRead =
   | { readonly kind: 'partial'; readonly ready: ReadyAgent; readonly preserveEmpty: boolean }
   | { readonly kind: 'ready'; readonly ready: ReadyAgent }
@@ -179,8 +80,13 @@ type OpeningRead =
       readonly detail: ReadyAgent['detail'];
       readonly workspace: ReadyAgent['workspace'];
     }
-  | { readonly kind: 'failed'; readonly error: unknown; readonly retryAt?: number }
-  | { readonly kind: 'retrying' };
+  | {
+      readonly kind: 'failed';
+      readonly error: unknown;
+      readonly retryAt?: number;
+      readonly failures: number;
+      readonly repairHistory: boolean;
+    };
 
 function openingResult(value: OpeningRead, retryAt?: number): ReadResult<OpeningRead> {
   return {
@@ -250,17 +156,16 @@ export function useOpenAgent({
       return;
 
     const retained = stateRef.current;
+    const repairing = retained.status === 'ready' && retained.historyUnavailable === true;
     const reopening =
       retained.status === 'ready' && !retained.historyLoading && !retained.historyUnavailable;
-    hydration.current.reset(reopening ? retained.conversation : undefined);
+    if (!repairing) hydration.current.reset(reopening ? retained.conversation : undefined);
     if (reopening) liveCursorRef.current = retained.conversation.cursor;
     setActionError(undefined);
     setStreamError(undefined);
     setPending(undefined);
     const metadataAtStart = metadataVersion.current;
-    let failures = 0;
     let delivered: OpeningRead | undefined;
-    const observerDispose: { current?: () => void } = {};
     const observer = watchRead(
       readRuntime,
       {
@@ -270,7 +175,7 @@ export function useOpenAgent({
           'manager',
           'agent',
           agentId,
-          reopening ? 'reopen-metadata' : 'initial-load',
+          reopening ? 'reopen-metadata' : repairing ? 'history-recovery' : 'initial-load',
           resourceScopeId(client),
           revision,
           lineage?.workspaceId ?? (reopening ? retained.workspace.id : null),
@@ -281,12 +186,23 @@ export function useOpenAgent({
         activity: 'pending',
         enabled: true,
         forgetOnDispose: true,
-        notBefore: agentReadRetryAt(retained),
-        read: async (signal, publish): Promise<ReadResult<OpeningRead>> => {
+        notBefore: agentReadRetryAt(retained) || (repairing ? Date.now() + 5000 : undefined),
+        read: async (signal, publish, previous): Promise<ReadResult<OpeningRead>> => {
+          const last = previous?.value;
+          const repairHistory =
+            repairing ||
+            (last?.kind === 'failed' && last.repairHistory) ||
+            (last?.kind === 'ready' && last.ready.historyUnavailable === true);
+          const failures = last?.kind === 'failed' ? last.failures + 1 : 1;
           const operation = new AbortController();
           const lifetime = AbortSignal.any([signal, operation.signal]);
+          let partial = false;
+          const publishPartial = (ready: ReadyAgent, preserveEmpty: boolean) => {
+            partial = true;
+            publish({ kind: 'partial', ready, preserveEmpty });
+          };
           try {
-            if (reopening) {
+            if (reopening && !repairHistory) {
               const { detail, workspace } = await reopenAgent(client, retained, lifetime, lineage);
               return openingResult({ kind: 'reopened', detail, workspace });
             }
@@ -294,19 +210,39 @@ export function useOpenAgent({
               client,
               agentId,
               lifetime,
-              true,
-              (ready) => publish({ kind: 'partial', ready, preserveEmpty: false }),
+              !repairHistory,
+              repairHistory ? undefined : (ready) => publishPartial(ready, false),
               lineage,
-              (ready) => publish({ kind: 'partial', ready, preserveEmpty: true }),
+              repairHistory ? undefined : (ready) => publishPartial(ready, true),
             );
-            return openingResult({ kind: 'ready', ready });
+            return openingResult(
+              { kind: 'ready', ready },
+              ready.historyUnavailable ? Date.now() + 5000 : undefined,
+            );
           } catch (error) {
             signal.throwIfAborted();
             operation.abort();
-            const retryAt = transientReadFailure(error)
-              ? Date.now() + retrySchedule(error, ++failures).next
-              : undefined;
-            return openingResult({ kind: 'failed', error, retryAt }, retryAt);
+            let retryAt: number | undefined;
+            if (transientReadFailure(error)) {
+              const delay = repairHistory
+                ? rateLimitDelay(
+                    error,
+                    Math.min(5000 * 2 ** Math.min(failures, 3), 30_000),
+                    failures,
+                  )
+                : retrySchedule(error, failures).next;
+              retryAt = Date.now() + delay;
+            }
+            return openingResult(
+              {
+                kind: 'failed',
+                error,
+                retryAt,
+                failures,
+                repairHistory: repairHistory || partial || reopening,
+              },
+              retryAt,
+            );
           }
         },
       },
@@ -321,7 +257,8 @@ export function useOpenAgent({
             publishHistory(value.ready, value.preserveEmpty, preserveMetadata);
             break;
           case 'ready':
-            loaded.current = { client, agentId, revision, lineage };
+            if (!value.ready.historyUnavailable)
+              loaded.current = { client, agentId, revision, lineage };
             publishHistory(value.ready, false, preserveMetadata);
             break;
           case 'reopened':
@@ -337,7 +274,6 @@ export function useOpenAgent({
             const retained = retainHistoryOnFailure(value.error, stateRef.current, agentId);
             if (retained?.status === 'ready') {
               setState({ ...retained, historyRetryAt: value.retryAt });
-              observerDispose.current?.();
               break;
             }
             actionAbortRef.current?.abort();
@@ -349,13 +285,6 @@ export function useOpenAgent({
         }
       },
     );
-    observerDispose.current = observer.dispose;
-    if (
-      stateRef.current.status === 'ready' &&
-      stateRef.current.historyUnavailable &&
-      delivered?.kind === 'failed'
-    )
-      observer.dispose();
     return observer.dispose;
   }, [
     agentId,
