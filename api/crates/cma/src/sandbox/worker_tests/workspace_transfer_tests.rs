@@ -141,7 +141,7 @@ async fn owned(
     let mut workspace = crate::store::agent_access_fixtures::workspace(&parent, "transfer");
     workspace.id = prepared.workspaces[0].id.clone();
     workspace.profile = prepared.plan.workspaces[0].profile.clone();
-    workspace.origin = WorkspaceOrigin::Manual;
+    workspace.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
     workspace.name = "workspace".into();
     workspace.path = "/home/cma/workspace".into();
     workspace.source = layer2_core::sandbox::WorkspaceSource::Empty;
