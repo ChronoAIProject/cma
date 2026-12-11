@@ -1,5 +1,5 @@
 import { ApiError, TimeoutError, raceWithAbortSignal } from '@cma/client';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { resourceScopeId, useResourceAuthority } from '../data/resourceQuery';
 import { sandboxLifecycleRead, sandboxLifecycleSample } from '../data/resourceAccess';
 import {
@@ -122,34 +122,22 @@ export function useSandboxInput(
   const operationId = queueWhileStarting ? bootstrap?.operationId : undefined;
   const workspaceId = queueWhileStarting ? bootstrap?.workspaceId : undefined;
   const bootstrapSandboxId = queueWhileStarting ? bootstrap?.sandboxId : undefined;
-  const scope = useMemo<LifecycleScope | undefined>(
-    () =>
-      agentId !== undefined && sandboxId !== undefined
-        ? {
-            client,
-            agentId,
-            sandboxId,
-            owner,
-            queueWhileReviving,
-            bootstrap:
-              operationId !== undefined &&
-              workspaceId !== undefined &&
-              bootstrapSandboxId !== undefined
-                ? { operationId, workspaceId, sandboxId: bootstrapSandboxId }
-                : undefined,
-          }
-        : undefined,
-    [
-      agentId,
-      sandboxId,
-      client,
-      owner,
-      queueWhileReviving,
-      operationId,
-      workspaceId,
-      bootstrapSandboxId,
-    ],
-  );
+  const scope =
+    agentId !== undefined && sandboxId !== undefined
+      ? {
+          client,
+          agentId,
+          sandboxId,
+          owner,
+          queueWhileReviving,
+          bootstrap:
+            operationId !== undefined &&
+            workspaceId !== undefined &&
+            bootstrapSandboxId !== undefined
+              ? { operationId, workspaceId, sandboxId: bootstrapSandboxId }
+              : undefined,
+        }
+      : undefined;
   const enabled = scope !== undefined && authority.enabled && !authority.session?.aborted;
 
   const parent = useScheduledRead({
@@ -205,19 +193,12 @@ export function useSandboxInput(
     },
   };
   const proof = useScheduledRead(descriptor);
-  const parentObservation = useMemo(
-    () => inputObservation(parent.observation),
-    [parent.observation],
-  );
-  const observation = needsScopedProof ? proof.observation : parentObservation;
-  const sample =
-    observation.kind === 'ready'
-      ? observation.result
-      : observation.kind === 'error'
-        ? observation.retained
-        : undefined;
-  const value = sample?.value;
-  const [expired, setExpired] = useState<ReadResult<SandboxReadValue>>();
+  const observation = needsScopedProof ? proof.observation : parent.observation;
+  const scoped = retainedSample(proof.observation);
+  const ordinary = retainedSample(parent.observation);
+  const sample = needsScopedProof ? scoped : ordinary;
+  const value = needsScopedProof ? scoped?.value : ordinary && inputValue(ordinary.value);
+  const [expired, setExpired] = useState<typeof sample>();
   useEffect(() => {
     if (!sample || sample.expiresAt === undefined) return;
     const remaining = (sample.expiresAt ?? Infinity) - performance.now();
@@ -254,21 +235,9 @@ function inputValue(sandbox: SandboxDetail): SandboxReadValue {
   return { sandbox, bootstrapAllowed: false, revivalAllowed: false };
 }
 
-function inputObservation(
-  observation: ReadObservation<SandboxDetail>,
-): ReadObservation<SandboxReadValue> {
-  if (observation.kind === 'ready') {
-    const { result } = observation;
-    return { ...observation, result: { ...result, value: inputValue(result.value) } };
-  }
-  if (observation.kind === 'error') {
-    const { retained } = observation;
-    return {
-      ...observation,
-      retained: retained && { ...retained, value: inputValue(retained.value) },
-    };
-  }
-  return observation;
+function retainedSample<T>(observation: ReadObservation<T>): ReadResult<T> | undefined {
+  if (observation.kind === 'ready') return observation.result;
+  if (observation.kind === 'error') return observation.retained;
 }
 
 function resourceAvailabilityFor(
