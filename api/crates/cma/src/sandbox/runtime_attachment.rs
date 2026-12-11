@@ -2,9 +2,7 @@ use std::sync::Arc;
 
 use layer2_core::sandbox::store::SandboxStore;
 
-use layer2_core::sandbox::{
-    RetainedRuntimeHydrator, RuntimeBinding, Sandbox, SandboxStatus,
-};
+use layer2_core::sandbox::{RetainedRuntimeHydrator, RuntimeBinding, Sandbox, SandboxStatus};
 use layer3_adapter::{
     AdapterError, RuntimeAdoptionRequest, RuntimeHandle, RuntimeInspection, RuntimeObservation,
     RuntimeStatus, RuntimeStatusRequest, SandboxAdapter, SandboxSpec,
