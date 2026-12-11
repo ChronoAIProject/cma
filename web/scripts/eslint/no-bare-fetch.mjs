@@ -7,6 +7,7 @@ import { findVariable, getPropertyName } from '@eslint-community/eslint-utils';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const baseline = JSON.parse(readFileSync(new URL('./bare-fetch-baseline.json', import.meta.url)));
 const hosts = new Set(['window', 'globalThis', 'self']);
+const hostMembers = new Set([...hosts, 'top', 'parent', 'frames']);
 const ignored = new Set(['parent', 'loc', 'range', 'raw', 'start', 'end']);
 
 for (const { file } of baseline) {
@@ -44,18 +45,30 @@ function bindingWrite(source, reference) {
   const { identifier, writeExpr } = reference;
   const properties = [];
   let target = identifier;
-  while (target.parent?.type === 'Property' && target.parent.value === target) {
+  let fallback;
+  for (;;) {
+    if (target.parent?.type === 'AssignmentPattern' && target.parent.left === target) {
+      fallback = target.parent.right;
+      target = target.parent;
+    }
     const property = target.parent;
+    if (property?.type !== 'Property' || property.value !== target) break;
     if (property.parent?.type !== 'ObjectPattern') return undefined;
     properties.unshift(getPropertyName(property, source.getScope(property)));
     target = property.parent;
   }
   const parent = target.parent;
   if (
+    target.type === 'AssignmentPattern' &&
+    properties.length === 0 &&
+    source.getScope(target).variableScope.block.params?.includes(target)
+  )
+    return { node: target, input: fallback, properties };
+  if (
     (parent?.type === 'VariableDeclarator' && parent.id === target) ||
     (parent?.type === 'AssignmentExpression' && parent.operator === '=' && parent.left === target)
   )
-    return { node: parent, input: writeExpr, properties };
+    return { node: parent, input: writeExpr, properties, fallback };
   return undefined;
 }
 
@@ -70,7 +83,48 @@ function enclosingStatement(node) {
   return current;
 }
 
-function nativeHost(source, node, seen = new Set()) {
+function directCalls(source, scope, enclosing) {
+  const fn = scope.block;
+  const declarator = fn.parent;
+  if (declarator?.type !== 'VariableDeclarator' || declarator.id.type !== 'Identifier')
+    return undefined;
+  if (declarator.parent.kind !== 'const') return undefined;
+  const binding = findVariable(enclosing, declarator.id);
+  if (!binding) return undefined;
+  const reads = binding.references.filter((reference) => reference.isRead());
+  if (!reads.length) return undefined;
+  const calls = reads.map(({ identifier }) => identifier.parent);
+  return calls.every(
+    (call, index) =>
+      call?.type === 'CallExpression' &&
+      call.callee === reads[index].identifier &&
+      functionScope(source, call) === enclosing,
+  )
+    ? calls
+    : undefined;
+}
+
+function sameSequence(write, use) {
+  const statement = enclosingStatement(write);
+  if (
+    !(write.type === 'VariableDeclarator' && statement.type === 'VariableDeclaration') &&
+    !(statement.type === 'ExpressionStatement' && statement.expression === write)
+  )
+    return false;
+  let next = statement;
+  while (
+    next.parent?.type === 'BlockStatement' &&
+    ['BlockStatement', 'Program'].includes(next.parent.parent?.type)
+  )
+    next = next.parent;
+  // Walk outward through only unconditional blocks. A branch or loop may not run.
+  return (
+    next.parent === enclosingStatement(use).parent ||
+    statement.parent === enclosingStatement(use).parent
+  );
+}
+
+function nativeHost(source, node, seen = new Set(), use = node) {
   if (!node) return false;
   if (
     [
@@ -82,9 +136,12 @@ function nativeHost(source, node, seen = new Set()) {
     ].includes(node.type)
   )
     return nativeHost(source, node.expression, seen);
+  if (node.type === 'ConditionalExpression')
+    return nativeHost(source, node.consequent, seen) || nativeHost(source, node.alternate, seen);
+  if (node.type === 'SequenceExpression') return nativeHost(source, node.expressions.at(-1), seen);
   if (node.type === 'MemberExpression') {
     return (
-      hosts.has(getPropertyName(node, source.getScope(node))) &&
+      hostMembers.has(getPropertyName(node, source.getScope(node))) &&
       nativeHost(source, node.object, seen)
     );
   }
@@ -93,31 +150,27 @@ function nativeHost(source, node, seen = new Set()) {
   if (!variable?.defs.length) return hosts.has(node.name);
   if (seen.has(variable)) return false;
 
-  const scope = functionScope(source, node);
-  const block = enclosingStatement(node).parent;
+  const scope = functionScope(source, use);
+  const definition = functionScope(source, variable.defs[0].name);
+  if (scope !== definition && use === node) {
+    const calls = directCalls(source, scope, definition);
+    if (calls) return calls.some((call) => nativeHost(source, node, seen, call));
+  }
   const writes = variable.references.filter((ref) => ref.isWrite()).reverse();
   seen.add(variable);
   try {
     for (const reference of writes) {
       const write = bindingWrite(source, reference);
-      if (!write?.input) continue;
+      if (!write || (!write.input && !write.fallback)) continue;
       const sameScope = functionScope(source, write.node) === scope;
-      if (sameScope && write.node.range[1] > node.range[0]) continue;
+      if (sameScope && write.node.range[0] > use.range[0]) continue;
+      if (nativeHost(source, write.fallback, seen)) return true;
       if (
-        write.properties.every((name) => hosts.has(name)) &&
+        write.properties.every((name) => hostMembers.has(name)) &&
         nativeHost(source, write.input, seen)
       )
         return true;
-      // A direct assignment in the same sequence replaces earlier writes.
-      // A conditional or closure write may leave the earlier value reachable.
-      const statement = enclosingStatement(write.node);
-      if (
-        sameScope &&
-        statement.parent === block &&
-        ((write.node.type === 'VariableDeclarator' && statement.type === 'VariableDeclaration') ||
-          (statement.type === 'ExpressionStatement' && statement.expression === write.node))
-      )
-        return false;
+      if (sameScope && sameSequence(write.node, use)) return false;
     }
     return false;
   } finally {
