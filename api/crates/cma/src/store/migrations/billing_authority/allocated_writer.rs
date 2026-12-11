@@ -40,10 +40,8 @@ pub(super) async fn command(arguments: &[String]) -> Result<Value> {
         ["--migration-status", ID] => false,
         ["--migration-prepare", ID] | ["--migration-promote", ID, _] => true,
         ["--print-migration-role", ID] => {
-            return Ok(
-                serde_json::to_value(role(&super::super::migration_database_name()?, true))
-                    .map_err(|_| "allocated writer role encoding")?,
-            );
+            return serde_json::to_value(role(&super::super::migration_database_name()?, true))
+                .map_err(|_| "allocated writer role encoding");
         }
         _ => return Err("invalid allocated writer migration invocation"),
     };
