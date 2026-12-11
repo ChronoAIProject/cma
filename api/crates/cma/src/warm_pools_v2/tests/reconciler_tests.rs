@@ -698,3 +698,50 @@ async fn ordinary_prepare_pass_settles_a_replaced_definition() {
     assert_eq!(result, PoolStep::Activated);
     assert_eq!(harness.control.state().reconciles, 0);
 }
+
+#[tokio::test]
+async fn an_older_zero_cannot_settle_a_later_resize() {
+    let harness = Harness::new();
+    harness.store.seed_lane_releases(NOW).await.unwrap();
+    let mut row = target(
+        WarmPoolLane::Agent,
+        WarmPoolMode::LaneDefault,
+        WarmPoolStatus::Preparing,
+        9,
+        0,
+    );
+    let id = row.target.pool_id.clone();
+    row.target.operator_replicas = Some(0);
+    row.last_op_fence = 3;
+    harness.control.provide(&id, 0, 0);
+    {
+        let mut state = harness.control.state();
+        let cached = state.pools.get_mut(&id).unwrap();
+        cached.binding = row.binding.clone();
+        cached.op_fence = 1;
+        let mut live = cached.clone();
+        live.ready = 1;
+        live.op_fence = 2;
+        state.live_pools.insert(id.clone(), live);
+    }
+    harness.store.insert(row);
+    let worker = harness.reconciler();
+    step(&harness, &worker, &id, NOW).await;
+    assert_eq!(
+        harness.store.target(&id).target.status,
+        WarmPoolStatus::Preparing,
+        "an earlier zero cannot settle the current resize"
+    );
+    harness
+        .control
+        .state()
+        .live_pools
+        .get_mut(&id)
+        .unwrap()
+        .ready = 0;
+    assert_eq!(
+        step(&harness, &worker, &id, NOW).await,
+        PoolStep::Activated,
+        "a live-confirmed zero can retain an older provider fence"
+    );
+}

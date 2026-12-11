@@ -251,3 +251,59 @@ async fn settlement_waits_for_the_exact_binding_and_zero_ready() {
     );
     f.db.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn an_older_zero_must_be_confirmed_on_the_live_binding() {
+    let f = Fixture::start().await;
+    f.seed_serving().await;
+    let id = created(&f, 2500, "A").await;
+    let id = &id;
+    f.disable(id).await;
+    f.reconcile(id).await;
+    let earlier_zero = f.control.state().pools[id].clone();
+    assert_eq!(earlier_zero.desired, 0);
+    assert_eq!(created(&f, 2500, "enable-A").await, *id);
+    f.reconcile(id).await;
+    assert_eq!(f.control.state().pools[id].desired, 2);
+    created(&f, 3500, "B").await;
+    f.reconcile(id).await;
+    let record = f.store.pool_target(id).await.unwrap().unwrap();
+    let lanes = [f.lane().await];
+    let worker = controller(&f);
+    {
+        let mut state = f.control.state();
+        let mut live = state.pools[id].clone();
+        assert_eq!(live.desired, 0);
+        assert_eq!(live.binding, earlier_zero.binding);
+        assert!(live.op_fence > earlier_zero.op_fence);
+        live.ready = 1;
+        state.live_pools.insert(id.clone(), live);
+        state.pools.insert(id.clone(), earlier_zero);
+    }
+    worker
+        .reconcile(&record, &lanes, MEMBER, now_ms())
+        .await
+        .unwrap();
+    assert_eq!(
+        f.store
+            .pool_target(id)
+            .await
+            .unwrap()
+            .unwrap()
+            .target
+            .status,
+        WarmPoolStatus::Preparing,
+        "an earlier zero cannot settle the current resize"
+    );
+    // No-op reconciles legitimately keep the lower provider fence.
+    f.control.state().live_pools.get_mut(id).unwrap().ready = 0;
+    assert_eq!(
+        worker
+            .reconcile(&record, &lanes, MEMBER, now_ms())
+            .await
+            .unwrap(),
+        PoolStep::Activated
+    );
+    f.db.drop().await.unwrap();
+}

@@ -300,6 +300,11 @@ pub(crate) trait PoolControl: Send + Sync {
         pool_id: &str,
         binding: Option<&NativePoolBinding>,
     ) -> Option<PoolObservation>;
+    /// Confirm an older watch sample against the live, exact provider resources.
+    async fn confirm_bound_zero(
+        &self,
+        binding: &NativePoolBinding,
+    ) -> Result<bool, WarmPoolV2Error>;
     /// Notified when the watch cache changes; `None` when the provider has no cache.
     fn changed(&self) -> Option<Arc<Notify>>;
     /// Wait up to `budget` for the initial cache sync; `false` when still syncing.

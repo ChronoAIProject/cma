@@ -51,6 +51,16 @@ impl PoolControl for Layer3PoolControlBridge {
         })
     }
 
+    async fn confirm_bound_zero(
+        &self,
+        binding: &NativePoolBinding,
+    ) -> Result<bool, WarmPoolV2Error> {
+        self.inner
+            .confirm_bound_zero(binding)
+            .await
+            .map_err(|error| WarmPoolV2Error::Source(error.to_string()))
+    }
+
     fn changed(&self) -> Option<Arc<Notify>> {
         self.inner.watch_changed()
     }

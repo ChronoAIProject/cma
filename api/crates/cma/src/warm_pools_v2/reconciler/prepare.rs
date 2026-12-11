@@ -50,11 +50,7 @@ impl PoolTargetReconciler {
                 return Ok(PoolStep::Steady);
             }
             let selected = lane.active_default_pool_id.as_deref() == Some(id);
-            let disabled = target.operator_replicas == Some(0)
-                && target.target_replicas == 0
-                && observed.ready_replicas == 0
-                && observed.matches_binding;
-            if !selected && !disabled {
+            if !selected && !self.replaced_at_zero(record, observed).await? {
                 return Ok(PoolStep::Steady);
             }
             Some(selected)
@@ -70,5 +66,28 @@ impl PoolTargetReconciler {
             expected_selected,
         )
         .await
+    }
+
+    async fn replaced_at_zero(
+        &self,
+        record: &PoolTargetRecord,
+        observed: PoolObservation,
+    ) -> Result<bool, WarmPoolV2Error> {
+        let Some(binding) = record.binding.as_ref() else {
+            return Ok(false);
+        };
+        if record.target.operator_replicas != Some(0)
+            || record.target.target_replicas != 0
+            || observed.ready_replicas != 0
+            || !observed.matches_binding
+        {
+            return Ok(false);
+        }
+        match observed.op_fence {
+            Some(fence) if fence >= record.last_op_fence => Ok(fence == record.last_op_fence),
+            // An unchanged reconcile may retain an older provider fence. A stale
+            // zero from before a resize can carry that same fence. Read the live pair.
+            _ => self.control.confirm_bound_zero(binding).await,
+        }
     }
 }

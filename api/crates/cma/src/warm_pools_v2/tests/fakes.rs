@@ -9,7 +9,7 @@ use layer2_core::warm_pool::{
 };
 use layer3_adapter::agent_sandbox::{
     NativePoolBinding, NativePoolConfiguration, NativePoolPodPolicy, NativePoolSpec,
-    PoolReconcileTrace, PoolWriteDecision, ProviderWrite,
+    PoolReconcileTrace, ProviderWrite,
 };
 use layer3_adapter::{HomeVolumePolicy, RuntimeImage};
 use sha2::{Digest, Sha256};
@@ -25,6 +25,8 @@ use super::super::release_controller::LaneReleaseController;
 use super::super::release_source::{DesiredLaneRelease, ReleaseCapacity, ReleaseDesiredSource};
 use super::super::scheduler::ReconcileScheduler;
 use super::fake_store::{record_for, FakeStore};
+
+mod control;
 
 pub(super) const MEMBER: &str = "cma-0";
 
@@ -148,6 +150,7 @@ pub(super) struct ProviderPool {
 #[derive(Default)]
 pub(super) struct ControlState {
     pub(super) pools: HashMap<String, ProviderPool>,
+    pub(super) live_pools: HashMap<String, ProviderPool>,
     pub(super) templates: HashSet<String>,
     pub(super) reconciles: usize,
     pub(super) retires: usize,
@@ -195,55 +198,6 @@ impl FakeControl {
     pub(super) fn set_ready(&self, pool_id: &str, ready: u32) {
         self.state().pools.get_mut(pool_id).unwrap().ready = ready;
     }
-
-    /// One provider reconcile, decided and applied without holding.
-    fn apply(
-        &self,
-        request: &PoolReconcile,
-        trace: &mut PoolReconcileTrace,
-    ) -> Result<NativePoolBinding, PoolControlError> {
-        let mut state = self.state();
-        state.reconciles += 1;
-        if let Some(reason) = state.unavailable.clone() {
-            return Err(PoolControlError::Unavailable(reason));
-        }
-        if let Some(observed_fence) = state
-            .pools
-            .get(&request.pool_id)
-            .map(|pool| pool.op_fence)
-            .filter(|fence| *fence > request.op_fence)
-        {
-            trace.pool = Some(PoolWriteDecision::RefusedStaleFence {
-                pool_uid: None,
-                held_fence: request.op_fence,
-                observed_fence,
-            });
-            return Err(PoolControlError::Superseded);
-        }
-        if let Some(create) = state.unanswered {
-            trace.writes_attempted.push(create);
-            trace.creates_unanswered.push(create);
-            return Err(PoolControlError::Unavailable("create unanswered".into()));
-        }
-        // An absent pool is created with its template; an existing one is patched.
-        if state.pools.contains_key(&request.pool_id) {
-            trace.writes_attempted.push(ProviderWrite::PoolPatch);
-        } else {
-            if !state.templates.contains(&request.pool_id) {
-                trace.writes_attempted.push(ProviderWrite::TemplateCreate);
-            }
-            trace.writes_attempted.push(ProviderWrite::PoolCreate);
-        }
-        trace.pool = Some(PoolWriteDecision::Written { pool_uid: None });
-        let pool = state.pools.entry(request.pool_id.clone()).or_default();
-        pool.desired = request.target_replicas;
-        pool.ready = pool.ready.min(request.target_replicas);
-        pool.op_fence = request.op_fence;
-        let applied = binding(&request.configuration);
-        pool.binding = Some(applied.clone());
-        state.templates.insert(request.pool_id.clone());
-        Ok(applied)
-    }
 }
 
 #[async_trait]
@@ -261,6 +215,20 @@ impl PoolControl for FakeControl {
             deleting: pool.deleting,
             op_fence: Some(pool.op_fence),
         })
+    }
+
+    async fn confirm_bound_zero(
+        &self,
+        binding: &NativePoolBinding,
+    ) -> Result<bool, WarmPoolV2Error> {
+        let state = self.state();
+        let pool = state
+            .live_pools
+            .get(&binding.config_sha256)
+            .or_else(|| state.pools.get(&binding.config_sha256));
+        Ok(pool.is_some_and(|p| {
+            p.binding.as_ref() == Some(binding) && !p.deleting && p.desired == 0 && p.ready == 0
+        }))
     }
 
     fn changed(&self) -> Option<Arc<Notify>> {

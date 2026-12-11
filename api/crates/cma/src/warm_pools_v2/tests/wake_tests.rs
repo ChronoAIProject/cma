@@ -16,6 +16,7 @@ use tokio::time::{sleep, timeout, Instant};
 use super::super::cold::ColdPools;
 use super::super::ports::{
     PoolControl, PoolControlError, PoolObservation, PoolReconcile, PoolRemoval, PoolStore,
+    WarmPoolV2Error,
 };
 use super::super::reconciler::PoolTargetReconciler;
 use super::super::release_controller::{LaneReleaseController, LANE_SAFETY_TICK};
@@ -87,6 +88,13 @@ impl PoolControl for ChangesDuringPass {
                 .notify_waiters();
         }
         observed
+    }
+
+    async fn confirm_bound_zero(
+        &self,
+        binding: &NativePoolBinding,
+    ) -> Result<bool, WarmPoolV2Error> {
+        self.inner.confirm_bound_zero(binding).await
     }
 
     fn changed(&self) -> Option<Arc<Notify>> {
