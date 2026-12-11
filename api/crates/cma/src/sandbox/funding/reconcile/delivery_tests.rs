@@ -100,6 +100,32 @@ async fn c6_delivery_revalidates_owner_runtime_sandbox_revision_and_account_revi
         .await
         .unwrap());
 
+    let organization = OwnerRef {
+        kind: OwnerKind::Organization,
+        ..owner.clone()
+    };
+    let mut organization_standing = standing(&organization, now, now + 90_000);
+    organization_standing.account_ref = "synthetic-other-kind-account".into();
+    let wrong_kind_intent = HoldIntent {
+        account_ref: organization_standing.account_ref.clone(),
+        ..intent.clone()
+    };
+    let wrong_kind_reference = ObservationRef {
+        account_record_id: identity(&organization),
+        observed_at_ms: organization_standing.observed_at_ms,
+    };
+    replies.lock().unwrap().push_back(organization_standing);
+    authority.refresh(&organization, None).await.unwrap();
+    assert!(wrong_kind_intent.matches_runtime(&sandbox, &wrong_kind_intent, now));
+    assert!(authority
+        .is_current_hold(
+            &wrong_kind_reference.account_record_id,
+            wrong_kind_reference.observed_at_ms,
+            &wrong_kind_intent,
+        )
+        .await
+        .unwrap());
+
     let worker = StandingReconciler::new(Arc::new(NoopFundingAdapter), authority, None);
     let records = worker.records();
     let control = RecordingControl::default();
@@ -147,6 +173,11 @@ async fn c6_delivery_revalidates_owner_runtime_sandbox_revision_and_account_revi
             },
         ),
         ("runtime owner mismatch", foreign_intent, foreign_reference),
+        (
+            "runtime owner kind mismatch",
+            wrong_kind_intent,
+            wrong_kind_reference,
+        ),
         ("current", intent.clone(), reference),
     ] {
         let mut record = Record::new(outdated, outdated_ref, now_secs).unwrap();
