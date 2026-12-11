@@ -81,12 +81,12 @@ jobs:
                   image = "ghcr.io/" + repo + ":" + version
                   subprocess.run(["docker", "pull", image], check=True)
                   script = """
-                  find /usr/share/fonts -type d -exec touch -m -d "@$1" {} +
+                  find /usr/share/fonts /usr/local/share/fonts -type d -exec touch -m -d "@$1" {} +
                   SOURCE_DATE_EPOCH=0 dpkg-reconfigure -fnoninteractive fontconfig >&2
-                  tar -C / -cf - var/cache/fontconfig
-                  grep -nE 'fc-cache|HOME|runuser|su ' /var/lib/dpkg/info/fontconfig.postinst >&2
-                  find /usr/share/fonts -type d -exec touch -m -d @0 {} +
+                  find /usr/share/fonts /usr/local/share/fonts -type d -exec touch -m -d @0 {} +
+                  SOURCE_DATE_EPOCH=0 fc-cache --system-only --force
                   fc-match sans-serif >&2
+                  tar -C / -cf - var/cache/fontconfig
                   """
                   stamp = "1000000001" if version == os.environ["BEFORE"] else "1100000123"
                   result = subprocess.run(["docker","run","--rm","--user","0","--network","none",
