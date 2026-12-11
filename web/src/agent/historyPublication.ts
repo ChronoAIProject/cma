@@ -87,7 +87,7 @@ export function useOpenAgent({
     | undefined
   >(undefined);
   useEffect(() => {
-    if (suspended) return;
+    if (suspended || !authority.enabled) return;
     setPending(undefined);
     if (agentId === undefined) {
       loaded.current = undefined;
@@ -235,6 +235,7 @@ export function useOpenAgent({
     return observer.dispose;
   }, [
     agentId,
+    authority.enabled,
     authority.epoch,
     authority.subject,
     viewerId,
