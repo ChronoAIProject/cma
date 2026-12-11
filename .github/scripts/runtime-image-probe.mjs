@@ -12,7 +12,7 @@ import { pathToFileURL } from 'node:url';
 import { assertInstallReceipt, assertReadiness, bootstrapPath, bootstrapRequest, negotiatedStatus,
   requestHttp, responseJson } from './runtime-bootstrap-probe.mjs';
 import { githubProxyProbe } from './runtime-github-probe.mjs';
-import { assertPublicHomeSeed, homeSnapshot, sha256 } from './runtime-home-probe.mjs';
+import { initializeEmptyVolume, homeSnapshot, sha256 } from './runtime-home-probe.mjs';
 
 export const historicalChecks = [
   'installed-artifacts', 'non-root-read-only', 'empty-volume-initialization', 'credential-before-install-refused',
@@ -93,63 +93,6 @@ export async function waitForWriterProgress(read, { timeoutMs = 5000, intervalMs
     await delay(intervalMs);
   }
   assert.fail('background writer did not advance before the deadline');
-}
-
-function initializeEmptyVolume(onStage, fullHome = false) {
-  const volume = mkdtempSync(join(tmpdir(), 'cma-empty-home-'));
-  const source = '/usr/share/cma-runtime-home';
-  const command = fullHome ? '--initialize-home-tree' : '--initialize-home';
-  const marker = fullHome ? '.cma-home-layout-v2' : '.cma-home-layout-v1';
-  const seededHome = join(volume, 'home', ...(fullHome ? ['cma'] : []));
-  const initialize = () => execFileSync('/usr/local/bin/layer4-runtime', [command, volume], {
-    encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  const before = homeSnapshot('/home/cma');
-  const publicHome = homeSnapshot(source);
-  try {
-    onStage('empty-volume-public-seed');
-    assert.equal(lstatSync(source).uid, 0);
-    assertPublicHomeSeed(source);
-    for (const path of ['.codex/auth.json', '.nyxid/access_token', '.cma/provider/codex/auth.json']) {
-      assert.equal(existsSync(join(source, path)), false);
-    }
-    onStage('empty-volume-first-initialization');
-    initialize();
-    onStage('empty-volume-owned-layout');
-    for (const name of ['home', 'state', 'transfer', marker, ...(fullHome ? ['home/cma', 'home/.codex'] : [])]) {
-      const metadata = lstatSync(join(volume, name));
-      assert.ok(metadata.isDirectory() && !metadata.isSymbolicLink());
-      assert.equal(metadata.uid, 10001);
-    }
-    onStage('empty-volume-seeded-skills');
-    assertPublicHomeSeed(seededHome);
-    for (const name of ['nyxid', 'ornn-agent-manual-cli']) {
-      const relative = join('.codex', 'skills', name, 'SKILL.md');
-      assert.deepEqual(readFileSync(join(seededHome, relative)), readFileSync(join(source, relative)));
-    }
-    assert.deepEqual(readdirSync(join(volume, 'state')), []);
-    assert.deepEqual(readdirSync(join(volume, 'transfer')), []);
-    writeFileSync(join(seededHome, 'uncommitted-work'), 'preserve across suspension');
-    writeFileSync(join(volume, 'state', 'retained-binding'), 'same identity');
-    symlinkSync('uncommitted-work', join(seededHome, 'user-link'));
-    if (fullHome) writeFileSync(join(volume, 'home', '.codex', 'retained-session'), 'synthetic codex session');
-    writeFileSync(join(volume, 'transfer', 'retained-data'), 'unfinished transfer');
-    const retained = homeSnapshot(volume);
-    assert.throws(() => execFileSync('/usr/local/bin/layer4-runtime', [
-      fullHome ? '--initialize-home' : '--initialize-home-tree', volume,
-    ], { timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'] }));
-    assert.equal(homeSnapshot(volume), retained);
-    onStage('empty-volume-retained-replay');
-    initialize();
-    onStage('empty-volume-content-preserved');
-    assert.equal(homeSnapshot(volume), retained);
-    assert.equal(homeSnapshot('/home/cma'), before);
-    assert.equal(homeSnapshot(source), publicHome);
-    rmSync(join(volume, marker), { recursive: true });
-    onStage('empty-volume-uncommitted-layout-refused');
-    assert.throws(initialize);
-    assert.equal(readFileSync(join(seededHome, 'uncommitted-work'), 'utf8'), 'preserve across suspension');
-  } finally { rmSync(volume, { recursive: true, force: true }); }
 }
 
 export function installedCodexVersion(home, command = execFileSync) {
