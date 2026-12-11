@@ -181,7 +181,9 @@ async fn c3_failed_startup_settles_exact_custody_atomically() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn c3_failed_startup_replays_only_after_confirmed_readback() {
-    super::fixture_models::exercise_failed_startup(true, StartupPrompt::Api).await;
+    for prompt in [StartupPrompt::Api, StartupPrompt::Onboarding] {
+        super::fixture_models::exercise_failed_startup(true, prompt).await;
+    }
 }
 
 #[tokio::test]

@@ -78,7 +78,11 @@ pub(super) async fn admit_rollback_agent(
         agent_id: AgentId::generate(),
         worktree_id: WorktreeId::generate(),
         profile,
-        capabilities: RuntimeCapabilities::new([RuntimeCapability::Conversation]),
+        capabilities: RuntimeCapabilities::new([
+            RuntimeCapability::Conversation,
+            RuntimeCapability::Usage,
+            RuntimeCapability::Interrupt,
+        ]),
         title: None,
         first_message: None,
         origin: AgentOrigin::Manual,
