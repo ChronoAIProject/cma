@@ -136,12 +136,19 @@ pub(in crate::sandbox::worker_tests::native_pool_tests) async fn assert_assignme
                 .await
                 .unwrap()
                 .unwrap();
+            // Losing the fence while recording a held Claim reply reports lost
+            // custody. A pending observation reaches the fenced retry write.
+            let expected = if hold_claim_reply {
+                Outcome::Superseded
+            } else {
+                Outcome::StaleFence
+            };
             assert_eq!(
                 tokio::time::timeout(Duration::from_secs(10), execution)
                     .await
                     .expect("superseded Create did not exit")
                     .unwrap(),
-                Outcome::StaleFence
+                expected
             );
             assert_eq!(fixture.read().await, changed);
             assert_eq!(
