@@ -1,24 +1,76 @@
-name: Provider Turn base browser tests
+name: Agent Manager timeout comparison
 on:
   push:
     branches: [verify/provider-turn-failure-6034]
 permissions:
   contents: read
+  actions: read
 jobs:
-  browser:
+  replay:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: web
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - revision: 8542fa116e88f49afb794654d3fe8cdfac6e89d2
+            source-run: "48782560523"
+            artifact-sha: 2a7b13739cd2afa323d9ae63b395e193e7cdd319
+          - revision: 036f41dac68a5ea46c1f40ce7d1f876d59a84c73
+            source-run: "48776363518"
+            artifact-sha: 1462909f365288c3e76331e67aa3b4ae27626482
+    env:
+      SOURCE_RUN: ${{ matrix.source-run }}
+      CMA_NEXTEST_REUSE: "1"
+      RUST_MIN_STACK: "33554432"
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          ref: 8542fa116e88f49afb794654d3fe8cdfac6e89d2
+          ref: ${{ matrix.revision }}
           persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+      -
+        name: "Read pinned Rust toolchain"
+        id: "toolchain"
+        working-directory: "."
+        run: "python3 -c 'import os,tomllib; v=tomllib.load(open(\"api/rust-toolchain.toml\",\"rb\"))[\"toolchain\"][\"channel\"]; open(os.environ[\"GITHUB_OUTPUT\"],\"a\").write(\"channel=\"+v+\"\\n\")'"
+      -
+        uses: "dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca" # stable
         with:
-          node-version: 24.15.0
-      - run: npm ci --no-fund --no-audit
-      - name: Exercise live, durable and transcript failures
-        run: npm test -- src/agent/failureMessage.test.tsx src/agent/failureMessage.policy.test.tsx src/agent/retainedHistory.test.ts
+          toolchain: "${{ steps.toolchain.outputs.channel }}"
+      -
+        name: "Install pinned nextest"
+        uses: "taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f" # v2.90.6
+        with:
+          tool: "cargo-nextest@0.9.151"
+          fallback: "none"
+      # Composite steps take no timeout-minutes, so actions/download-artifact
+      # could not be bounded here and once trickled for 76 minutes. The script
+      # stops and repeats each attempt at a fixed bound, and extracts only bytes
+      # that match the digest recorded at upload. Its listing and download need
+      # `actions: read` in every job that uses this action.
+      -
+        name: "Download Backend test archive"
+        working-directory: "."
+        env:
+          GH_TOKEN: "${{ github.token }}"
+          ARTIFACT_NAME: "rust-tests-${{ matrix.artifact-sha }}"
+        run: "GITHUB_RUN_ID=$SOURCE_RUN python3 -B .github/scripts/ci_artifact_download.py --name \"$ARTIFACT_NAME\" --path \"$RUNNER_TEMP\""
+      -
+        name: "Extract Backend test archive once"
+        run: |
+          cargo nextest list --archive-file "$RUNNER_TEMP/backend-tests.tar.zst" --extract-to "$PWD" --list-type binaries-only
+          test -x target/debug/cmaeg
+          test -x target/debug/cmaeg-media-probe
+          test -x target/debug/layer4-runtime
+        working-directory: "api"
+
+      - name: Run the five unfinished Agent Manager tests together
+        working-directory: api
+        run: |
+          filter='test(=auth::cookie_authorization::tests::final_diagnostic_tests::recovered_provider_attempt_emits_no_final_failure)
+            or test(=auth::cookie_authorization::tests::final_diagnostic_tests::shared_provider_failure_keeps_each_callers_request_hash)
+            or test(=agent_manager::renewal::tests::transient_member_heartbeat_outage_keeps_owners_until_membership_ends)
+            or test(=sandbox::worker_tests::native_pool_tests::assignment::cancelling_assignment_wait_retains_original_claim_without_detached_work)
+            or test(=sandbox::worker_tests::native_pool_tests::assignment::native_create_retry_tests::native_create_retry_cannot_overwrite_retirement_or_successor_authority_during_wait)'
+          timeout --kill-after=10s 240s bash ../.github/scripts/backend-nextest.sh run \
+            --test-threads 5 --no-fail-fast -E "$filter"
