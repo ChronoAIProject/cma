@@ -78,7 +78,7 @@ export function useQueuedInputs(
   }, [session, enabled, activeTurn, messages]);
   const readRuntime = useReadRuntime();
   const authorityContext = useResourceAuthority();
-  const schedule = useRef<ReturnType<typeof watchRecovery> | undefined>(undefined);
+  const schedule = useRef<Pick<ReturnType<typeof watchRecovery>, 'refresh'>>(undefined);
   const refresh = useCallback(() => {
     tracker?.refresh();
     schedule.current?.refresh('mutation');
@@ -113,7 +113,10 @@ export function useQueuedInputs(
   useEffect(() => {
     if (!tracker || !enabled || !session) return;
     let failures = 0;
-    const observer = watchRecovery(
+    const observer = watchRecovery<{
+      view: ReturnType<QueuedCommandTracker['snapshot']>;
+      resolved: readonly string[];
+    }>(
       readRuntime,
       {
         identity: [
@@ -126,8 +129,9 @@ export function useQueuedInputs(
           resourceScopeId(session.journal),
         ],
       },
-      async (signal) => {
+      async (signal, deliver) => {
         let changed = false;
+        const resolved: string[] = [];
         const identityChanged = (error: unknown) => {
           changed = changed || onIdentityChange(error);
           if (changed) setStored(undefined);
@@ -149,20 +153,18 @@ export function useQueuedInputs(
                   message.commandId === commandId &&
                   message.responseId === responseId,
               ) ?? false,
-            (responseId) => {
-              if (errors.current.delete(responseId)) bump();
-            },
+            (responseId) => resolved.push(responseId),
             current,
           );
           if (!current() || changed) return;
-          publish();
+          deliver({ view: tracker.snapshot(), resolved });
           failures = 0;
           return result;
         } catch (error) {
           if (!current() || changed || identityChanged(error)) return;
           const next = rateLimitDelay(error, Math.min(2000 * 2 ** ++failures, 10000), failures);
-          setStored({
-            tracker,
+          deliver({
+            resolved,
             view: {
               ...tracker.snapshot(),
               error: 'The message queue could not be refreshed. Your messages are retained.',
@@ -171,22 +173,19 @@ export function useQueuedInputs(
           return { next, cooldown: next, failed: true };
         }
       },
+      ({ view, resolved }) => {
+        let changed = false;
+        for (const responseId of resolved) changed = errors.current.delete(responseId) || changed;
+        if (changed) bump();
+        setStored({ tracker, view });
+      },
     );
     schedule.current = observer;
     return () => {
       observer.dispose();
       if (schedule.current === observer) schedule.current = undefined;
     };
-  }, [
-    tracker,
-    session,
-    enabled,
-    onIdentityChange,
-    publish,
-    bump,
-    readRuntime,
-    authorityContext.epoch,
-  ]);
+  }, [tracker, session, enabled, onIdentityChange, bump, readRuntime, authorityContext.epoch]);
 
   useEffect(() => {
     const previous = observed.current;

@@ -22,12 +22,15 @@ export function useCommandReviews(
     [session, revision, commandId, responseId],
   );
   type Reviews = { reviews: readonly QueuedInputOutcome[]; absent?: true };
+  type Discovery =
+    { kind: 'reviews'; result: Reviews } | { kind: 'identity-changed'; error: unknown };
   const [observed, setObserved] = useState<Reviews & { scope: typeof scope }>();
 
   useEffect(() => {
     const { session } = scope;
     if (!session) return;
     let failures = 0;
+    let delivered: Discovery | undefined;
     const observer = watchRead(
       runtime,
       {
@@ -41,12 +44,12 @@ export function useCommandReviews(
           commandId ?? null,
           responseId ?? null,
           revision,
-          resourceScopeId(session.journal),
+          resourceScopeId(session.responses),
         ],
         resourceClass: 'conversation',
         activity: 'pending',
         enabled: true,
-        read: async (signal): Promise<ReadResult<Reviews | undefined>> => {
+        read: async (signal): Promise<ReadResult<Discovery | undefined>> => {
           try {
             const reviews = new Map<string, QueuedInputOutcome>();
             let after: string | undefined;
@@ -74,17 +77,18 @@ export function useCommandReviews(
             } while (after !== undefined);
             return {
               value: {
-                reviews: absent ? [] : [...reviews.values()],
-                ...(absent ? { absent: true } : {}),
+                kind: 'reviews',
+                result: {
+                  reviews: absent ? [] : [...reviews.values()],
+                  ...(absent ? { absent: true } : {}),
+                },
               },
               recovery: { kind: 'settled' },
             };
           } catch (error) {
             if (signal.aborted) throw error;
-            if (isIdentityChanged(error)) {
-              onIdentityChange(error);
-              return { value: undefined, recovery: { kind: 'settled' } };
-            }
+            if (isIdentityChanged(error))
+              return { value: { kind: 'identity-changed', error }, recovery: { kind: 'settled' } };
             if (!transientReadFailure(error) || ++failures >= 3)
               return { value: undefined, recovery: { kind: 'settled' } };
             const due = Date.now() + retrySchedule(error, failures).next;
@@ -93,8 +97,14 @@ export function useCommandReviews(
         },
       },
       (result) => {
-        if (result.kind === 'ready' && result.result.value)
-          setObserved({ scope, ...result.result.value });
+        if (result.kind !== 'ready') return;
+        const value = result.result.value;
+        if (!value || value === delivered) return;
+        delivered = value;
+        if (value.kind === 'identity-changed') {
+          setObserved(undefined);
+          onIdentityChange(value.error);
+        } else setObserved({ scope, ...value.result });
       },
     );
     return observer.dispose;

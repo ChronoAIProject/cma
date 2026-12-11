@@ -10,6 +10,10 @@ import { readWithIdentity } from './privateRead';
 import { backgrounded, type StopObservation, type StopReceipt } from './stopObservation';
 import { stopPresentation, useStopDeadline, type StopDelivery } from './stopPresentation';
 
+type ControlEvidence =
+  | { kind: 'command'; key: string; command: V2CommandStatus }
+  | { kind: 'unavailable'; key?: string };
+
 export type StopRequestState = 'stopping' | 'checking-request';
 
 function notice(command: V2CommandStatus, interruption: boolean): string | undefined {
@@ -134,14 +138,14 @@ export function useControlStatus(
   const authorityContext = useResourceAuthority();
   const overdue = useStopDeadline(observationKey);
   useEffect(() => {
-    if (session === undefined || commandId === undefined) return;
+    if (session === undefined || commandId === undefined || actionKey === undefined) return;
     let retry = 1000;
     let failures = 0;
     let previous: string | undefined;
     let fastUntil: number | undefined;
     let earlyRead: { ordinaryAt: number; expiresAt: number } | undefined;
     let started = false;
-    const observer = watchRecovery(
+    const observer = watchRecovery<ControlEvidence>(
       readRuntime,
       {
         identity: [
@@ -152,14 +156,15 @@ export function useControlStatus(
           session.journal.agentId,
           'control-status',
           commandId,
-          resourceScopeId(session.journal),
+          actionKey,
+          resourceScopeId(session.responses),
         ],
         onHidden: () => {
           fastUntil = undefined;
           if (earlyRead) earlyRead = { ...earlyRead, expiresAt: 0 };
         },
       },
-      async (signal) => {
+      async (signal, publish) => {
         let key: string | undefined;
         try {
           const intent = retainedAction(session);
@@ -205,23 +210,7 @@ export function useControlStatus(
             (command.turn_sequence !== null && command.turn_sequence !== intent.turnSequence)
           )
             throw new Error('The action receipt changed its conversation target.');
-          setResult({
-            session,
-            id: commandId,
-            key: intent.key,
-            text: notice(command, intent.interruption),
-            failed: command.status === 'failed' || command.status === 'cancelled',
-            delivered:
-              command.status === 'completed' &&
-              command.turn_sequence === intent.turnSequence &&
-              (command.delivery === 'write_confirmed' || command.delivery === 'execution_observed'),
-          });
-          if (
-            command.status === 'completed' &&
-            target &&
-            command.turn_sequence === target.turnSequence
-          )
-            stop?.completed(target);
+          publish({ kind: 'command', key: intent.key, command });
           if (commandIsTerminal(command)) return;
           failures = 0;
           // An extra probe leaves the ordinary deadline and progress baseline intact.
@@ -252,13 +241,7 @@ export function useControlStatus(
         } catch (error) {
           fastUntil = undefined;
           if (signal.aborted || onIdentityChange(error)) return;
-          setResult({
-            session,
-            id: commandId,
-            key,
-            unavailable: true,
-            text: 'Your response action status is unavailable. Its original receipt is retained.',
-          });
+          publish({ kind: 'unavailable', key });
           if (!transientReadFailure(error)) return;
           previous = undefined;
           retry = Math.min(retry * 2, 10000);
@@ -266,9 +249,47 @@ export function useControlStatus(
           return { next, cooldown: next, failed: true };
         }
       },
+      (evidence) => {
+        const intent = retainedAction(session);
+        if (
+          intent?.commandId !== commandId ||
+          intent.key !== actionKey ||
+          evidence.key !== actionKey
+        )
+          return;
+        if (evidence.kind === 'unavailable') {
+          setResult({
+            session,
+            id: commandId,
+            key: actionKey,
+            unavailable: true,
+            text: 'Your response action status is unavailable. Its original receipt is retained.',
+          });
+          return;
+        }
+        const { command } = evidence;
+        if (command.turn_sequence !== null && command.turn_sequence !== intent.turnSequence) return;
+        setResult({
+          session,
+          id: commandId,
+          key: actionKey,
+          text: notice(command, intent.interruption),
+          failed: command.status === 'failed' || command.status === 'cancelled',
+          delivered:
+            command.status === 'completed' &&
+            command.turn_sequence === intent.turnSequence &&
+            (command.delivery === 'write_confirmed' || command.delivery === 'execution_observed'),
+        });
+        if (
+          intent.cancel &&
+          command.status === 'completed' &&
+          command.turn_sequence === intent.turnSequence
+        )
+          stop?.completed({ ...intent, journal: session.journal });
+      },
     );
-    return () => observer.dispose();
-  }, [session, commandId, onIdentityChange, stop, readRuntime, authorityContext.epoch]);
+    return observer.dispose;
+  }, [session, commandId, actionKey, onIdentityChange, stop, readRuntime, authorityContext.epoch]);
   return {
     notice:
       noticeMatchesView &&

@@ -7,6 +7,11 @@ import { transientReadFailure } from '../loadAgent';
 import type { AgentV2Session } from './client';
 import { cancelQueuedMessage, recoverQueuedCancellation } from './queuedCancellation';
 
+type QueuedEvidence =
+  | { kind: 'ready'; value: V2QueuedCancellationObservation }
+  | { kind: 'unsupported' }
+  | { kind: 'failed' };
+
 export interface QueuedMessageControl {
   readonly message?: string;
   readonly notice?: string;
@@ -55,7 +60,7 @@ export function useQueuedMessage(
     if (session === undefined || responseId === undefined || commandId === undefined || !enabled)
       return;
     let failures = 0;
-    const observer = watchRecovery(
+    const observer = watchRecovery<QueuedEvidence>(
       runtime,
       {
         identity: [
@@ -68,10 +73,10 @@ export function useQueuedMessage(
           responseId,
           commandId,
           revision,
-          resourceScopeId(session.journal),
+          resourceScopeId(session.responses),
         ],
       },
-      async (signal) => {
+      async (signal, publish) => {
         try {
           await session.authorize(signal);
           const value = await session.responses.observeQueuedCancellation(
@@ -80,23 +85,36 @@ export function useQueuedMessage(
             { signal: signal },
           );
           await session.authorize(signal);
-          if (value.response.receipt.command_id !== commandId)
+          if (
+            value.response.receipt.command_id !== commandId ||
+            value.response.receipt.agent_id !== session.journal.agentId ||
+            value.response.receipt.response_id !== responseId
+          )
             throw new Error('The message observation changed its original request.');
-          setObserved({ session, responseId, value });
+          publish({ kind: 'ready', value });
           if (commandIsTerminal(value.response)) return;
           failures = 0;
         } catch (cause) {
           if (signal.aborted || onIdentityChange(cause)) return;
           // An older server cannot offer this optional operation.
           if (cause instanceof ApiError && cause.status === 404) {
-            setObserved({ session, responseId });
+            publish({ kind: 'unsupported' });
             return;
           }
-          setObserved({ session, responseId, error: 'Your latest message status is unavailable.' });
+          publish({ kind: 'failed' });
           if (!transientReadFailure(cause)) return;
           return retrySchedule(cause, ++failures);
         }
         return { next: 1000, cooldown: 1000 };
+      },
+      (evidence) => {
+        setObserved({
+          session,
+          responseId,
+          value: evidence.kind === 'ready' ? evidence.value : undefined,
+          error:
+            evidence.kind === 'failed' ? 'Your latest message status is unavailable.' : undefined,
+        });
       },
     );
     return () => observer.dispose();

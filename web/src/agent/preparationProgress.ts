@@ -7,7 +7,7 @@ import {
   type SetStateAction,
 } from 'react';
 import type { CmaWebClient } from '../api/client';
-import type { SandboxEvent } from '../api/types';
+import type { AgentDetail, SandboxEvent } from '../api/types';
 import { readSandboxHistory } from '../sandbox/eventHistory';
 import type { AgentCommand, AgentResourceState } from './controllerTypes';
 import { watchRecovery, useReadRuntime } from '../data/readScheduler';
@@ -15,9 +15,20 @@ import { useResourceAuthority, resourceScopeId } from '../data/resourceQuery';
 import { retrySchedule } from './transport/readRetry';
 import { WorkspaceReadUnavailable } from '../api/rest/workspaceRead';
 import { readPreparation } from './preparationRead';
+import { isIdentityChanged } from './transport/identity';
 import { refreshConversation } from './reopenAgent';
 import type { ReadinessWake } from './readinessWait';
 import { WORKSPACE_READ_RECONNECTING } from './controllerError';
+
+type PreparationEvidence =
+  | { kind: 'authorized'; startedAt: number }
+  | { kind: 'progress'; detail: AgentDetail }
+  | {
+      kind: 'ready';
+      next: Awaited<ReturnType<typeof readPreparation>>;
+      events: readonly SandboxEvent[];
+    }
+  | { kind: 'failed'; error: unknown };
 
 const PREPARATION_RECONNECTING = 'Preparation progress could not be refreshed. Reconnecting.';
 
@@ -44,7 +55,7 @@ export function usePreparationProgress({
   stateRef,
   setState,
   setActionError,
-  liveCursor,
+  liveCursor: liveCursorRef,
   hierarchyChanged,
   onIdentityChange,
   wake,
@@ -63,7 +74,9 @@ export function usePreparationProgress({
     let failures = 0;
     let events: readonly SandboxEvent[] = [];
     let observedStatus: string | undefined;
-    const observer = watchRecovery(
+    const initial = stateRef.current;
+    const lineage = initial.status === 'ready' ? initial.detail : undefined;
+    const observer = watchRecovery<PreparationEvidence>(
       readRuntime,
       {
         identity: [
@@ -74,48 +87,88 @@ export function usePreparationProgress({
           agentId,
           'preparation',
           resourceScopeId(client),
+          lineage?.workspace.id ?? null,
+          lineage?.sandbox.id ?? null,
+          initial.status === 'ready' && initial.v2 !== undefined,
         ],
       },
-      async (signal) => {
+      async (signal, publish) => {
         try {
+          const snapshot = stateRef.current;
           const next = await readPreparation(
             client,
             agentId,
             signal,
-            stateRef,
-            setState,
+            { current: snapshot },
+            (update) => {
+              const value = typeof update === 'function' ? update(snapshot) : update;
+              if (value.status === 'ready') publish({ kind: 'progress', detail: value.detail });
+            },
             wake,
-            scope.viewerId !== undefined && scope.authEpoch !== undefined
-              ? (startedAt) => setLastRead({ scope, startedAt })
-              : undefined,
+            (startedAt) => publish({ kind: 'authorized', startedAt }),
           );
           events = await readSandboxHistory(client, next.detail.sandbox.id, signal, events);
-          if (signal.aborted) return;
-          setState((current) => {
-            if (current.status !== 'ready' || current.detail.id !== agentId) return current;
-            const conversation = refreshConversation(current.conversation, next);
-            liveCursor.current = conversation.cursor;
-            return { status: 'ready', ...next, conversation, sandboxEvents: events };
-          });
-          setActionError((current) =>
-            current === PREPARATION_RECONNECTING || current === WORKSPACE_READ_RECONNECTING
-              ? undefined
-              : current,
-          );
-          if (next.detail.status !== 'starting' && observedStatus !== next.detail.status)
-            hierarchyChanged.current?.();
-          observedStatus = next.detail.status;
+          publish({ kind: 'ready', next, events });
           failures = 0;
           return { next: 1500, cooldown: 1500 };
         } catch (error) {
-          if (!signal.aborted && !onIdentityChange(error)) {
-            setActionError(
-              error instanceof WorkspaceReadUnavailable
-                ? WORKSPACE_READ_RECONNECTING
-                : PREPARATION_RECONNECTING,
+          signal.throwIfAborted();
+          publish({ kind: 'failed', error });
+          if (!isIdentityChanged(error)) return retrySchedule(error, ++failures, 5000);
+        }
+      },
+      (evidence) => {
+        switch (evidence.kind) {
+          case 'authorized':
+            if (scope.viewerId !== undefined && scope.authEpoch !== undefined)
+              setLastRead({ scope, startedAt: evidence.startedAt });
+            break;
+          case 'progress': {
+            const { detail } = evidence;
+            setState((current) =>
+              current.status === 'ready' &&
+              current.detail.id === detail.id &&
+              current.detail.workspace.id === detail.workspace.id &&
+              current.detail.sandbox.id === detail.sandbox.id &&
+              current.detail.worktree.id === detail.worktree.id &&
+              Date.parse(current.detail.updatedAt) <= Date.parse(detail.updatedAt)
+                ? { ...current, detail }
+                : current,
             );
-            return retrySchedule(error, ++failures, 5000);
+            break;
           }
+          case 'ready': {
+            const { next, events } = evidence;
+            setState((current) => {
+              if (current.status !== 'ready' || current.detail.id !== agentId) return current;
+              if (
+                current.detail.sandbox.id !== next.detail.sandbox.id ||
+                current.detail.workspace.id !== next.detail.workspace.id ||
+                current.detail.worktree.id !== next.detail.worktree.id
+              )
+                return current;
+              const conversation = refreshConversation(current.conversation, next);
+              liveCursorRef.current = conversation.cursor;
+              return { status: 'ready', ...next, conversation, sandboxEvents: events };
+            });
+            setActionError((current) =>
+              current === PREPARATION_RECONNECTING || current === WORKSPACE_READ_RECONNECTING
+                ? undefined
+                : current,
+            );
+            if (next.detail.status !== 'starting' && observedStatus !== next.detail.status)
+              hierarchyChanged.current?.();
+            observedStatus = next.detail.status;
+            break;
+          }
+          case 'failed':
+            if (!onIdentityChange(evidence.error))
+              setActionError(
+                evidence.error instanceof WorkspaceReadUnavailable
+                  ? WORKSPACE_READ_RECONNECTING
+                  : PREPARATION_RECONNECTING,
+              );
+            break;
         }
       },
     );
@@ -128,7 +181,7 @@ export function usePreparationProgress({
     setState,
     stateRef,
     setActionError,
-    liveCursor,
+    liveCursorRef,
     hierarchyChanged,
     onIdentityChange,
     wake,

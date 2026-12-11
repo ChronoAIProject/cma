@@ -83,11 +83,14 @@ export function useReadRuntime() {
   return queryReadRuntime(useResourceQueryClient()!);
 }
 
-/** Recovery protocols report their next deadline and continue to own receipt publication. */
-export function watchRecovery(
+/** Share evidence and protocol deadlines while subscribers retain their view and receipt state. */
+export function watchRecovery<T = never>(
   runtime: ReadRuntime,
   options: Pick<ReadDescriptor<null>, 'identity' | 'notBefore' | 'onHidden'>,
-  read: (signal: AbortSignal) => Promise<
+  read: (
+    signal: AbortSignal,
+    publish: (value: T) => void,
+  ) => Promise<
     | {
         next?: number;
         cooldown: number;
@@ -95,7 +98,9 @@ export function watchRecovery(
       }
     | undefined
   >,
+  deliver?: (value: T) => void,
 ) {
+  let delivered: { evidence: T } | undefined;
   return watchRead(
     runtime,
     {
@@ -104,11 +109,16 @@ export function watchRecovery(
       resourceClass: 'conversation',
       activity: 'pending',
       enabled: true,
-      read: async (signal) => {
-        const plan = await read(signal);
+      read: async (signal, publish, previous): Promise<ReadResult<{ evidence: T } | undefined>> => {
+        let latest = previous?.value;
+        const plan = await read(signal, (evidence) => {
+          signal.throwIfAborted();
+          latest = { evidence };
+          publish(latest);
+        });
         const now = Date.now();
         return {
-          value: null,
+          value: latest,
           recovery: plan
             ? {
                 kind: 'pending',
@@ -120,7 +130,13 @@ export function watchRecovery(
         };
       },
     },
-    () => {},
+    (observation) => {
+      const value = observation.kind === 'ready' ? observation.result.value : undefined;
+      if (value && value !== delivered) {
+        delivered = value;
+        deliver?.(value.evidence);
+      }
+    },
   );
 }
 
@@ -235,7 +251,8 @@ function readOptions<T>(runtime: ReadRuntime, descriptor: ReadDescriptor<T>) {
     refetchOnWindowFocus: () =>
       permitted() &&
       recovery() === undefined &&
-      (descriptor.resourceClass === 'authority' || descriptor.activity !== 'idle'
+      (descriptor.resourceClass === 'authority' ||
+      (state()?.data?.result.activity ?? descriptor.activity) !== 'idle'
         ? ('always' as const)
         : true),
     refetchOnReconnect: permitted,
