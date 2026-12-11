@@ -274,7 +274,7 @@ async function slotProof(base, token, runtime, workspace, credential, complete) 
     const response = await requestHttp(base + path, request, token);
     if (response.status !== 200) {
       const refusal = await responseJson(response.clone(), [token, credential.value]);
-      const code = refusal?.code === 'agent_process_finality_unconfirmed' ? 'slot-finality' : /^[a-z][a-z0-9_]{0,30}$/.test(refusal?.code) ? refusal.code : 'withheld';
+      const code = refusal?.code === 'agent_process_finality_unconfirmed' ? 'slot_finality' : /^[a-z][a-z0-9_]{0,30}$/.test(refusal?.code) ? refusal.code : 'withheld';
       const tag = ['prepare_agent_resources_v4', 'stop_agent', 'restart_agent'].includes(request.t) ? request.t : 'slot';
       process.stderr.write(`probe refusal: ${tag} HTTP ${response.status} code=${code}\n`);
     }
