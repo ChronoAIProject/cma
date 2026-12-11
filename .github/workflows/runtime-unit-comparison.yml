@@ -8,13 +8,6 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        revision:
-          - "70c87605b119663b63612dc96efd02b177c181e3"
-          - "9f89d47d74b9e32607eeed24114794254d2edad6"
-          - "1c970f9507cf6ba6d4901859b0d9fbfa04792fd9"
     env:
       RUST_MIN_STACK: 33554432
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -22,12 +15,43 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          ref: "${{ matrix.revision }}"
+          ref: "1c970f9507cf6ba6d4901859b0d9fbfa04792fd9"
           persist-credentials: false
-      - uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f
-        with:
-          tool: cargo-nextest@0.9.151
-          fallback: none
-      - name: Run runtime unit tests
+      - name: Compare the same runtime binary on both process tables
         working-directory: api
-        run: cargo nextest run --locked -p layer4-runtime --bin layer4-runtime --no-fail-fast --status-level all
+        shell: bash
+        run: |
+          cargo test --locked -p layer4-runtime --bin layer4-runtime --no-run --message-format=json-render-diagnostics > "$RUNNER_TEMP/build.json"
+          binary=$(jq -r 'select(.reason=="compiler-artifact" and .profile.test and .target.name=="layer4-runtime" and .executable!=null) | .executable' "$RUNNER_TEMP/build.json" | tail -1)
+          test -x "$binary"
+          selectors=(
+            supervisor::mutation_tests::warmup_tests::batch::v4_batch_successor_reloads_conversations_before_receipting
+            supervisor::mutation_tests::warmup_tests::batch::v4_restore_without_tombstones_merges_prior_clear_and_claim_and_isolates_invalid_session
+            supervisor::persistent_home_tests::process_generation::v4_slot_purge_reclaims_home_checkout_and_git_registration
+            link::tests::workspace_recovery::workspace_discard_recovery_over_http_after_move_and_sweep
+            supervisor::persistent_home_tests::workspace_recovery::preserving_recovery_survives_caller_disconnect_during_real_git_preparation
+            command::tests::recovered_setup_accepts_proven_exit_in_the_runtime_namespace
+            command::tests::cancelled_workspace_setup_joins_its_writers_and_preserves_a_sibling
+            supervisor::mutation_tests::warmup_tests::batch::v4_restore_tombstones_precede_concurrent_reopen
+          )
+          cd crates/layer4-runtime
+          failed=0
+          for selector in "${selectors[@]}"; do
+            "$binary" --list --exact "$selector" | grep -Fx "$selector: test"
+            for namespace in shared private; do
+              runner=()
+              if [[ $namespace == private ]]; then
+                runner=(sudo -n unshare --pid --fork --kill-child --mount-proc --setgid "$(id -g)" --setuid "$(id -u)" --)
+              fi
+              status=0
+              "${runner[@]}" env RUST_MIN_STACK="$RUST_MIN_STACK" "$binary" --exact "$selector" > "$RUNNER_TEMP/test.log" 2>&1 || status=$?
+              if (( status == 0 )); then
+                grep -Fx "test $selector ... ok" "$RUNNER_TEMP/test.log"
+              else
+                failed=1
+                grep -m1 'panicked at' "$RUNNER_TEMP/test.log" || cat "$RUNNER_TEMP/test.log"
+              fi
+              echo "RESULT $namespace $status $selector"
+            done
+          done
+          exit "$failed"
