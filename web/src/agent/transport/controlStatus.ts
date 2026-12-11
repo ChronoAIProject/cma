@@ -1,3 +1,4 @@
+import { isIdentityChanged } from './identity';
 import { rateLimitDelay } from './readRetry';
 import { useEffect, useState } from 'react';
 import { commandIsTerminal, type V2CommandStatus } from '@cma/client';
@@ -11,6 +12,7 @@ import { backgrounded, type StopObservation, type StopReceipt } from './stopObse
 import { stopPresentation, useStopDeadline, type StopDelivery } from './stopPresentation';
 
 type ControlEvidence =
+  | { kind: 'identity-changed'; error: unknown }
   | { kind: 'command'; key: string; command: V2CommandStatus }
   | { kind: 'unavailable'; key?: string };
 
@@ -240,7 +242,11 @@ export function useControlStatus(
           return { next: retry, cooldown: retry };
         } catch (error) {
           fastUntil = undefined;
-          if (signal.aborted || onIdentityChange(error)) return;
+          signal.throwIfAborted();
+          if (isIdentityChanged(error)) {
+            publish({ kind: 'identity-changed', error });
+            return;
+          }
           publish({ kind: 'unavailable', key });
           if (!transientReadFailure(error)) return;
           previous = undefined;
@@ -250,6 +256,11 @@ export function useControlStatus(
         }
       },
       (evidence) => {
+        if (evidence.kind === 'identity-changed') {
+          setResult(undefined);
+          onIdentityChange(evidence.error);
+          return;
+        }
         const intent = retainedAction(session);
         if (
           intent?.commandId !== commandId ||

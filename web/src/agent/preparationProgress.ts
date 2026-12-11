@@ -22,11 +22,12 @@ import { WORKSPACE_READ_RECONNECTING } from './controllerError';
 
 type PreparationEvidence =
   | { kind: 'authorized'; startedAt: number }
-  | { kind: 'progress'; detail: AgentDetail }
+  | { kind: 'progress'; detail: AgentDetail; startedAt?: number }
   | {
       kind: 'ready';
       next: Awaited<ReturnType<typeof readPreparation>>;
       events: readonly SandboxEvent[];
+      startedAt?: number;
     }
   | { kind: 'failed'; error: unknown };
 
@@ -93,6 +94,7 @@ export function usePreparationProgress({
         ],
       },
       async (signal, publish) => {
+        let startedAt: number | undefined;
         try {
           const snapshot = stateRef.current;
           const next = await readPreparation(
@@ -102,13 +104,17 @@ export function usePreparationProgress({
             { current: snapshot },
             (update) => {
               const value = typeof update === 'function' ? update(snapshot) : update;
-              if (value.status === 'ready') publish({ kind: 'progress', detail: value.detail });
+              if (value.status === 'ready')
+                publish({ kind: 'progress', detail: value.detail, startedAt });
             },
             wake,
-            (startedAt) => publish({ kind: 'authorized', startedAt }),
+            (at) => {
+              startedAt = at;
+              publish({ kind: 'authorized', startedAt: at });
+            },
           );
           events = await readSandboxHistory(client, next.detail.sandbox.id, signal, events);
-          publish({ kind: 'ready', next, events });
+          publish({ kind: 'ready', next, events, startedAt });
           failures = 0;
           return { next: 1500, cooldown: 1500 };
         } catch (error) {
@@ -118,10 +124,15 @@ export function usePreparationProgress({
         }
       },
       (evidence) => {
+        if (
+          'startedAt' in evidence &&
+          evidence.startedAt !== undefined &&
+          scope.viewerId !== undefined &&
+          scope.authEpoch !== undefined
+        )
+          setLastRead({ scope, startedAt: evidence.startedAt });
         switch (evidence.kind) {
           case 'authorized':
-            if (scope.viewerId !== undefined && scope.authEpoch !== undefined)
-              setLastRead({ scope, startedAt: evidence.startedAt });
             break;
           case 'progress': {
             const { detail } = evidence;

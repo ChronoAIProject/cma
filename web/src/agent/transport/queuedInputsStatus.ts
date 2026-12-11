@@ -1,3 +1,4 @@
+import { isIdentityChanged } from './identity';
 import { rateLimitDelay } from './readRetry';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { AgentV2Session } from './client';
@@ -113,10 +114,14 @@ export function useQueuedInputs(
   useEffect(() => {
     if (!tracker || !enabled || !session) return;
     let failures = 0;
-    const observer = watchRecovery<{
-      view: ReturnType<QueuedCommandTracker['snapshot']>;
-      resolved: readonly string[];
-    }>(
+    const observer = watchRecovery<
+      | {
+          kind: 'view';
+          view: ReturnType<QueuedCommandTracker['snapshot']>;
+          resolved: readonly string[];
+        }
+      | { kind: 'identity-changed'; error: unknown }
+    >(
       readRuntime,
       {
         identity: [
@@ -133,12 +138,13 @@ export function useQueuedInputs(
         let changed = false;
         const resolved: string[] = [];
         const identityChanged = (error: unknown) => {
-          changed = changed || onIdentityChange(error);
-          if (changed) setStored(undefined);
+          if (!changed && isIdentityChanged(error)) {
+            changed = true;
+            deliver({ kind: 'identity-changed', error });
+          }
           return changed;
         };
-        const current = () =>
-          !signal.aborted && scope.current.enabled && scope.current.session === session;
+        const current = () => !signal.aborted;
         try {
           const result = await tracker.observe(
             signal,
@@ -157,13 +163,14 @@ export function useQueuedInputs(
             current,
           );
           if (!current() || changed) return;
-          deliver({ view: tracker.snapshot(), resolved });
+          deliver({ kind: 'view', view: tracker.snapshot(), resolved });
           failures = 0;
           return result;
         } catch (error) {
           if (!current() || changed || identityChanged(error)) return;
           const next = rateLimitDelay(error, Math.min(2000 * 2 ** ++failures, 10000), failures);
           deliver({
+            kind: 'view',
             resolved,
             view: {
               ...tracker.snapshot(),
@@ -173,7 +180,14 @@ export function useQueuedInputs(
           return { next, cooldown: next, failed: true };
         }
       },
-      ({ view, resolved }) => {
+      (evidence) => {
+        if (scope.current.session !== session || !scope.current.enabled) return;
+        if (evidence.kind === 'identity-changed') {
+          setStored(undefined);
+          onIdentityChange(evidence.error);
+          return;
+        }
+        const { view, resolved } = evidence;
         let changed = false;
         for (const responseId of resolved) changed = errors.current.delete(responseId) || changed;
         if (changed) bump();

@@ -1,3 +1,4 @@
+import { isIdentityChanged } from './identity';
 import { watchRecovery, useReadRuntime } from '../../data/readScheduler';
 import { useResourceAuthority, resourceScopeId } from '../../data/resourceQuery';
 import { retrySchedule } from './readRetry';
@@ -8,6 +9,7 @@ import type { AgentV2Session } from './client';
 import { cancelQueuedMessage, recoverQueuedCancellation } from './queuedCancellation';
 
 type QueuedEvidence =
+  | { kind: 'identity-changed'; error: unknown }
   | { kind: 'ready'; value: V2QueuedCancellationObservation }
   | { kind: 'unsupported' }
   | { kind: 'failed' };
@@ -95,7 +97,11 @@ export function useQueuedMessage(
           if (commandIsTerminal(value.response)) return;
           failures = 0;
         } catch (cause) {
-          if (signal.aborted || onIdentityChange(cause)) return;
+          signal.throwIfAborted();
+          if (isIdentityChanged(cause)) {
+            publish({ kind: 'identity-changed', error: cause });
+            return;
+          }
           // An older server cannot offer this optional operation.
           if (cause instanceof ApiError && cause.status === 404) {
             publish({ kind: 'unsupported' });
@@ -108,6 +114,11 @@ export function useQueuedMessage(
         return { next: 1000, cooldown: 1000 };
       },
       (evidence) => {
+        if (evidence.kind === 'identity-changed') {
+          setObserved(undefined);
+          onIdentityChange(evidence.error);
+          return;
+        }
         setObserved({
           session,
           responseId,
