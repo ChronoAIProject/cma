@@ -38,7 +38,7 @@ export function Operations({
 }) {
   const authority = useContext(QueryIdentity);
   const available = operatorViews.filter((view) => capabilities.includes(view.capability));
-  const [selected, setSelected, section] = useOperationsTab();
+  const [selected, setSelected, section, item] = useOperationsTab();
   const activeTab = resolveTabSelection(
     selected,
     available.map((view) => view.id),
@@ -128,6 +128,7 @@ export function Operations({
             {selectedView.id === 'settings' ? (
               <PlatformSettingsPage
                 section={section}
+                item={item}
                 key={principal.cacheKey}
                 client={client}
                 canReadAudit={capabilities.includes('read_activity_log')}

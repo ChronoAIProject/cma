@@ -79,6 +79,10 @@ export function storedSetting(id: StoredSettingId) {
   return { id, title: settings.find((setting) => setting.id === id)?.label ?? id };
 }
 
+export function isStoredSetting(id: string): id is StoredSettingId {
+  return settingsSections.some(({ settings }) => settings.some((setting) => setting.id === id));
+}
+
 export function storedSettingSection(id: string): SettingsSection {
   return (
     settingsSections.find(({ settings }) => settings.some((setting) => setting.id === id))?.id ??
@@ -91,6 +95,15 @@ function itemSection(id: string): SettingsSection {
     settingsSections.find(({ panels }) => panels.some((panel) => panel.id === id))?.id ??
     storedSettingSection(id)
   );
+}
+
+/** Whether a view shows an item: as part of its whole section, or as the selected item. */
+export function showsSettingsItem(
+  section: SettingsSection,
+  item: SettingsItemId | undefined,
+  id: string,
+): boolean {
+  return item === undefined ? itemSection(id) === section : item === id;
 }
 
 export function settingsSection(url: URL): SettingsSection {
