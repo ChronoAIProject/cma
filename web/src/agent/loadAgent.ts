@@ -110,15 +110,11 @@ export async function loadAgent(
   signal.throwIfAborted();
   let conversation = conversationFromTranscript({ ...persisted, turns: [], throughSeq: 0 });
   const durableEvents: AgentEvent[] = [];
-  let cursor: number | undefined = 0;
+  let cursor = 0;
   let historyUnavailable = false;
   const preview = withUsage(snapshot, usage);
   let previewPublished = onInputReady !== undefined;
-  const projectedConversation = () => {
-    const merged = mergeTranscriptSnapshot(conversation, snapshot, conversation.cursor, true);
-    return usage.throughSeq >= (merged.usage?.throughSeq ?? 0) ? withUsage(merged, usage) : merged;
-  };
-  do {
+  for (;;) {
     let page;
     try {
       page = await client.readAgentEvents(agentId, { cursor, signal });
@@ -130,31 +126,31 @@ export async function loadAgent(
     signal.throwIfAborted();
     durableEvents.push(...page.items);
     conversation = page.items.reduce(foldAgentEvent, conversation);
-    const nextCursor = page.next;
-    if (nextCursor !== undefined && nextCursor <= (cursor ?? 0)) {
-      throw new Error('Agent event pagination did not advance.');
+    if (page.next === undefined) break;
+    if (page.next <= cursor) throw new Error('Agent event pagination did not advance.');
+    cursor = page.next;
+    // Publish the transcript once so older tool calls never appear newly active.
+    if (!previewPublished) {
+      onHistoryProgress?.({
+        detail,
+        workspace,
+        conversation: preview,
+        historyLoading: true,
+        historyUnavailable: false,
+      });
+      previewPublished = true;
     }
-    cursor = nextCursor;
-    if (cursor !== undefined) {
-      // Show the current transcript once, while rebuilding older rich activity
-      // offscreen. A historical tool/approval must not look newly active.
-      if (!previewPublished) {
-        onHistoryProgress?.({
-          detail,
-          workspace,
-          conversation: preview,
-          historyLoading: true,
-          historyUnavailable: false,
-        });
-        previewPublished = true;
-      }
-    }
-  } while (cursor !== undefined);
+  }
+  conversation = historyUnavailable
+    ? preview
+    : mergeTranscriptSnapshot(conversation, snapshot, conversation.cursor, true);
+  if (!historyUnavailable && usage.throughSeq >= (conversation.usage?.throughSeq ?? 0))
+    conversation = withUsage(conversation, usage);
 
   return {
     detail,
     workspace,
-    conversation: historyUnavailable ? preview : projectedConversation(),
+    conversation,
     durableEvents,
     historyLoading: false,
     historyUnavailable,
