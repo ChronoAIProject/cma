@@ -1,5 +1,7 @@
+use std::future::Future;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::time::Instant;
 
 use serde_json::{json, Value};
 
@@ -57,6 +59,9 @@ impl BridgeState {
             self.open_completion
                 .prepare_native_open(OpenKind::New, None, self.is_codex_alive());
 
+        let mut open_method = "thread/start";
+        let started = Instant::now();
+        let mut open_started = started;
         let open_fut = async {
             let mut start_params = json!({
                 "cwd": cwd,
@@ -83,6 +88,8 @@ impl BridgeState {
             if defer_persist {
                 self.spawn_deferred_empty_persist(Arc::clone(&codex), thread_id);
             } else {
+                open_method = "thread/name/set";
+                open_started = Instant::now();
                 codex
                     .send_request(
                         "thread/name/set",
@@ -98,14 +105,35 @@ impl BridgeState {
                 codex.send_request("config/read", json!({ "includeLayers": false })),
             )
             .await
-            .ok()
-            .and_then(Result::ok)
         };
-        let (open_res, models_res, cfg_read) =
-            tokio::join!(open_fut, fetch_model_list(&codex), cfg_fut);
+        let ((open_res, open_end), (models_res, models_end), (config_res, config_end)) = tokio::join!(
+            finished(open_fut),
+            finished(fetch_model_list(&codex)),
+            finished(cfg_fut)
+        );
+        let config_class = match &config_res {
+            Ok(Ok(_)) => "ok",
+            Ok(Err(_)) => "rpc_error",
+            Err(_) => "timeout",
+        };
+        let cfg_read = config_res.ok().and_then(Result::ok);
         if let Some((_, binding, _)) = check {
             self.open_completion
                 .apply_new_eligibility(&binding, cwd, &config, cfg_read.as_ref());
+        }
+        if params.pointer("/_meta/cma/startupVerify") == Some(&Value::Bool(true)) {
+            if let Some(first_error) = open_res.as_ref().err().or(models_res.as_ref().err()) {
+                let data = json!({"nativeOpen": {
+                    open_method: [open_class(&open_res), (open_end - open_started).as_millis()],
+                    "model/list": [open_class(&models_res), (models_end - started).as_millis()],
+                    "config/read": [config_class, (config_end - started).as_millis()]
+                }});
+                return Err(RpcError {
+                    code: first_error.code,
+                    message: "Native session startup failed".into(),
+                    data: Some(data),
+                });
+            }
         }
         let resp = open_res?;
         let mut models = models_res?;
@@ -430,4 +458,43 @@ fn extract_thread_settings(resp: &Value, models: &[ModelInfo]) -> (String, Strin
         })
         .unwrap_or_else(|| "high".into());
     (model, effort, default_mode_from_thread(resp))
+}
+
+async fn finished<T>(call: impl Future<Output = T>) -> (T, Instant) {
+    (call.await, Instant::now())
+}
+
+// Only classifications of native errors leave the diagnostic boundary.
+fn open_class<T>(result: &Result<T, RpcError>) -> &'static str {
+    let Err(error) = result else { return "ok" };
+    let mcp = "error creating thread: Fatal error: Failed to initialize session: required MCP servers failed to initialize: cma_access: ";
+    if let Some(reason) = error.message.strip_prefix(mcp) {
+        if reason.starts_with("timed out handshaking with MCP server after ") {
+            return "mcp_handshake_timeout";
+        }
+        if reason.starts_with("timed out awaiting tools/list after ")
+            || reason.starts_with("tools/list pagination timed out after ")
+        {
+            return "mcp_list_timeout";
+        }
+        if reason.starts_with("handshaking with MCP server failed: ") {
+            return "mcp_handshake_failed";
+        }
+        return "required_mcp_failed";
+    }
+    match error
+        .data
+        .as_ref()
+        .and_then(|v| v.get("details"))
+        .and_then(Value::as_str)
+    {
+        Some(
+            "codex app-server exited"
+            | "codex app-server stream closed"
+            | "codex app-server is not running"
+            | "RPC transport closed",
+        ) => "control_closed",
+        Some("thread/start missing thread.id") => "missing_thread_id",
+        _ => "rpc_error",
+    }
 }

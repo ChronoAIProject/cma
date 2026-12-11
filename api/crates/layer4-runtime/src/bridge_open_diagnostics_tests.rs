@@ -374,3 +374,29 @@ printf '%s\n' "$3""#,
         "{text}"
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn native_open_observations_require_the_matching_failed_open_and_safe_fields() {
+    let log = Log::default();
+    let _guard = log.install();
+    let diagnostics = Arc::new(OpenDiagnostics::new("private-fixture"));
+    diagnostics.input(OPEN);
+    let mut frame = serde_json::json!({
+        "jsonrpc":"2.0","id":4,"error":{"code":-32603,"message":"private text",
+        "data":{"nativeOpen":{"thread/start":["mcp_handshake_timeout",30001],"model/list":["ok",42],
+        "config/read":["private class",9],"private method":["ok",1]}}}
+    });
+    diagnostics.output(&serde_json::to_vec(&frame).unwrap());
+    assert!(log.text().is_empty());
+    frame["id"] = 3.into();
+    diagnostics.output(&serde_json::to_vec(&frame).unwrap());
+    let text = log.text();
+    assert_eq!(text.matches("ACP native Open operation").count(), 2);
+    assert!(
+        text.contains("thread/start")
+            && text.contains("mcp_handshake_timeout")
+            && text.contains("30001")
+    );
+    assert!(text.contains("model/list") && text.contains("42"));
+    assert!(!text.contains("private"));
+}

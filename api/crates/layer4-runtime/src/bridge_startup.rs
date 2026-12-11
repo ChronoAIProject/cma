@@ -141,7 +141,7 @@ impl Bridge {
         let verified = self
             .run_startup(deadline, async {
                 let servers: Vec<_> = crate::link::startup_access_tool().into_iter().collect();
-                let mut params = json!({ "cwd": cwd, "mcpServers": servers });
+                let mut params = json!({ "cwd": cwd, "mcpServers": servers, "_meta": { "cma": { "startupVerify": true } } });
                 let (method, expected) = match conversation {
                     StartupConversation::New => ("session/new", None),
                     StartupConversation::Load(id) if valid_conversation_id(&id.0) => {
@@ -153,7 +153,6 @@ impl Bridge {
                             ));
                         }
                         params["sessionId"] = json!(id);
-                        params["_meta"] = json!({ "cma": { "startupVerify": true } });
                         let method = if initialized
                             .pointer("/agentCapabilities/sessionCapabilities/resume")
                             .is_some_and(|value| !value.is_null() && value.as_bool() != Some(false))

@@ -47,12 +47,15 @@ struct Frame<'a> {
     id: Option<&'a serde_json::value::RawValue>,
     #[serde(default, borrow)]
     result: Option<&'a serde_json::value::RawValue>,
-    error: Option<RpcError>,
+    #[serde(borrow)]
+    error: Option<RpcError<'a>>,
 }
 
 #[derive(Deserialize)]
-struct RpcError {
+struct RpcError<'a> {
     code: i64,
+    #[serde(borrow)]
+    data: Option<&'a serde_json::value::RawValue>,
 }
 
 impl Frame<'_> {
@@ -219,6 +222,9 @@ impl OpenDiagnostics {
             state.pending = None;
             return;
         };
+        if let Some(raw) = error.data {
+            self.observe_native_open(pending.id, raw);
+        }
         pending.rpc_error = Some(error.code);
         if !pending.capture_stderr {
             let failed = state.take_failure();
@@ -250,6 +256,47 @@ impl OpenDiagnostics {
                 diagnostics.emit(failed, attempt);
             }
         });
+    }
+
+    fn observe_native_open(&self, id: Output<Sha256>, raw: &serde_json::value::RawValue) {
+        #[derive(Deserialize)]
+        struct Data {
+            #[serde(rename = "nativeOpen")]
+            calls: std::collections::HashMap<String, (String, u32)>,
+        }
+        // Treat even a provider reporting diagnostics as untrusted. Only emit
+        // known methods, known classes and an integer duration.
+        if raw.get().len() > 512 {
+            return;
+        }
+        let Ok(data) = serde_json::from_str::<Data>(raw.get()) else {
+            return;
+        };
+        for method in [
+            "thread/start",
+            "thread/name/set",
+            "model/list",
+            "config/read",
+        ] {
+            if let Some((class, elapsed_ms)) = data.calls.get(method) {
+                if matches!(
+                    class.as_str(),
+                    "ok" | "rpc_error"
+                        | "timeout"
+                        | "control_closed"
+                        | "missing_thread_id"
+                        | "mcp_handshake_timeout"
+                        | "mcp_list_timeout"
+                        | "mcp_handshake_failed"
+                        | "required_mcp_failed"
+                ) {
+                    tracing::warn!(target: "runtime_acp_startup", parent: None,
+                        agent_sha256 = %self.agent_sha256, rpc_id_sha256 = %format_args!("{id:x}"),
+                        phase = "session/new", method, class = class.as_str(), elapsed_ms,
+                        "ACP native Open operation");
+                }
+            }
+        }
     }
 
     fn emit(&self, mut pending: Pending, attempt: u64) {

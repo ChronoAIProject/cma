@@ -36,6 +36,7 @@ struct MockCodexState {
     next_turn: u64,
     hold_turn: bool,
     fail_turn: Option<String>,
+    open_errors: HashMap<String, RpcError>,
     emit_pre_ack_delta: Option<String>,
     hold_name_set: Option<tokio::sync::watch::Receiver<bool>>,
     server_tx: Option<mpsc::UnboundedSender<String>>,
@@ -61,6 +62,7 @@ impl Default for MockCodexState {
             next_turn: 0,
             hold_turn: false,
             fail_turn: None,
+            open_errors: HashMap::new(),
             emit_pre_ack_delta: None,
             hold_name_set: None,
             server_tx: None,
@@ -298,6 +300,9 @@ fn handle_mock_codex_rpc(
     params: &Value,
 ) -> Result<Value, RpcError> {
     let mut st = state.lock().unwrap();
+    if let Some(error) = st.open_errors.get(method) {
+        return Err(error.clone());
+    }
     match method {
         "initialize" => Ok(json!({ "userAgent": "mock-codex/0.165.0" })),
         "account/read" => Ok(json!({ "account": st.account })),
@@ -1769,4 +1774,70 @@ async fn pipelined_initialize_and_startup_verify_session_resume_succeeds_and_uni
         .codex_calls()
         .iter()
         .any(|(m, p)| m == "thread/resume" && p["threadId"] == "retained-pipelined"));
+}
+
+#[tokio::test]
+async fn verified_new_reports_both_native_outcomes_without_exposing_error_content() {
+    let prefix = "error creating thread: Fatal error: Failed to initialize session: required MCP servers failed to initialize: cma_access: ";
+    for (failed, message, expected, peer) in [
+        (
+            "thread/start",
+            format!("{prefix}timed out handshaking with MCP server after 30s"),
+            "mcp_handshake_timeout",
+            "model/list",
+        ),
+        (
+            "thread/start",
+            format!("{prefix}tools/list pagination timed out after 30s"),
+            "mcp_list_timeout",
+            "model/list",
+        ),
+        (
+            "model/list",
+            "synthetic private model detail".into(),
+            "rpc_error",
+            "thread/start",
+        ),
+        (
+            "thread/name/set",
+            "synthetic private persistence detail".into(),
+            "rpc_error",
+            "model/list",
+        ),
+    ] {
+        let mut h = TestHarness::start(
+            StopCoordinator::new(false, false),
+            MockCodexState::default(),
+        )
+        .await;
+        h.call("initialize", json!({"protocolVersion":1})).await;
+        let error = RpcError {
+            code: -32603,
+            message,
+            data: Some(json!({"details":"synthetic private detail"})),
+        };
+        h.mock
+            .lock()
+            .unwrap()
+            .open_errors
+            .insert(failed.into(), error.clone());
+        let params = json!({"cwd":"/tmp","mcpServers":[],"_meta":{"cma":{"startupVerify":true}}});
+        let frame = h.call_raw("session/new", params).await;
+        let ops = &frame["error"]["data"]["nativeOpen"];
+        assert_eq!(ops[failed][0], expected, "{failed} classification");
+        assert!(ops[failed][1].is_u64());
+        let completed = if peer == "thread/start" {
+            "thread/name/set"
+        } else {
+            peer
+        };
+        assert_eq!(ops[completed][0], "ok");
+        assert_eq!(ops["config/read"][0], "ok");
+        assert_eq!(frame["error"]["code"], -32603);
+        assert!(!frame.to_string().contains("synthetic private"));
+        let ordinary = h
+            .call_raw("session/new", json!({"cwd":"/tmp","mcpServers":[]}))
+            .await;
+        assert_eq!(ordinary["error"], serde_json::to_value(error).unwrap());
+    }
 }
