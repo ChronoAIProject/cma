@@ -20,31 +20,36 @@ fn call_count(pools: &Pools, operation: &str) -> usize {
         .count()
 }
 
+fn native_adapter(harness: &Harness, pools: Arc<Pools>) -> CodexAdapter {
+    let mut spec = CodexSandboxSpec::default();
+    spec.deployment.image.uri = NATIVE_POOL_FIXTURE_IMAGE.into();
+    CodexAdapter::with_backend(
+        Backend {
+            pools: pools.clone(),
+            backend: harness.backend.clone(),
+        },
+        spec,
+    )
+    .with_home_volumes(pools)
+}
+
+fn native_home_policy() -> layer3_adapter::HomeVolumePolicy {
+    layer3_adapter::HomeVolumePolicy {
+        mode: layer3_adapter::HomeVolumeMode::NativeVctFullHomeV2,
+        storage_class: "storage".into(),
+        capacity_gib: 64,
+        template_name: String::new(),
+        template_generation: String::new(),
+    }
+}
+
 pub(super) fn mongo_native_worker(
     fixture: &ColdFixture,
     pools: Arc<Pools>,
     member: &str,
     fast_retry: bool,
 ) -> Arc<SandboxWorker> {
-    let mut spec = CodexSandboxSpec::default();
-    spec.deployment.image.uri = NATIVE_POOL_FIXTURE_IMAGE.into();
-    let adapter = Arc::new(
-        CodexAdapter::with_backend(
-            Backend {
-                pools: pools.clone(),
-                backend: fixture.harness.backend.clone(),
-            },
-            spec,
-        )
-        .with_home_volumes(pools),
-    );
-    let policy = layer3_adapter::HomeVolumePolicy {
-        mode: layer3_adapter::HomeVolumeMode::NativeVctFullHomeV2,
-        storage_class: "storage".into(),
-        capacity_gib: 64,
-        template_name: String::new(),
-        template_generation: String::new(),
-    };
+    let adapter = Arc::new(native_adapter(&fixture.harness, pools));
     SandboxWorker::new(
         fixture.harness.worker_dependencies(
             Arc::new(fixture.mongo.store.clone()),
@@ -57,7 +62,7 @@ pub(super) fn mongo_native_worker(
             NATIVE_POOL_FIXTURE_IMAGE,
             fixture.harness.policy.clone(),
         )
-        .with_home_policy(Some(policy))
+        .with_home_policy(Some(native_home_policy()))
         .with_native_create_retry(fast_retry),
     )
 }
@@ -269,16 +274,52 @@ async fn assignment_dependency_and_identity_errors_return_without_polling_or_ado
     }
 }
 
+/// Persist the reservation and the first Claim through the same Home transitions
+/// that precede a numbered Create's assignment wait.
+pub(super) async fn pending_home(
+    harness: &Harness,
+    sandbox: &mut Sandbox,
+    pools: Arc<Pools>,
+) -> (CodexAdapter, SandboxHome) {
+    use crate::sandbox::home_native;
+    use layer3_adapter::RuntimeProvisionRequest;
+    let adapter = native_adapter(harness, pools);
+    let runtime = RuntimeProvisionRequest::new(
+        1,
+        crate::sandbox::runtime_mapping::sandbox_spec(sandbox, "test").unwrap(),
+    );
+    let reservation = home_native::reserve(
+        &adapter,
+        &runtime,
+        SandboxHome::reserve(&sandbox.id, native_home_policy()).unwrap(),
+    )
+    .await
+    .unwrap();
+    let mut persist = |home: &SandboxHome| {
+        let revision = sandbox.revision;
+        sandbox.lifecycle.home = Some(Box::new(home.clone()));
+        sandbox.revision += 1;
+        harness.store.save_sandbox(revision, sandbox.clone())
+    };
+    persist(&reservation).await.unwrap();
+    let claimed = home_native::COLD_CREATE_ALLOCATION
+        .scope((), home_native::next(&adapter, &reservation))
+        .await
+        .unwrap()
+        .unwrap();
+    persist(&claimed).await.unwrap();
+    (adapter, claimed)
+}
+
 #[tokio::test(start_paused = true)]
 async fn cancelling_assignment_wait_retains_original_claim_without_detached_work() {
     let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-    let created = harness.create().await;
+    let mut created = harness.create().await;
     let pools = pools(&harness, &[]);
     pools.pending_claim.store(true, Ordering::SeqCst);
-    let worker = worker(&harness, pools.clone());
-    let id = created.id.clone();
-    let now = start_time(&created);
-    let task = tokio::spawn(async move { worker.run_one(&id, now).await });
+    let (adapter, claimed) = pending_home(&harness, &mut created, pools.clone()).await;
+    let task =
+        tokio::spawn(async move { crate::sandbox::home_native::next(&adapter, &claimed).await });
     pools.observed.notified().await;
     assert!(!task.is_finished());
     task.abort();
@@ -295,10 +336,15 @@ async fn cancelling_assignment_wait_retains_original_claim_without_detached_work
     assert!(claim.sandbox_name.is_none());
     assert!(original.receipt.is_none());
     let observed = call_count(&pools, "observe");
+    assert!(observed > 0);
     pools.pending_claim.store(false, Ordering::SeqCst);
     tokio::time::advance(Duration::from_secs(10)).await;
     assert_eq!(call_count(&pools, "observe"), observed);
     assert_eq!(pools.claim.lock().unwrap().as_ref(), Some(&claim));
     assert_eq!(call_count(&pools, "claim"), 1);
+    assert_eq!(
+        harness.stored(&created.id).await.lifecycle.home.as_deref(),
+        Some(original.as_ref())
+    );
     assert_eq!(call_count(&pools, "adopt"), 0);
 }
