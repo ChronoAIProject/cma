@@ -159,12 +159,12 @@ it('keeps the plain action rows in the tab order and operable from the keyboard'
   const onCreate = vi.fn();
   const onSearch = vi.fn();
   const actor = userEvent.setup();
-  const draw = (unavailableReason?: string) => (
+  const draw = (unavailableReason?: string, checking = false) => (
     <Sidebar
       collapsed={false}
       onToggleCollapsed={vi.fn()}
       account={<span>Account</span>}
-      newAgent={{ onCreate, unavailableReason }}
+      newAgent={{ onCreate, unavailableReason, checking }}
       onSearch={onSearch}
     />
   );
@@ -179,9 +179,10 @@ it('keeps the plain action rows in the tab order and operable from the keyboard'
   await actor.keyboard(' ');
   expect(onSearch).toHaveBeenCalledOnce();
   // A pending check keeps the action and its accessible help in place.
-  rerender(draw('Checking your access.'));
+  rerender(draw('Checking your access.', true));
   await actor.tab({ shift: true });
   expect(create).toHaveFocus();
+  expect(create).toHaveAttribute('aria-busy', 'true');
   expect(create).toHaveAccessibleDescription('Checking your access.');
   expect(screen.getByText('Checking your access.')).not.toBeVisible();
   await actor.keyboard('{Enter}');

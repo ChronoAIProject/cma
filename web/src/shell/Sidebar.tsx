@@ -30,6 +30,7 @@ export interface SidebarNewAgent {
   readonly label?: string;
   readonly icon?: ReactNode;
   readonly unavailableReason?: string;
+  readonly checking?: boolean;
 }
 
 interface SidebarProps {
@@ -68,6 +69,7 @@ export function Sidebar({
   const appearance = useBrandTheme();
   const brand = collapsed ? pixelBrand.mark : pixelBrand.lockup;
   const unavailableId = 'sidebar-new-agent-reason';
+  const creationDisabled = newAgent?.checking || newAgent?.unavailableReason !== undefined;
   return (
     <aside
       className={`sidebar${collapsed ? ' sidebar--collapsed' : ''}`}
@@ -118,12 +120,13 @@ export function Sidebar({
                   newAgent.unavailableReason ??
                   (collapsed ? (newAgent.label ?? 'New agent') : undefined)
                 }
-                aria-disabled={newAgent.unavailableReason === undefined ? undefined : true}
+                aria-disabled={creationDisabled || undefined}
+                aria-busy={newAgent.checking || undefined}
                 aria-describedby={
                   newAgent.unavailableReason === undefined ? undefined : unavailableId
                 }
                 onClick={() => {
-                  if (newAgent.unavailableReason === undefined) newAgent.onCreate();
+                  if (!creationDisabled) newAgent.onCreate();
                 }}
               >
                 {newAgent.icon ?? <IconPlusOutline16 />}

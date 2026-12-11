@@ -100,5 +100,11 @@ export function managerAccess(
       now,
     ).canAct,
   };
-  return { canStartNewAgent, canCreateInScope, newAgentUnavailable, permissions };
+  return {
+    canStartNewAgent,
+    canCreateInScope,
+    newAgentUnavailable,
+    checkingCreationAccess: gate.state === 'checking',
+    permissions,
+  };
 }

@@ -395,6 +395,7 @@ export function ConsoleContent({
                       newAgent();
                     },
                     unavailableReason: newAgentUnavailable,
+                    checking: creationAccess.checkingCreationAccess,
                   }
                 : undefined
             }
