@@ -98,6 +98,7 @@ export function useSandboxInput(
     let validUntil = 0;
     let failures = 0;
     let retryAt = 0;
+    let latestRevision: number | undefined;
     const markStale = (staleReason: StaleReason) => {
       if (controller.signal.aborted) return;
       setObservation((current) => ({
@@ -166,6 +167,10 @@ export function useSandboxInput(
             timer = setTimeout(poll, 0);
             return;
           }
+          // A lagging replica cannot replace current lifecycle evidence.
+          if (latestRevision !== undefined && sandbox.revision < latestRevision)
+            throw new InvalidObservation('Sandbox lifecycle revision moved backwards.');
+          latestRevision = sandbox.revision;
           setObservation({
             scope,
             agentId,

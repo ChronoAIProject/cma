@@ -17,12 +17,18 @@ afterEach(() => {
 it('keeps the Sandbox status neutral until its own lifecycle read resolves', async () => {
   vi.useFakeTimers();
   let resolveSandbox: (sandbox: SandboxDetail) => void = () => {};
+  const readSandbox = vi
+    .fn()
+    .mockImplementationOnce(
+      () => new Promise<SandboxDetail>((resolve) => (resolveSandbox = resolve)),
+    )
+    .mockResolvedValue({ ...sandboxFixture('retired'), revision: 4 });
   const client = agentClient({
     readAgent: async () => ({
       ...AGENT_DETAIL,
       sandbox: { ...AGENT_DETAIL.sandbox, status: 'retired' },
     }),
-    readSandbox: () => new Promise<SandboxDetail>((resolve) => (resolveSandbox = resolve)),
+    readSandbox,
   });
   function ObservedAgent() {
     const controller = useAgentController(client, 'agt_1');
@@ -38,6 +44,9 @@ it('keeps the Sandbox status neutral until its own lifecycle read resolves', asy
   expect(screen.queryByText('Sandbox · Deleted')).not.toBeInTheDocument();
   await act(async () => resolveSandbox(sandboxFixture()));
   expect(screen.getByRole('link', { name: 'Sandbox · Running' })).toBe(sandbox);
+  await act(() => vi.advanceTimersByTimeAsync(5500));
+  expect(readSandbox).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText('Sandbox · Deleted')).not.toBeInTheDocument();
 });
 
 it('submits exactly once during a slow successful Sandbox refresh without losing the draft', async () => {
