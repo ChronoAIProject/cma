@@ -1,8 +1,13 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { useState } from 'react';
-import { DeletionNotice, DeletionProgress } from './DeletionNotice';
+import { DeletionProgress } from './DeletionProgress';
+import { useDeletionToast } from './useDeletionNotice';
+import { ToastRegion } from './ui/ToastRegion';
+import { invalidateToasts } from './state/toasts';
 import type { DeletionRequest } from './deletion';
+
+afterEach(() => invalidateToasts({}));
 
 const requests: DeletionRequest[] = [
   { action: { kind: 'delete_sandbox', sandboxId: 'environment' }, key: 'first', accepted: true },
@@ -14,14 +19,20 @@ it('keeps every mixed and unconfirmed request reachable with its original identi
   const select = vi.fn();
   function Notices({ pending }: { readonly pending: readonly DeletionRequest[] }) {
     const [open, setOpen] = useState(false);
+    useDeletionToast({
+      viewerId: 'owner',
+      authEpoch: 0,
+      authorized: true,
+      requests: pending,
+      isStopped: () => false,
+      eligible: pending.length > 0,
+      disabled: false,
+      onOpen: () => setOpen(true),
+      onDismiss: vi.fn(),
+    });
     return (
       <>
-        <DeletionNotice
-          requests={pending}
-          disabled={false}
-          onViewStatus={() => setOpen(true)}
-          onDismiss={vi.fn()}
-        />
+        <ToastRegion />
         {open && pending.length > 0 ? (
           <DeletionProgress
             requests={pending}
@@ -65,18 +76,28 @@ it('keeps every mixed and unconfirmed request reachable with its original identi
   expect(screen.getByRole('status')).toHaveTextContent('2 deletion requests · 1 unconfirmed');
   fireEvent.click(screen.getByRole('button', { name: 'View status' }));
   view.rerender(<Notices pending={[]} />);
-  expect(screen.queryByRole('region')).not.toBeInTheDocument();
+  expect(screen.queryByRole('list', { name: 'Current notifications' })).not.toBeInTheDocument();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(select).toHaveBeenCalledTimes(3);
 });
 
 it('keeps status unavailable while another action owns the dialog', () => {
   const openStatus = vi.fn();
-  render(
-    <DeletionNotice requests={requests} disabled onViewStatus={openStatus} onDismiss={vi.fn()} />,
-  );
-  const open = screen.getByRole('button', { name: 'View status' });
-  expect(open).toBeDisabled();
-  fireEvent.click(open);
+  function Notice() {
+    useDeletionToast({
+      viewerId: 'owner',
+      authEpoch: 0,
+      authorized: true,
+      requests,
+      isStopped: () => false,
+      eligible: true,
+      disabled: true,
+      onOpen: openStatus,
+      onDismiss: vi.fn(),
+    });
+    return <ToastRegion />;
+  }
+  render(<Notice />);
+  expect(screen.queryByRole('button', { name: 'View status' })).not.toBeInTheDocument();
   expect(openStatus).not.toHaveBeenCalled();
 });

@@ -1,3 +1,4 @@
+import { ToastRegion } from './ui/ToastRegion';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useResourceActions } from './ResourceActions';
@@ -39,6 +40,7 @@ function Actions({
         Resume first
       </button>
       {actions.notice}
+      <ToastRegion />
       {actions.error === undefined ? null : <p role="alert">{actions.error}</p>}
       {actions.overlay}
     </>
@@ -60,25 +62,22 @@ it('observes concurrent accepted requests separately and releases each target on
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Pause first' })));
   expect(screen.getByRole('button', { name: 'Pause first' })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Pause second' })).toBeEnabled();
-  expect(screen.getByText('Pause request accepted.')).toBeVisible();
-  expect(screen.getByText('Waiting for the Sandbox to pause.')).not.toBeVisible();
+  expect(screen.getByRole('status')).toHaveTextContent('Pause request accepted.');
   expect(screen.queryByText('Sandbox paused.')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByText('Operation progress'));
-  expect(screen.getByText('Waiting for the Sandbox to pause.')).toBeVisible();
-  fireEvent.click(screen.getByRole('button', { name: 'Dismiss status' }));
-  expect(screen.queryByRole('region', { name: 'Sandbox request' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss notification' }));
+  expect(screen.queryByRole('list', { name: 'Current notifications' })).not.toBeInTheDocument();
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Pause second' })));
   expect(pauseSandbox.mock.calls.map(([id]) => id)).toEqual(['first', 'second']);
   expect(screen.getByRole('button', { name: 'Pause second' })).toBeDisabled();
   states.set('first', 'paused');
-  await act(() => vi.advanceTimersByTimeAsync(250));
+  await act(() => vi.advanceTimersByTimeAsync(2000));
   expect(screen.getByRole('button', { name: 'Pause first' })).toBeEnabled();
   expect(screen.getByRole('button', { name: 'Pause second' })).toBeDisabled();
-  expect(screen.queryByText('Sandbox paused.')).not.toBeInTheDocument();
+  expect(screen.getByRole('status')).toHaveTextContent('Sandbox paused.');
   states.set('second', 'paused');
-  await act(() => vi.advanceTimersByTimeAsync(250));
+  await act(() => vi.advanceTimersByTimeAsync(5000));
   expect(screen.getByRole('button', { name: 'Pause second' })).toBeEnabled();
-  expect(screen.getByText('Sandbox paused.')).toBeInTheDocument();
+  expect(screen.getByRole('status')).toHaveTextContent('Sandbox paused.');
   expect(pauseSandbox).toHaveBeenCalledTimes(2);
 });
 
@@ -118,8 +117,7 @@ it('checks resume connections silently and releases unrelated controls after acc
   await act(async () => finish(readyConnections()));
   expect(reviveSandbox).toHaveBeenCalledOnce();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  expect(screen.getByText('Resume request accepted.')).toBeVisible();
-  expect(screen.getByText('Waiting for the Sandbox to resume.')).not.toBeVisible();
+  expect(screen.getByRole('status')).toHaveTextContent('Resume request accepted.');
   expect(screen.getByRole('button', { name: 'Resume first' })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Pause second' })).toBeEnabled();
   expect(screen.queryByText('Sandbox resumed.')).not.toBeInTheDocument();
@@ -158,9 +156,15 @@ it.each(['unavailable', 'changed owner'] as const)(
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Resume first' })));
     expect(reviveSandbox).not.toHaveBeenCalled();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(screen.getByRole('alert')).toHaveTextContent(
-      failure === 'unavailable' ? 'Connections unavailable.' : 'Your CMA account changed.',
-    );
+    expect(
+      screen
+        .getAllByRole('alert')
+        .some((item) =>
+          item.textContent?.includes(
+            failure === 'unavailable' ? 'Connections unavailable.' : 'Your CMA account changed.',
+          ),
+        ),
+    ).toBe(true);
     expect(screen.getByRole('button', { name: 'Resume first' })).toBeEnabled();
   },
 );
@@ -198,12 +202,15 @@ it('reports the latest action error and clears connection errors when another ac
     />,
   );
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Pause first' })));
-  expect(screen.getByRole('alert')).toHaveTextContent('Pause outcome unknown.');
+  expect(screen.getByRole('status')).toHaveTextContent('Sandbox request is not confirmed');
+  expect(screen.queryByText('Pause outcome unknown.')).not.toBeInTheDocument();
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Resume first' })));
-  expect(screen.getByRole('alert')).toHaveTextContent('Connections unavailable.');
+  expect(
+    screen.getAllByRole('alert').some((item) => item.textContent === 'Connections unavailable.'),
+  ).toBe(true);
   expect(reviveSandbox).not.toHaveBeenCalled();
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Pause first' })));
-  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(screen.getByRole('alert')).toBeEmptyDOMElement();
   expect(pauseSandbox.mock.calls[1]).toEqual(pauseSandbox.mock.calls[0]);
 });
 
@@ -219,12 +226,12 @@ it('keeps an uncertain Pause visible and retains its key for explicit recovery',
     />,
   );
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Pause first' })));
-  expect(screen.getByText(/Pause request is not confirmed/)).toBeVisible();
+  expect(screen.getByRole('status')).toHaveTextContent('Sandbox request is not confirmed');
   expect(screen.queryByText('Operation progress')).not.toBeInTheDocument();
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Pause first' })));
   expect(pauseSandbox).toHaveBeenCalledTimes(2);
   expect(pauseSandbox.mock.calls[1]).toEqual(pauseSandbox.mock.calls[0]);
-  expect(screen.getByText('Pause request accepted.')).toBeVisible();
+  expect(screen.getByRole('status')).toHaveTextContent('Pause request accepted.');
 });
 
 it('surfaces an eventual failure even after accepted status was dismissed', async () => {
@@ -243,10 +250,10 @@ it('surfaces an eventual failure even after accepted status was dismissed', asyn
     />,
   );
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Pause first' })));
-  fireEvent.click(screen.getByRole('button', { name: 'Dismiss status' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss notification' }));
   failed = true;
-  await act(() => vi.advanceTimersByTimeAsync(250));
-  expect(screen.getByText('Sandbox request needs attention.')).toBeVisible();
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+  expect(screen.getByRole('alert')).toHaveTextContent('Sandbox request needs attention.');
   expect(screen.getByRole('alert')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Pause first' })).toBeEnabled();
   expect(pauseSandbox).toHaveBeenCalledOnce();
@@ -306,11 +313,10 @@ it.each(['pause', 'resume'] as const)(
     });
     await act(async () => fireEvent.click(control));
     expect(control).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss status' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss notification' }));
     failed = true;
-    await act(() => vi.advanceTimersByTimeAsync(250));
+    await act(() => vi.advanceTimersByTimeAsync(2000));
     expect(control).toBeEnabled();
-    expect(screen.getByText('Sandbox request needs attention.')).toBeVisible();
     expect(screen.getByRole('alert')).toHaveTextContent(
       'A runtime update needs attention. Open Sandbox details to retry it.',
     );
@@ -329,13 +335,13 @@ it('surfaces failed background observations without unlocking or replaying the r
     .mockResolvedValue({ ...sandboxFixture('pausing'), id: 'first' });
   render(<Actions client={agentClient({ pauseSandbox, readSandbox })} />);
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Pause first' })));
-  fireEvent.click(screen.getByRole('button', { name: 'Dismiss status' }));
-  await act(() => vi.advanceTimersByTimeAsync(250));
-  expect(screen.getByRole('alert')).toHaveTextContent('completion is not confirmed');
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss notification' }));
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+  expect(screen.getByRole('status')).toHaveTextContent('Completion is unconfirmed');
   expect(screen.getByRole('button', { name: 'Pause first' })).toBeDisabled();
-  expect(screen.getByText('Waiting for the Sandbox to pause.')).not.toBeVisible();
-  await act(() => vi.advanceTimersByTimeAsync(5000));
-  expect(screen.queryByRole('region', { name: 'Sandbox request' })).not.toBeInTheDocument();
+  await act(() => vi.advanceTimersByTimeAsync(5001));
+  expect(readSandbox).toHaveBeenCalledTimes(3);
+  expect(screen.queryByRole('list', { name: 'Current notifications' })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Pause first' })).toBeDisabled();
   expect(pauseSandbox).toHaveBeenCalledOnce();
 });
@@ -362,7 +368,7 @@ it('notifies the exact target on acceptance and completion, but not a failed com
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Pause first' })));
   expect(changed).toHaveBeenCalledExactlyOnceWith({ kind: 'pause_sandbox', sandboxId: 'first' });
   status = 'paused';
-  await act(() => vi.advanceTimersByTimeAsync(250));
+  await act(() => vi.advanceTimersByTimeAsync(2000));
   expect(changed.mock.calls).toEqual([
     [{ kind: 'pause_sandbox', sandboxId: 'first' }],
     [{ kind: 'pause_sandbox', sandboxId: 'first' }],

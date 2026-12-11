@@ -1,3 +1,4 @@
+import { ToastRegion } from './ui/ToastRegion';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
@@ -59,6 +60,7 @@ function Actions({
       </button>
       <button disabled={actions.pending}>Unrelated action</button>
       {actions.notice}
+      <ToastRegion />
       {actions.overlay}
     </>
   );
@@ -90,14 +92,14 @@ it('shows the selected Agent’s accepted deletion after its confirmation closes
   const view = render(<Actions client={api} selectedAgentId="first" />);
   await remove('Delete first');
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  expect(screen.getByRole('region', { name: 'Agent deletion' })).toHaveTextContent(
-    'Deleting Agent',
+  expect(screen.getByRole('list', { name: 'Current notifications' })).toHaveTextContent(
+    'Deleting 1 Agent',
   );
   expect(restoreDeletions('owner')[0]?.acceptedAt).toBeTruthy();
   view.rerender(<Actions client={api} selectedAgentId="second" />);
-  expect(screen.queryByRole('region', { name: 'Agent deletion' })).not.toBeInTheDocument();
+  expect(screen.getByRole('list', { name: 'Current notifications' })).toBeVisible();
   view.rerender(<Actions client={api} selectedAgentId="first" />);
-  expect(screen.getByRole('region', { name: 'Agent deletion' })).toBeVisible();
+  expect(screen.getByRole('list', { name: 'Current notifications' })).toBeVisible();
   expect(deleteAgent).toHaveBeenCalledTimes(1);
 });
 
@@ -155,7 +157,9 @@ it('keeps accepted status recoverable on access loss and removes only proven ter
   await remove('Delete second');
   missing = true;
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Delete first' })));
-  expect(await screen.findByRole('alert')).toHaveTextContent('could not be verified');
+  expect(await screen.findByRole('alert', { hidden: false })).toHaveTextContent(
+    'could not be verified',
+  );
   expect(restoreDeletions('owner')).toHaveLength(2);
   await act(async () => fireEvent.click(screen.getByText('Close', { selector: 'button' })));
   missing = false;
@@ -175,7 +179,7 @@ it('retains an uncertain original request across close and reload, requiring exp
   const api = client({ deleteAgent });
   const view = render(<Actions client={api} />);
   await remove('Delete first');
-  expect(await screen.findByRole('alert')).toHaveTextContent('Response lost');
+  expect(await screen.findByRole('alert', { hidden: false })).toHaveTextContent('Response lost');
   await act(async () => fireEvent.click(screen.getByText('Close', { selector: 'button' })));
   expect(screen.getByRole('button', { name: 'Unrelated action' })).toBeEnabled();
   view.unmount();

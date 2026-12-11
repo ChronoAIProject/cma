@@ -1,10 +1,16 @@
-import { useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { DeletionRequest } from './deletion';
 import {
   readDismissedDeletionNotices,
   retainDismissedDeletionNotices,
 } from './state/deletionNotice';
 import { tabRecoveryGeneration } from './state/persisted';
+import {
+  invalidateToasts,
+  publishToast,
+  setToastScope,
+  subscribeToastDismissal,
+} from './state/toasts';
 
 export interface DeletionNoticeContext {
   readonly view: string;
@@ -12,6 +18,7 @@ export interface DeletionNoticeContext {
   readonly agentId?: string;
 }
 
+const resource = 'agent-manager:deletions';
 const identity = (request: DeletionRequest) => {
   const action = request.action;
   return JSON.stringify([
@@ -35,8 +42,6 @@ export function useDeletionNotice(
     generation,
     viewerId,
     view: context.view,
-    origin: {},
-    announced: undefined as string | undefined,
     dismissed: readDismissedDeletionNotices(viewerId),
     open: false,
   }));
@@ -49,8 +54,6 @@ export function useDeletionNotice(
       generation,
       viewerId,
       view: context.view,
-      origin: {},
-      announced: undefined,
       dismissed:
         scope.generation === generation && scope.viewerId === viewerId
           ? scope.dismissed
@@ -60,20 +63,11 @@ export function useDeletionNotice(
   } else if (scope.open && requests.length === 0) {
     setScope({ ...scope, open: false });
   }
-  const eligible = requests.some((request) => !scope.dismissed.includes(identity(request)));
-  const central =
-    context.environment || requests.some((request) => identity(request) === scope.announced);
   return {
-    origin: scope.origin,
-    central: eligible && central,
-    environment: eligible && !central,
+    eligible: requests.some((request) => !scope.dismissed.includes(identity(request))),
     open: scope.open,
     openList: () => setScope((current) => ({ ...current, open: true })),
     closeList: () => setScope((current) => ({ ...current, open: false })),
-    started: (request: DeletionRequest, origin: object) =>
-      setScope((current) =>
-        current.origin === origin ? { ...current, announced: identity(request) } : current,
-      ),
     dismiss: () => {
       if (generation !== tabRecoveryGeneration()) return;
       const dismissed = [...new Set([...scope.dismissed, ...requests.map(identity)])];
@@ -81,4 +75,86 @@ export function useDeletionNotice(
       setScope((current) => ({ ...current, dismissed }));
     },
   };
+}
+
+export function useDeletionToast({
+  viewerId,
+  authEpoch,
+  authorized,
+  requests,
+  isStopped,
+  eligible,
+  disabled,
+  onOpen,
+  onDismiss,
+}: {
+  readonly viewerId: string;
+  readonly authEpoch: number;
+  readonly authorized: boolean;
+  readonly requests: readonly DeletionRequest[];
+  readonly isStopped: (request: DeletionRequest) => boolean;
+  readonly eligible: boolean;
+  readonly disabled: boolean;
+  readonly onOpen: () => void;
+  readonly onDismiss: () => void;
+}) {
+  const pending = requests.filter((request) => !isStopped(request));
+  const unknown = pending.filter((request) => !request.accepted).length;
+  const stopped = requests.length - pending.length;
+  const kind = pending[0]?.action.kind;
+  const name = pending.every((request) => request.action.kind === kind)
+    ? kind === 'delete_sandbox'
+      ? 'environment'
+      : kind === 'delete_agent'
+        ? 'Agent'
+        : 'Workspace'
+    : 'resource';
+  const count = pending.length;
+  const summary = count
+    ? unknown
+      ? `${count} deletion request${count === 1 ? '' : 's'} · ${unknown} unconfirmed`
+      : `Deleting ${count} ${name}${count === 1 ? '' : 's'}`
+    : '';
+  const message = [summary, stopped ? `${stopped} needs attention` : '']
+    .filter(Boolean)
+    .join(' · ');
+  const stateRevision = JSON.stringify(
+    requests.map((request) => [identity(request), request.accepted, isStopped(request)]),
+  );
+  const scope = useMemo(
+    () => ({ viewerId, authEpoch, resource, stateRevision }),
+    [viewerId, authEpoch, stateRevision],
+  );
+  const callbacks = useRef({ onOpen, onDismiss });
+  useLayoutEffect(() => {
+    callbacks.current = { onOpen, onDismiss };
+  });
+  useLayoutEffect(
+    () =>
+      subscribeToastDismissal((entry) => {
+        if (
+          entry.id === resource &&
+          entry.scope.viewerId === viewerId &&
+          entry.scope.authEpoch === authEpoch
+        )
+          callbacks.current.onDismiss();
+      }),
+    [viewerId, authEpoch],
+  );
+  useLayoutEffect(() => {
+    if (!authorized || !eligible || !message) {
+      invalidateToasts({ viewerId, authEpoch, resource });
+      return;
+    }
+    setToastScope(scope);
+    publishToast({
+      id: resource,
+      scope,
+      tone: stopped || unknown ? 'warning' : 'info',
+      message,
+      action: disabled
+        ? undefined
+        : { label: 'View status', run: () => callbacks.current.onOpen() },
+    });
+  }, [authorized, eligible, disabled, scope, message, stopped, unknown, viewerId, authEpoch]);
 }

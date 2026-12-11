@@ -49,7 +49,11 @@ test('LOCAL Pause settles after a working Agent becomes quiet', async ({ page, b
   const { boundary, pauseKeys } = await pauseFixture(page, baseURL!);
   await page.goto(`/sandboxes/${boundary.sandbox.id}`);
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
-  await expect(page.getByText('Pause request accepted.', { exact: true })).toBeVisible();
+  await expect(
+    page
+      .getByRole('list', { name: 'Current notifications' })
+      .getByText('Pause request accepted.', { exact: true }),
+  ).toBeVisible();
   await expect(page.getByText('Pause reached its wait limit', { exact: true })).toHaveCount(0);
   boundary.agent = { ...boundary.agent, status: 'paused' };
   boundary.sandbox = {
@@ -58,7 +62,11 @@ test('LOCAL Pause settles after a working Agent becomes quiet', async ({ page, b
     revision: 3,
     lifecycle: { pause: { allowed: false, reason: 'not_active' }, revive: { allowed: true } },
   };
-  await expect(page.getByText('Sandbox paused.', { exact: true })).toBeVisible();
+  await expect(
+    page
+      .getByRole('list', { name: 'Current notifications' })
+      .getByText('Sandbox paused.', { exact: true }),
+  ).toBeVisible();
   await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeEnabled();
   expect(pauseKeys).toHaveLength(1);
   noEffects(boundary);
@@ -91,7 +99,11 @@ for (const width of [390, 1600]) {
       });
       await page.goto(`/sandboxes/${boundary.sandbox.id}`);
       await page.getByRole('button', { name: 'Pause', exact: true }).click();
-      await expect(page.getByText('Pause request accepted.', { exact: true })).toBeVisible();
+      await expect(
+        page
+          .getByRole('list', { name: 'Current notifications' })
+          .getByText('Pause request accepted.', { exact: true }),
+      ).toBeVisible();
       const timedOut = {
         ...pausing.result!,
         state: 'recoverable_pending' as const,
@@ -306,9 +318,11 @@ for (const width of [1440, 390]) {
         })
         .click();
       await expect(
-        page.getByText(`Deleting 1 ${kind === 'Sandbox' ? 'environment' : kind}`, {
-          exact: true,
-        }),
+        page
+          .getByRole('list', { name: 'Current notifications' })
+          .getByText(`Deleting 1 ${kind === 'Sandbox' ? 'environment' : kind}`, {
+            exact: true,
+          }),
       ).toBeVisible();
       await expect(confirm).toHaveCount(0);
       await expect(page.getByRole('dialog', { name: `${kind} deleted`, exact: true })).toHaveCount(
@@ -326,7 +340,7 @@ for (const width of [1440, 390]) {
       await expect.poll(stored).toMatchObject({ key: deletes[0], accepted: true });
       await navigation(page, false);
       await page
-        .getByRole('region', { name: 'Deletion request', exact: true })
+        .getByRole('list', { name: 'Current notifications', exact: true })
         .getByRole('button', { name: 'View status', exact: true })
         .click();
       await page
@@ -354,7 +368,10 @@ for (const width of [1440, 390]) {
       await expect(page.getByRole('dialog')).toHaveCount(0);
       await expect.poll(stored).toMatchObject({ key: deletes[0], accepted: true });
       await navigation(page, false);
-      await page.getByRole('button', { name: 'View deletion status', exact: true }).click();
+      await page
+        .getByRole('list', { name: 'Current notifications' })
+        .getByRole('button', { name: 'View status', exact: true })
+        .click();
       await page
         .getByRole('button', { name: `View ${kind} deletion status (1)`, exact: true })
         .click();
@@ -429,7 +446,9 @@ for (const width of [390, 1600]) {
       await boundary.route(page, baseURL!);
       await page.goto('/agent-manager');
       await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
-      const launcher = page.getByRole('button', { name: 'View deletion status', exact: true });
+      const launcher = page
+        .getByRole('list', { name: 'Current notifications' })
+        .getByRole('button', { name: 'View status', exact: true });
       await launcher.focus();
       for (const attempt of [1, 2, 3]) {
         await launcher.press('Enter');

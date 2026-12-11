@@ -431,6 +431,7 @@ export function ConsoleContent({
                 busySandboxIds={actions.busySandboxIds}
                 deletingSandboxIds={actions.deletingSandboxIds}
                 onViewDeletion={actions.viewDeletion}
+                onViewAllDeletions={actions.viewAllDeletionReceipts}
                 deletionNotice={actions.environmentNotice}
                 onNavigate={(next) => {
                   if (next.kind !== 'usage') onSidebarNavigate();

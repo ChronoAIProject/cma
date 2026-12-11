@@ -107,6 +107,7 @@ function ViewerNavigation({
   settledDeletions,
   onScope,
   onViewDeletion,
+  onViewAllDeletions,
   deletionNotice,
   onNavigate,
   onRestoreTaskRoute = onNavigate,
@@ -138,6 +139,7 @@ function ViewerNavigation({
   readonly settledDeletions?: readonly DeletionRequest[];
   readonly onScope: (scope: string) => void;
   readonly onViewDeletion: (id: string) => void;
+  readonly onViewAllDeletions?: () => void;
   readonly deletionNotice?: ReactNode;
   readonly onNavigate: (route: AppRoute) => void;
   readonly onRestoreTaskRoute?: (route: AppRoute) => void;
@@ -463,6 +465,11 @@ function ViewerNavigation({
           ) : null}
         </TreeCreationScope>
       </div>
+      {onViewAllDeletions && !sidebar?.collapsed ? (
+        <Button variant="ghost" size="sm" data-deletion-recovery onClick={onViewAllDeletions}>
+          View deletion receipts
+        </Button>
+      ) : null}
       <DeletionProgressList
         footer
         sandboxes={[...deletions.values()]}

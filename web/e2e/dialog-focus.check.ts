@@ -207,7 +207,9 @@ operationsAccessibilityTest(
     }
 
     await page.goto('/agent-manager');
-    const trigger = page.getByRole('button', { name: 'View deletion status', exact: true });
+    const trigger = page
+      .getByRole('list', { name: 'Current notifications' })
+      .getByRole('button', { name: 'View status', exact: true });
     const progress = page.getByRole('dialog', { name: 'Deletion progress', exact: true });
     for (const receipt of [
       { sandbox: completed, title: 'Sandbox deleted', dismiss: 'Done' },

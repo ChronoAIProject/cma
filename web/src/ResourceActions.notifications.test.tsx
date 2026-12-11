@@ -1,3 +1,4 @@
+import { ToastRegion } from './ui/ToastRegion';
 import {
   act,
   fireEvent,
@@ -108,6 +109,7 @@ function DeletionNotices({
         Open pending request
       </button>
       {actions.notice}
+      <ToastRegion />
       {actions.overlay}
     </>
   );
@@ -170,8 +172,8 @@ for (const kind of ['Agent', 'Sandbox'] as const)
         await act(async () => fireEvent.click(screen.getByText('Close', { selector: 'button' })));
       }
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-      expect(screen.getAllByRole('region', { name: 'Deletion request' })).toHaveLength(1);
-      expect(screen.getByRole('region', { name: 'Deletion request' })).toHaveTextContent(
+      expect(screen.getAllByRole('list', { name: 'Current notifications' })).toHaveLength(1);
+      expect(screen.getByRole('list', { name: 'Current notifications' })).toHaveTextContent(
         failure === 'unknown'
           ? '2 deletion requests · 1 unconfirmed'
           : `Deleting 2 ${kind === 'Sandbox' ? 'environments' : 'Agents'}`,
@@ -185,7 +187,7 @@ for (const kind of ['Agent', 'Sandbox'] as const)
         fireEvent.click(screen.getByRole('button', { name: 'Read first terminal' })),
       );
       await waitFor(() => expect(screen.getByLabelText('Settlements')).toHaveTextContent('1'));
-      expect(screen.queryAllByRole('region', { name: 'Deletion request' })).toHaveLength(1);
+      expect(screen.queryAllByRole('list', { name: 'Current notifications' })).toHaveLength(1);
       if (kind === 'Sandbox')
         expect(screen.getByLabelText('Deleting environments').textContent).toBe(
           failure === 'unknown' ? '' : 'second',
@@ -213,7 +215,7 @@ for (const kind of ['Agent', 'Sandbox'] as const)
         );
       }
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-      expect(screen.queryAllByRole('region', { name: 'Deletion request' })).toHaveLength(1);
+      expect(screen.queryAllByRole('list', { name: 'Current notifications' })).toHaveLength(1);
     },
   );
 
@@ -226,7 +228,12 @@ it('resets the open aggregate when the viewer changes without reading or submitt
     });
   const source = agentClient({ readAgent: vi.fn(), deleteAgent: vi.fn() });
   function Notice({ viewer }: { readonly viewer: string }) {
-    return useResourceActions(source, vi.fn(), undefined, viewer).notice;
+    return (
+      <>
+        {useResourceActions(source, vi.fn(), undefined, viewer).notice}
+        <ToastRegion />
+      </>
+    );
   }
   const view = render(<Notice viewer="first-owner" />);
   fireEvent.click(screen.getByRole('button', { name: 'View status' }));
@@ -248,16 +255,19 @@ it('withdraws the aggregate status list while current access is uncertain', () =
   });
   const source = agentClient({ readAgent: vi.fn(), deleteAgent: vi.fn() });
   function Notice({ enabled }: { readonly enabled: boolean }) {
-    return useResourceActions(source, vi.fn(), undefined, 'owner', undefined, enabled).notice;
+    return (
+      <>
+        {useResourceActions(source, vi.fn(), undefined, 'owner', undefined, enabled).notice}
+        <ToastRegion />
+      </>
+    );
   }
   const view = render(<Notice enabled />);
   fireEvent.click(screen.getByRole('button', { name: 'View status' }));
   expect(screen.getByRole('dialog', { name: 'Deletion progress' })).toBeVisible();
   view.rerender(<Notice enabled={false} />);
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  const open = screen.getByRole('button', { name: 'View status' });
-  expect(open).toBeDisabled();
-  fireEvent.click(open);
+  expect(screen.queryByRole('button', { name: 'View status' })).not.toBeInTheDocument();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(source.readAgent).not.toHaveBeenCalled();
   expect(source.deleteAgent).not.toHaveBeenCalled();

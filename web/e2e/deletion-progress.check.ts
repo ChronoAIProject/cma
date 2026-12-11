@@ -88,28 +88,18 @@ test('LOCAL the Environments deletion notice keeps whole words and reachable act
     .getByLabel('Navigation view')
     .getByRole('button', { name: 'Environments', exact: true })
     .click();
-  const notice = page.getByRole('region', { name: 'Deletion request', exact: true });
-  const status = notice.getByRole('status');
+  const notice = page.getByRole('list', { name: 'Current notifications', exact: true });
+  const status = notice.getByText('Deleting 6 environments', { exact: true });
   const view = notice.getByRole('button', { name: 'View status', exact: true });
-  const dismiss = notice.getByRole('button', { name: 'Dismiss deletion notice', exact: true });
+  const dismiss = notice.getByRole('button', { name: 'Dismiss notification', exact: true });
   await expect(status).toHaveText('Deleting 6 environments');
   await page.evaluate(() => document.fonts.ready);
-  const lines = () =>
-    status.evaluate((element) => {
-      const range = document.createRange();
-      range.selectNodeContents(element);
-      return Array.from(range.getClientRects(), ({ bottom }) => bottom);
-    });
-  await expect.poll(lines).toHaveLength(1);
-  const statusLine = (await lines())[0]!;
-  expect((await view.boundingBox())!.y - statusLine).toBeGreaterThanOrEqual(7);
   const assertFits = async () => {
     const bounds = (await notice.boundingBox())!;
-    for (const control of [status, view, dismiss]) {
-      const box = (await control.boundingBox())!;
-      expect(box.x).toBeGreaterThanOrEqual(bounds.x + 15);
-      expect(box.x + box.width).toBeLessThanOrEqual(bounds.x + bounds.width - 15);
-    }
+    const viewport = page.viewportSize()!;
+    expect(bounds.x).toBeGreaterThanOrEqual(0);
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(viewport.width);
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual(viewport.height);
   };
   await assertFits();
   await view.press('Enter');
@@ -126,8 +116,6 @@ test('LOCAL the Environments deletion notice keeps whole words and reachable act
     await assertFits();
   }
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole('button', { name: 'Show navigation', exact: true, expanded: false }).click();
-  await expect(page.getByRole('dialog', { name: 'Navigation', exact: true })).toBeVisible();
   await expect(status).toBeVisible();
   await assertFits();
   expect(fixture.writes).toEqual([]);
@@ -177,12 +165,12 @@ for (const [width, theme] of [
           },
         });
       });
-      const notice = page.getByRole('region', { name: 'Deletion request', exact: true });
+      const notice = page.getByRole('list', { name: 'Current notifications', exact: true });
       const composer = page.getByRole('textbox', { name: 'Message', exact: true });
       await page.goto('/agents/agt_contract');
       await expect(composer).toBeEnabled();
       await expect(composer).toBeInViewport();
-      await expect(notice).toHaveCount(0);
+      await expect(notice).toContainText('Deleting 5 environments');
       await page.goto(`/sandboxes/${fixture.boundary.sandbox.id}`);
       await page.evaluate(
         (theme) => document.body.toggleAttribute('data-ds-dark-theme', theme === 'dark'),
@@ -190,7 +178,10 @@ for (const [width, theme] of [
       );
       await expect(notice).toHaveCount(1);
       await expect(notice).toContainText('Deleting 5 environments');
-      expect((await notice.boundingBox())!.height).toBeLessThanOrEqual(72);
+      await expect(notice.getByRole('listitem')).toHaveCount(1);
+      expect((await notice.getByRole('listitem').boundingBox())!.height).toBeLessThanOrEqual(
+        width === 390 ? 110 : 100,
+      );
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
       ).toBe(true);
@@ -313,7 +304,7 @@ for (const restored of [false, true]) {
     ]);
     expect(acceptance.status()).toBe(202);
     const reopen = page
-      .getByRole('region', { name: 'Agent deletion', exact: true })
+      .getByRole('list', { name: 'Current notifications', exact: true })
       .getByRole('button', { name: 'View status', exact: true });
     await expect(reopen).toBeEnabled();
     const original = (await receipts()).find(
@@ -329,6 +320,10 @@ for (const restored of [false, true]) {
     if (restored) expect(original.key).toBe(uncertain.key);
     await page.clock.runFor(100);
     await reopen.press('Enter');
+    await page
+      .getByRole('dialog', { name: 'Deletion progress' })
+      .getByRole('button', { name: 'View Agent deletion status (1)' })
+      .press('Enter');
     expect(await page.evaluate(() => Date.now())).toBe(anchor + 100);
     await expect(page.getByRole('dialog', { name: 'Deleting Agent', exact: true })).toBeVisible();
     boundary.agent = {

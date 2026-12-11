@@ -6,6 +6,8 @@ import { forgetDeletion, persistDeletion, restoreDeletions } from './deletionRec
 import type { DeletionRequest } from './deletion';
 import { AGENT_DETAIL, agentClient } from './test/agent';
 import { sandboxFixture, workspaceFixture } from './test/hierarchy';
+import { currentSuccessToast, invalidateToasts, publishToast, setToastScope } from './state/toasts';
+import { sandboxActionResource } from './sandbox/sandboxActionRequest';
 
 const request: DeletionRequest = {
   key: 'synthetic-accepted-delete',
@@ -381,3 +383,34 @@ it.each([403, 404, 503])(
     expect(view.result.current.selectedRetired).toBeUndefined();
   },
 );
+
+it('invalidates confirmed feedback on a newer exact lifecycle observation without settling a missing receipt', async () => {
+  const scope = {
+    viewerId: 'owner',
+    authEpoch: 0,
+    resource: sandboxActionResource('sbx_1'),
+    stateRevision: 'paused:fixture',
+  };
+  const readSandbox = vi.fn().mockResolvedValue(sandboxFixture('paused'));
+  const view = renderHook(() =>
+    useDeletionNoticeReconciliation(agentClient({ readSandbox }), 'owner', 0, true),
+  );
+  try {
+    setToastScope(scope);
+    publishToast({ id: scope.resource, scope, tone: 'success', message: 'Sandbox paused.' });
+    await act(async () => {
+      await view.result.current.client.readSandbox('sbx_1');
+    });
+    expect(currentSuccessToast('owner', 0, scope.resource)).toBeDefined();
+    readSandbox.mockResolvedValue(sandboxFixture('reviving'));
+    await act(async () => {
+      await view.result.current.client.readSandbox('sbx_1');
+    });
+    expect(currentSuccessToast('owner', 0, scope.resource)).toBeUndefined();
+    expect(
+      publishToast({ id: scope.resource, scope, tone: 'success', message: 'Sandbox paused.' }),
+    ).toBe(false);
+  } finally {
+    invalidateToasts({});
+  }
+});

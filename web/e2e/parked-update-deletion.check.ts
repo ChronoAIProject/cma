@@ -76,13 +76,15 @@ for (const uncertain of [false, true]) {
       expect(deletes).toHaveLength(1);
       await page.getByRole('button', { name: 'Check request', exact: true }).click();
     }
-    await expect(page.getByText('Deleting 1 environment')).toBeVisible();
+    await expect(
+      page.getByRole('list', { name: 'Current notifications' }).getByText('Deleting 1 environment'),
+    ).toBeVisible();
     expect(deletes).toHaveLength(uncertain ? 2 : 1);
     expect(deletes[0]!.key).toBeTruthy();
     if (uncertain) expect(deletes[1]).toEqual(deletes[0]);
     await page.reload();
     await page
-      .getByRole('region', { name: 'Deletion request', exact: true })
+      .getByRole('list', { name: 'Current notifications', exact: true })
       .getByRole('button', { name: 'View status', exact: true })
       .click();
     await page.getByRole('button', { name: /View Sandbox deletion status/ }).click();

@@ -1,59 +1,8 @@
 import { deletionTarget, type DeletionRequest } from './deletion';
 import { Button } from './ui/Button';
 import { Modal } from './ui/Modal';
-import { IconCloseOutline16 } from './ui/icons';
-import './DeletionNotice.css';
-
-export function DeletionNotice({
-  requests,
-  isStopped = () => false,
-  disabled,
-  onViewStatus,
-  onDismiss,
-}: {
-  readonly requests: readonly DeletionRequest[];
-  readonly isStopped?: (request: DeletionRequest) => boolean;
-  readonly disabled: boolean;
-  readonly onViewStatus: () => void;
-  readonly onDismiss: () => void;
-}) {
-  if (requests.length === 0) return null;
-  const pending = requests.filter((request) => !isStopped(request));
-  const unconfirmed = pending.filter((request) => !request.accepted).length;
-  const kind = pending[0]?.action.kind;
-  const resource = pending.every((request) => request.action.kind === kind)
-    ? kind === 'delete_sandbox'
-      ? 'environment'
-      : kind === 'delete_agent'
-        ? 'Agent'
-        : 'Workspace'
-    : 'resource';
-  const count = pending.length;
-  const stopped = requests.length - count;
-  const summary = !count
-    ? ''
-    : unconfirmed === 0
-      ? `Deleting ${count} ${resource}${count === 1 ? '' : 's'}`
-      : `${count} deletion request${count === 1 ? '' : 's'} · ${unconfirmed} unconfirmed`;
-  return (
-    <section className="deletion-summary deletion-summary--aggregate" aria-label="Deletion request">
-      <p role="status">
-        {[summary, stopped ? `${stopped} needs attention` : ''].filter(Boolean).join(' · ')}
-      </p>
-      <div className="deletion-summary__actions">
-        <Button size="sm" disabled={disabled} onClick={onViewStatus}>
-          View status
-        </Button>
-        <Button
-          size="sm"
-          aria-label="Dismiss deletion notice"
-          icon={<IconCloseOutline16 size={14} />}
-          onClick={onDismiss}
-        />
-      </div>
-    </section>
-  );
-}
+import { isFocusAvailable } from './ui/plate';
+import styles from './DeletionProgress.module.css';
 
 export function DeletionProgress({
   requests,
@@ -76,7 +25,7 @@ export function DeletionProgress({
       recoverFocusOnContentChange
       onClose={onClose}
     >
-      <ul className="deletion-summary__requests">
+      <ul className={styles.requests}>
         {requests.map((request, index) => {
           const action = request.action;
           const id =
@@ -107,4 +56,24 @@ export function DeletionProgress({
       </ul>
     </Modal>
   );
+}
+
+export function deletionReturnFocus(opener: Element | null = document.activeElement) {
+  const source = opener instanceof HTMLElement ? new WeakRef(opener) : undefined;
+  return () => {
+    const original = source?.deref();
+    if (
+      original &&
+      original !== document.body &&
+      original !== document.documentElement &&
+      isFocusAvailable(original)
+    )
+      return original;
+    const fallback = Array.from(
+      document.querySelectorAll<HTMLElement>(
+        '[data-deletion-recovery], [data-toast-action="agent-manager:deletions"]',
+      ),
+    ).find(isFocusAvailable);
+    return fallback ?? document.querySelector<HTMLElement>('main[tabindex="-1"]');
+  };
 }
