@@ -19,6 +19,7 @@ STATES = {"controller-verified": "none", "withheld": "deployed-compatibility-unq
 INVALID_EVIDENCE = "invalid-public-evidence"
 POINTER_SCHEMA = "cma-runtime-pointer-promotion-v2"
 DIGEST = r"sha256:[0-9a-f]{64}"
+MAX_RESULT_BYTES = 16384
 
 
 def pointer_verified(component, row, environment, *, transition=False):
@@ -91,9 +92,7 @@ def read(path, request, code):
     return result
 
 
-def add_smoke_failures(result, request, code, failures):
-    if not failures:
-        return result
+def with_smoke_failures(result, request, code, failures):
     if result is None:
         # Legacy app-only controllers don't write component outcomes on failure.
         # The request provides the identities, and every row stays unverified.
@@ -103,6 +102,29 @@ def add_smoke_failures(result, request, code, failures):
             for name, row in request["components"].items()
         }}
     return validate({**result, "smoke_failures": failures}, request, code)
+
+
+def persist(result, request, code, failures, env):
+    # An app-only failure can have smoke evidence without a component result.
+    # Only persistence of an actual controller result is required.
+    projection = result
+    if failures:
+        try:
+            enriched = with_smoke_failures(result, request, code, failures)
+            if len(canonical(enriched).encode()) <= MAX_RESULT_BYTES:
+                projection = enriched
+        except (ValueError, KeyError, TypeError):
+            # Preserve the original proof when optional enrichment is invalid.
+            projection = result
+    if projection is None:
+        return
+    try:
+        retain(projection, env)
+        emit(projection, request, code, env)
+    except (OSError, ValueError, KeyError, TypeError):
+        if result is not None:
+            raise
+        # The allowlisted smoke log remains available when its receipt is lost.
 
 
 def retain(result, env):
@@ -121,7 +143,7 @@ def retain(result, env):
 
 def emit(result, request, code, env):
     payload = canonical(validate(result, request, code))
-    require(len(payload.encode()) <= 16384, "Component output is oversized")
+    require(len(payload.encode()) <= MAX_RESULT_BYTES, "Component output is oversized")
     # This is a closed projection of public input identities, not private output.
     # It crosses the job boundary only after the same strict result validation.
     with Path(env["GITHUB_OUTPUT"]).open("a") as stream:

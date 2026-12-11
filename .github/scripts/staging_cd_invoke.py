@@ -31,7 +31,7 @@ from staging_cd_history import DevelopHistory
 from staging_cd_watermark import (SUPERSEDED, eligible_receipts, later_final_sources, record_withheld,
                                   require_current_versions, require_released_versions)
 from staging_cd_pointer_deploy import run as run_release
-from staging_cd_deploy_result import add_smoke_failures, read as read_component_result, retain as retain_component_result
+from staging_cd_deploy_result import persist, read as read_component_result
 import staging_cd_smoke_result as smoke_result
 
 IDENTITY_KEYS = ("GITHUB_REPOSITORY", "GITHUB_REF", "GITHUB_EVENT_NAME",
@@ -243,7 +243,7 @@ def deploy(env, masker, script_reader=private_script, runner=None,
     # A set has independent source SHAs; the file is the sole source authority.
     # App tokens, registry credentials, keys and Actions command files stay out.
     receipts = {key: value["receipts"][key] for key in selected}
-    result = None
+    result, failures = None, {}
     private_reason = None
     group_outcome = 0
     verification = None
@@ -276,7 +276,6 @@ def deploy(env, masker, script_reader=private_script, runner=None,
             runner = partial(execute, limit=limit)
         try:
             code = run_release(runner, script, path, request, receipts, started, mode, target, env, child_env, limit, masker)
-            failures = {}
             if target == STAGING and code in (10, 20, 30):
                 failures = smoke_result.read_release(
                     path, request, receipts,
@@ -297,7 +296,6 @@ def deploy(env, masker, script_reader=private_script, runner=None,
                 return 20
             try:
                 result = read_component_result(path.with_name("component-result.json"), request, code)
-                result = add_smoke_failures(result, request, code, failures)
             except (OSError, ValueError, TypeError, KeyError):
                 if on_unverified is not None:
                     on_unverified("result", "unreported")
@@ -310,15 +308,12 @@ def deploy(env, masker, script_reader=private_script, runner=None,
         if on_unverified is not None:
             on_unverified(*(verification or ("phase-budget", "unreported")))
         return 20
-    if result is not None:
-        try:
-            retain_component_result(result, env)
-            from staging_cd_deploy_result import emit
-            emit(result, request, code, env)
-        except (OSError, ValueError, KeyError, TypeError):
-            if on_unverified is not None:
-                on_unverified("result", "unreported")
-            return 20
+    try:
+        persist(result, request, code, failures, env)
+    except (OSError, ValueError, KeyError, TypeError):
+        if on_unverified is not None:
+            on_unverified("result", "unreported")
+        return 20
     if verification is not None:
         on_unverified(*verification)
     if private_reason is not None:
