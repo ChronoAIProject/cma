@@ -466,6 +466,16 @@ for (const width of [390, 1440]) {
       await expect(checkbox).toBeChecked();
       await expect(checkbox).toHaveJSProperty('indeterminate', false);
       const notes = page.getByRole('textbox', { name: 'Task notes' });
+      const neutralBorder = await page.evaluate(() => {
+        const swatch = document.createElement('span');
+        swatch.hidden = true;
+        swatch.style.color = 'var(--dsw-alias-border-l3)';
+        document.body.append(swatch);
+        const color = getComputedStyle(swatch).color;
+        swatch.remove();
+        return color;
+      });
+      await expect(notes).toHaveCSS('border-top-color', neutralBorder);
       await notes.fill('Ready to share.');
       await expect(notes).toHaveValue('Ready to share.');
       const invalid = page.getByRole('textbox', { name: 'Review summary' });

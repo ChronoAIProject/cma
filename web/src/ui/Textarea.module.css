@@ -11,7 +11,7 @@
   min-width: 0;
   padding: 12px;
   resize: vertical;
-  border: 1px solid var(--dsw-alias-label-secondary);
+  border: 1px solid var(--dsw-alias-border-l3);
   border-radius: 8px;
   background: var(--dsw-alias-bg-layer-1);
   font: inherit;
