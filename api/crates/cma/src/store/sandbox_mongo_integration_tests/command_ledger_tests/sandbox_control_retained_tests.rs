@@ -37,7 +37,12 @@ pub(super) fn controls(
 }
 
 pub(super) async fn open(client: &Client, name: &str) -> Arc<MongoSandboxStore> {
-    let store = MongoSandboxStore::open(client, name).await.unwrap();
+    let store = MongoSandboxStore::open(client, name)
+        .await
+        .unwrap()
+        .enable_agent_ownership("retire-member".into())
+        .await
+        .unwrap();
     store.install_sandbox_admission_routing_fixture().unwrap();
     Arc::new(store)
 }

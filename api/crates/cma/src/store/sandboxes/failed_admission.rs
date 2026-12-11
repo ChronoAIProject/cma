@@ -57,6 +57,7 @@ pub(super) async fn read(
     if let Some(command) = match to {
         SandboxStatus::Pausing => Some("pause"),
         SandboxStatus::Reviving => Some("revive"),
+        SandboxStatus::Retiring => Some("retire"),
         _ => None,
     } {
         let mut cursor = store

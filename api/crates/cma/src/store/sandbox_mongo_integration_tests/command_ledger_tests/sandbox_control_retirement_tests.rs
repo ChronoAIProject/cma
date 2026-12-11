@@ -2,15 +2,9 @@ use super::*;
 use layer2_core::sandbox::AgentStatus;
 
 async fn fixture(client: &Client, name: &str) -> (Arc<MongoSandboxStore>, Sandbox, Vec<Agent>) {
-    let store = MongoSandboxStore::open(client, name)
-        .await
-        .unwrap()
-        .enable_agent_ownership("retire-member".into())
-        .await
-        .unwrap();
-    store.install_sandbox_admission_routing_fixture().unwrap();
+    let store = open(client, name).await;
     let (parent, agents) = active_pause_fixture(&store, "retire").await;
-    (Arc::new(store), parent, agents)
+    (store, parent, agents)
 }
 
 fn submission(parent: &Sandbox) -> SandboxControlSubmission {
