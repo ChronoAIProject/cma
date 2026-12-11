@@ -1,4 +1,4 @@
-name: Workspace setup finality qualification
+name: Layer 4 assertion comparison
 on:
   push:
     branches: [diag/se-8-runtime-qualification]
@@ -16,110 +16,6 @@ defaults:
 
 
 jobs:
-  release-binary:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-        with:
-          ref: ${{ env.CANDIDATE }}
-          persist-credentials: false
-      - name: Prepare hosted capacity
-        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS python3 .github/scripts/backend-capacity.py
-      - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e
-        with:
-          cache-binary: false
-      - name: Select the existing dependency build stage
-        run: |
-          cp api/crates/layer4-runtime/Dockerfile "$RUNNER_TEMP/candidate.Dockerfile"
-          cat >> "$RUNNER_TEMP/candidate.Dockerfile" <<'DOCKER'
-
-          FROM dependencies AS candidate-release
-          COPY api/ /subject/
-          WORKDIR /subject
-          ARG CHRONO_BUILD_SHA
-          RUN --mount=type=cache,id=cma-runtime-registry,target=/usr/local/cargo/registry,sharing=locked \
-            CHRONO_BUILD=setup-finality CARGO_TARGET_DIR=/build/target cargo build --jobs 2 --release --locked -p layer4-runtime --bin layer4-runtime
-          FROM scratch AS candidate-output
-          COPY --from=candidate-release /build/target/release/layer4-runtime /layer4-runtime
-          DOCKER
-      - name: Build the candidate release executable with the runtime cache
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
-        with:
-          context: .
-          file: ${{ runner.temp }}/candidate.Dockerfile
-          platforms: linux/amd64
-          target: candidate-output
-          build-args: CHRONO_BUILD_SHA=${{ env.CANDIDATE }}
-          cache-from: type=gha,version=2,scope=runtime
-          push: false
-          outputs: type=local,dest=${{ runner.temp }}/runtime-release
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: layer4-release
-          path: ${{ runner.temp }}/runtime-release/layer4-runtime
-          if-no-files-found: error
-          retention-days: 2
-
-  canary:
-    needs: release-binary
-    name: Image campaign (${{ matrix.profile }})
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - profile: default
-            package: cma-runtime
-          - profile: omarchy
-            package: cma-runtime-omarchy
-    env:
-      CMA_RUNTIME_EVIDENCE_PROFILE: ${{ matrix.profile }}
-      IMAGE: workspace-qualification:${{ matrix.profile }}
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
-        with:
-          node-version: 24.15.0
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: layer4-release
-          path: ${{ runner.temp }}/context
-      - name: Prepare hosted capacity
-        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS python3 .github/scripts/backend-capacity.py
-      - name: Assemble the existing profile with the candidate release executable
-        id: image
-        run: |
-          base="ghcr.io/chronoaiproject/${{ matrix.package }}:$BASE_TAG"
-          docker pull --quiet "$base"
-          pinned=$(docker image inspect --format '{{index .RepoDigests 0}}' "$base")
-          revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$base")
-          [[ "$revision" == 26fd80696b95* ]]
-          cd "$RUNNER_TEMP/context"
-          chmod 0755 layer4-runtime
-          ./layer4-runtime --print-build-info | jq -e --arg source "$CANDIDATE" '.source_sha == $source' >/dev/null
-          cat > Dockerfile <<'DOCKER'
-          ARG BASE
-          FROM ${BASE}
-          ARG SOURCE
-          LABEL org.opencontainers.image.revision="${SOURCE}" org.opencontainers.image.version="setup-finality"
-          COPY --chmod=0755 layer4-runtime /usr/local/bin/layer4-runtime
-          DOCKER
-          docker build --quiet --build-arg BASE="$pinned" --build-arg SOURCE="$CANDIDATE" -t "$IMAGE" .
-          docker image inspect --format 'Candidate image {{.Id}}' "$IMAGE"
-      - name: Run and independently verify the original image campaign
-        run: |
-          evidence="$RUNNER_TEMP/evidence.json"
-          status=0
-          node .github/scripts/runtime-image-evidence.mjs run "$IMAGE" "$CANDIDATE" "$evidence" | tee "$RUNNER_TEMP/campaign.out" || status=$?
-          jq -e '.cleanup == {"containers":0,"volumes":0}' "$evidence" >/dev/null
-          test "$status" -eq 0
-          grep -Fxq 'Runtime image contract and exact cleanup passed' "$RUNNER_TEMP/campaign.out"
-          node .github/scripts/runtime-image-evidence.mjs verify "$IMAGE" "$CANDIDATE" "$evidence"
-
   unit:
     name: Layer 4 (${{ matrix.cut }})
     runs-on: ubuntu-24.04
@@ -138,12 +34,66 @@ jobs:
             ref: 1c970f9507cf6ba6d4901859b0d9fbfa04792fd9
           - cut: develop
             ref: 70c87605b119663b63612dc96efd02b177c181e3
-          - cut: reversed
-            ref: 7b4090d200ef0791f9bf88be0dba1cd272f15d57
     env:
       RUST_MIN_STACK: 33554432
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
+      CASES: |
+        command::tests::cancelled_workspace_setup_joins_its_writers_and_preserves_a_sibling
+        link::tests::workspace_recovery::workspace_discard_recovery_over_http_after_move_and_sweep
+        link::v4_tests::v4_contract_routes_round_trip
+        supervisor::agent::resources_tests::v4_slots::checkout_refusal_tests::rejected_checkout_retains_git_and_allows_a_numbered_successor
+        supervisor::agent::resources_tests::v4_slots::v4_slot_bad_handshake_rolls_back_git_home_and_process
+        supervisor::agent::resources_tests::v4_slots::v4_slot_open_reply_loss_reuses_conversation_and_pid
+        supervisor::agent::resources_tests::v4_slots::v4_slot_purge_removes_empty_slot_directory
+        supervisor::agent::resources_tests::v4_slots::v4_slot_restart_loads_exact_conversation
+        supervisor::agent::resources_tests::v4_slots::v4_slot_warm_adoption_reuses_process_and_transfers_attachment_key
+        supervisor::agent::resources_tests::v4_slots::worktree_successor_tests::v4_slot_cold_adoption_preserves_an_unclaimed_stage
+        supervisor::agent::resources_tests::v4_slots::worktree_successor_tests::v4_slot_definite_spawn_failure_retries_in_the_same_boot
+        supervisor::agent::resources_tests::v4_slots::worktree_successor_tests::v4_slot_invalid_environment_leaves_the_operation_key_unadmitted
+        supervisor::agent::resources_tests::v4_slots::worktree_successor_tests::v4_slot_retained_worktree_lookup_checks_registered_incarnation
+        supervisor::agent::resources_tests::v4_slots::worktree_successor_tests::v4_slot_stale_purge_cannot_remove_newer_incarnation
+        supervisor::agent::resources_tests::v4_slots::worktree_successor_tests::v4_slot_stop_checks_the_exact_permit_before_reading_optional_binding
+        supervisor::agent::resources_tests::v4_slots::worktree_successor_tests::v4_slot_successor_generation_reopens_only_under_its_own_provenance
+        supervisor::agent_recovery::tests::batch_writer_preflight_retries_and_isolates_a_malformed_slot_in_either_order
+        supervisor::indexed_tests::indexed_stop_recovers_in_current_boot_and_refuses_stale_boot_replay
+        supervisor::indexed_tests::indexed_supervisor_replays_exactly_and_checks_bridge_before_completed_open
+        supervisor::indexed_tests::restart_teardown::confirmed_initial_open_purge_checks_correlation_and_replays
+        supervisor::indexed_tests::restart_teardown::indexed_owner_stop_refuses_stale_authority_after_successor_restart
+        supervisor::mutation_tests::slots::changed_open_fingerprint_does_not_consume_the_reconnect_fence_or_replace_process
+        supervisor::mutation_tests::slots::completed_open_requires_its_live_bridge_after_abrupt_exit
+        supervisor::mutation_tests::slots::v4_slot_adoption_resumes_after_home_exchange
+        supervisor::mutation_tests::slots::v4_slot_skill_install_requires_current_home_and_preserves_foreign_stage
+        supervisor::mutation_tests::warmup_tests::batch::v4_batch_reply_loss_cannot_reopen_an_agent_twice
+        supervisor::mutation_tests::warmup_tests::batch::v4_batch_successor_reloads_conversations_before_receipting
+        supervisor::mutation_tests::warmup_tests::batch::v4_restore_one_bad_session_keeps_two_original_conversations
+        supervisor::mutation_tests::warmup_tests::batch::v4_restore_tombstones_precede_concurrent_reopen
+        supervisor::mutation_tests::warmup_tests::batch::v4_restore_without_tombstones_merges_prior_clear_and_claim_and_isolates_invalid_session
+        supervisor::mutation_tests::warmup_tests::warm_process_and_setup_are_reused_after_credential_binding
+        supervisor::mutation_tests::workspace_reconciliation_tests::archive_scrub_requires_no_live_or_durable_target_agent
+        supervisor::mutation_tests::workspace_reconciliation_tests::replacement_runtime_without_old_journal_reconciles_restored_workspace_after_child_home
+        supervisor::mutation_tests::workspace_removal_tests::workspace_remove_keeps_gate_from_idle_check_through_queued_open
+        supervisor::mutation_tests::workspace_removal_tests::workspace_remove_recovery_preserves_open_agents_until_exact_close
+        supervisor::persistent_home_tests::process_generation::open_retries_from_claimed_partial_resources_and_preserves_namesakes
+        supervisor::persistent_home_tests::process_generation::v4_slot_cleanup_refuses_changed_binding_even_with_equal_operation
+        supervisor::persistent_home_tests::process_generation::v4_slot_purge_reclaims_home_checkout_and_git_registration
+        supervisor::persistent_home_tests::process_generation::v4_slot_rejects_noncanonical_nested_resources_and_preserves_live_writer
+        supervisor::persistent_home_tests::symlinked_or_corrupt_binding_cannot_authorize_home_use
+        supervisor::persistent_home_tests::workspace_preparation::v4_workspace_supervisor_removal_joins_real_slots
+        supervisor::persistent_home_tests::workspace_recovery::preserving_recovery_survives_caller_disconnect_during_real_git_preparation
+        supervisor::tests::complete_frame_sequence_uses_real_git_home_and_process
+        writer_process::slot_process_group::tests::v4_slot_stop_clears_detached_session_without_cgroup
+        writer_process::slot_process_group::tests::v4_slot_stop_clears_nohup_child_and_keeps_home
+        writer_process::slot_process_group::tests::v4_slot_stop_detached_session_preserves_sibling_slot
+      DIFFERENCES: |
+        command::tests::cancelled_workspace_setup_joins_its_writers_and_preserves_a_sibling
+        command::tests::recovered_setup_accepts_proven_exit_in_the_runtime_namespace
+        supervisor::mutation_tests::warmup_tests::batch::v4_batch_successor_reloads_conversations_before_receipting
+        supervisor::mutation_tests::warmup_tests::batch::v4_restore_tombstones_precede_concurrent_reopen
+        supervisor::mutation_tests::warmup_tests::batch::v4_restore_without_tombstones_merges_prior_clear_and_claim_and_isolates_invalid_session
+        supervisor::persistent_home_tests::process_generation::v4_slot_purge_reclaims_home_checkout_and_git_registration
+        supervisor::persistent_home_tests::symlinked_or_corrupt_binding_cannot_authorize_home_use
+        supervisor::persistent_home_tests::workspace_recovery::preserving_recovery_survives_caller_disconnect_during_real_git_preparation
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -153,50 +103,33 @@ jobs:
         with:
           tool: cargo-nextest@0.9.151
           fallback: none
-      - name: Reverse both finality requirements
-        if: matrix.cut == 'reversed'
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          src = Path("api/crates/layer4-runtime/src")
-          path = src / "bridge_custody.rs"
-          old = "Ok(Some(status)) if crate::slot_custodian::closed(status).is_ok()"
-          text = path.read_text()
-          assert text.count(old) == 1
-          path.write_text(text.replace(old, "Ok(Some(_))"))
-          path = src / "git.rs"
-          text = path.read_text()
-          for i in (0, 1):
-              setting = f'.env("GIT_CONFIG_VALUE_{i}", "false")'
-              assert text.count(setting) == 1
-              text = text.replace(setting, setting.replace("false", "true"))
-          path.write_text(text)
-          PY
-      - name: Run the Layer 4 suite
-        if: matrix.cut != 'reversed'
-        working-directory: api
-        run: cargo nextest run --locked -p layer4-runtime --no-fail-fast --status-level all
-      - name: Verify both negative controls
-        if: matrix.cut == 'reversed'
+      - name: Repeat every failing selector on the matched revision
         working-directory: api
         run: |
-          log="$RUNNER_TEMP/negative.log"
+          expression=$(printf '%s\n' "$CASES" | awk 'NF {if (n++) printf " | "; printf "test(=%s)",$0}')
+          log="$RUNNER_TEMP/matched.log"
           code=0
-          cargo nextest run --locked -p layer4-runtime --no-fail-fast -E 'test(runtime_git_waits_for_maintenance_in_both_source_modes) | test(failed_pin_retains_the_durable_writer_until_the_tree_is_proved_empty)' >"$log" 2>&1 || code=$?
-          if [[ "$code" != 100 ]]; then tail -40 "$log"; exit 1; fi
-          grep -F 'runtime Git must finish maintenance before setup' "$log"
-          grep -F 'failed pin must retain the durable writer without zero-live-process proof' "$log"
-          grep -E '2 tests run: 0 passed, 2 failed' "$log"
-
-  qualification-check:
-    name: Qualification build check
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-        with:
-          ref: ${{ env.CANDIDATE }}
-          persist-credentials: false
-      - name: Check qualification composition
+          cargo nextest run --locked -p layer4-runtime -E "$expression" --no-fail-fast --status-level all >"$log" 2>&1 || code=$?
+          if [[ "$code" != 0 && "$code" != 100 ]]; then tail -40 "$log"; exit 1; fi
+          grep -E '(PASS|FAIL|SIGABRT|TIMEOUT) +\[|Summary \[' "$log" | sort -u
+      - name: Compare varying cases in fresh PID namespaces
         working-directory: api
-        run: cargo check --locked -p cma --features qualification-hooks
+        run: |
+          cargo test --locked -p layer4-runtime --bin layer4-runtime --no-run --message-format=json >"$RUNNER_TEMP/build.jsonl"
+          binary=$(jq -r 'select(.reason=="compiler-artifact" and .target.name=="layer4-runtime" and .profile.test and .executable!=null) | .executable' "$RUNNER_TEMP/build.jsonl")
+          test -x "$binary"
+          user=$(id -u)
+          group=$(id -g)
+          cd crates/layer4-runtime
+          while IFS= read -r selector; do
+            [[ -n "$selector" ]] || continue
+            for iteration in 1 2 3; do
+              log="$RUNNER_TEMP/isolated-$iteration.log"
+              code=0
+              sudo --preserve-env=RUST_MIN_STACK timeout -k 5s 90s unshare --kill-child --pid --fork --mount-proc setpriv --reuid="$user" --regid="$group" --init-groups env HOME="$HOME" "$binary" --exact "$selector" --test-threads=1 >"$log" 2>&1 || code=$?
+              if grep -Fq 'running 0 tests' "$log"; then echo "absent $selector"; break; fi
+              grep -Fq 'running 1 test' "$log" || { tail -20 "$log"; exit 1; }
+              echo "isolated $iteration $code $selector"
+              if [[ "$code" != 0 ]]; then grep -m1 'panicked at' "$log" | sed -E "s/.*panicked at /assertion at /" || true; fi
+            done
+          done <<< "$DIFFERENCES"
