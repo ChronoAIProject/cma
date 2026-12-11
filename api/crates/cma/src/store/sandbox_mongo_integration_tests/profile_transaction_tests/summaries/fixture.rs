@@ -180,10 +180,12 @@ impl layer2_core::PlatformSettingsStore for Unused {
     async fn read(&self) -> Result<layer2_core::StoredPlatformSettings, layer2_core::StoreError> {
         panic!("profile list consulted settings")
     }
-    async fn replace(
+    async fn replace_audited(
         &self,
         _: u64,
         _: &layer2_core::PlatformSettings,
+        _: &layer2_core::PlatformSettingChanges,
+        _: &layer2_core::ActivityRecord,
     ) -> Result<layer2_core::StoredPlatformSettings, layer2_core::StoreError> {
         panic!("profile list changed settings")
     }

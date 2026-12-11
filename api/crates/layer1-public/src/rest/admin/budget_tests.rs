@@ -199,7 +199,7 @@ fn budget_fixture_with_catalogue(
     catalogue_enabled: bool,
     store: Arc<MemorySettings>,
 ) -> BudgetFixture {
-    let activity = Arc::new(MemoryActivity::default());
+    let activity = store.activity.clone();
     let activity_service = ActivityService::new(activity.clone());
     let settings = Arc::new(
         PlatformSettingsService::new(store, activity_service.clone())
