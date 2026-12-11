@@ -1,5 +1,5 @@
 import { onlineManager } from '@tanstack/react-query';
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { TaskExperienceCapabilities } from '@cma/client';
 import type { CmaWebClient } from '../api/client';
 import { resourceScopeId, useResourceAuthority } from './resourceQuery';
@@ -52,9 +52,9 @@ export function useTaskExperience(client: CmaWebClient, accountId?: string) {
       });
   }, [enabled, refresh]);
   const result = observation.kind === 'ready' ? observation.result.value : undefined;
-  return {
-    ...(result ?? disabled),
-    settled: connected && authority.enabled && (!supported || observation.kind !== 'pending'),
-    confirmed: result !== undefined,
-  };
+  const settled = connected && authority.enabled && (!supported || observation.kind !== 'pending');
+  return useMemo(
+    () => ({ ...(result ?? disabled), settled, confirmed: result !== undefined }),
+    [result, settled],
+  );
 }
