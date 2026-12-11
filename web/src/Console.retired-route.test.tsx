@@ -32,6 +32,12 @@ const props: ConsoleProps = {
 function fixture() {
   const h = harness();
   const sdk = createClient({ fetch: async () => Response.json({ items: [] }) });
+  vi.spyOn(sdk.resourceAccess, 'effective').mockResolvedValue({
+    capabilities: ['view_details', 'view_history'],
+    owner: { kind: 'person', is_current_person: true },
+    revalidate_at: null,
+    policy_revision: 1,
+  });
   const readAccessible = vi.spyOn(sdk.agents, 'readAccessible').mockResolvedValue(personal);
   const client = {
     ...h.client,
