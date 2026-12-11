@@ -1,6 +1,9 @@
 import { useLayoutEffect, useMemo, useState } from 'react';
 import type { CmaWebClient, ReadOptions } from './api/client';
 import type { AgentDetail } from './api/types';
+import { ApiError } from '@cma/client';
+import { currentSuccessToast, invalidateToastResult } from './state/toasts';
+import { sandboxActionResource } from './sandbox/sandboxActionRequest';
 import { coalesceDetailReads } from './api/detailReads';
 import { agentDetail } from './api/rest/hierarchy';
 import type { DeleteAction, DeletionRequest } from './deletion';
@@ -187,14 +190,41 @@ function observeAcceptedDeletions(
             ),
           ),
         );
+  const readSandbox = observe(
+    'delete_sandbox',
+    source.readSandbox.bind(source),
+    (value, id) => value.id === id && value.status === 'retired',
+  );
   const client: CmaWebClient = {
     ...source,
     resourceViews,
-    readSandbox: observe(
-      'delete_sandbox',
-      source.readSandbox.bind(source),
-      (value, id) => value.id === id && value.status === 'retired',
-    ),
+    async readSandbox(id, options) {
+      const permission = authority;
+      const result =
+        permission &&
+        currentSuccessToast(viewerId, permission.authEpoch, sandboxActionResource(id));
+      try {
+        const detail = await readSandbox(id, options);
+        if (
+          result &&
+          isCurrent(permission, options) &&
+          detail.id === id &&
+          (detail.lifecycle?.operation !== undefined ||
+            !result.scope.stateRevision.startsWith(`${detail.status}:`))
+        )
+          invalidateToastResult(result);
+        return detail;
+      } catch (failure) {
+        if (
+          result &&
+          isCurrent(permission, options) &&
+          failure instanceof ApiError &&
+          [401, 403, 404].includes(failure.status)
+        )
+          invalidateToastResult(result);
+        throw failure;
+      }
+    },
     readWorkspace: observe(
       'remove_workspace',
       source.readWorkspace.bind(source),

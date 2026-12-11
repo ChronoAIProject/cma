@@ -197,7 +197,9 @@ export function registerDeletionStatusCases() {
     const confirm = page.getByRole('dialog', { name: 'Delete Sandbox', exact: true });
     await confirm.getByRole('checkbox').check();
     await confirm.getByRole('button', { name: 'Request deletion', exact: true }).click();
-    const notice = page.getByText('Deleting 1 environment', { exact: true });
+    const notice = page
+      .getByRole('list', { name: 'Current notifications' })
+      .getByText('Deleting 1 environment', { exact: true });
     const cleanup = page.getByText('Cleaning up 1 sandbox', { exact: true });
     await expect(notice).toBeVisible();
     omitSandbox = true;
@@ -261,10 +263,20 @@ export function registerDeletionStatusCases() {
         await fixture.settled();
         const reads = fixture.reads.length;
         fixture.boundary.sandbox = { ...fixture.boundary.sandbox, status: 'retired' };
-        await expect(page.getByText('Deleting 1 environment')).toHaveCount(0);
-        await page.getByRole('button', { name: 'View deletion status', exact: true }).click();
+        await expect(
+          page
+            .getByRole('list', { name: 'Current notifications' })
+            .getByText('Deleting 1 environment'),
+        ).toBeVisible();
+        await page
+          .getByRole('list', { name: 'Current notifications' })
+          .getByRole('button', { name: 'View status', exact: true })
+          .click();
         const progress = page.getByRole('dialog', { name: 'Deletion progress', exact: true });
-        await expect(progress.getByRole('code')).toHaveText(fixture.boundary.sandbox.id);
+        await expect(
+          progress.getByRole('button', { name: 'View Sandbox deletion status (1)' }),
+        ).toBeEnabled();
+        await expect(progress).not.toContainText(fixture.boundary.sandbox.id);
         await page.keyboard.press('Escape');
         await expect(progress).toHaveCount(0);
         expect(fixture.reads).toHaveLength(reads);
@@ -283,8 +295,14 @@ export function registerDeletionStatusCases() {
           (theme) => document.body.toggleAttribute('data-ds-dark-theme', theme === 'dark'),
           theme,
         );
-        await expect(page.getByText('Deleting 1 environment')).toHaveCount(0);
-        await expect(page.getByText('Deleting 1 Agent')).toBeVisible();
+        await expect(
+          page
+            .getByRole('list', { name: 'Current notifications' })
+            .getByText('Deleting 1 environment'),
+        ).toHaveCount(0);
+        await expect(
+          page.getByRole('list', { name: 'Current notifications' }).getByText('Deleting 1 Agent'),
+        ).toBeVisible();
         expect(
           await page.evaluate(() => localStorage.getItem('cma:deletion:local-owner')),
         ).toBeNull();
@@ -335,6 +353,7 @@ export function registerDeletionStatusCases() {
             ),
           ).toBeVisible();
           await captureDeletion(page, dialog, info, '12-delete-progress', theme, width, zoom);
+          await dialog.getByText('Technical details', { exact: true }).click();
           await dialog.getByRole('button', { name: 'Copy reference', exact: true }).click();
           await expect(dialog.getByText('Reference copied.', { exact: true })).toBeVisible();
           expect(

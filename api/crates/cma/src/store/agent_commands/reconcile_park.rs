@@ -151,6 +151,10 @@ pub(super) fn blocked(row: &Document) -> bool {
     })
 }
 
+pub(super) fn parked(row: &Document) -> bool {
+    current_marker(row).is_some_and(|marker| marker.get_bool("parked").ok() == Some(true))
+}
+
 fn current_marker(row: &Document) -> Option<&Document> {
     row.get_document(FIELD).ok().filter(|marker| {
         marker.get_i32("version").ok() == Some(1)

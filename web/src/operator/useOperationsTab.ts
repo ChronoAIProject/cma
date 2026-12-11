@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { needsNavigationConfirmation, requestNavigation } from '../routing/navigationGuard';
-import { settingsSection, settingsSectionHref } from './settingsSections';
+import { settingsItem, settingsSection, settingsSectionHref } from './settingsSections';
 
 function subscribe(listener: () => void) {
   const onTraversal = () => {
@@ -32,12 +32,14 @@ export function useOperationsTab() {
   const oldSettings = raw === 'warm_pools' || raw === 'effective_config';
   const selected = oldSettings ? 'settings' : raw === 'usage' ? 'sandboxes' : (raw ?? 'sandboxes');
   const section = settingsSection(url);
+  const item = settingsItem(url);
   const setSelected = useCallback((value: string) => {
     const next = new URL(window.location.href);
     if (value === 'sandboxes') next.searchParams.delete('tab');
     else next.searchParams.set('tab', value);
     if (value !== 'settings') {
       next.searchParams.delete('section');
+      next.searchParams.delete('item');
       if (next.hash.startsWith('#setting-')) next.hash = '';
     }
     const target = next.pathname + next.search + next.hash;
@@ -48,5 +50,5 @@ export function useOperationsTab() {
     if (raw === 'usage') setSelected('sandboxes');
     if (oldSettings) replaceLocation(settingsSectionHref(section));
   }, [href, raw, oldSettings, section, setSelected]);
-  return [selected, setSelected, section] as const;
+  return [selected, setSelected, section, item] as const;
 }

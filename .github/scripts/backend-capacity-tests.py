@@ -79,16 +79,28 @@ class CapacityTests(unittest.TestCase):
         self.assertEqual(self.events()[0]["status"], "OSError")
         self.assertEqual(self.events()[0]["freed_bytes"], 20)
 
-    def test_swap_never_spends_existing_space_or_required_disk_gain(self):
-        for initial in (0, 13 * GIB, 100 * GIB):
-            for gain in range(-2, 50):
+    def test_swap_preserves_reclamation_guards_without_headroom(self):
+        for initial in (2 * GIB, 13 * GIB, 38 * GIB):
+            for gain in range(-2, 41 - initial // GIB):
                 size = capacity.swap_budget(initial, initial + gain * GIB)
                 self.assertLessEqual(size, 8 * GIB)
                 self.assertLessEqual(size, max(0, gain * GIB // 2))
                 if size:
                     self.assertGreaterEqual(gain * GIB - size, 4 * GIB)
-        self.assertEqual(capacity.swap_budget(13 * GIB, 33 * GIB), 8 * GIB)
-        self.assertEqual(capacity.swap_budget(13 * GIB, 18 * GIB), GIB)
+
+    def test_swap_budget_uses_reclamation_or_headroom(self):
+        for case, initial, current, expected in (
+            ("small disk", 13 * GIB, 17 * GIB, 0),
+            ("reclaimed gain reserve", 13 * GIB, 18 * GIB, GIB),
+            ("reclaimed half", 26 * GIB, 36 * GIB, 5 * GIB),
+            ("reclaimed cap", 13 * GIB, 33 * GIB, 8 * GIB),
+            ("reclamation exceeds headroom", 23 * GIB, 43 * GIB, 8 * GIB),
+            ("headroom floors to GiB", 101 * GIB // 2, 101 * GIB // 2, 10 * GIB),
+            ("observed runner", 861 * GIB // 10, 1049 * GIB // 10, 24 * GIB),
+            ("global cap without reclamation", 160 * GIB, 160 * GIB, 24 * GIB),
+        ):
+            with self.subTest(case=case):
+                self.assertEqual(capacity.swap_budget(initial, current), expected)
 
     def fake_swap(self):
         path = self.directory / "swap"
@@ -101,12 +113,15 @@ class CapacityTests(unittest.TestCase):
     def test_success_keeps_private_swap_and_preserves_existing_swap(self):
         path = self.fake_swap()
         with patch.object(capacity, "run") as run:
-            capacity.add_swap(8 * GIB)
-            capacity.add_swap(8 * GIB)
+            capacity.add_swap(24 * GIB)
+            capacity.add_swap(24 * GIB)
         self.assertEqual(path.read_bytes(), b"swap")
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
         self.assertEqual([call.args[0] for call in run.call_args_list],
                          [["mkswap", str(path)], ["swapon", str(path)]])
+        self.assertEqual(self.events()[0], {
+            "event": "swap", "status": "activated", "allocated_bytes": 25769803776,
+        })
         self.assertEqual(self.events()[-1]["status"], "existing-path-skipped")
 
     def test_existing_symlink_is_not_overwritten(self):
@@ -182,10 +197,12 @@ class CapacityTests(unittest.TestCase):
         helper = self.directory / "sudo"
         helper.write_text("#!/bin/sh\nexit 17\n")
         helper.chmod(0o700)
-        workflow = Path(__file__).parents[1] / "workflows" / "ci.yml"
-        lines = workflow.read_text().splitlines()
-        start = lines.index("      - name: Prepare Backend capacity") + 3
-        command = " ".join(line.strip() for line in lines[start:start + 3])
+        workflow = Path(__file__).parents[1] / "workflows" / "ci-rust-archive.yml"
+        lines = [line.strip() for line in workflow.read_text().splitlines()]
+        step = lines.index('name: "Prepare Backend capacity"')
+        command_line = lines[step + 2]
+        self.assertTrue(command_line.startswith("run: "))
+        command = json.loads(command_line.removeprefix("run: "))
         environment = {**os.environ, "PATH": str(self.directory) + os.pathsep + os.environ["PATH"]}
         result = subprocess.run(["bash", "-e", "-c", command + "\nexit 37"],
                                 env=environment, capture_output=True, text=True, check=False)

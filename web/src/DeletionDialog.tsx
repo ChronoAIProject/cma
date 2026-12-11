@@ -3,7 +3,11 @@ import { usePresenceExiting } from './ui/Presence';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CmaWebClient } from './api/client';
 import { detailReadSource } from './api/detailReads';
-import { deletionWasSettled, type DeletionSettlements } from './useDeletionNoticeReconciliation';
+import {
+  deletionWasSettled,
+  targetId,
+  type DeletionSettlements,
+} from './useDeletionNoticeReconciliation';
 import {
   DeletionBlocked,
   stopDeletionBlock,
@@ -34,7 +38,7 @@ import {
   deletionStatusTitle,
 } from './DeletionStatusPanel';
 import { transitionRefreshDelay } from './sandbox/lifecycle';
-import { readableError } from './vocabulary/errors';
+import { deletionCommandError, deletionDisplayName } from './deletionDisplayName';
 export function DeletionDialog({
   client,
   viewerId,
@@ -230,7 +234,7 @@ export function DeletionDialog({
             error instanceof DeletionBlocked ||
             (error instanceof ApiError && [400, 401, 403, 404, 409, 422].includes(error.status))
           )
-            block(error.message);
+            block(deletionCommandError(error));
           if (inaccessible) {
             events = [];
             agentEvents = [];
@@ -372,17 +376,13 @@ export function DeletionDialog({
       } catch (error: unknown) {
         if (!current() || blocked()) return;
         autoDelete.current = false;
-        setCommandError(
-          error instanceof Error && error.name !== 'AbortError'
-            ? error.message
-            : readableError(error, 'The request could not be confirmed. Check its current status.'),
-        );
+        setCommandError(deletionCommandError(error));
         if (
           submitted.stop &&
           (error instanceof DeletionBlocked ||
             (error instanceof ApiError && [400, 401, 403, 404, 409, 422].includes(error.status)))
         )
-          block(error.message);
+          block(deletionCommandError(error));
         if (
           !submitted.stop &&
           error instanceof ApiError &&
@@ -467,7 +467,7 @@ export function DeletionDialog({
     <Modal
       open
       title={deletionStatusTitle(target, complete, observation)}
-      description={observation?.name ?? target}
+      description={deletionDisplayName(observation?.name, targetId(request.action), target)}
       dismissible={!sending}
       recoverFocusOnContentChange
       getReturnFocus={getReturnFocus}

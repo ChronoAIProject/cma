@@ -1,3 +1,4 @@
+import { ToastRegion } from './ui/ToastRegion';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { useResourceActions } from './ResourceActions';
@@ -32,6 +33,7 @@ function Actions({
       <button onClick={actions.viewDeletionStatus}>Deletion progress</button>
       <aside>{actions.environmentNotice}</aside>
       <main>{actions.notice}</main>
+      <ToastRegion />
       {actions.overlay}
     </>
   );
@@ -52,24 +54,24 @@ it('reveals a dismissed notice only after a new confirmed deletion and never on 
     readSandbox: async (id) => ({ ...sandboxFixture(), id }),
   });
   const view = render(<Actions client={client} />);
-  fireEvent.click(screen.getByRole('button', { name: 'Dismiss deletion notice' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss notification' }));
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Delete second' })));
-  expect(screen.queryByRole('region', { name: 'Deletion request' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('list', { name: 'Current notifications' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Keep environment' }));
   expect(deleteSandbox).not.toHaveBeenCalled();
-  expect(screen.queryByRole('region', { name: 'Deletion request' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('list', { name: 'Current notifications' })).not.toBeInTheDocument();
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Delete second' })));
   fireEvent.click(screen.getByRole('checkbox'));
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Request deletion' })));
   fireEvent.click(screen.getByText('Close', { selector: 'button' }));
-  const notice = screen.getByRole('region', { name: 'Deletion request' });
-  expect(notice.closest('main')).not.toBeNull();
+  const notice = screen.getByRole('list', { name: 'Current notifications' });
+  expect(notice.closest('main')).toBeNull();
   expect(notice).toHaveTextContent('2 deletion requests · 1 unconfirmed');
   const original = restoreDeletions('owner').find(
     (request) => request.action.kind === 'delete_sandbox' && request.action.sandboxId === 'second',
   );
   expect(original).toBeDefined();
-  fireEvent.click(screen.getByRole('button', { name: 'Dismiss deletion notice' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss notification' }));
   fireEvent.click(screen.getByRole('button', { name: 'Deletion progress' }));
   const list = screen.getByRole('dialog', { name: 'Deletion progress' });
   await act(async () =>
@@ -79,9 +81,9 @@ it('reveals a dismissed notice only after a new confirmed deletion and never on 
   expect(deleteSandbox).toHaveBeenCalledTimes(2);
   expect(deleteSandbox.mock.calls[1]).toEqual(deleteSandbox.mock.calls[0]);
   expect(restoreDeletions('owner')).toContainEqual({ ...original, accepted: true });
-  expect(screen.queryByRole('region', { name: 'Deletion request' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('list', { name: 'Current notifications' })).not.toBeInTheDocument();
   view.rerender(<Actions client={client} view="/" />);
-  expect(screen.queryByRole('region', { name: 'Deletion request' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('list', { name: 'Current notifications' })).not.toBeInTheDocument();
 });
 
 it('does not announce a delayed deletion in a different view', async () => {
@@ -103,9 +105,9 @@ it('does not announce a delayed deletion in a different view', async () => {
   view.rerender(<Actions client={client} view="/" />);
   await act(async () => accept());
   expect(
-    within(screen.getByRole('main')).queryByRole('region', { name: 'Deletion request' }),
+    within(screen.getByRole('main')).queryByRole('list', { name: 'Current notifications' }),
   ).not.toBeInTheDocument();
-  expect(screen.getByRole('region', { name: 'Deletion request' }).closest('aside')).not.toBeNull();
+  expect(screen.getByRole('list', { name: 'Current notifications' }).closest('aside')).toBeNull();
   expect(deleteSandbox).toHaveBeenCalledTimes(1);
   expect(restoreDeletions('owner')).toHaveLength(1);
 });

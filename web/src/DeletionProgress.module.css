@@ -1,0 +1,34 @@
+.requests {
+  display: grid;
+  gap: 16px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.requests li {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  min-width: 0;
+}
+.requests p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.control {
+  min-block-size: 36px;
+}
+.control.iconControl {
+  inline-size: 36px;
+  min-inline-size: 36px;
+  padding-inline: 0;
+}
+@media (max-width: 860px) {
+  .control {
+    min-block-size: 44px;
+  }
+  .control.iconControl {
+    inline-size: 44px;
+    min-inline-size: 44px;
+  }
+}
