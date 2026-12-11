@@ -10,7 +10,6 @@ use crate::store::{
     settings::SETTINGS,
     transaction_terminal::GuardedTerminal as _,
 };
-use futures_util::TryStreamExt;
 use mongodb::{
     bson::{doc, Document},
     ClientSession, Database,
@@ -19,6 +18,9 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, io::Read, time::Duration};
+
+#[cfg(test)]
+mod tests;
 
 type Result<T> = super::super::Result<T>;
 pub(super) const ID: &str = "am-allocated-usage-writer-v1";
@@ -90,24 +92,17 @@ async fn execute(args: &[&str], apply: bool) -> Result<Value> {
             .map_err(|_| "usage export configuration invalid")?
             .ok_or("usage export is disabled")?;
             let destination = config.destination();
-            if writer
-                == (Writer::V2 {
-                    destination: destination.clone(),
-                })
-            {
-                return Ok(status(&writer, false));
-            }
-            if writer != Writer::Prepared {
-                return Err("allocated writer preparation is required");
-            }
             if config.client_credentials.is_none() {
                 return Err("allocated writer promotion requires OAuth client credentials");
             }
-            crate::sandbox_usage_export::verify_v2_receiver(&config)
-                .await
-                .map_err(|_| "allocated writer requires authenticated C0 support")?;
-            mutate(&database, Some((&proof, &destination))).await?;
-            changed = true;
+            changed = promote(
+                &database,
+                &writer,
+                &proof,
+                &destination,
+                crate::sandbox_usage_export::verify_v2_receiver(&config),
+            )
+            .await?;
         }
         _ => {}
     }
@@ -115,6 +110,28 @@ async fn execute(args: &[&str], apply: bool) -> Result<Value> {
         .await
         .map_err(|_| "allocated writer floor unavailable")?;
     Ok(status(&writer, changed))
+}
+
+async fn promote(
+    database: &Database,
+    writer: &Writer,
+    proof: &Proof,
+    destination: &str,
+    receiver: impl std::future::Future<Output = std::result::Result<(), String>>,
+) -> Result<bool> {
+    match writer {
+        Writer::V2 {
+            destination: existing,
+        } if existing == destination => return Ok(false),
+        Writer::V2 { .. } => return Err("allocated writer destination changed"),
+        Writer::Legacy => return Err("allocated writer preparation is required"),
+        Writer::Prepared => {}
+    }
+    receiver
+        .await
+        .map_err(|_| "allocated writer requires authenticated C0 support")?;
+    mutate(database, Some((proof, destination))).await?;
+    Ok(true)
 }
 
 fn status(writer: &Writer, changed: bool) -> Value {
@@ -173,10 +190,20 @@ async fn require_fleet(
     fleet: &Fleet,
 ) -> Result<()> {
     let members = database.collection::<Document>(MEMBERS);
-    let mut cursor = members.find(doc! {"$expr":{"$gt":["$expires_at","$$NOW"]}})
-        .projection(doc! {"_id":1, "allocated_usage_reader":1, "allocated_usage_reader_build":1, "now":"$$NOW"})
-        .limit((MAX_MEMBERS + 1) as i64).max_time(IO).session(&mut *session)
-        .await.map_err(|_| "allocated writer reader inventory unavailable")?;
+    let mut cursor = members
+        .find(doc! {"$expr":{"$or":[
+            {"$ne":[{"$type":"$expires_at"},"date"]},
+            {"$gt":["$expires_at","$$NOW"]}
+        ]}})
+        .projection(
+            doc! {"_id":1, "allocated_usage_reader":1, "allocated_usage_reader_build":1,
+            "expires_at":1, "now":"$$NOW"},
+        )
+        .limit((MAX_MEMBERS + 1) as i64)
+        .max_time(IO)
+        .session(&mut *session)
+        .await
+        .map_err(|_| "allocated writer reader inventory unavailable")?;
     let mut observed = BTreeSet::new();
     while let Some(row) = cursor
         .next(&mut *session)
@@ -188,9 +215,10 @@ async fn require_fleet(
             .get_datetime("now")
             .map_err(|_| "reader clock missing")?
             .timestamp_millis();
-        if !now
-            .checked_sub(fleet.observed_at_ms)
-            .is_some_and(|age| (0..=60_000).contains(&age))
+        if row.get_datetime("expires_at").is_err()
+            || !now
+                .checked_sub(fleet.observed_at_ms)
+                .is_some_and(|age| (0..=60_000).contains(&age))
             || row.get_i64("allocated_usage_reader").ok() != Some(2)
             || row.get_str("allocated_usage_reader_build").ok() != Some(&fleet.build_sha)
         {
