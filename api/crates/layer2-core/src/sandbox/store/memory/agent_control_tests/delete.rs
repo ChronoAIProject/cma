@@ -7,7 +7,6 @@ async fn agent_control_delete_admits_quiescent_or_preemptible_agents() {
     for status in [
         AgentStatus::Starting,
         AgentStatus::Paused,
-        AgentStatus::Stopping,
         AgentStatus::Stopped,
         AgentStatus::Restarting,
         AgentStatus::Failed,
@@ -15,15 +14,15 @@ async fn agent_control_delete_admits_quiescent_or_preemptible_agents() {
         let store = ready_store(1).await;
         let creation = created(store.admit_agent(admission(status.name())).await.unwrap());
         let mut original = terminal_agent(creation.agent, status);
-        if matches!(status, AgentStatus::Stopping | AgentStatus::Restarting) {
-            let kind = if status == AgentStatus::Stopping {
-                MajorOpKind::StopAgent
-            } else {
-                MajorOpKind::RestartAgent
-            };
-            let previous =
-                ActiveOpLease::successor(None, "previous-control".into(), kind, "worker".into(), 0)
-                    .unwrap();
+        if status == AgentStatus::Restarting {
+            let previous = ActiveOpLease::successor(
+                None,
+                "previous-control".into(),
+                MajorOpKind::RestartAgent,
+                "worker".into(),
+                0,
+            )
+            .unwrap();
             original.hydrate_operation_lease(Some(previous));
         }
         replace_agent(&store, original.clone());
@@ -48,12 +47,26 @@ async fn agent_control_delete_admits_quiescent_or_preemptible_agents() {
         AgentStatus::Ready,
         AgentStatus::Working,
         AgentStatus::WaitingApproval,
+        AgentStatus::Stopping,
     ] {
         let store = ready_store(1).await;
         let creation = created(store.admit_agent(admission(status.name())).await.unwrap());
         let mut agent = creation.agent;
         agent.status = status;
         agent.work.settle(NOW.into());
+        if status == AgentStatus::Stopping {
+            // An unfinished Stop on an Active parent settles before Delete.
+            agent.requested_stop_reason = Some(AgentStopReason::Owner);
+            let stop = ActiveOpLease::successor(
+                None,
+                "previous-control".into(),
+                MajorOpKind::StopAgent,
+                "worker".into(),
+                0,
+            )
+            .unwrap();
+            agent.hydrate_operation_lease(Some(stop));
+        }
         replace_agent(&store, agent.clone());
         assert_eq!(
             store
@@ -62,6 +75,7 @@ async fn agent_control_delete_admits_quiescent_or_preemptible_agents() {
                 .unwrap_err(),
             AgentControlStoreError::StatusConflict { status }
         );
+        assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
     }
 }
 

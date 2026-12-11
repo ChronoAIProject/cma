@@ -119,10 +119,10 @@ async fn admission_fence_commits_only_while_its_release_is_active() {
     record = enabled;
     let mut session = client.start_session().await.unwrap();
     session.start_transaction().await.unwrap();
-    lanes
+    let fence = lanes
         .fence_admission(ReleasedLane::Agent, &image('a'), 1, &mut session)
-        .await
-        .unwrap();
+        .await;
+    assert_eq!(fence.unwrap(), LaneFence::Active);
     session.commit_transaction().await.unwrap();
 
     let prepared = ready(&record, 'b', "obs-b");
@@ -137,12 +137,10 @@ async fn admission_fence_commits_only_while_its_release_is_active() {
     // An admission captured against A before the promotion now conflicts.
     let mut session = client.start_session().await.unwrap();
     session.start_transaction().await.unwrap();
-    assert!(matches!(
-        lanes
-            .fence_admission(ReleasedLane::Agent, &image('a'), 1, &mut session)
-            .await,
-        Err(SandboxStoreError::Conflict)
-    ));
+    let fence = lanes
+        .fence_admission(ReleasedLane::Agent, &image('a'), 1, &mut session)
+        .await;
+    assert_eq!(fence.unwrap(), LaneFence::Moved);
     session.abort_transaction().await.unwrap();
     let loaded = lanes.load(ReleasedLane::Agent).await.unwrap().unwrap();
     assert_eq!(loaded.active.image, image('b'));

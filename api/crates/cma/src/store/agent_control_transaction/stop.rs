@@ -414,14 +414,7 @@ pub(in crate::store) fn seal_conversation(
     next.work.next_fence = lease.op_fence.checked_add(1).ok_or_else(conflict)?;
     next.conversation.turn_timeout = None;
     next.conversation.queued_messages.clear();
-    if next
-        .conversation
-        .operation
-        .as_ref()
-        .is_some_and(layer2_core::sandbox::AgentOperationRecord::blocks_dispatch)
-    {
-        next.conversation.operation = None;
-    }
+    next.conversation.drop_unresolved_operation();
 
     let mut events = Vec::new();
     events.extend(next.conversation.interrupt_active_turn());
