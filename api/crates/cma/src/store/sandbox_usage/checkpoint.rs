@@ -5,7 +5,7 @@ use crate::store::sandbox_mongo::{
     commit_transaction, is_transient, start_transaction, unsigned, CommitOutcome,
     TRANSACTION_ATTEMPTS,
 };
-use crate::store::transaction_terminal::GuardedTerminal as _;
+use crate::store::transaction_terminal::{GuardedTerminal as _, KillOnDrop};
 use cma_am_mongo_primitives::guarded::{
     side_write_with_generation, GuardedWriteError, TransitionOutcome,
 };
@@ -148,10 +148,13 @@ impl MongoSandboxStore {
     ) -> Result<UsageCheckpointOutcome, SandboxStoreError> {
         for _ in 0..TRANSACTION_ATTEMPTS {
             let mut session = self.client.start_session().await.map_err(unavailable)?;
+            let cleanup = KillOnDrop::arm(&session);
             start_transaction(&mut session).await.map_err(unavailable)?;
             let result = async {
                 if let Some((lease, _)) = lease {
                     lease.require_current(self, &mut session).await?;
+                    #[cfg(test)]
+                    tests::races::pause(tests::races::Point::LeaseRead).await;
                 }
                 let outcome = checkpoint_in(
                     self,
@@ -165,6 +168,8 @@ impl MongoSandboxStore {
                 .await?;
                 if !matches!(outcome, UsageCheckpointOutcome::Superseded) {
                     if let Some((lease, cadence)) = lease {
+                        #[cfg(test)]
+                        tests::races::pause(tests::races::Point::EvidenceWritten).await;
                         lease.finish(self, &mut session, cadence).await?;
                     }
                 }
@@ -177,23 +182,31 @@ impl MongoSandboxStore {
                         || (lease.is_none()
                             && matches!(outcome, UsageCheckpointOutcome::Unchanged)) =>
                 {
-                    let _ = session.abort_guarded().await;
+                    if session.abort_guarded().await.is_ok() {
+                        cleanup.disarm();
+                    }
                     return Ok(outcome);
                 }
                 Ok(outcome) => outcome,
                 Err(TransactionEventError::Driver(error)) if is_transient(&error) => {
-                    let _ = session.abort_guarded().await;
+                    if session.abort_guarded().await.is_ok() {
+                        cleanup.disarm();
+                    }
                     continue;
                 }
                 Err(error) => {
-                    let _ = session.abort_guarded().await;
+                    if session.abort_guarded().await.is_ok() {
+                        cleanup.disarm();
+                    }
                     return Err(match error {
                         TransactionEventError::Driver(error) => unavailable(error),
                         TransactionEventError::Domain(error) => error,
                     });
                 }
             };
-            match commit_transaction(&mut session).await {
+            let commit = commit_transaction(&mut session).await;
+            cleanup.disarm();
+            match commit {
                 CommitOutcome::Committed => return Ok(outcome),
                 CommitOutcome::Retry(_) => continue,
                 // Retry on the next sweep with the same source records. A committed

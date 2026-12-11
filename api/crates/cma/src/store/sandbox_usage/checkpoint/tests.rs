@@ -1,5 +1,6 @@
 use super::*;
 
+pub(super) mod races;
 mod scale;
 use crate::store::sandbox_usage::checkpoint_schema;
 use layer2_core::sandbox::store::{SandboxEventStore, SandboxStore};
@@ -343,6 +344,62 @@ async fn sandbox_usage_checkpoint_terminal_audit_retains_unreleased_home_and_gap
         .unwrap()
         .get_bool("complete")
         .unwrap());
+    // An explicit release record ends the retained allocation and clears
+    // the pending marker. The prior gap remains durable in the audit.
+    let mut tx = store.client.start_session().await.unwrap();
+    start_transaction(&mut tx).await.unwrap();
+    parent.revision += 1;
+    let release_at = layer2_core::rfc3339_at(
+        std::time::UNIX_EPOCH + std::time::Duration::from_secs(usage.last_observed_at + 10),
+    );
+    parent.updated_at = release_at.clone();
+    let fields = crate::store::sandboxes::sandbox_replacement_fields(&parent).unwrap();
+    assert_eq!(
+        store
+            .sandboxes
+            .update_one(
+                doc! {"_id":&id,"revision":parent.revision as i64-1},
+                doc! {"$set":fields}
+            )
+            .session(&mut tx)
+            .await
+            .unwrap()
+            .matched_count,
+        1
+    );
+    assert!(record(
+        &store,
+        &mut tx,
+        &parent,
+        usage.source_seq,
+        &release_at,
+        (usage.source_seq, usage.source_revision),
+        UsageObservation::Lifecycle,
+    )
+    .await
+    .is_ok());
+    assert!(matches!(
+        commit_transaction(&mut tx).await,
+        CommitOutcome::Committed
+    ));
+    let released = store
+        .sandbox_usage
+        .find_one(doc! {"_id":&id})
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!released.contains_key("usage_finalization_pending"));
+    let released = read_state(&released).unwrap();
+    assert_eq!(released.allocation.disk_gib, 0);
+    assert_eq!(
+        released.totals.disk_gib_seconds - usage.totals.disk_gib_seconds,
+        100
+    );
+    assert!(audit
+        .find_one(doc! {"_id":format!("hold:{id}")})
+        .await
+        .unwrap()
+        .is_some());
     database.drop().await.unwrap();
 }
 
