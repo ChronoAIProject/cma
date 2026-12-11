@@ -1,9 +1,11 @@
-import { act, screen } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import * as readiness from '../data/connections/readiness';
 import { QueryAuthorityEpoch, QueryIdentityReady } from '../data/queryIdentity';
-import { renderWithQueryClient } from '../test/query';
+import { renderHookWithQueryClient, renderWithQueryClient } from '../test/query';
 import { ConnectionWizard } from './ConnectionWizard';
 import type { ConnectionClient } from './client';
+import { useConnectionGate } from './useConnectionGate';
 
 const session = vi.hoisted(() => ({
   subject: 'viewer-a' as string | undefined,
@@ -17,8 +19,42 @@ vi.mock('../auth/context', () => ({
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   session.subject = 'viewer-a';
   session.signal = undefined;
+});
+
+it('gives fixed feedback when access ends during an explicit connection check', async () => {
+  const authority = new AbortController();
+  session.signal = authority.signal;
+  const check = vi
+    .spyOn(readiness, 'readConnectionReadiness')
+    .mockImplementation(() => new Promise(() => {}));
+  const submit = vi.fn();
+  const cancelled = vi.fn();
+  const hook = renderHookWithQueryClient(() => useConnectionGate());
+  let completion!: Promise<void>;
+  act(() => {
+    completion = hook.result.current.checkAndRun(
+      { type: 'agent', id: 'agent' },
+      'viewer-a',
+      submit,
+      undefined,
+      cancelled,
+    );
+  });
+  await waitFor(() => expect(check).toHaveBeenCalledOnce());
+  expect(hook.result.current.pending).toBe(true);
+  await act(async () => {
+    authority.abort();
+    await completion;
+  });
+  expect(submit).not.toHaveBeenCalled();
+  expect(cancelled).toHaveBeenCalledOnce();
+  expect(hook.result.current.pending).toBe(false);
+  expect(hook.result.current.error).toBe(
+    'The connections could not be verified. Please try sending again.',
+  );
 });
 
 it('waits for verified identity and scopes a personal wizard check', async () => {
