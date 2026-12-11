@@ -5,7 +5,9 @@ mod regressions;
 mod scale;
 use crate::store::sandbox_usage::checkpoint_schema;
 use layer2_core::sandbox::store::{SandboxEventStore, SandboxStore};
-use mongodb::{bson::DateTime, event::CommandEvent, options::ClientOptions, Client, Database};
+use mongodb::{
+    bson::DateTime, event::command::CommandEvent, options::ClientOptions, Client, Database,
+};
 
 async fn fixture() -> (Database, MongoSandboxStore, String) {
     checkpoint_fixture(false, None).await

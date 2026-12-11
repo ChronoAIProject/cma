@@ -1,7 +1,7 @@
 use super::super::checkpoint_lease;
 use mongodb::{
     bson::Document,
-    event::{CommandEvent, EventHandler},
+    event::{command::CommandEvent, EventHandler},
 };
 use std::{collections::HashSet, sync::Mutex};
 use tokio::sync::mpsc::{self, UnboundedReceiver};
