@@ -101,14 +101,14 @@ fn confirmed_purge_settles_creation_input_and_retained_checkout_preserves_it() {
         detail: "Retained checkout".into(),
         observed_on_purge: false,
     };
-    let proof = StartupRollbackProof::Worktree(refusal.clone());
+    let mut reservation = reservation;
+    reservation.insert("open_payload_sha256", &refusal.request_sha256);
+    reservation.insert(WORKTREE_REFUSAL, serialize_to_bson(&refusal).unwrap());
+    let proof = StartupRollbackProof::Worktree(refusal);
     let failure = Failure {
         proof: &proof,
         ..failure
     };
-    let mut reservation = reservation;
-    reservation.insert("open_payload_sha256", &refusal.request_sha256);
-    reservation.insert(WORKTREE_REFUSAL, serialize_to_bson(&refusal).unwrap());
     let mut retained = project(&failure, &reservation);
     let witness = retained.witness(&failure, &reservation).unwrap();
     let row = doc! { (SETTLED_OPERATION): witness.get_document(SETTLED_OPERATION).unwrap(), (WITNESS): &witness };
