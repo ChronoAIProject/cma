@@ -244,12 +244,14 @@ it('keeps the Workspace observation while rechecking the session and publishes o
     .mockReturnValueOnce(pending.promise)
     .mockResolvedValue({ ...workspaceFixture(), name: 'Fresh Workspace' });
   const client = agentClient({ readWorkspace, readSandbox: async () => sandboxFixture() });
-  const view = renderHook(() => useOwnerWorkspace(client, 'wsp_1', 0), {
+  const view = renderHook((revision) => useOwnerWorkspace(client, 'wsp_1', revision), {
+    initialProps: 0,
     wrapper: auth.Wrapper,
   });
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(view.result.current).toMatchObject({ state: { status: 'ready', pollError: false } });
-  await act(() => vi.advanceTimersByTimeAsync(5000));
+  view.rerender(1);
+  await act(() => vi.advanceTimersByTimeAsync(0));
   expect(readWorkspace).toHaveBeenCalledTimes(2);
   await act(async () => fireEvent.focus(window));
   expect(readWorkspace.mock.calls[1]?.[1]?.signal?.aborted).toBe(true);

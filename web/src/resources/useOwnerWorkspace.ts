@@ -1,11 +1,13 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '@cma/client';
 import type { CmaWebClient } from '../api/client';
 import { detailReadSource } from '../api/detailReads';
+import { useIdentityUncertain } from '../auth/context';
 import type { SandboxDetail, WorkspaceDetail } from '../api/types';
 import { sandboxLifecycleRead, sandboxLifecycleSample } from '../data/resourceAccess';
 import { resourceScopeId, useResourceAuthority } from '../data/resourceQuery';
 import { readOnce, useReadRuntime, useScheduledRead } from '../data/readScheduler';
+import { useReadLease } from '../data/authorizedObservation';
 
 export type OwnerWorkspaceState =
   | { readonly status: 'loading' }
@@ -22,45 +24,39 @@ const wrongWorkspace = 'We couldn’t verify this workspace. Open it again from 
 
 export function useOwnerWorkspace(client: CmaWebClient, workspaceId: string, revision: number) {
   const runtime = useReadRuntime();
-  const { subject, epoch, enabled } = useResourceAuthority();
-  const { observation, refresh } = useScheduledRead({
-    identity: [
-      subject ?? null,
-      epoch,
-      'manager',
-      'workspace',
-      workspaceId,
-      'hierarchy',
-      resourceScopeId(detailReadSource(client)),
-    ],
-    resourceClass: 'lifecycle',
-    activity: 'idle',
-    enabled,
-    read: async (signal, _publish, _previous, recheck) => {
-      const workspace = await client.readWorkspace(workspaceId, { signal });
-      signal.throwIfAborted();
-      if (workspace.id !== workspaceId) {
-        console.warn('[workspace] Workspace response did not match the requested Workspace.');
-        throw new ApiError(409, wrongWorkspace);
-      }
-      const { value: sandbox } = await readOnce(
-        runtime,
-        sandboxLifecycleRead({
-          client,
-          sandboxId: workspace.sandboxId,
-          viewer: subject ?? null,
-          epoch,
-          enabled,
-        }),
-        signal,
-        recheck !== undefined,
-      );
-      return {
-        value: { workspace, sandbox },
-        ...sandboxLifecycleSample(sandbox, ['preparing', 'removing'].includes(workspace.status)),
-      };
+  const { subject, epoch, enabled, session } = useResourceAuthority();
+  const knownOwner = !useIdentityUncertain() && subject !== undefined;
+  const source = resourceScopeId(detailReadSource(client));
+  const { observation, refresh } = useScheduledRead(
+    {
+      identity: [subject ?? null, epoch, 'manager', 'workspace', workspaceId, 'hierarchy', source],
+      resourceClass: 'lifecycle',
+      activity: 'idle',
+      enabled,
+      read: async (signal, _publish, _previous, recheck) => {
+        const workspace = await client.readWorkspace(workspaceId, { signal });
+        signal.throwIfAborted();
+        if (workspace.id !== workspaceId) throw new ApiError(409, wrongWorkspace);
+        const { value: sandbox } = await readOnce(
+          runtime,
+          sandboxLifecycleRead({
+            client,
+            sandboxId: workspace.sandboxId,
+            viewer: subject ?? null,
+            epoch,
+            enabled,
+          }),
+          signal,
+          recheck !== undefined,
+        );
+        return {
+          value: { workspace, sandbox },
+          ...sandboxLifecycleSample(sandbox, ['preparing', 'removing'].includes(workspace.status)),
+        };
+      },
     },
-  });
+    runtime,
+  );
   const seenRevision = useRef(revision);
   useEffect(() => {
     if (seenRevision.current === revision) return;
@@ -68,12 +64,32 @@ export function useOwnerWorkspace(client: CmaWebClient, workspaceId: string, rev
     refresh('mutation');
   }, [revision, refresh]);
 
-  const sample =
+  const current =
     observation.kind === 'ready'
       ? observation.result
       : observation.kind === 'error' && observation.httpStatus !== 410
         ? observation.retained
         : undefined;
+  const scope = JSON.stringify([subject, epoch, workspaceId, source]);
+  const [held, hold] = useState<{
+    scope: string;
+    sample: NonNullable<typeof current>;
+    session?: AbortSignal;
+  }>();
+  const mayRetain = knownOwner && observation.kind !== 'error';
+  const retained =
+    mayRetain &&
+    held?.scope === scope &&
+    held.session !== session &&
+    (!current || current === held.sample)
+      ? held.sample
+      : undefined;
+  if (held && (!mayRetain || held.scope !== scope)) hold(undefined);
+  else if (mayRetain && enabled && current && !retained && current !== held?.sample)
+    hold({ scope, sample: current, session });
+  const deadline = retained?.observedAt === undefined ? 0 : retained.observedAt + 55_000;
+  const mayShowRetained = useReadLease(deadline, retained?.expiresAt);
+  const sample = retained ? (mayShowRetained ? retained : undefined) : current;
   const state: OwnerWorkspaceState = sample
     ? { status: 'ready', ...sample.value, pollError: observation.kind === 'error' }
     : observation.kind === 'error'
@@ -85,7 +101,7 @@ export function useOwnerWorkspace(client: CmaWebClient, workspaceId: string, rev
       : { status: 'loading' };
   return {
     state,
-    revalidating: observation.kind !== 'ready' || observation.refreshing,
+    revalidating: retained !== undefined || observation.kind !== 'ready' || observation.refreshing,
     retry: () => refresh('user'),
   };
 }
