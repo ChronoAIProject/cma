@@ -125,7 +125,6 @@ export function ConsoleContent({
     authEpoch,
     selectedRetired,
     suspended: accessUncertain || retirementPending,
-    keepLegacyReplay: usageOverlay && !retirementPending && client.resourceViews === undefined,
     authorizedLineage: agentAccess.personalLineage,
     summary: navigationAgent(navigation, selectedAgent)?.agent,
     onHierarchyChange: refresh,

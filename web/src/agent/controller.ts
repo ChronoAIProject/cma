@@ -36,7 +36,7 @@ export type { AgentResourceState, ApprovalDecision } from './controllerTypes';
 export function useAgentController(
   client: CmaWebClient,
   agentId: string | undefined,
-  options: AgentControllerOptions & { readonly keepLegacyReplay?: boolean } = {},
+  options: AgentControllerOptions = {},
 ): AgentController {
   const { suspended, lineage, retained } = useControllerMode(client, agentId, options);
   const runtime = useReadRuntime();
@@ -168,13 +168,13 @@ export function useAgentController(
     pending,
   );
   const replayEnabled =
-    (!suspended || options.keepLegacyReplay) &&
+    !suspended &&
     agentId !== undefined &&
     state.status === 'ready' &&
     state.detail.id === agentId &&
     (state.v2 === undefined
       ? legacyVisible && (state.replayReady === true || !historyIncomplete)
-      : !suspended && state.conversation.agentCursor !== undefined) &&
+      : state.conversation.agentCursor !== undefined) &&
     (state.v2 !== undefined || (pending !== 'send' && pending !== 'approval'));
   const provisioning =
     !suspended &&

@@ -15,7 +15,7 @@ import './usage/UsageDialog';
 vi.mock('./usage/metrics/MetricChart', () => ({ MetricChart: () => <p>Measured chart</p> }));
 afterEach(() => window.history.replaceState(null, '', '/'));
 it.each([false, true])(
-  'keeps the Agent editor and stream with measured visibility=%s across Usage navigation',
+  'keeps the Agent editor and resumes the stream with measured visibility=%s across Usage',
   async (measured) => {
     window.history.replaceState(null, '', '/agents/agt_1');
     const actor = userEvent.setup();
@@ -77,6 +77,8 @@ it.each([false, true])(
       await actor.click(screen.getByRole('menuitem', { name: 'Usage' }));
     });
     const dialog = await screen.findByRole('dialog', { name: 'Your usage' });
+    expect(replay).toHaveBeenCalledTimes(1);
+    expect(replay.mock.calls[0]![1].signal?.aborted).toBe(true);
     expect(window.location.pathname).toBe('/usage');
     const saved = window.history.state;
     await within(dialog).findByRole('button', { name: 'Research Sandbox' });
@@ -123,8 +125,8 @@ it.each([false, true])(
     expect(screen.queryByRole('button', { name: 'Context usage' })).not.toBeInTheDocument();
     expect(editor).toHaveValue('Preserve this unsent draft');
     expect(trigger).toHaveFocus();
-    expect(replay).toHaveBeenCalledTimes(1);
-    expect(replay.mock.calls[0]![1].signal?.aborted).toBe(false);
+    await waitFor(() => expect(replay).toHaveBeenCalledTimes(2));
+    expect(replay.mock.calls[1]![1].signal?.aborted).toBe(false);
     expect(run).not.toHaveBeenCalled();
     act(() => {
       window.history.replaceState(saved, '', '/usage');
@@ -132,6 +134,7 @@ it.each([false, true])(
     });
     await screen.findByRole('dialog', { name: 'Your usage' });
     expect(editor).toHaveValue('Preserve this unsent draft');
-    expect(replay).toHaveBeenCalledTimes(1);
+    expect(replay).toHaveBeenCalledTimes(2);
+    expect(replay.mock.calls[1]![1].signal?.aborted).toBe(true);
   },
 );
