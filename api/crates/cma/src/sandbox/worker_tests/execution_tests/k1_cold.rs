@@ -198,7 +198,11 @@ impl ColdFixture {
         context.owner_epoch = u64::try_from(row.get_i64("owner_epoch").unwrap()).unwrap();
         context.runtime_generation =
             u64::try_from(row.get_i64("runtime_generation").unwrap()).unwrap();
-        context.attempt = u32::try_from(row.get_i64("op_attempt").unwrap()).unwrap();
+        // Create omits the initial attempt. A scheduled retry persists its number.
+        context.attempt = match row.get("op_attempt") {
+            Some(value) => mongodb::bson::deserialize_from_bson(value.clone()).unwrap(),
+            None => 0,
+        };
         context.quiescence_target =
             mongodb::bson::deserialize_from_bson(row.get("op_quiescence_target").unwrap().clone())
                 .unwrap();
