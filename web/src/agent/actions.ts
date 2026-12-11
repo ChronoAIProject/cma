@@ -22,6 +22,7 @@ export function useAgentActions({
   commandsBlocked,
   activeTurn,
   inputAvailability,
+  verifyInput,
   actionAbortRef,
   actionKindRef,
   replayAbortRef,
@@ -136,7 +137,17 @@ export function useAgentActions({
       let recoveringInput = false;
       let legacyKey: string | undefined;
       let retainedInput: InputErrorOwner | undefined;
+      let checked = false;
       try {
+        const retained =
+          session?.journal.read()?.state === 'pending' ||
+          legacy?.journal.legacySuggestion.read()?.state === 'pending';
+        const proof = retained ? undefined : await verifyInput?.(controller.signal);
+        controller.signal.throwIfAborted();
+        if (currentContext.current !== context) return;
+        if (proof && !proof.allowed)
+          throw new Error(proof.notice ?? 'Sandbox status is unavailable.');
+        checked = true;
         if (session !== undefined) {
           const sendInput = async (text: string) => {
             recoveringInput = session.journal.read()?.state === 'pending';
@@ -308,7 +319,8 @@ export function useAgentActions({
           !approving &&
           !accepted &&
           !recoveringInput &&
-          (error instanceof DraftBindingError ||
+          (!checked ||
+            error instanceof DraftBindingError ||
             error instanceof InterruptionNotSubmittedError ||
             isV2InputRefusal(error, mode === 'interrupt'))
         )
@@ -344,6 +356,7 @@ export function useAgentActions({
       historyIncomplete,
       commandsBlocked,
       inputAvailability.allowed,
+      verifyInput,
       keys,
       stateRef,
       actionAbortRef,
@@ -358,7 +371,6 @@ export function useAgentActions({
       setRequestRevision,
     ],
   );
-
   const command = useCallback(
     async (
       name: Exclude<AgentCommand, 'send' | 'approval'>,
@@ -441,7 +453,6 @@ export function useAgentActions({
       setRequestRevision,
     ],
   );
-
   const recoverPending = async () => {
     if (currentContext.current !== context) return;
     const legacy =

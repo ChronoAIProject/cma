@@ -1,6 +1,8 @@
-import { rateLimitDelay } from './transport/readRetry';
-import { useEffect, useMemo, useState } from 'react';
-import { ApiError } from '@cma/client';
+import { TimeoutError, raceWithAbortSignal } from '@cma/client';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { resourceScopeId, useResourceAuthority } from '../data/resourceQuery';
+import { useScheduledRead, type ReadDescriptor } from '../data/readScheduler';
+import { usePageFocused } from '../data/pageFocus';
 import type { CmaWebClient } from '../api/client';
 import type { AgentDetail, SandboxDetail } from '../api/types';
 import {
@@ -9,15 +11,19 @@ import {
   sandboxRefreshDelay,
   sandboxUnavailableNotice,
 } from '../sandbox/lifecycle';
+import { sandboxHasParkedRuntimeUpdate } from '../sandbox/parkedRuntimeUpdate';
 import { bootstrapInputAllowed, revivalInputAllowed } from './bootstrap';
-import { createPollDelay, sandboxPollKey } from '../sandbox/pollDelay';
 
-// Refresh at the existing cadence, leaving a full request timeout before expiry.
-// Server admission still fences lifecycle and current authority.
-const READ_TIMEOUT_MS = 10_000;
-const FAILURE_LIMIT = 2;
+const settledMs = 60_000;
+const timeoutMs = 10_000;
 type StaleReason = 'revalidating' | 'unavailable';
-class InvalidObservation extends Error {}
+interface SandboxReadValue {
+  readonly sandbox: SandboxDetail;
+  readonly bootstrapAllowed: boolean;
+  readonly revivalAllowed: boolean;
+  readonly observedAt: string;
+  readonly expiresAt: number;
+}
 
 export interface SandboxInputAvailability {
   readonly allowed: boolean;
@@ -31,6 +37,7 @@ export type SandboxResourceAvailability =
 interface SandboxAvailability {
   readonly inputAvailability: SandboxInputAvailability;
   readonly resourceAvailability: SandboxResourceAvailability;
+  readonly verifyInput: (signal: AbortSignal) => Promise<SandboxInputAvailability>;
   readonly progressObservation?: {
     readonly sandbox: SandboxDetail;
     readonly stale: boolean;
@@ -38,16 +45,64 @@ interface SandboxAvailability {
   };
 }
 
-interface Observation {
-  readonly scope: object;
+type LifecycleScope = {
+  readonly client: CmaWebClient;
   readonly agentId: string;
   readonly sandboxId: string;
-  readonly sandbox?: SandboxDetail;
-  readonly stale: boolean;
-  readonly staleReason?: StaleReason;
-  readonly observedAt?: string;
-  readonly bootstrapAllowed?: boolean;
-  readonly revivalAllowed?: boolean;
+  readonly owner?: string;
+  readonly bootstrap?: AgentDetail['bootstrap'];
+  readonly queueWhileReviving: boolean;
+};
+
+async function readLifecycle(scope: LifecycleScope, lifetime: AbortSignal) {
+  const { client, agentId, sandboxId, owner, bootstrap, queueWhileReviving } = scope;
+  const timeout = new AbortController();
+  const timer = setTimeout(() => timeout.abort(new TimeoutError(timeoutMs)), timeoutMs);
+  const signal = AbortSignal.any([lifetime, timeout.signal]);
+  try {
+    const [sandbox, agent] = await raceWithAbortSignal(signal, async () => {
+      const parent = client.readSandbox(sandboxId, { signal });
+      return Promise.all([
+        parent,
+        bootstrap
+          ? client.readAgent(agentId, { signal })
+          : parent.then((value) => {
+              signal.throwIfAborted();
+              return queueWhileReviving &&
+                owner !== undefined &&
+                value.owner === owner &&
+                value.status === 'reviving' &&
+                value.lifecycle?.operation?.opKind === 'revive_sandbox' &&
+                value.lifecycle.operation.phase === 'executing'
+                ? client.readAgent(agentId, { signal })
+                : undefined;
+            }),
+      ]);
+    });
+    if (sandbox.id !== sandboxId) throw new Error('Sandbox identity did not match the Agent.');
+    if (
+      agent &&
+      (agent.id !== agentId ||
+        agent.sandbox.id !== sandboxId ||
+        (bootstrap && agent.workspace.id !== bootstrap.workspaceId))
+    )
+      throw new Error('Agent identity did not match its parent Sandbox.');
+    return {
+      sandbox,
+      bootstrapAllowed:
+        !!agent &&
+        !!bootstrap &&
+        bootstrap.sandboxId === sandboxId &&
+        bootstrapInputAllowed(agent, sandbox, owner, bootstrap.operationId),
+      revivalAllowed: queueWhileReviving && !!agent && revivalInputAllowed(agent, sandbox, owner),
+    };
+  } catch (error) {
+    if (!lifetime.aborted && timeout.signal.aborted) throw timeout.signal.reason;
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    if (!signal.aborted) timeout.abort();
+  }
 }
 
 export function useSandboxInput(
@@ -59,261 +114,173 @@ export function useSandboxInput(
   owner?: string,
   queueWhileReviving = false,
 ): SandboxAvailability {
-  const [observation, setObservation] = useState<Observation>();
+  const authority = useResourceAuthority();
+  const focused = usePageFocused();
   const operationId = queueWhileStarting ? bootstrap?.operationId : undefined;
   const workspaceId = queueWhileStarting ? bootstrap?.workspaceId : undefined;
   const bootstrapSandboxId = queueWhileStarting ? bootstrap?.sandboxId : undefined;
-  const scope = useMemo(
-    () => ({
-      client,
-      agentId,
-      sandboxId,
-      operationId,
-      workspaceId,
-      bootstrapSandboxId,
-      owner,
-      queueWhileReviving,
-    }),
-    [
-      client,
-      agentId,
-      sandboxId,
-      operationId,
-      workspaceId,
-      bootstrapSandboxId,
-      owner,
-      queueWhileReviving,
-    ],
-  );
-  useEffect(() => {
-    if (agentId === undefined || sandboxId === undefined) return;
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let expiry: ReturnType<typeof setTimeout> | undefined;
-    let pending: AbortController | undefined;
-    let deadline: ReturnType<typeof setTimeout> | undefined;
-    let visibilityEpoch = 0;
-    let pollInterval = 5000;
-    const readiness = createPollDelay();
-    let validUntil = 0;
-    let failures = 0;
-    let retryAt = 0;
-    let latestRevision: number | undefined;
-    const markStale = (staleReason: StaleReason) => {
-      if (controller.signal.aborted) return;
-      setObservation((current) => ({
-        scope,
-        agentId,
-        sandboxId,
-        sandbox: current?.scope === scope ? current.sandbox : undefined,
-        stale: true,
-        staleReason,
-        observedAt: current?.scope === scope ? current.observedAt : undefined,
-      }));
-    };
-    const readFailed = () => {
-      failures += 1;
-      if (failures >= FAILURE_LIMIT || performance.now() >= validUntil) {
-        markStale(validUntil === 0 && failures < FAILURE_LIMIT ? 'revalidating' : 'unavailable');
-      }
-    };
-    const poll = () => {
-      if (controller.signal.aborted || pending !== undefined || document.hidden) return;
-      clearTimeout(timer);
-      if (Date.now() < retryAt) {
-        timer = setTimeout(poll, retryAt - Date.now());
-        return;
-      }
-      const request = new AbortController();
-      pending = request;
-      const requestEpoch = visibilityEpoch;
-      const timeout = setTimeout(() => {
-        if (controller.signal.aborted || pending !== request) return;
-        request.abort();
-        pending = undefined;
-        readFailed();
-        timer = setTimeout(poll, pollInterval);
-      }, READ_TIMEOUT_MS);
-      deadline = timeout;
-      const signal = AbortSignal.any([controller.signal, request.signal]);
-      const parentRead = (async () => client.readSandbox(sandboxId, { signal }))();
-      void Promise.all([
-        parentRead,
-        operationId !== undefined
-          ? (async () => client.readAgent(agentId, { signal }))()
-          : parentRead.then((sandbox) =>
-              queueWhileReviving &&
-              owner !== undefined &&
-              sandbox.owner === owner &&
-              sandbox.status === 'reviving' &&
-              sandbox.lifecycle?.operation?.opKind === 'revive_sandbox' &&
-              sandbox.lifecycle.operation.phase === 'executing'
-                ? client.readAgent(agentId, { signal })
-                : undefined,
-            ),
-      ])
-        .then(([sandbox, agent]) => {
-          if (controller.signal.aborted || request.signal.aborted || pending !== request) return;
-          if (sandbox.id !== sandboxId)
-            throw new InvalidObservation('Sandbox identity did not match the Agent.');
-          if (
-            agent !== undefined &&
-            (agent.id !== agentId ||
-              agent.sandbox.id !== sandboxId ||
-              (workspaceId !== undefined && agent.workspace.id !== workspaceId))
-          )
-            throw new InvalidObservation('Bootstrap Agent identity did not match its parent.');
-          if (requestEpoch !== visibilityEpoch || document.hidden) {
-            timer = setTimeout(poll, 0);
-            return;
-          }
-          // A lagging replica cannot replace current lifecycle evidence.
-          if (latestRevision !== undefined && sandbox.revision < latestRevision)
-            throw new InvalidObservation('Sandbox lifecycle revision moved backwards.');
-          latestRevision = sandbox.revision;
-          setObservation({
-            scope,
+  const scope = useMemo<LifecycleScope | undefined>(
+    () =>
+      agentId !== undefined && sandboxId !== undefined
+        ? {
+            client,
             agentId,
             sandboxId,
-            sandbox,
-            stale: false,
-            observedAt: new Date().toISOString(),
-            bootstrapAllowed:
-              agent !== undefined &&
+            owner,
+            queueWhileReviving,
+            bootstrap:
               operationId !== undefined &&
-              bootstrapSandboxId === sandboxId &&
-              bootstrapInputAllowed(agent, sandbox, owner, operationId),
-            revivalAllowed:
-              queueWhileReviving &&
-              agent !== undefined &&
-              revivalInputAllowed(agent, sandbox, owner),
-          });
-          // The readiness cadence ends on a settled state. Keep the separate
-          // five-second lifecycle check: Agent SSE has no full lifecycle fence.
-          pollInterval = readiness.next(sandboxPollKey(sandbox), sandboxRefreshDelay(sandbox));
-          failures = 0;
-          retryAt = 0;
-          const observedAtMs = performance.now();
-          validUntil = observedAtMs + pollInterval + READ_TIMEOUT_MS;
-          clearTimeout(expiry);
-          expiry = setTimeout(
-            () =>
-              markStale(
-                pending !== undefined && failures < FAILURE_LIMIT ? 'revalidating' : 'unavailable',
-              ),
-            validUntil - performance.now(),
-          );
-          timer = setTimeout(poll, pollInterval);
-        })
-        .catch((error: unknown) => {
-          if (controller.signal.aborted || request.signal.aborted || pending !== request) return;
-          if (
-            error instanceof InvalidObservation ||
-            (error instanceof ApiError && [401, 403, 404].includes(error.status))
-          ) {
-            validUntil = 0;
-            failures = FAILURE_LIMIT;
-            clearTimeout(expiry);
-            setObservation({ scope, agentId, sandboxId, stale: true, staleReason: 'unavailable' });
-          } else readFailed();
-          retryAt = Date.now() + rateLimitDelay(error, pollInterval, failures);
-          timer = setTimeout(poll, retryAt - Date.now());
-        })
-        .finally(() => {
-          clearTimeout(timeout);
-          if (pending === request) pending = undefined;
-        });
-    };
-    const visibilityChanged = () => {
-      visibilityEpoch += 1;
-      clearTimeout(timer);
-      // An old visibility epoch must neither refresh authority nor block a new
-      // foreground request, even when its transport ignores cancellation.
-      pending?.abort();
-      pending = undefined;
-      clearTimeout(deadline);
-      if (document.hidden) return;
-      if (performance.now() >= validUntil) markStale('revalidating');
-      poll();
-    };
-    document.addEventListener('visibilitychange', visibilityChanged);
-    poll();
-    return () => {
-      controller.abort();
-      pending?.abort();
-      clearTimeout(deadline);
-      clearTimeout(timer);
-      clearTimeout(expiry);
-      document.removeEventListener('visibilitychange', visibilityChanged);
-    };
-  }, [
-    agentId,
-    bootstrapSandboxId,
-    client,
-    operationId,
-    owner,
-    queueWhileReviving,
-    sandboxId,
-    scope,
-    workspaceId,
-  ]);
+              workspaceId !== undefined &&
+              bootstrapSandboxId !== undefined
+                ? { operationId, workspaceId, sandboxId: bootstrapSandboxId }
+                : undefined,
+          }
+        : undefined,
+    [
+      agentId,
+      sandboxId,
+      client,
+      owner,
+      queueWhileReviving,
+      operationId,
+      workspaceId,
+      bootstrapSandboxId,
+    ],
+  );
+  const revision = useRef<number | undefined>(undefined);
+  const enabled = scope !== undefined && authority.enabled && !authority.session?.aborted;
 
-  const current = observation?.scope === scope ? observation : undefined;
+  const descriptor: ReadDescriptor<SandboxReadValue> = {
+    identity: [
+      authority.subject ?? owner ?? null,
+      authority.epoch,
+      'manager',
+      'sandbox',
+      sandboxId ?? '',
+      'lifecycle',
+      resourceScopeId(client),
+      agentId ?? '',
+      operationId ?? null,
+      workspaceId ?? null,
+      bootstrapSandboxId ?? null,
+      queueWhileReviving,
+      owner ?? null,
+    ],
+    resourceClass: 'lifecycle',
+    activity: 'idle',
+    enabled,
+    read: async (signal) => {
+      if (!scope) throw new DOMException('Read unavailable.', 'AbortError');
+      const value = await readLifecycle(scope, signal);
+      signal.throwIfAborted();
+      const { sandbox } = value;
+      if (revision.current !== undefined && sandbox.revision < revision.current)
+        throw new Error('Sandbox lifecycle revision moved backwards.');
+      revision.current = sandbox.revision;
+      const delay = sandboxRefreshDelay(sandbox);
+      const changing = delay < 5000;
+      const parked = sandboxHasParkedRuntimeUpdate(sandbox);
+      const expiresIn = changing
+        ? 1500 + timeoutMs
+        : parked
+          ? 5000 + timeoutMs
+          : settledMs + timeoutMs;
+      return {
+        value: {
+          ...value,
+          observedAt: new Date().toISOString(),
+          expiresAt: performance.now() + expiresIn,
+        },
+        activity: changing || incomplete ? 'pending' : undefined,
+        refreshAt: parked ? Date.now() + 5000 : undefined,
+      };
+    },
+  };
+  const { observation, readFresh } = useScheduledRead(descriptor);
+  const value =
+    observation.kind === 'ready'
+      ? observation.result.value
+      : observation.kind === 'error'
+        ? observation.retained?.value
+        : undefined;
+  const [expired, setExpired] = useState<SandboxReadValue>();
+  useEffect(() => {
+    if (!value) return;
+    const remaining = value.expiresAt - performance.now();
+    const timer = setTimeout(() => setExpired(value), Math.max(0, remaining));
+    return () => clearTimeout(timer);
+  }, [value, focused]);
+  const overdue = value !== undefined && expired === value;
+  const stale = overdue || observation.kind === 'error';
+  const staleReason =
+    overdue && observation.kind === 'ready' && observation.refreshing
+      ? 'revalidating'
+      : 'unavailable';
+
   return {
-    inputAvailability: inputAvailability(current, queueWhileStarting),
-    resourceAvailability: resourceAvailability(current),
-    progressObservation:
-      current?.sandbox === undefined
-        ? undefined
-        : { sandbox: current.sandbox, stale: current.stale, observedAt: current.observedAt },
+    inputAvailability: inputAvailabilityFor(value, stale, staleReason, queueWhileStarting),
+    resourceAvailability: resourceAvailabilityFor(value, stale, staleReason),
+    verifyInput: async (signal) => {
+      // The display observation can be a minute old. Admission always needs fresh proof.
+      const { value } = await readFresh(signal);
+      return inputAvailabilityFor(value, false, undefined, queueWhileStarting);
+    },
+    progressObservation: value && { sandbox: value.sandbox, stale, observedAt: value.observedAt },
   };
 }
 
-function resourceAvailability(observation: Observation | undefined): SandboxResourceAvailability {
-  if (observation === undefined || observation.staleReason === 'revalidating')
+function resourceAvailabilityFor(
+  value: SandboxReadValue | undefined,
+  stale: boolean,
+  staleReason: StaleReason | undefined,
+): SandboxResourceAvailability {
+  if (staleReason === 'revalidating')
     return { state: 'checking', notice: 'Checking Sandbox resources.' };
-  if (observation.stale || observation.sandbox?.lifecycle === undefined)
+  if (stale || (value && value.sandbox.lifecycle === undefined))
     return {
       state: 'unavailable',
       notice: 'Sandbox status is unavailable. Live resources are held.',
     };
-  const sandbox = observation.sandbox;
-  if (sandbox.lifecycle?.operation !== undefined)
+  if (!value) return { state: 'checking', notice: 'Checking Sandbox resources.' };
+  if (value.sandbox.lifecycle?.operation !== undefined)
     return {
       state: 'inactive',
       notice:
-        sandboxUnavailableNotice(sandbox) ?? 'Sandbox state is changing. Live resources are held.',
+        sandboxUnavailableNotice(value.sandbox) ??
+        'Sandbox state is changing. Live resources are held.',
     };
-  if (sandbox.status === 'paused')
+  if (value.sandbox.status === 'paused')
     return {
       state: 'paused',
       notice: 'Sandbox paused. Your work is preserved. Resume the Sandbox to use live Computer.',
     };
-  if (sandbox.status !== 'active' || !sandbox.runtimeVersion?.trim())
+  if (value.sandbox.status !== 'active' || !value.sandbox.runtimeVersion?.trim())
     return {
       state: 'inactive',
       notice:
-        sandboxUnavailableNotice(sandbox) ??
+        sandboxUnavailableNotice(value.sandbox) ??
         'Live resources are unavailable while the Sandbox runtime is inactive.',
     };
-  return { state: 'live', runtimeVersion: sandbox.runtimeVersion };
+  return { state: 'live', runtimeVersion: value.sandbox.runtimeVersion };
 }
 
-function inputAvailability(
-  observation: Observation | undefined,
+function inputAvailabilityFor(
+  value: SandboxReadValue | undefined,
+  stale: boolean,
+  staleReason: StaleReason | undefined,
   queueWhileStarting: boolean,
 ): SandboxInputAvailability {
-  if (observation === undefined) return { allowed: false, notice: 'Checking Sandbox status.' };
-  const { sandbox, stale } = observation;
   if (stale)
     return {
       allowed: false,
       notice:
-        observation.staleReason === 'revalidating'
+        staleReason === 'revalidating'
           ? 'Checking Sandbox status.'
           : 'Sandbox status is unavailable. Reconnecting.',
     };
-  if (sandbox?.lifecycle === undefined)
+  if (!value) return { allowed: false, notice: 'Checking Sandbox status.' };
+  const { sandbox } = value;
+  if (sandbox.lifecycle === undefined)
     return { allowed: false, notice: 'Message availability is not reported.' };
   if (sandbox.status === 'failed' || sandbox.status === 'retired')
     return { allowed: false, notice: 'This Sandbox is unavailable. Messages cannot be sent.' };
@@ -322,8 +289,8 @@ function inputAvailability(
       allowed: false,
       notice: 'Progress is being saved. Messages will be available when saving finishes.',
     };
-  if (queueWhileStarting && observation.bootstrapAllowed) return { allowed: true };
-  if (observation.revivalAllowed) return { allowed: true };
+  if (queueWhileStarting && value.bootstrapAllowed) return { allowed: true };
+  if (value.revivalAllowed) return { allowed: true };
   if (
     sandbox.lifecycle.operation !== undefined ||
     (sandbox.status !== 'active' && (queueWhileStarting || sandbox.status !== 'paused'))
@@ -332,12 +299,9 @@ function inputAvailability(
       allowed: false,
       notice: `${sandboxLifecycleLabel(sandbox)}. Messages cannot be sent while the Sandbox is changing state.`,
     };
-  // Pause itself is not required for messaging; only its reported lifecycle blockers apply.
   const eligibility =
     sandbox.status === 'paused' ? sandbox.lifecycle.revive : sandbox.lifecycle.pause;
   if (!eligibility.allowed) {
-    // Starting v2 messages are durably queued, so preparation work need not finish first.
-    // Fresh Active status and the operation barrier above still apply.
     if (eligibility.reason === 'work_in_progress' && !queueWhileStarting)
       return {
         allowed: false,

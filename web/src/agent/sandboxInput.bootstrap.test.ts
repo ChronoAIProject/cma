@@ -29,6 +29,7 @@ it.each(['claim_prepared_sandbox', 'provision_sandbox'] as const)(
     const view = renderHook(() =>
       useSandboxInput(client, 'agt_1', 'sbx_1', true, BOOTSTRAP_AGENT.bootstrap, 'alice'),
     );
+    await act(async () => {});
     expect(readAgent).toHaveBeenCalledOnce();
     expect(readSandbox).toHaveBeenCalledOnce();
     expect(view.result.current.inputAvailability.allowed).toBe(false);
