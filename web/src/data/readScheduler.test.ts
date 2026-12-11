@@ -286,8 +286,9 @@ it('delivers an active command review to a second controller on the same source'
     turn_sequence: 1,
   });
   const responses = { readCommand };
-  const binding = { commandId: 'command', responseId: 'response', turnSequence: 1 } as
-    Parameters<typeof useActiveCommandReview>[1];
+  const binding = { commandId: 'command', responseId: 'response', turnSequence: 1 } as Parameters<
+    typeof useActiveCommandReview
+  >[1];
   const identityChanged = () => false;
   const wrapper = ({ children }: { children: ReactNode }) =>
     createElement(QueryClientProvider, { client: runtime.queryClient }, children);
