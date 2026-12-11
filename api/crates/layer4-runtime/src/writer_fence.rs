@@ -25,6 +25,22 @@ pub(crate) struct SupervisorBoundary {
 }
 
 impl SupervisorBoundary {
+    /// The supervisor that installed this boundary is PID 1, so it began its
+    /// PID namespace, and a runtime process prepares exactly one boot. Every
+    /// process of an earlier boot died with that boot's namespace or is
+    /// invisible here, so no prior writer can exist. A scan cannot find one
+    /// and would only refuse this boot's own Agents, desktop and software.
+    pub(crate) fn began_pid_namespace(self) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            self.root == Some(1)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            false
+        }
+    }
+
     pub(crate) fn require_no_writers(self) -> Result<(), String> {
         self.require_no_writers_with_desktop(None)
     }

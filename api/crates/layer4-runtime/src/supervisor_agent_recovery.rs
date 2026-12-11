@@ -52,9 +52,11 @@ impl Supervisor {
         if prior.is_empty() {
             return Ok(Ok(faults));
         }
-        self.writer_boundary
-            .require_no_writers_with_desktop(self.desktop_process.as_ref())
-            .map_err(finality)?;
+        if !self.writer_boundary.began_pid_namespace() {
+            self.writer_boundary
+                .require_no_writers_with_desktop(self.desktop_process.as_ref())
+                .map_err(finality)?;
+        }
         let config = self.config.clone();
         self.mutations
             .mutation_ledger()?
