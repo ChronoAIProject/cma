@@ -1,4 +1,5 @@
 import { focusManager } from '@tanstack/react-query';
+import { useSyncExternalStore } from 'react';
 import { movingFocusFromPreview } from '../ui/focus';
 
 focusManager.setEventListener((notify) => {
@@ -21,4 +22,8 @@ export function subscribeToPageFocus(listener: (focused: boolean) => void) {
 
 export function isPageFocused() {
   return focusManager.isFocused();
+}
+
+export function usePageFocused() {
+  return useSyncExternalStore(subscribeToPageFocus, isPageFocused);
 }

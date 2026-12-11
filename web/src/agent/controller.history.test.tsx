@@ -5,7 +5,42 @@ import type { AgentEvent, ResourcePage } from '../api/types';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, AGENT_USAGE, agentClient } from '../test/agent';
 import { loadAgent, useAgentController } from './controller';
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+it('closes the legacy stream while hidden and resumes from the last applied cursor', async () => {
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const replayAgent = vi.fn<ReturnType<typeof agentClient>['replayAgent']>(
+    () => new Promise<void>(() => {}),
+  );
+  const client = agentClient({ replayAgent });
+  const hook = renderHook(() => useAgentController(client, 'agt_1'));
+  await waitFor(() => expect(replayAgent).toHaveBeenCalledOnce());
+  const options = replayAgent.mock.calls[0]![1];
+  await act(async () => {
+    options.onEvent({ type: 'RUN_STARTED', threadId: 'agt_1', runId: 'next', cursor: 12 });
+  });
+  await act(async () => {
+    hidden.mockReturnValue(true);
+    visibility.mockReturnValue('hidden');
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new Event('focus'));
+  });
+  expect(options.signal?.aborted).toBe(true);
+  expect(replayAgent).toHaveBeenCalledOnce();
+  await act(async () => {
+    hidden.mockReturnValue(false);
+    visibility.mockReturnValue('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new Event('focus'));
+  });
+  expect(replayAgent).toHaveBeenCalledTimes(2);
+  expect(replayAgent.mock.calls[1]?.[1].after).toBe(12);
+  hook.unmount();
+});
 
 type EventPage = ResourcePage<AgentEvent, number>;
 

@@ -41,6 +41,7 @@ import { useFirstReplyStop } from './transport/firstReplyStop';
 import { useQueuedInputs } from './transport/queuedInputsStatus';
 import { usePresentedAgent, usePresentedRetainedInputs } from './presentation';
 import { useAgentSummary } from './useAgentSummary';
+import { usePageFocused } from '../data/pageFocus';
 import type { AgentCommand, AgentController, AgentControllerOptions } from './controllerTypes';
 export type { AgentCommand, AgentController } from './controllerTypes';
 export type { AgentResourceState, ApprovalDecision } from './controllerTypes';
@@ -259,6 +260,7 @@ export function useAgentController(
   const controlReady = controlReadiness.controlBaselineReady(state, agentId, suspended);
   const v2 =
     !suspended && state.status === 'ready' && state.detail.id === agentId ? state.v2 : undefined;
+  const legacyVisible = usePageFocused();
   const { controlStatus, stop } = useStopObservation(
     v2,
     responseTarget,
@@ -286,7 +288,7 @@ export function useAgentController(
     state.status === 'ready' &&
     state.detail.id === agentId &&
     (v2 === undefined
-      ? state.replayReady === true || !historyIncomplete
+      ? legacyVisible && (state.replayReady === true || !historyIncomplete)
       : state.conversation.agentCursor !== undefined) &&
     (v2 !== undefined || (pending !== 'send' && pending !== 'approval'));
   const provisioning =

@@ -2,7 +2,8 @@ import { rateLimitDelay } from './readRetry';
 import { ApiError, type V2AgentStreamFrame, type ExternalApprovalProjection } from '@cma/client';
 import { transientReadFailure } from '../loadAgent';
 import type { AgentV2Session } from './client';
-import { ReadinessWake } from '../readinessWait';
+import { waitForRetryFocus } from '../../data/authorizedRetry';
+import { subscribeToPageFocus } from '../../data/pageFocus';
 import { backgrounded, type StopObservation } from './stopObservation';
 import { noteReplayWait, terminalFrameTiming } from './terminalTiming';
 
@@ -16,13 +17,13 @@ function delay(ms: number, signal: AbortSignal, stop?: StopReplayWake): Promise<
     const finish = () => {
       clearTimeout(timer);
       unsubscribe?.();
-      document.removeEventListener('visibilitychange', wake);
+      releaseFocus?.();
       signal.removeEventListener('abort', finish);
       resolve();
     };
     const timer = setTimeout(finish, ms);
     const unsubscribe = stop?.subscribe(wake);
-    if (stop) document.addEventListener('visibilitychange', wake);
+    const releaseFocus = stop ? subscribeToPageFocus(wake) : undefined;
     signal.addEventListener('abort', finish, { once: true });
     if (signal.aborted) finish();
     else wake();
@@ -44,12 +45,10 @@ export async function followV2Agent(
   let failures = 0;
   let generation = 0;
   let notice: ReturnType<typeof setTimeout> | undefined;
-  const visibility = new ReadinessWake();
   let attempt: AbortController | undefined;
-  const onVisibility = () => {
+  const releaseFocus = subscribeToPageFocus(() => {
     if (backgrounded()) attempt?.abort();
-  };
-  document.addEventListener('visibilitychange', onVisibility);
+  });
   const reconnecting = () => {
     notice ??= setTimeout(() => {
       if (!signal.aborted)
@@ -63,7 +62,7 @@ export async function followV2Agent(
       let graceful = false;
       let confirmTerminal: ReturnType<typeof terminalFrameTiming>;
       try {
-        if (document.hidden) await visibility.wait(0, signal);
+        while (backgrounded()) await waitForRetryFocus(signal);
         signal.throwIfAborted();
         attempt = new AbortController();
         const observing = AbortSignal.any([signal, attempt.signal]);
@@ -118,6 +117,6 @@ export async function followV2Agent(
   } finally {
     clearTimeout(notice);
     attempt?.abort();
-    document.removeEventListener('visibilitychange', onVisibility);
+    releaseFocus();
   }
 }
