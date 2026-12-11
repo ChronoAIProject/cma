@@ -233,6 +233,10 @@
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 12px;
 }
+.sandbox-overview__tasks {
+  /* Keep the sections below the task preview fixed when a short list loads. */
+  min-block-size: 5.375rem;
+}
 .sandbox-overview__tasks > li,
 .sandbox-overview__summary > div {
   padding: var(--space-3) var(--space-4);

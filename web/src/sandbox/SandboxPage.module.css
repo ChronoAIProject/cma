@@ -12,3 +12,10 @@
     min-block-size: 10rem;
   }
 }
+
+@media (width <= 48rem) {
+  .header :global(.page-header__heading) {
+    /* The owner subtitle wraps below the title and status on narrow screens. */
+    min-block-size: 3.375rem;
+  }
+}

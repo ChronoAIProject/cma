@@ -17,6 +17,11 @@ import {
 const idleWindowMs = 600_000;
 const hiddenWindowMs = 65_000;
 const conversationStream = '/api/v2/agents/agt_contract/events';
+const visualViewports = [
+  { width: 1440, height: 900 },
+  { width: 390, height: 844 },
+] as const;
+const themes = ['light', 'dark'] as const;
 
 function heldResponse() {
   let release!: () => void;
@@ -162,153 +167,185 @@ test.describe('layout and false-status regressions', () => {
     }
   });
 
-  test('preserves conversation, Connect dialog and Sandbox landmarks', async ({
-    browser,
-    baseURL,
-  }, info) => {
-    const viewport = { width: 1440, height: 900 };
-    const context = await browser.newContext({
-      baseURL,
-      viewport,
-      recordVideo: { dir: info.outputPath('video'), size: viewport },
-    });
-    const page = await context.newPage();
-    await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
-    await recordLayout(page);
-    const { fixture, close } = await routeSettledConversation(page, baseURL!);
-    const { ready: scopeReady, release: resumeScope } = heldResponse();
-    const { ready: connectionReady, release: resumeConnection } = heldResponse();
-    const { ready: accessReady, release: resumeAccess } = heldResponse();
-    let holdConnection = false;
-    fixture.boundary.agent = {
-      ...fixture.boundary.agent,
-      sandbox: { ...fixture.boundary.agent.sandbox, status: 'retired' },
-    };
-    await page.route('**/api/v1/resource-access/agent/agt_contract', async (route) => {
-      await scopeReady;
-      await route.fallback();
-    });
-    await page.route('**/api/v1/sandboxes/sbx_route', async (route) => {
-      await wait(600);
-      await route.fallback();
-    });
-    await page.route('**/auth/connections/check', async (route) => {
-      if (holdConnection) await connectionReady;
-      await route.fulfill({
-        json: {
-          ready: true,
-          checked_at: new Date().toISOString(),
-          owner: fixture.owner,
-          services: [
-            {
-              service: 'cma:codex-subscription',
-              display_name: 'ChatGPT',
-              kind: 'codex',
-              state: 'satisfied',
-              connection_mode: 'hosted',
+  for (const viewport of visualViewports) {
+    for (const theme of themes) {
+      test(`records stable landmarks at ${viewport.width}×${viewport.height} in ${theme}`, async ({
+        browser,
+        baseURL,
+      }, info) => {
+        const mobile = viewport.width === 390;
+        const context = await browser.newContext({
+          baseURL,
+          viewport,
+          colorScheme: theme,
+          reducedMotion: 'reduce',
+          recordVideo: { dir: info.outputPath('video'), size: viewport },
+        });
+        const page = await context.newPage();
+        const video = page.video();
+        await page.addInitScript((next) => localStorage.setItem('cma:appearance', next), theme);
+        await recordLayout(page);
+        const { fixture, close } = await routeSettledConversation(page, baseURL!);
+        const { ready: scopeReady, release: resumeScope } = heldResponse();
+        const { ready: connectionReady, release: resumeConnection } = heldResponse();
+        const { ready: accessReady, release: resumeAccess } = heldResponse();
+        let holdConnection = false;
+        fixture.boundary.agent = {
+          ...fixture.boundary.agent,
+          sandbox: { ...fixture.boundary.agent.sandbox, status: 'retired' },
+        };
+        await page.route('**/api/v1/resource-access/agent/agt_contract', async (route) => {
+          await scopeReady;
+          await route.fallback();
+        });
+        await page.route('**/api/v1/sandboxes/sbx_route', async (route) => {
+          await wait(600);
+          await route.fallback();
+        });
+        await page.route('**/auth/connections/check', async (route) => {
+          if (holdConnection) await connectionReady;
+          await route.fulfill({
+            json: {
+              ready: true,
+              checked_at: new Date().toISOString(),
+              owner: fixture.owner,
+              services: [
+                {
+                  service: 'cma:codex-subscription',
+                  display_name: 'ChatGPT',
+                  kind: 'codex',
+                  state: 'satisfied',
+                  connection_mode: 'hosted',
+                },
+              ],
             },
-          ],
-        },
+          });
+        });
+        await page.route('**/api/v1/resource-access/sandbox/sbx_route', async (route) => {
+          await accessReady;
+          await route.fallback();
+        });
+        const started = performance.now();
+        try {
+          await page.goto(agentPath);
+          await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+          if (mobile) await page.getByRole('button', { name: 'Show navigation' }).click();
+          const newAgent = page.getByRole('button', { name: 'New agent', exact: true });
+          await expect(newAgent).toHaveAttribute('aria-busy', 'true');
+          await expect(newAgent).toBeDisabled();
+          await expect(page.locator('.sidebar__navigation')).toBeVisible();
+          await watchLandmarks(page, [
+            '.sidebar__navigation',
+            '.sidebar__new',
+            ...(mobile ? ['.frame__menu', 'main.console__surface'] : []),
+          ]);
+          await wait(500);
+          resumeScope();
+          await expect(newAgent).toBeEnabled();
+          await expect(newAgent).not.toHaveAttribute('aria-busy', 'true');
+          const sidebar = await layoutResult(page);
+          if (mobile) await page.getByRole('button', { name: 'Hide navigation' }).click();
+          const composer = page.getByRole('textbox', { name: 'Message', exact: true });
+          await expect(composer).toBeEnabled();
+          await expect(page.getByRole('link', { name: 'Sandbox · Running' })).toBeVisible();
+          await watchLandmarks(page, [
+            mobile ? '.frame__topbar' : '.sidebar__navigation',
+            '.agent-composer',
+          ]);
+          const more = page.getByRole('button', { name: 'More Agent actions', exact: true });
+          await more.click();
+          holdConnection = true;
+          await page
+            .getByText('Sign in to your ChatGPT subscription again', { exact: true })
+            .click();
+          const dialog = page.getByRole('dialog', { name: 'Connect your accounts' });
+          await expect(dialog).toBeVisible();
+          await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeFocused();
+          const conversation = await layoutResult(page);
+          await watchLandmarks(page, ['[role="dialog"][aria-label="Connect your accounts"]']);
+          const before = await dialog.boundingBox();
+          await wait(800);
+          resumeConnection();
+          await expect(
+            dialog.getByRole('button', { name: 'Sign in to your ChatGPT subscription again' }),
+          ).toBeEnabled();
+          const after = await dialog.boundingBox();
+          expect(after).toEqual(before);
+          const connection = await layoutResult(page);
+          await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+          await expect(dialog).toBeHidden();
+          await page.getByRole('link', { name: /^Sandbox(?: ·|$)/ }).click();
+          const checking = page.getByRole('heading', { name: 'Opening Sandbox', exact: true });
+          await expect(checking).toBeVisible();
+          await expect(page.getByRole('button', { name: 'Check Sandbox access' })).toBeDisabled();
+          await watchLandmarks(page, [
+            '.sandbox-page .page-header',
+            mobile ? '.frame__topbar' : '.sidebar__navigation',
+          ]);
+          await wait(600);
+          resumeAccess();
+          await expect(
+            page.getByRole('heading', { name: fixture.boundary.sandbox.name, exact: true }),
+          ).toBeVisible();
+          await wait(500);
+          const sandbox = await layoutResult(page);
+          const measurements = info.outputPath('layout-measurements.json');
+          await mkdir(dirname(measurements), { recursive: true });
+          await writeFile(
+            measurements,
+            JSON.stringify(
+              {
+                viewport,
+                theme,
+                sidebar,
+                conversation,
+                connection,
+                sandbox,
+                dialog: { before, after },
+              },
+              null,
+              2,
+            ),
+          );
+          await info.attach('layout-measurements', {
+            path: measurements,
+            contentType: 'application/json',
+          });
+          for (const [surface, measured] of Object.entries({
+            sidebar,
+            conversation,
+            connection,
+            sandbox,
+          })) {
+            expect(measured.cls, surface).toBeLessThanOrEqual(0.01);
+            expect(Math.max(...Object.values(measured.drift)), surface).toBeLessThanOrEqual(1);
+            expect(measured.falseTerminal, surface).toEqual([]);
+          }
+          await wait(Math.max(0, 15_000 - (performance.now() - started)));
+        } catch (error) {
+          await page.screenshot({ path: info.outputPath('layout-at-failure.png') });
+          throw error;
+        } finally {
+          resumeScope();
+          resumeAccess();
+          resumeConnection();
+          await close();
+          await context.close();
+        }
+        await info.attach('recording', { path: await video!.path(), contentType: 'video/webm' });
       });
-    });
-    await page.route('**/api/v1/resource-access/sandbox/sbx_route', async (route) => {
-      await accessReady;
-      await route.fallback();
-    });
-    const started = performance.now();
-    try {
-      await page.goto(agentPath);
-      const newAgent = page.getByRole('button', { name: 'New agent', exact: true });
-      await expect(newAgent).toHaveAttribute('aria-busy', 'true');
-      await expect(newAgent).toBeDisabled();
-      await expect(page.locator('.sidebar__navigation')).toBeVisible();
-      await watchLandmarks(page, ['.sidebar__navigation', '.sidebar__new']);
-      await wait(500);
-      resumeScope();
-      await expect(newAgent).toBeEnabled();
-      await expect(newAgent).not.toHaveAttribute('aria-busy', 'true');
-      const sidebar = await layoutResult(page);
-      const composer = page.getByRole('textbox', { name: 'Message', exact: true });
-      await expect(composer).toBeEnabled();
-      await expect(page.getByRole('link', { name: 'Sandbox · Running' })).toBeVisible();
-      await watchLandmarks(page, ['.sidebar__navigation', '.agent-composer']);
-      const more = page.getByRole('button', { name: 'More Agent actions', exact: true });
-      await more.click();
-      holdConnection = true;
-      await page.getByText('Sign in to your ChatGPT subscription again', { exact: true }).click();
-      const dialog = page.getByRole('dialog', { name: 'Connect your accounts' });
-      await expect(dialog).toBeVisible();
-      await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeFocused();
-      const conversation = await layoutResult(page);
-      await watchLandmarks(page, ['[role="dialog"][aria-label="Connect your accounts"]']);
-      const before = await dialog.boundingBox();
-      await wait(800);
-      resumeConnection();
-      await expect(
-        dialog.getByRole('button', { name: 'Sign in to your ChatGPT subscription again' }),
-      ).toBeEnabled();
-      const after = await dialog.boundingBox();
-      expect(after).toEqual(before);
-      const connection = await layoutResult(page);
-      await dialog.getByRole('button', { name: 'Close', exact: true }).click();
-      await expect(dialog).toBeHidden();
-      await page.getByRole('link', { name: /^Sandbox(?: ·|$)/ }).click();
-      const checking = page.getByRole('heading', { name: 'Opening Sandbox', exact: true });
-      await expect(checking).toBeVisible();
-      await expect(page.getByRole('button', { name: 'Check Sandbox access' })).toBeDisabled();
-      await watchLandmarks(page, ['.sandbox-page .page-header', '.sidebar__navigation']);
-      await wait(600);
-      resumeAccess();
-      await expect(
-        page.getByRole('heading', { name: fixture.boundary.sandbox.name, exact: true }),
-      ).toBeVisible();
-      await wait(500);
-      const sandbox = await layoutResult(page);
-      const measurements = info.outputPath('layout-measurements.json');
-      await mkdir(dirname(measurements), { recursive: true });
-      await writeFile(
-        measurements,
-        JSON.stringify(
-          { sidebar, conversation, connection, sandbox, dialog: { before, after } },
-          null,
-          2,
-        ),
-      );
-      await info.attach('layout-measurements', {
-        path: measurements,
-        contentType: 'application/json',
-      });
-      for (const [surface, measured] of Object.entries({
-        sidebar,
-        conversation,
-        connection,
-        sandbox,
-      })) {
-        expect(measured.cls, surface).toBeLessThanOrEqual(0.01);
-        expect(Math.max(...Object.values(measured.drift)), surface).toBeLessThanOrEqual(1);
-        expect(measured.falseTerminal, surface).toEqual([]);
-      }
-      await wait(Math.max(0, 15_000 - (performance.now() - started)));
-    } catch (error) {
-      await page.screenshot({ path: info.outputPath('layout-at-failure.png') });
-      throw error;
-    } finally {
-      resumeScope();
-      resumeAccess();
-      resumeConnection();
-      await close();
-      await context.close();
     }
-  });
+  }
 });
 
-for (const width of [1440, 390]) {
-  for (const theme of ['light', 'dark'] as const) {
+for (const viewport of visualViewports) {
+  const { width } = viewport;
+  for (const theme of themes) {
     test(`captures the affected surfaces at ${width}px in ${theme}`, async ({
       page,
       baseURL,
     }, info) => {
-      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await page.setViewportSize(viewport);
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
       await page.addInitScript((next) => localStorage.setItem('cma:appearance', next), theme);
       const { fixture, close } = await routeSettledConversation(page, baseURL!);

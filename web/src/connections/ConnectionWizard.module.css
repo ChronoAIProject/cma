@@ -3,3 +3,23 @@
   overflow: auto;
   scrollbar-gutter: stable;
 }
+
+.details {
+  display: grid;
+  gap: 1rem;
+  align-content: start;
+}
+
+.dialogForm,
+.dialogForm > section {
+  block-size: 100%;
+}
+
+.dialogForm > section {
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+
+.dialogForm .details {
+  overflow: auto;
+  scrollbar-gutter: stable;
+}

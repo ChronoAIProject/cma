@@ -84,12 +84,8 @@ export function ConsoleContent({
     panels.openOperations,
   );
   const scopeClient = user.visitor ? undefined : client.resourceViews;
-  const {
-    value: navigationScope,
-    select: setNavigationScope,
-    ready: scopeReady,
-    scopeAccess,
-  } = useConsoleScope(scopeClient, user.id, route);
+  const scope = useConsoleScope(scopeClient, user.id, route);
+  const { value: navigationScope, select: setNavigationScope, scopeAccess } = scope;
   const scopeChoices = useNavigationScope(scopeClient, navigationScope);
   const draft = useAgentDraft(client, user.id, route.kind === 'agent' ? route.agentId : undefined);
   const sandboxCommandScope = useMemo(() => ({ client, viewerId: user.id }), [client, user.id]);
@@ -311,7 +307,7 @@ export function ConsoleContent({
           ...environments.home,
           authEpoch,
           visible,
-          navigation: scopeReady && navigationScope === '' ? navigation : undefined,
+          navigation: scope.ready && navigationScope === '' ? navigation : undefined,
           scope: navigationScope,
           onRetry: refreshNavigation,
           onNavigate,
@@ -457,7 +453,13 @@ export function ConsoleContent({
           />
         )}
         center={
-          <main id="agent-manager-main" className="console__surface" ref={surfaceRef} tabIndex={-1}>
+          <main
+            id="agent-manager-main"
+            className="console__surface"
+            data-agent-route={route.kind === 'agent' || undefined}
+            ref={surfaceRef}
+            tabIndex={-1}
+          >
             <ShellCommandMenu
               open={commandsOpen}
               onOpenChange={setCommandsOpen}
