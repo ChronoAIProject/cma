@@ -260,6 +260,8 @@ RUN --mount=type=bind,source=api/crates/layer4-runtime/image/install-os.sh,targe
     --mount=type=bind,from=openssl-cli-build,source=/out,target=/tmp/cma-openssl,readonly \
     --mount=type=bind,source=api/crates/layer4-runtime/image/install-debian-openssl-cli.sh,target=/tmp/install-openssl-cli.sh,readonly \
     sh /tmp/install-os.sh install \
+    && find /usr/share/fonts /usr/local/share/fonts -type d -exec touch -m -d @0 {} + \
+    && fc-cache --system-only --force \
     && groupadd --gid 10001 cma \
     && useradd --no-log-init --create-home --uid 10001 --gid 10001 --shell /bin/bash cma
 FROM runtime-system AS runtime-tools
