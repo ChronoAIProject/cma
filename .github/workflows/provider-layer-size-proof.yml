@@ -1,4 +1,4 @@
-name: Verify runtime tool layer separation
+name: Compare published runtime system layers
 on:
   push:
     branches: [diag/provider-layer-size-proof]
@@ -13,16 +13,22 @@ jobs:
       matrix:
         include:
           - image: cma-runtime
-            layer: 7
+            layer: 2
+            before: "0.21.128"
+            after: "0.21.129"
           - image: cma-runtime-omarchy
-            layer: 10
+            layer: 9
+            before: "0.21.130"
+            after: "0.21.131"
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-      - name: Compare published tool payloads
+      - name: Compare compressed layers and tar members
         env:
           REPOSITORY: chronoaiproject/${{ matrix.image }}
+          BEFORE: ${{ matrix.before }}
+          AFTER: ${{ matrix.after }}
           LAYER: ${{ matrix.layer }}
         run: |
           set -euo pipefail
@@ -42,36 +48,50 @@ jobs:
           base = "https://ghcr.io/v2/" + repo
           def request(path):
               return opener.open(urllib.request.Request(base + path, headers={"Authorization": "Bearer " + token, "Accept": "application/vnd.oci.image.manifest.v1+json"}), timeout=120)
-          for label, tag in [("before", "manual-20261210-26fd80696b95"), ("after", "manual-20261211-ead3856415eb")]:
-              with request("/manifests/" + tag) as response:
-                  layer = json.load(response)["layers"][int(os.environ["LAYER"])]
-              dest = pathlib.Path(os.environ["RUNNER_TEMP"]) / (label + ".tgz")
-              with request("/blobs/" + layer["digest"]) as response, dest.open("wb") as out:
-                  shutil.copyfileobj(response, out)
-              with dest.open("rb") as f:
-                  assert "sha256:" + hashlib.file_digest(f, "sha256").hexdigest() == layer["digest"]
+          import collections, gzip, tarfile
+          tmp = pathlib.Path(os.environ["RUNNER_TEMP"])
+          def compare_member(member, tar):
+              result = {field: getattr(member, field) for field in ("type", "linkname", "mode", "size", "mtime", "uid", "gid", "uname", "gname", "devmajor", "devminor", "pax_headers")}
+              if member.isreg():
+                  with tar.extractfile(member) as contents:
+                      result["content"] = hashlib.file_digest(contents, "sha256").hexdigest()
+              return result
+          layers = []
+          for version in (os.environ["BEFORE"], os.environ["AFTER"]):
+              with request("/manifests/" + version) as response:
+                  manifest = json.load(response)
+              with request("/blobs/" + manifest["config"]["digest"]) as response:
+                  config = json.load(response)
+              records = []
+              for index in [int(os.environ["LAYER"])] + ([11] if repo.endswith("-omarchy") else []):
+                  layer = manifest["layers"][index]
+                  blob = tmp / "layer.gz"
+                  with request("/blobs/" + layer["digest"]) as response, blob.open("wb") as out:
+                      shutil.copyfileobj(response, out)
+                  with blob.open("rb") as raw:
+                      assert "sha256:" + hashlib.file_digest(raw, "sha256").hexdigest() == layer["digest"]
+                  tar_path = tmp / ("layer" + str(index) + "-" + version + ".tar")
+                  with gzip.open(blob, "rb") as raw, tar_path.open("wb") as out:
+                      shutil.copyfileobj(raw, out)
+                  with tar_path.open("rb") as raw:
+                      assert "sha256:" + hashlib.file_digest(raw, "sha256").hexdigest() == config["rootfs"]["diff_ids"][index]
+                  print("LAYER", version, index, layer, config["rootfs"]["diff_ids"][index], flush=True)
+                  with tarfile.open(tar_path, "r:") as tar:
+                      records.append({member.name: compare_member(member, tar) for member in tar})
+              layers.append(records)
+          for left, right in zip(*layers):
+              changes = collections.Counter()
+              for path in sorted(left.keys() | right.keys()):
+                  if path not in left or path not in right:
+                      changes["presence"] += 1
+                      if changes["presence"] <= 20:
+                          print("PRESENCE", path, path in left, path in right)
+                      continue
+                  for field, old in left[path].items():
+                      new = right[path][field]
+                      if old != new:
+                          changes[field] += 1
+                          if changes[field] <= 150:
+                              print("CHANGE", field, path, old if field != "pax_headers" else list(old), new if field != "pax_headers" else list(new))
+              print("SUMMARY", len(left), len(right), dict(changes))
           PY
-          for label in before after; do
-            docker run --rm --network=none --user 0 \
-              -v "$RUNNER_TEMP/$label.tgz:/tmp/tools.tgz:ro" \
-              -v "$PWD/api/crates/layer4-runtime/image/split-provider-layers.sh:/tmp/split.sh:ro" \
-              debian:trixie-slim@sha256:d7e12182ce18b85b93007c1dedf31f2d29e01ccf3182cc4017c709b6259bc132 \
-              sh -eu -c '
-                mkdir /payload /reassembled
-                tar -xzf /tmp/tools.tgz -C /payload
-                tree_hash() { (cd "$1" && tar --sort=name --format=gnu --numeric-owner --mtime=@0 -cf - .) | sha256sum | cut -d" " -f1; }
-                original=$(tree_hash /payload)
-                sh /tmp/split.sh
-                for tree in payload provider-support provider-native; do
-                  tar -C "/$tree" --sort=name --format=gnu --numeric-owner --mtime=@0 -cf - . | gzip -n -6 > "/tmp/$tree.tgz"
-                  echo "$tree $(wc -c < "/tmp/$tree.tgz") $(sha256sum "/tmp/$tree.tgz" | cut -d" " -f1)"
-                  tar -xzf "/tmp/$tree.tgz" -C /reassembled
-                done
-                test "$original" = "$(tree_hash /reassembled)"
-                echo "Reassembled tree matches $original"
-              ' | tee "$RUNNER_TEMP/$label-layers.txt"
-          done
-          for name in payload provider-support provider-native; do
-            echo "$name before and after"
-            grep "^$name " "$RUNNER_TEMP/before-layers.txt" "$RUNNER_TEMP/after-layers.txt"
-          done
