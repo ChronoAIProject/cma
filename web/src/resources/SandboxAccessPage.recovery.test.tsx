@@ -97,11 +97,9 @@ it.each([401, 403, 404])('does not treat %s as a transient recovery signal', asy
   await act(async () => {});
   await act(async () => fireEvent(window, new Event('online')));
   expect(f.fetch).toHaveBeenCalledTimes(1);
-  expect(
-    screen.getByRole('button', {
-      name: status === 404 ? 'Return to Agent Manager' : 'Check Sandbox access',
-    }),
-  ).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Check Sandbox access' })).toBeVisible();
+  if (status === 404)
+    expect(screen.getByRole('alert')).toHaveTextContent('return to Agent Manager');
   expect(screen.queryByText('Fresh owner environment')).not.toBeInTheDocument();
 });
 
@@ -112,6 +110,7 @@ it('signs in after a Sandbox refusal with the Sandbox as the return destination'
   const signIn = vi.spyOn(provider, 'signIn');
   render(<AuthContextProvider provider={provider}>{f.draw()}</AuthContextProvider>);
   await act(async () => {});
+  expect(screen.getByRole('heading', { name: 'Sign in required' })).toBeVisible();
   expect(screen.queryByText('Fresh owner environment')).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Return to Agent Manager' })).not.toBeInTheDocument();
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Sign in' })));

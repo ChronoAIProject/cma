@@ -227,12 +227,14 @@ test.describe('layout and false-status regressions', () => {
     const initial = heldResponse();
     const detail = heldResponse();
     let accessStatus: 403 | 503 | undefined = 503;
+    let detailReads = 0;
     await page.route('**/api/v1/resource-access/sandbox/sbx_route', async (route) => {
       await initial.ready;
       if (accessStatus === undefined) return route.fallback();
       await route.fulfill({ status: accessStatus, json: { detail: 'Private upstream details' } });
     });
     await page.route('**/api/v1/sandboxes/sbx_route', async (route) => {
+      detailReads += 1;
       await detail.ready;
       await route.fallback();
     });
@@ -253,12 +255,18 @@ test.describe('layout and false-status regressions', () => {
       const detailStarted = page.waitForRequest(
         (request) => new URL(request.url()).pathname === '/api/v1/sandboxes/sbx_route',
       );
+      const retryBounds = await retry.boundingBox();
       await retry.focus();
-      await retry.click();
+      await retry.press('Enter');
       await detailStarted;
       await expect(heading).toHaveText('Opening Sandbox');
       await expect(retry).toBeDisabled();
+      await expect(retry).toHaveAttribute('aria-busy', 'true');
       await expect(retry).toBeFocused();
+      expect(await retry.boundingBox()).toEqual(retryBounds);
+      await retry.press('Space');
+      await wait(100);
+      expect(detailReads).toBe(1);
       await expect(pause).toHaveCount(0);
       detail.release();
       await expect(heading).toHaveText(fixture.boundary.sandbox.name);
@@ -275,6 +283,43 @@ test.describe('layout and false-status regressions', () => {
     } finally {
       initial.release();
       detail.release();
+      await close();
+    }
+  });
+
+  test('returns to the Sandbox through sign-in after a resource 401', async ({ page, baseURL }) => {
+    const { fixture, close } = await routeSettledConversation(page, baseURL!);
+    const sandboxPath = '/sandboxes/sbx_route';
+    const access = heldResponse();
+    let signedInAgain = false;
+    let returnTo: string | null = null;
+    await page.route('**/auth/login?*', async (route) => {
+      returnTo = new URL(route.request().url()).searchParams.get('return_to');
+      signedInAgain = true;
+      await route.fulfill({ status: 302, headers: { location: sandboxPath } });
+    });
+    await page.route('**/api/v1/resource-access/sandbox/sbx_route', async (route) => {
+      if (!signedInAgain)
+        return route.fulfill({ status: 401, json: { detail: 'Private upstream details' } });
+      await access.ready;
+      await route.fallback();
+    });
+    try {
+      await page.goto(sandboxPath);
+      const heading = page.locator('.sandbox-page .page-header h1');
+      const pause = page.getByRole('button', { name: 'Pause', exact: true });
+      await expect(heading).toHaveText('Sign in required');
+      await expect(pause).toHaveCount(0);
+      await expect(page.getByText('Private upstream details')).toHaveCount(0);
+      await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+      await expect(heading).toHaveText('Opening Sandbox');
+      expect(returnTo).toBe(sandboxPath);
+      await expect(pause).toHaveCount(0);
+      access.release();
+      await expect(heading).toHaveText(fixture.boundary.sandbox.name);
+      await expect(pause).toBeEnabled();
+    } finally {
+      access.release();
       await close();
     }
   });

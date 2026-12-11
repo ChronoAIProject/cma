@@ -138,12 +138,12 @@ export function useAuthorizedQuery<Value>(
     timer = setTimeout(expire, Math.max(0, retained.deadline - Date.now()));
     return () => clearTimeout(timer);
   }, [retained]);
-  const refreshing = active.kind === 'ready' && active.refreshing;
+  const fetching = active.kind === 'ready' && active.refreshing;
   const state =
     refusal instanceof AuthorizationRefusal
       ? refusal.projection
-      : project(observation, retainStale, refreshing);
-  const refreshScheduled = scheduled.refresh;
+      : project(observation, retainStale, fetching);
+  const { refresh: refreshScheduled } = scheduled;
   const refresh = useCallback(
     (reason: RefreshReason) => {
       if (!enabled || (retryFloor(client, retryScope)?.retryAt ?? 0) > Date.now()) return;
@@ -152,7 +152,9 @@ export function useAuthorizedQuery<Value>(
     [client, enabled, retryScope, refreshScheduled],
   );
   const reload = useCallback(() => refresh('user'), [refresh]);
-  return { state, reload, refresh, refreshing };
+  const refreshing = state.status === 'ready' && fetching;
+  const retrying = observation?.kind === 'failure' && state.status === 'error' && fetching;
+  return { state, reload, refresh, refreshing, retrying };
 }
 
 function project<Value>(

@@ -68,7 +68,6 @@ export function SandboxAccessPage({
     current.state.status === 'ready' && current.state.value.detail.access === 'shared'
       ? current.state.value
       : undefined;
-  const localCommandScope = useMemo(() => ({ client }), [client]);
   const control = useSandboxControl(
     client,
     id,
@@ -79,7 +78,7 @@ export function SandboxAccessPage({
         }
       : undefined,
     current.reload,
-    commandScope ?? localCommandScope,
+    commandScope ?? scope,
   );
   const showPersonal =
     client === undefined ||
@@ -92,38 +91,37 @@ export function SandboxAccessPage({
       ? personal(client !== undefined && !gate.canAct)
       : personal;
   if (current.state.status !== 'ready') {
-    const pending = gate.state === 'checking' || current.refreshing;
+    const pending = gate.state === 'checking' || current.retrying;
     const needsSignIn = gate.state === 'sign_in_required' && signIn !== undefined;
-    const missing = gate.reason === 'missing';
     const message = needsSignIn
-      ? 'Sign in again to open this Sandbox.'
-      : missing
-        ? 'This Sandbox could not be found. Return to Agent Manager.'
+      ? 'Sign in to open this Sandbox.'
+      : gate.reason === 'missing'
+        ? 'This Sandbox can’t be opened. Check again or return to Agent Manager.'
         : gate.state === 'forbidden'
           ? 'Your account does not have permission to open this Sandbox.'
           : 'The current environment status could not be checked.';
     return (
       <section className="sandbox-page" aria-busy={pending || undefined}>
         <SandboxPageHeader
-          heading={pending ? 'Opening Sandbox' : 'Sandbox unavailable'}
+          heading={
+            pending ? 'Opening Sandbox' : needsSignIn ? 'Sign in required' : 'Sandbox unavailable'
+          }
           onNavigate={onNavigate}
           actions={
             <Button
+              aria-busy={pending || undefined}
               aria-disabled={pending || undefined}
               onClick={() => {
                 if (pending) return;
                 if (needsSignIn) void signIn(routePath({ kind: 'sandbox', sandboxId: id }));
-                else if (missing) onNavigate({ kind: 'agent_manager' });
                 else current.reload();
               }}
             >
               {needsSignIn
                 ? 'Sign in'
-                : missing
-                  ? 'Return to Agent Manager'
-                  : gate.state === 'error'
-                    ? 'Retry environment check'
-                    : 'Check Sandbox access'}
+                : gate.state === 'error'
+                  ? 'Retry environment check'
+                  : 'Check Sandbox access'}
             </Button>
           }
         />
