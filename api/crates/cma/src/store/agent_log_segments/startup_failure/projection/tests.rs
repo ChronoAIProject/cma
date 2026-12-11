@@ -57,20 +57,36 @@ fn confirmed_purge_settles_creation_input_and_retained_checkout_preserves_it() {
     assert_eq!(replay.agent, projection.agent);
     assert_eq!(replay.witness(&failure, &reservation).unwrap(), witness);
 
-    let mut witness = witness;
-    witness.insert(
-        "sandbox_event",
-        serialize_to_bson(&SandboxEvent {
-            sandbox_id: claim.agent.sandbox_id.clone(),
-            seq: 1,
-            appended_at: NOW.into(),
-            kind: projection.event_kind(),
-        })
-        .unwrap(),
-    );
+    let row = completed_row(&projection, witness);
     let mut historic = projection.agent.clone();
     historic.conversation.first_message = Some(queued.clone());
-    let row = doc! { (SETTLED_OPERATION): witness.get_document(SETTLED_OPERATION).unwrap(), (WITNESS): &witness };
+    for (authority, field, other) in [
+        (false, "boot_id", Bson::String("other-boot".into())),
+        (false, "runtime_id", Bson::String("other-runtime".into())),
+        (true, "action_key", Bson::String("other-action".into())),
+        (true, "runtime_generation", Bson::Int64(2)),
+        (true, "owner_epoch", Bson::Int64(2)),
+    ] {
+        let mut foreign = row.clone();
+        let proof = foreign
+            .get_document_mut(WITNESS)
+            .unwrap()
+            .get_document_mut("purge_proof")
+            .unwrap();
+        let target = if authority {
+            proof.get_document_mut("authority").unwrap()
+        } else {
+            proof
+        };
+        assert_ne!(target.insert(field, other.clone()), Some(other));
+        super::super::hydrate_purged_first_message(&foreign, &mut historic);
+        assert_eq!(
+            historic.conversation.first_message.as_ref().unwrap().state,
+            FirstMessageDelivery::Queued,
+            "historical purge with a different {field} must preserve the queued first message"
+        );
+        assert_eq!(historic.conversation.first_message.as_ref(), Some(&queued));
+    }
     for field in ["reservation", "sandbox_event", SETTLED_OPERATION] {
         let mut incomplete = row.clone();
         incomplete.get_document_mut(WITNESS).unwrap().remove(field);
@@ -111,8 +127,22 @@ fn confirmed_purge_settles_creation_input_and_retained_checkout_preserves_it() {
     };
     let mut retained = project(&failure, &reservation);
     let witness = retained.witness(&failure, &reservation).unwrap();
-    let row = doc! { (SETTLED_OPERATION): witness.get_document(SETTLED_OPERATION).unwrap(), (WITNESS): &witness };
+    let row = completed_row(&retained, witness);
     super::super::hydrate_purged_first_message(&row, &mut retained.agent);
     assert_eq!(retained.agent.conversation.first_message, Some(queued));
     assert_eq!(retained.worktree.status, WorktreeStatus::Failed);
+}
+
+fn completed_row(projection: &FailedProjection, mut witness: Document) -> Document {
+    witness.insert(
+        "sandbox_event",
+        serialize_to_bson(&SandboxEvent {
+            sandbox_id: projection.agent.sandbox_id.clone(),
+            seq: 1,
+            appended_at: NOW.into(),
+            kind: projection.event_kind(),
+        })
+        .unwrap(),
+    );
+    doc! { (SETTLED_OPERATION): witness.get_document(SETTLED_OPERATION).unwrap(), (WITNESS): &witness }
 }
