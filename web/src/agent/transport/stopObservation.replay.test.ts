@@ -121,8 +121,10 @@ it('drops a stale completion and waits for foreground before continuing replay',
   vi.mocked(stop.isCurrent).mockReturnValue(false);
   hidden.mockReturnValue(false);
   document.dispatchEvent(new Event('visibilitychange'));
-  await vi.advanceTimersByTimeAsync(1000);
+  await vi.advanceTimersByTimeAsync(999);
   expect(events).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(events).toHaveBeenCalledTimes(3);
   expect(stop.takeIfCurrent()).toBeUndefined();
   abort.abort();
   await following;

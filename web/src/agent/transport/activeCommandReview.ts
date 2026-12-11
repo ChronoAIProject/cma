@@ -3,6 +3,7 @@ import type { ConversationState } from '../model';
 import { transientReadFailure } from '../loadAgent';
 import type { AgentV2Session } from './client';
 import { commandOutcome, type QueuedInputOutcome } from './queuedCommandOutcomes';
+import { retrySchedule } from './readRetry';
 import { watchRecovery, useReadRuntime } from '../../data/readScheduler';
 import { useResourceAuthority, resourceScopeId } from '../../data/resourceQuery';
 
