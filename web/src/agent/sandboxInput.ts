@@ -1,5 +1,5 @@
 import { ApiError, TimeoutError, raceWithAbortSignal } from '@cma/client';
-import { useEffect, useState } from 'react';
+import { useReadLease } from '../data/authorizedObservation';
 import { resourceScopeId, useResourceAuthority } from '../data/resourceQuery';
 import { sandboxLifecycleRead, sandboxLifecycleSample } from '../data/resourceAccess';
 import {
@@ -19,7 +19,6 @@ import {
 import { bootstrapInputAllowed, revivalInputAllowed } from './bootstrap';
 
 const timeoutMs = 10_000;
-const monotonicNow = () => performance.now();
 type StaleReason = 'revalidating' | 'unavailable';
 interface SandboxReadValue {
   readonly sandbox: SandboxDetail;
@@ -138,7 +137,7 @@ export function useSandboxInput(
               : undefined,
         }
       : undefined;
-  const enabled = scope !== undefined && authority.enabled && !authority.session?.aborted;
+  const enabled = scope !== undefined && authority.enabled;
 
   const parent = useScheduledRead({
     ...sandboxLifecycleRead({
@@ -198,16 +197,7 @@ export function useSandboxInput(
   const ordinary = retainedSample(parent.observation);
   const sample = needsScopedProof ? scoped : ordinary;
   const value = needsScopedProof ? scoped?.value : ordinary && inputValue(ordinary.value);
-  const [expired, setExpired] = useState<typeof sample>();
-  useEffect(() => {
-    if (!sample || sample.expiresAt === undefined) return;
-    const remaining = (sample.expiresAt ?? Infinity) - performance.now();
-    const timer = setTimeout(() => setExpired(sample), Math.max(0, remaining));
-    return () => clearTimeout(timer);
-  }, [sample, focused]);
-  const overdue =
-    sample !== undefined &&
-    (expired === sample || (sample.expiresAt ?? Infinity) <= monotonicNow());
+  const overdue = !useReadLease(undefined, sample?.expiresAt);
   const stale = overdue || observation.kind === 'error';
   const staleReason =
     overdue && focused && observation.kind === 'ready' ? 'revalidating' : 'unavailable';

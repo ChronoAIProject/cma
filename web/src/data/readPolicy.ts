@@ -52,15 +52,14 @@ export function readInterval<T>(
   }
   const { resourceClass } = descriptor;
   let interval: number | false = false;
-  if (resourceClass === 'authority') interval = 30 * second;
-  else if (activity === 'idle') {
-    if (resourceClass === 'lifecycle' || resourceClass === 'accessRequests') interval = 60 * second;
-  } else if (resourceClass !== 'conversation') {
+  if (resourceClass === 'authority') interval = stale.authority;
+  else if (activity !== 'idle' && resourceClass !== 'conversation') {
     interval =
       resourceClass === 'accessRequests' && activity === 'pending'
         ? 2 * second
         : [2, 5, 15][Math.min(unchanged, 2)]! * second;
-  }
+  } else if (resourceClass === 'lifecycle' || resourceClass === 'accessRequests')
+    interval = stale[resourceClass];
   if (observation?.kind === 'ready') {
     const { validUntil, refreshAt, recovery } = observation.result;
     if (recovery?.kind === 'settled') return false;

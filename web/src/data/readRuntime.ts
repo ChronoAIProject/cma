@@ -8,7 +8,7 @@ export interface ReadRuntime {
 }
 
 const runtimes = new WeakMap<QueryClient, ReadRuntime>();
-const authRuntimes = new WeakMap<AuthProvider, ReadRuntime>();
+const authRuntimes = new WeakMap<Pick<AuthProvider, 'current'>, ReadRuntime>();
 const providers = new WeakMap<ReadRuntime, AuthProvider>();
 
 export function createReadRuntime(): ReadRuntime {
@@ -33,10 +33,13 @@ export function bindAuthRuntime(provider: AuthProvider, runtime: ReadRuntime): v
 }
 
 export function authReadRuntime(provider: AuthProvider): ReadRuntime {
-  const runtime = authRuntimes.get(provider);
+  const runtime = boundAccountRuntime(provider);
   if (!runtime) throw new Error('Identity provider has no bound read runtime');
   return runtime;
 }
+
+export const boundAccountRuntime = (provider: Pick<AuthProvider, 'current'>) =>
+  authRuntimes.get(provider);
 
 interface Authority {
   readonly viewer: string | undefined;

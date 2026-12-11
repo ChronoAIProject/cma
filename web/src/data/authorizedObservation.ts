@@ -5,12 +5,31 @@ import {
   raceWithAbortSignal,
 } from '@cma/client';
 import type { QueryClient } from '@tanstack/react-query';
+import { useSyncExternalStore } from 'react';
 import { clearObservedRetryFloor, rememberRetryFloor, retryFloor } from './authorizedRetry';
 import { readRetryDelay } from '../agent/transport/readRetry';
 import type { AuthorizedRead, AuthorizedValue } from './authorizedTypes';
 import { readableError } from '../vocabulary/errors';
 
 const TIMEOUT = 'Current resource access could not be checked. Try again.';
+
+export function useReadLease(deadline = Infinity, expiresAt = Infinity) {
+  const remaining = () => Math.min(deadline - Date.now(), expiresAt - performance.now());
+  return useSyncExternalStore(
+    (notify) => {
+      let timer: ReturnType<typeof setTimeout>;
+      const expire = () => {
+        const ms = remaining();
+        if (ms === Infinity) return;
+        if (ms > 0) timer = setTimeout(expire, ms);
+        else notify();
+      };
+      expire();
+      return () => clearTimeout(timer);
+    },
+    () => remaining() > 0,
+  );
+}
 
 interface Lease<Value> {
   readonly kind: 'authorized';

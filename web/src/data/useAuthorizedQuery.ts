@@ -1,8 +1,8 @@
 import { hashKey, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback } from 'react';
 import { ApiError } from '@cma/client';
 import type { AuthorizedRead, AuthorizedValue } from './authorizedTypes';
-import { observeAuthority, type Observation } from './authorizedObservation';
+import { observeAuthority, useReadLease, type Observation } from './authorizedObservation';
 import { retryFloor } from './authorizedRetry';
 import { useQuerySession } from './queryIdentity';
 import { queryReadRuntime } from './readRuntime';
@@ -84,7 +84,7 @@ export function useAuthorizedQuery<Value>(
     ...key.slice(1),
   ];
   const retryScope = hashKey([identity?.userId, identity?.authEpoch, ...(retryKey ?? key)]);
-  const scheduled = useScheduledRead<Observation<Value>>(
+  const { observation: active, refresh: refreshScheduled } = useScheduledRead<Observation<Value>>(
     {
       identity: readIdentity,
       resourceClass,
@@ -118,32 +118,18 @@ export function useAuthorizedQuery<Value>(
     },
     runtime,
   );
-  const active = scheduled.observation;
   const observation = active.kind === 'ready' ? active.result.value : undefined;
   const refusal =
     active.kind === 'error'
       ? client.getQueryState(scheduledReadKey(readIdentity))?.error
       : undefined;
   const retained = observation?.kind === 'failure' ? observation.retained : observation;
-  const [, renderAtExpiry] = useState(0);
-  useEffect(() => {
-    if (!retained || !Number.isFinite(retained.deadline)) return;
-    let timer: ReturnType<typeof setTimeout>;
-    const deadline = retained.deadline;
-    function expire() {
-      const remaining = deadline - Date.now();
-      if (remaining > 0) timer = setTimeout(expire, remaining);
-      else renderAtExpiry((tick) => tick + 1);
-    }
-    timer = setTimeout(expire, Math.max(0, retained.deadline - Date.now()));
-    return () => clearTimeout(timer);
-  }, [retained]);
+  useReadLease(retained?.deadline);
   const fetching = active.kind === 'ready' && active.refreshing;
   const state =
     refusal instanceof AuthorizationRefusal
       ? refusal.projection
       : project(observation, retainStale, fetching);
-  const { refresh: refreshScheduled } = scheduled;
   const refresh = useCallback(
     (reason: RefreshReason) => {
       if (!enabled || (retryFloor(client, retryScope)?.retryAt ?? 0) > Date.now()) return;

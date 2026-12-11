@@ -1,17 +1,9 @@
 import { ApiError, TransportError } from '@cma/client';
 import type { AuthProvider, AuthRetryMetadata, AuthState } from './types';
-import { authReadRuntime } from '../data/readRuntime';
+import { boundAccountRuntime } from '../data/readRuntime';
 import { readOnce, watchRead, type ReadDescriptor, type ReadResult } from '../data/readScheduler';
 
-export function boundAccountRuntime(provider: Pick<AuthProvider, 'current'>) {
-  try {
-    return authReadRuntime(provider as AuthProvider);
-  } catch (cause) {
-    if (cause instanceof Error && cause.message === 'Identity provider has no bound read runtime')
-      return undefined;
-    throw cause;
-  }
-}
+export { boundAccountRuntime };
 
 const accountRetry = new WeakMap<
   Pick<AuthProvider, 'current'>,
