@@ -187,11 +187,11 @@ it('distinguishes metering that is not enabled from an unavailable enabled perio
     'Platform spend metering is not enabled. Configure Platform period and Cloud metering to enable it.',
   );
   expect(status).not.toHaveTextContent(/in the platform period/i);
-  expect(screen.getByRole('link', { name: 'Platform period' })).toHaveAttribute(
+  expect(screen.getByRole('link', { name: 'Platform Period' })).toHaveAttribute(
     'href',
     '#setting-platform_period',
   );
-  expect(screen.getByRole('link', { name: 'Cloud metering' })).toHaveAttribute(
+  expect(screen.getByRole('link', { name: 'Cloud Metering' })).toHaveAttribute(
     'href',
     '#setting-cloud_metering',
   );

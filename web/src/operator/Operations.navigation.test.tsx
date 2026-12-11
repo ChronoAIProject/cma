@@ -31,8 +31,8 @@ it.each([['Activity', 'activity']])(
 );
 
 it.each([
-  ['warm_pools', 'Warm pools', 'warm-pools'],
-  ['effective_config', 'Service configuration and spend', 'service-configuration'],
+  ['warm_pools', 'Warm Pools', 'warm-pools'],
+  ['effective_config', 'Service Configuration and Spend', 'service-configuration'],
 ])('redirects the old %s tab without adding a history entry', async (old, label, section) => {
   window.history.replaceState(null, '', '/operations?tab=' + old + '&owner=example');
   const entries = window.history.length;
@@ -55,7 +55,7 @@ it('keeps native Settings anchors and restores clean tabs through back/forward (
   );
   const entries = window.history.length;
   const overview = await screen.findByRole('navigation', { name: 'Settings overview' });
-  await actor.click(within(overview).getByRole('link', { name: 'Cloud metering' }));
+  await actor.click(within(overview).getByRole('link', { name: 'Cloud Metering' }));
   await waitFor(() => expect(window.location.hash).toBe('#setting-cloud_metering'));
   expect(window.location.search).toBe('?tab=settings');
   expect(window.history.length).toBe(entries + 1);
@@ -92,7 +92,7 @@ it('opens the owning section of an old settings anchor and names the source of r
   client.admin.readSettings.mockResolvedValue({ ...initial, revision: 0 });
   render(<Operations client={client} capabilities={['configure_platform']} />);
   expect(
-    await screen.findByRole('link', { name: 'Sandbox limits', current: 'page' }),
+    await screen.findByRole('link', { name: 'Sandbox Limits', current: 'page' }),
   ).toBeVisible();
   expect(await screen.findByText('Agent Manager initial settings')).toBeVisible();
   expect(screen.getByRole('heading', { name: 'Visitor Sandboxes' })).toHaveFocus();
@@ -111,21 +111,21 @@ it('lists the items of the current section only and shows a selected panel alone
   render(<Operations client={operatorClient()} capabilities={['configure_platform']} />);
   const nav = await screen.findByRole('navigation', { name: 'Platform settings sections' });
   expect(within(nav).getAllByRole('link', { current: 'page' })).toEqual([
-    within(nav).getByRole('link', { name: 'Runtime switches' }),
+    within(nav).getByRole('link', { name: 'Runtime Switches' }),
   ]);
-  const items = within(nav).getByRole('list', { name: 'Feature switches' });
+  const items = within(nav).getByRole('list', { name: 'Feature Switches' });
   expect(
     within(items)
       .getAllByRole('link')
       .map(({ textContent }) => textContent),
   ).toEqual([
-    'Measured usage',
+    'Measured Usage',
     'Triggers',
-    'Trigger orchestration',
+    'Trigger Orchestration',
     'Marketplace',
-    'Runtime switches',
+    'Runtime Switches',
   ]);
-  expect(within(nav).queryByRole('link', { name: 'Automatic pause' })).toBeNull();
+  expect(within(nav).queryByRole('link', { name: 'Automatic Pause' })).toBeNull();
   expect(
     await screen.findByRole('heading', { name: 'Agent Manager runtime switches' }),
   ).toBeVisible();
@@ -160,7 +160,7 @@ it('shows one setting card per item and keeps one draft without a prompt between
     window.history.pushState(null, '', next);
     window.dispatchEvent(new Event('cma:navigate'));
   });
-  expect(screen.getByRole('link', { name: 'Automatic pause', current: 'page' })).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Automatic Pause', current: 'page' })).toBeVisible();
   expect(cardTitles()).toEqual(['Automatic pause', 'Idle Sandbox operations']);
   const notice = 'Unsaved changes in Visitor Sandboxes will also be saved.';
   expect(screen.getByText(notice)).toBeVisible();

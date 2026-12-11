@@ -67,6 +67,12 @@ export interface SettingsSectionEntry {
 
 export const settingsSections: readonly SettingsSectionEntry[] = table;
 
+export function settingsLinkTitle(label: string) {
+  return label.replace(/\b[a-z]\w*/g, (word) =>
+    word === 'and' || word === 'per' ? word : word[0]!.toUpperCase() + word.slice(1),
+  );
+}
+
 /** A section's items in navigation order: its stored settings, then its panels. */
 export function settingsSectionItems(section: SettingsSection): readonly Item<SettingsItemId>[] {
   const entry = settingsSections.find(({ id }) => id === section);
