@@ -1,8 +1,16 @@
+import { act, renderHook } from '@testing-library/react';
 import { focusManager } from '@tanstack/react-query';
 import { ApiError } from '@cma/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createReadRuntime, registerReadAuthority } from './readRuntime';
-import { readOnce, watchRead, type ReadDescriptor, type ReadResult } from './readScheduler';
+import {
+  readOnce,
+  useScheduledRead,
+  watchRecovery,
+  watchRead,
+  type ReadDescriptor,
+  type ReadResult,
+} from './readScheduler';
 
 const descriptor = (read: ReadDescriptor<string>['read']): ReadDescriptor<string> => ({
   identity: ['owner', 1, 'manager', 'sandbox', 'fixture', 'detail'],
@@ -161,6 +169,7 @@ it('holds the first recovery deadline across hints and coalesces an in-flight mu
   focusManager.setFocused(true);
   await tick(19_999);
   expect(read).not.toHaveBeenCalled();
+  expect(active.getSnapshot()).toEqual({ kind: 'pending' });
   await tick(1);
   expect(read).toHaveBeenCalledOnce();
   for (let index = 0; index < 20; index++) {
@@ -174,5 +183,72 @@ it('holds the first recovery deadline across hints and coalesces an in-flight mu
   await tick(60_000);
   expect(read).toHaveBeenCalledTimes(2);
   active.dispose();
+  runtime.queryClient.clear();
+});
+
+it('calls the current hook hidden callback once and releases it on unmount', () => {
+  const read = vi.fn(async () => ({ value: 'ready' }));
+  const previous = vi.fn();
+  const current = vi.fn();
+  const hook = renderHook(({ onHidden }) => useScheduledRead({ ...descriptor(read), onHidden }), {
+    initialProps: { onHidden: previous },
+  });
+  hook.rerender({ onHidden: current });
+  act(() => focusManager.setFocused(false));
+  expect(previous).not.toHaveBeenCalled();
+  expect(current).toHaveBeenCalledOnce();
+  hook.unmount();
+  focusManager.setFocused(true);
+  focusManager.setFocused(false);
+  expect(current).toHaveBeenCalledOnce();
+});
+
+it('keeps recovery progressing during an event storm and stops after settlement', async () => {
+  const runtime = createReadRuntime();
+  const read = vi.fn(async () => ({ next: 2000, cooldown: 2000 }));
+  const watcher = watchRecovery(
+    runtime,
+    { identity: descriptor(async () => ({ value: 'fixture' })).identity },
+    read,
+  );
+  await tick();
+  for (let n = 0; n < 300; n++) {
+    watcher.refresh('event');
+    await tick(200);
+  }
+  expect(read).toHaveBeenCalledTimes(31);
+  watcher.dispose();
+  runtime.queryClient.clear();
+});
+
+it('cancels hidden recovery and restarts once on foreground, ignoring the late request', async () => {
+  const runtime = createReadRuntime();
+  const identity = descriptor(async () => ({ value: 'fixture' })).identity;
+  let finish!: () => void;
+  let firstSignal!: AbortSignal;
+  const read = vi
+    .fn()
+    .mockImplementationOnce((signal: AbortSignal) => {
+      firstSignal = signal;
+      return new Promise((resolve) => {
+        finish = () => resolve({ next: 100, cooldown: 100 });
+      });
+    })
+    .mockResolvedValue(undefined);
+  const watcher = watchRecovery(runtime, { identity }, read);
+  await tick();
+  expect(read).toHaveBeenCalledOnce();
+  focusManager.setFocused(false);
+  expect(firstSignal.aborted).toBe(true);
+  finish();
+  await tick(60000);
+  expect(read).toHaveBeenCalledOnce();
+  focusManager.setFocused(true);
+  await tick();
+  expect(read).toHaveBeenCalledTimes(2);
+  watcher.refresh('event');
+  await tick(60000);
+  expect(read).toHaveBeenCalledTimes(2);
+  watcher.dispose();
   runtime.queryClient.clear();
 });

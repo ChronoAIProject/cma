@@ -32,6 +32,7 @@ export interface ReadResult<T> {
   readonly value: T;
   readonly validUntil?: number;
   readonly refreshAt?: number;
+  readonly activity?: 'pending';
   /** Absolute protocol deadlines for a particular recovery, separate from class cadence. */
   readonly recovery?:
     | { readonly kind: 'settled' }
@@ -49,6 +50,7 @@ export type ReadObservation<T> =
   | {
       readonly kind: 'error';
       readonly httpStatus?: number;
+      readonly message?: string;
       readonly retryAt?: number;
       readonly transient: boolean;
       readonly retained?: ReadResult<T>;
@@ -78,36 +80,57 @@ export function useReadRuntime() {
 export function watchRecovery(
   runtime: ReadRuntime,
   options: Pick<ReadDescriptor<null>, 'identity' | 'notBefore' | 'onHidden'>,
-  read: (signal: AbortSignal) => Promise<{
-    next?: number;
-    cooldown: number;
-    failed?: boolean;
-  } | undefined>,
+  read: (signal: AbortSignal) => Promise<
+    | {
+        next?: number;
+        cooldown: number;
+        failed?: boolean;
+      }
+    | undefined
+  >,
 ) {
-  return watchRead(runtime, {
-    ...options,
-    resourceClass: 'conversation',
-    activity: 'pending',
-    enabled: true,
-    read: async (signal) => {
-      const plan = await read(signal);
-      const now = Date.now();
-      return {
-        value: null,
-        recovery: plan ? {
-          kind: 'pending',
-          nextAt: plan.next === undefined ? undefined : now + plan.next,
-          hintAt: now + plan.cooldown,
-          retryAt: plan.failed ? now + plan.cooldown : undefined,
-        } : { kind: 'settled' },
-      };
+  const subscription = watchRead(
+    runtime,
+    {
+      ...options,
+      resourceClass: 'conversation',
+      activity: 'pending',
+      enabled: true,
+      read: async (signal) => {
+        const plan = await read(signal);
+        const now = Date.now();
+        return {
+          value: null,
+          recovery: plan
+            ? {
+                kind: 'pending',
+                nextAt: plan.next === undefined ? undefined : now + plan.next,
+                hintAt: now + plan.cooldown,
+                retryAt: plan.failed ? now + plan.cooldown : undefined,
+              }
+            : { kind: 'settled' },
+        };
+      },
     },
-  }, () => {});
+    () => {},
+  );
+  return {
+    ...subscription,
+    dispose() {
+      subscription.dispose();
+      const queryKey = scheduledReadKey(options.identity);
+      const query = runtime.queryClient.getQueryCache().find({ queryKey, exact: true });
+      if (query?.getObserversCount() === 0) {
+        runtime.queryClient.removeQueries({ queryKey, exact: true });
+      }
+    },
+  };
 }
 
 interface Sample<T> {
   readonly result: ReadResult<T>;
   readonly unchanged: number;
+  readonly activity: ReadDescriptor<T>['activity'];
 }
 
 function expired<T>(result: ReadResult<T>) {
@@ -118,15 +141,18 @@ function describeError<T>(
   error: Error,
   updatedAt: number,
   previous?: ReadResult<T>,
+  resourceClass?: ReadClass,
 ): ReadObservation<T> {
   const httpStatus = error instanceof ApiError ? error.status : undefined;
   const transient =
+    (resourceClass === 'accessRequests' && httpStatus === undefined) ||
     error instanceof TransportError ||
     error instanceof TypeError ||
     (error instanceof ApiError && error.isRetryable);
   return {
     kind: 'error',
     httpStatus,
+    message: error.message,
     transient,
     retryAt:
       error instanceof ApiError && error.retryAfterMs ? updatedAt + error.retryAfterMs : undefined,
@@ -144,7 +170,12 @@ function readOptions<T>(runtime: ReadRuntime, descriptor: ReadDescriptor<T>) {
   const failure = () => {
     const current = state();
     return current?.error
-      ? describeError(current.error, current.errorUpdatedAt, current.data?.result)
+      ? describeError(
+          current.error,
+          current.errorUpdatedAt,
+          current.data?.result,
+          descriptor.resourceClass,
+        )
       : undefined;
   };
   const recovery = () => state()?.data?.result.recovery;
@@ -178,17 +209,20 @@ function readOptions<T>(runtime: ReadRuntime, descriptor: ReadDescriptor<T>) {
       lifetime.throwIfAborted();
       if (!admitted() || expired(result)) throw new DOMException('Read unavailable', 'AbortError');
       const unchanged =
-        previous && JSON.stringify(previous.result.value) === JSON.stringify(result.value)
+        previous?.activity === descriptor.activity &&
+        previous.result.activity === result.activity &&
+        JSON.stringify(previous.result.value) === JSON.stringify(result.value)
           ? previous.unchanged + 1
           : 0;
-      return { result, unchanged };
+      return { result, unchanged, activity: descriptor.activity };
     },
-    enabled: () => admitted() && !denied() && !settled(),
+    enabled: () => admitted() && !denied() && !settled() && floor() <= Date.now(),
     retry: false as const,
     retryOnMount: permitted(),
     staleTime: readStaleTime(descriptor.resourceClass),
     refetchOnWindowFocus: () =>
       permitted() &&
+      recovery() === undefined &&
       (descriptor.resourceClass === 'authority' || descriptor.activity !== 'idle'
         ? ('always' as const)
         : true),
@@ -231,7 +265,12 @@ export function watchRead<T>(
     if (!descriptor.enabled || !authority.canRead()) return { kind: 'pending' };
     const current = observer.getCurrentResult();
     if (current.error)
-      return describeError(current.error, current.errorUpdatedAt, current.data?.result);
+      return describeError(
+        current.error,
+        current.errorUpdatedAt,
+        current.data?.result,
+        descriptor.resourceClass,
+      );
     return current.data && !expired(current.data.result)
       ? { kind: 'ready', result: current.data.result, refreshing: current.isFetching }
       : { kind: 'pending' };
@@ -248,7 +287,18 @@ export function watchRead<T>(
       return;
     }
     const result = recovery();
-    const hintAt = pending === 'event' && result?.kind === 'pending' ? result.hintAt : undefined;
+    let hintAt = pending === 'event' && result?.kind === 'pending' ? result.hintAt : undefined;
+    if (pending === 'event' && descriptor.resourceClass === 'accessRequests') {
+      const current = observer.getCurrentResult();
+      if (current.data) {
+        const interval = readInterval(
+          descriptor,
+          { kind: 'ready', result: current.data.result, refreshing: false },
+          current.data.unchanged,
+        );
+        if (interval !== false) hintAt = current.dataUpdatedAt + interval;
+      }
+    }
     const due = Math.max(hintAt ?? 0, floor());
     if (due > Date.now()) {
       timer = setTimeout(runPending, readDelayUntil(due));
@@ -265,6 +315,13 @@ export function watchRead<T>(
   };
   const wake = () => {
     observer.setOptions(options);
+    if (
+      pending === undefined &&
+      !observer.getCurrentResult().isFetching &&
+      recovery()?.kind === 'pending'
+    )
+      pending = 'event';
+    if (pending === undefined && floor() > Date.now() && !denied()) pending = 'foreground';
     runPending();
   };
   const release = retainReadRuntime(runtime, wake, () => {
@@ -276,6 +333,8 @@ export function watchRead<T>(
       const current = snapshot();
       listener(current);
       if (current.kind === 'error' && readIsDenied(current.httpStatus)) pending = undefined;
+      if (pending === undefined && admitted() && floor() > Date.now() && !denied())
+        pending = 'foreground';
       if (pending !== undefined && !observer.getCurrentResult().isFetching) {
         resetDelay();
         timer = setTimeout(runPending, 0);
@@ -311,10 +370,20 @@ export function useScheduledRead<T>(descriptor: ReadDescriptor<T>): {
   const authority = useResourceAuthority();
   const identity = JSON.stringify(descriptor.identity);
   const enabled = descriptor.enabled && (descriptor.identity[0] === null || authority.enabled);
-  const currentRead = useRef({ identity, enabled, read: descriptor.read });
+  const currentRead = useRef({
+    identity,
+    enabled,
+    read: descriptor.read,
+    onHidden: descriptor.onHidden,
+  });
   useLayoutEffect(() => {
-    currentRead.current = { identity, enabled, read: descriptor.read };
-  }, [identity, enabled, descriptor.read]);
+    currentRead.current = {
+      identity,
+      enabled,
+      read: descriptor.read,
+      onHidden: descriptor.onHidden,
+    };
+  }, [identity, enabled, descriptor.read, descriptor.onHidden]);
   const subscription = useRef<ReadSubscription<T>>(undefined);
   const [current, setCurrent] = useState<{ identity: string; observation: ReadObservation<T> }>();
   useEffect(() => {
@@ -323,6 +392,10 @@ export function useScheduledRead<T>(descriptor: ReadDescriptor<T>): {
       resourceClass: descriptor.resourceClass,
       activity: descriptor.activity,
       notBefore: descriptor.notBefore,
+      onHidden: () => {
+        if (currentRead.current.identity === identity && currentRead.current.enabled)
+          currentRead.current.onHidden?.();
+      },
       enabled,
       read: (signal: AbortSignal) => {
         const current = currentRead.current;

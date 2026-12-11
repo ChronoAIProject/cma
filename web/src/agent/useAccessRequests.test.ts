@@ -29,27 +29,23 @@ it('refreshes on turn start and keeps conversation updates within the polling ca
   rerender({ running: true, cursor: 0 });
   await act(() => vi.advanceTimersByTimeAsync(100));
   expect(list).toHaveBeenCalledTimes(2);
-  await act(() => vi.advanceTimersByTimeAsync(14_000));
-  expect(list).toHaveBeenCalledTimes(5);
-
+  await act(() => vi.advanceTimersByTimeAsync(6_900));
+  expect(list).toHaveBeenCalledTimes(4);
   rerender({ running: true, cursor: 1 });
-  await act(() => vi.advanceTimersByTimeAsync(2_000));
-  expect(list).toHaveBeenCalledTimes(5);
-  rerender({ running: true, cursor: 1 });
-  await act(() => vi.advanceTimersByTimeAsync(12_999));
-  expect(list).toHaveBeenCalledTimes(5);
-  await act(() => vi.advanceTimersByTimeAsync(1));
-  expect(list).toHaveBeenCalledTimes(6);
-
-  rerender({ running: false, cursor: 2 });
   await act(() => vi.advanceTimersByTimeAsync(14_999));
+  expect(list).toHaveBeenCalledTimes(4);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(list).toHaveBeenCalledTimes(5);
+  rerender({ running: false, cursor: 2 });
+  await act(() => vi.advanceTimersByTimeAsync(59_999));
+  expect(list).toHaveBeenCalledTimes(5);
+  list.mockResolvedValue([request]);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(list).toHaveBeenCalledTimes(6);
+  await act(() => vi.advanceTimersByTimeAsync(1_999));
   expect(list).toHaveBeenCalledTimes(6);
   await act(() => vi.advanceTimersByTimeAsync(1));
   expect(list).toHaveBeenCalledTimes(7);
-  await act(() => vi.advanceTimersByTimeAsync(29_999));
-  expect(list).toHaveBeenCalledTimes(7);
-  await act(() => vi.advanceTimersByTimeAsync(1));
-  expect(list).toHaveBeenCalledTimes(8);
 });
 
 it('retains requests on read failure but clears them across owners and ignores stale replies', async () => {
@@ -72,7 +68,7 @@ it('retains requests on read failure but clears them across owners and ignores s
         finish = resolve;
       }),
   );
-  await act(() => vi.advanceTimersByTimeAsync(2000));
+  await act(() => vi.advanceTimersByTimeAsync(5000));
   list.mockResolvedValue([]);
   rerender({ owner: 'two' });
   expect(result.current.requests).toEqual([]);
@@ -122,7 +118,10 @@ it('withdraws requests on permanent refusal and aborts a retry when unmounted', 
 
   act(() => hook.result.current.refresh());
   await act(() => vi.advanceTimersByTimeAsync(100));
-  expect(hook.result.current).toMatchObject({ requests: [], error: 'Fixture forbidden' });
+  expect(hook.result.current).toMatchObject({
+    requests: [],
+    error: 'Fixture forbidden',
+  });
   act(() => hook.result.current.refresh());
   await act(() => vi.advanceTimersByTimeAsync(2000));
   expect(list).toHaveBeenCalledTimes(3);

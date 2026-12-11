@@ -323,6 +323,7 @@ it('replays an uncertain denial as the original denial after reload', async () =
 });
 
 it('lets the owner review expired connections without repeating catalog checks during hot application', async () => {
+  await import('../connections/ConnectionWizardView');
   vi.useFakeTimers();
   const target = { type: 'agent_access_request' as const, id: request.id };
   vi.mocked(accessRequests.list).mockResolvedValue([
@@ -370,6 +371,9 @@ it('lets the owner review expired connections without repeating catalog checks d
   await act(() => vi.advanceTimersByTimeAsync(2000));
   expect(connectionClient.check).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole('button', { name: 'Review service connections' }));
+  await act(async () => {
+    await vi.dynamicImportSettled();
+  });
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(screen.getByRole('dialog', { name: 'Connect Agent services' })).toBeVisible();
   expect(screen.getByText('Connection needed')).toBeVisible();
@@ -429,7 +433,7 @@ it('pauses hidden access-request reads and resumes without overlapping an unfini
     document.dispatchEvent(new Event('visibilitychange'));
   });
   expect(accessRequests.list).toHaveBeenCalledTimes(2);
-  await act(() => vi.advanceTimersByTimeAsync(29999));
+  await act(() => vi.advanceTimersByTimeAsync(59999));
   expect(accessRequests.list).toHaveBeenCalledTimes(2);
   await act(() => vi.advanceTimersByTimeAsync(1));
   expect(accessRequests.list).toHaveBeenCalledTimes(3);

@@ -4,7 +4,8 @@ import type { AgentV2Session } from './client';
 import type { QueuedInputIntent } from './queuedInputJournal';
 import { queuedInputFeedback, sendQueuedInputIntent } from './queuedInputs';
 import { recoverQueuedCancellation } from './queuedCancellation';
-import { observeRead } from './readObserver';
+import { watchRecovery, useReadRuntime } from '../../data/readScheduler';
+import { useResourceAuthority, resourceScopeId } from '../../data/resourceQuery';
 import { QueuedCommandTracker } from './queuedCommandTracker';
 import type { QueuedInputOutcome } from './queuedCommandOutcomes';
 import { useActiveCommandReview } from './activeCommandReview';
@@ -75,10 +76,12 @@ export function useQueuedInputs(
     active.current = activeTurn;
     scope.current = { session, enabled, messages };
   }, [session, enabled, activeTurn, messages]);
-  const schedule = useRef<ReturnType<typeof observeRead> | undefined>(undefined);
+  const readRuntime = useReadRuntime();
+  const authorityContext = useResourceAuthority();
+  const schedule = useRef<ReturnType<typeof watchRecovery> | undefined>(undefined);
   const refresh = useCallback(() => {
     tracker?.refresh();
-    schedule.current?.refresh();
+    schedule.current?.refresh('mutation');
     setReviewRevision((revision) => revision + 1);
   }, [tracker, setReviewRevision]);
   const observed = useRef({ session, eventRevision, activeTurn, requestRevision });
@@ -108,59 +111,82 @@ export function useQueuedInputs(
   }, [session, enabled, bump]);
 
   useEffect(() => {
-    if (!tracker || !enabled) return;
+    if (!tracker || !enabled || !session) return;
     let failures = 0;
-    const observer = observeRead(async (signal) => {
-      let changed = false;
-      const identityChanged = (error: unknown) => {
-        changed = changed || onIdentityChange(error);
-        if (changed) setStored(undefined);
-        return changed;
-      };
-      const current = () =>
-        !signal.aborted && scope.current.enabled && scope.current.session === session;
-      try {
-        const result = await tracker.observe(
-          signal,
-          active.current,
-          identityChanged,
-          (commandId, responseId) =>
-            scope.current.messages?.some(
-              (message) =>
-                message.role === 'user' &&
-                message.status === 'complete' &&
-                !message.liveOnly &&
-                message.commandId === commandId &&
-                message.responseId === responseId,
-            ) ?? false,
-          (responseId) => {
-            if (errors.current.delete(responseId)) bump();
-          },
-          current,
-        );
-        if (!current() || changed) return;
-        publish();
-        failures = 0;
-        return result;
-      } catch (error) {
-        if (!current() || changed || identityChanged(error)) return;
-        const next = rateLimitDelay(error, Math.min(2000 * 2 ** ++failures, 10000), failures);
-        setStored({
-          tracker,
-          view: {
-            ...tracker.snapshot(),
-            error: 'The message queue could not be refreshed. Your messages are retained.',
-          },
-        });
-        return { next, cooldown: next, failed: true };
-      }
-    });
+    const observer = watchRecovery(
+      readRuntime,
+      {
+        identity: [
+          session.owner,
+          authorityContext.epoch,
+          'responses',
+          'agent',
+          session.journal.agentId,
+          'queued-inputs',
+          resourceScopeId(session.journal),
+        ],
+      },
+      async (signal) => {
+        let changed = false;
+        const identityChanged = (error: unknown) => {
+          changed = changed || onIdentityChange(error);
+          if (changed) setStored(undefined);
+          return changed;
+        };
+        const current = () =>
+          !signal.aborted && scope.current.enabled && scope.current.session === session;
+        try {
+          const result = await tracker.observe(
+            signal,
+            active.current,
+            identityChanged,
+            (commandId, responseId) =>
+              scope.current.messages?.some(
+                (message) =>
+                  message.role === 'user' &&
+                  message.status === 'complete' &&
+                  !message.liveOnly &&
+                  message.commandId === commandId &&
+                  message.responseId === responseId,
+              ) ?? false,
+            (responseId) => {
+              if (errors.current.delete(responseId)) bump();
+            },
+            current,
+          );
+          if (!current() || changed) return;
+          publish();
+          failures = 0;
+          return result;
+        } catch (error) {
+          if (!current() || changed || identityChanged(error)) return;
+          const next = rateLimitDelay(error, Math.min(2000 * 2 ** ++failures, 10000), failures);
+          setStored({
+            tracker,
+            view: {
+              ...tracker.snapshot(),
+              error: 'The message queue could not be refreshed. Your messages are retained.',
+            },
+          });
+          return { next, cooldown: next, failed: true };
+        }
+      },
+    );
     schedule.current = observer;
     return () => {
       observer.dispose();
       if (schedule.current === observer) schedule.current = undefined;
     };
-  }, [tracker, session, enabled, onIdentityChange, publish, bump]);
+  }, [
+    tracker,
+    session,
+    enabled,
+    onIdentityChange,
+    publish,
+    bump,
+    readRuntime,
+    authorityContext.epoch,
+  ]);
 
   useEffect(() => {
     const previous = observed.current;
@@ -168,8 +194,8 @@ export function useQueuedInputs(
     if (previous.session !== session) return;
     if (previous.requestRevision !== requestRevision || previous.activeTurn !== activeTurn) {
       tracker?.refresh(false);
-      schedule.current?.refresh();
-    } else if (previous.eventRevision !== eventRevision) schedule.current?.hint();
+      schedule.current?.refresh('mutation');
+    } else if (previous.eventRevision !== eventRevision) schedule.current?.refresh('event');
   }, [session, eventRevision, activeTurn, requestRevision, tracker]);
 
   let intents: readonly QueuedInputIntent[] = [];

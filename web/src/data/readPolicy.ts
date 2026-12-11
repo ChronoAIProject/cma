@@ -34,13 +34,20 @@ export function readInterval<T>(
   observation: ReadObservation<T> | undefined,
   unchanged: number,
 ): number | false {
+  const last =
+    observation?.kind === 'ready'
+      ? observation.result
+      : observation?.kind === 'error'
+        ? observation.retained
+        : undefined;
+  const activity = last?.activity ?? descriptor.activity;
   if (observation?.kind === 'error') {
     if (readIsDenied(observation.httpStatus)) return false;
     if (observation.retryAt !== undefined) return readDelayUntil(observation.retryAt);
-    if (!observation.transient && descriptor.activity === 'idle') return false;
-    if (descriptor.activity !== 'idle') return 5000;
+    if (!observation.transient && activity === 'idle') return false;
+    if (activity !== 'idle') return 5000;
   }
-  const active = descriptor.activity !== 'idle';
+  const active = activity !== 'idle';
   let interval =
     descriptor.resourceClass === 'authority'
       ? 30 * second
@@ -54,7 +61,7 @@ export function readInterval<T>(
   if (
     active &&
     interval === 2 * second &&
-    !(descriptor.resourceClass === 'accessRequests' && descriptor.activity === 'pending')
+    !(descriptor.resourceClass === 'accessRequests' && activity === 'pending')
   )
     interval = [2, 5, 15][Math.min(unchanged, 2)]! * second;
   if (observation?.kind === 'ready') {

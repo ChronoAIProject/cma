@@ -3,7 +3,8 @@ import { useEffect, useState } from 'react';
 import { commandIsTerminal, type V2CommandStatus } from '@cma/client';
 import type { AgentV2Session } from './client';
 import { transientReadFailure } from '../loadAgent';
-import { observeRead } from './readObserver';
+import { watchRecovery, useReadRuntime } from '../../data/readScheduler';
+import { useResourceAuthority, resourceScopeId } from '../../data/resourceQuery';
 import type { ConversationState } from '../model';
 import { readWithIdentity } from './privateRead';
 import { backgrounded, type StopObservation, type StopReceipt } from './stopObservation';
@@ -129,6 +130,8 @@ export function useControlStatus(
   } catch {
     // Mutation and observation paths clear views whose local epoch has expired.
   }
+  const readRuntime = useReadRuntime();
+  const authorityContext = useResourceAuthority();
   const overdue = useStopDeadline(observationKey);
   useEffect(() => {
     if (session === undefined || commandId === undefined) return;
@@ -138,7 +141,24 @@ export function useControlStatus(
     let fastUntil: number | undefined;
     let earlyRead: { ordinaryAt: number; expiresAt: number } | undefined;
     let started = false;
-    const observer = observeRead(
+    const observer = watchRecovery(
+      readRuntime,
+      {
+        identity: [
+          session.owner,
+          authorityContext.epoch,
+          'responses',
+          'agent',
+          session.journal.agentId,
+          'control-status',
+          commandId,
+          resourceScopeId(session.journal),
+        ],
+        onHidden: () => {
+          fastUntil = undefined;
+          if (earlyRead) earlyRead = { ...earlyRead, expiresAt: 0 };
+        },
+      },
       async (signal) => {
         let key: string | undefined;
         try {
@@ -246,14 +266,9 @@ export function useControlStatus(
           return { next, cooldown: next, failed: true };
         }
       },
-      {
-        onHidden: () => {
-          fastUntil = undefined;
-        },
-      },
     );
     return () => observer.dispose();
-  }, [session, commandId, onIdentityChange, stop]);
+  }, [session, commandId, onIdentityChange, stop, readRuntime, authorityContext.epoch]);
   return {
     notice:
       noticeMatchesView &&

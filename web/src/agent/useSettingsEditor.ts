@@ -7,7 +7,8 @@ import {
   type SettingsIntent,
   type SettingsIntentJournal,
 } from './settingsIntent';
-import { observeRead } from './transport/readObserver';
+import { watchRecovery, useReadRuntime } from '../data/readScheduler';
+import { useResourceAuthority, resourceScopeId } from '../data/resourceQuery';
 import { retrySchedule } from './transport/readRetry';
 
 export interface SettingsEditorAdapter<View, Proposal, Body> {
@@ -126,7 +127,9 @@ export function useSettingsEditor<View, Proposal, Body>(
   const writeReadScope = finishAdmittedOnReadRefresh ? undefined : readSettings;
   const mutation = useRef<{ cancel: () => void; signal: AbortSignal } | undefined>(undefined);
   const journal = useRef<SettingsIntentJournal<Body> | undefined>(undefined);
-  const observer = useRef<ReturnType<typeof observeRead> | undefined>(undefined);
+  const readRuntime = useReadRuntime();
+  const authorityContext = useResourceAuthority();
+  const observer = useRef<ReturnType<typeof watchRecovery> | undefined>(undefined);
   useEffect(() => {
     if (!state.retryAt) return;
     const timer = setTimeout(
@@ -196,72 +199,86 @@ export function useSettingsEditor<View, Proposal, Body>(
     if (!active || !readSettings) return;
     let failures = 0;
     let readSignal: AbortSignal | undefined;
-    const read = observeRead(async (signal) => {
-      const delay = current.current.retryAt - Date.now();
-      if (request.current || delay > 0)
-        return { next: Math.max(100, delay), cooldown: Math.max(100, delay) };
-      request.current = signal;
-      readSignal = signal;
-      const editRevision = current.current.editRevision;
-      publish((previous) => ({ ...previous, reading: true }));
-      try {
-        const next = await readSettings(signal);
-        if (signal.aborted) return;
-        const proposal = adapter.proposal(next);
-        publish((previous) => {
-          const intent = previous.intent;
-          const confirmed =
-            intent?.phase === 'pending' &&
-            !adapter.pending(next) &&
-            adapter.equal(intent.proposal, proposal);
-          return {
-            ...previous,
-            snapshot: next,
-            proposal: intent
-              ? (previous.proposal ??
-                (intent.phase === 'reenter' ? adapter.retention?.emptyReentry : intent.proposal))
-              : refreshedProposal(adapter, previous, proposal, editRevision),
-            editsDuringRead: undefined,
-            intent: confirmed ? undefined : previous.intent,
-            confirmed: confirmed || previous.confirmed,
-            storageBlocked:
-              previous.storageBlocked ||
-              (confirmed && !completeStoredIntent(journal.current, intent.key)),
-            failure:
-              intent &&
-              !confirmed &&
-              !(intent.phase === 'reenter' && previous.failure?.kind === 'denied')
-                ? previous.failure
-                : undefined,
-            refreshRequired: false,
-          };
-        });
-        failures = 0;
-        if (adapter.pending(next) || current.current.intent?.phase === 'pending')
-          return { next: 2000, cooldown: 2000 };
-        return { cooldown: 1000 };
-      } catch (cause) {
-        if (signal.aborted) return;
-        const failure = settingsFailure(cause, true);
-        publish((previous) => {
-          const next = {
-            ...previous,
-            failure,
-            confirmed: false,
-            refreshRequired: true,
-            retryAt: failure.retryAfterMs ? Date.now() + failure.retryAfterMs : 0,
-          };
-          return failure.kind === 'denied' && adapter.retention?.emptyReentry !== undefined
-            ? hideDeniedContent(next, journal.current)
-            : next;
-        });
-        if (failure.kind === 'denied') return { cooldown: failure.retryAfterMs };
-        return retrySchedule(cause, ++failures);
-      } finally {
-        if (request.current === signal) request.current = undefined;
-        if (!signal.aborted) publish((previous) => ({ ...previous, reading: false }));
-      }
-    });
+    const read = watchRecovery(
+      readRuntime,
+      {
+        identity: [
+          authorityContext.subject ?? null,
+          authorityContext.epoch,
+          'manager',
+          'settings',
+          String(resourceScopeId(adapter)),
+          'editor-recovery',
+          resourceScopeId(readSettings),
+        ],
+      },
+      async (signal) => {
+        const delay = current.current.retryAt - Date.now();
+        if (request.current || delay > 0)
+          return { next: Math.max(100, delay), cooldown: Math.max(100, delay) };
+        request.current = signal;
+        readSignal = signal;
+        const editRevision = current.current.editRevision;
+        publish((previous) => ({ ...previous, reading: true }));
+        try {
+          const next = await readSettings(signal);
+          if (signal.aborted) return;
+          const proposal = adapter.proposal(next);
+          publish((previous) => {
+            const intent = previous.intent;
+            const confirmed =
+              intent?.phase === 'pending' &&
+              !adapter.pending(next) &&
+              adapter.equal(intent.proposal, proposal);
+            return {
+              ...previous,
+              snapshot: next,
+              proposal: intent
+                ? (previous.proposal ??
+                  (intent.phase === 'reenter' ? adapter.retention?.emptyReentry : intent.proposal))
+                : refreshedProposal(adapter, previous, proposal, editRevision),
+              editsDuringRead: undefined,
+              intent: confirmed ? undefined : previous.intent,
+              confirmed: confirmed || previous.confirmed,
+              storageBlocked:
+                previous.storageBlocked ||
+                (confirmed && !completeStoredIntent(journal.current, intent.key)),
+              failure:
+                intent &&
+                !confirmed &&
+                !(intent.phase === 'reenter' && previous.failure?.kind === 'denied')
+                  ? previous.failure
+                  : undefined,
+              refreshRequired: false,
+            };
+          });
+          failures = 0;
+          if (adapter.pending(next) || current.current.intent?.phase === 'pending')
+            return { next: 2000, cooldown: 2000 };
+          return { cooldown: 1000 };
+        } catch (cause) {
+          if (signal.aborted) return;
+          const failure = settingsFailure(cause, true);
+          publish((previous) => {
+            const next = {
+              ...previous,
+              failure,
+              confirmed: false,
+              refreshRequired: true,
+              retryAt: failure.retryAfterMs ? Date.now() + failure.retryAfterMs : 0,
+            };
+            return failure.kind === 'denied' && adapter.retention?.emptyReentry !== undefined
+              ? hideDeniedContent(next, journal.current)
+              : next;
+          });
+          if (failure.kind === 'denied') return { cooldown: failure.retryAfterMs };
+          return retrySchedule(cause, ++failures);
+        } finally {
+          if (request.current === signal) request.current = undefined;
+          if (!signal.aborted) publish((previous) => ({ ...previous, reading: false }));
+        }
+      },
+    );
     observer.current = read;
     return () => {
       read.dispose();
@@ -269,7 +286,15 @@ export function useSettingsEditor<View, Proposal, Body>(
       if (observer.current === read) observer.current = undefined;
       publish((previous) => ({ ...previous, reading: false }));
     };
-  }, [adapter, active, publish, readSettings]);
+  }, [
+    adapter,
+    active,
+    publish,
+    readSettings,
+    readRuntime,
+    authorityContext.subject,
+    authorityContext.epoch,
+  ]);
 
   const apply = async (): Promise<View | undefined> => {
     const previous = current.current;
@@ -346,7 +371,7 @@ export function useSettingsEditor<View, Proposal, Body>(
           storageBlocked,
           retryAt: 0,
         }));
-        if (pending) observer.current?.refresh();
+        if (pending) observer.current?.refresh('user');
         return next;
       } catch (cause) {
         if (signal.aborted) return;
@@ -438,7 +463,7 @@ export function useSettingsEditor<View, Proposal, Body>(
       : state.failure,
     edit,
     apply,
-    refresh: () => observer.current?.refresh(),
+    refresh: () => observer.current?.refresh('user'),
     waiting,
     pending,
     busy: state.reading || state.saving,

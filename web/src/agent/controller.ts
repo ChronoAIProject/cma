@@ -1,32 +1,19 @@
 import { useAgentDetailRefresh, useAgentReload } from './detailRefresh';
-import {
-  useHistoryPublication,
-  useHistoryRetry,
-  retainCurrentMetadata,
-} from './historyPublication';
+import { useHistoryPublication, useHistoryRetry, useOpenAgent } from './historyPublication';
 import * as controlReadiness from './controlReadiness';
-import { observeRead } from './transport/readObserver';
-import { retrySchedule } from './transport/readRetry';
 import { useAgentTitle } from './useAgentTitle';
 import { usePreparationProgress } from './preparationProgress';
 import { queueObservationRevision } from './queueObservationRevision';
 import { ReadinessWake } from './readinessWait';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useControllerMode } from './controllerMode';
-import {
-  agentReadFailure,
-  agentReadRetryAt,
-  errorMessage,
-  retainHistoryOnFailure,
-} from './controllerError';
-import { loadAgent, transientReadFailure, type AgentLoadLineage } from './loadAgent';
+import { errorMessage } from './controllerError';
 export { loadAgent, type ReadyAgent } from './loadAgent';
 import { CommandKeys, type CmaWebClient } from '../api/client';
 import type { AgentLiveEvent } from '../api/types';
 import { accessCheckedInputAvailability, useSandboxInput } from './sandboxInput';
 import { ConversationHydration } from './transport/hydration';
 import { useRetainedAgentState } from './retainedState';
-import { reopenAgent } from './reopenAgent';
 import {
   observeApprovalProjection,
   approvalProjectionView,
@@ -56,10 +43,6 @@ export function useAgentController(
   const [requestRevision, setRequestRevision] = useState(0);
   const [readinessWake] = useState(() => new ReadinessWake());
   const [state, setState, stateRef] = useRetainedAgentState(client, options.viewerId, agentId);
-  const loaded = useRef<
-    | { client: CmaWebClient; agentId?: string; revision: number; lineage?: AgentLoadLineage }
-    | undefined
-  >(undefined);
   const { inputAvailability, resourceAvailability, progressObservation } = useSandboxInput(
     client,
     suspended ? undefined : agentId,
@@ -147,111 +130,24 @@ export function useAgentController(
     onIdentityChange,
   });
   const publishHistory = useHistoryPublication(agentId, setState, hydration, liveCursor);
-  useEffect(() => {
-    if (suspended) return;
-    let failures = 0;
-    const observer = observeRead(
-      async (lifetimeSignal) => {
-        const metadataAtStart = metadataVersion.current;
-        const operation = new AbortController();
-        const signal = AbortSignal.any([lifetimeSignal, operation.signal]);
-        setActionError(undefined);
-        setStreamError(undefined);
-        setPending(undefined);
-        if (agentId === undefined) {
-          loaded.current = undefined;
-          setState({ status: 'idle' });
-          return;
-        }
-        if (
-          loaded.current?.client === client &&
-          loaded.current.agentId === agentId &&
-          loaded.current.revision === revision &&
-          loaded.current.lineage === lineage &&
-          stateRef.current.status === 'ready'
-        )
-          return;
-        const retained = stateRef.current;
-        const reopen =
-          retained.status === 'ready' && !retained.historyLoading && !retained.historyUnavailable;
-        loaded.current = { client, agentId, revision, lineage };
-        hydration.current.reset(reopen ? retained.conversation : undefined);
-        if (!reopen && retained.status !== 'ready') setState({ status: 'loading' });
-        else if (reopen) liveCursor.current = retained.conversation.cursor;
-        return (
-          reopen
-            ? reopenAgent(client, retained, signal, lineage)
-            : loadAgent(
-                client,
-                agentId,
-                signal,
-                true,
-                (ready) => {
-                  if (!signal.aborted)
-                    publishHistory(ready, false, metadataVersion.current !== metadataAtStart);
-                },
-                lineage,
-                (ready) => {
-                  if (!signal.aborted)
-                    publishHistory(ready, true, metadataVersion.current !== metadataAtStart);
-                },
-              )
-        )
-          .then((ready) => {
-            if (signal.aborted) return;
-            setState((current) => {
-              const conversation =
-                reopen && current.status === 'ready'
-                  ? current.conversation
-                  : hydration.current.merge(ready.conversation, agentId, !ready.historyUnavailable);
-              liveCursor.current = conversation.cursor;
-              return {
-                status: 'ready',
-                ...(metadataVersion.current === metadataAtStart
-                  ? ready
-                  : retainCurrentMetadata(ready, current)),
-                conversation,
-              };
-            });
-            return undefined;
-          })
-          .catch((error: unknown) => {
-            if (!lifetimeSignal.aborted) {
-              operation.abort();
-              const schedule = transientReadFailure(error)
-                ? retrySchedule(error, ++failures)
-                : undefined;
-              const retained = retainHistoryOnFailure(error, stateRef.current, agentId);
-              if (retained !== undefined) {
-                setState({
-                  ...retained,
-                  ...(schedule ? { historyRetryAt: Date.now() + schedule.next } : {}),
-                });
-                return;
-              }
-              actionAbortRef.current?.abort();
-              replayAbortRef.current?.abort();
-              hydration.current.reset();
-              setState(agentReadFailure(error, schedule ? Date.now() + schedule.next : undefined));
-              return schedule;
-            }
-          });
-      },
-      { initialDelay: Math.max(0, agentReadRetryAt(stateRef.current) - Date.now()) },
-    );
-    return () => observer.dispose();
-  }, [
+  useOpenAgent({
     agentId,
     client,
     lineage,
     publishHistory,
     revision,
     setActionError,
+    setPending,
     setState,
+    setStreamError,
     stateRef,
     suspended,
     metadataVersion,
-  ]);
+    hydration,
+    liveCursor,
+    actionAbortRef,
+    replayAbortRef,
+  });
   const historyUnavailable =
     state.status === 'ready' && state.detail.id === agentId && state.historyUnavailable === true;
   const historyLoading =
