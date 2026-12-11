@@ -37,6 +37,31 @@ it('keeps a confirmed refusal after a transient failure on explicit retry', asyn
   expect(hook.result.current.state).toEqual({ status: 'ready', value: 'verified' });
 });
 
+it('withdraws a cached page immediately and discards a predecessor after a confirmed refusal', async () => {
+  const read = vi
+    .fn<(signal: AbortSignal) => Promise<{ value: string }>>()
+    .mockResolvedValueOnce({ value: 'old page' });
+  let releasePrevious: ((value: { value: string }) => void) | undefined;
+  let releaseFresh: ((value: { value: string }) => void) | undefined;
+  read
+    .mockImplementationOnce(() => new Promise((resolve) => (releasePrevious = resolve)))
+    .mockImplementationOnce(() => new Promise((resolve) => (releaseFresh = resolve)));
+  const hook = renderHook(() => useAuthorizedQuery({ identity, key, read, retainStale: true }), {
+    wrapper: provider(new QueryClient()),
+  });
+  await act(async () => {});
+  await act(async () => hook.result.current.reload());
+  expect(hook.result.current.state).toMatchObject({ status: 'ready', value: 'old page' });
+  await act(async () => hook.result.current.withdrawAndReload());
+  expect(hook.result.current.state).toEqual({ status: 'loading' });
+  expect(read.mock.calls[1]?.[0].aborted).toBe(true);
+  expect(read).toHaveBeenCalledTimes(3);
+  await act(async () => releasePrevious?.({ value: 'obsolete page' }));
+  expect(hook.result.current.state).toEqual({ status: 'loading' });
+  await act(async () => releaseFresh?.({ value: 'authorized page' }));
+  expect(hook.result.current.state).toEqual({ status: 'ready', value: 'authorized page' });
+});
+
 function provider(client: QueryClient) {
   return function Provider({ children }: { children: ReactNode }) {
     return <QueryClientProvider client={client}>{children}</QueryClientProvider>;

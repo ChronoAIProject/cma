@@ -1,4 +1,5 @@
 import { ApiError, type AgentProvenanceInventoryOptions } from '@cma/client';
+import { useCallback } from 'react';
 import { isInventoryTaskStatus } from '../shell/navigationStatuses';
 import { isLifecycleActionStatus } from '../shell/taskStatus';
 import { taskTitle } from '../shell/taskTitle';
@@ -79,7 +80,7 @@ export function useAgentInventoryList(
   options: AgentProvenanceInventoryOptions,
   cursor: string | undefined,
 ) {
-  return useResourceQuery(client, {
+  const { reload, withdrawAndReload, ...inventory } = useResourceQuery(client, {
     resourceClass: 'hierarchy',
     key: ['agent-inventory', JSON.stringify(options)],
     read: async (signal: AbortSignal) => {
@@ -98,6 +99,11 @@ export function useAgentInventoryList(
       return { value: page };
     },
   });
+  const reloadInventory = useCallback(
+    (refused?: boolean) => (refused === true ? withdrawAndReload() : reload()),
+    [reload, withdrawAndReload],
+  );
+  return { ...inventory, reload: reloadInventory };
 }
 
 export function useSandboxList(
