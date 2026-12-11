@@ -5,7 +5,7 @@ import { CommandKeys } from '../api/client';
 import type { ResourceViewsClient } from './client';
 import { observedAccess } from '../auth/accessPolicy';
 import { useConcurrentCommands } from '../data/command';
-import { useSharedAgentHistory } from '../data/resourceDetails';
+import { useSharedAgentHistory, useSharedAgentReplayRecovery } from '../data/resourceDetails';
 import {
   hydrateSharedAgent,
   loadSharedAgentHead,
@@ -67,6 +67,7 @@ export function SharedAgent({
   const agentId = detail.id;
   const history = useSharedAgentHistory(client, agentId, onAccessChanged);
   const { reload } = history;
+  const scheduleRecovery = useSharedAgentReplayRecovery(web, client, agentId, viewerId);
   const [refused, setRefused] = useState<EffectiveAccess>();
   const withdrawn = refused !== undefined && refused === access;
   const title = withdrawn ? 'Opening Agent' : agentDisplayTitle(detail);
@@ -121,7 +122,7 @@ export function SharedAgent({
     const { ready: authorization } = accessRef.current;
     if (!basis || !authorization) return;
     const stream = new AbortController();
-    let retry: ReturnType<typeof setTimeout> | undefined;
+    let retry: (() => void) | undefined;
     let buffering = true;
     let historyLoaded = false;
     let conversation =
@@ -139,6 +140,13 @@ export function SharedAgent({
       stream.abort();
       setRefused(accessRef.current.access);
       onAccessChanged();
+    };
+    const failHistory = (cause: unknown, message: string) => {
+      if (stream.signal.aborted) return;
+      buffering = false;
+      buffered.discardBuffered();
+      if (accessFailure(cause)) withdraw();
+      else setHistoryError({ basis, revision: hydrationRevision, message });
     };
     const replay = async () => {
       if (stream.signal.aborted || replayStarted) return;
@@ -165,8 +173,10 @@ export function SharedAgent({
       // A durable message can span several replay frames with the same cursor.
       // Refresh its snapshot after disconnect instead of skipping a partially
       // delivered message by reconnecting after the last frame's cursor.
-      if (!stream.signal.aborted)
-        retry = setTimeout(() => setHydrationRevision((revision) => revision + 1), 5_000);
+      if (stream.signal.aborted) return;
+      retry = scheduleRecovery(basis.authority, hydrationRevision, () =>
+        setHydrationRevision((revision) => revision + 1),
+      );
     };
     void loadSharedAgentHead(client, authorization, stream.signal)
       .then((head) => {
@@ -226,43 +236,26 @@ export function SharedAgent({
             historyLoaded = true;
             publish();
           })
-          .catch((cause: unknown) => {
-            if (stream.signal.aborted) return;
-            buffering = false;
-            buffered.discardBuffered();
-            if (accessFailure(cause)) {
-              withdraw();
-              return;
-            }
-            setHistoryError({
-              basis,
-              revision: hydrationRevision,
-              message:
-                'Conversation activity could not be loaded. Your recorded messages are shown.',
-            });
-          });
+          .catch((cause: unknown) =>
+            failHistory(
+              cause,
+              'Conversation activity could not be loaded. Your recorded messages are shown.',
+            ),
+          );
       })
-      .catch((cause: unknown) => {
-        if (stream.signal.aborted) return;
-        buffering = false;
-        buffered.discardBuffered();
-        if (accessFailure(cause)) {
-          withdraw();
-          return;
-        }
-        setHistoryError({
-          basis,
-          revision: hydrationRevision,
-          message: 'Conversation history could not be loaded. Retry to show recorded messages.',
-        });
-      });
+      .catch((cause: unknown) =>
+        failHistory(
+          cause,
+          'Conversation history could not be loaded. Retry to show recorded messages.',
+        ),
+      );
     return () => {
       stream.abort();
-      clearTimeout(retry);
+      retry?.();
       mutation.current?.cancel();
       mutation.current = undefined;
     };
-  }, [web, client, agentId, basis, onAccessChanged, hydrationRevision]);
+  }, [web, client, agentId, basis, onAccessChanged, hydrationRevision, scheduleRecovery]);
 
   const can = (capability: string) => ready?.access.capabilities.includes(capability) === true;
   const authorizeSettings = async (signal: AbortSignal) => {

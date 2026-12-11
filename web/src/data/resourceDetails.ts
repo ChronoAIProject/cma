@@ -1,7 +1,10 @@
+import { useCallback } from 'react';
+import type { CmaWebClient } from '../api/client';
 import { ApiError, type EffectiveAccess } from '@cma/client';
 import type { ResourceViewsClient } from '../resources/client';
 import { loadSharedAgentAccess, SharedAgentAccessChangedError } from '../resources/loadSharedAgent';
-import { useResourceQuery } from './resourceQuery';
+import { resourceScopeId, useResourceAuthority, useResourceQuery } from './resourceQuery';
+import { useReadRuntime, watchRecovery } from './readScheduler';
 function deadline(access: EffectiveAccess, started: number): number {
   const value = Math.min(
     started + 55_000,
@@ -140,4 +143,42 @@ export function useSharedAgentHistory(
       }
     },
   });
+}
+
+/** Rebuild the durable snapshot after disconnect before opening a new live tail. */
+export function useSharedAgentReplayRecovery(
+  web: CmaWebClient,
+  client: ResourceViewsClient,
+  agentId: string,
+  viewerId?: string,
+) {
+  const runtime = useReadRuntime();
+  const { subject, epoch } = useResourceAuthority();
+  return useCallback(
+    (authority: string, revision: number, recover: () => void) =>
+      watchRecovery<boolean>(
+        runtime,
+        {
+          identity: [
+            subject ?? viewerId ?? null,
+            epoch,
+            'manager',
+            'agent',
+            agentId,
+            'shared-live-recovery',
+            resourceScopeId(web),
+            resourceScopeId(client),
+            authority,
+            revision,
+          ],
+          notBefore: Date.now() + 5000,
+        },
+        async (_signal, publish) => {
+          publish(true);
+          return undefined;
+        },
+        recover,
+      ).dispose,
+    [runtime, subject, epoch, agentId, web, client, viewerId],
+  );
 }
