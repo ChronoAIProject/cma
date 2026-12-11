@@ -76,24 +76,22 @@ describe('transport configuration', () => {
 
   it('uses the platform fetch at call time', async () => {
     const configured = resolveConfig();
-    const original = globalThis.fetch;
     const later = vi.fn(() => Promise.resolve(response('{"ok":true}')));
+    vi.stubGlobal('fetch', later);
     try {
-      globalThis.fetch = later as unknown as typeof globalThis.fetch;
       await expect(request(configured, '/ready')).resolves.toEqual({ ok: true });
     } finally {
-      globalThis.fetch = original;
+      vi.unstubAllGlobals();
     }
   });
 
   it('reports an unavailable platform fetch', async () => {
     const configured = resolveConfig();
-    const original = globalThis.fetch;
+    vi.stubGlobal('fetch', undefined);
     try {
-      (globalThis as { fetch?: unknown }).fetch = undefined;
       await expect(request(configured, '/ready')).rejects.toBeInstanceOf(TransportError);
     } finally {
-      globalThis.fetch = original;
+      vi.unstubAllGlobals();
     }
   });
 });

@@ -8,26 +8,26 @@ import { Progress } from './Progress';
 import { readIntent } from './intent';
 import { connectionClient } from '../connections/client';
 
-beforeEach(() => {
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input) => {
-      if (input !== '/auth/session') throw new Error('Unexpected external fetch');
-      return new Response(
-        JSON.stringify({
-          authenticated: true,
-          subject: 'owner',
-          visitor: true,
-          capabilities: ['launch_triggers'],
-        }),
-        { headers: { 'Content-Type': 'application/json' } },
-      );
+const fetchMock = vi.fn(async (input) => {
+  if (input !== '/auth/session') throw new Error('Unexpected external fetch');
+  return new Response(
+    JSON.stringify({
+      authenticated: true,
+      subject: 'owner',
+      visitor: true,
+      capabilities: ['launch_triggers'],
     }),
+    { headers: { 'Content-Type': 'application/json' } },
   );
 });
 
+beforeEach(() => {
+  fetchMock.mockClear();
+  vi.stubGlobal('fetch', fetchMock);
+});
+
 afterEach(() => {
-  expect(vi.mocked(fetch).mock.calls.every(([input]) => input === '/auth/session')).toBe(true);
+  expect(fetchMock.mock.calls.every(([input]) => input === '/auth/session')).toBe(true);
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   vi.useRealTimers();
