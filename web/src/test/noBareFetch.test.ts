@@ -31,6 +31,14 @@ describe('native fetch guard', () => {
     'fetch("/api/v1/example")',
     'window.fetch("/api/v1/example")',
     'const method = "fetch"; globalThis[method]("/api/v1/example")',
+    'const host = globalThis.window; host.fetch("/fixture")',
+    'const { self: host } = globalThis; host.fetch("/fixture")',
+    'const host = window satisfies Window; host.fetch("/fixture")',
+    'const { window: { self: host } } = globalThis; host.fetch("/fixture")',
+    'let host; ({ self: host } = window); host.fetch("/fixture")',
+    'const { window: { fetch: send } } = globalThis; send("/fixture")',
+    'let host = { fetch() {} }; host = window; host.fetch("/fixture")',
+    'let host = window; if (flag) host = local; host.fetch("/fixture")',
     'const send = globalThis.fetch; send("/api/v1/example")',
     'const send = fetch; send("/api/v1/example")',
     'const { ["fetch"]: send } = window; send("/api/v1/example")',
@@ -47,6 +55,11 @@ describe('native fetch guard', () => {
     expect(check('const fetch = () => {}; fetch(); model.fetch()')).toEqual([]);
     expect(check('const mock: typeof fetch = () => {}; window.fetch = mock')).toEqual([]);
     expect(check('let host; host = { fetch() {} }; host.fetch()')).toEqual([]);
+    expect(check('let host = window; host = { fetch() {} }; host.fetch()')).toEqual([]);
+    expect(check('let host = { fetch() {} }; host.fetch(); host = window;')).toEqual([]);
+    expect(
+      check('const globalThis = { window: { fetch() {} } }; globalThis.window.fetch()'),
+    ).toEqual([]);
     expect(check('const { app } = window; app.fetch()')).toEqual([]);
   });
 

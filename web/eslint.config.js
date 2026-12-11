@@ -6,6 +6,7 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 import reactHooks from 'eslint-plugin-react-hooks';
 import requireActionHandle from './scripts/eslint/require-action-handle.mjs';
+import noBareFetch from './scripts/eslint/no-bare-fetch.mjs';
 import noLocalFocusRecovery from './scripts/eslint/no-local-focus-recovery.mjs';
 import noAdHocLiveRegion from './scripts/eslint/no-ad-hoc-live-region.mjs';
 import { guardConfig } from './scripts/ui-contracts/inventory.mjs';
@@ -80,6 +81,7 @@ function restrictImports(files, boundaries) {
 const uiContracts = {
   rules: {
     'no-wire-enum-in-ui': noWireEnumInUi,
+    'no-bare-fetch': noBareFetch,
     ...migrationRules,
     'no-restricted-dynamic-imports': noRestrictedDynamicImports,
     'no-local-focus-recovery': noLocalFocusRecovery,
@@ -253,6 +255,7 @@ export default tseslint.config(
     languageOptions: { parserOptions: { projectService: true } },
   },
   restrictImports([appSource], importBoundaries),
+  { files: [appSource], rules: { 'ui-contracts/no-bare-fetch': 'error' } },
   {
     files: [appSource],
     ignores: ['src/api-client/**', '**/*.test.*'],

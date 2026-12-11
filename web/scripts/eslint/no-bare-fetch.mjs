@@ -40,33 +40,89 @@ function globalReference(scope, name) {
   return (findVariable(scope, name)?.defs.length ?? 0) === 0;
 }
 
-function directWrite(reference) {
+function bindingWrite(source, reference) {
   const { identifier, writeExpr } = reference;
-  const parent = identifier.parent;
-  // Destructuring writes record the source object, not the value assigned to each binding.
+  const properties = [];
+  let target = identifier;
+  while (target.parent?.type === 'Property' && target.parent.value === target) {
+    const property = target.parent;
+    if (property.parent?.type !== 'ObjectPattern') return undefined;
+    properties.unshift(getPropertyName(property, source.getScope(property)));
+    target = property.parent;
+  }
+  const parent = target.parent;
   if (
-    (parent?.type === 'VariableDeclarator' && parent.id === identifier) ||
-    (parent?.type === 'AssignmentExpression' &&
-      parent.operator === '=' &&
-      parent.left === identifier)
+    (parent?.type === 'VariableDeclarator' && parent.id === target) ||
+    (parent?.type === 'AssignmentExpression' && parent.operator === '=' && parent.left === target)
   )
-    return writeExpr;
+    return { node: parent, input: writeExpr, properties };
   return undefined;
 }
 
+function functionScope(source, node) {
+  return source.getScope(node).variableScope;
+}
+
+function enclosingStatement(node) {
+  let current = node;
+  while (current.parent && !['BlockStatement', 'Program'].includes(current.parent.type))
+    current = current.parent;
+  return current;
+}
+
 function nativeHost(source, node, seen = new Set()) {
-  if (node?.type === 'TSAsExpression' || node?.type === 'TSNonNullExpression')
+  if (!node) return false;
+  if (
+    [
+      'TSAsExpression',
+      'TSTypeAssertion',
+      'TSNonNullExpression',
+      'TSSatisfiesExpression',
+      'ChainExpression',
+    ].includes(node.type)
+  )
     return nativeHost(source, node.expression, seen);
-  if (node?.type !== 'Identifier') return false;
+  if (node.type === 'MemberExpression') {
+    return (
+      hosts.has(getPropertyName(node, source.getScope(node))) &&
+      nativeHost(source, node.object, seen)
+    );
+  }
+  if (node.type !== 'Identifier') return false;
   const variable = findVariable(source.getScope(node), node);
   if (!variable?.defs.length) return hosts.has(node.name);
   if (seen.has(variable)) return false;
+
+  const scope = functionScope(source, node);
+  const block = enclosingStatement(node).parent;
+  const writes = variable.references.filter((ref) => ref.isWrite()).reverse();
   seen.add(variable);
-  const isAlias = variable.references.some(
-    (reference) => reference.isWrite() && nativeHost(source, directWrite(reference), seen),
-  );
-  seen.delete(variable);
-  return isAlias;
+  try {
+    for (const reference of writes) {
+      const write = bindingWrite(source, reference);
+      if (!write?.input) continue;
+      const sameScope = functionScope(source, write.node) === scope;
+      if (sameScope && write.node.range[1] > node.range[0]) continue;
+      if (
+        write.properties.every((name) => hosts.has(name)) &&
+        nativeHost(source, write.input, seen)
+      )
+        return true;
+      // A direct assignment in the same sequence replaces earlier writes.
+      // A conditional or closure write may leave the earlier value reachable.
+      const statement = enclosingStatement(write.node);
+      if (
+        sameScope &&
+        statement.parent === block &&
+        ((write.node.type === 'VariableDeclarator' && statement.type === 'VariableDeclaration') ||
+          (statement.type === 'ExpressionStatement' && statement.expression === write.node))
+      )
+        return false;
+    }
+    return false;
+  } finally {
+    seen.delete(variable);
+  }
 }
 
 function callOrReference(node) {
@@ -105,14 +161,17 @@ export default {
     const found = new Set();
     const mark = (node) => found.add(callOrReference(node));
     function destructuring(pattern, input) {
-      if (pattern?.type !== 'ObjectPattern' || !nativeHost(source, input)) return;
-      for (const property of pattern.properties) {
-        if (
-          property.type === 'Property' &&
-          getPropertyName(property, source.getScope(property)) === 'fetch'
-        )
-          mark(property);
+      if (!nativeHost(source, input)) return;
+      function visit(target) {
+        if (target?.type !== 'ObjectPattern') return;
+        for (const property of target.properties) {
+          if (property.type !== 'Property') continue;
+          const name = getPropertyName(property, source.getScope(property));
+          if (name === 'fetch') mark(property);
+          else if (hosts.has(name)) visit(property.value);
+        }
       }
+      visit(pattern);
     }
     return {
       MemberExpression(node) {
