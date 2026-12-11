@@ -114,7 +114,10 @@ export function Sidebar({
                 type="button"
                 className={`sidebar__new${newAgent.active ? ' sidebar__new--active' : ''}`}
                 aria-label={newAgent.label ?? 'New agent'}
-                title={collapsed ? (newAgent.label ?? 'New agent') : undefined}
+                title={
+                  newAgent.unavailableReason ??
+                  (collapsed ? (newAgent.label ?? 'New agent') : undefined)
+                }
                 aria-disabled={newAgent.unavailableReason === undefined ? undefined : true}
                 aria-describedby={
                   newAgent.unavailableReason === undefined ? undefined : unavailableId
@@ -127,9 +130,9 @@ export function Sidebar({
                 <span>{newAgent.label ?? 'New agent'}</span>
               </button>
               {newAgent.unavailableReason === undefined ? null : (
-                <p id={unavailableId} className="sidebar__reason" hidden={collapsed}>
+                <span id={unavailableId} hidden>
                   {newAgent.unavailableReason}
-                </p>
+                </span>
               )}
             </>
           )}

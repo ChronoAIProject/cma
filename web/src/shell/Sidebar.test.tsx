@@ -71,7 +71,7 @@ it('keeps an unavailable New agent visible, disabled and explained', async () =>
   const button = screen.getByRole('button', { name: 'New agent' });
   expect(button).toHaveAttribute('aria-disabled', 'true');
   expect(button).toHaveAccessibleDescription('Switch to Personal to create an Agent.');
-  expect(screen.getByText('Switch to Personal to create an Agent.')).toBeVisible();
+  expect(button).toHaveAttribute('title', 'Switch to Personal to create an Agent.');
   await actor.click(button);
   expect(onCreate).not.toHaveBeenCalled();
 });
@@ -178,11 +178,12 @@ it('keeps the plain action rows in the tab order and operable from the keyboard'
   expect(search).toHaveFocus();
   await actor.keyboard(' ');
   expect(onSearch).toHaveBeenCalledOnce();
-  // Unavailable stays focusable so its reason is heard, but never creates.
+  // A pending check keeps the action and its accessible help in place.
   rerender(draw('Checking your access.'));
   await actor.tab({ shift: true });
   expect(create).toHaveFocus();
   expect(create).toHaveAccessibleDescription('Checking your access.');
+  expect(screen.getByText('Checking your access.')).not.toBeVisible();
   await actor.keyboard('{Enter}');
   expect(onCreate).toHaveBeenCalledOnce();
 });
