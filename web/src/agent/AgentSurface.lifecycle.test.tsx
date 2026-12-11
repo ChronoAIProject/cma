@@ -44,7 +44,7 @@ it('keeps the Sandbox status neutral until its own lifecycle read resolves', asy
   expect(screen.queryByText('Sandbox · Deleted')).not.toBeInTheDocument();
   await act(async () => resolveSandbox(sandboxFixture()));
   expect(screen.getByRole('link', { name: 'Sandbox · Running' })).toBe(sandbox);
-  await act(() => vi.advanceTimersByTimeAsync(5500));
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
   expect(readSandbox).toHaveBeenCalledTimes(2);
   expect(screen.queryByText('Sandbox · Deleted')).not.toBeInTheDocument();
 });
@@ -79,8 +79,8 @@ it('submits exactly once during a slow successful Sandbox refresh without losing
   );
   const draft = screen.getByRole('textbox', { name: 'Message' });
   fireEvent.change(draft, { target: { value: 'Send while refreshing' } });
-  // Previously the observation expired here, two seconds before this read completed.
-  await act(() => vi.advanceTimersByTimeAsync(10_500));
+  // Start the settled-idle read and keep it pending while submitting.
+  await act(() => vi.advanceTimersByTimeAsync(65_500));
   expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
   expect(draft).toHaveValue('Send while refreshing');
   expect(
@@ -89,6 +89,8 @@ it('submits exactly once during a slow successful Sandbox refresh without losing
   await act(async () => {
     fireEvent.submit(screen.getByRole('form', { name: 'Message Agent' }));
   });
+  expect(runAgent).not.toHaveBeenCalled();
+  await act(() => vi.advanceTimersByTimeAsync(1500));
   expect(runAgent).toHaveBeenCalledOnce();
   await act(() => vi.advanceTimersByTimeAsync(1500));
   expect(runAgent).toHaveBeenCalledOnce();
@@ -148,8 +150,8 @@ it('retains usage and drafts across lifecycle changes without polling machine re
   expect(readSandbox).toHaveBeenCalledOnce();
   expect(readAgentResources).not.toHaveBeenCalled();
   await act(async () => acceptInitial(sandbox));
-  await act(() => vi.advanceTimersByTimeAsync(10000));
-  expect(readSandbox).toHaveBeenCalledTimes(3);
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(readSandbox).toHaveBeenCalledTimes(2);
   expect(readAgentResources).not.toHaveBeenCalled();
   expect(screen.queryByLabelText('Sandbox resources')).not.toBeInTheDocument();
   const ring = screen.getByRole('button', { name: /^Agent settings:/ });
@@ -159,7 +161,7 @@ it('retains usage and drafts across lifecycle changes without polling machine re
   fireEvent.change(draft, { target: { value: 'Preserve this draft' } });
   expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
   sandbox = sandboxFixture('active');
-  await act(() => vi.advanceTimersByTimeAsync(5000));
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
   expect(readAgentResources).not.toHaveBeenCalled();
   expect(screen.queryByLabelText('Sandbox resources')).not.toBeInTheDocument();
   expect(draft).toHaveValue('Preserve this draft');
@@ -182,14 +184,9 @@ it.each(['minimum', 'maximum', 'changing'] as const)(
       return sandbox;
     });
     const client = agentClient({ readSandbox, runAgent });
-    const observeNext = async () => {
+    const observeNext = async (interval: number) => {
       const previous = readSandbox.mock.calls.length;
-      for (
-        let elapsed = 0;
-        elapsed < 5500 && readSandbox.mock.calls.length === previous;
-        elapsed += 100
-      )
-        await act(() => vi.advanceTimersByTimeAsync(100));
+      await act(() => vi.advanceTimersByTimeAsync(interval));
       expect(readSandbox.mock.calls.length).toBeGreaterThan(previous);
     };
     function ObservedAgent() {
@@ -247,7 +244,7 @@ it.each(['minimum', 'maximum', 'changing'] as const)(
               : undefined,
         },
       };
-      await observeNext();
+      await observeNext(status === 'pausing' && phase === 'executing' ? 45_000 : 15_000);
       expect(draft).toBeEnabled();
       expect(draft).toHaveValue('Keep this unsubmitted draft');
       expect(draft).toHaveAccessibleDescription(new RegExp(label));
@@ -267,16 +264,16 @@ it.each(['minimum', 'maximum', 'changing'] as const)(
     }
 
     unavailable = true;
-    await observeNext();
-    expect(draft).toHaveAccessibleDescription(/Updating environment/);
+    await observeNext(15_000);
+    expect(draft).toHaveAccessibleDescription(/Reconnecting/);
     expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
-    await observeNext();
+    await observeNext(5000);
     expect(draft).toHaveAccessibleDescription(/Reconnecting/);
     expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
     expect(draft).toHaveValue('Keep this unsubmitted draft');
     unavailable = false;
     sandbox = sandboxFixture('paused');
-    await observeNext();
+    await observeNext(5000);
     expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
     expect(draft).toHaveValue('Keep this unsubmitted draft');
     expect(runAgent).not.toHaveBeenCalled();

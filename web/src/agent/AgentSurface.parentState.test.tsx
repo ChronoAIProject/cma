@@ -42,22 +42,28 @@ function parentObservation(
 }
 
 it.each([
-  ['missing observation', 'paused', undefined, 'Paused', false],
-  ['stale active observation', 'paused', parentObservation('active', true), 'Paused', false],
+  ['missing observation', 'paused', undefined, undefined, undefined],
+  ['stale active observation', 'paused', parentObservation('active', true), undefined, undefined],
   [
     'fresh observation of another Sandbox',
     'paused',
     parentObservation('active', false, 'sbx_other'),
-    'Paused',
-    false,
+    undefined,
+    undefined,
   ],
-  ['fresh active observation', 'paused', parentObservation('active'), 'Ready', true],
-  ['fresh paused observation', 'active', parentObservation('paused'), 'Paused', false],
-  ['active detail with no observation', 'active', undefined, 'Ready', true],
-  ['pausing detail with no observation', 'pausing', undefined, 'Pausing', false],
+  ['fresh active observation', 'paused', parentObservation('active'), 'Ready', 'Working'],
+  ['fresh paused observation', 'active', parentObservation('paused'), 'Paused', undefined],
+  [
+    'active detail with no observation',
+    'active',
+    undefined,
+    undefined,
+    'Activity status is unconfirmed',
+  ],
+  ['pausing detail with no observation', 'pausing', undefined, undefined, undefined],
 ] as const)(
   'uses one parent state for the header, current-turn progress with %s',
-  async (_name, parentStatus, progressObservation, label, showProgress) => {
+  async (_name, parentStatus, progressObservation, label, progressLabel) => {
     const detail = { ...AGENT_DETAIL, sandbox: { ...AGENT_DETAIL.sandbox, status: parentStatus } };
     const client = agentClient();
     const model = controller(
@@ -77,12 +83,13 @@ it.each([
     );
 
     const header = within(screen.getByRole('banner'));
-    expect(await header.findByText(label, { exact: true })).toBeVisible();
+    if (label) expect(await header.findByText(label, { exact: true })).toBeVisible();
+    else expect(header.getByRole('link', { name: 'Sandbox', exact: true })).toBeVisible();
     const progress = screen.queryByRole('region', { name: 'What the agent is working through' });
-    expect(Boolean(progress)).toBe(showProgress);
+    expect(Boolean(progress)).toBe(progressLabel !== undefined);
     expect(screen.queryByRole('region', { name: 'Agent activity' })).not.toBeInTheDocument();
     expect(container.querySelector('.active-thinking .agent-mascot')).toBeNull();
-    if (progress) expect(within(progress).getByText('Working')).toBeVisible();
+    if (progress && progressLabel) expect(within(progress).getByText(progressLabel)).toBeVisible();
   },
 );
 
@@ -127,7 +134,9 @@ it('keeps a paused Agent consistent while the first parent read is pending', asy
     expect(container.querySelector('.active-thinking')).toBeNull();
     expect(screen.queryByRole('region', { name: 'Agent activity' })).not.toBeInTheDocument();
   };
-  expectPaused();
+  expect(screen.getByRole('link', { name: 'Sandbox', exact: true })).toBeVisible();
+  expect(container.querySelector('.active-thinking')).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Agent activity' })).not.toBeInTheDocument();
   expect(model?.inputAvailability.allowed).toBe(false);
 
   await act(async () => releaseParent(paused));
