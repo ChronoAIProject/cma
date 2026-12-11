@@ -25,7 +25,6 @@ labwc --version
   printf 'wlroots 0.20.2, source SHA-256: '
   sha256sum "$build_dir/source.tar.gz"
   sha256sum /tmp/wlroots-vkms.patch /usr/lib/libwlroots-0.20.so
-  meson introspect --buildoptions "$build_dir/build"
 } > /usr/share/cma-omarchy/patched-graphics.txt
 # Upstream #415 defers rendering until xdg_surface.configure is acknowledged.
 # Without it, nested Hyprland commits a buffer before the host permits one.

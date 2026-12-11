@@ -250,6 +250,8 @@ RUN --mount=type=bind,source=api/crates/layer4-runtime/image/build-debian-openss
 
 # The NyxID CLI is published as a *-unknown-linux-gnu binary.
 FROM debian-snapshot AS runtime-system
+# Package hooks use the same clock as the OCI exporter (including fontconfig).
+ARG SOURCE_DATE_EPOCH
 ARG RUNTIME_DESKTOP=0
 RUN --mount=type=bind,source=api/crates/layer4-runtime/image/install-os.sh,target=/tmp/install-os.sh,readonly \
     --mount=type=bind,source=api/crates/layer4-runtime/image/normalize-machine-id.py,target=/tmp/normalize-machine-id.py,readonly \
@@ -258,6 +260,8 @@ RUN --mount=type=bind,source=api/crates/layer4-runtime/image/install-os.sh,targe
     --mount=type=bind,from=openssl-cli-build,source=/out,target=/tmp/cma-openssl,readonly \
     --mount=type=bind,source=api/crates/layer4-runtime/image/install-debian-openssl-cli.sh,target=/tmp/install-openssl-cli.sh,readonly \
     sh /tmp/install-os.sh install \
+    && find /usr/share/fonts /usr/local/share/fonts -type d -exec touch -m -d @0 {} + \
+    && fc-cache --system-only --force \
     && groupadd --gid 10001 cma \
     && useradd --no-log-init --create-home --uid 10001 --gid 10001 --shell /bin/bash cma
 FROM runtime-system AS runtime-tools
@@ -579,6 +583,7 @@ RUN --mount=type=bind,source=api/crates/layer4-runtime/image/assert-no-private-k
     python3 -B /tmp/assert-no-private-keyrings.py /payload \
     && find /payload -exec touch -h -d '@0' '{}' +
 FROM omarchy-dependencies AS omarchy
+ARG SOURCE_DATE_EPOCH
 COPY --link --from=omarchy-tool-payload /payload/ /
 COPY --link --from=omarchy-tool-payload /provider-support/ /
 COPY --link --from=omarchy-tool-payload /provider-native/ /
@@ -591,6 +596,7 @@ RUN --mount=type=bind,source=api/crates/layer4-runtime/image/assert-no-private-k
     && mkdir -p /var/lib/cma-runtime /var/lib/cma-transfer \
     && chown -R 10001:10001 /home/cma /var/lib/cma-runtime /var/lib/cma-transfer \
     && codex --version && codex-native --version && node --version && nyxid --version && gh --version \
+    && rm -rf /root/.codex/tmp && rm -f /root/.local/state/gh/device-id \
     && python -B /tmp/assert-no-private-keyrings.py
 WORKDIR /home/cma
 USER 10001:10001
