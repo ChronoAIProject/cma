@@ -256,54 +256,175 @@ async fn missed_refresh_is_rejected_before_any_stale_allocation() {
     durable::refuses_release_that_advances_after_cached_validation().await;
 }
 
-fn recording_pools(harness: &Harness, failures: &[&'static str]) -> Arc<Pools> {
-    let mut pools = pools(harness, failures);
-    Arc::get_mut(&mut pools).unwrap().released_selections = Some(Mutex::new(vec![]));
-    pools
-}
-
-fn released_worker(
-    harness: &Harness,
-    holder: &str,
-    pools: Arc<Pools>,
-    source: Arc<ControlledSource>,
-) -> Arc<SandboxWorker> {
-    let config = SandboxWorkerConfig::new(holder, "test", runtime_image(), harness.policy.clone())
-        .with_released_runtime(source);
-    worker_with_config(harness, pools, config)
-}
-
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn repository_qualified_default_agent_preserves_admitted_digest_through_first_allocation() {
+    use crate::sandbox::credential::{ManagedSandboxCredentials, SandboxCredentialCustody};
+    use crate::sandbox::worker_tests::base_credential_rotation::open_numbered_create_fixture;
+    use crate::store::{
+        CreateResult, LifecycleBehavior, LifecycleInput, MongoAgentLifecycleStore,
+        PublicRepositoryPin,
+    };
+    use layer2_core::profiles::private_sandbox_profile_id;
+    use layer2_core::profiles::store::SandboxProfileStore;
     use layer2_core::released_runtime::ReleasedLane;
+    use layer2_core::sandbox::binding::ProvidedCredential;
+    use layer2_core::sandbox::store::{
+        SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore,
+    };
+    use layer2_core::sandbox::SandboxCredentialSource;
 
+    let key = "fixture-repository-default-agent";
+    let url = "https://github.com/fixture-owner-38a7c31e/fixture-repository-38a7c31e";
     let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-    let created = harness.create().await;
-    assert_eq!(created.profile.content.runtime_image, None);
-    assert_eq!(created.lifecycle.runtime_image_origin, None);
-
+    let (database, store) = open_numbered_create_fixture().await;
+    let store = Arc::new(store);
+    let mut candidate = harness.create().await;
     let qualified = release(1, 'a');
     let advanced = release(2, 'b');
-    // The active Agent release already moved to `advanced`, while repository
-    // preflight qualified this operation against `qualified`.
-    harness.store.set_admitted_runtime_release(
-        created.id.clone(),
-        ReleasedRuntime {
-            revision: 0,
-            lane_revisions: None,
-            agent: qualified.agent.clone(),
-            machine: None,
-        },
-    );
-    let source = Arc::new(ControlledSource::new(advanced.clone()));
-    let pools = recording_pools(&harness, &[]);
-    let worker = released_worker(&harness, "worker-repo", pools.clone(), source.clone());
-
-    assert!(worker
-        .run_one(&created.id, start_time(&created))
+    let operations = MongoAgentLifecycleStore::open(&database).await.unwrap();
+    let CreateResult::Created(operation_id) = operations
+        .create(
+            &candidate.owner,
+            key,
+            LifecycleInput {
+                behavior: LifecycleBehavior::RepositoryChoice,
+                managed_agent_instructions: None,
+                setup_message: None,
+                request: serde_json::from_value(serde_json::json!({
+                    "name": "fixture repository",
+                    "initial_message": "inspect the fixture",
+                    "repository": {"url": url},
+                }))
+                .unwrap(),
+                resolved_image: Some(qualified.agent.clone()),
+                capacity: Some(layer3_adapter::SandboxCapacity {
+                    cpu_millis: candidate.profile.content.cpu_millis,
+                    memory_mib: candidate.profile.content.memory_mib,
+                }),
+                sandbox_availability: Default::default(),
+                capabilities: Vec::new(),
+                actor: None,
+            },
+        )
         .await
-        .unwrap());
-    let provisioned = harness.stored(&created.id).await;
+        .unwrap()
+    else {
+        panic!("expected a new repository operation");
+    };
+    let operation = operations.claim(&operation_id).await.unwrap().unwrap();
+    let lease = operation.lease().unwrap();
+    operations
+        .pin_public_repository(
+            &lease,
+            &PublicRepositoryPin {
+                url: url.into(),
+                commit: "a".repeat(40),
+            },
+        )
+        .await
+        .unwrap();
+    candidate.origin = SandboxOrigin::Lifecycle { operation_id };
+    candidate.profile.id =
+        private_sandbox_profile_id(&candidate.owner, &format!("agent-manager:{key}:sandbox"))
+            .unwrap();
+    let profiles = crate::store::MongoProfileStore::open(database.client(), database.name())
+        .await
+        .unwrap();
+    let policy = crate::profile_policy::profile_route_policy();
+    let published_at = layer2_core::now_rfc3339();
+    let draft = SandboxProfile {
+        internal: true,
+        availability: Default::default(),
+        id: candidate.profile.id.clone(),
+        owner: candidate.owner.clone(),
+        name: "fixture repository profile".into(),
+        description: String::new(),
+        visibility: ProfileVisibility::Private,
+        forked_from: None,
+        uses_count: 0,
+        draft: candidate.profile.content.clone(),
+        draft_version: 1,
+        created_at: published_at.clone(),
+        updated_at: published_at.clone(),
+        retired_at: None,
+    };
+    profiles
+        .create_sandbox_profile(draft.clone())
+        .await
+        .unwrap();
+    let profile = profiles
+        .ensure_initial_sandbox_profile(
+            &draft,
+            published_at,
+            policy.capacity_bounds,
+            policy.public_value_scanner.as_ref(),
+        )
+        .await
+        .unwrap();
+    candidate.profile = (&profile).into();
+    candidate
+        .work
+        .execution
+        .get_or_insert_with(Default::default);
+    assert_eq!(candidate.profile.content.runtime_image, None);
+    assert_eq!(candidate.lifecycle.runtime_image_origin, None);
+
+    let credential =
+        ProvidedCredential::new("nyx_fixture_repository_release_custody".into()).unwrap();
+    candidate.credential.source = SandboxCredentialSource::Provided {
+        key_sha256: credential.sha256(),
+    };
+    let material = ManagedSandboxCredentials::provided_material(
+        &candidate.id,
+        &candidate.owner,
+        &[],
+        &credential,
+    )
+    .unwrap();
+    let custody = store.create_credential_custody_fixture().await;
+    let id = candidate.id.clone();
+    let name = candidate.name.clone();
+    let at = layer2_core::now_rfc3339();
+    store
+        .admit_sandbox(
+            SandboxAdmission::new(
+                candidate,
+                SandboxAdmissionName::Allocate(name),
+                1,
+                at.clone(),
+            )
+            .unwrap()
+            .with_lifecycle_lease(&lease.token),
+        )
+        .await
+        .unwrap();
+    custody.insert(material).await.unwrap();
+    let ctx = store
+        .read_admitted_sandbox_operation(&id, layer2_core::sandbox_shard_id(id.as_str()))
+        .await
+        .unwrap()
+        .unwrap();
+    let source = Arc::new(ControlledSource::new(advanced.clone()));
+    let pools = recording_numbered_pools(&store, &[]);
+    let worker = numbered_released_worker(&harness, &store, &ctx, pools.clone(), source.clone());
+    let phases = store.sandbox_phases("provisioning");
+    let clock = || mongodb::bson::DateTime::now().timestamp_millis();
+    assert_eq!(
+        FencedTimeoutGuard::new(&phases, &clock)
+            .run(
+                &ctx,
+                worker.execute_cold_create_in_fixture_scope(&store, None, &custody, &ctx),
+                async |_| panic!("the original Agent release is qualified"),
+                async |receipt| store.commit_cold_create(&ctx, &custody, receipt, &at).await,
+                async |_: QuiescenceProof, _| panic!("Create should settle"),
+            )
+            .await
+            .unwrap(),
+        Outcome::Published,
+    );
+    let provisioned = store.get_sandbox(&id).await.unwrap().unwrap();
+    assert_eq!(provisioned.status, SandboxStatus::Active);
     assert_pin(&provisioned, &qualified);
     assert_eq!(provisioned.profile.content.runtime_image, None);
     assert_eq!(provisioned.lifecycle.runtime_image_origin, None);
@@ -317,9 +438,9 @@ async fn repository_qualified_default_agent_preserves_admitted_digest_through_fi
         *pools.released_selections.as_ref().unwrap().lock().unwrap(),
         [qualified.agent],
     );
-    // Home reservation used the admitted release directly without fencing against `advanced`.
     assert!(!source
         .take_calls()
         .iter()
         .any(|call| matches!(call, Call::RequireCurrent(_, _))));
+    database.drop().await.unwrap();
 }

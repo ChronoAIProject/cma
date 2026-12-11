@@ -1,14 +1,17 @@
 use super::*;
 use crate::sandbox::worker::fenced_timeout::{
-    Confirmed, FencedTimeoutGuard, OperationContext, Outcome, PhaseBError, QuiescenceProof,
+    Confirmed, ExecError, FencedTimeoutGuard, OperationContext, Outcome, PhaseBError,
+    QuiescenceProof,
 };
+use crate::sandbox::worker::native_create::ColdCreateReceipt;
 use crate::sandbox::worker_tests::execution_tests::k1_cold::ColdFixture;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-use mongodb::bson::doc;
+use mongodb::bson::{doc, DateTime};
+use std::{fmt::Debug, future::Future};
 use tokio::time::Instant;
 
 #[path = "native_create_retry_tests.rs"]
-mod native_create_retry_tests;
+pub(super) mod native_create_retry_tests;
 
 fn call_count(pools: &Pools, operation: &str) -> usize {
     pools
@@ -272,6 +275,36 @@ async fn assignment_dependency_and_identity_errors_return_without_polling_or_ado
         assert_eq!(fixture.read().await.lifecycle.home, Some(persisted));
         fixture.mongo.drop_database().await;
     }
+}
+
+async fn wait_for_assignment_observation<T: Debug>(
+    pools: &Pools,
+    execution: impl Future<Output = T>,
+) {
+    tokio::select! {
+        biased;
+        result = execution => panic!("Create exited before observing the pending Claim: {result:?}"),
+        observed = tokio::time::timeout(Duration::from_secs(10), pools.observed.notified()) => {
+            observed.expect("Create timed out before observing the pending Claim");
+        }
+    }
+}
+
+async fn run_assignment(
+    fixture: &ColdFixture,
+    phase_b: impl Future<Output = Result<ColdCreateReceipt, PhaseBError>>,
+) -> Result<Outcome, ExecError> {
+    let phases = fixture.mongo.store.sandbox_phases("provisioning");
+    let now_ms = || DateTime::now().timestamp_millis();
+    FencedTimeoutGuard::new(&phases, &now_ms)
+        .run::<_, QuiescenceProof>(
+            &fixture.context,
+            phase_b,
+            async |_| panic!("waiting for assignment must not exhaust Create"),
+            async |_| panic!("a pending Claim cannot publish Create"),
+            async |_, _| panic!("a pending Claim cannot roll back Create"),
+        )
+        .await
 }
 
 /// Persist the reservation and the first Claim through the same Home transitions
