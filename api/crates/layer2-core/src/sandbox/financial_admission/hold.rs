@@ -129,12 +129,24 @@ impl HoldIntent {
     }
 
     /// A later lease at the same financial revision supersedes its former timer.
-    pub fn matches_runtime(&self, sandbox: &super::super::Sandbox, current: &Self) -> bool {
+    pub fn matches_runtime(
+        &self,
+        sandbox: &super::super::Sandbox,
+        current: &Self,
+        now_ms: u64,
+    ) -> bool {
         self.sandbox_id == sandbox.id
             && self.owner == sandbox.owner
             && runtime_generation(sandbox) == Some(self.runtime_generation)
             && self.expected_sandbox_revision == sandbox.revision
-            && self == current
+            && match self.identity().map(|identity| identity.action) {
+                Some(HoldAction::Restrict) => self == current,
+                Some(HoldAction::Clear) => self == current && now_ms < self.valid_until_ms,
+                Some(HoldAction::ExpireLease(_)) => {
+                    current.expired_lease(now_ms).as_ref() == Some(self)
+                }
+                None => false,
+            }
     }
 }
 

@@ -43,7 +43,7 @@ async fn c6_handover_targets_the_current_runtime_and_preserves_retry_identity() 
     let restored: HoldIntent =
         serde_json::from_slice(&serde_json::to_vec(&intent).unwrap()).unwrap();
     for delivery in [intent.clone(), restored] {
-        assert!(delivery.matches_runtime(&sandbox, &intent));
+        assert!(delivery.matches_runtime(&sandbox, &intent, 90_000));
         assert_eq!(delivery.identity(), intent.identity());
         assert!(matches!(
             port.reconcile_financial_hold(delivery).await,
@@ -52,7 +52,7 @@ async fn c6_handover_targets_the_current_runtime_and_preserves_retry_identity() 
     }
     assert_eq!(port.0.lock().unwrap().len(), 2);
     sandbox.runtime.as_mut().unwrap().provision_generation = Some(2);
-    assert!(!intent.matches_runtime(&sandbox, &intent));
+    assert!(!intent.matches_runtime(&sandbox, &intent, 90_000));
     sandbox.owner = layer2_core::SubjectId::new("another-owner");
     assert!(HoldIntent::for_observation(&sandbox, &observation).is_none());
 }
@@ -72,6 +72,9 @@ fn c6_handover_same_revision_refresh_supersedes_the_earlier_expiry() {
     let eligible = HoldIntent::for_observation(&sandbox, &first).unwrap();
     assert!(eligible.expired_lease(119_999).is_none());
     let expiry = eligible.expired_lease(120_000).unwrap();
+    assert!(expiry.matches_runtime(&sandbox, &eligible, 120_000));
+    assert!(!expiry.matches_runtime(&sandbox, &eligible, 119_999));
+    assert!(!eligible.matches_runtime(&sandbox, &eligible, 120_000));
     assert_eq!(
         expiry.identity().unwrap().action,
         HoldAction::ExpireLease(120_000)
@@ -82,6 +85,6 @@ fn c6_handover_same_revision_refresh_supersedes_the_earlier_expiry() {
     };
     let refreshed = HoldIntent::for_observation(&sandbox, &second).unwrap();
     assert_eq!(refreshed.identity(), eligible.identity());
-    assert!(!expiry.matches_runtime(&sandbox, &refreshed));
+    assert!(!expiry.matches_runtime(&sandbox, &refreshed, 120_000));
     assert!(refreshed.expired_lease(120_000).is_none());
 }
