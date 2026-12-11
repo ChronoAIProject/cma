@@ -6,7 +6,7 @@ import { usePreparationProgress } from './preparationProgress';
 import { queueObservationRevision } from './queueObservationRevision';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useControllerMode } from './controllerMode';
-import { errorMessage } from './controllerError';
+import { agentReadRetryAt, errorMessage } from './controllerError';
 export { loadAgent, type ReadyAgent } from './loadAgent';
 import { CommandKeys, type CmaWebClient } from '../api/client';
 import type { AgentLiveEvent } from '../api/types';
