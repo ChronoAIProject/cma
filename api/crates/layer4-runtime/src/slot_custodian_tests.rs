@@ -249,3 +249,73 @@ fn immediate_request_ends_the_grace_period() {
         [libc::SIGCONT, libc::SIGTERM, libc::SIGKILL, libc::SIGKILL]
     );
 }
+
+/// A shell line that leaves `sleep` in a session of its own after its parent
+/// has exited, so only a subreaper can still reach it. The process records
+/// its PID in `$HOME/<record>` first.
+pub(crate) fn orphan(record: &str, ignore_term: bool) -> String {
+    let trap = if ignore_term { "trap \"\" TERM; " } else { "" };
+    format!(
+        "( setsid /bin/sh -c '{trap}echo \"$$\" > \"$HOME/{record}\"; exec sleep 600' \
+         </dev/null >/dev/null 2>&1 & )\n"
+    )
+}
+
+/// The live process holding `pid`, if any; an exited one is not live.
+pub(crate) fn observe(pid: i32) -> Option<ProcessRecord> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let record = crate::writer_process::parse_stat(pid, &stat).ok()?;
+    (!matches!(record.state, 'Z' | 'X')).then_some(record)
+}
+
+pub(crate) fn start_time(pid: i32) -> Option<u64> {
+    observe(pid).map(|record| record.started)
+}
+
+/// Whether the process observed as `(pid, started)` still runs. A process
+/// that reuses the PID has another start time.
+pub(crate) fn alive((pid, started): (i32, u64)) -> bool {
+    start_time(pid) == Some(started)
+}
+
+/// Wait up to two seconds for a process signalled elsewhere to end.
+pub(crate) async fn ended(identity: (i32, u64)) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while alive(identity) {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    true
+}
+
+/// The process that recorded its PID in `path`, once it has.
+pub(crate) async fn identity(path: &std::path::Path) -> (i32, u64) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let observed = std::fs::read_to_string(path)
+                .ok()
+                .and_then(|text| text.trim().parse::<i32>().ok())
+                .and_then(|pid| start_time(pid).map(|started| (pid, started)));
+            if let Some(identity) = observed {
+                return identity;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the test process recorded its PID")
+}
+
+/// SIGKILL the process observed as `(pid, started)`, never a later holder of
+/// its PID. `false` when it had already exited.
+pub(crate) fn kill_exact((pid, started): (i32, u64)) -> bool {
+    let Some(pin) = open_pidfd(pid).unwrap() else {
+        return false;
+    };
+    start_time(pid) == Some(started) && send_signal(&pin, libc::SIGKILL).unwrap()
+}
+
+#[path = "slot_custodian_bridge_tests.rs"]
+mod bridge;

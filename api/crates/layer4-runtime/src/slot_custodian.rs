@@ -204,4 +204,4 @@ fn send_signal(pidfd: &OwnedFd, signal: i32) -> io::Result<bool> {
 
 #[cfg(test)]
 #[path = "slot_custodian_tests.rs"]
-mod tests;
+pub(crate) mod tests;

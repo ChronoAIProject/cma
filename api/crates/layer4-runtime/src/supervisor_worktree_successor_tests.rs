@@ -58,7 +58,7 @@ pub(super) async fn serve_slot_fixture(
     }
 }
 
-async fn advance_slot_generation(
+pub(super) async fn advance_slot_generation(
     mut fixture: SlotFixture,
     start: impl std::ops::AsyncFn(RuntimeConfig) -> crate::failure::Result<Arc<Supervisor>>,
 ) -> SlotFixture {

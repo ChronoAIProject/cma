@@ -131,3 +131,23 @@ async fn v4_slot_linux_cgroup_kills_detached_session() {
         .verify_finality(true, Some(&cgroup))
         .await;
 }
+
+/// Mutation: let `close_slot` judge a cgroup slot by the custodian's status
+/// alone. The seal's cgroup kill ended the custodian with SIGKILL, so Stop
+/// would then refuse a slot that is provably empty.
+#[tokio::test]
+#[ignore = "requires a writable delegated Linux cgroup v2"]
+async fn v4_slot_cgroup_seal_then_stop_accepts_the_killed_custodian() {
+    let cgroup = SlotCgroup::create(&std::process::id().to_string(), "sealed", "slot-open")
+        .unwrap()
+        .expect("the qualification fixture must provide a delegated cgroup");
+    let slot = RunningSlot::new(Some(&cgroup), true);
+    let writer = slot.wait_for_writer(true).await;
+    let custodian = slot.custodian();
+    cgroup.kill().unwrap();
+    slot.bridge.seal_slot_ingress().await;
+    let closed = close_slot(&slot.bridge, Some(&cgroup)).await;
+    assert!(closed.is_ok(), "{closed:?}");
+    assert!(!alive(writer));
+    assert!(!alive(custodian));
+}
