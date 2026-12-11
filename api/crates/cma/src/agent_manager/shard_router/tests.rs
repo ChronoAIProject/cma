@@ -55,6 +55,17 @@ impl DispatchRouting {
             .unwrap();
         dispatch
     }
+
+    /// Dispatch straight from a multi-member router without coordinator
+    /// gating, so a test can publish placements that move buckets.
+    pub(crate) fn fixture_router(local: &str) -> (Arc<ShardRouter>, Self) {
+        let router = Arc::new(ShardRouter::new(local.into()));
+        let dispatch = Self {
+            source: DispatchMembership::Standalone,
+            router: router.clone(),
+        };
+        (router, dispatch)
+    }
 }
 
 #[test]

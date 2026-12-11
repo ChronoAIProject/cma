@@ -20,6 +20,7 @@ use crate::sandbox::worker::SandboxReceiverCustody;
 use crate::store::MongoSandboxStore;
 
 mod acquire;
+mod placement;
 mod provider_replay;
 mod reuse;
 pub(in crate::sandbox) use provider_replay::{
@@ -87,15 +88,6 @@ tokio::task_local! {
 }
 
 impl ReceiverScope {
-    fn placement_deadline(&self) -> Option<Instant> {
-        let view = self.routing.snapshot(Instant::now())?;
-        view.work_scope().filter(|scope| {
-            scope.member_instance_id == self.claim.lease.owner_member
-                && scope.accepts(&self.candidate)
-        })?;
-        Some(view.valid_until())
-    }
-
     fn accepts_placement(&self) -> bool {
         self.placement_deadline().is_some()
     }
@@ -145,10 +137,7 @@ impl ReceiverScope {
         let Some(view) = self.routing.snapshot(Instant::now()) else {
             return Ok(None);
         };
-        let Some(scope) = view
-            .work_scope()
-            .filter(|scope| scope.accepts(&self.candidate))
-        else {
+        let Some(scope) = view.work_scope().filter(|scope| self.holds_shard(scope)) else {
             return Ok(None);
         };
         if committed.sandbox_id != self.candidate.id
@@ -398,22 +387,17 @@ impl SandboxDispatchAuthority {
             }
             Some(effect.await)
         };
-        let placed = while_placed(
+        let placed = placement::while_held(
+            &mut revisions,
             || self.scope.placement_deadline(),
             RECEIVER_SCOPE.scope(self.scope.clone(), effect),
-        );
-        tokio::pin!(placed);
-        loop {
-            tokio::select! {
-                biased;
-                output = &mut placed => return output.flatten(),
-                changed = revisions.changed() => {
-                    if changed.is_err() || self.scope.placement_deadline().is_none() {
-                        return None;
-                    }
-                }
-            }
+        )
+        .await;
+        if placed.is_none() {
+            let current_revision = *revisions.borrow();
+            self.scope.placement_ended(current_revision);
         }
+        placed.flatten()
     }
 }
 
