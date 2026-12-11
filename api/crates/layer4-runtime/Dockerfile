@@ -250,6 +250,8 @@ RUN --mount=type=bind,source=api/crates/layer4-runtime/image/build-debian-openss
 
 # The NyxID CLI is published as a *-unknown-linux-gnu binary.
 FROM debian-snapshot AS runtime-system
+# Package hooks use the same clock as the OCI exporter (including fontconfig).
+ARG SOURCE_DATE_EPOCH
 ARG RUNTIME_DESKTOP=0
 RUN --mount=type=bind,source=api/crates/layer4-runtime/image/install-os.sh,target=/tmp/install-os.sh,readonly \
     --mount=type=bind,source=api/crates/layer4-runtime/image/normalize-machine-id.py,target=/tmp/normalize-machine-id.py,readonly \
@@ -579,6 +581,7 @@ RUN --mount=type=bind,source=api/crates/layer4-runtime/image/assert-no-private-k
     python3 -B /tmp/assert-no-private-keyrings.py /payload \
     && find /payload -exec touch -h -d '@0' '{}' +
 FROM omarchy-dependencies AS omarchy
+ARG SOURCE_DATE_EPOCH
 COPY --link --from=omarchy-tool-payload /payload/ /
 COPY --link --from=omarchy-tool-payload /provider-support/ /
 COPY --link --from=omarchy-tool-payload /provider-native/ /
@@ -591,6 +594,7 @@ RUN --mount=type=bind,source=api/crates/layer4-runtime/image/assert-no-private-k
     && mkdir -p /var/lib/cma-runtime /var/lib/cma-transfer \
     && chown -R 10001:10001 /home/cma /var/lib/cma-runtime /var/lib/cma-transfer \
     && codex --version && codex-native --version && node --version && nyxid --version && gh --version \
+    && rm -rf /root/.codex/tmp && rm -f /root/.local/state/gh/device-id \
     && python -B /tmp/assert-no-private-keyrings.py
 WORKDIR /home/cma
 USER 10001:10001

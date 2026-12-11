@@ -9,7 +9,7 @@ curl -fsSL https://go.dev/dl/go1.26.11.linux-amd64.tar.gz -o go.tar.gz
 echo '9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec  go.tar.gz' | sha256sum -c -
 tar xzf go.tar.gz
 export PATH="$build_dir/go/bin:$PATH" GOTOOLCHAIN=local CGO_ENABLED=0
-export GOPATH="$build_dir/modules" GOCACHE="$build_dir/cache"
+export GOPATH="$build_dir/modules" GOCACHE="$build_dir/cache" XDG_CONFIG_HOME="$build_dir/config"
 curl -fsSL https://github.com/charmbracelet/gum/archive/879f048103adf0214b85943b52d8d65b08d772c5.tar.gz -o gum.tar.gz
 echo '97a53dc52dd667bb6124051fe0e44bfe29740f1c9423eae40a326e17ba794ddd  gum.tar.gz' | sha256sum -c -
 mkdir gum
