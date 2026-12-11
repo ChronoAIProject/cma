@@ -462,8 +462,12 @@ fn prepare_parked_agent(
     at: &str,
 ) -> Result<SandboxLifecycleAgentMutation, ApplyError> {
     let mut agent = current.clone();
-    let mut logs = Vec::with_capacity(2);
+    let mut logs = Vec::with_capacity(3);
     logs.extend(agent.conversation.interrupt_active_turn());
+    // Nothing that only the outgoing runtime could settle stays open across the park.
+    agent.conversation.drop_unresolved_operation();
+    let first = agent.conversation.fail_interrupted_first_message(at);
+    logs.extend(first.map_err(|error| corrupt(error.to_string()))?);
     agent.conversation.turn_timeout = None;
     agent
         .transition(AgentStatus::Paused, at.to_owned(), None)
@@ -488,3 +492,7 @@ fn prepare_parked_agent(
         logs,
     })
 }
+
+#[cfg(test)]
+#[path = "admission_park_tests.rs"]
+mod park_tests;
