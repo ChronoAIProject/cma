@@ -6,6 +6,8 @@ import {
 import { focusPopup } from '../ui/focus/focusElement';
 import { savedConnection, saveLegacyConnection } from '../state/connections';
 import { createRequestCancellation } from '@cma/client';
+import { resourceScopeId, useResourceAuthority } from '../data/resourceQuery';
+import { useReadRuntime, watchRecovery } from '../data/readScheduler';
 import { useBootstrapMutation } from '../data/bootstrapMutation';
 import type { useConnectionWizardRead } from '../data/connections/transientRead';
 import { ConnectionWizardContent } from './ConnectionWizardContent';
@@ -48,6 +50,13 @@ export function ConnectionWizardSequence({
   readonly retryFloor: ReturnType<typeof useConnectionRetry>;
 }) {
   const key = JSON.stringify(target);
+  const readRuntime = useReadRuntime();
+  const { subject, epoch, enabled } = useResourceAuthority();
+  const viewer = subject ?? expectedOwner ?? null;
+  const publicBootstrap = viewer === null && target.type === 'launch';
+  const canCheck = publicBootstrap || (enabled && (!subject || subject === expectedOwner));
+  const policy = JSON.stringify({ forceSubscription, repositoryRecovery });
+  const identity = JSON.stringify([viewer, epoch, key, resourceScopeId(client), policy]);
   const check = useEffectEvent((active: Parameters<ConnectionClient['check']>[1]) =>
     read((signal) => client.check(target, active, signal)),
   );
@@ -193,6 +202,7 @@ export function ConnectionWizardSequence({
     popup.current = null;
   };
   useEffect(() => {
+    if (!canCheck) return;
     live.current = true;
     generation.current += 1;
     cancelled.current = false;
@@ -202,35 +212,26 @@ export function ConnectionWizardSequence({
     completed.current = false;
     forceDone.current = !forceSubscription;
     owner.current = expectedOwner;
-    let stopped = false;
-    let request: ReturnType<typeof read<ConnectionReport>> | undefined;
-    let timer: ReturnType<typeof setTimeout> | undefined;
     let failures = 0;
     let saved = savedConnection(key, recoveryEnabled);
-    const poll = async () => {
-      if (stopped || completed.current) return;
-      if (retryFloor.remaining() > 0) {
-        timer = setTimeout(() => void poll(), retryFloor.remaining());
-        return;
-      }
-      if (recovery.current !== null) {
-        timer = setTimeout(() => void poll(), POLL_MS);
-        return;
-      }
+    const wait = (next: number, failed = false) => ({ next, cooldown: next, failed });
+    const poll = async (signal: AbortSignal) => {
+      if (completed.current || cancelled.current) return;
+      if (retryFloor.remaining() > 0) return wait(retryFloor.remaining(), true);
+      if (recovery.current !== null) return wait(POLL_MS);
       try {
         // First establish the current owner before restoring browser recovery.
         const active = attempt.current ?? intentRecovery.pending;
-        request = check(active);
-        if (!request) {
-          timer = setTimeout(() => void poll(), POLL_MS);
-          return;
-        }
-        const result = await request.result;
-        if (stopped || cancelled.current) return;
-        if (request.cancelled || recovery.current !== null) {
-          timer = setTimeout(() => void poll(), POLL_MS);
-          return;
-        }
+        const request = check(active);
+        if (!request) return wait(POLL_MS);
+        const cancel = () => request.cancel();
+        signal.addEventListener('abort', cancel, { once: true });
+        const result = await request.result.finally(() =>
+          signal.removeEventListener('abort', cancel),
+        );
+        signal.throwIfAborted();
+        if (cancelled.current) return;
+        if (request.cancelled || recovery.current !== null) return wait(POLL_MS);
         if (owner.current !== undefined && result.owner !== owner.current)
           throw new Error('Your CMA account changed. Reopen this connection step to continue.');
         owner.current = result.owner;
@@ -250,8 +251,7 @@ export function ConnectionWizardSequence({
           sequence.current = !intentRecovery.needsResume;
           setRunning(sequence.current);
           setReport(result);
-          timer = setTimeout(() => void poll(), 0);
-          return;
+          return wait(0);
         }
         if (saved !== undefined) {
           const restore =
@@ -266,8 +266,7 @@ export function ConnectionWizardSequence({
           saved = undefined;
           if (restore) {
             setReport(result);
-            timer = setTimeout(() => void poll(), 0);
-            return;
+            return wait(0);
           }
         }
         // A sign-in started while this read was in flight; verify that exact intent next.
@@ -275,8 +274,7 @@ export function ConnectionWizardSequence({
           (attempt.current ?? intentRecovery.pending)?.intent_id !== active?.intent_id ||
           starting.current
         ) {
-          timer = setTimeout(() => void poll(), POLL_MS);
-          return;
+          return wait(POLL_MS);
         }
         failures = 0;
         setError(undefined);
@@ -337,11 +335,8 @@ export function ConnectionWizardSequence({
         if (attempt.current !== undefined && (popup.current === null || popup.current.closed))
           setBlocked(true);
       } catch (cause) {
-        if (stopped) return;
-        if (request?.cancelled) {
-          timer = setTimeout(() => void poll(), POLL_MS);
-          return;
-        }
+        signal.throwIfAborted();
+        if (cause instanceof DOMException && cause.name === 'AbortError') return wait(POLL_MS);
         if (recoveryEnabled) setReport(undefined);
         failures += 1;
         retryFloor.record(cause);
@@ -351,28 +346,41 @@ export function ConnectionWizardSequence({
             : 'The connection could not be verified. Please try again.',
         );
       }
-      if (!stopped) timer = setTimeout(() => void poll(), retryFloor.delay(failures));
+      return wait(retryFloor.delay(failures), failures > 0);
     };
-    void poll();
+    const checks = watchRecovery(
+      readRuntime,
+      {
+        identity: [
+          viewer,
+          epoch,
+          publicBootstrap ? 'auth' : 'manager',
+          publicBootstrap ? 'account' : 'connection',
+          key,
+          'connection-readiness',
+          identity,
+        ],
+        notBefore: Date.now() + retryFloor.remaining(),
+      },
+      poll,
+    );
     return () => {
       live.current = false;
       generation.current += 1;
-      stopped = true;
+      checks.dispose();
       startSession.reset();
       authorizeService.reset();
-      request?.cancel();
       recovery.current?.abort();
       recovery.current = null;
       recoveryPopup.current?.close();
       recoveryPopup.current = null;
-      clearTimeout(timer);
       intentRecovery.close();
       popup.current?.close();
       popup.current = null;
     };
     // The serialized target makes this lifecycle independent of parent renders.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, client, forceSubscription, expectedOwner, repositoryRecovery, retryFloor]);
+  }, [identity, canCheck, readRuntime, retryFloor]);
   const connect = () => {
     if (busy || starting.current || recovery.current !== null || report === undefined) return;
     cancelled.current = false;

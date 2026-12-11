@@ -61,6 +61,7 @@ it('waits for verified identity and scopes a personal wizard check', async () =>
   session.subject = 'viewer-b';
   session.signal = new AbortController().signal;
   mounted.rerender(view(true, 5));
+  await act(async () => {});
   expect(check).toHaveBeenCalledTimes(2);
   expect(mounted.queryClient.getQueryCache().getAll()[0]?.queryKey.slice(0, 2)).toEqual([
     'viewer-b',
@@ -84,6 +85,11 @@ it('keeps the public launch bootstrap available before a viewer is known', async
   );
   await act(async () => {});
   expect(onReady).toHaveBeenCalledExactlyOnceWith(report);
+  const queries = mounted.queryClient.getQueryCache().getAll();
+  expect(queries.map(({ queryKey }) => queryKey.slice(0, 5))).toEqual([
+    [null, 0, 'scheduled-read', 'auth', 'account'],
+  ]);
+  mounted.unmount();
   expect(mounted.queryClient.getQueryCache().getAll()).toEqual([]);
 });
 
