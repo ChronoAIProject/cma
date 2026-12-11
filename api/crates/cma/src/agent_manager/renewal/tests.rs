@@ -1,9 +1,11 @@
 use super::*;
 use layer2_core::agent_ownership::{
-    test_support::MemoryOwnershipStore, AgentPlacementTarget, HeartbeatError, Membership,
-    OwnershipLease, OwnershipStore, OwnershipToken, ParentPlacement, DEFAULT_MAX_OWNED_AGENTS,
+    test_support::MemoryOwnershipStore, AgentPlacementTarget, HeartbeatError, MaintenancePolicy,
+    Membership, OwnershipLease, OwnershipStore, OwnershipToken, ParentPlacement, RenewalBatch,
+    DEFAULT_MAX_OWNED_AGENTS,
 };
 use std::sync::atomic::AtomicUsize;
+use tokio::sync::oneshot;
 
 #[path = "containment_tests.rs"]
 mod containment;
@@ -14,6 +16,9 @@ struct DelayedStore {
     inner: Arc<MemoryOwnershipStore>,
     delay: Duration,
     heartbeat_delay_ms: AtomicUsize,
+    held_heartbeat: Mutex<Option<oneshot::Sender<(Membership, oneshot::Sender<Membership>)>>>,
+    held_batch:
+        Mutex<Option<oneshot::Sender<oneshot::Sender<Result<RenewalBatch, OwnershipError>>>>>,
     unavailable_heartbeats: AtomicUsize,
     calls: Mutex<BTreeMap<String, Vec<Instant>>>,
     heartbeat_starts: Mutex<Vec<Instant>>,
@@ -26,6 +31,8 @@ impl DelayedStore {
             inner: Arc::new(MemoryOwnershipStore::default()),
             delay,
             heartbeat_delay_ms: AtomicUsize::new(20),
+            held_heartbeat: Mutex::default(),
+            held_batch: Mutex::default(),
             unavailable_heartbeats: AtomicUsize::new(0),
             calls: Mutex::default(),
             heartbeat_starts: Mutex::default(),
@@ -100,6 +107,12 @@ impl DelayedStore {
             None => self.inner.heartbeat(id, draining).await?,
         };
         self.record_heartbeat_commit(id, &membership);
+        let held = self.held_heartbeat.lock().unwrap().take();
+        if let Some(entered) = held {
+            let (release, reply) = oneshot::channel();
+            entered.send((membership, release)).unwrap();
+            return Ok(reply.await.unwrap());
+        }
         Ok(membership)
     }
 
@@ -182,6 +195,25 @@ impl OwnershipStore for DelayedStore {
         self.record(token.agent_id.as_str());
         self.inner.renew(token).await
     }
+    fn supports_batch_renewal(&self) -> bool {
+        true
+    }
+    async fn renew_batch(&self, tokens: &[OwnershipToken]) -> Result<RenewalBatch, OwnershipError> {
+        let held = self.held_batch.lock().unwrap().take();
+        if let Some(entered) = held {
+            assert_eq!(tokens.len(), 1);
+            let (release, reply) = oneshot::channel();
+            entered.send(release).unwrap();
+            let result = reply.await.unwrap();
+            self.record("held batch returned");
+            return result;
+        }
+        let mut leases = Vec::new();
+        for token in tokens {
+            leases.push(self.renew(token).await?);
+        }
+        Ok(RenewalBatch::Committed(leases))
+    }
     async fn release(&self, token: &OwnershipToken) -> Result<(), OwnershipError> {
         self.inner.release(token).await
     }
@@ -208,20 +240,21 @@ impl OwnershipStore for DelayedStore {
 }
 
 async fn coordinator(store: Arc<DelayedStore>) -> Arc<OwnershipCoordinator> {
-    OwnershipCoordinator::register(
-        store,
-        Member {
-            instance_id: "manager".into(),
-            protocol: PROTOCOL_VERSION,
-            relay_address: "http://manager:8080".into(),
-            expires_at_ms: 0,
-            draining: false,
-            owned_agents: 0,
-            max_owned_agents: DEFAULT_MAX_OWNED_AGENTS,
-        },
-    )
-    .await
-    .unwrap()
+    OwnershipCoordinator::register(store, test_member())
+        .await
+        .unwrap()
+}
+
+fn test_member() -> Member {
+    Member {
+        instance_id: "manager".into(),
+        protocol: PROTOCOL_VERSION,
+        relay_address: "http://manager:8080".into(),
+        expires_at_ms: 0,
+        draining: false,
+        owned_agents: 0,
+        max_owned_agents: DEFAULT_MAX_OWNED_AGENTS,
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -463,6 +496,130 @@ async fn renewal_error_is_reported_after_its_failure_signal_started_drain() {
     assert!(logs.contains("during_drain=true"), "{logs}");
     assert!(!coordinator.is_ready());
     assert!(!owner.is_current());
+}
+
+#[tokio::test(start_paused = true)]
+async fn planned_stop_and_serving_expiry_preserve_the_first_outcome() {
+    for expiry_first in [false, true] {
+        let store = DelayedStore::new(Duration::ZERO);
+        let coord = OwnershipCoordinator::prepare_with_policy_options(
+            store.clone(),
+            test_member(),
+            false,
+            MaintenancePolicy::Legacy,
+            true,
+        );
+        coord.activate().await.unwrap();
+        let owner = coord
+            .acquire(&AgentId("owned".into()))
+            .await
+            .unwrap()
+            .unwrap();
+        let owner_until = owner.established_deadline().unwrap();
+        let manager = AgentManager::for_test(
+            coord.clone(),
+            Arc::new(layer2_core::sandbox::store::InMemorySandboxStore::default()),
+            Arc::new(LiveAgentRegistry::default()),
+        );
+        let confirmed = *manager.confirmed_ownership.lock().unwrap();
+        let mut membership = coord.subscribe_membership();
+        let member_until = confirmed_membership_view(&membership).1;
+        let mut failed = coord.failure_signal();
+        if expiry_first {
+            // The established member deadline must win over the store call timeout.
+            tokio::time::sleep_until(
+                member_until - Duration::from_millis(HEARTBEAT_INTERVAL_MS + 100),
+            )
+            .await;
+        }
+        let (entered, held) = oneshot::channel();
+        *store.held_heartbeat.lock().unwrap() = Some(entered);
+        let running = spawn(&manager);
+        let (receipt, release) = held.await.unwrap();
+        assert_eq!(store.heartbeat_commits(), 1);
+        assert!(coord.is_ready());
+        if expiry_first {
+            tokio::time::sleep_until(member_until).await;
+            failed.wait_for(|failed| *failed).await.unwrap();
+            assert!(!coord.is_draining());
+            coord.stop_admission();
+            assert_eq!(running.await.unwrap(), Err(()));
+            assert!(manager.failed_by_expiry.load(Ordering::Acquire));
+            assert!(owner.established_deadline().is_none());
+        } else {
+            // Both the successful reply and the stop observer are ready on the same poll.
+            coord.stop_admission();
+            assert!(matches!(
+                *membership.borrow_and_update(),
+                MembershipUpdate::Unavailable { .. }
+            ));
+            release.send(receipt).unwrap();
+            assert_eq!(running.await.unwrap(), Ok(()));
+            assert!(!*failed.borrow());
+            assert!(!membership.has_changed().unwrap());
+            assert_eq!(owner.established_deadline(), Some(owner_until));
+        }
+        assert_eq!(*manager.confirmed_ownership.lock().unwrap(), confirmed);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn membership_expiry_precedes_a_simultaneous_batch_error_without_stop() {
+    for policy in [
+        MaintenancePolicy::Legacy,
+        MaintenancePolicy::ContainFailures,
+    ] {
+        for response in [
+            Err(OwnershipError::Invalid("rejected batch".into())),
+            Err(OwnershipError::IncompatibleProtocol),
+            Ok(RenewalBatch::Committed(Vec::new())), // Omits the one submitted token.
+        ] {
+            let store = DelayedStore::new(Duration::ZERO);
+            let coord = OwnershipCoordinator::prepare_with_policy_options(
+                store.clone(),
+                test_member(),
+                false,
+                policy,
+                true,
+            );
+            coord.activate().await.unwrap();
+            let owner = coord
+                .acquire(&AgentId("owned".into()))
+                .await
+                .unwrap()
+                .unwrap();
+            let manager = AgentManager::for_test(
+                coord.clone(),
+                Arc::new(layer2_core::sandbox::store::InMemorySandboxStore::default()),
+                Arc::new(LiveAgentRegistry::default()),
+            );
+            let (heartbeat, held_heartbeat) = oneshot::channel();
+            let (batch, held_batch) = oneshot::channel();
+            *store.held_heartbeat.lock().unwrap() = Some(heartbeat);
+            *store.held_batch.lock().unwrap() = Some(batch);
+            let running = spawn(&manager);
+            let (mut receipt, release) = held_heartbeat.await.unwrap();
+            receipt.members[0].expires_at_ms = receipt.now_ms + 500;
+            release.send(receipt).unwrap();
+
+            let release = held_batch.await.unwrap();
+            let member_until = confirmed_membership_view(&coord.subscribe_membership()).1;
+            assert!(coord.is_ready());
+            assert!(owner.established_deadline().unwrap() > member_until);
+            // On this single thread advance moves the clock before yielding.
+            // The ready store reply and member expiry reach the same supervisor poll.
+            release.send(response).unwrap();
+            tokio::time::advance(member_until - Instant::now()).await;
+
+            assert_eq!(running.await.unwrap(), Err(()));
+            assert_eq!(store.calls.lock().unwrap()["held batch returned"].len(), 1);
+            assert!(!coord.is_draining());
+            assert!(coord.membership_expired());
+            assert!(*coord.failure_signal().borrow());
+            // The real supervisor sets this only for Stale at an expired membership.
+            assert!(manager.failed_by_expiry.load(Ordering::Acquire));
+        }
+    }
 }
 
 #[tokio::test(start_paused = true)]
