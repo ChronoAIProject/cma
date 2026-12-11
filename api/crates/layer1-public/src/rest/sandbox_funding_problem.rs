@@ -6,6 +6,8 @@ use axum::{
 use layer2_core::sandbox::financial_admission::FinancialAdmissionError;
 use serde_json::json;
 
+pub(super) const PRIVATE_NO_STORE: &str = "private, no-store";
+
 pub(crate) fn from_admission(error: FinancialAdmissionError) -> Response {
     let code = error.code();
     match error {
@@ -60,7 +62,7 @@ pub fn unavailable() -> Response {
 pub(super) fn private_no_store(mut response: Response) -> Response {
     response.headers_mut().insert(
         header::CACHE_CONTROL,
-        HeaderValue::from_static("private, no-store"),
+        HeaderValue::from_static(PRIVATE_NO_STORE),
     );
     response.headers_mut().remove(header::ETAG);
     response
