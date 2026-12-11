@@ -1,7 +1,8 @@
-import { QueryClientProvider } from '@tanstack/react-query';
-import { useState, type ReactNode } from 'react';
+import { QueryClientContext, QueryClientProvider } from '@tanstack/react-query';
+import { useContext, useLayoutEffect, useState, type ReactNode } from 'react';
 import { clearAuthorizedRetries } from './authorizedRetry';
 import { createQueryClient } from './queryClient';
+import { queryReadRuntime, registerReadAuthority, type ReadRuntime } from './readRuntime';
 import {
   QueryAuthorityEpoch,
   QueryIdentity,
@@ -17,7 +18,9 @@ export function QueryIdentityProvider({
   readonly epoch: number;
   readonly children: ReactNode;
 }) {
-  const [client] = useState(createQueryClient);
+  const inherited = useContext(QueryClientContext);
+  const [fallback] = useState(() => (inherited ? undefined : createQueryClient()));
+  const client = inherited ?? fallback!;
   const session = useQuerySession();
   const authority = useQueryIdentity(
     client,
@@ -25,6 +28,17 @@ export function QueryIdentityProvider({
     session.signal,
     session.ready,
     clearAuthorizedRetries,
+  );
+
+  useLayoutEffect(
+    () =>
+      registerReadAuthority(queryReadRuntime(client), {
+        viewer: session.subject,
+        epoch,
+        signal: session.signal,
+        canRead: authority.canRead,
+      }),
+    [client, epoch, session.subject, session.signal, authority],
   );
 
   return (
@@ -36,4 +50,15 @@ export function QueryIdentityProvider({
       </QueryIdentityReady>
     </QueryClientProvider>
   );
+}
+
+/** Mount the shared query client above the existing authentication provider. */
+export function ReadRuntimeProvider({
+  runtime,
+  children,
+}: {
+  readonly runtime: ReadRuntime;
+  readonly children: ReactNode;
+}) {
+  return <QueryClientProvider client={runtime.queryClient}>{children}</QueryClientProvider>;
 }
