@@ -88,7 +88,7 @@
   align-self: flex-start;
   max-width: calc(100% - 2 * var(--tab-inset));
   margin-inline: var(--tab-inset);
-  padding: var(--space-1);
+  padding: 4px;
   border: 1px solid var(--dsw-alias-border-l2);
 }
 
