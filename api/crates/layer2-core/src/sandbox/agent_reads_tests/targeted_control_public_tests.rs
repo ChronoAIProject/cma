@@ -1,7 +1,7 @@
 use super::*;
 use crate::sandbox::financial_admission::{
     test_support::{restricted, ScriptedStanding},
-    SpendingAction,
+    FinancialAdmissionError, SpendingAction,
 };
 
 #[tokio::test]
@@ -144,27 +144,39 @@ async fn targeted_allow_requires_standing_while_deny_and_cancel_do_not() {
             request.expected_agent_revision = agent.revision;
         }
         request.command = command;
-        let unavailable = crate::sandbox::financial_admission::FinancialAdmissionError::Unavailable;
-        let standing = Arc::new(ScriptedStanding::new(paid.then_some(Err(unavailable))));
-        let service = service.with_financial_admission(Some(standing.clone()));
-        let result = service
-            .admit_targeted_control(
-                &context("owner"),
-                "selected-credential",
-                CommandSubmissionSource::Api,
-                request,
-            )
-            .await;
-        if paid {
-            assert!(matches!(
-                result,
-                Err(CommandAdmissionError::Input(
-                    crate::sandbox::AgentOperationError::Financial(_)
-                ))
-            ));
-            standing.assert_calls(&[(SubjectId::new("owner"), SpendingAction::ContinueCompute)]);
+        let failures = [restricted(), FinancialAdmissionError::Unavailable];
+        let decisions = if paid {
+            failures.iter().cloned().map(Err).chain([Ok(())]).collect()
         } else {
-            result.unwrap();
+            Vec::new()
+        };
+        let standing = Arc::new(ScriptedStanding::new(decisions));
+        let service = service.with_financial_admission(Some(standing.clone()));
+        let owner = context("owner");
+        let source = CommandSubmissionSource::Api;
+        let admit = || {
+            service.admit_targeted_control(&owner, "selected-credential", source, request.clone())
+        };
+        if paid {
+            for failure in failures {
+                assert!(matches!(
+                    admit().await,
+                    Err(CommandAdmissionError::Input(
+                        crate::sandbox::AgentOperationError::Financial(error)
+                    )) if error == failure
+                ));
+                assert!(service
+                    .lookup_targeted_control(&owner, "selected-credential", source, request.clone())
+                    .await
+                    .unwrap()
+                    .is_none());
+            }
+            let accepted = admit().await.unwrap();
+            assert_eq!(admit().await.unwrap(), accepted);
+            let expected = (SubjectId::new("owner"), SpendingAction::ContinueCompute);
+            standing.assert_calls(&[expected.clone(), expected.clone(), expected]);
+        } else {
+            admit().await.unwrap();
             standing.assert_calls(&[]);
         }
     }
@@ -173,8 +185,10 @@ async fn targeted_allow_requires_standing_while_deny_and_cancel_do_not() {
 #[tokio::test]
 async fn interrupting_message_requires_standing_before_the_cancel_is_reserved() {
     let (_store, service, _, request) = fixture().await;
-    let refusal = restricted();
-    let standing = Arc::new(ScriptedStanding::new([Err(refusal.clone()), Ok(())]));
+    let refusals = [restricted(), FinancialAdmissionError::Unavailable];
+    let standing = Arc::new(ScriptedStanding::new(
+        refusals.iter().cloned().map(Err).chain([Ok(())]),
+    ));
     let service = service.with_financial_admission(Some(standing.clone()));
     let owner = context("owner");
     let source = CommandSubmissionSource::Api;
@@ -185,15 +199,22 @@ async fn interrupting_message_requires_standing_before_the_cancel_is_reserved() 
         text: "synthetic input".into(),
         idempotency_key: request.idempotency_key.clone(),
     };
-    assert!(
-        matches!(service.interrupt_with_message(&owner, "selected-credential", source, pair.clone()).await,
-        Err(TargetedControlError::Admission(CommandAdmissionError::Input(crate::sandbox::AgentOperationError::Financial(error)))) if error == refusal)
-    );
-    assert!(service
-        .lookup_targeted_control(&owner, "selected-credential", source, request)
-        .await
-        .unwrap()
-        .is_none());
+    for refusal in refusals {
+        let result = service
+            .interrupt_with_message(&owner, "selected-credential", source, pair.clone())
+            .await;
+        assert!(matches!(
+            result,
+            Err(TargetedControlError::Admission(CommandAdmissionError::Input(
+                crate::sandbox::AgentOperationError::Financial(error)
+            ))) if error == refusal
+        ));
+        assert!(service
+            .lookup_targeted_control(&owner, "selected-credential", source, request.clone())
+            .await
+            .unwrap()
+            .is_none());
+    }
     let accepted = service
         .interrupt_with_message(&owner, "selected-credential", source, pair.clone())
         .await
@@ -204,6 +225,7 @@ async fn interrupting_message_requires_standing_before_the_cancel_is_reserved() 
         .unwrap();
     assert_eq!(accepted, replay);
     standing.assert_calls(&[
+        (SubjectId::new("owner"), SpendingAction::ContinueCompute),
         (SubjectId::new("owner"), SpendingAction::ContinueCompute),
         (SubjectId::new("owner"), SpendingAction::ContinueCompute),
     ]);

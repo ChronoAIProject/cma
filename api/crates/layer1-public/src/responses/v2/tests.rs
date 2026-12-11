@@ -9,6 +9,8 @@ mod page_tests;
 mod read_concealment_tests;
 #[path = "replay_tests.rs"]
 mod replay_tests;
+#[path = "sandbox_funding_tests.rs"]
+mod sandbox_funding_tests;
 #[path = "shared_tests.rs"]
 mod shared_tests;
 #[path = "submission_admission_tests.rs"]
