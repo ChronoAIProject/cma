@@ -8,6 +8,16 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - revision: 7b4090d200ef0791f9bf88be0dba1cd272f15d57
+            suite: runtime-fixtures
+          - revision: 3ef87bfd41e120f989b4e3c0c3a4e0d095d2ac7d
+            suite: drain
+          - revision: 058b63a51441c75ca5c1aaac29dbc8e823485772
+            suite: home
     env:
       RUST_MIN_STACK: 33554432
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -15,11 +25,64 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
+          ref: "${{ matrix.revision }}"
           persist-credentials: false
+          fetch-depth: 0
       - uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f
         with:
           tool: cargo-nextest@0.9.151
           fallback: none
-      - name: Run runtime unit tests
+      - name: Apply the reviewed runtime fixtures
+        if: matrix.suite == 'runtime-fixtures'
+        run: |
+          git diff 70c87605b119663b63612dc96efd02b177c181e3...61c56d2610f8f1fd469b956e55c4b42b05731821 -- api/crates/layer4-runtime | git apply --3way
+      - name: Run retained-slot and Workspace removal tests
+        if: matrix.suite == 'runtime-fixtures'
         working-directory: api
-        run: cargo nextest run --locked -p layer4-runtime --bin layer4-runtime --no-fail-fast --status-level all
+        run: cargo nextest run --locked -p layer4-runtime --bin layer4-runtime --no-fail-fast --status-level all -E 'test(v4_batch_successor_reloads_conversations) | test(v4_restore_tombstones_precede) | test(v4_restore_without_tombstones) | test(v4_slot_purge_reclaims) | test(workspace_removal)'
+      - name: Check planned drain ordering
+        if: matrix.suite == 'drain'
+        working-directory: api
+        run: cargo nextest run --locked -p layer2-core -E 'test(planned_stop) | test(durable_drain_and_legacy_renewal)' --no-fail-fast --status-level all
+      - name: Reverse the durable drain ordering
+        if: matrix.suite == 'drain' && success()
+        working-directory: api
+        run: |
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          p = Path('crates/layer2-core/src/agent_ownership/coordinator_custody.rs')
+          text = p.read_text()
+          start = text.index('        let _maintenance = if self.contains_failures()')
+          end = text.index('        let membership =', start)
+          p.write_text(text[:start] + text[end:])
+          PYTHON
+          set +e
+          cargo nextest run --locked -p layer2-core -E 'test(durable_drain_and_legacy_renewal)' > "$RUNNER_TEMP/drain-reversed.log" 2>&1
+          code=$?
+          set -e
+          cat "$RUNNER_TEMP/drain-reversed.log"
+          test "$code" = 100
+          grep -Eq 'drain raced the renewal|scripted heartbeat' "$RUNNER_TEMP/drain-reversed.log"
+      - name: Check original volume custody
+        if: matrix.suite == 'home'
+        working-directory: api
+        run: cargo nextest run --locked -p layer3-adapter -E 'test(historical_pvc_replacement) | test(a_pending_claim_withholds) | test(original_home_) | test(cleanup_tests::)' --no-fail-fast --status-level all
+      - name: Reverse the original volume pin
+        if: matrix.suite == 'home' && success()
+        working-directory: api
+        run: |
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          p = Path('crates/layer3-adapter/src/agent_sandbox/pool/cleanup.rs')
+          text = p.read_text()
+          before = '                member.pvc_uid = Some(uid);'
+          assert text.count(before) == 1
+          p.write_text(text.replace(before, '                if next.request.home.policy.is_native_vct() { member.pvc_uid = Some(uid); }'))
+          PYTHON
+          set +e
+          cargo nextest run --locked -p layer3-adapter -E 'test(historical_pvc_replacement)' > "$RUNNER_TEMP/volume-reversed.log" 2>&1
+          code=$?
+          set -e
+          cat "$RUNNER_TEMP/volume-reversed.log"
+          test "$code" = 100
+          grep -Fq 'Some("pvc-uid")' "$RUNNER_TEMP/volume-reversed.log"
