@@ -29,23 +29,31 @@ export function useSandboxActionObservation(
     }),
     activity: 'pending',
   });
-  const [checkedReceipt, setCheckedReceipt] = useState<string>();
+  const [receiptRead, setReceiptRead] = useState<{
+    key: string;
+    startedAt: number;
+    checked: boolean;
+  }>();
   const verify = useEffectEvent((signal: AbortSignal) => {
-    const checked = () => {
-      if (!signal.aborted) setCheckedReceipt(request.key);
+    const basis = { key: request.key, startedAt: Date.now() };
+    const checked = (confirmed: boolean) => {
+      if (!signal.aborted) setReceiptRead({ ...basis, checked: confirmed });
     };
-    // The shared observer delivers failures and their retry floor.
-    void readFresh(signal).then(checked, checked);
+    // A refused dispatch can leave an otherwise ready cache sample untouched.
+    void readFresh(signal).then(
+      () => checked(true),
+      () => checked(false),
+    );
   });
   useEffect(() => {
     if (!observing) return;
     const lifetime = new AbortController();
-    void verify(lifetime.signal);
+    verify(lifetime.signal);
     return () => lifetime.abort();
   }, [observing, request.key]);
 
   useEffect(() => {
-    if (!observing || checkedReceipt !== request.key) return;
+    if (!observing || receiptRead?.key !== request.key) return;
     const settle = (complete: boolean) => {
       setFinished(true);
       onSettled(complete);
@@ -72,7 +80,12 @@ export function useSandboxActionObservation(
       }
       return;
     }
-    if (observation.kind !== 'ready') return;
+    if (
+      observation.kind !== 'ready' ||
+      observation.refreshing ||
+      (!receiptRead.checked && (observation.result.observedAt ?? 0) <= receiptRead.startedAt)
+    )
+      return;
     const sandbox = observation.result.value;
     if (
       sandbox.status === (resume ? 'active' : 'paused') &&
@@ -109,7 +122,7 @@ export function useSandboxActionObservation(
     }
   }, [
     observing,
-    checkedReceipt,
+    receiptRead,
     observation,
     onNavigate,
     onSettled,

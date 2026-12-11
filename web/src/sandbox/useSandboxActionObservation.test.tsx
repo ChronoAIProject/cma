@@ -1,6 +1,10 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
+import { sandboxLifecycleRead } from '../data/resourceAccess';
+import { createReadRuntime } from '../data/readRuntime';
+import { readOnce } from '../data/readScheduler';
+import { renderWithQueryClient } from '../test/query';
 import { agentClient } from '../test/agent';
 import { sandboxFixture } from '../test/hierarchy';
 import { invalidateToasts, setToastScope } from '../state/toasts';
@@ -136,4 +140,36 @@ it('cannot republish after a superseding scope withdraws the old operation', asy
   act(() => setToastScope({ ...scope, stateRevision: 'superseded' }));
   await act(async () => resolve(sandboxFixture('paused')));
   expect(screen.getByRole('status')).toBeEmptyDOMElement();
+});
+
+it('waits for a new observation when a cached terminal state precedes a hidden receipt', async () => {
+  const runtime = createReadRuntime();
+  const sandbox = sandboxFixture('paused');
+  const readSandbox = vi.fn(async () => sandbox);
+  const client = agentClient({ readSandbox });
+  await readOnce(
+    runtime,
+    sandboxLifecycleRead({
+      client,
+      sandboxId: sandbox.id,
+      viewer: scope.viewerId,
+      epoch: scope.authEpoch,
+      enabled: true,
+    }),
+  );
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  const settled = vi.fn();
+  renderWithQueryClient(
+    <SandboxActionObservation client={client} request={request} enabled onSettled={settled} />,
+    { queryClient: runtime.queryClient },
+  );
+  await tick();
+  expect(readSandbox).toHaveBeenCalledTimes(1);
+  expect(settled).not.toHaveBeenCalled();
+  await tick(1);
+  hidden.mockReturnValue(false);
+  fireEvent(document, new Event('visibilitychange'));
+  await tick();
+  expect(readSandbox).toHaveBeenCalledTimes(2);
+  expect(settled).toHaveBeenCalledExactlyOnceWith(true);
 });
