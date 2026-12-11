@@ -18,15 +18,18 @@ type ControlEvidence =
 
 export type StopRequestState = 'stopping' | 'checking-request';
 
+const failedDelivery = ({ status }: V2CommandStatus) =>
+  status === 'failed' || status === 'cancelled';
+
 function notice(command: V2CommandStatus, interruption: boolean): string | undefined {
   // Successful delivery is reflected by the conversation; keep only actionable status.
   if (command.status === 'completed') return undefined;
   if (interruption) {
-    return command.status === 'failed' || command.status === 'cancelled'
+    return failedDelivery(command)
       ? 'The current turn could not be stopped. Your new message is saved; check the conversation before retrying.'
       : 'Stopping the current turn…';
   }
-  if (command.status === 'failed' || command.status === 'cancelled')
+  if (failedDelivery(command))
     return 'Your response action could not be delivered. Review the conversation before requesting another action.';
   return command.status === 'queued'
     ? 'Your response action is queued.'
@@ -147,7 +150,8 @@ export function useControlStatus(
     let fastUntil: number | undefined;
     let earlyRead: { ordinaryAt: number; expiresAt: number } | undefined;
     let started = false;
-    const observer = watchRecovery<ControlEvidence>(
+    let recheckFailedStop = false;
+    const observer: ReturnType<typeof watchRecovery> = watchRecovery<ControlEvidence>(
       readRuntime,
       {
         identity: [
@@ -164,6 +168,7 @@ export function useControlStatus(
         onHidden: () => {
           fastUntil = undefined;
           if (earlyRead) earlyRead = { ...earlyRead, expiresAt: 0 };
+          if (recheckFailedStop) observer.refresh('foreground');
         },
       },
       async (signal, publish, evidence) => {
@@ -176,9 +181,9 @@ export function useControlStatus(
             intent.cancel &&
             evidence?.kind === 'command' &&
             evidence.key === key &&
-            (evidence.command.status === 'failed' || evidence.command.status === 'cancelled')
+            failedDelivery(evidence.command)
           ) {
-            await session.authorize(signal);
+            await session.authorizeForeground(readRuntime, authorityContext.epoch, signal);
             return { cooldown: 0 };
           }
           const target = intent.cancel ? { ...intent, journal: session.journal } : undefined;
@@ -222,13 +227,9 @@ export function useControlStatus(
           )
             throw new Error('The action receipt changed its conversation target.');
           publish({ kind: 'command', key: intent.key, command });
-          if (commandIsTerminal(command)) {
-            // Failed Stop keeps an explicit status check available. Its receipt
-            // needs foreground authority even though automatic polling is done.
-            return intent.cancel && (command.status === 'failed' || command.status === 'cancelled')
-              ? { cooldown: 0 }
-              : undefined;
-          }
+          // The retained failed Stop needs foreground authority without another receipt read.
+          if (commandIsTerminal(command))
+            return intent.cancel && failedDelivery(command) ? { cooldown: 0 } : undefined;
           failures = 0;
           // An extra probe leaves the ordinary deadline and progress baseline intact.
           const remaining = fastAttempt ? fastAttempt.ordinaryAt - Date.now() : 0;
@@ -295,12 +296,13 @@ export function useControlStatus(
         }
         const { command } = evidence;
         if (command.turn_sequence !== null && command.turn_sequence !== intent.turnSequence) return;
+        recheckFailedStop = intent.cancel && failedDelivery(command);
         setResult({
           session,
           id: commandId,
           key: actionKey,
           text: notice(command, intent.interruption),
-          failed: command.status === 'failed' || command.status === 'cancelled',
+          failed: failedDelivery(command),
           delivered:
             command.status === 'completed' &&
             command.turn_sequence === intent.turnSequence &&

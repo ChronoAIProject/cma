@@ -95,20 +95,24 @@ export class AgentV2Session {
   }
 
   async authorizeReplay(runtime: ReadRuntime, epoch: number, signal: AbortSignal) {
-    const { provider, after } = foregroundAccount(runtime);
     const previous = this.lastReplay;
     this.lastReplay = { epoch, at: Date.now() };
-    if (!provider || previous?.epoch !== epoch || previous.at >= after)
-      return this.authorize(signal);
-    const identity = [
+    return previous?.epoch === epoch && previous.at < foregroundAccount(runtime).after
+      ? this.authorizeForeground(runtime, epoch, signal)
+      : this.authorize(signal);
+  }
+
+  async authorizeForeground(runtime: ReadRuntime, epoch: number, signal: AbortSignal) {
+    const { provider, after } = foregroundAccount(runtime);
+    if (!provider) return this.authorize(signal);
+    const authority = readAuthority(runtime, [
       this.owner,
       epoch,
       'responses',
       'agent',
       this.journal.agentId,
       'replay',
-    ] as const;
-    const authority = readAuthority(runtime, identity);
+    ]);
     if (!authority.canRead()) throw new DOMException('Read unavailable', 'AbortError');
     await this.checkIdentity(currentTransportUser(provider, after), signal);
     if (!authority.canRead()) throw new DOMException('Read unavailable', 'AbortError');

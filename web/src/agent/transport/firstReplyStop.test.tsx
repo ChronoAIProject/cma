@@ -1,13 +1,18 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../../api/context';
+import { watchCurrentAccount } from '../../auth/retryMetadata';
+import type { AuthProvider } from '../../auth/types';
 import { connectionClient } from '../../connections/client';
+import { bindAuthRuntime, createReadRuntime, registerReadAuthority } from '../../data/readRuntime';
 import { AGENT_DETAIL } from '../../test/agent';
+import { renderWithQueryClient } from '../../test/query';
 import { accessRequests } from '../accessRequests';
 import { AgentSurface } from '../AgentSurface';
 import { useAgentController } from '../controller';
 import { binding, cursor, harness, incarnation, item, json, page } from './controller.fixture';
-import { observation } from './controls.fixture';
+import { commandStatus, observation } from './controls.fixture';
+import { useControlStatus } from './controlStatus';
 import { deferred } from './load.test.fixture';
 
 const agentId = 'agt_1';
@@ -60,6 +65,91 @@ afterEach(() => {
   vi.restoreAllMocks();
   sessionStorage.clear();
 });
+
+it.each(['alice', 'another-account'])(
+  'checks the account once on return for a failed Stop with account %s',
+  async (nextAccount) => {
+    const h = harness();
+    const session = await h.client.agentTransport!.open(agentId);
+    const intent = session!.journal.retainControl({
+      key: 'failed-stop',
+      responseId: 'resp_1',
+      commandId: null,
+      body: { turn_sequence: 1, expected_agent_revision: 10, command: { type: 'cancel' } },
+    });
+    session!.journal.acceptedControl(intent.key, 'cmd_control');
+    h.command.mockResolvedValue(
+      json({
+        ...commandStatus(null),
+        status: 'failed',
+        failure: 'runtime_lost',
+        delivery: 'runtime_lost',
+      }),
+    );
+    const verified = (id: string) => ({
+      status: 'authenticated' as const,
+      user: { id, handle: 'Fixture', capabilities: [], visitor: false },
+    });
+    const reply = deferred<ReturnType<typeof verified>>();
+    const provider: AuthProvider = {
+      current: vi.fn().mockResolvedValueOnce(verified('alice')).mockReturnValue(reply.promise),
+      signIn: vi.fn(),
+      signOut: vi.fn(),
+    };
+    const runtime = createReadRuntime();
+    bindAuthRuntime(provider, runtime);
+    const release = registerReadAuthority(runtime, {
+      viewer: 'alice',
+      epoch: 0,
+      canRead: () => true,
+    });
+    const changed = vi.fn(() => true);
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    const account = watchCurrentAccount(runtime, provider, vi.fn());
+    function View() {
+      const { presentation } = useControlStatus(
+        session,
+        {
+          responseId: 'resp_1',
+          commandId: 'cmd_input',
+          turnSequence: 1,
+        },
+        changed,
+      );
+      return <output>{presentation?.phase}</output>;
+    }
+    const view = renderWithQueryClient(<View />, { queryClient: runtime.queryClient });
+    try {
+      await screen.findByText('delivery-failed');
+      expect(h.command).toHaveBeenCalledOnce();
+      expect(provider.current).toHaveBeenCalledOnce();
+      hidden.mockReturnValue(true);
+      fireEvent(document, new Event('visibilitychange'));
+      expect(provider.current).toHaveBeenCalledOnce();
+      hidden.mockReturnValue(false);
+      fireEvent(document, new Event('visibilitychange'));
+      await waitFor(() => expect(provider.current).toHaveBeenCalledTimes(2));
+      expect(screen.getByText('delivery-failed')).toBeInTheDocument();
+      await act(async () => reply.resolve(verified(nextAccount)));
+      if (nextAccount === 'alice') {
+        expect(changed).not.toHaveBeenCalled();
+        expect(screen.getByText('delivery-failed')).toBeInTheDocument();
+      } else {
+        await waitFor(() => expect(changed).toHaveBeenCalledOnce());
+        expect(screen.queryByText('delivery-failed')).not.toBeInTheDocument();
+      }
+      expect(provider.current).toHaveBeenCalledTimes(2);
+      expect(h.command).toHaveBeenCalledOnce();
+      expect(h.snapshot).not.toHaveBeenCalled();
+      expect(h.control).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+      account.dispose();
+      release();
+      runtime.queryClient.clear();
+    }
+  },
+);
 
 it.each([
   ['task', false],
