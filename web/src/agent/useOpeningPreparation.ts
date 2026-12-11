@@ -70,12 +70,9 @@ export function useNavigationOpeningPreparation(
   }, []);
   const prepare = useCallback(
     (agentId: string) => {
-      if (!enabled) return () => undefined;
       const transport = client.agentTransport;
       const resources = client.resourceViews;
-      if (transport === undefined || resources === undefined) return () => undefined;
-      const previous = active.current.get(agentId);
-      if (previous !== undefined) return () => release(agentId, previous);
+      if (!enabled || !transport || !resources || active.current.has(agentId)) return;
       const request = read(owner, (signal) => resources.agents.readAccessible(agentId, { signal }));
       const entry: NavigationPreparation = { cancel: request.cancel, released: false };
       active.current.set(agentId, entry);
@@ -104,25 +101,15 @@ export function useNavigationOpeningPreparation(
               reason: error instanceof Error ? error.name : 'unknown',
             });
         });
-      return () => release(agentId, entry);
     },
-    [client, enabled, owner, read, release],
+    [client, enabled, owner, read],
   );
-  useEffect(() => {
-    const entries = active.current;
-    if (!enabled) {
-      for (const [agentId, entry] of entries) release(agentId, entry);
-    }
-    return () => {
-      for (const [agentId, entry] of entries) release(agentId, entry);
-    };
-  }, [enabled, read, release]);
   const onIntent = useCallback(
     (agentId: string, activeIntent: boolean) => {
+      clearTimeout(releaseTimers.current.get(agentId));
       if (activeIntent) {
-        const timer = releaseTimers.current.get(agentId);
-        if (timer !== undefined) clearTimeout(timer);
-        if (!active.current.has(agentId)) prepare(agentId);
+        releaseTimers.current.delete(agentId);
+        prepare(agentId);
         return;
       }
       const timer = setTimeout(() => {
@@ -130,18 +117,18 @@ export function useNavigationOpeningPreparation(
         const entry = active.current.get(agentId);
         if (entry !== undefined) release(agentId, entry);
       }, 250);
-      const previous = releaseTimers.current.get(agentId);
-      if (previous !== undefined) clearTimeout(previous);
       releaseTimers.current.set(agentId, timer);
     },
     [prepare, release],
   );
-  useEffect(
-    () => () => {
-      for (const timer of releaseTimers.current.values()) clearTimeout(timer);
-      releaseTimers.current.clear();
-    },
-    [],
-  );
+  useEffect(() => {
+    const entries = active.current;
+    const timers = releaseTimers.current;
+    return () => {
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+      for (const [agentId, entry] of entries) release(agentId, entry);
+    };
+  }, [enabled, read, release]);
   return onIntent;
 }
