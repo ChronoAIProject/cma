@@ -200,7 +200,7 @@ pub(crate) struct Batch {
     pub waiting: bool,
 }
 impl Batch {
-    /// Whether the batch erased, redacted or discovered any record.
+    /// Whether the batch erased, redacted or discovered any record, or owes a key.
     pub(crate) fn progressed(&self) -> bool {
         !self.deleted.is_empty()
             || !self.redacted.is_empty()

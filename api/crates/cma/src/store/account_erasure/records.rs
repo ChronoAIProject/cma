@@ -8,6 +8,8 @@ use super::{
 
 /// Pages that erase nothing are read on within one run, under its gates: at
 /// most this many before the cursor is stored and the gates are read again.
+/// The page that then erases was therefore gated at most this many page reads
+/// earlier: about 32 000 rows, a few seconds, well inside one lease renewal.
 const UNTOUCHED_PAGES: usize = 64;
 
 /// The caller must prove retired runtimes and final homes, retain the cohort

@@ -117,6 +117,10 @@ async fn pages_of_another_owners_activity_do_not_each_cost_a_run() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn a_run_stores_its_cursor_after_its_budget_of_untouched_pages() {
     let (baseline, _) = runs_past(0).await;
+    // Sixty-four full pages are exactly the budget: the same run erases.
+    let (runs, left) = runs_past(64 * 500).await;
+    assert_eq!(left, 32_001, "another owner's activity must survive");
+    assert_eq!(runs, baseline, "the budget is sixty-four untouched pages");
     // Sixty-five full pages: one more than a single run reads past.
     let (runs, left) = runs_past(65 * 500).await;
     assert_eq!(left, 32_501, "another owner's activity must survive");
