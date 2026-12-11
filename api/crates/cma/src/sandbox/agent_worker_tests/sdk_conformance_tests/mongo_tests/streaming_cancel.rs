@@ -4,6 +4,13 @@ use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::{AgentMessageAssembly, AgentUpdateRecorder};
 use layer3_adapter::{ContentBlock, ContentChunk, ConversationMetadata, MessageId, SessionUpdate};
 
+mod fixture;
+use fixture::with_mongo;
+
+mod atomicity;
+mod replacement;
+use replacement::Cutoff;
+
 const FIRST: &str = "First streamed text. ";
 const NEXT: &str = "More text before Cancel. ";
 const WORKING_DIRECTORY: &str = "/fixture/project";
@@ -13,6 +20,7 @@ enum Scenario {
     Text,
     RuntimeMetadata,
     LostAcknowledgement,
+    Replacement(Cutoff),
 }
 
 #[tokio::test]
@@ -33,24 +41,20 @@ async fn responses_v2_recovers_lost_cancel_receipt_after_the_turn_closes() {
     with_mongo(Scenario::LostAcknowledgement).await;
 }
 
-async fn with_mongo(scenario: Scenario) {
-    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("test Mongo replica URI");
-    let client = Client::with_uri_str(&uri).await.unwrap();
-    let name = format!("cma_stream_cancel_{}", AgentId::generate());
-    let result = std::panic::AssertUnwindSafe(exercise(&client, &name, scenario))
-        .catch_unwind()
+async fn exercise(
+    harness: Harness<MongoSandboxStore>,
+    client: &Client,
+    name: &str,
+    agent: Agent,
+    scenario: Scenario,
+) {
+    if matches!(scenario, Scenario::Replacement(_)) {
+        crate::store::agent_log_segments::startup_failure::tests::configure_funding(
+            &client.database(name),
+            &agent.owner,
+        )
         .await;
-    client.database(&name).drop().await.unwrap();
-    if let Err(error) = result {
-        std::panic::resume_unwind(error);
     }
-}
-
-async fn exercise(client: &Client, name: &str, scenario: Scenario) {
-    let store = Arc::new(MongoSandboxStore::open(client, name).await.unwrap());
-    let harness = Harness::with_store(store, Arc::new(EmptyAgentSkillResolver), 1).await;
-    let agent = harness.admit("streaming-response-cancel", vec![]).await;
-    let agent = harness.drive_ready(&agent.id).await;
     let harness = Harness {
         updates: DurableAgentUpdateRecorder::with_incremental_output_policy(
             harness.store.clone(),
@@ -69,7 +73,14 @@ async fn exercise(client: &Client, name: &str, scenario: Scenario) {
     let router = authenticated(router, &harness);
     let request = Route::ResponsesV2.request(&agent.id, "Continue until interrupted.");
     let posting = router.clone();
-    let pending = tokio::spawn(async move { posting.oneshot(request).await.unwrap() });
+    let authority = layer2_core::agent_ownership::execution_authority().unwrap();
+    let pending = tokio::spawn(async move {
+        authority
+            .run(posting.oneshot(request))
+            .await
+            .unwrap()
+            .unwrap()
+    });
     let original = commands(&harness.store, 1).await.remove(0);
     let command_id = &original.receipt.envelope.command_id;
     let response_id = original.receipt.response_id.as_ref().unwrap();
@@ -142,9 +153,108 @@ async fn exercise(client: &Client, name: &str, scenario: Scenario) {
     assert_eq!(observed["runtime_support"]["cancel"], true);
     let revision = observed["agent_revision"].as_u64().unwrap();
 
+    if let Scenario::Replacement(mode) = scenario {
+        let db = client.database(name);
+        let (control, replacement) =
+            replacement::submit(&router, &agent.id, response_id, turn, revision).await;
+        worker.run_one(&control).await.unwrap();
+        let dispatched = harness.store.get_command(&control).await.unwrap().unwrap();
+        let dispatch = dispatched
+            .work
+            .dispatch
+            .as_ref()
+            .expect("interrupt dispatched");
+        assert_eq!(dispatch.turn_sequence, turn);
+        assert_eq!(
+            harness.stored(&agent.id).await.conversation.active_turn,
+            Some(turn)
+        );
+
+        replacement::mark(&db, &dispatched, mode).await;
+        let before = atomicity::snapshot(&db).await;
+        let successor = if matches!(mode, Cutoff::Successor) {
+            Some(replacement::install_successor(&db, &dispatched).await)
+        } else {
+            None
+        };
+        if matches!(mode, Cutoff::Abort | Cutoff::LostAck) {
+            atomicity::record(
+                &db,
+                &harness,
+                &mut assembly,
+                &agent.id,
+                generation,
+                mode,
+                &before,
+            )
+            .await;
+        } else {
+            probe.release_reply();
+        }
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let current = harness.stored(&agent.id).await;
+                if current.status == AgentStatus::Ready
+                    && current.conversation.active_turn.is_none()
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("recorder publishes Ready for the cancelled turn");
+
+        let at_publication = harness.store.get_command(&control).await.unwrap().unwrap();
+        let original_at_publication = harness
+            .store
+            .get_command(&original.receipt.envelope.command_id)
+            .await
+            .unwrap()
+            .unwrap();
+        if matches!(mode, Cutoff::Parked) {
+            let after = atomicity::snapshot(&db).await;
+            assert_eq!(
+                after["agent_commands"], before["agent_commands"],
+                "old parked receipts retain their original state"
+            );
+            assert_eq!(
+                after["agent_command_orders"],
+                before["agent_command_orders"]
+            );
+            return;
+        }
+        if at_publication.status != AgentResponseStatus::Completed {
+            worker.run_one(&control).await.unwrap();
+        }
+        let settled = harness.store.get_command(&control).await.unwrap().unwrap();
+        if let Some(successor) = successor {
+            assert_eq!(replacement::lease(&db, &agent.id).await, Some(successor));
+        } else {
+            replacement::assert_claimable(&db, &harness.store, &settled, &replacement).await;
+        }
+        atomicity::assert_settled(&db, &before, &dispatched, &original).await;
+        assert_eq!(
+            at_publication.status,
+            AgentResponseStatus::Completed,
+            "the recorder must settle the targeted control with its cancelled cutoff"
+        );
+        assert_eq!(
+            original_at_publication.status,
+            AgentResponseStatus::Cancelled
+        );
+        worker.run_one(&control).await.unwrap();
+        assert_eq!(
+            harness.store.get_command(&control).await.unwrap().unwrap(),
+            at_publication,
+            "reconciliation must preserve the cutoff receipt"
+        );
+        return;
+    }
+
     // Commit the runtime update after the HTTP observation and before Cancel.
     let runtime_update = match scenario {
-        Scenario::Text | Scenario::LostAcknowledgement => chunk(NEXT),
+        Scenario::Text | Scenario::LostAcknowledgement | Scenario::Replacement(_) => chunk(NEXT),
         Scenario::RuntimeMetadata => ConversationUpdate::Metadata(ConversationMetadata {
             working_directory: Some(WORKING_DIRECTORY.into()),
             ..Default::default()

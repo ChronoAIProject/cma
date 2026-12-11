@@ -1,33 +1,29 @@
+import { scalarDefinitions } from './scalarSettings';
+
+export const warmPoolsLabel = 'Warm Pools';
+
 // The one table of Platform settings sections and their items. A stored setting's label is
 // also its card title; panels are the tools shown beside the stored settings.
 const table = [
-  { id: 'warm-pools', label: 'Warm pools', settings: [], panels: [] },
+  { id: 'warm-pools', label: warmPoolsLabel, settings: [], panels: [] },
   {
     id: 'sandbox-limits',
-    label: 'Sandbox limits',
-    settings: [
-      { id: 'auto_pause', label: 'Automatic pause' },
-      { id: 'idle_threshold', label: 'Idle threshold' },
-      { id: 'sandboxes_per_user', label: 'Sandboxes per user' },
-      { id: 'visitor_sandboxes', label: 'Visitor Sandboxes' },
-      { id: 'visitor_launches', label: 'Visitor launches per day' },
-    ],
+    label: 'Sandbox Limits',
+    settings: scalarDefinitions.filter((field) => field.category === 'sandbox-limits'),
     panels: [],
   },
   {
     id: 'feature-switches',
-    label: 'Feature switches',
+    label: 'Feature Switches',
     settings: [
-      { id: 'measured_usage', label: 'Measured usage' },
-      { id: 'triggers_enabled', label: 'Triggers' },
-      { id: 'trigger_orchestration', label: 'Trigger orchestration' },
+      ...scalarDefinitions.filter((field) => field.category === 'feature-switches'),
       { id: 'marketplace', label: 'Marketplace' },
     ],
     panels: [{ id: 'runtime-switches', label: 'Runtime switches' }],
   },
   {
     id: 'service-configuration',
-    label: 'Service configuration and spend',
+    label: 'Service Configuration and Spend',
     settings: [
       { id: 'spend_controls', label: 'Spend controls' },
       { id: 'platform_period', label: 'Platform period' },
@@ -38,7 +34,7 @@ const table = [
       { id: 'sandbox_profile', label: 'Default Sandbox Profile' },
       { id: 'workspace_profile', label: 'Default Workspace Profile' },
       { id: 'agent_profile', label: 'Default Agent Profile' },
-      { id: 'agent_log_retention', label: 'Agent log retention' },
+      ...scalarDefinitions.filter((field) => field.category === 'service-configuration'),
     ],
     panels: [
       { id: 'spend-status', label: 'Spend status' },
@@ -66,6 +62,12 @@ export interface SettingsSectionEntry {
 }
 
 export const settingsSections: readonly SettingsSectionEntry[] = table;
+
+export function settingsLinkTitle(label: string) {
+  return label.replace(/\b[a-z]\w*/g, (word) =>
+    word === 'and' || word === 'per' ? word : word[0]!.toUpperCase() + word.slice(1),
+  );
+}
 
 /** A section's items in navigation order: its stored settings, then its panels. */
 export function settingsSectionItems(section: SettingsSection): readonly Item<SettingsItemId>[] {

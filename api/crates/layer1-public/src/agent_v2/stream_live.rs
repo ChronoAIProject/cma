@@ -55,23 +55,25 @@ impl Following {
                 },
             };
             match received {
-                Ok(AgentLiveEvent::Fragment(fragment)) if self.current_live_fragment(&fragment) => {
+                Ok(AgentLiveEvent::Fragment(fragment)) => {
                     had_live_input = true;
+                    if fragment.agent_id != self.header.id {
+                        continue;
+                    }
+                    // The unread records may start the fragment's Turn.
                     if fragment.after_seq > self.header.head {
                         self.held = Some(fragment);
                         break;
                     }
-                    if let Some(previous) = fragments.last_mut() {
-                        if previous.coalesce_legacy(&fragment, 16 * 1024) {
+                    if self.current_live_fragment(&fragment) {
+                        if fragments
+                            .last_mut()
+                            .is_some_and(|previous| previous.coalesce_legacy(&fragment, 16 * 1024))
+                        {
                             continue;
                         }
-                    }
-                    fragments.push(fragment);
-                }
-                Ok(AgentLiveEvent::Fragment(fragment)) => {
-                    had_live_input = true;
-                    if self.state.event_wake
-                        && fragment.agent_id == self.header.id
+                        fragments.push(fragment);
+                    } else if self.state.event_wake
                         && Some(fragment.turn_sequence) == self.header.active_turn
                         && Some(fragment.runtime_generation) != self.header.runtime_generation
                     {

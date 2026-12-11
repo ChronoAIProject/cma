@@ -89,7 +89,7 @@ it('shows only the spend status panel for its item', async () => {
     />,
   );
   expect(await screen.findByRole('heading', { name: 'Platform spend status' })).toBeVisible();
-  expect(screen.getByRole('heading', { name: 'Service configuration and spend' })).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Service Configuration and Spend' })).toBeVisible();
   expect(screen.getByRole('heading', { name: 'Spend controls', hidden: true })).not.toBeVisible();
   expect(screen.queryByRole('heading', { level: 3 })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Save settings' })).toBeNull();

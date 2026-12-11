@@ -353,6 +353,20 @@ impl CommandEvidence {
     ) -> Result<bool, CommandLedgerError> {
         self.apply_with_continuation_retry(command, lane, agent, false)
     }
+    /// A targeted Stop retains its claim until the output publisher settles its cutoff.
+    /// Transport success alone cannot advance the receipt or release the lane.
+    pub fn apply_pending_interrupt(
+        self,
+        command: &mut AdmittedAgentCommand,
+        lane: &mut CommandLane,
+        agent: &Agent,
+    ) -> Result<bool, CommandLedgerError> {
+        if self.verified_status(command, agent)? == AgentResponseStatus::Completed {
+            return Ok(false);
+        }
+        self.apply(command, lane, agent)
+    }
+
     pub fn has_source_deferred(&self) -> bool {
         self.deferred.is_some()
     }
