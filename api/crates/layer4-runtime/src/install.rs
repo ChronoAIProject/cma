@@ -359,6 +359,7 @@ mod workspace_setup {
         if std::process::id() == 1 {
             return verify_siblings(siblings, &BTreeSet::new()).await;
         }
+        eprintln!("diagnostic: missing active setup, replay outside PID 1");
         Err(command_join_error())
     }
 
@@ -420,6 +421,7 @@ mod workspace_setup {
             crate::writer_process::verify_slot_namespace_absence(&siblings, preexisting)
                 .await
                 .map_err(|error| {
+                    eprintln!("workspace writer finality: {error}");
                     tracing::warn!(%error, "could not establish workspace setup writer finality");
                     command_join_error()
                 })

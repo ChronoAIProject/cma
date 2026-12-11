@@ -246,14 +246,13 @@ async fn receipt(
     fixture: &RecoveryFixture,
     envelope: &serde_json::Value,
 ) -> InitializeWorkspaceResponse {
-    fixture
-        .post(INITIALIZE_WORKSPACE_PATH, envelope)
-        .await
-        .error_for_status()
-        .unwrap()
-        .json()
-        .await
-        .unwrap()
+    let response = fixture.post(INITIALIZE_WORKSPACE_PATH, envelope).await;
+    let status = response.status();
+    if !status.is_success() {
+        let body: serde_json::Value = response.json().await.unwrap();
+        panic!("workspace initialize {status}, code {}", body["code"]);
+    }
+    response.json().await.unwrap()
 }
 
 async fn failed(fixture: &RecoveryFixture, envelope: &serde_json::Value, code: &str) {

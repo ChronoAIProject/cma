@@ -175,6 +175,23 @@ pub(super) fn verify_absence_since(
         // Relay children and processes whose custody cannot be established
         // still prevent the proof.
         if !is_relay(*pid)? {
+            #[cfg(all(test, target_os = "linux"))]
+            {
+                let mut chain = Vec::new();
+                let mut current = *pid;
+                let own_exe = std::fs::read_link("/proc/self/exe").ok();
+                while let Some(parent) = table.get(&current) {
+                    if chain.len() >= 16 {
+                        break;
+                    }
+                    let peer = std::fs::read_link(format!("/proc/{current}/exe"))
+                        .is_ok_and(|exe| Some(exe) == own_exe);
+                    chain.push((current, peer));
+                    current = parent.parent;
+                }
+                return Err(format!("unattributed writer {pid}, supervisor {supervisor}, ancestry (pid, runtime test executable) {chain:?}"));
+            }
+            #[cfg(not(all(test, target_os = "linux")))]
             return Err("unattributed live processes prevent process-zero proof by session".into());
         }
     }
