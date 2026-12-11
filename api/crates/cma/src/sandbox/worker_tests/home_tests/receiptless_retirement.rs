@@ -1,0 +1,310 @@
+use super::*;
+use crate::outbox::authority::StoredHomeAuthority;
+use crate::outbox::home::{tests::settle_claimed_home, HomeRelease, HomeReleaseFailure};
+use crate::sandbox::native_retire::{
+    RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
+};
+use crate::store::outbox_debts::{
+    AttemptResult, ClaimOutcome, ClaimToken, DebtCandidate, OutboxDebtStore, WriteDisposition,
+};
+use layer2_core::{sandbox_shard_id, CompensationDebtKind, OutboxStatus};
+use mongodb::bson::{doc, Document};
+
+/// Once the provider accepts prepare, its write survives a disconnected caller.
+struct DelayedHome {
+    homes: Arc<Homes>,
+    completed: Arc<Notify>,
+    deleted: Mutex<Vec<String>>,
+}
+
+#[async_trait::async_trait]
+impl HomeVolumeStore for DelayedHome {
+    fn allocation_scope(&self) -> Option<layer3_adapter::HomeVolumeScope> {
+        self.homes.allocation_scope()
+    }
+
+    async fn inventory(&self) -> layer3_adapter::Result<Vec<HomeVolumeAttachment>> {
+        self.homes.inventory().await
+    }
+
+    async fn prepare(
+        &self,
+        request: &HomeVolumeRequest,
+    ) -> layer3_adapter::Result<HomeVolumeReceipt> {
+        let request = request.clone();
+        let homes = self.homes.clone();
+        let completed = self.completed.clone();
+        tokio::spawn(async move {
+            let result = homes.prepare(&request).await;
+            completed.notify_one();
+            result
+        })
+        .await
+        .unwrap()
+    }
+
+    async fn verify(&self, attachment: &HomeVolumeAttachment) -> layer3_adapter::Result<()> {
+        self.homes.verify(attachment).await
+    }
+
+    async fn remove(
+        &self,
+        request: &HomeVolumeRequest,
+        receipt: Option<&HomeVolumeReceipt>,
+    ) -> layer3_adapter::Result<()> {
+        let receipt = receipt.expect("deletion must carry the observed allocation UID");
+        let mut disks = self.homes.disks.lock().unwrap();
+        if let Some(current) = disks.get(&request.volume_id) {
+            assert_eq!(&current.request, request);
+            if &current.receipt == receipt {
+                disks.remove(&request.volume_id);
+                self.deleted
+                    .lock()
+                    .unwrap()
+                    .push(receipt.storage_generation.clone());
+            }
+        }
+        Ok(())
+    }
+}
+
+async fn claim_home(
+    writer: &OutboxDebtStore,
+    id: &SandboxId,
+    holder: &str,
+) -> (DebtCandidate, ClaimToken) {
+    let now = writer.server_time_ms().await.unwrap();
+    let due = writer
+        .due_in(&[sandbox_shard_id(id.as_str())], now, 32)
+        .await
+        .unwrap();
+    let mut homes = due.into_iter().filter(|debt| {
+        debt.kind == CompensationDebtKind::HomeStorageRelease && debt.sandbox_id == id.as_str()
+    });
+    let debt = homes
+        .next()
+        .expect("the receiptless dispatch must retain an original Home debt");
+    assert!(homes.next().is_none(), "duplicate original Home debt");
+    let ClaimOutcome::Claimed(claim) = writer
+        .claim_in(&debt, holder, now, now + 60_000)
+        .await
+        .unwrap()
+    else {
+        panic!("the Home debt must be claimable");
+    };
+    (debt, claim)
+}
+
+async fn require_pending(
+    release: &HomeRelease,
+    writer: &OutboxDebtStore,
+    debt: &DebtCandidate,
+    claim: &ClaimToken,
+) {
+    let Err(HomeReleaseFailure::Retry(error)) =
+        settle_claimed_home(release, debt, claim, &|| true).await
+    else {
+        panic!("an unproven, in-flight allocation must keep its original debt pending");
+    };
+    let now = writer.server_time_ms().await.unwrap();
+    assert_eq!(
+        writer
+            .finish_claim(
+                claim,
+                AttemptResult::Retry {
+                    error,
+                    next_attempt_at_ms: now
+                },
+                now
+            )
+            .await
+            .unwrap(),
+        WriteDisposition::Applied(OutboxStatus::Pending)
+    );
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reply {
+    Delivered,
+    Lost,
+    ReplacedAfterLoss,
+}
+
+async fn retire_over_prepare(reply: Reply) {
+    let mut fixture = ColdHomeFixture::new(Vec::new()).await;
+    let provider = Arc::new(DelayedHome {
+        homes: fixture.homes.clone(),
+        completed: Arc::new(Notify::new()),
+        deleted: Mutex::default(),
+    });
+    let mut spec = CodexSandboxSpec::default();
+    spec.deployment.image.uri =
+        crate::sandbox::worker_tests::native_suspension_tests::runtime_image();
+    fixture.adapter = Arc::new(
+        CodexAdapter::with_backend(fixture.harness.backend.clone(), spec)
+            .with_home_volumes(provider.clone()),
+    );
+    fixture.homes.block_prepare.store(true, Ordering::SeqCst);
+    fixture
+        .homes
+        .lose_response
+        .store(reply != Reply::Delivered, Ordering::SeqCst);
+    let mut create = Box::pin(fixture.create(&fixture.claim));
+    tokio::select! {
+        _ = fixture.homes.entered.notified() => {},
+        result = &mut create => panic!("Create ended before its scoped Home dispatch: {:?}", result.err()),
+    }
+    let parent = fixture.parent().await;
+    let home = parent.lifecycle.home.as_ref().unwrap();
+    assert!(home.native_pool.is_none() && home.receipt.is_none());
+    assert_eq!(home.request.scope, provider.allocation_scope());
+    let row = fixture
+        .database
+        .collection::<Document>("sandboxes")
+        .find_one(doc! {"_id": parent.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        row.get_document("op_create_home_dispatch")
+            .unwrap()
+            .get_str("request_digest")
+            .unwrap(),
+        home.request.computed_sha256()
+    );
+    let request = RetireRequest {
+        sandbox_id: &parent.id,
+        owner: &parent.owner,
+        op_id: "owner-retire",
+        member: "first-member",
+        now_ms: fixture.store.outbox_debts().server_time_ms().await.unwrap(),
+    };
+    let sealed = fixture
+        .store
+        .seal_retirement(&request)
+        .await
+        .expect("owner Delete must fence the dispatched receiptless Home and retain its debt");
+    let receipt = sealed.receipt();
+    assert!(matches!(&sealed, RetirementOutcome::Sealed(_)));
+    let peer = MongoSandboxStore::open(fixture.database.client(), fixture.database.name())
+        .await
+        .unwrap();
+    assert_eq!(
+        peer.seal_retirement(&RetireRequest {
+            member: "successor",
+            ..request
+        })
+        .await
+        .unwrap(),
+        RetirementOutcome::Replayed(receipt.clone())
+    );
+    let target = RetireTarget {
+        sandbox_id: &parent.id,
+        owner: &parent.owner,
+        op_id: &receipt.op_id,
+        write_fence: receipt.op_fence,
+    };
+    let writer = peer.outbox_debts();
+    let release = HomeRelease::new(
+        fixture.adapter.clone(),
+        Arc::new(StoredHomeAuthority::new(writer.clone())),
+    );
+    let (original, first) = claim_home(&writer, &parent.id, "successor").await;
+    assert!(provider.inventory().await.unwrap().is_empty());
+    require_pending(&release, &writer, &original, &first).await;
+    assert_eq!(
+        peer.publish_retirement(
+            &target,
+            writer.server_time_ms().await.unwrap(),
+            Duration::from_secs(60)
+        )
+        .await
+        .unwrap(),
+        RetirementPublication::Pending
+    );
+    let (debt, claimed) = claim_home(&writer, &parent.id, "next-member").await;
+    assert_eq!(debt.debt_key, original.debt_key);
+    assert_eq!(debt.payload, original.payload);
+    assert!(claimed.revision > first.revision);
+    if reply == Reply::Delivered {
+        fixture.homes.resume.notify_one();
+        assert!(
+            create.await.is_err(),
+            "the fenced Create must lose publication"
+        );
+    } else {
+        drop(create);
+        fixture.homes.resume.notify_one();
+    }
+    provider.completed.notified().await;
+    let mut disks = provider.inventory().await.unwrap();
+    assert_eq!(disks.len(), 1);
+    let mut late = disks.pop().unwrap();
+    assert_eq!(late.request, home.request);
+    assert_eq!(late.receipt.storage_generation, "original-disk");
+    if reply == Reply::ReplacedAfterLoss {
+        late.receipt.storage_generation = "replacement-disk".into();
+        fixture
+            .homes
+            .disks
+            .lock()
+            .unwrap()
+            .insert(home.request.volume_id.clone(), late.clone());
+    }
+    if reply == Reply::Delivered {
+        let evidence = settle_claimed_home(&release, &debt, &claimed, &|| true)
+            .await
+            .expect("the original debt must settle on terminal evidence for the late original UID");
+        let now = writer.server_time_ms().await.unwrap();
+        assert_eq!(
+            writer
+                .finish_claim(&claimed, evidence.clone(), now)
+                .await
+                .unwrap(),
+            WriteDisposition::Applied(OutboxStatus::Settled)
+        );
+        assert_eq!(
+            writer.finish_claim(&claimed, evidence, now).await.unwrap(),
+            WriteDisposition::Superseded
+        );
+        assert!(provider.inventory().await.unwrap().is_empty());
+        assert_eq!(
+            provider.deleted.lock().unwrap().as_slice(),
+            ["original-disk"]
+        );
+    } else {
+        require_pending(&release, &writer, &debt, &claimed).await;
+        assert_eq!(provider.inventory().await.unwrap(), [late]);
+        assert!(provider.deleted.lock().unwrap().is_empty());
+        assert_eq!(
+            peer.publish_retirement(
+                &target,
+                writer.server_time_ms().await.unwrap(),
+                Duration::from_secs(60)
+            )
+            .await
+            .unwrap(),
+            RetirementPublication::Pending
+        );
+    }
+    assert_eq!(fixture.homes.prepare_calls.load(Ordering::SeqCst), 1);
+    fixture.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn late_original_reply_settles_the_same_owner_delete_debt_once() {
+    retire_over_prepare(Reply::Delivered).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn lost_original_reply_keeps_custody_across_takeover() {
+    retire_over_prepare(Reply::Lost).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn replacement_after_lost_reply_survives_duplicate_retirement() {
+    retire_over_prepare(Reply::ReplacedAfterLoss).await;
+}

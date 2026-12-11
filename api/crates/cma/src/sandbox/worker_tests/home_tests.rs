@@ -7,6 +7,7 @@ use layer3_adapter::{
 };
 
 mod cold_create;
+mod receiptless_retirement;
 
 use cold_create::ColdHomeFixture;
 
