@@ -115,7 +115,7 @@ interface Options {
   liveCursor: RefObject<number>;
   hierarchyChanged: RefObject<(() => void) | undefined>;
   onIdentityChange: (error: unknown) => boolean;
-  hint?: RefObject<(() => void) | undefined>;
+  hintRef?: RefObject<(() => void) | undefined>;
   authority?: { readonly viewerId?: string; readonly authEpoch?: number };
 }
 
@@ -130,7 +130,7 @@ export function usePreparationProgress({
   liveCursor: liveCursorRef,
   hierarchyChanged,
   onIdentityChange,
-  hint,
+  hintRef,
   authority,
 }: Options) {
   const { viewerId, authEpoch } = authority ?? {};
@@ -252,9 +252,9 @@ export function usePreparationProgress({
         }
       },
     );
-    if (hint) hint.current = () => observer.refresh('event');
+    if (hintRef) hintRef.current = () => observer.refresh('event');
     return () => {
-      if (hint) hint.current = undefined;
+      if (hintRef) hintRef.current = undefined;
       observer.dispose();
     };
   }, [
@@ -268,7 +268,7 @@ export function usePreparationProgress({
     liveCursorRef,
     hierarchyChanged,
     onIdentityChange,
-    hint,
+    hintRef,
     scope,
     readRuntime,
     authorityContext.subject,

@@ -194,7 +194,7 @@ export function useAgentController(
     liveCursor,
     hierarchyChanged,
     onIdentityChange,
-    hint: preparationHint,
+    hintRef: preparationHint,
     authority: options,
   });
   useEffect(() => {
