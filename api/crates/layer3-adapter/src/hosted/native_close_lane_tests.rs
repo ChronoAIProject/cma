@@ -495,12 +495,16 @@ async fn check_warm_slot_removal(
         native_pool::NativeHttpLane::Control
     };
     // Warm precisely the lane the held checkout is about to acquire.
-    super::session_reserve::challenge(&fixture, &endpoint, lane, RuntimeWorkloadClass::Control)
-        .await
-        .unwrap()
-        .recycle()
-        .await
-        .unwrap();
+    // CloseAgent checks the scoped authority even for this warm-up exchange.
+    scope(
+        owner.clone(),
+        super::session_reserve::challenge(&fixture, &endpoint, lane, RuntimeWorkloadClass::Control),
+    )
+    .await
+    .unwrap()
+    .recycle()
+    .await
+    .unwrap();
     let slot = transport.native_slot_for(&endpoint, lane).await.unwrap();
     let held = transport
         .native_checkout(&endpoint, slot.clone())
