@@ -6,6 +6,66 @@ use serde::Deserialize;
 pub(in crate::providers) const FUNDING_RESTRICTED: &str = "sandbox_funding_restricted";
 const FUNDING_UNAVAILABLE: &str = "sandbox_funding_unavailable";
 
+pub(in crate::providers) struct CheckoutPolicy {
+    nyxid: reqwest::Url,
+    cma_return: reqwest::Url,
+}
+
+impl CheckoutPolicy {
+    pub(in crate::providers) fn new(nyxid: &str, cma_origin: &str) -> Option<Self> {
+        let nyxid = canonical_https(&format!("{}/", nyxid.trim_end_matches('/')))?;
+        let cma = canonical_https(&format!("{}/", cma_origin.trim_end_matches('/')))?;
+        if nyxid.path() != "/"
+            || nyxid.query().is_some()
+            || cma.path() != "/"
+            || cma.query().is_some()
+        {
+            return None;
+        }
+        let cma_return = cma.join("/usage?billing_return=1").ok()?;
+        Some(Self { nyxid, cma_return })
+    }
+
+    fn permits(&self, value: &str, account: &str) -> bool {
+        let Some(url) = canonical_https(value) else {
+            return false;
+        };
+        if url.origin() != self.nyxid.origin()
+            || !matches!(url.path(), "/billing" | "/billing/top-up")
+        {
+            return false;
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for (name, value) in url.query_pairs() {
+            let valid = match name.as_ref() {
+                "return_to" => value == self.cma_return.as_str(),
+                "tab" => url.path() == "/billing" && value == "billing",
+                "action" => url.path() == "/billing" && value == "topup",
+                "ownerId" => value == account,
+                _ => false,
+            };
+            if !valid || !seen.insert(name.into_owned()) {
+                return false;
+            }
+        }
+        seen.contains("return_to") && (url.path() == "/billing/top-up" || seen.contains("action"))
+    }
+}
+
+fn canonical_https(value: &str) -> Option<reqwest::Url> {
+    if value.len() > 4096 || value.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return None;
+    }
+    let url = reqwest::Url::parse(value).ok()?;
+    (url.scheme() == "https"
+        && url.as_str() == value
+        && url.has_host()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.fragment().is_none())
+    .then_some(url)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FundingEnvelope {
@@ -35,25 +95,24 @@ fn json_response(headers: &reqwest::header::HeaderMap) -> bool {
         .is_some_and(|media| media.trim().eq_ignore_ascii_case("application/json"))
 }
 
-fn valid_authority(problem: &FundingProblem) -> bool {
-    problem.account_ref.as_str().is_some_and(valid_text)
+fn valid_authority(problem: &FundingProblem, policy: Option<&CheckoutPolicy>) -> bool {
+    let Some(account) = problem
+        .account_ref
+        .as_str()
+        .filter(|value| valid_text(value))
+    else {
+        return false;
+    };
+    problem
+        .top_up_url
+        .as_str()
+        .zip(policy)
+        .is_some_and(|(url, policy)| policy.permits(url, account))
         && problem.standing_revision.as_str().is_some_and(|value| {
             value
                 .parse::<i64>()
                 .is_ok_and(|revision| revision >= 0 && revision.to_string() == value)
         })
-        && problem
-            .top_up_url
-            .as_str()
-            .filter(|value| value.len() <= 4096)
-            .and_then(|value| reqwest::Url::parse(value).ok())
-            .is_some_and(|url| {
-                url.scheme() == "https"
-                    && url.has_host()
-                    && url.username().is_empty()
-                    && url.password().is_none()
-                    && url.fragment().is_none()
-            })
 }
 
 fn valid_text(value: &str) -> bool {
@@ -63,13 +122,13 @@ fn valid_text(value: &str) -> bool {
         && !value.chars().any(char::is_control)
 }
 
-fn funding_code(status: u16, body: &[u8]) -> Option<&'static str> {
+fn funding_code(status: u16, body: &[u8], policy: Option<&CheckoutPolicy>) -> Option<&'static str> {
     let FundingEnvelope { error } = serde_json::from_slice(body).ok()?;
     let () = error.param;
     if !valid_text(&error.message) {
         return None;
     }
-    let authority = valid_authority(&error);
+    let authority = valid_authority(&error, policy);
     match (status, error.code.as_str()) {
         (402, FUNDING_RESTRICTED)
             if error.kind == "invalid_request_error"
@@ -99,24 +158,36 @@ fn funding_code(status: u16, body: &[u8]) -> Option<&'static str> {
 
 pub(in crate::providers) async fn preparation_funding_refusal(
     response: reqwest::Response,
+    policy: Option<&CheckoutPolicy>,
 ) -> ProviderError {
+    let status = response.status().as_u16();
     let headers = response.headers();
     if !headers.contains_key("x-cma-response-id") && json_response(headers) {
+        let retry_after = super::super::client::retry_after(headers);
         let body = super::super::recovery::bounded_body(response, 64 * 1024).await;
-        if body
-            .as_deref()
-            .is_ok_and(|body| funding_code(402, body) == Some(FUNDING_RESTRICTED))
+        match body
+            .ok()
+            .and_then(|body| funding_code(status, &body, policy))
         {
-            return ProviderError::Rejected {
-                status: 402,
-                code: FUNDING_RESTRICTED.into(),
-            };
+            Some(FUNDING_RESTRICTED) => {
+                return ProviderError::Rejected {
+                    status,
+                    code: FUNDING_RESTRICTED.into(),
+                }
+            }
+            Some(FUNDING_UNAVAILABLE) if retry_after == Some(std::time::Duration::from_secs(5)) => {
+                return ProviderError::Busy { retry_after };
+            }
+            _ => {}
         }
     }
-    ProviderError::Unavailable("provider funding response lacks proof of refusal".into())
+    ProviderError::Unavailable(format!("provider returned HTTP {status}"))
 }
 
-pub(super) async fn refusal(response: reqwest::Response) -> (FrozenSubmission, ProviderError) {
+pub(super) async fn refusal(
+    response: reqwest::Response,
+    policy: Option<&CheckoutPolicy>,
+) -> (FrozenSubmission, ProviderError) {
     let status = response.status().as_u16();
     let retry_after = super::super::client::retry_after(response.headers());
     let unadmitted = !response.headers().contains_key("x-cma-response-id");
@@ -126,7 +197,7 @@ pub(super) async fn refusal(response: reqwest::Response) -> (FrozenSubmission, P
         .ok();
     let proved_funding = if unadmitted && json {
         body.as_deref()
-            .and_then(|bytes| funding_code(status, bytes))
+            .and_then(|bytes| funding_code(status, bytes, policy))
     } else {
         None
     };
@@ -291,7 +362,7 @@ mod tests {
             ("1.5", None),
             ("Wed, 21 Oct 2015 07:28:00 GMT", None),
         ] {
-            let (verdict, diagnostic) = refusal(response(header, false, true)).await;
+            let (verdict, diagnostic) = refusal(response(header, false, true), None).await;
             assert!(matches!(verdict,
                 FrozenSubmission::NotAcceptedWithCode { code, retry_after }
                 if code == "conversation_not_ready" && retry_after == expected));
@@ -300,7 +371,7 @@ mod tests {
             );
         }
         for (admitted, json) in [(true, true), (false, false)] {
-            let (verdict, _) = refusal(response("30", admitted, json)).await;
+            let (verdict, _) = refusal(response("30", admitted, json), None).await;
             assert!(matches!(verdict, FrozenSubmission::Unknown));
         }
     }

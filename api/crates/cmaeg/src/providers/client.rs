@@ -28,6 +28,7 @@ use super::{
 
 /// One client pool per allowlisted provider.
 pub struct ProviderClient {
+    pub(super) funding_checkout: Option<super::frozen::refusal::CheckoutPolicy>,
     pub(crate) execution_verifiers: Arc<crate::turns::execution_receipt::ExecutionVerifiers>,
     providers: BTreeMap<ProviderSlug, ProviderHandle>,
     pub(super) request_timeout: Duration,
@@ -86,6 +87,7 @@ impl ProviderClient {
             );
         }
         Ok(Self {
+            funding_checkout: None,
             execution_verifiers: Arc::default(),
             providers,
             request_timeout,
@@ -106,6 +108,9 @@ impl ProviderClient {
             config.provider_max_inflight,
         )?;
         let diagnostics = super::context_failure::diagnostics::config::enabled()?;
+        if let Some(nyxid) = &config.console.nyxid_public_url {
+            client = client.with_funding_checkout(nyxid, config.management.console_origin());
+        }
         client =
             client.with_runtime_policy(crate::runtime_policy::environment(config, diagnostics)?);
         client.execution_verifiers = Arc::new(
@@ -389,7 +394,12 @@ impl ProviderClient {
         if response.status().is_success() {
             return Ok(response);
         }
-        Err(classify_error(response).await)
+        Err(classify_error(response, self.funding_checkout.as_ref()).await)
+    }
+
+    pub(crate) fn with_funding_checkout(mut self, nyxid: &str, cma_origin: &str) -> Self {
+        self.funding_checkout = super::frozen::refusal::CheckoutPolicy::new(nyxid, cma_origin);
+        self
     }
 }
 
@@ -426,10 +436,13 @@ pub(super) fn transport_error(error: reqwest::Error) -> ProviderError {
     }
 }
 
-async fn classify_error(response: reqwest::Response) -> ProviderError {
+async fn classify_error(
+    response: reqwest::Response,
+    policy: Option<&super::frozen::refusal::CheckoutPolicy>,
+) -> ProviderError {
     let status = response.status();
-    if status == reqwest::StatusCode::PAYMENT_REQUIRED {
-        return super::frozen::refusal::preparation_funding_refusal(response).await;
+    if matches!(status.as_u16(), 402 | 503) {
+        return super::frozen::refusal::preparation_funding_refusal(response, policy).await;
     }
     let retry_after = retry_after(response.headers());
     let code = response

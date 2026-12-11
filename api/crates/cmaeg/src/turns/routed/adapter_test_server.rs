@@ -130,7 +130,8 @@ impl HttpServer {
                 timeout,
                 1,
             )
-            .unwrap(),
+            .unwrap()
+            .with_funding_checkout("https://identity.example", "https://cma.example"),
         )
     }
     pub fn seen(&self) -> Vec<Seen> {

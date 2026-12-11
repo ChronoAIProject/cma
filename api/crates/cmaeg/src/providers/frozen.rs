@@ -127,6 +127,7 @@ impl ProviderClient {
                 metadata,
                 observed.written_at,
                 trace.as_deref_mut(),
+                self.funding_checkout.as_ref(),
             )
             .await
         })
@@ -148,9 +149,10 @@ async fn validate_response(
     metadata: &BTreeMap<String, String>,
     written_at: std::time::Instant,
     trace: Option<&mut crate::telemetry::turn_trace::ProviderReader>,
+    funding_checkout: Option<&refusal::CheckoutPolicy>,
 ) -> FrozenSubmission {
     if response.status() != reqwest::StatusCode::OK {
-        let (verdict, diagnostic) = refusal::refusal(response).await;
+        let (verdict, diagnostic) = refusal::refusal(response, funding_checkout).await;
         failed(provider, &diagnostic);
         return verdict;
     }

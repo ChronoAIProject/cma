@@ -73,6 +73,15 @@ pub(super) fn funding_text_cases() -> Vec<(serde_json::Value, bool)> {
             cases.push((body, valid));
         }
     }
+    for checkout in [
+        "https://other.example/billing/top-up?return_to=https%3A%2F%2Fcma.example%2Fusage%3Fbilling_return%3D1",
+        "https://identity.example/billing/top-up?return_to=https%3A%2F%2Fother.example%2Fusage%3Fbilling_return%3D1",
+        "https://identity.example/billing/top-up?return_to=https%3A%2F%2Fcma.example%2Fusage%3Fbilling_return%3D2",
+    ] {
+        let mut body = funding_problem();
+        body["error"]["top_up_url"] = checkout.into();
+        cases.push((body, false));
+    }
     cases
 }
 
@@ -86,7 +95,7 @@ pub(super) fn funding_problem() -> serde_json::Value {
         "retryable":false,
         "account_ref":"account-fixture",
         "standing_revision":"42",
-        "top_up_url":"https://identity.example/billing?action=topup"
+        "top_up_url":"https://identity.example/billing?tab=billing&action=topup&return_to=https%3A%2F%2Fcma.example%2Fusage%3Fbilling_return%3D1"
     }})
 }
 
