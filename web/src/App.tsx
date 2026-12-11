@@ -280,7 +280,6 @@ function AppContent({
       ) : null}
       {visitedGateway ? (
         <GatewayPortalRoute
-          checkingIdentity={identity.status === 'checking'}
           ownerGeneration={portalOwner.generation}
           visible={service === 'event-gateway'}
           route={gatewayRoute}
