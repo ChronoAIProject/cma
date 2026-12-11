@@ -47,6 +47,7 @@ it('uses the same header and scroller while the initial detail is pending', asyn
   const scroller = heading.closest('.sandbox-page');
   expect(scroller).toHaveAttribute('aria-busy', 'true');
   expect(screen.getByRole('button', { name: 'Try again' })).toBeDisabled();
+  await act(async () => {});
   await act(async () => resolveDetail(sandboxFixture()));
   expect(screen.getByRole('heading', { name: 'Atlas' })).toBe(heading);
   expect(heading.closest('.sandbox-page')).toBe(scroller);
@@ -208,7 +209,11 @@ it.each([true, false])(
     const workspaces = screen.getByRole('tab', { name: 'Machine' });
     (focused ? progress : workspaces).focus();
 
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    act(() => fireEvent(document, new Event('visibilitychange')));
+    hidden.mockReturnValue(false);
     await act(async () => fireEvent(document, new Event('visibilitychange')));
+    hidden.mockRestore();
     expect(progress).not.toBeInTheDocument();
     expect(focused ? screen.getByRole('heading', { level: 1 }) : workspaces).toHaveFocus();
     expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');

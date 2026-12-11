@@ -1,8 +1,22 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { ApiError } from '@cma/client';
 import type { CmaWebClient } from '../api/client';
 import { detailReadSource } from '../api/detailReads';
-import { createPagePollDelay, sandboxPollKey } from './pollDelay';
+import { resourceScopeId, useResourceAuthority } from '../data/resourceQuery';
+import {
+  useReadRuntime,
+  watchRead,
+  type ReadObservation,
+  type ReadSubscription,
+} from '../data/readScheduler';
 import type { SandboxDetail } from '../api/types';
 import type { AppRoute } from '../routing/routes';
 import { SandboxPageHeader, SandboxPlaceholderBody } from '../resources/SandboxAccessPage';
@@ -31,8 +45,6 @@ type State =
   | { status: 'error' }
   | { status: 'ready'; sandbox: SandboxDetail; observedAt: string };
 
-const POLL_ERROR_DELAY = 5000;
-
 export function SandboxPage({
   client,
   sandboxId,
@@ -58,14 +70,19 @@ export function SandboxPage({
 }) {
   const busy = submitting || lifecycleBusy;
   const views = useOwnerViews();
+  const runtimeReads = useReadRuntime();
+  const authority = useResourceAuthority();
   const [retry, setRetry] = useState(0);
-  const pollScope = useMemo(() => ({ client, sandboxId, viewerId }), [client, sandboxId, viewerId]);
+  const pollScope = useMemo(
+    () => ({ client, sandboxId, viewerId, epoch: authority.epoch, subject: authority.subject }),
+    [client, sandboxId, viewerId, authority.epoch, authority.subject],
+  );
   const request = useMemo(
     () => ({ pollScope, revision, retry, views }),
     [pollScope, revision, retry, views],
   );
-  const retryFloor = useRef<{ scope: typeof pollScope; at: number }>(undefined);
-  const pollNow = useRef<() => void>(undefined);
+  const poll = useRef<ReadSubscription<SandboxDetail>>(undefined);
+  const accepted = useRef<{ scope: typeof pollScope; revision: number }>(undefined);
   const [stored, setStored] = useState<{
     request: typeof request;
     state: State;
@@ -127,119 +144,105 @@ export function SandboxPage({
     state.status,
     state.status === 'ready' ? state.sandbox : undefined,
   );
+  const publish = useEffectEvent((observation: ReadObservation<SandboxDetail>) => {
+    if (observation.kind === 'pending') return;
+    if (observation.kind === 'error') {
+      const denied = [401, 403, 404, 410].some((status) => status === observation.httpStatus);
+      if (denied) views?.forgetSandbox(sandboxId);
+      setStored((previous) => {
+        const current = previous?.request.pollScope === pollScope ? previous.state : undefined;
+        return {
+          request,
+          pollError: true,
+          state:
+            !denied && current?.status === 'ready'
+              ? current
+              : !denied && retained !== undefined
+                ? { status: 'ready', ...retained }
+                : { status: 'error' },
+        };
+      });
+      return;
+    }
+    if (observation.refreshing || observation.result.observedAt === undefined) return;
+    const sandbox = observation.result.value;
+    const value = {
+      sandbox,
+      observedAt: new Date(observation.result.observedAt).toISOString(),
+    };
+    if (
+      views?.client === detailReadSource(client) &&
+      sandbox.owner === views.viewerId &&
+      !['retiring', 'retired'].includes(sandbox.status)
+    ) {
+      const cached = views.sandboxes.get(sandboxId);
+      if (cached === undefined || cached.sandbox.revision <= sandbox.revision)
+        views.sandboxes.put(sandboxId, value);
+    } else views?.forgetSandbox(sandboxId);
+    setStored((previous) =>
+      previous?.request.pollScope === pollScope &&
+      previous.state.status === 'ready' &&
+      previous.state.sandbox.owner === sandbox.owner &&
+      previous.state.sandbox.revision > sandbox.revision
+        ? { ...previous, request, pollError: previous.pollError || previous.request !== request }
+        : { request, state: { status: 'ready', ...value }, pollError: false },
+    );
+  });
   useEffect(() => {
-    const abort = new AbortController();
-    // A revision refresh restarts the effect while the same Sandbox still owes the wait.
-    const floor =
-      retryFloor.current?.scope === pollScope ? retryFloor.current : { scope: pollScope, at: 0 };
-    retryFloor.current = floor;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let inFlight = false;
-    const delay = createPagePollDelay();
-    const poll = () => {
-      if (abort.signal.aborted || inFlight || document.hidden) return;
-      clearTimeout(timer);
-      const remaining = floor.at - performance.now();
-      if (remaining > 0) {
-        timer = setTimeout(poll, Math.ceil(remaining));
-        return;
-      }
-      inFlight = true;
-      void client
-        .readSandbox(sandboxId, { signal: abort.signal })
-        .then((sandbox) => {
-          if (abort.signal.aborted) return;
-          if (sandbox.id !== sandboxId)
-            throw new Error('Sandbox projection referred to another resource.');
-          floor.at = 0;
-          const value = { sandbox, observedAt: new Date().toISOString() };
-          if (
-            views?.client === detailReadSource(client) &&
-            sandbox.owner === views.viewerId &&
-            !['retiring', 'retired'].includes(sandbox.status)
-          ) {
-            const cached = views.sandboxes.get(sandboxId);
-            if (cached === undefined || cached.sandbox.revision <= sandbox.revision)
-              views.sandboxes.put(sandboxId, value);
-          } else views?.forgetSandbox(sandboxId);
-          setStored((previous) =>
-            previous?.request.pollScope === pollScope &&
-            previous.state.status === 'ready' &&
-            previous.state.sandbox.owner === sandbox.owner &&
-            previous.state.sandbox.revision > sandbox.revision
-              ? {
-                  ...previous,
-                  request,
-                  pollError: previous.pollError || previous.request !== request,
-                }
-              : { request, state: { status: 'ready', ...value }, pollError: false },
+    if (!authority.enabled || accessUncertain) return;
+    const read = watchRead(
+      runtimeReads,
+      {
+        identity: [
+          pollScope.subject ?? pollScope.viewerId ?? null,
+          pollScope.epoch,
+          'manager',
+          'sandbox',
+          pollScope.sandboxId,
+          'lifecycle',
+          resourceScopeId(detailReadSource(pollScope.client)),
+        ],
+        resourceClass: 'lifecycle',
+        activity: 'idle',
+        enabled: true,
+        forgetOnDispose: true,
+        read: async (signal, _publish, previous) => {
+          const sandbox = await pollScope.client.readSandbox(pollScope.sandboxId, { signal });
+          signal.throwIfAborted();
+          if (sandbox.id !== pollScope.sandboxId)
+            throw new ApiError(409, 'Sandbox projection referred to another resource.');
+          if (previous && sandbox.revision < previous.value.revision)
+            throw new Error('Sandbox lifecycle revision moved backwards.');
+          const childrenChanging = sandbox.workspaces.some(
+            (workspace) => workspace.status === 'preparing' || workspace.status === 'removing',
           );
-          timer = setTimeout(
-            poll,
-            delay.next(
-              JSON.stringify([
-                sandboxPollKey(sandbox),
-                sandbox.workspaces.map((row) => row.status),
-              ]),
-              sandboxRefreshDelay(
-                sandbox,
-                sandbox.workspaces.some(
-                  (workspace) =>
-                    workspace.status === 'preparing' || workspace.status === 'removing',
-                ),
-              ),
-            ),
-          );
-        })
-        .catch((error: unknown) => {
-          if (abort.signal.aborted) return;
-          const denied = error instanceof ApiError && [401, 403, 404, 410].includes(error.status);
-          if (denied) views?.forgetSandbox(sandboxId);
-          setStored((previous) => {
-            const current = previous?.request.pollScope === pollScope ? previous.state : undefined;
-            const cached =
-              views?.client === detailReadSource(client) && views.viewerId === viewerId
-                ? views.sandboxes.get(sandboxId)
-                : undefined;
-            return {
-              request,
-              pollError: true,
-              state:
-                !denied && current?.status === 'ready'
-                  ? current
-                  : !denied && cached !== undefined
-                    ? { status: 'ready', ...cached }
-                    : { status: 'error' },
-            };
-          });
-          const retryAfter =
-            error instanceof ApiError && [429, 503].includes(error.status)
-              ? error.retryAfterMs
-              : undefined;
-          const wait = Math.max(POLL_ERROR_DELAY, retryAfter ?? 0);
-          if (retryAfter !== undefined) floor.at = performance.now() + wait;
-          if (!document.hidden) timer = setTimeout(poll, wait);
-        })
-        .finally(() => {
-          inFlight = false;
-        });
-    };
-    const visible = () => {
-      clearTimeout(timer);
-      if (document.hidden) return;
-      delay.reset();
-      poll();
-    };
-    document.addEventListener('visibilitychange', visible);
-    pollNow.current = visible;
-    poll();
+          const awaitingReceiptProjection =
+            accepted.current?.scope === pollScope && sandbox.revision < accepted.current.revision;
+          return {
+            value: sandbox,
+            observedAt: Date.now(),
+            activity:
+              awaitingReceiptProjection || sandboxRefreshDelay(sandbox, childrenChanging) < 5000
+                ? 'pending'
+                : undefined,
+            refreshAt: sandboxHasParkedRuntimeUpdate(sandbox) ? Date.now() + 5000 : undefined,
+          };
+        },
+      },
+      publish,
+    );
+    poll.current = read;
     return () => {
-      abort.abort();
-      pollNow.current = undefined;
-      clearTimeout(timer);
-      document.removeEventListener('visibilitychange', visible);
+      poll.current = undefined;
+      read.dispose();
     };
-  }, [client, sandboxId, request, views, viewerId, pollScope]);
+  }, [runtimeReads, pollScope, authority.enabled, authority.session, accessUncertain]);
+  const latest = useRef(request);
+  useEffect(() => {
+    if (latest.current !== request && latest.current.pollScope === request.pollScope)
+      poll.current?.refresh('mutation');
+    latest.current = request;
+  }, [request]);
   if (state.status !== 'ready')
     return (
       <section className="sandbox-page" aria-busy={state.status === 'loading' || undefined}>
@@ -248,7 +251,10 @@ export function SandboxPage({
           headingRef={heading}
           onNavigate={onNavigate}
           actions={
-            <Button disabled={state.status === 'loading'} onClick={() => pollNow.current?.()}>
+            <Button
+              disabled={state.status === 'loading'}
+              onClick={() => poll.current?.refresh('user')}
+            >
               Try again
             </Button>
           }
@@ -288,6 +294,7 @@ export function SandboxPage({
           stale={stale}
           busy={busy}
           onAccepted={(receipt) => {
+            accepted.current = { scope: pollScope, revision: receipt.revision };
             const cached = views?.sandboxes.get(sandboxId);
             if (cached !== undefined && cached.sandbox.revision <= receipt.revision)
               views?.sandboxes.put(sandboxId, {
@@ -307,6 +314,7 @@ export function SandboxPage({
                 state: { ...previous.state, sandbox: { ...previous.state.sandbox, ...receipt } },
               };
             });
+            poll.current?.refresh('mutation');
           }}
         />
       </div>

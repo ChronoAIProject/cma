@@ -29,7 +29,7 @@ const permissions = {
   exportHistory: true,
 };
 
-it('retains accepted status and hierarchy through older reads, using the existing refresh loop', async () => {
+it('retains accepted status and hierarchy through older reads, through the shared lifecycle reader', async () => {
   vi.useFakeTimers();
   let sandbox: SandboxDetail = { ...sandboxFixture(), owner: 'owner', runtimeUpdate: update };
   const readSandbox = vi.fn(async () => sandbox);
@@ -55,8 +55,8 @@ it('retains accepted status and hierarchy through older reads, using the existin
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Update runtime' })));
   expect(screen.getByText('Runtime update queued')).toBeVisible();
   expect(screen.getByRole('link', { name: 'Agent one', hidden: true })).toBe(agent);
-  expect(readSandbox).toHaveBeenCalledTimes(1);
-  await act(() => vi.advanceTimersByTimeAsync(5000));
+  expect(readSandbox).toHaveBeenCalledTimes(2);
+  await act(() => vi.advanceTimersByTimeAsync(1999));
   expect(screen.getByText('Runtime update queued')).toBeVisible();
   expect(readSandbox).toHaveBeenCalledTimes(2);
   sandbox = {
@@ -65,11 +65,11 @@ it('retains accepted status and hierarchy through older reads, using the existin
     revision: 7,
     runtimeUpdate: { ...update, state: 'updating', canUpdate: false },
   };
-  await act(() => vi.advanceTimersByTimeAsync(5000));
+  await act(() => vi.advanceTimersByTimeAsync(1));
   expect(screen.getByText('Updating your runtime')).toBeVisible();
   expect(screen.getByRole('link', { name: 'Agent one', hidden: true })).toBe(agent);
   expect(readSandbox).toHaveBeenCalledTimes(3);
-  await act(() => vi.advanceTimersByTimeAsync(1500));
+  await act(() => vi.advanceTimersByTimeAsync(2000));
   expect(readSandbox).toHaveBeenCalledTimes(4);
 });
 
@@ -356,7 +356,7 @@ it('removes the healthy runtime claim after a read fails and retains diagnostic 
   await act(async () => {});
   fireEvent.click(screen.getByRole('tab', { name: 'Machine' }));
   expect(screen.getByText('Runtime updated')).toBeVisible();
-  await act(() => vi.advanceTimersByTimeAsync(5000));
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
   expect(screen.getByText('Runtime status unavailable')).toBeVisible();
   expect(screen.queryByText('Runtime updated')).not.toBeInTheDocument();
   expect(
@@ -385,7 +385,7 @@ it('retains an unconfirmed update through retirement and retries only the origin
     revision: 7,
     runtimeUpdate: { ...currentRuntime, latestVersion: 'registry.example/runtime:newer' },
   };
-  await act(() => vi.advanceTimersByTimeAsync(5000));
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
   expect(screen.getByText('Environment retired')).toBeVisible();
   expect(screen.getByRole('alert')).toHaveTextContent('The update request is not yet confirmed.');
   view.rerender(ownerPage(client, true));
