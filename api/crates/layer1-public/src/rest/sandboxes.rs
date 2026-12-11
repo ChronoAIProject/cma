@@ -13,8 +13,10 @@ use axum::{
     Extension, Json, Router,
 };
 use layer2_core::account_deletion::OpeningAccountStanding;
-use layer2_core::sandbox::store::PageRequest;
-use layer2_core::sandbox::{OwnerSandboxQuery, SandboxStatus};
+use layer2_core::sandbox::store::{
+    PageRequest, SandboxLifecycleCommandDisposition, SandboxLifecycleCommandOutcome,
+};
+use layer2_core::sandbox::{OwnerSandboxQuery, SandboxLifecycleAdmission, SandboxStatus};
 use layer2_core::{Capability, SandboxId};
 use serde::Deserialize;
 
@@ -363,11 +365,7 @@ pub(super) async fn pause(
                 .pause(&command_caller, &SandboxId(id))
                 .await
                 .map_err(HierarchyProblem::sandbox_lifecycle)?;
-            Ok((
-                StatusCode::ACCEPTED,
-                Json(SandboxView::from(&outcome.sandbox)),
-            )
-                .into_response())
+            owner_lifecycle_response(&command_state, &command_caller, outcome).await
         },
     )
     .await
@@ -409,14 +407,29 @@ pub(super) async fn revive(
                 .revive(&command_caller, &SandboxId(id))
                 .await
                 .map_err(HierarchyProblem::sandbox_lifecycle)?;
-            Ok((
-                StatusCode::ACCEPTED,
-                Json(SandboxView::from(&outcome.sandbox)),
-            )
-                .into_response())
+            owner_lifecycle_response(&command_state, &command_caller, outcome).await
         },
     )
     .await
+}
+
+async fn owner_lifecycle_response(
+    state: &HierarchyState,
+    caller: &layer2_core::Caller,
+    outcome: SandboxLifecycleCommandOutcome,
+) -> Result<Response, HierarchyProblem> {
+    let mut view = SandboxView::from(&outcome.sandbox);
+    if outcome.disposition == SandboxLifecycleCommandDisposition::AlreadyScheduled
+        && SandboxLifecycleAdmission::uses_command_receipt(&outcome.sandbox)
+    {
+        view.lifecycle.result = state
+            .sandboxes
+            .lifecycle_result(caller, &outcome.sandbox)
+            .await
+            .map_err(HierarchyProblem::sandbox)?
+            .map(Into::into);
+    }
+    Ok((StatusCode::ACCEPTED, Json(view)).into_response())
 }
 
 #[utoipa::path(get, path = "/api/v1/sandboxes/{id}/events", tag = "sandboxes", params(("id" = String, Path), ("after" = Option<u64>, Query), ("limit" = Option<u16>, Query)), responses((status = 200, body = [SandboxEventView]), (status = 404, body = crate::rest::ProblemDocument)))]

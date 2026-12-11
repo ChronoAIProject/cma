@@ -33,6 +33,13 @@ impl OperationStore for Operations {
 }
 
 fn router(store: Arc<MongoSandboxStore>) -> Router {
+    router_with_operations(store, Arc::new(Operations))
+}
+
+pub(in crate::store::sandbox_mongo_integration_tests) fn router_with_operations(
+    store: Arc<MongoSandboxStore>,
+    operations: Arc<dyn OperationStore>,
+) -> Router {
     let profiles = Arc::new(InMemoryProfileStore::default());
     layer1_public::rest::hierarchy_router(layer1_public::rest::HierarchyState::new(
         SandboxService::new(
@@ -43,7 +50,7 @@ fn router(store: Arc<MongoSandboxStore>) -> Router {
         ),
         WorkspaceService::new(store.clone(), profiles),
         HierarchyReadService::new(store),
-        Arc::new(Operations),
+        operations,
     ))
 }
 
@@ -71,10 +78,29 @@ async fn call_path(
     owner: &str,
     expected: StatusCode,
 ) -> Value {
+    keyed_call(
+        app,
+        path,
+        method,
+        owner,
+        &uuid::Uuid::new_v4().to_string(),
+        expected,
+    )
+    .await
+}
+
+pub(in crate::store::sandbox_mongo_integration_tests) async fn keyed_call(
+    app: &Router,
+    path: &str,
+    method: Method,
+    owner: &str,
+    key: &str,
+    expected: StatusCode,
+) -> Value {
     let mut request = Request::builder()
         .method(method)
         .uri(path)
-        .header("Idempotency-Key", uuid::Uuid::new_v4().to_string())
+        .header("Idempotency-Key", key)
         .body(Body::empty())
         .unwrap();
     request

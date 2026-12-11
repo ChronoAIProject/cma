@@ -184,13 +184,7 @@ async fn check_queued_deadline(command: SandboxControl) {
         ))
     );
     if command != SandboxControl::Retire {
-        let failed =
-                crate::store::sandbox_mongo_integration_tests::sandbox_lifecycle_tests::failed_result_tests::fail(
-                    &store,
-                    &root.id,
-                    &layer2_core::rfc3339_at(SystemTime::now() + Duration::from_secs(1)),
-                )
-                .await;
+        let failed = check_owner_join(&client, &name, &root, command, &before).await;
         let fresh = retained::open(&client, &name).await;
         let failed_result = layer2_core::sandbox::SandboxService::new(
             fresh.clone(),
@@ -225,6 +219,68 @@ async fn check_queued_deadline(command: SandboxControl) {
         );
     }
     client.database(&name).drop().await.unwrap();
+}
+
+async fn check_owner_join(
+    client: &Client,
+    database: &str,
+    sandbox: &Sandbox,
+    command: SandboxControl,
+    queued: &SandboxLifecycleResult,
+) -> Sandbox {
+    use crate::store::sandbox_mongo_integration_tests::sandbox_lifecycle_tests::failed_result_tests::{
+        fail, keyed_call, router_with_operations,
+    };
+    use axum::http::{Method, StatusCode};
+    let path = format!("/api/v1/sandboxes/{}", sandbox.id);
+    let action = match command {
+        SandboxControl::Pause => "pause",
+        SandboxControl::Revive => "revive",
+        SandboxControl::Retire => unreachable!(),
+    };
+    let post = format!("{path}/{action}");
+    let open = || async {
+        router_with_operations(
+            retained::open(client, database).await,
+            Arc::new(
+                crate::store::MongoOperationStore::open_for_test(client, database)
+                    .await
+                    .unwrap(),
+            ),
+        )
+    };
+    let owner = sandbox.owner.as_str();
+    let send = |app, key| keyed_call(app, &post, Method::POST, owner, key, StatusCode::ACCEPTED);
+    let app = open().await;
+    let first = send(&app, "first").await;
+    let joined = send(&app, "fresh").await;
+    let reopened = open().await;
+    let detail = keyed_call(&reopened, &path, Method::GET, owner, "read", StatusCode::OK).await;
+    let expected = serde_json::to_value(queued).unwrap();
+    for body in [&first, &joined, &detail] {
+        let result = &body["lifecycle"]["result"];
+        for field in ["operation_id", "started_at", "result_due_at", "state"] {
+            assert_eq!(result[field], expected[field], "owner {action} {field}");
+        }
+        assert_eq!(result, &detail["lifecycle"]["result"]);
+    }
+    let store = retained::open(client, database).await;
+    assert_eq!(
+        store.get_sandbox(&sandbox.id).await.unwrap().as_ref(),
+        Some(sandbox)
+    );
+    let failed = fail(
+        &store,
+        &sandbox.id,
+        &layer2_core::rfc3339_at(SystemTime::now() + Duration::from_secs(1)),
+    )
+    .await;
+    let replay = send(&reopened, "first").await;
+    assert_eq!(
+        first, replay,
+        "after failure a reopened same-key POST must replay the stored 202"
+    );
+    failed
 }
 
 #[tokio::test]
