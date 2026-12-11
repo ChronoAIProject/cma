@@ -108,6 +108,9 @@ async fn open_stream(
         .await
         .unwrap();
     let relay = RelayFixture::bind(&mut open).await;
+    // Production binds the lane before the opening head read and records its
+    // drained baseline there; this fixture binds afterwards, so record it now.
+    open.queue_live(false);
     (open, fixture, relay, share)
 }
 
@@ -172,7 +175,8 @@ async fn catch_up(body: &mut axum::body::BodyDataStream) -> usize {
 #[tokio::test]
 async fn idle_reattach_keeps_queued_durable_prefix_and_initial_marker_once() {
     let (mut open, fixture, relay, _) = open_stream("owner-a").await;
-    let queued = open.pending.len();
+    // The opening catch-up also queues the initial marker behind these frames.
+    let queued = open.pending.iter().filter(|frame| !frame.live).count();
     assert!(queued > 0);
     let mut body = {
         // Bind the drained baseline while keeping the original durable queue

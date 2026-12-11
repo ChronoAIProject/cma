@@ -6,7 +6,7 @@ use layer2_core::sandbox::AgentLiveFragment;
 use layer2_core::{
     resource_access::*,
     sandbox::{
-        store::AgentStore, AgentLiveFragmentKind, AgentLogKind, AgentMessageAssembly,
+        store::AgentStore, Agent, AgentLiveFragmentKind, AgentLogKind, AgentMessageAssembly,
         AgentRuntimeUpdate, SandboxResourceReadError, SandboxResourceReader,
         SandboxResourceReading,
     },
@@ -264,7 +264,7 @@ async fn live_observation_time_is_real_and_negotiated_without_changing_old_frame
 }
 
 #[tokio::test]
-async fn buffered_live_text_survives_a_commit_and_follows_durable_catch_up() {
+async fn buffered_live_text_is_not_postponed_by_a_newer_unrelated_record() {
     let (mut open, f) = following().await;
     open.held = Some(fragment(&open).into());
     open.queue_live(false);
@@ -276,24 +276,16 @@ async fn buffered_live_text_survives_a_commit_and_follows_durable_catch_up() {
         },
     )
     .await;
-    assert!(!open.release(&frame).await);
-    // The release path only defers; the main loop owns the durable refill.
-    assert!(open.pending.is_empty());
+    // Its predecessor was delivered and its runtime and turn are still current.
+    assert!(open.release(&frame).await);
+    assert!(open.deferred_live.is_empty());
     open.fill().await.unwrap();
-    assert_eq!(open.pending.len(), 1);
+    assert_eq!(open.pending.len(), 1, "the released text is not queued again");
     assert!(!open.pending[0].live);
-    open.pending.clear();
-    open.fill().await.unwrap();
-    assert_eq!(
-        open.pending.len(),
-        1,
-        "the valid live frame resumes after catch-up"
-    );
-    assert!(open.pending[0].live && open.pending[0].fragment.is_some());
 }
 
 #[tokio::test]
-async fn deferred_live_batch_preserves_current_first_and_coalesced_order() {
+async fn live_batch_racing_a_commit_preserves_current_first_and_coalesced_order() {
     let (mut open, f) = following().await;
     let source = fragment(&open);
     let frame = |delta: &str, message_id: &str, kind: &str| Frame {
@@ -327,10 +319,6 @@ async fn deferred_live_batch_preserves_current_first_and_coalesced_order() {
         frame("third", "reply", "text_delta"),
     ]);
     open.live_batch_needs_validation = true;
-    let first = open
-        .pending
-        .pop_front()
-        .expect("the batch has a first frame");
     append(
         &f.store,
         AgentLogKind::OwnerMessage {
@@ -338,9 +326,6 @@ async fn deferred_live_batch_preserves_current_first_and_coalesced_order() {
         },
     )
     .await;
-    assert!(!open.release(&first).await);
-    assert!(open.deferred_live.len() == 3);
-    open.fill().await.unwrap();
     let chunks: Vec<_> = response(open)
         .into_body()
         .into_data_stream()
@@ -353,23 +338,14 @@ async fn deferred_live_batch_preserves_current_first_and_coalesced_order() {
         .collect::<String>();
     assert!(wire.find("first").unwrap() < wire.find("thought").unwrap());
     assert!(wire.find("thought").unwrap() < wire.find("third").unwrap());
+    assert!(wire.find("third").unwrap() < wire.find("durable head advanced").unwrap());
     assert_eq!(wire.matches("\"message_id\":\"reply\"").count(), 2);
 }
 
 #[tokio::test]
 async fn deferred_fill_failure_reaches_the_typed_stream_error() {
     let (mut open, f) = following().await;
-    open.held = Some(fragment(&open).into());
-    open.queue_live(false);
-    let frame = open.pending.pop_front().unwrap();
-    append(
-        &f.store,
-        AgentLogKind::AgentMessage {
-            content: "durable head advanced".into(),
-        },
-    )
-    .await;
-    assert!(!open.release(&frame).await);
+    defer_live(&mut open, &f, |agent| agent.conversation.active_turn = None).await;
     open.state.reads = layer2_core::sandbox::AgentReadService::new(
         f.store.clone(),
         Arc::new(MissingResourceAccess),
@@ -378,7 +354,9 @@ async fn deferred_fill_failure_reaches_the_typed_stream_error() {
     assert_eq!(error.code(), "agent_read_unavailable");
 }
 
-async fn defer_live(open: &mut Following, f: &Fixture) {
+/// A runtime or turn change defers a queued live frame. A newer record alone
+/// does not: the frame's recorded predecessor was already delivered.
+async fn defer_live(open: &mut Following, f: &Fixture, change: impl FnOnce(&mut Agent)) {
     open.held = Some(fragment(open).into());
     open.queue_live(false);
     let frame = open.pending.pop_front().unwrap();
@@ -389,17 +367,24 @@ async fn defer_live(open: &mut Following, f: &Fixture) {
         },
     )
     .await;
+    let mut agent = f.store.get_agent(&open.header.id).await.unwrap().unwrap();
+    let revision = agent.revision;
+    change(&mut agent);
+    agent.revision += 1;
+    f.store.save_agent(revision, agent).await.unwrap();
     assert!(!open.release(&frame).await);
     assert_eq!(open.deferred_live.len(), 1);
 }
 
 async fn resume_wire(mut open: Following) -> String {
     open.fill().await.unwrap();
-    let mut durable = std::mem::take(&mut open.pending);
-    assert!(durable.iter().all(|frame| !frame.live));
+    // Live frames and gaps queue only behind the complete durable catch-up.
+    let durable = open.pending.iter().take_while(|frame| !frame.live).count();
+    assert!(open.pending.iter().skip(durable).all(|frame| frame.live));
+    let mut queued = std::mem::take(&mut open.pending);
     open.fill().await.unwrap();
-    durable.append(&mut open.pending);
-    open.pending = durable;
+    queued.append(&mut open.pending);
+    open.pending = queued;
     open.ended = true;
     let bytes = axum::body::to_bytes(response(open).into_body(), usize::MAX)
         .await
@@ -411,7 +396,7 @@ async fn resume_wire(mut open: Following) -> String {
 async fn deferred_live_is_not_emitted_after_durable_turn_completion() {
     let (mut open, f) = following().await;
     let turn_sequence = open.header.active_turn.unwrap();
-    defer_live(&mut open, &f).await;
+    defer_live(&mut open, &f, |agent| agent.conversation.active_turn = None).await;
     append(
         &f.store,
         AgentLogKind::AgentMessage {
@@ -420,11 +405,6 @@ async fn deferred_live_is_not_emitted_after_durable_turn_completion() {
     )
     .await;
     append(&f.store, AgentLogKind::TurnCompleted { turn_sequence }).await;
-    let mut agent = f.store.get_agent(&open.header.id).await.unwrap().unwrap();
-    let revision = agent.revision;
-    agent.conversation.active_turn = None;
-    agent.revision += 1;
-    f.store.save_agent(revision, agent).await.unwrap();
     let wire = resume_wire(open).await;
     assert!(wire.contains("turn_completed"));
     assert!(!wire.contains("event: cma.agent.live\n"), "{wire}");
@@ -437,12 +417,11 @@ async fn deferred_live_is_not_emitted_after_durable_turn_completion() {
 #[tokio::test]
 async fn deferred_live_runtime_change_reports_a_lagged_gap_for_the_same_turn() {
     let (mut open, f) = following().await;
-    defer_live(&mut open, &f).await;
-    let mut agent = f.store.get_agent(&open.header.id).await.unwrap().unwrap();
-    let revision = agent.revision;
-    agent.conversation.runtime_generation = Some(open.header.runtime_generation.unwrap() + 1);
-    agent.revision += 1;
-    f.store.save_agent(revision, agent).await.unwrap();
+    let generation = open.header.runtime_generation.unwrap() + 1;
+    defer_live(&mut open, &f, |agent| {
+        agent.conversation.runtime_generation = Some(generation);
+    })
+    .await;
     let wire = resume_wire(open).await;
     assert!(wire.contains("event: cma.agent.live_gap\n"), "{wire}");
     assert!(wire.contains("\"reason\":\"lagged\""));
@@ -451,17 +430,16 @@ async fn deferred_live_runtime_change_reports_a_lagged_gap_for_the_same_turn() {
 }
 
 #[tokio::test]
-async fn deferred_live_rechecks_committed_messages_and_preserves_remaining_order() {
+async fn live_batch_racing_an_assistant_message_leaves_before_that_message() {
     let (mut open, f) = following().await;
-    defer_live(&mut open, &f).await;
-    // Both later fragments are still valid when the preceding message is committed.
+    open.held = Some(fragment(&open).into());
+    open.queue_live(false);
     for delta in ["first thought", "next thought"] {
         let mut value = fragment(&open);
         value.delta = delta.into();
         value.kind = AgentLiveFragmentKind::Thought;
         open.held = Some(value.into());
         open.queue_live(false);
-        open.deferred_live.extend(std::mem::take(&mut open.pending));
     }
     append(
         &f.store,
@@ -470,12 +448,21 @@ async fn deferred_live_rechecks_committed_messages_and_preserves_remaining_order
         },
     )
     .await;
-    let wire = resume_wire(open).await;
-    assert!(
-        !wire.contains("Live text"),
-        "superseded message must be suppressed: {wire}"
-    );
+    let chunks: Vec<_> = response(open)
+        .into_body()
+        .into_data_stream()
+        .take(4)
+        .collect()
+        .await;
+    let wire = chunks
+        .into_iter()
+        .map(|chunk| String::from_utf8(chunk.unwrap().to_vec()).unwrap())
+        .collect::<String>();
+    // The message is not yet delivered, so its text is never repeated after it.
+    let message = wire.find("committed answer").unwrap();
+    assert!(wire.find("Live text").unwrap() < message, "{wire}");
     assert!(wire.find("first thought").unwrap() < wire.find("next thought").unwrap());
+    assert!(wire.find("next thought").unwrap() < message);
     assert!(!wire.contains("cma.agent.live_gap"));
 }
 
