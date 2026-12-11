@@ -38,6 +38,7 @@ impl<T> LaunchProfileStore for T where
 
 mod effect;
 pub(crate) use effect::LaunchResourceEffect;
+mod financial;
 mod validation;
 use validation::validate_profile_digests;
 
@@ -400,6 +401,7 @@ fn connection_error(error: ServiceConnectionError) -> LaunchResourceError {
 
 fn sandbox_service_error(error: SandboxServiceError) -> LaunchResourceError {
     match error {
+        SandboxServiceError::Financial(error) => financial::classify(error),
         SandboxServiceError::CredentialSetupRequired => LaunchResourceError::terminal(
             "sandbox_credential_setup_required",
             "Sign in to CMA with this same account before starting a new Launch",
@@ -441,6 +443,7 @@ fn workspace_service_error(error: WorkspaceServiceError) -> LaunchResourceError 
 
 fn agent_service_error(error: AgentServiceError) -> LaunchResourceError {
     match error {
+        AgentServiceError::Financial(error) => financial::classify(error),
         AgentServiceError::Unavailable(_)
         | AgentServiceError::WorkspaceNotReady
         | AgentServiceError::ControlConflict => dependency_unavailable(),

@@ -56,6 +56,8 @@ pub struct CreateAgent {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AgentServiceError {
     #[error(transparent)]
+    Financial(#[from] super::financial_admission::FinancialAdmissionError),
+    #[error(transparent)]
     Connection(#[from] super::SandboxCredentialPrerequisiteError),
     #[error("forbidden")]
     Forbidden,
@@ -108,6 +110,7 @@ pub enum AgentServiceError {
 impl AgentServiceError {
     pub const fn code(&self) -> &'static str {
         match self {
+            Self::Financial(error) => error.code(),
             Self::Connection(error) => error.code(),
             Self::Budget(reason) => reason.code(),
             Self::AdmissionPaused => "admission_paused",
@@ -145,6 +148,8 @@ pub struct AgentService {
     profile_uses: Arc<dyn ProfileUseRecorder>,
     runtimes: Arc<dyn AgentRuntimeRegistry>,
     runtime_capabilities: RuntimeCapabilities,
+    financial_admission:
+        Arc<std::sync::OnceLock<Arc<dyn super::financial_admission::FinancialAdmission>>>,
 }
 
 impl AgentService {
@@ -189,6 +194,7 @@ impl AgentService {
             profile_uses,
             runtimes,
             runtime_capabilities,
+            financial_admission: Default::default(),
         })
     }
 
@@ -204,6 +210,7 @@ impl AgentService {
             profile_uses: self.profile_uses.clone(),
             runtimes: self.runtimes.clone(),
             runtime_capabilities: self.runtime_capabilities.clone(),
+            financial_admission: self.financial_admission.clone(),
         })
     }
 
@@ -212,6 +219,15 @@ impl AgentService {
             model_credit_required: required,
             ..self.clone()
         })
+    }
+
+    pub fn attach_financial_admission(
+        &self,
+        admission: Arc<dyn super::financial_admission::FinancialAdmission>,
+    ) -> Result<(), &'static str> {
+        self.financial_admission
+            .set(admission)
+            .map_err(|_| "Agent financial admission is already attached")
     }
 
     async fn create_with_profile(
@@ -291,6 +307,14 @@ impl AgentService {
                 .map_err(store_error)?
                 .map(|result| result.creation().agent.clone())
                 .ok_or(AgentServiceError::ModelFundingUnsupported);
+        }
+        if let Some(finances) = self.financial_admission.get() {
+            finances
+                .require_current(
+                    &sandbox.owner,
+                    super::financial_admission::SpendingAction::NewConversation,
+                )
+                .await?;
         }
         let result = if let Some(token) = attribution.lifecycle_token {
             self.store

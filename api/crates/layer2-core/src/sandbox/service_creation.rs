@@ -4,6 +4,7 @@ use crate::profiles::{
 };
 use crate::{now_rfc3339, Caller, Capability, SandboxId, ServiceId, SubjectId};
 
+use super::financial_admission::SpendingAction;
 use super::service::{
     policy_error, profile_error, require, store_error, CreateSandbox, SandboxPolicy,
     SandboxService, SandboxServiceError,
@@ -437,6 +438,8 @@ impl SandboxService {
         if let Some(token) = authority.lifecycle_lease {
             admission = admission.with_lifecycle_lease(token);
         }
+        self.require_financial_admission(&caller.subject, SpendingAction::CreateSandbox)
+            .await?;
         let result = self
             .store
             .admit_catalogue_sandbox(admission)

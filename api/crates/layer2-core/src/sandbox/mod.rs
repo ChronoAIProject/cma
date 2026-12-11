@@ -34,6 +34,7 @@ pub mod agent_output_index;
 mod agent_preferences;
 mod agent_settings;
 pub mod desktop_creation;
+pub mod financial_admission;
 pub mod task_acceptance;
 #[cfg(test)]
 mod task_acceptance_tests;

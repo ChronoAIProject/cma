@@ -2,6 +2,7 @@
 
 use crate::{now_rfc3339, Caller, Capability, SandboxId};
 
+use super::financial_admission::SpendingAction;
 use super::launch_recovery::valid_launch_id;
 use super::store::{
     SandboxLaunchCommand, SandboxLaunchCommandKind, SandboxLaunchCommandResult, SandboxStoreError,
@@ -39,6 +40,8 @@ impl SandboxService {
         self.require_platform_open(crate::admission::AdmissionCause::Continuation)
             .await
             .map_err(SandboxServiceError::from)?;
+        self.require_financial_admission(&caller.subject, SpendingAction::ResumeSandbox)
+            .await?;
         self.schedule_launch_command(SandboxLaunchCommand::revive(
             id.clone(),
             caller.subject.clone(),
