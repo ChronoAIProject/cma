@@ -219,6 +219,9 @@ impl Supervisor {
         if boot == self.boot_id {
             return Err(finality("known slot writer has no in-memory custody"));
         }
+        if self.writer_boundary.began_pid_namespace() {
+            return Ok(());
+        }
         self.writer_boundary.require_no_writers().map_err(finality)
     }
 

@@ -313,6 +313,85 @@ while [ ! -s held ]; do /bin/sleep 0.01; done
     std::fs::remove_dir_all(root).unwrap();
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "run the test binary as PID 1 in a fresh Linux PID namespace with private procfs"]
+async fn workspace_setup_finality_ignores_a_process_started_before_it() {
+    assert_eq!(std::process::id(), 1, "test requires its own PID namespace");
+    let root = root("preexisting-setup");
+    let config = crate::config::RuntimeConfig::for_test(root.clone());
+    let operation = "7".repeat(64);
+    let checkout = root
+        .join(".cma/staging")
+        .join(&operation)
+        .join("checkout/project");
+    std::fs::create_dir_all(&checkout).unwrap();
+    // Unattributed, like a daemon that an installation command left behind.
+    let (mut daemon, _) = setup_sibling();
+    let plan = CommandPlan {
+        commands: vec!["touch setup-ran".into()],
+        timeout_seconds: 5,
+        total_timeout_seconds: 5,
+        output_limit_bytes: 1024,
+    };
+    let result = run_workspace_setup(&config, &operation, &checkout, &plan).await;
+    assert!(daemon.try_wait().unwrap().is_none());
+    daemon.kill().await.unwrap();
+    let receipts = result.expect("a process older than the setup is not its writer");
+    assert_eq!(receipts.len(), 1);
+    assert!(checkout.join("setup-ran").is_file());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "run the test binary as PID 1 in a fresh Linux PID namespace with private procfs"]
+async fn refused_setup_finality_is_joined_against_the_same_record() {
+    assert_eq!(std::process::id(), 1, "test requires its own PID namespace");
+    let root = root("refused-setup");
+    let config = crate::config::RuntimeConfig::for_test(root.clone());
+    let operation = "5".repeat(64);
+    let checkout = root
+        .join(".cma/staging")
+        .join(&operation)
+        .join("checkout/project");
+    std::fs::create_dir_all(&checkout).unwrap();
+    let (mut daemon, _) = setup_sibling();
+    // The straggler outlives the two-second proof window, then exits.
+    let plan = CommandPlan {
+        commands: vec![r#"
+setsid /bin/sh -c 'printf "%s" "$$" > straggler; exec /bin/sleep 4' </dev/null >/dev/null 2>&1 &
+while [ ! -s straggler ]; do /bin/sleep 0.01; done
+"#.into()],
+        timeout_seconds: 5,
+        total_timeout_seconds: 5,
+        output_limit_bytes: 1024,
+    };
+    let refused = run_workspace_setup(&config, &operation, &checkout, &plan).await;
+    assert_eq!(refused.unwrap_err().code, "command_writer_unconfirmed");
+    let straggler: i32 = std::fs::read_to_string(checkout.join("straggler"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while crate::writer_process::process_table()
+            .unwrap()
+            .get(&straggler)
+            .is_some_and(|process| !matches!(process.state, 'Z' | 'X'))
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    let joined = join_workspace_setup(&config, &operation, &checkout).await;
+    assert!(daemon.try_wait().unwrap().is_none());
+    daemon.kill().await.unwrap();
+    joined.expect("the join reuses the processes recorded before the setup");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[tokio::test]
 async fn recovered_setup_without_join_proof_preserves_a_writer_outside_its_checkout() {
     let root = root("unconfirmed-workspace");

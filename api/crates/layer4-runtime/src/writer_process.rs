@@ -18,12 +18,6 @@ pub(super) struct ProcessRecord {
     pub started: u64,
 }
 
-#[cfg(any(target_os = "linux", test))]
-#[path = "slot_process_members.rs"]
-mod slot_process_members;
-#[cfg(any(target_os = "linux", test))]
-use slot_process_members::slot_live_members;
-
 #[cfg(target_os = "linux")]
 #[path = "slot_process_group.rs"]
 pub(crate) mod slot_process_group;
@@ -125,13 +119,16 @@ fn unexpected_live_processes(table: &BTreeMap<i32, ProcessRecord>, supervisor: i
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) async fn verify_slot_namespace_absence(siblings: &[(i32, u64)]) -> Result<(), String> {
+pub(crate) async fn verify_slot_namespace_absence(
+    siblings: &[(i32, u64)],
+    preexisting: &BTreeSet<(i32, u64)>,
+) -> Result<(), String> {
     let supervisor = std::process::id() as i32;
     let relay = crate::writer_control_relay::is_nonwriting_relay;
     let started = Instant::now();
     let mut quiet = false;
     loop {
-        match verify_fallback_absence(&process_table()?, supervisor, siblings, relay) {
+        match verify_absence_since(&process_table()?, supervisor, siblings, preexisting, relay) {
             Ok(()) if quiet => return Ok(()),
             Ok(()) => quiet = true,
             Err(error) if started.elapsed() >= TIMEOUT => return Err(error),
@@ -141,13 +138,16 @@ pub(crate) async fn verify_slot_namespace_absence(siblings: &[(i32, u64)]) -> Re
     }
 }
 
+/// A process is exempt through `preexisting` only when both its PID and its
+/// kernel start time match, so a process that reuses a PID is still checked.
 /// `is_relay` decides whether a live process is the fixed non-writing control
 /// relay. Production passes `writer_control_relay::is_nonwriting_relay`.
 #[cfg(any(target_os = "linux", test))]
-pub(super) fn verify_fallback_absence(
+pub(super) fn verify_absence_since(
     table: &BTreeMap<i32, ProcessRecord>,
     supervisor: i32,
     siblings: &[(i32, u64)],
+    preexisting: &BTreeSet<(i32, u64)>,
     mut is_relay: impl FnMut(i32) -> Result<bool, String>,
 ) -> Result<(), String> {
     let mut ancestors = BTreeSet::new();
@@ -168,6 +168,7 @@ pub(super) fn verify_fallback_absence(
         if matches!(record.state, 'Z' | 'X')
             || ancestors.contains(pid)
             || sibling_processes.contains(pid)
+            || preexisting.contains(&(*pid, record.started))
         {
             continue;
         }
@@ -317,7 +318,7 @@ fn process_table_from(
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn parse_stat(pid: i32, stat: &str) -> Result<ProcessRecord, String> {
+pub(super) fn parse_stat(pid: i32, stat: &str) -> Result<ProcessRecord, String> {
     let (prefix, fields) = stat
         .rsplit_once(')')
         .ok_or_else(|| format!("process {pid} has malformed stat"))?;

@@ -319,9 +319,16 @@ async fn close_terminates_descendants_after_the_primary_has_exited() {
     tokio::time::timeout(Duration::from_secs(2), bridge.ended())
         .await
         .expect("bridge primary exited");
-    assert_eq!(unsafe { libc::kill(descendant, 0) }, 0);
-    bridge.terminate().await.unwrap();
+    // On Linux the slot custodian closes the tree when the program exits, and
+    // the bridge ends only after that.
+    #[cfg(target_os = "linux")]
     assert_ne!(unsafe { libc::kill(descendant, 0) }, 0);
+    #[cfg(not(target_os = "linux"))]
+    {
+        assert_eq!(unsafe { libc::kill(descendant, 0) }, 0);
+        bridge.terminate().await.unwrap();
+        assert_ne!(unsafe { libc::kill(descendant, 0) }, 0);
+    }
 }
 
 #[tokio::test]
