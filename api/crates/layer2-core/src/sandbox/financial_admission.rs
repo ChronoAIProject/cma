@@ -1,4 +1,4 @@
-use crate::SubjectId;
+use crate::{SandboxId, SubjectId};
 
 pub mod hold;
 
@@ -11,6 +11,30 @@ pub enum SpendingAction {
     ResumeSandbox,
     NewConversation,
     ContinueCompute,
+}
+
+#[derive(Clone, Copy)]
+pub enum FinancialPayer<'a> {
+    Person(&'a SubjectId),
+    Sandbox {
+        id: &'a SandboxId,
+        owner: &'a SubjectId,
+    },
+}
+
+impl<'a> FinancialPayer<'a> {
+    pub fn for_sandbox(sandbox: &'a super::Sandbox) -> Self {
+        Self::Sandbox {
+            id: &sandbox.id,
+            owner: &sandbox.owner,
+        }
+    }
+
+    pub fn subject(self) -> &'a SubjectId {
+        match self {
+            Self::Person(subject) | Self::Sandbox { owner: subject, .. } => subject,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -56,7 +80,7 @@ impl FinancialAdmissionError {
 pub trait FinancialAdmission: Send + Sync {
     async fn require_current(
         &self,
-        owner: &SubjectId,
+        payer: FinancialPayer<'_>,
         action: SpendingAction,
     ) -> Result<(), FinancialAdmissionError>;
 }

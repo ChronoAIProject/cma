@@ -319,7 +319,7 @@ impl AgentService {
         if let Some(finances) = finances {
             finances
                 .require_current(
-                    &sandbox.owner,
+                    super::financial_admission::FinancialPayer::for_sandbox(&sandbox),
                     super::financial_admission::SpendingAction::NewConversation,
                 )
                 .await?;

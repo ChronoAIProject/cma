@@ -1,8 +1,7 @@
 use crate::sandbox::{
-    financial_admission::{FinancialAdmission, SpendingAction},
-    AgentApprovalDecision, AgentOperationError,
+    financial_admission::{FinancialAdmission, FinancialPayer, SpendingAction},
+    AgentApprovalDecision, AgentOperationError, Sandbox,
 };
-use crate::SubjectId;
 
 use super::{AgentCommand, AgentCommandService};
 
@@ -26,12 +25,15 @@ impl AgentCommandService {
 
     pub(in crate::sandbox::agent_io) async fn require_financial_current(
         &self,
-        owner: &SubjectId,
+        sandbox: &Sandbox,
         command: &AgentCommand,
     ) -> Result<(), AgentOperationError> {
         if let Some(financial) = self.financial_for_command(command) {
             financial
-                .require_current(owner, SpendingAction::ContinueCompute)
+                .require_current(
+                    FinancialPayer::for_sandbox(sandbox),
+                    SpendingAction::ContinueCompute,
+                )
                 .await
                 .map_err(AgentOperationError::Financial)?;
         }

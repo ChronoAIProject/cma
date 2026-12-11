@@ -34,7 +34,7 @@ impl AgentCommandService {
                         return Ok(existing);
                     }
                     self.require_financial_current(
-                        &authorized.snapshot.lineage.sandbox.owner,
+                        &authorized.snapshot.lineage.sandbox,
                         &request.command.envelope.command,
                     )
                     .await

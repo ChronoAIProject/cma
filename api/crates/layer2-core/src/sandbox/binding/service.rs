@@ -385,7 +385,10 @@ impl BindingService {
             self.resources
                 .sandboxes
                 .require_financial_admission(
-                    &binding.owner,
+                    crate::sandbox::financial_admission::FinancialPayer::Sandbox {
+                        id: &binding.sandbox_id,
+                        owner: &binding.owner,
+                    },
                     crate::sandbox::financial_admission::SpendingAction::NewConversation,
                 )
                 .await?;

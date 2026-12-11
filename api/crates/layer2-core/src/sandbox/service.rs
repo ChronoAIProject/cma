@@ -276,11 +276,11 @@ impl SandboxService {
 
     pub(super) async fn require_financial_admission(
         &self,
-        owner: &crate::SubjectId,
+        payer: super::financial_admission::FinancialPayer<'_>,
         action: super::financial_admission::SpendingAction,
     ) -> Result<(), super::financial_admission::FinancialAdmissionError> {
         if let Some(admission) = self.financial_admission.get() {
-            admission.require_current(owner, action).await?;
+            admission.require_current(payer, action).await?;
         }
         Ok(())
     }

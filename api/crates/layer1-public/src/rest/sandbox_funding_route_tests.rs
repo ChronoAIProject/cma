@@ -8,7 +8,7 @@ use axum::{
 };
 use layer2_core::profiles::ProfileVisibility;
 use layer2_core::sandbox::financial_admission::{
-    FinancialAdmission, FinancialAdmissionError, RestrictionReason, SpendingAction,
+    FinancialAdmission, FinancialAdmissionError, FinancialPayer, RestrictionReason, SpendingAction,
 };
 use layer2_core::{
     sandbox::store::{SandboxEventStore, SandboxStore},
@@ -31,10 +31,10 @@ struct Refusal {
 impl FinancialAdmission for Refusal {
     async fn require_current(
         &self,
-        owner: &SubjectId,
+        payer: FinancialPayer<'_>,
         action: SpendingAction,
     ) -> Result<(), FinancialAdmissionError> {
-        assert_eq!(owner.as_str(), "owner");
+        assert_eq!(payer.subject().as_str(), "owner");
         assert_eq!(action, self.action);
         Err(self.error.clone())
     }

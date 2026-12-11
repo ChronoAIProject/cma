@@ -1,6 +1,9 @@
 use std::{collections::VecDeque, sync::Mutex as SyncMutex};
 
-use layer2_core::sandbox::financial_admission::hold::{HoldAction, HoldIntent};
+use layer2_core::{
+    sandbox::financial_admission::hold::{HoldAction, HoldIntent},
+    SubjectId,
+};
 use mongodb::{bson::doc, Client};
 
 use super::*;
@@ -62,7 +65,7 @@ async fn c6_delivery_revalidates_owner_runtime_sandbox_revision_and_account_revi
     let (authority, server) = standing_server(&store, &owner, replies.clone()).await;
     authority.refresh(&owner, None).await.unwrap();
     let (_, observation) = authority
-        .refresh_if_due(&sandbox.owner, true)
+        .refresh_if_due(&owner, true)
         .await
         .unwrap();
     let intent = observation.unwrap().hold_for(&sandbox, now).unwrap();
@@ -200,7 +203,7 @@ async fn c6_unacknowledged_sixth_attempt_stops_delivery_until_lease_renewal() {
     let (authority, server) = standing_server(&store, &owner, replies).await;
     authority.refresh(&owner, None).await.unwrap();
     let (_, observation) = authority
-        .refresh_if_due(&sandbox.owner, true)
+        .refresh_if_due(&owner, true)
         .await
         .unwrap();
     let observation = observation.unwrap();
@@ -247,7 +250,7 @@ async fn c6_unacknowledged_sixth_attempt_stops_delivery_until_lease_renewal() {
 
     authority.refresh(&owner, None).await.unwrap();
     let (_, observation) = authority
-        .refresh_if_due(&sandbox.owner, true)
+        .refresh_if_due(&owner, true)
         .await
         .unwrap();
     restarted

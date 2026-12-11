@@ -112,7 +112,7 @@ impl AgentCommandService {
                                     return Err(TargetedControlError::CapabilityUnsupported);
                                 }
                                 self.require_financial_current(
-                                    &message_authority.snapshot.lineage.sandbox.owner,
+                                    &message_authority.snapshot.lineage.sandbox,
                                     &request.message.envelope.command,
                                 )
                                 .await

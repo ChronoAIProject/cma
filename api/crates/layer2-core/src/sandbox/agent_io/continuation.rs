@@ -1,7 +1,7 @@
 //! Server-created, parent-bound input provenance. Source adapters own the opaque
 //! proof schema and revalidate it; ordinary client messages cannot provide it.
 use super::*;
-use crate::sandbox::{financial_admission::SpendingAction, AgentOperationError};
+use crate::sandbox::{financial_admission::{FinancialPayer, SpendingAction}, AgentOperationError};
 use crate::{
     ids::{AgentCommandId, AgentResponseId},
     resource_access::{CallerContext, ResourceCapability, ResourceTarget},
@@ -161,7 +161,7 @@ impl AgentCommandService {
                 if let Some(financial) = &self.financial_admission {
                     financial
                         .require_current(
-                            &authorized.snapshot.lineage.sandbox.owner,
+                            FinancialPayer::for_sandbox(&authorized.snapshot.lineage.sandbox),
                             SpendingAction::ContinueCompute,
                         )
                         .await

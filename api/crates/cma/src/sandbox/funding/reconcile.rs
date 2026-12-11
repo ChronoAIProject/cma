@@ -12,14 +12,14 @@ use layer2_core::{
         store::SandboxStore,
         Sandbox,
     },
-    SandboxId, SubjectId,
+    SandboxId,
 };
 use mongodb::Collection;
 use tokio::sync::Mutex;
 
 use super::{
     financial_authority::{FinancialAuthority, Retained},
-    standing_wire::StandingError,
+    standing_wire::{OwnerRef, StandingError},
     FundingError, SandboxFundingAdapter,
 };
 
@@ -73,9 +73,21 @@ impl StandingReconciler {
             None
         };
         drop(after);
-        let mut targets = BTreeMap::<SubjectId, Vec<SandboxId>>::new();
-        for (id, owner) in rows {
-            targets.entry(owner).or_default().push(SandboxId(id));
+        let mut owners = stream::iter(rows.into_iter().map(|(id, owner)| async move {
+            let id = SandboxId(id);
+            let target = tokio::time::timeout(IO, self.authority.sandbox_owner(&id, &owner))
+                .await
+                .map_err(|_| StandingError::Unavailable)??;
+            Ok::<_, StandingError>((id, target))
+        }))
+        .buffer_unordered(16);
+        let mut targets = BTreeMap::<OwnerRef, Vec<SandboxId>>::new();
+        while let Some(owner) = owners.next().await {
+            match owner {
+                Ok((id, Some(owner))) => targets.entry(owner).or_default().push(id),
+                Ok((_, None)) => {}
+                Err(error) => tracing::warn!(%error, "Sandbox standing owner is unavailable"),
+            }
         }
         let mut reads = stream::iter(targets.into_iter().map(|(owner, sandboxes)| async move {
             let (refreshed, observation) = tokio::time::timeout(
@@ -200,11 +212,21 @@ impl StandingReconciler {
         let wall = super::standing::wall_ms().map_err(standing_failure)?;
         let key = payload.delivery_key().ok_or(FundingError::Conflict)?;
         let clock = now_ms.max(wall);
-        let result = if current
-            && sandbox
-                .as_ref()
-                .is_some_and(|sandbox| payload.matches_runtime(sandbox, &row.current, clock))
-        {
+        let matching_runtime =
+            sandbox.filter(|sandbox| payload.matches_runtime(sandbox, &row.current, clock));
+        // The retained reference carries the C4 kind without changing the C6 wire.
+        let matching_kind = if let Some(sandbox) = matching_runtime.filter(|_| current) {
+            self.authority
+                .sandbox_owner(&sandbox.id, &sandbox.owner)
+                .await
+                .map_err(standing_failure)?
+                .is_some_and(|owner| {
+                    reference.account_record_id.get_str("kind").ok() == Some(owner.kind.as_str())
+                })
+        } else {
+            false
+        };
+        let result = if matching_kind {
             tokio::time::timeout(IO, control.reconcile_financial_hold(payload))
                 .await
                 .unwrap_or(HoldResult::Retryable)

@@ -200,7 +200,13 @@ impl SandboxService {
         self.require_platform_open(crate::admission::AdmissionCause::Fresh)
             .await
             .map_err(SandboxLifecycleCommandError::from)?;
-        self.require_financial_admission(&caller.subject, SpendingAction::ResumeSandbox)
+        self.require_financial_admission(
+            super::financial_admission::FinancialPayer::Sandbox {
+                id,
+                owner: &caller.subject,
+            },
+            SpendingAction::ResumeSandbox,
+        )
             .await?;
         let command = SandboxLifecycleCommand::revive(
             id.clone(),

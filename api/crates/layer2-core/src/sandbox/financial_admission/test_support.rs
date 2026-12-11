@@ -1,6 +1,8 @@
 use std::{collections::VecDeque, sync::Mutex};
 
-use super::{FinancialAdmission, FinancialAdmissionError, RestrictionReason, SpendingAction};
+use super::{
+    FinancialAdmission, FinancialAdmissionError, FinancialPayer, RestrictionReason, SpendingAction,
+};
 use crate::SubjectId;
 
 type Decision = Result<(), FinancialAdmissionError>;
@@ -34,8 +36,8 @@ impl ScriptedStanding {
 
 #[async_trait::async_trait]
 impl FinancialAdmission for ScriptedStanding {
-    async fn require_current(&self, owner: &SubjectId, action: SpendingAction) -> Decision {
-        self.calls.lock().unwrap().push((owner.clone(), action));
+    async fn require_current(&self, payer: FinancialPayer<'_>, action: SpendingAction) -> Decision {
+        self.calls.lock().unwrap().push((payer.subject().clone(), action));
         self.decisions
             .lock()
             .unwrap()

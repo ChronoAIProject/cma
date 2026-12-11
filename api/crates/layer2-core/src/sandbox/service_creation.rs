@@ -438,7 +438,10 @@ impl SandboxService {
         if let Some(token) = authority.lifecycle_lease {
             admission = admission.with_lifecycle_lease(token);
         }
-        self.require_financial_admission(&caller.subject, SpendingAction::CreateSandbox)
+        self.require_financial_admission(
+            super::financial_admission::FinancialPayer::Person(&caller.subject),
+            SpendingAction::CreateSandbox,
+        )
             .await?;
         let result = self
             .store

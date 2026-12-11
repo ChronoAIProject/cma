@@ -1,6 +1,6 @@
 use super::*;
 use layer2_core::sandbox::financial_admission::{
-    FinancialAdmission, FinancialAdmissionError, RestrictionReason, SpendingAction,
+    FinancialAdmission, FinancialAdmissionError, FinancialPayer, RestrictionReason, SpendingAction,
 };
 
 pub(super) fn app_config(
@@ -66,18 +66,25 @@ fn fixture() -> Fixture {
     }
 }
 
-struct RefusedStanding(FinancialAdmissionError);
+struct RefusedStanding {
+    sandbox: SandboxId,
+    failure: FinancialAdmissionError,
+}
 
 #[async_trait::async_trait]
 impl FinancialAdmission for RefusedStanding {
     async fn require_current(
         &self,
-        owner: &SubjectId,
+        payer: FinancialPayer<'_>,
         action: SpendingAction,
     ) -> Result<(), FinancialAdmissionError> {
+        let FinancialPayer::Sandbox { id, owner } = payer else {
+            panic!("binding admission must supply the retained Sandbox");
+        };
+        assert_eq!(id, &self.sandbox);
         assert_eq!(owner.as_str(), "owner");
         assert_eq!(action, SpendingAction::NewConversation);
-        Err(self.0.clone())
+        Err(self.failure.clone())
     }
 }
 
@@ -123,7 +130,10 @@ async fn c5_mounted_binding_refuses_before_reserving_a_conversation() {
             .await
             .unwrap();
         sandboxes
-            .attach_financial_admission(Arc::new(RefusedStanding(failure.clone())))
+            .attach_financial_admission(Arc::new(RefusedStanding {
+                sandbox: binding.sandbox_id.clone(),
+                failure: failure.clone(),
+            }))
             .unwrap();
 
         let conversation = format!("{path}/conversations/conversation_funding");

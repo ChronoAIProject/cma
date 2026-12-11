@@ -4,9 +4,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use layer2_core::sandbox::financial_admission::{
-    hold::{HoldIntent, HoldStanding},
-    FinancialAdmission, FinancialAdmissionError, RestrictionReason, SpendingAction,
+use layer2_core::{
+    resource_access::{ResourceAccessStoreError, ResourceOwner, ResourceShareStore, ResourceTarget},
+    sandbox::financial_admission::{
+        hold::{HoldIntent, HoldStanding},
+        FinancialAdmission, FinancialAdmissionError, FinancialPayer, RestrictionReason,
+        SpendingAction,
+    },
+    SandboxId, SubjectId,
 };
 use mongodb::{
     bson::{doc, Document},
@@ -25,6 +30,7 @@ use super::{
 };
 
 const ATTEMPTS: usize = 4;
+const READ_BUDGET: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -177,27 +183,58 @@ impl FinancialAuthority {
         }))
     }
 
-    pub(super) async fn refresh_if_due(
+    pub(super) async fn sandbox_owner(
         &self,
-        subject: &layer2_core::SubjectId,
-        reconcile: bool,
-    ) -> Result<(bool, Option<Retained>), StandingError> {
-        let owner = OwnerRef {
+        id: &SandboxId,
+        expected_owner: &SubjectId,
+    ) -> Result<Option<OwnerRef>, StandingError> {
+        let target = ResourceTarget::Sandbox {
+            sandbox_id: id.clone(),
+        };
+        let snapshot = match self.store.resource_access_snapshot(&target).await {
+            Ok(snapshot) => snapshot,
+            Err(ResourceAccessStoreError::NotFound) => return Ok(None),
+            Err(_) => return Err(StandingError::Unavailable),
+        };
+        if &snapshot.lineage.sandbox.owner != expected_owner {
+            return Ok(None);
+        }
+        let scope = snapshot.scope(&target).map_err(|_| StandingError::Invalid)?;
+        let (subject, kind) = match scope.owner {
+            ResourceOwner::Person { subject } => (subject, OwnerKind::User),
+            ResourceOwner::Organization { subject } => (subject, OwnerKind::Organization),
+        };
+        Ok(Some(OwnerRef {
+            issuer: self.issuer.clone(),
+            subject: subject.to_string(),
+            kind,
+        }))
+    }
+
+    fn personal_owner(&self, subject: &SubjectId) -> OwnerRef {
+        OwnerRef {
             issuer: self.issuer.clone(),
             subject: subject.to_string(),
             kind: OwnerKind::User,
-        };
+        }
+    }
+
+    pub(super) async fn refresh_if_due(
+        &self,
+        owner: &OwnerRef,
+        reconcile: bool,
+    ) -> Result<(bool, Option<Retained>), StandingError> {
         let wall = super::standing::wall_ms()?;
         let now = i64::try_from(wall).map_err(|_| StandingError::Unavailable)?;
         let recent = self
             .records
             .find_one(doc! {
-                "_id": identity(&owner), "refresh_after_ms": {"$gt": now}
+                "_id": identity(owner), "refresh_after_ms": {"$gt": now}
             })
             .await
             .map_err(|_| StandingError::Unavailable)?;
         if let Some(recent) = recent {
-            if !recent.matches_owner(&owner) {
+            if !recent.matches_owner(owner) {
                 return Err(StandingError::Invalid);
             }
             if !reconcile {
@@ -208,7 +245,7 @@ impl FinancialAuthority {
                 return Ok((false, Some(recent)));
             }
         }
-        let observation = self.refresh(&owner, None).await?;
+        let observation = self.refresh(owner, None).await?;
         let stage = reconcile && observation.expires > Instant::now();
         Ok((true, stage.then(|| Retained::new(&observation))))
     }
@@ -220,20 +257,17 @@ impl FinancialAuthority {
         intent: &layer2_core::sandbox::financial_admission::hold::HoldIntent,
     ) -> Result<bool, StandingError> {
         use layer2_core::sandbox::financial_admission::hold::{DesiredHold, HoldReason};
-        let owner = OwnerRef {
-            issuer: self.issuer.clone(),
-            subject: intent.owner.to_string(),
-            kind: OwnerKind::User,
-        };
-        if reference != &identity(&owner) {
-            return Ok(false);
-        }
         let row = self
             .records
             .find_one(doc! {"_id": reference})
             .await
             .map_err(|_| StandingError::Unavailable)?;
         Ok(row.is_some_and(|row| {
+            let owner = OwnerRef {
+                issuer: self.issuer.clone(),
+                subject: intent.owner.to_string(),
+                kind: row.owner_ref.kind,
+            };
             let expected_reason = match row.reason_code {
                 Some(Reason::Ok | Reason::WithinNegativeBuffer) => HoldReason::Cleared,
                 Some(Reason::BufferExceeded) => HoldReason::BufferExceeded,
@@ -242,7 +276,8 @@ impl FinancialAuthority {
                 }
                 None => return false,
             };
-            row.matches_owner(&owner)
+            reference == &identity(&owner)
+                && row.matches_owner(&owner)
                 && row.account_ref == intent.account_ref
                 && row.policy_version == intent.policy_version
                 && row.standing_revision.0 == intent.standing_revision
@@ -264,11 +299,7 @@ impl FinancialAuthority {
         if !self.enforcement {
             return Ok(None);
         }
-        let owner = OwnerRef {
-            issuer: self.issuer.clone(),
-            subject: subject.to_string(),
-            kind: OwnerKind::User,
-        };
+        let owner = self.personal_owner(subject);
         let result = self.refresh(&owner, minimum.map(Decimal)).await?;
         if result.expires <= Instant::now() {
             return Err(StandingError::Unavailable);
@@ -281,12 +312,9 @@ impl FinancialAuthority {
         owner: &OwnerRef,
         required: Option<Decimal>,
     ) -> Result<Observation, StandingError> {
-        tokio::time::timeout(
-            Duration::from_secs(2),
-            self.refresh_within_budget(owner, required),
-        )
-        .await
-        .map_err(|_| StandingError::Unavailable)?
+        tokio::time::timeout(READ_BUDGET, self.refresh_within_budget(owner, required))
+            .await
+            .map_err(|_| StandingError::Unavailable)?
     }
 
     async fn refresh_within_budget(
@@ -352,17 +380,30 @@ pub(super) fn identity(owner: &OwnerRef) -> Document {
 impl FinancialAdmission for FinancialAuthority {
     async fn require_current(
         &self,
-        owner: &layer2_core::SubjectId,
+        payer: FinancialPayer<'_>,
         action: SpendingAction,
     ) -> Result<(), FinancialAdmissionError> {
         use super::standing_wire::{Action, Reason};
-        let Some(standing) = self
-            .owner_observation(owner, None)
-            .await
-            .map_err(|_| FinancialAdmissionError::Unavailable)?
-        else {
+        if !self.enforcement {
             return Ok(());
-        };
+        }
+        let observation = tokio::time::timeout(READ_BUDGET, async {
+            let owner = match payer {
+                FinancialPayer::Person(subject) => self.personal_owner(subject),
+                FinancialPayer::Sandbox { id, owner } => self
+                    .sandbox_owner(id, owner)
+                    .await?
+                    .ok_or(StandingError::Unavailable)?,
+            };
+            self.refresh_within_budget(&owner, None).await
+        })
+        .await
+        .map_err(|_| FinancialAdmissionError::Unavailable)?
+        .map_err(|_| FinancialAdmissionError::Unavailable)?;
+        if observation.expires <= Instant::now() {
+            return Err(FinancialAdmissionError::Unavailable);
+        }
+        let standing = observation.standing;
         let action = match action {
             SpendingAction::CreateSandbox => Action::CreateSandbox,
             SpendingAction::ResumeSandbox => Action::ResumeSandbox,

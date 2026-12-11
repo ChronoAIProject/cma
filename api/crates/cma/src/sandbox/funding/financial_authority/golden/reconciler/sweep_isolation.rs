@@ -274,3 +274,136 @@ async fn shadow_sweep_filters_sandboxes_and_wraps_without_repeating_recent_reads
     server.abort();
     database.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn organization_standing_fences_paid_admission_and_hold_delivery() {
+    use layer2_core::{
+        resource_access::{
+            OrganizationOwnershipEvidence, ResourceActor, ResourceOwner, ResourcePolicyRecord,
+        },
+        sandbox::financial_admission::{
+            FinancialAdmission, FinancialAdmissionError, FinancialPayer, SpendingAction,
+        },
+        SandboxId, SubjectId,
+    };
+
+    let client = Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+        .await
+        .unwrap();
+    let name = format!("cma_standing_kinds_{}", uuid::Uuid::new_v4().simple());
+    let database = client.database(&name);
+    let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
+    let mut personal = crate::sandbox::funding::tests::sandbox();
+    personal.revision = 1;
+    personal.runtime.as_mut().unwrap().provision_generation = Some(1);
+    personal.lifecycle.home = None;
+    store.create_sandbox(personal.clone()).await.unwrap();
+    let mut organization = personal.clone();
+    organization.id = SandboxId("sbx_00000000000000000000000000000001".into());
+    organization.name = "synthetic-organization".into();
+    store.create_sandbox(organization.clone()).await.unwrap();
+
+    let subject = organization.owner.clone();
+    let policy = ResourcePolicyRecord {
+        sandbox_id: organization.id.clone(),
+        sandbox_created_at: organization.created_at.clone(),
+        owner: ResourceOwner::Organization {
+            subject: subject.clone(),
+        },
+        organization_evidence: Some(OrganizationOwnershipEvidence {
+            issuer: "https://identity.example".into(),
+            organization: subject.clone(),
+            admitted_by: ResourceActor::Human {
+                subject: SubjectId::new("synthetic-admin"),
+            },
+            verified_at: organization.created_at.clone(),
+        }),
+        revision: 1,
+    };
+    database
+        .collection::<Document>("resource_policies")
+        .insert_one(doc! {
+            "_id": organization.id.as_str(),
+            "document_schema_version": 1_i64,
+            "owner_kind": "organization",
+            "owner_subject": subject.as_str(),
+            "revision": 1_i64,
+            "record": cma_am_mongo_primitives::record_bson(&policy).unwrap(),
+        })
+        .await
+        .unwrap();
+
+    let user = OwnerRef {
+        issuer: "https://identity.example".into(),
+        subject: subject.to_string(),
+        kind: OwnerKind::User,
+    };
+    let org = OwnerRef {
+        kind: OwnerKind::Organization,
+        ..user.clone()
+    };
+    let now = crate::sandbox::funding::standing::wall_ms().unwrap();
+    let eligible = standing(&user, now, now + 90_000);
+    let mut restricted = standing(&org, now, now + 90_000);
+    restricted.account_ref = "synthetic-organization-account".into();
+    restricted.funding_state = FundingState::Restricted;
+    restricted.reason_code = Reason::BufferExceeded;
+    restricted.allowed_actions.retain(|action| !action.spends());
+    let route = get(
+        move |Query(query): Query<std::collections::HashMap<String, String>>| {
+            let standing = match query.get("owner_kind").map(String::as_str) {
+                Some("user") => eligible.clone(),
+                Some("organization") => restricted.clone(),
+                _ => return std::future::ready(StatusCode::BAD_REQUEST.into_response()),
+            };
+            std::future::ready(
+                ([("cache-control", "no-store")], axum::Json(standing)).into_response(),
+            )
+        },
+    );
+    let (mut authority, server) = standing_server_for_route(&store, &user, route).await;
+    Arc::get_mut(&mut authority).unwrap().enforcement = true;
+    authority
+        .require_current(
+            FinancialPayer::for_sandbox(&personal),
+            SpendingAction::ContinueCompute,
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        authority
+            .require_current(
+                FinancialPayer::for_sandbox(&organization),
+                SpendingAction::NewConversation,
+            )
+            .await,
+        Err(FinancialAdmissionError::Restricted { account_ref, .. })
+            if account_ref == "synthetic-organization-account"
+    ));
+
+    let port = Arc::new(RecordingControl::default());
+    port.results
+        .lock()
+        .unwrap()
+        .extend([HoldResult::AlreadyApplied, HoldResult::AlreadyApplied]);
+    let worker = StandingReconciler::new(Arc::new(NoopFundingAdapter), authority, Some(port.clone()));
+    worker.renew_due(std::time::SystemTime::now()).await.unwrap();
+    let calls = port.calls.lock().unwrap().clone();
+    assert_eq!(calls.len(), 2);
+    for (sandbox, action) in [
+        (personal, HoldAction::Clear),
+        (organization, HoldAction::Restrict),
+    ] {
+        let delivered = calls
+            .iter()
+            .find(|intent| intent.sandbox_id == sandbox.id)
+            .unwrap();
+        assert_eq!(delivered.identity().unwrap().action, action);
+    }
+
+    let rows = store.sandbox_standing_records();
+    assert_eq!(rows.count_documents(doc! {}).await.unwrap(), 4);
+    server.abort();
+    database.drop().await.unwrap();
+}

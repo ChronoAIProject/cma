@@ -91,7 +91,7 @@ impl AgentCommandService {
                 self.require_model_credit(&request.command.envelope.command)
                     .map_err(CommandAdmissionError::from)?;
                 self.require_financial_current(
-                    &authorized.snapshot.lineage.sandbox.owner,
+                    &authorized.snapshot.lineage.sandbox,
                     &request.command.envelope.command,
                 )
                 .await

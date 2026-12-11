@@ -1,6 +1,6 @@
 use axum::{body::to_bytes, http::header};
 use layer2_core::sandbox::financial_admission::{
-    FinancialAdmission, FinancialAdmissionError, RestrictionReason, SpendingAction,
+    FinancialAdmission, FinancialAdmissionError, FinancialPayer, RestrictionReason, SpendingAction,
 };
 
 use super::*;
@@ -11,10 +11,10 @@ struct RefusedStanding(FinancialAdmissionError);
 impl FinancialAdmission for RefusedStanding {
     async fn require_current(
         &self,
-        owner: &SubjectId,
+        payer: FinancialPayer<'_>,
         action: SpendingAction,
     ) -> Result<(), FinancialAdmissionError> {
-        assert_eq!(owner.as_str(), "owner-a");
+        assert_eq!(payer.subject().as_str(), "owner-a");
         assert_eq!(action, SpendingAction::ContinueCompute);
         Err(self.0.clone())
     }

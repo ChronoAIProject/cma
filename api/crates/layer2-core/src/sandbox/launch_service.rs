@@ -40,7 +40,13 @@ impl SandboxService {
         self.require_platform_open(crate::admission::AdmissionCause::Continuation)
             .await
             .map_err(SandboxServiceError::from)?;
-        self.require_financial_admission(&caller.subject, SpendingAction::ResumeSandbox)
+        self.require_financial_admission(
+            super::financial_admission::FinancialPayer::Sandbox {
+                id,
+                owner: &caller.subject,
+            },
+            SpendingAction::ResumeSandbox,
+        )
             .await?;
         self.schedule_launch_command(SandboxLaunchCommand::revive(
             id.clone(),

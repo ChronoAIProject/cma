@@ -352,7 +352,7 @@ impl AgentCommandService {
         let result = async {
             for attempt in 0..ADMISSION_ATTEMPTS {
                 self.require_financial_current(
-                    &authorized.snapshot.lineage.sandbox.owner,
+                    &authorized.snapshot.lineage.sandbox,
                     &request.envelope.command,
                 )
                 .await?;
