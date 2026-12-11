@@ -168,6 +168,7 @@ async fn durable_drain_and_legacy_renewal_dispatch_in_order() {
         let mut drain = Box::pin(coord.confirm_draining(Instant::now() + Duration::from_secs(2)));
         let first = store.enqueue();
         if renewal_first {
+            let next = store.enqueue();
             assert!(futures_util::poll!(&mut tick).is_pending());
             assert!(futures_util::poll!(&mut drain).is_pending());
             assert_eq!(
@@ -177,7 +178,6 @@ async fn durable_drain_and_legacy_renewal_dispatch_in_order() {
             );
             first.send(sample(vec![local])).unwrap();
             assert!(tick.await.unwrap().is_none());
-            let next = store.enqueue();
             next.send(sample(vec![stopped])).unwrap();
             drain.await.unwrap();
             assert_eq!(store.started.available_permits(), 2);
