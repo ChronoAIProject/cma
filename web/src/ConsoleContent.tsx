@@ -2,13 +2,11 @@ import { AgentAccessPending } from './agent/AgentAccessPending';
 import { ComputerContext } from './agent/environment/context';
 import { AgentSurface, Documents, SharedAgent } from './ConsolePages';
 import { BotManagement } from './BotManagement';
-import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { useCallback, useContext, useMemo, useState } from 'react';
 import { useCmaClient, useOperatorClient, usePublisherClient } from './api/context';
 import { canOpenOperations } from './operator/capabilities';
 import { AgentViewPositions } from './agent/viewPosition';
 import { useAgentDraft } from './agent/draft';
-import { useDraftAccess } from './agent/useDraftAccess';
-import { clearOwnerDrafts } from './agent/draftStorage';
 import { AgentSidePanel } from './agent/AgentSidePanel';
 import { useAgentPanel } from './agent/useAgentPanel';
 import { useConsoleComputerObservation, prepareComputerReview } from './ConsoleComputer';
@@ -34,6 +32,7 @@ import {
   consoleManagesTitle,
   ConsolePublisherView,
   NotFoundView,
+  useConsoleDraftAccess,
   useConsoleFeedback,
   useConsoleTitle,
 } from './ConsoleViews';
@@ -42,7 +41,7 @@ import { managerAccess } from './auth/accessPolicy';
 import { useTaskPreparationHandoff } from './preparation/TaskPreparationHandoff';
 import { openingPreparationFallback } from './preparation/OpeningPreparation';
 import './Console.css';
-import { useConsoleAgentAccess } from './resources/consoleAgentAccess';
+import { leaveDeletedAgent, useConsoleAgentAccess } from './resources/consoleAgentAccess';
 import { useNavigationOpeningPreparation } from './agent/useOpeningPreparation';
 import { AgentSharePage } from './resources/AgentSharePage';
 import { ConsoleInventory } from './ConsoleInventory';
@@ -90,15 +89,27 @@ export function ConsoleContent({
     panels.openOperations,
   );
   const scopeClient = user.visitor ? undefined : client.resourceViews;
-  const scope = useConsoleScope(scopeClient, user.id, route);
+  const scope = useConsoleScope(scopeClient, user.id, route, visible);
   const { value: navigationScope, select: setNavigationScope, scopeAccess } = scope;
   const scopeChoices = useNavigationScope(scopeClient, navigationScope);
   const draft = useAgentDraft(client, user.id, route.kind === 'agent' ? route.agentId : undefined);
   const sandboxCommandScope = useMemo(() => ({ client, viewerId: user.id }), [client, user.id]);
-  const { agentAccess, accessUncertain, shared, personalAgentId, fileDownload } =
-    useConsoleAgentAccess(client, selectedAgent, user.id, authEpoch, onNavigate, visible);
+  const access = useConsoleAgentAccess(
+    client,
+    selectedAgent,
+    user.id,
+    authEpoch,
+    onNavigate,
+    visible,
+    scope.agentAuthority,
+  );
+  const { agentAccess, accessUncertain, shared, personalAgentId, fileDownload } = access;
   const selectedRetired = personalAgentId && !accessUncertain ? observedRetired : undefined;
-  const onAgentIntent = useNavigationOpeningPreparation(client, user.id, navigationScope === '');
+  const onAgentIntent = useNavigationOpeningPreparation(
+    client,
+    user.id,
+    visible && navigationScope === '',
+  );
   const operator = useOperatorClient();
   const publisher = usePublisherClient();
   const usagePrincipal = useReportOwner(user.id, user.capabilities, authEpoch);
@@ -117,22 +128,11 @@ export function ConsoleContent({
     authorizedLineage: agentAccess.personalLineage,
     summary: located?.agent,
     onHierarchyChange: refresh,
-    onDeleted: () => {
-      try {
-        clearOwnerDrafts(user.id);
-      } finally {
-        onNavigate({ kind: 'home' });
-      }
-    },
+    onDeleted: () => leaveDeletedAgent(user.id, onNavigate),
   });
   const ready = agent.state.status === 'ready' ? agent.state : undefined;
   const historyIncomplete = ready?.historyLoading || Boolean(ready?.historyUnavailable);
-  const deleted = ready?.detail.id === selectedAgent && ready?.detail.status === 'deleted';
-  useDraftAccess(user.id, selectedAgent, agentAccess.state, deleted);
-  useEffect(() => {
-    if (!accessUncertain && agent.state.status === 'ready')
-      agent.state.v2?.journal.reconcileDraft();
-  }, [accessUncertain, agent.state, draft.recoveryBlocked]);
+  useConsoleDraftAccess(user.id, access, agent.state, draft.recoveryBlocked);
   const creationScope = { epoch: authEpoch, navigationScope, scopeAccess, accessUncertain };
   const creationAccess = managerAccess(user, creationScope, onCreate !== undefined);
   const { canStartNewAgent, canCreateInScope, newAgentUnavailable, permissions } = creationAccess;

@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import type { AccessibleAgent, EffectiveAccess } from '@cma/client';
 import type { ResourceViewsClient } from '../resources/client';
-import type { AuthorizedValue } from './authorizedTypes';
+import type { AuthorizedRead, AuthorizedValue } from './authorizedTypes';
 import { resourceScopeId, useResourceQuery } from './resourceQuery';
+import { useEffectiveResourceAccess } from './resourceAccess';
 import { readLifecycleHandoff } from '../resources/lifecycleHandoff';
 
 export interface AgentAccessValue {
@@ -15,6 +16,8 @@ export function useAgentAccess(
   agentId: string | undefined,
   viewerId?: string,
   context?: object,
+  authority?: ReturnType<typeof useEffectiveResourceAccess>,
+  visible = true,
 ) {
   const [known, setKnown] = useState<
     readonly {
@@ -55,67 +58,109 @@ export function useAgentAccess(
         });
   const read = useMemo(
     () =>
-      client === undefined || agentId === undefined
+      client === undefined || agentId === undefined || !visible
         ? undefined
-        : async (signal: AbortSignal): Promise<AuthorizedValue<AgentAccessValue>> => {
+        : async (signal: AbortSignal): Promise<AuthorizedValue<AccessibleAgent>> => {
             const detail = await client.agents.readAccessible(agentId, { signal });
             signal.throwIfAborted();
             if (detail.id !== agentId) throw new Error('Agent access identity changed.');
-            if (detail.access !== 'shared') {
-              const value = {
-                client,
-                agentId,
-                viewerId,
-                context,
-                lineage: {
-                  agentId: detail.id,
-                  workspaceId: detail.workspace.id,
-                  sandboxId: detail.sandbox.id,
-                },
-              };
-              setKnown((current) =>
-                [
-                  ...current.filter(
-                    (item) =>
-                      item.client === client &&
-                      item.viewerId === viewerId &&
-                      item.context === context &&
-                      item.agentId !== agentId,
-                  ),
-                  value,
-                ].slice(-6),
-              );
-              return { value: { detail } };
-            }
-            setKnown((current) => current.filter((item) => item.agentId !== agentId));
-            const access = await client.resourceAccess.effective('agent', agentId, { signal });
-            if (!access.capabilities.includes('view_details'))
-              throw new Error('Agent access is unavailable.');
-            return { value: { detail, access }, revalidateAt: access.revalidate_at };
+            return { value: detail };
           },
-    [client, agentId, viewerId, context],
+    [client, agentId, visible],
   );
-  const result = useResourceQuery(client, {
-    key: ['agent-access', agentId ?? null, viewerId ?? null, resourceScopeId(context)],
+  const detail = useResourceQuery(client, {
+    key: ['agent-detail', agentId ?? null, viewerId ?? null, resourceScopeId(context)],
+    resourceClass: authority === undefined ? 'authority' : 'detail',
     read,
-    observerOwned: true,
   });
-  // Only transient uncertainty can retain an already authorized personal view.
-  // Refusal discards the classification permanently, including during later retries.
-  if (personal !== undefined && result.state.status === 'error' && !result.state.transient)
+  const shared = detail.state.status === 'ready' && detail.state.value.access === 'shared';
+  const sharedAuthority = useEffectiveResourceAccess(
+    client,
+    'agent',
+    agentId,
+    visible && authority === undefined && shared,
+  );
+  const proof = authority ?? (shared ? sharedAuthority : undefined);
+  const reloadDetail = detail.reload;
+  const reloadProof = proof?.reload;
+  const reload = useCallback(() => {
+    reloadDetail();
+    reloadProof?.();
+  }, [reloadDetail, reloadProof]);
+  const state = projectAccess(detail.state, proof?.state);
+  const observed = state.status === 'ready' ? state.value.detail : undefined;
+  const observedWorkspaceId = observed?.access === undefined ? observed?.workspace.id : undefined;
+  const observedSandboxId = observed?.access === undefined ? observed?.sandbox.id : undefined;
+  if (
+    client &&
+    agentId &&
+    observedWorkspaceId &&
+    observedSandboxId &&
+    (personal?.lineage.workspaceId !== observedWorkspaceId ||
+      personal.lineage.sandboxId !== observedSandboxId)
+  ) {
+    const value = {
+      client,
+      agentId,
+      viewerId,
+      context,
+      lineage: { agentId, workspaceId: observedWorkspaceId, sandboxId: observedSandboxId },
+    };
+    setKnown((current) =>
+      [
+        ...current.filter(
+          (item) =>
+            item.client === client &&
+            item.viewerId === viewerId &&
+            item.context === context &&
+            item.agentId !== agentId,
+        ),
+        value,
+      ].slice(-6),
+    );
+  } else if (personal !== undefined && ((state.status === 'error' && !state.transient) || shared)) {
+    // A refusal retires the retained classification, including during later retries.
     setKnown(known.filter((item) => item !== personal));
+  }
   const personalReady =
     seeded !== undefined &&
     seeded.client === client &&
     seeded.agentId === agentId &&
     seeded.viewerId === viewerId &&
     seeded.context === context &&
-    (result.state.status !== 'error' || result.state.transient === true) &&
-    (result.state.status !== 'ready' || result.state.value.detail.access !== 'shared');
+    (state.status !== 'error' || state.transient === true) &&
+    !shared;
   return {
-    ...result,
+    state,
+    reload,
+    refreshing: detail.refreshing || (proof?.refreshing ?? false),
     personalReady,
     personalLineage: personalReady ? seeded.lineage : undefined,
-    personalReadOnly: personalReady && result.state.status !== 'ready' && !seededFromHandoff,
+    personalReadOnly:
+      personalReady && state.status !== 'ready' && (proof !== undefined || !seededFromHandoff),
+  };
+}
+
+function projectAccess(
+  detail: AuthorizedRead<AccessibleAgent>,
+  authority: AuthorizedRead<EffectiveAccess> | undefined,
+): AuthorizedRead<AgentAccessValue> {
+  if (detail.status === 'error') return detail;
+  if (authority?.status === 'error') return authority;
+  if (detail.status !== 'ready' || authority?.status === 'loading') return { status: 'loading' };
+  const access = authority?.value;
+  if (access && !access.capabilities.includes('view_details'))
+    return { status: 'error', message: 'Agent access is unavailable.', httpStatus: 403 };
+  const personal = detail.value.access !== 'shared';
+  const owner = access?.owner;
+  if (personal && owner && (owner.kind !== 'person' || !owner.is_current_person))
+    return {
+      status: 'error',
+      message: 'Agent access changed. Check access again.',
+      httpStatus: 403,
+    };
+  return {
+    status: 'ready',
+    value: { detail: detail.value, access: !personal ? access : undefined },
   };
 }

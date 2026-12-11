@@ -11,6 +11,7 @@ export function useConsoleScope(
   client: ResourceViewsClient | undefined,
   viewer: string,
   route: AppRoute,
+  visible = true,
 ) {
   const context = useMemo(() => ({ client, viewer }), [client, viewer]);
   const path = routePath(route);
@@ -42,7 +43,12 @@ export function useConsoleScope(
       explicit: false,
     });
   }
-  const current = useEffectiveResourceAccess(client, targetKind, targetId, !selection.explicit);
+  const current = useEffectiveResourceAccess(
+    client,
+    targetKind,
+    targetId,
+    visible && (targetKind === 'agent' || !selection.explicit),
+  );
   const access = current.state.status === 'ready' ? current.state.value : undefined;
   const owner = access?.capabilities.includes('view_details') ? access.owner : undefined;
   const resolved =
@@ -82,5 +88,6 @@ export function useConsoleScope(
     select,
     scopeAccess,
     ready: scopeAccess.kind === 'granted' && scopeAccess.canAct !== false,
+    agentAuthority: client && targetKind === 'agent' ? current : undefined,
   };
 }

@@ -2,6 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { ApiError, createClient } from '@cma/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useConsoleAgentAccess } from './consoleAgentAccess';
+import { useConsoleScope } from './useConsoleScope';
 import { useAgentController } from '../agent/controller';
 import { harness } from '../agent/transport/controller.fixture';
 import { WIRE_AGENT } from '../test/rest';
@@ -17,6 +18,7 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 it.each([
@@ -190,10 +192,58 @@ it('requires a new personal classification after an authentication epoch changes
   view.rerender({ epoch: 8 });
   expect(view.result.current.personalAgentId).toBeUndefined();
   expect(view.result.current.agentAccess.personalReady).toBe(false);
+  await waitFor(() => expect(finish).toBeTypeOf('function'));
   await act(async () => {
     finish(await sdk.agents.read('agt_1'));
   });
   await waitFor(() => expect(view.result.current.agentAccess.personalReady).toBe(true));
+});
+
+it('renews only one effective access proof without reloading the Agent detail', async () => {
+  vi.useFakeTimers();
+  const available = {
+    capabilities: ['view_details', 'view_history'],
+    owner: { kind: 'person', is_current_person: true },
+    revalidate_at: null,
+    policy_revision: 1,
+  } as const;
+  const h = harness();
+  const sdk = createClient({ fetch: async () => Response.json({ ...WIRE_AGENT, id: 'agt_1' }) });
+  const proof = vi.spyOn(sdk.resourceAccess, 'effective').mockResolvedValue(available);
+  const detail = vi.spyOn(sdk.agents, 'readAccessible');
+  const client = { ...h.client, resourceViews: sdk };
+  const hook = renderHook(
+    ({ visible }) => {
+      const scope = useConsoleScope(sdk, 'alice', { kind: 'agent', agentId: 'agt_1' }, visible);
+      return useConsoleAgentAccess(
+        client,
+        'agt_1',
+        'alice',
+        0,
+        navigate,
+        visible,
+        scope.agentAuthority,
+      );
+    },
+    { initialProps: { visible: true } },
+  );
+  await act(async () => {});
+  expect(hook.result.current.agentAccess.state.status).toBe('ready');
+  expect(detail).toHaveBeenCalledOnce();
+  expect(proof).toHaveBeenCalledOnce();
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(proof).toHaveBeenCalledTimes(3);
+  expect(detail).toHaveBeenCalledOnce();
+  expect(hook.result.current.personalAgentId).toBe('agt_1');
+  proof.mockRejectedValueOnce(new ApiError(403, 'Access revoked'));
+  await act(() => vi.advanceTimersByTimeAsync(30_000));
+  expect(proof).toHaveBeenCalledTimes(4);
+  expect(detail).toHaveBeenCalledOnce();
+  expect(hook.result.current.personalAgentId).toBeUndefined();
+  hook.rerender({ visible: false });
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(proof).toHaveBeenCalledTimes(4);
+  expect(detail).toHaveBeenCalledOnce();
 });
 
 it.each(['client', 'agent', 'viewer', 'epoch'] as const)(

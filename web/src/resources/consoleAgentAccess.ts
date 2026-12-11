@@ -4,6 +4,7 @@ import { useAgentAccess } from './agentAccess';
 import { useOwnerViews } from './retainedOwnerViews';
 import { useOpeningPreparation } from '../agent/useOpeningPreparation';
 import { useIdentityUncertain } from '../auth/context';
+import { clearOwnerDrafts } from '../agent/draftStorage';
 import { observedAccess } from '../auth/accessPolicy';
 import { parseRoute, type AppRouter } from '../routing/routes';
 
@@ -15,10 +16,18 @@ export function useConsoleAgentAccess(
   authEpoch: number,
   navigate: AppRouter['navigate'],
   visible: boolean,
+  authorityObservation?: Parameters<typeof useAgentAccess>[4],
 ) {
   const ownerViews = useOwnerViews();
   const authority = useMemo(() => ({ client, authEpoch }), [client, authEpoch]);
-  const agentAccess = useAgentAccess(client.resourceViews, agentId, viewerId, authority);
+  const agentAccess = useAgentAccess(
+    client.resourceViews,
+    agentId,
+    viewerId,
+    authority,
+    authorityObservation,
+    visible,
+  );
   const gate = observedAccess(agentAccess.state);
   const denied = gate.state === 'forbidden' || gate.reason === 'missing';
   const identityUncertain = useIdentityUncertain();
@@ -75,7 +84,7 @@ export function useConsoleAgentAccess(
   });
   if (opening.client !== client || opening.agentId !== agentId || opening.viewerId !== viewerId)
     setOpening({ client, agentId, viewerId, retained: agentAccess.personalReady });
-  const accessUncertain = identityUncertain || agentAccess.personalReadOnly;
+  const accessUncertain = !visible || identityUncertain || agentAccess.personalReadOnly;
   useEffect(() => {
     if (
       agentId !== undefined &&
@@ -98,7 +107,8 @@ export function useConsoleAgentAccess(
     agentId,
     viewerId,
     personalAgentId !== undefined && !accessUncertain,
-    opening.retained ||
+    !visible ||
+      opening.retained ||
       shared !== undefined ||
       agentAccess.state.status === 'error' ||
       (client.resourceViews !== undefined && detail === undefined) ||
@@ -113,5 +123,20 @@ export function useConsoleAgentAccess(
       ),
     sidePanel: { beginFileDownload: beginDownload, onAccessChanged: onFileAccessChanged },
   };
-  return { agentAccess, accessUncertain, shared, personalAgentId, fileDownload };
+  return {
+    agentAccess,
+    accessUncertain,
+    shared,
+    personalAgentId,
+    fileDownload,
+    selectedAgent: agentId,
+  };
+}
+
+export function leaveDeletedAgent(owner: string, navigate: AppRouter['navigate']) {
+  try {
+    clearOwnerDrafts(owner);
+  } finally {
+    navigate({ kind: 'home' });
+  }
 }
