@@ -28,6 +28,7 @@ impl PoolTargetReconciler {
                     Some(now_ms),
                     now_ms,
                     PoolStep::Draining,
+                    None,
                 )
                 .await;
         }

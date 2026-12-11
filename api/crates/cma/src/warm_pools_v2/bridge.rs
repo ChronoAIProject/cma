@@ -35,9 +35,14 @@ impl Layer3PoolControlBridge {
 
 #[async_trait]
 impl PoolControl for Layer3PoolControlBridge {
-    fn observe(&self, pool_id: &str) -> Option<PoolObservation> {
+    fn observe_with_binding(
+        &self,
+        pool_id: &str,
+        binding: Option<&NativePoolBinding>,
+    ) -> Option<PoolObservation> {
         let view = self.inner.get_cached_pool(pool_id)?;
         Some(PoolObservation {
+            matches_binding: binding == Some(&view.status.binding),
             desired_replicas: view.status.desired_replicas,
             ready_replicas: view.status.ready_replicas,
             observed: view.status.observed,

@@ -71,8 +71,12 @@ impl ChangesDuringPass {
 
 #[async_trait]
 impl PoolControl for ChangesDuringPass {
-    fn observe(&self, pool_id: &str) -> Option<PoolObservation> {
-        let observed = self.inner.observe(pool_id);
+    fn observe_with_binding(
+        &self,
+        pool_id: &str,
+        binding: Option<&NativePoolBinding>,
+    ) -> Option<PoolObservation> {
+        let observed = self.inner.observe_with_binding(pool_id, binding);
         if !self.signalled.swap(true, Ordering::SeqCst) {
             if let Some(pool_id) = &self.appears {
                 self.inner.provide(pool_id, 1, 1);

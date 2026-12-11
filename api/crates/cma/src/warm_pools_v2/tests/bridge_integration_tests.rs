@@ -129,6 +129,21 @@ async fn layer3_pool_control_bridge_reconciles_defends_aba_fence_and_retires_in_
     assert_eq!(step2, PoolStep::Activated);
     assert_eq!(control.observe(&pool_id).unwrap().desired_replicas, 2);
 
+    let mut stored = store.target(&pool_id).binding.unwrap();
+    assert!(
+        control
+            .observe_with_binding(&pool_id, Some(&stored))
+            .unwrap()
+            .matches_binding
+    );
+    stored.template_uid.push_str("-replacement");
+    assert!(
+        !control
+            .observe_with_binding(&pool_id, Some(&stored))
+            .unwrap()
+            .matches_binding
+    );
+
     // Resize to 4 advances fence to 2; a late replay with stale fence 1 is refused.
     store
         .state()

@@ -138,6 +138,7 @@ pub(super) fn target(
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct ProviderPool {
+    pub(super) binding: Option<NativePoolBinding>,
     pub(super) desired: u32,
     pub(super) ready: u32,
     pub(super) op_fence: u64,
@@ -238,15 +239,22 @@ impl FakeControl {
         pool.desired = request.target_replicas;
         pool.ready = pool.ready.min(request.target_replicas);
         pool.op_fence = request.op_fence;
+        let applied = binding(&request.configuration);
+        pool.binding = Some(applied.clone());
         state.templates.insert(request.pool_id.clone());
-        Ok(binding(&request.configuration))
+        Ok(applied)
     }
 }
 
 #[async_trait]
 impl PoolControl for FakeControl {
-    fn observe(&self, pool_id: &str) -> Option<PoolObservation> {
+    fn observe_with_binding(
+        &self,
+        pool_id: &str,
+        binding: Option<&NativePoolBinding>,
+    ) -> Option<PoolObservation> {
         self.state().pools.get(pool_id).map(|pool| PoolObservation {
+            matches_binding: binding.is_some() && pool.binding.as_ref() == binding,
             desired_replicas: pool.desired,
             ready_replicas: pool.ready,
             observed: true,
