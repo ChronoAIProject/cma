@@ -149,22 +149,30 @@ it('requests Ornn consent for the selected Agent and loads the catalog on return
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
-it('keeps installed read failures independent from a successful catalog', async () => {
-  const f = fixture();
-  f.read.mockRejectedValue(new Error('Installed status unavailable'));
-  render(f.view());
-  await open();
-  await screen.findByText('Skill installation status could not be loaded.');
-  expect(screen.queryByText('Installed status unavailable')).not.toBeInTheDocument();
-  expect(await screen.findByRole('button', { name: 'Install TypeScript' })).toBeDisabled();
-  expect(screen.getByRole('textbox', { name: 'Search available Ornn skills' })).toBeEnabled();
-  expect(screen.queryByText('Loading Agent skills…')).not.toBeInTheDocument();
-  f.read.mockResolvedValue(empty);
-  await userEvent.click(screen.getByRole('button', { name: 'Refresh skill status' }));
-  await waitFor(() =>
-    expect(screen.getByRole('button', { name: 'Install TypeScript' })).toBeEnabled(),
-  );
-});
+it.each([undefined, 401, 403, 404])(
+  'keeps installed read failures independent from a successful catalog (HTTP %s)',
+  async (status) => {
+    const f = fixture();
+    f.read.mockRejectedValue(
+      status === undefined
+        ? new Error('Installed status unavailable')
+        : new ApiError(status, 'Installed status unavailable'),
+    );
+    render(f.view());
+    await open();
+    await screen.findByText('Skill installation status could not be loaded.');
+    expect(screen.queryByText('Installed status unavailable')).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Install TypeScript' })).toBeDisabled();
+    expect(screen.getByRole('textbox', { name: 'Search available Ornn skills' })).toBeEnabled();
+    expect(screen.queryByText('Loading Agent skills…')).not.toBeInTheDocument();
+    f.read.mockResolvedValue(empty);
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh skill status' }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Install TypeScript' })).toBeEnabled(),
+    );
+    expect(f.read).toHaveBeenCalledTimes(2);
+  },
+);
 
 it('catalog page recovery cannot resubmit or replace an uncertain installation intent', async () => {
   const f = fixture();

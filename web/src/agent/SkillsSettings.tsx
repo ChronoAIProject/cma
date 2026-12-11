@@ -1,6 +1,5 @@
 import { useCommand } from '../data/command';
-import { useScheduledRead } from '../data/readScheduler';
-import { resourceScopeId, useResourceAuthority } from '../data/resourceQuery';
+import { useResourceAuthority, useResourceQuery } from '../data/resourceQuery';
 import { recoverFocus } from '../ui/plate';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { useEffect, useRef, useState } from 'react';
@@ -87,38 +86,29 @@ function SkillsSettingsForm({
     },
     [],
   );
-  const { observation, refresh } = useScheduledRead({
-    identity: [
-      viewerId ?? authority.subject ?? null,
-      authority.epoch,
-      'manager',
-      'agent',
-      agentId,
-      'installed-skills',
-      resourceScopeId(client),
-    ],
+  const { state, reload, refresh } = useResourceQuery(client, {
+    key: ['installed-skills', agentId, viewerId ?? null],
     resourceClass: 'operation',
     activity: saved?.pending ? 'pending' : 'idle',
-    enabled:
+    retryWhen: (error) => error.isRetryable && error.retryAfterMs !== undefined,
+    read:
       active &&
       authority.enabled &&
       !!client.readAgentSkills &&
-      (authority.subject === undefined || viewerId === undefined || authority.subject === viewerId),
-    read: async (signal) => {
-      if (!client.readAgentSkills) throw new Error('Skill observation is unavailable.');
-      return { value: await client.readAgentSkills(agentId, { signal }) };
-    },
+      (authority.subject === undefined || viewerId === undefined || authority.subject === viewerId)
+        ? async (signal) => ({ value: await client.readAgentSkills!(agentId, { signal }) })
+        : undefined,
   });
   const statusError =
-    observation.kind === 'error' ? 'Skill installation status could not be loaded.' : undefined;
-  const observed = observation.kind === 'ready' ? observation.result : undefined;
+    state.status === 'error' ? 'Skill installation status could not be loaded.' : undefined;
+  const observed = state.status === 'ready' ? state.value : undefined;
   const [applied, setApplied] = useState<typeof observed>();
   if (observed && observed !== applied) {
     setApplied(observed);
-    setSaved(observed.value);
+    setSaved(observed);
     if (
       intent &&
-      observed.value.items.some(
+      observed.items.some(
         (item) =>
           item.id === intent.id && item.version === intent.version && item.status !== 'failed',
       )
@@ -134,6 +124,7 @@ function SkillsSettingsForm({
   const install = async (id: string, version: string) => {
     if (
       !active ||
+      state.status !== 'ready' ||
       mutation.current ||
       busy ||
       saved?.pending ||
@@ -185,6 +176,7 @@ function SkillsSettingsForm({
   };
   const cannotInstall =
     !active ||
+    state.status !== 'ready' ||
     statusError !== undefined ||
     busy ||
     sending ||
@@ -390,7 +382,7 @@ function SkillsSettingsForm({
       {statusError ? (
         <div className="agent-skills__failure" role="alert">
           <p>{statusError}</p>
-          <Button size="sm" disabled={sending} onClick={() => refresh('user')}>
+          <Button size="sm" disabled={sending} onClick={reload}>
             Refresh skill status
           </Button>
         </div>

@@ -10,9 +10,11 @@ import { scheduledReadKey } from './readIdentity';
 import {
   watchRead,
   type ReadClass,
+  type ReadDescriptor,
   type ReadIdentity,
   type ReadObservation,
   type ReadSubscription,
+  type RefreshReason,
 } from './readScheduler';
 
 export interface AuthorizedIdentity {
@@ -29,6 +31,7 @@ interface Options<Value> {
   readonly read: ((signal: AbortSignal) => Promise<AuthorizedValue<Value>>) | undefined;
   readonly retainStale?: boolean;
   readonly resourceClass?: ReadClass;
+  readonly activity?: ReadDescriptor<Value>['activity'];
   readonly retryWhen?: Parameters<typeof observeAuthority<Value>>[0]['retryWhen'];
 }
 
@@ -53,6 +56,7 @@ export function useAuthorizedQuery<Value>(
     retryWhen,
     retryKey,
     resourceClass = 'authority',
+    activity = 'idle',
   }: Options<Value>,
   queryClient?: QueryClient,
 ) {
@@ -99,7 +103,7 @@ export function useAuthorizedQuery<Value>(
       {
         identity: readIdentity,
         resourceClass,
-        activity: 'idle',
+        activity,
         enabled,
         read: async (signal) => {
           const current = latest.current;
@@ -147,7 +151,7 @@ export function useAuthorizedQuery<Value>(
       const query = client.getQueryCache().find({ queryKey, exact: true });
       if (query?.getObserversCount() === 0) client.removeQueries({ queryKey, exact: true });
     };
-  }, [client, enabled, resourceClass, retryScope, runtime, semantics, session.signal]);
+  }, [activity, client, enabled, resourceClass, retryScope, runtime, semantics, session.signal]);
 
   const current = enabled && sample?.semantics === semantics ? sample : undefined;
   const active = current?.value;
@@ -168,15 +172,19 @@ export function useAuthorizedQuery<Value>(
   }, [retained]);
   const refreshing = active?.kind === 'ready' && active.refreshing;
   const state = current?.refusal ?? project(observation, retainStale, refreshing);
-  const reload = useCallback(() => {
-    const current = manual.current;
-    if (!current || (retryFloor(client, retryScope)?.retryAt ?? 0) > Date.now()) return;
-    if (client.getQueryState(current.queryKey)?.error instanceof AuthorizationRefusal) {
-      // A deliberate recheck clears the settled refusal so the shared scheduler can admit it.
-      void client.resetQueries({ queryKey: current.queryKey, exact: true });
-    } else current.subscription.refresh('user');
-  }, [client, retryScope]);
-  return { state, reload, refreshing: state.status === 'ready' && refreshing };
+  const refresh = useCallback(
+    (reason: RefreshReason) => {
+      const current = manual.current;
+      if (!current || (retryFloor(client, retryScope)?.retryAt ?? 0) > Date.now()) return;
+      if (client.getQueryState(current.queryKey)?.error instanceof AuthorizationRefusal) {
+        if (reason === 'user')
+          void client.resetQueries({ queryKey: current.queryKey, exact: true });
+      } else current.subscription.refresh(reason);
+    },
+    [client, retryScope],
+  );
+  const reload = useCallback(() => refresh('user'), [refresh]);
+  return { state, reload, refresh, refreshing: state.status === 'ready' && refreshing };
 }
 
 function project<Value>(

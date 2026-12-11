@@ -60,6 +60,10 @@ it.each([401, 403, 404])('stops automatic authority reads after HTTP %i', async 
   });
   await act(() => vi.advanceTimersByTimeAsync(60_001));
   await act(async () => fireEvent.focus(window));
+  act(() => {
+    hook.result.current.refresh('event');
+    hook.result.current.refresh('mutation');
+  });
   expect(read).toHaveBeenCalledTimes(1);
   await act(async () => hook.result.current.reload());
   expect(read).toHaveBeenCalledTimes(2);
