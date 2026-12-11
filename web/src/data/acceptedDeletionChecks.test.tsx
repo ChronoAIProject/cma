@@ -1,3 +1,4 @@
+import { focusManager } from '@tanstack/react-query';
 import { act, cleanup } from '@testing-library/react';
 import { ApiError, TransportError, createClient } from '@cma/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -58,8 +59,9 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
-  vi.useRealTimers();
   vi.restoreAllMocks();
+  focusManager.setFocused(undefined);
+  vi.useRealTimers();
 });
 
 it.each([
@@ -78,8 +80,9 @@ it.each([
 });
 
 it('pauses while hidden, cancels an in-flight check and wakes on visibility', async () => {
-  visibility(true);
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
   const { readSandbox } = setup();
+  visibility(true);
   await advance(30_000);
   expect(vi.getTimerCount()).toBe(0);
   expect(readSandbox).not.toHaveBeenCalled();

@@ -161,7 +161,7 @@ it.each([
     const footer = tree.getByText('Cleaning up 1 sandbox');
     expect(footer.closest('.manager-navigation__list')).toBeNull();
     await user.click(footer);
-    expect(tree.getByRole('button', { name: 'View status for retiring fixture' })).toBeVisible();
+    expect(tree.getByRole('button', { name: 'View status for Environment' })).toBeVisible();
     expect(screen.queryByText('retired fixture')).not.toBeInTheDocument();
     view.rerender(
       <ManagerNavigation

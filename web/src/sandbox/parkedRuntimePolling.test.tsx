@@ -93,8 +93,9 @@ for (const surface of ['Sandbox', 'Workspace', 'Picker', 'Launch'] as const) {
       if (surface !== 'Workspace')
         expect(readSandboxEvents.mock.calls.length).toBeGreaterThan(events);
       sandbox = { ...sandboxFixture(), workspaces: [] };
-      // Each Workspace poll owns its signal. Keep the last read in flight for teardown.
-      if (surface === 'Workspace') readSandbox.mockImplementationOnce(() => new Promise(() => {}));
+      // Hold the last request open so teardown can prove cancellation.
+      if (surface === 'Workspace' || surface === 'Sandbox')
+        readSandbox.mockImplementationOnce(() => new Promise(() => {}));
       await tick(5000);
       expect(readSandbox).toHaveBeenCalledTimes(3);
       const signal = readSandbox.mock.calls.at(-1)?.[1]?.signal;

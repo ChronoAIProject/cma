@@ -115,10 +115,11 @@ it.each(['focus', 'visibilitychange', 'online'])(
       fireEvent(document, new Event('visibilitychange', { bubbles: true }));
       visibility.mockRestore();
     } else if (event === 'online') {
-      fireEvent(window, new Event('online'));
+      await act(async () => fireEvent(window, new Event('online')));
       expect(policy.read).toHaveBeenCalledOnce();
       expect(screen.getByRole('button', { name: 'Start task' })).toBeEnabled();
       fireEvent(window, new Event('offline'));
+      noFallback();
       expect(screen.getByRole('button', { name: 'Start task' })).toBeDisabled();
       fireEvent(window, new Event('online'));
     } else {
@@ -148,6 +149,7 @@ it.each(['denied', 'failed', 'wrong account', 'absent reader'])(
     );
     if (outcome === 'failed') {
       const request = await policy.waitForRequest(0);
+      expect(policy.read).toHaveBeenCalledOnce();
       await act(async () => request.reject(new Error('Unavailable')));
     } else if (outcome !== 'absent reader') {
       await policy.settle(
@@ -169,6 +171,7 @@ it('fails closed when a refresh fails after an admitted result', async () => {
   fireEvent.focus(window);
   noFallback();
   const request = await policy.waitForRequest(1);
+  expect(policy.read).toHaveBeenCalledTimes(2);
   await act(async () => request.reject(new Error('Read failed')));
   expect(screen.getByText(unavailable)).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Start task' })).toBeDisabled();
@@ -180,6 +183,7 @@ it('invalidates offline capabilities without misleading fallback copy and waits 
   await policy.settle(0, true);
   fireEvent.focus(window);
   await policy.waitForRequest(1);
+  expect(policy.read).toHaveBeenCalledTimes(2);
   vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
   fireEvent(window, new Event('offline'));
   noFallback();
@@ -215,6 +219,7 @@ it.each(['client', 'account'])(
     await first.settle(0, true);
     fireEvent.focus(window);
     await first.waitForRequest(1);
+    expect(first.read).toHaveBeenCalledTimes(2);
     expect(view.result.current.suggested_followup_admission).toBe(true);
     expect(view.result.current.desktop_enable).toBe(true);
     const boundary = seen.length;

@@ -400,7 +400,7 @@ it('shows failed task artwork without a colour dot, with or without a Sandbox co
   expect(row().querySelector('.tree-row__signal-color')).toBeNull();
 });
 
-it('keeps only the visible personal tree polling after visiting environments', async () => {
+it('refreshes facts on visible view changes and leaves settled trees idle', async () => {
   vi.useFakeTimers();
   const provenance = vi.fn(async (id: string) => ({
     agent_id: id,
@@ -446,7 +446,11 @@ it('keeps only the visible personal tree polling after visiting environments', a
     await act(async () => {});
     expect(channel).toHaveBeenCalledTimes(3);
     await act(() => vi.advanceTimersByTimeAsync(120000));
-    expect(channel).toHaveBeenCalledTimes(7);
+    expect(channel).toHaveBeenCalledTimes(3);
+    expect(provenance).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: 'Environments' }));
+    await act(async () => {});
+    expect(channel).toHaveBeenCalledTimes(4);
     expect(provenance).toHaveBeenCalledOnce();
   } finally {
     view.unmount();
