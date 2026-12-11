@@ -3,6 +3,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AuthContextProvider, useAuth, useIdentityUncertain } from './context';
 import { createNyxidAuthProvider } from './nyxid';
 import type { AuthProvider, AuthState } from './types';
+import { bindAuthRuntime, createReadRuntime } from '../data/readRuntime';
+import { ReadRuntimeProvider } from '../data/QueryIdentityProvider';
+import { currentTransportUser } from './retryMetadata';
 
 const signedIn: AuthState = {
   status: 'authenticated',
@@ -70,7 +73,9 @@ async function hints() {
 }
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] });
+  vi.useFakeTimers({
+    toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'],
+  });
   vi.setSystemTime(new Date('2026-11-22T00:00:00Z'));
   vi.spyOn(Math, 'random').mockReturnValue(0);
 });
@@ -413,4 +418,49 @@ it.each([false, true])('cleans up on unmount with pending response %s', async (p
   await act(async () => finish(outage));
   await advance(180_000);
   expect(current).toHaveBeenCalledTimes(1);
+});
+
+it('shares a bound account request with transport and resumes once after hidden time', async () => {
+  const runtime = createReadRuntime();
+  const { provider, current } = fixture();
+  bindAuthRuntime(provider, runtime);
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const web = render(
+    <ReadRuntimeProvider runtime={runtime}>
+      <AuthContextProvider provider={provider}>
+        <View />
+      </AuthContextProvider>
+    </ReadRuntimeProvider>,
+  );
+  const transport = currentTransportUser(provider);
+  await act(async () => {
+    await expect(transport()).rejects.toMatchObject({ status: 503, retryAfterMs: 90_000 });
+  });
+  expect(current).toHaveBeenCalledOnce();
+  expect(screen.getByText('reads paused')).toBeInTheDocument();
+  await hints();
+  await advance(89_999);
+  expect(current).toHaveBeenCalledOnce();
+  current.mockResolvedValue(signedIn);
+  await advance(1);
+  expect(current).toHaveBeenCalledTimes(2);
+  expect(screen.getByText('verified')).toBeInTheDocument();
+  hidden.mockReturnValue(true);
+  visibility.mockReturnValue('hidden');
+  act(() => fireEvent(document, new Event('visibilitychange', { bubbles: true })));
+  await advance(60_000);
+  expect(current).toHaveBeenCalledTimes(2);
+  hidden.mockReturnValue(false);
+  visibility.mockReturnValue('visible');
+  await act(async () => {
+    fireEvent(document, new Event('visibilitychange', { bubbles: true }));
+    fireEvent.focus(window);
+    fireEvent.online(window);
+  });
+  expect(current).toHaveBeenCalledTimes(3);
+  web.unmount();
+  await advance(60_000);
+  expect(current).toHaveBeenCalledTimes(3);
+  runtime.queryClient.clear();
 });
