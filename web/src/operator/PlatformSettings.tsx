@@ -3,15 +3,12 @@ import { useContext, useRef, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import {
   ProtocolError,
-  platformSettings,
-  object,
   type PlatformSettings as Settings,
   type StoredPlatformSettings,
   type ReplaceSettingsRequest,
 } from '@cma/client';
 import { useCommand } from '../data/command';
 import { Form } from '../ui/Form';
-import { structuredResolver } from '../ui/forms/structuredResolver';
 import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { Button } from '../ui/Button';
 import { IconCheckOutline16, IconRefreshOutline16 } from '../ui/icons';
@@ -25,6 +22,7 @@ import {
   SETTING_FIELD_PATHS,
   revertSettingDraft,
   reviewSettingsDraft,
+  settingsResolver,
   validateSettingsNumericFields,
 } from './settingsDraft';
 import { spendEditors } from './SpendControls';
@@ -43,16 +41,6 @@ import { settingEditors } from './settingsEditors';
 import { SettingsDraftGuard } from './SettingsDraftGuard';
 import { AutoPauseControls } from './AutoPauseControls';
 import { spendAvailability, type SpendAvailability } from './spendAvailability';
-
-const settingsResolver = structuredResolver(
-  object({ settings: platformSettings }),
-  ({ settings }: { settings: Settings }) =>
-    Object.entries(validateSettingsNumericFields(settings)).map(([path, message]) => ({
-      path: ['settings', ...path.split('.')],
-      code: 'range',
-      message,
-    })),
-);
 
 export function PlatformSettings({
   client,
