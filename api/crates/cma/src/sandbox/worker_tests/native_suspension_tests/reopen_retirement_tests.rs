@@ -73,291 +73,373 @@ async fn public_call(
     serde_json::from_slice(&bytes).unwrap()
 }
 
-async fn retire_and_prove(
-    fixture: &Fixture,
-    before: &Sandbox,
-    agent: &layer2_core::sandbox::Agent,
-    mut now: SystemTime,
-) {
-    let owner = caller("owner", [Capability::DeleteOwnSandbox]);
-    assert!(fixture
-        .harness
-        .service
-        .delete(&caller("other", [Capability::DeleteOwnSandbox]), &before.id)
-        .await
-        .is_err());
-    let retiring = fixture
-        .harness
-        .service
-        .delete(&owner, &before.id)
+async fn refused_reopen_then_owner_delete(idle: bool) {
+    use crate::sandbox::worker::fenced_timeout::{
+        OperationContext, OperationResource, QuiescenceTarget,
+    };
+    use crate::sandbox::worker::lifecycle::native_pause_revive::RetainedReviveRollback;
+    use crate::store::MongoSandboxStore;
+    use layer2_core::sandbox::store::SandboxStore;
+    use layer2_core::sandbox::{
+        is_inactivity_pause_candidate, AgentLogEntry, AgentLogKind, SandboxAgentActivity,
+    };
+    use layer3_adapter::wire::v4::RuntimeIdentity;
+
+    let fixture = Fixture::new().await;
+    let mut parent = MongoSandboxStore::retained_pause_fixture_sandbox();
+    let native = fixture::NativeFixture::new(&mut parent).await;
+    let original = parent.lifecycle.home.clone();
+    let now = SystemTime::now();
+    let at = rfc3339_at(now);
+    let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
+    let opened = now - Duration::from_secs(901);
+    let mut agent = lifecycle_queue_tests::ready_agent(&parent, opened);
+    agent.conversation.runtime_generation = parent.runtime.as_ref().unwrap().provision_generation;
+    let notice = if idle {
+        parent.last_activity_at = rfc3339_at(opened);
+        agent.conversation.last_seq = 1;
+        let entry = AgentLogEntry {
+            agent_id: agent.id.clone(),
+            seq: 1,
+            appended_at: rfc3339_at(opened),
+            kind: AgentLogKind::StatusChanged {
+                from: AgentStatus::Starting,
+                to: AgentStatus::Ready,
+            },
+        };
+        let activity = SandboxAgentActivity::from_live_agent(&agent, Some(&entry)).unwrap();
+        assert!(!is_inactivity_pause_candidate(
+            &parent,
+            std::slice::from_ref(&activity),
+            &rfc3339_at(opened + Duration::from_secs(900)),
+            900
+        ));
+        assert!(is_inactivity_pause_candidate(
+            &parent,
+            &[activity],
+            &at,
+            900
+        ));
+        Some(layer2_core::sandbox::inactivity_pause_notice(900))
+    } else {
+        None
+    };
+    let pause = retirement_tests::retirement_fixture_lease(
+        &parent,
+        MajorOpKind::PauseSandbox,
+        "member",
+        now_ms,
+    );
+    parent
+        .begin_pause(at.clone(), notice, pause.clone())
+        .unwrap();
+    {
+        let mut state = native.api.state.lock().unwrap();
+        state.rows.remove(api::POD).unwrap();
+        state.rows.get_mut(api::MEMBER).unwrap()["spec"]["operatingMode"] =
+            serde_json::json!("Suspended");
+    }
+    parent
+        .complete_lifecycle_runtime_suspension(&pause.owner_member, pause.op_fence, at.clone())
+        .unwrap();
+    let mut lease = retirement_tests::retirement_fixture_lease(
+        &parent,
+        MajorOpKind::ReviveSandbox,
+        "member",
+        now_ms,
+    );
+    parent.begin_revive(at.clone(), lease.clone()).unwrap();
+    agent.status = AgentStatus::Paused;
+    let source = parent.retained_runtime_binding().unwrap().clone();
+    let handle = RuntimeHandle::new(&source.runtime_id);
+    let home = parent
+        .retained_home_recovery()
+        .unwrap()
+        .home_identity
+        .clone();
+    let generation = parent.lifecycle.runtime_generation_high_water + 1;
+    let runtime = RuntimeIdentity {
+        sandbox_id: parent.id.to_string(),
+        generation,
+        boot_id: "b".repeat(32),
+        home_identity: home.clone(),
+    };
+    let batch = SandboxWorker::retained_reopen_fixture_batch(
+        &lease,
+        runtime.clone(),
+        &agent,
+        vec![],
+        now_ms,
+    );
+    let admitted = batch.dispatch_identity(&handle).unwrap();
+    let receiver = k1_mongo::ReopenReceiver::new(runtime, native.adapter.clone());
+    assert!(
+        matches!(batch.send(&receiver, &handle, &admitted).await, Err(layer3_adapter::AdapterError::Rejected(message)) if message == "fixture retained conversation rejected")
+    );
+
+    lease.phase = OpExecPhase::FencingRollback;
+    parent.hydrate_operation_lease(Some(lease.clone()));
+    let ctx = OperationContext {
+        sandbox_id: parent.id.clone(),
+        resource: OperationResource::Sandbox,
+        lease,
+        owner_epoch: 1,
+        runtime_generation: generation,
+        attempt: 1,
+        quiescence_target: QuiescenceTarget::Allocation {
+            allocation_id: original.as_ref().unwrap().request.volume_id.clone(),
+            claim: None,
+            controller: None,
+        },
+    };
+    let request =
+        crate::sandbox::runtime_attachment::retained_runtime_request(&parent, &source, "test")
+            .unwrap();
+    native
+        .adapter
+        .verify_suspended_runtime(&request)
         .await
         .unwrap();
-    assert_eq!(retiring.status, SandboxStatus::Retiring);
-    assert!(retiring.work.lease.is_none());
-    let retirement = retiring.in_flight_operation().unwrap();
-    assert_eq!(retirement.op_kind, MajorOpKind::RetireSandbox);
-    assert_eq!(retirement.phase, OpExecPhase::Executing);
-    assert_eq!(
-        retirement.op_fence,
-        before
-            .operation_lease()
-            .map_or(1, |lease| lease.op_fence + 1)
-    );
-    assert_eq!(
-        fixture
-            .harness
-            .service
-            .delete(&owner, &before.id)
-            .await
-            .unwrap(),
-        retiring
-    );
-    fixture.backend.hold_delete.store(true, Ordering::SeqCst);
-    for _ in 0..8 {
-        now += Duration::from_secs(6);
-        fixture.step(&before.id, now, &runtime_image()).await;
-        assert!(
-            !fixture
-                .harness
-                .stored(&before.id)
-                .await
-                .lifecycle
-                .home
-                .as_ref()
-                .unwrap()
-                .released
-        );
-    }
-    fixture.backend.hold_delete.store(false, Ordering::SeqCst);
-    let pools = fixture.backend.pools.as_ref().unwrap();
-    let original_home = before.lifecycle.home.as_ref().unwrap();
-    let attachment = original_home.attachment().unwrap();
-    let original_pool = original_home.native_pool.as_ref().unwrap();
-    let claim = original_pool.claim.as_ref().unwrap();
-    let before_loss = fixture.harness.stored(&before.id).await;
-    let attempts_before_loss = fixture.backend.calls.snapshot().len();
-    fixture.backend.lose_delete.store(true, Ordering::SeqCst);
-    now = (now + Duration::from_secs(6)).max(stamp_time(&before_loss.work.ready_at));
-    fixture.step(&before.id, now, &runtime_image()).await;
-    assert!(!fixture.backend.lose_delete.load(Ordering::SeqCst));
-    let calls_after_loss = fixture.backend.calls.snapshot();
-    assert_eq!(
-        deletion_counts(&calls_after_loss[attempts_before_loss..]),
-        (1, 1),
-        "the lost acknowledgement followed one effective deletion"
-    );
-
-    let pending = fixture.harness.stored(&before.id).await;
-    assert_eq!(pending.status, SandboxStatus::Retiring);
-    assert_eq!(pending.owner, before.owner);
-    assert_eq!(pending.runtime, before_loss.runtime);
-    assert_eq!(
-        pending.lifecycle.suspended_runtime,
-        before_loss.lifecycle.suspended_runtime
-    );
-    assert_eq!(pending.lifecycle.home, before_loss.lifecycle.home);
-    assert!(fixture
-        .adapter(&runtime_image())
-        .runtime_inventory()
-        .await
-        .unwrap()
-        .is_empty());
-    assert_eq!(pools.inventory_claims().await.unwrap(), vec![claim.clone()]);
-    assert_eq!(
-        HomeVolumeStore::inventory(pools.as_ref()).await.unwrap(),
-        vec![attachment]
-    );
-
-    // Drive constructs fresh workers and adapters and reads the retained retirement state.
-    let retired = fixture
-        .drive(
-            &before.id,
-            &mut now,
-            SandboxStatus::Retired,
-            &runtime_image(),
-        )
-        .await;
-    assert!(retired.runtime.is_none() && retired.lifecycle.suspended_runtime.is_none());
-    assert!(retired.work.lease.is_none());
-    assert_eq!(retired.id, before.id);
-    assert_eq!(retired.owner, before.owner);
-    let retired_home = retired.lifecycle.home.as_ref().unwrap();
-    assert!(retired_home.released);
-    assert_eq!(retired_home.request, original_home.request);
-    assert_eq!(retired_home.receipt, original_home.receipt);
-    let retired_pool = retired_home.native_pool.as_ref().unwrap();
-    assert!(retired_pool.cleaned);
-    assert_eq!(retired_pool.request, original_pool.request);
-    assert_eq!(retired_pool.claim, original_pool.claim);
-    assert!(pools.inventory_claims().await.unwrap().is_empty());
-    assert!(HomeVolumeStore::inventory(pools.as_ref())
-        .await
-        .unwrap()
-        .is_empty());
-    assert!(fixture
-        .adapter(&runtime_image())
-        .runtime_inventory()
-        .await
-        .unwrap()
-        .is_empty());
-    let stopped = fixture
+    let mut paused =
+        RetainedReviveRollback::fixture_paused_after_refusal(&parent, ctx, &at).unwrap();
+    assert_eq!(paused.status, SandboxStatus::Paused);
+    assert_eq!(paused.lifecycle.home, original);
+    assert_eq!(paused.retained_runtime_binding(), Some(&source));
+    paused.revision = 1;
+    fixture
         .harness
         .store
-        .get_agent(&agent.id)
+        .create_sandbox(paused.clone())
         .await
-        .unwrap()
         .unwrap();
-    assert_eq!(stopped.status, AgentStatus::Stopped);
-    assert!(stopped.work.lease.is_none());
-    assert_eq!(
-        stopped.conversation.conversation_id,
-        agent.conversation.conversation_id
-    );
-    assert_eq!(
-        fixture
-            .harness
-            .service
-            .delete(&owner, &before.id)
-            .await
-            .unwrap(),
-        retired
-    );
-    let calls = fixture.backend.calls.snapshot();
-    let (attempts, effects) = deletion_counts(&calls[calls_after_loss.len()..]);
-    assert_eq!(effects, 0, "the successor must not delete another runtime");
-    assert_eq!(deletion_counts(&calls).1, 1);
-    eprintln!("retirement attempts across worker lifetimes: first=1, successor={attempts}");
-}
-
-fn deletion_counts(calls: &[String]) -> (usize, usize) {
-    let attempts = calls
-        .iter()
-        .filter(|call| call.as_str() == "delete-retained")
-        .count();
-    let effects = calls
-        .iter()
-        .filter(|call| call.as_str() == "delete-effective")
-        .count();
-    (attempts, effects)
-}
-
-#[tokio::test]
-async fn conversation_reopen_rejection_then_owner_delete_converges_after_lost_reply() {
-    let (fixture, reopening, agent, mut now) = retained_reopen_tests::restored_reopen().await;
     let app = router(&fixture);
-    let before = public_call(&app, &reopening.id, Method::GET, "owner", StatusCode::OK).await;
-    fixture.backend.reject_reopen.store(true, Ordering::SeqCst);
-    now += Duration::from_secs(6);
-    fixture.step(&reopening.id, now, &runtime_image()).await;
-    let failed = fixture.harness.stored(&reopening.id).await;
-    assert_eq!(failed.status, SandboxStatus::Failed);
-    assert_eq!(failed.failure.as_ref().unwrap().class, "restore_failed");
-    assert_eq!(failed.lifecycle.home, reopening.lifecycle.home);
-    let body = public_call(&app, &failed.id, Method::GET, "owner", StatusCode::OK).await;
-    public_call(
+    let view = public_call(
         &app,
-        &failed.id,
+        &paused.id,
         Method::GET,
-        "other",
-        StatusCode::NOT_FOUND,
+        paused.owner.as_str(),
+        StatusCode::OK,
     )
     .await;
-    assert!(body["lifecycle"].get("failed_operation").is_none());
-    let result = &body["lifecycle"]["result"];
-    assert_eq!(result["state"], "failed");
-    assert_eq!(result["code"], "lifecycle_failed");
-    assert_eq!(result["continuing"], false);
-    assert_eq!(result["actions"], serde_json::json!(["observe", "retire"]));
-    assert!(result.get("retry_after_seconds").is_none());
-    for key in ["operation_id", "started_at", "result_due_at"] {
-        assert_eq!(result[key], before["lifecycle"]["result"][key]);
-    }
-    let replica = router(&fixture);
-    assert_eq!(
-        public_call(&replica, &failed.id, Method::GET, "owner", StatusCode::OK).await,
-        body
-    );
-    assert_eq!(
-        fixture
-            .harness
-            .store
-            .get_agent(&agent.id)
-            .await
-            .unwrap()
-            .unwrap()
-            .status,
-        AgentStatus::Paused
-    );
-    retire_and_prove(&fixture, &failed, &agent, now).await;
-}
-
-#[tokio::test]
-async fn owner_delete_fences_a_silent_inflight_reopen_and_competing_worker() {
-    let (fixture, reopening, agent, mut now) = retained_reopen_tests::restored_reopen().await;
-    fixture.backend.hold_reopen.store(true, Ordering::SeqCst);
-    let worker = fixture
-        .harness
-        .worker_with_adapter("stalled-reopen", fixture.adapter(&runtime_image()));
-    let id = reopening.id.clone();
-    now += Duration::from_secs(6);
-    let task = tokio::spawn(async move { worker.run_one(&id, now).await });
-    tokio::time::timeout(
-        Duration::from_secs(3),
-        fixture.backend.reopen_entered.notified(),
-    )
-    .await
-    .unwrap();
-    let competing = fixture
-        .harness
-        .worker_with_adapter("competitor", fixture.adapter(&runtime_image()));
-    assert!(!competing.run_one(&reopening.id, now).await.unwrap());
-    let app = router(&fixture);
-    let observing = public_call(&app, &reopening.id, Method::GET, "owner", StatusCode::OK).await;
-    assert_eq!(
-        observing["lifecycle"]["result"]["actions"],
-        serde_json::json!(["observe", "retire"])
-    );
+    assert_eq!(view["status"], "paused");
+    assert_eq!(view["lifecycle"]["revive"]["allowed"], true);
     public_call(
         &app,
-        &reopening.id,
+        &paused.id,
         Method::DELETE,
         "other",
         StatusCode::NOT_FOUND,
     )
     .await;
-    let receipt = tokio::time::timeout(
-        Duration::from_secs(3),
-        public_call(
-            &app,
-            &reopening.id,
-            Method::DELETE,
-            "owner",
-            StatusCode::ACCEPTED,
-        ),
+    let receipt = public_call(
+        &app,
+        &paused.id,
+        Method::DELETE,
+        paused.owner.as_str(),
+        StatusCode::ACCEPTED,
     )
-    .await
-    .expect("owner DELETE must not wait for the blocked reopen");
+    .await;
     assert_eq!(receipt["status"], "retiring");
-    fixture.backend.reopen_release.notify_one();
-    assert!(matches!(
-        tokio::time::timeout(Duration::from_secs(3), task)
-            .await
-            .unwrap()
-            .unwrap(),
-        Err(SandboxStoreError::Conflict)
-    ));
-    assert_eq!(
-        fixture
-            .harness
-            .store
-            .get_agent(&agent.id)
-            .await
-            .unwrap()
-            .unwrap()
-            .status,
-        AgentStatus::Paused
+    let retiring = fixture.harness.stored(&paused.id).await;
+    let attachment = original.as_ref().unwrap().attachment().unwrap();
+    let original_cleanup = crate::sandbox::home::native_retirement_cleanup(&attachment).unwrap();
+    let pools = native
+        .adapter
+        .native_pools_for_home(&original_cleanup.request.home)
+        .unwrap()
+        .unwrap();
+    let first = {
+        let store = fixture.harness.store.clone();
+        let id = parent.id.clone();
+        let mut state = native.api.state.lock().unwrap();
+        state.before_delete = Some(Box::new(move || {
+            let store = store.clone();
+            let id = id.clone();
+            Box::pin(async move {
+                let pending = store.get_sandbox(&id).await.unwrap().unwrap();
+                assert_eq!(pending.status, SandboxStatus::Retiring);
+                assert!(!pending.lifecycle.home.unwrap().released);
+            })
+        }));
+        state.lose_member_delete = true;
+        state.calls.len()
+    };
+    let plan = pools.plan_cleanup(&original_cleanup).await.unwrap();
+    assert!(pools.cleanup(&plan).await.is_err());
+    assert_eq!(fixture.harness.stored(&paused.id).await, retiring);
+    pools.cleanup(&plan).await.unwrap();
+    native
+        .adapter
+        .home_volumes()
+        .unwrap()
+        .confirm_allocation_absent(&attachment)
+        .await
+        .unwrap();
+    let state = native.api.state.lock().unwrap();
+    let deleted: Vec<_> = state.calls[first..]
+        .iter()
+        .filter(|(method, _)| method == "DELETE")
+        .map(|(_, path)| path.as_str())
+        .collect();
+    assert_eq!(deleted, [native.claim_path.as_str(), api::MEMBER]);
+    for path in [
+        native.claim_path.as_str(),
+        api::MEMBER,
+        api::POD,
+        api::VOLUME,
+    ] {
+        assert!(!state.rows.contains_key(path));
+    }
+}
+
+#[tokio::test]
+async fn conversation_reopen_rejection_then_owner_delete_converges_after_lost_reply() {
+    refused_reopen_then_owner_delete(false).await;
+}
+
+#[tokio::test]
+async fn owner_delete_fences_a_silent_inflight_reopen_and_competing_worker() {
+    held_reopen_during_owner_delete(false).await;
+}
+
+async fn held_reopen_during_owner_delete(peer: bool) {
+    use crate::sandbox::worker::belongs_to_sandbox_reopen;
+    use crate::sandbox::worker::lifecycle::reopen_owned::{ReopenAttempt, ReopenAuthority};
+    use crate::store::MongoSandboxStore;
+    use layer2_core::sandbox::store::SandboxStore;
+    use layer3_adapter::wire::v4::RuntimeIdentity;
+
+    let fixture = Fixture::new().await;
+    let mut parent = MongoSandboxStore::retained_pause_fixture_sandbox();
+    let at = layer2_core::now_rfc3339();
+    let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
+    let pause = retirement_tests::retirement_fixture_lease(
+        &parent,
+        MajorOpKind::PauseSandbox,
+        "first",
+        now_ms,
     );
-    retire_and_prove(&fixture, &reopening, &agent, now).await;
+    parent.begin_pause(at.clone(), None, pause.clone()).unwrap();
+    parent
+        .complete_lifecycle_runtime_suspension(&pause.owner_member, pause.op_fence, at.clone())
+        .unwrap();
+    let first = retirement_tests::retirement_fixture_lease(
+        &parent,
+        MajorOpKind::ReviveSandbox,
+        "first",
+        now_ms,
+    );
+    parent.begin_revive(at.clone(), first.clone()).unwrap();
+    let (lease, dispatch_ms) = if peer {
+        let peer = first
+            .take_over("peer".into(), first.lease_until_ms)
+            .unwrap();
+        parent.hydrate_operation_lease(Some(peer.clone()));
+        (peer, first.lease_until_ms)
+    } else {
+        (first, now_ms)
+    };
+    parent.revision = 1;
+    fixture
+        .harness
+        .store
+        .create_sandbox(parent.clone())
+        .await
+        .unwrap();
+    let mut agent = lifecycle_queue_tests::ready_agent(&parent, SystemTime::now());
+    agent.status = AgentStatus::Paused;
+    agent.conversation.runtime_generation = parent
+        .retained_runtime_binding()
+        .unwrap()
+        .provision_generation;
+    let runtime = RuntimeIdentity {
+        sandbox_id: parent.id.to_string(),
+        generation: parent.lifecycle.runtime_generation_high_water + 1,
+        boot_id: "b".repeat(32),
+        home_identity: parent
+            .retained_home_recovery()
+            .unwrap()
+            .home_identity
+            .clone(),
+    };
+    let adapter = SandboxWorker::retained_reopen_fixture_runtime(runtime.clone(), false);
+    let batch = SandboxWorker::retained_reopen_fixture_batch(
+        &lease,
+        runtime.clone(),
+        &agent,
+        vec![],
+        dispatch_ms,
+    );
+    let operation = batch.request().request.rt_op_id.clone();
+    let handle = RuntimeHandle::new(&parent.retained_runtime_binding().unwrap().runtime_id);
+    let admitted = batch.dispatch_identity(&handle).unwrap();
+    assert!(belongs_to_sandbox_reopen(
+        &parent,
+        &operation,
+        lease.op_fence
+    ));
+    let app = router(&fixture);
+    let owner = parent.owner.as_str();
+    let (dispatched, retiring) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(
+            batch.send(&adapter, &handle, &admitted),
+            adapter.before_releasing_reply(async {
+                let view = public_call(&app, &parent.id, Method::GET, owner, StatusCode::OK).await;
+                assert_eq!(
+                    view["lifecycle"]["result"]["actions"],
+                    serde_json::json!(["observe", "retire"])
+                );
+                public_call(
+                    &app,
+                    &parent.id,
+                    Method::DELETE,
+                    "other",
+                    StatusCode::NOT_FOUND,
+                )
+                .await;
+                let receipt = public_call(
+                    &app,
+                    &parent.id,
+                    Method::DELETE,
+                    owner,
+                    StatusCode::ACCEPTED,
+                )
+                .await;
+                assert_eq!(receipt["status"], "retiring");
+                fixture.harness.stored(&parent.id).await
+            })
+        )
+    })
+    .await
+    .expect("owner DELETE must complete while the reopen reply is held");
+    let sealed = retiring.in_flight_operation().unwrap();
+    assert_eq!(sealed.op_kind, MajorOpKind::RetireSandbox);
+    assert!(sealed.op_fence > lease.op_fence);
+    assert_eq!(retiring.lifecycle.home, parent.lifecycle.home);
+    assert!(!belongs_to_sandbox_reopen(
+        &retiring,
+        &operation,
+        lease.op_fence
+    ));
+    let observed = dispatched.unwrap();
+    assert!(matches!(
+        observed.verify_publication(&ReopenAuthority {
+            lease: sealed, originating_fence: sealed.originating_fence(), owner_epoch: 1,
+            runtime, attempt: ReopenAttempt::Revive, now_ms: dispatch_ms,
+        }, &handle, &[agent]),
+        Err(layer3_adapter::AdapterError::StaleFence { current_fence }) if current_fence == sealed.op_fence
+    ));
+    let replay = public_call(
+        &app,
+        &parent.id,
+        Method::DELETE,
+        owner,
+        StatusCode::ACCEPTED,
+    )
+    .await;
+    assert_eq!(replay["status"], "retiring");
+    assert_eq!(fixture.harness.stored(&parent.id).await, retiring);
+    assert_eq!(adapter.executions(), 1);
 }
 
 mod local_lifecycle_tests;

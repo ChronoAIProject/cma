@@ -10,7 +10,7 @@ mod setup;
 use finality::fenced_retirement_finality;
 pub(super) use held::fenced_delete_during_reopen;
 pub(in crate::sandbox::worker_tests::native_suspension_tests) use receiver::reopen_worker;
-use receiver::ReopenReceiver;
+pub(super) use receiver::ReopenReceiver;
 pub(super) use refusal::fenced_refused_reopen_then_retire;
 use setup::{fenced_reopen_with_provider, mongo_hierarchy};
 
