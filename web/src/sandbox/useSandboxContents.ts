@@ -1,19 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CmaWebClient } from '../api/client';
 import { detailReadSource } from '../api/detailReads';
+import { useResourceAuthority, resourceScopeId } from '../data/resourceQuery';
+import { useScheduledRead, type ReadObservation } from '../data/readScheduler';
 import { PROLONGED_POLL_MS, unchangedPollMaximum } from './pollDelay';
-import type { SandboxDetail, SandboxProfileSettings } from '../api/types';
+import type { SandboxDetail } from '../api/types';
 import { useOwnerViews, type SandboxContents } from '../resources/retainedOwnerViews';
-
-interface ContentsObservation {
-  readonly key: string;
-  readonly fingerprint: string;
-  readonly unchangedSince: number;
-  readonly refreshAt: number;
-}
-
-// Metadata follows the retained value's lifetime and cannot cross owner views.
-const observations = new WeakMap<SandboxContents, ContentsObservation>();
 
 function contentsKey(sandbox: SandboxDetail) {
   return JSON.stringify([
@@ -52,184 +44,160 @@ export function useSandboxContents({
     !['retiring', 'retired'].includes(sandbox.status)
       ? ownerViews
       : undefined;
-  const profileKey = JSON.stringify(sandbox.profile);
-  const retainedSettings = views?.settings.get(sandbox.id);
-  const [profileSettings, setSettings] = useState<SandboxProfileSettings | undefined>(() =>
-    retainedSettings?.profileKey === profileKey ? retainedSettings.value : undefined,
-  );
-  const [settingsLoaded, setSettingsLoaded] = useState(profileSettings !== undefined);
-  const [contents, setContents] = useState<SandboxContents | undefined>(() =>
-    views?.contents.get(sandbox.id),
-  );
-  const [retry, setRetry] = useState(0);
+  const { subject, epoch } = useResourceAuthority();
+  const source = resourceScopeId(detailReadSource(client));
+  const viewer = subject ?? sandbox.owner ?? null;
   const { agentProvider, modelAccess } = sandbox;
-  const hasPinnedSettings = agentProvider !== undefined && modelAccess !== undefined;
-  const settings = hasPinnedSettings
-    ? { agentProvider, modelAccess, nyxidServices: sandbox.nyxidServices ?? [] }
-    : profileSettings;
-  const { id: profileId, revision: profileRevision, digest: profileDigest } = sandbox.profile;
-  useEffect(() => {
-    if (hasPinnedSettings || !readEnabled) return;
-    // Settings are pinned to an immutable profile revision, so a retained
-    // successful read stays valid until the owner explicitly retries.
-    if (retry === 0 && views?.settings.get(sandbox.id)?.profileKey === profileKey) return;
-    const abort = new AbortController();
-    void client
-      .readSandboxProfileSettings(
-        { id: profileId, revision: profileRevision, digest: profileDigest },
-        { signal: abort.signal },
-      )
-      .then((value) => {
-        if (!abort.signal.aborted) {
-          setSettings(value);
-          if (JSON.stringify(views?.sandboxes.get(sandbox.id)?.sandbox.profile) === profileKey)
-            views?.settings.put(sandbox.id, { profileKey, value });
-        }
-      })
-      .catch(() => {
-        if (!abort.signal.aborted) {
-          setSettings(undefined);
-          views?.settings.delete(sandbox.id);
-        }
-      })
-      .finally(() => {
-        if (!abort.signal.aborted) setSettingsLoaded(true);
-      });
-    return () => abort.abort();
-  }, [
-    client,
-    profileId,
-    profileRevision,
-    profileDigest,
-    hasPinnedSettings,
-    retry,
-    readEnabled,
-    views,
-    sandbox.id,
-    profileKey,
-  ]);
-  const sandboxId = sandbox.id;
+  const pinned = agentProvider !== undefined && modelAccess !== undefined;
+  const settingsRead = useScheduledRead({
+    identity: [
+      viewer,
+      epoch,
+      'manager',
+      'sandbox',
+      sandbox.id,
+      'settings',
+      source,
+      JSON.stringify(sandbox.profile),
+    ],
+    resourceClass: 'conversation',
+    activity: 'idle',
+    enabled: readEnabled && !pinned,
+    read: async (signal) => ({
+      value: await client.readSandboxProfileSettings(sandbox.profile, { signal }),
+    }),
+  });
   const key = contentsKey(sandbox);
-  const workspaceIds = JSON.stringify(
-    sandbox.workspaces.filter((workspace) => workspace.status !== 'removed').map((row) => row.id),
-  );
-  const handledRetry = useRef(0);
+  const workspaceIds = sandbox.workspaces
+    .filter((row) => row.status !== 'removed')
+    .map((row) => row.id);
+  const resetCadence = useRef(false);
+  const childRead = useScheduledRead({
+    identity: [viewer, epoch, 'manager', 'sandbox', sandbox.id, 'contents', source, key],
+    resourceClass: 'report',
+    activity: 'idle',
+    enabled: readEnabled,
+    read: async (signal, publish, previous) => {
+      const value = await readContents(
+        client,
+        sandbox.id,
+        workspaceIds,
+        signal,
+        publish,
+        previous?.value,
+      );
+      const now = Date.now();
+      const reset = resetCadence.current;
+      resetCadence.current = false;
+      const unchanged =
+        !reset &&
+        !value.failed &&
+        !previous?.value.failed &&
+        JSON.stringify(value) === JSON.stringify(previous?.value);
+      const since = unchanged && previous?.observedAt !== undefined ? previous.observedAt : now;
+      return {
+        value,
+        observedAt: since,
+        refreshAt:
+          now +
+          (value.failed ? 5000 : Math.max(PROLONGED_POLL_MS, unchangedPollMaximum(now - since))),
+      };
+    },
+  });
+  const settings = pinned
+    ? { agentProvider, modelAccess, nyxidServices: sandbox.nyxidServices ?? [] }
+    : observed(settingsRead.observation);
+  const contents = observed(childRead.observation);
+  const scope = JSON.stringify([viewer, epoch, source, sandbox.id]);
+  const [latest, setLatest] = useState<{ scope: string; contents: SandboxContents }>();
+  if (contents && latest?.contents !== contents) setLatest({ scope, contents });
+  const retained = views?.contents.get(sandbox.id);
   useEffect(() => {
-    if (!readEnabled) return;
-    const abort = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let inFlight = false;
-    const cached = views?.contents.get(sandboxId);
-    const saved = cached === undefined ? undefined : observations.get(cached);
-    let observation = saved?.key === key && handledRetry.current === retry ? saved : undefined;
-    handledRetry.current = retry;
-    // projection.rs exposes Workspace status/counts in the Sandbox summary,
-    // but Agent status, titles and task progress only in child details. A stable
-    // parent revision therefore still needs this bounded child observation.
-    const refresh = async () => {
-      if (abort.signal.aborted || document.hidden || inFlight) return;
-      clearTimeout(timer);
-      inFlight = true;
-      const ids: string[] = JSON.parse(workspaceIds);
-      const results = await Promise.allSettled(
-        ids.map(async (id) => {
-          const workspace = await client.readWorkspace(id, { signal: abort.signal });
-          if (workspace.id !== id || workspace.sandboxId !== sandboxId)
-            throw new Error('Workspace identity mismatch');
-          return workspace;
-        }),
-      );
-      if (abort.signal.aborted) return;
-      const workspaces = results.flatMap((result) =>
-        result.status === 'fulfilled' ? [result.value] : [],
-      );
-      if (results.some((result) => result.status === 'rejected')) views?.contents.delete(sandboxId);
-      setContents((previous) => ({
-        workspaces,
-        agents:
-          previous?.agents.filter((agent) =>
-            workspaces.some((workspace) =>
-              workspace.agents.some(
-                (row) =>
-                  row.id === agent.id &&
-                  row.profile.id === agent.profile.id &&
-                  row.profile.revision === agent.profile.revision,
-              ),
-            ),
-          ) ?? [],
-        failed: previous?.failed === true || results.some((result) => result.status === 'rejected'),
-      }));
-      const agentResults = await Promise.allSettled(
-        workspaces.flatMap((workspace) =>
-          workspace.agents
-            .filter((agent) => agent.status !== 'deleted')
-            .map(async (row) => {
-              const agent = await client.readAgent(row.id, { signal: abort.signal });
-              if (
-                agent.id !== row.id ||
-                agent.sandbox.id !== sandboxId ||
-                agent.workspace.id !== workspace.id ||
-                agent.worktree.id !== row.worktreeId
-              )
-                throw new Error('Agent identity mismatch');
-              return agent;
-            }),
-        ),
-      );
-      if (!abort.signal.aborted) {
-        const value = {
-          workspaces,
-          agents: agentResults.flatMap((result) =>
-            result.status === 'fulfilled' ? [result.value] : [],
-          ),
-          failed: [...results, ...agentResults].some((result) => result.status === 'rejected'),
-        };
-        setContents(value);
-        if (value.failed) views?.contents.delete(sandboxId);
-        const now = Date.now();
-        const fingerprint = JSON.stringify(value);
-        const unchangedSince =
-          observation?.fingerprint === fingerprint ? observation.unchangedSince : now;
-        const delay = value.failed
-          ? 5000
-          : Math.max(PROLONGED_POLL_MS, unchangedPollMaximum(now - unchangedSince));
-        observation = value.failed
-          ? undefined
-          : {
-              key,
-              fingerprint,
-              unchangedSince,
-              refreshAt: now + delay,
-            };
-        const parent = views?.sandboxes.get(sandboxId)?.sandbox;
-        if (observation !== undefined && parent !== undefined && contentsKey(parent) === key) {
-          observations.set(value, observation);
-          views?.contents.put(sandboxId, value);
-        }
-        timer = setTimeout(() => void refresh(), delay);
-      }
-      inFlight = false;
-    };
-    const visible = () => {
-      clearTimeout(timer);
-      if (document.hidden) return;
-      observation = undefined;
-      void refresh();
-    };
-    document.addEventListener('visibilitychange', visible);
-    const remaining = (observation?.refreshAt ?? 0) - Date.now();
-    if (remaining > 0) timer = setTimeout(() => void refresh(), remaining);
-    else void refresh();
-    return () => {
-      abort.abort();
-      clearTimeout(timer);
-      document.removeEventListener('visibilitychange', visible);
-    };
-  }, [client, sandboxId, key, workspaceIds, retry, views, readEnabled]);
+    if (
+      !views ||
+      !contents ||
+      childRead.observation.kind !== 'ready' ||
+      childRead.observation.refreshing
+    )
+      return;
+    const parent = views.sandboxes.get(sandbox.id)?.sandbox;
+    if (parent && contentsKey(parent) === key) {
+      if (contents.failed) views.contents.delete(sandbox.id);
+      else views.contents.put(sandbox.id, contents);
+    }
+  }, [views, contents, childRead.observation, sandbox.id, key]);
   return {
     settings,
-    settingsLoaded,
-    contents,
-    retry: () => setRetry((value) => value + 1),
+    settingsLoaded: pinned || settingsRead.observation.kind !== 'pending',
+    contents: contents ?? (latest?.scope === scope ? latest.contents : retained),
+    retry: () => {
+      resetCadence.current = true;
+      childRead.refresh('user');
+      settingsRead.refresh('user');
+    },
   };
+}
+
+function observed<T>(observation: ReadObservation<T>) {
+  return observation.kind === 'ready' ? observation.result.value : undefined;
+}
+
+async function readContents(
+  client: CmaWebClient,
+  sandboxId: string,
+  workspaceIds: readonly string[],
+  signal: AbortSignal,
+  publish: (value: SandboxContents) => void,
+  previous?: SandboxContents,
+): Promise<SandboxContents> {
+  const rows = await Promise.allSettled(
+    workspaceIds.map(async (id) => {
+      const workspace = await client.readWorkspace(id, { signal });
+      if (workspace.id !== id || workspace.sandboxId !== sandboxId)
+        throw new Error('Workspace identity mismatch');
+      return workspace;
+    }),
+  );
+  signal.throwIfAborted();
+  const workspaces = fulfilled(rows);
+  const failed = rows.length !== workspaces.length;
+  publish({
+    workspaces,
+    agents:
+      previous?.agents.filter((agent) =>
+        workspaces.some((workspace) =>
+          workspace.agents.some(
+            (row) =>
+              row.id === agent.id &&
+              row.profile.id === agent.profile.id &&
+              row.profile.revision === agent.profile.revision,
+          ),
+        ),
+      ) ?? [],
+    failed: failed || previous?.failed === true,
+  });
+  const results = await Promise.allSettled(
+    workspaces.flatMap((workspace) =>
+      workspace.agents
+        .filter((agent) => agent.status !== 'deleted')
+        .map(async (row) => {
+          const agent = await client.readAgent(row.id, { signal });
+          if (
+            agent.id !== row.id ||
+            agent.sandbox.id !== sandboxId ||
+            agent.workspace.id !== workspace.id ||
+            agent.worktree.id !== row.worktreeId
+          )
+            throw new Error('Agent identity mismatch');
+          return agent;
+        }),
+    ),
+  );
+  signal.throwIfAborted();
+  const agents = fulfilled(results);
+  return { workspaces, agents, failed: failed || results.length !== agents.length };
+}
+
+function fulfilled<T>(results: readonly PromiseSettledResult<T>[]) {
+  return results.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []));
 }
