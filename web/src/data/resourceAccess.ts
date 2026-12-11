@@ -8,6 +8,7 @@ type Kind = Parameters<ResourceViewsClient['resourceAccess']['effective']>[0];
 
 export function useResourceOrganizations(client: ResourceViewsClient | undefined, enabled = true) {
   return useResourceQuery(client, {
+    resourceClass: 'membership',
     key: ['organizations'],
     read:
       client && enabled
@@ -59,6 +60,7 @@ export function useSandboxHierarchy(
   enabled = true,
 ) {
   return useResourceQuery(client, {
+    resourceClass: 'hierarchy',
     key: ['sandbox-hierarchy', id],
     observerOwned: true,
     read: enabled
@@ -82,6 +84,7 @@ export function useWorkspaceHierarchy(
   enabled = true,
 ) {
   return useResourceQuery(client, {
+    resourceClass: 'hierarchy',
     key: ['workspace-hierarchy', id, sandboxId ?? null],
     observerOwned: true,
     read: enabled
@@ -104,6 +107,7 @@ export function useAccessibleSandbox(
   views: object | undefined,
 ) {
   return useResourceQuery(client, {
+    resourceClass: 'lifecycle',
     key: ['sandbox-detail', id, resourceScopeId(views)],
     observerOwned: true,
     retryWhen: (error) => error.status === 503 && error.retryAfterMs !== undefined,

@@ -31,11 +31,13 @@ export async function observeAuthority<Value>({
   previous,
   retryWhen,
   retry,
+  authority = true,
 }: {
   readonly read: (signal: AbortSignal) => Promise<AuthorizedValue<Value>>;
   readonly signal: AbortSignal;
   readonly previous: Observation<Value> | undefined;
   readonly retry: { readonly client: QueryClient; readonly scope: string };
+  readonly authority?: boolean;
   readonly retryWhen?: (error: ApiError) => boolean;
 }): Promise<Observation<Value>> {
   const started = Date.now();
@@ -69,10 +71,10 @@ export async function observeAuthority<Value>({
     const result = await Promise.race([read(request), cancelled]);
     request.throwIfAborted();
     const deadline = Math.min(
-      started + 55_000,
+      authority || result.revalidateAt != null ? started + 55_000 : Infinity,
       result.revalidateAt == null ? Infinity : Date.parse(result.revalidateAt),
     );
-    if (!Number.isFinite(deadline) || deadline <= Date.now())
+    if (Number.isNaN(deadline) || deadline <= Date.now())
       throw new Error('Current resource access has expired. Try again.');
 
     clearObservedRetryFloor(retry.client, retry.scope, floor);

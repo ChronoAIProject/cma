@@ -109,6 +109,7 @@ export function useAgentArtifacts(
 
 export function useChannelUsage(client: ResourceViewsClient, id: string) {
   return useResourceQuery(client, {
+    resourceClass: 'usage',
     key: ['channel-usage', id],
     read: async (signal: AbortSignal) => {
       const value = await client.agents.channelUsage(id, { signal });

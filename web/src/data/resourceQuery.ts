@@ -1,5 +1,5 @@
 import { QueryClientContext } from '@tanstack/react-query';
-import { useContext, useId, useState } from 'react';
+import { useContext, useState } from 'react';
 import { createQueryClient } from './queryClient';
 import { useQuerySession } from './queryIdentity';
 import { useAuthorizedQuery } from './useAuthorizedQuery';
@@ -27,19 +27,16 @@ export function useResourceQuery<Value>(
     readonly observerOwned?: boolean;
   },
 ) {
-  const { subject, session, epoch } = useResourceAuthority();
+  const { subject, epoch } = useResourceAuthority();
   const client = useResourceQueryClient();
-  const observer = useId();
-  const { observerOwned, retryKey, key, ...query } = options;
+  const { retryKey, key, ...query } = options;
   const resourceKey = ['resources', resourceScopeId(source)];
   return useAuthorizedQuery(
     {
       ...query,
-      identity: { userId: subject ?? observer, authEpoch: epoch },
-      key: [...resourceKey, resourceScopeId(session), observerOwned ? observer : null, ...key],
-      retryKey: retryKey
-        ? [...resourceKey, 'retry', ...retryKey]
-        : [...resourceKey, observerOwned ? observer : null, ...key],
+      identity: { userId: subject ?? 'standalone', authEpoch: epoch },
+      key: [...resourceKey, ...key],
+      retryKey: retryKey ? [...resourceKey, 'retry', ...retryKey] : [...resourceKey, ...key],
     },
     client,
   );

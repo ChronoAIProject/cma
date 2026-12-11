@@ -104,7 +104,7 @@ it('keeps a current value on foreground and coalesces focus and visibility into 
   const hook = renderHookWithQueryClient(() => useAuthorizedQueryScenario(read));
   await waitFor(() => expect(hook.result.current.state.status).toBe('ready'));
   expect(hook.result.current.refreshing).toBe(false);
-  act(() => {
+  await act(async () => {
     document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
     window.dispatchEvent(new Event('focus'));
   });
@@ -130,7 +130,7 @@ it('clears retained data and refresh status when a foreground check refuses acce
     );
   const hook = renderHookWithQueryClient(() => useAuthorizedQueryScenario(read));
   await waitFor(() => expect(hook.result.current.state.status).toBe('ready'));
-  act(() => window.dispatchEvent(new Event('focus')));
+  await act(async () => window.dispatchEvent(new Event('focus')));
   expect(hook.result.current.refreshing).toBe(true);
   await act(async () => refuse?.(new Error('Access removed')));
   expect(hook.result.current.state).toEqual({ status: 'error', message: 'Access removed' });
@@ -152,7 +152,7 @@ it('withdraws a value on foreground when its deadline passed while timers were t
   // Move the wall clock past the deadline without running the expiration timer,
   // as a throttled background tab would.
   vi.setSystemTime(Date.now() + 11_000);
-  act(() => window.dispatchEvent(new Event('focus')));
+  await act(async () => window.dispatchEvent(new Event('focus')));
   expect(hook.result.current.state.status).toBe('loading');
   expect(JSON.stringify(hook.result.current.state)).not.toContain('shared secret');
 });

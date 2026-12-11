@@ -12,6 +12,7 @@ export function useSharedAgentList(
   statusFilter: string,
 ) {
   return useResourceQuery(client, {
+    resourceClass: 'hierarchy',
     key: ['shared-agents', cursor ?? null, organization ?? null, shared, statusFilter],
     retainStale: true,
     read: async (signal: AbortSignal) => {
@@ -79,6 +80,7 @@ export function useAgentInventoryList(
   cursor: string | undefined,
 ) {
   return useResourceQuery(client, {
+    resourceClass: 'hierarchy',
     key: ['agent-inventory', JSON.stringify(options)],
     read: async (signal: AbortSignal) => {
       const page = await client.agents.provenanceInventory({ ...options, signal });
@@ -105,6 +107,7 @@ export function useSandboxList(
   cursor: string | undefined,
 ) {
   return useResourceQuery(client, {
+    resourceClass: 'hierarchy',
     key: ['sandboxes', organization ?? null, shared ?? null, cursor ?? null],
     read: async (signal: AbortSignal) => {
       const page = await client.sandboxes.listAccessible({

@@ -75,6 +75,7 @@ it('aborts a disabled reader and discards a late reply after the same user chang
       useAuthorizedQuery({ identity: props.identity, key, read: props.enabled ? read : undefined }),
     { initialProps: { enabled: true, identity }, wrapper: provider(client) },
   );
+  await act(async () => {});
   expect(read).toHaveBeenCalledTimes(1);
   hook.rerender({ enabled: false, identity });
   expect(hook.result.current.state).toEqual({ status: 'loading' });
@@ -87,7 +88,7 @@ it('aborts a disabled reader and discards a late reply after the same user chang
       .getQueryCache()
       .getAll()
       .map((query) => query.queryKey),
-  ).toEqual([[identity.userId, 'authorized', 1, ...key]]);
+  ).toEqual([[identity.userId, 1, 'scheduled-read', 'manager', 'resource', ...key, 'read']]);
 });
 
 it('withdraws a retained lease during rate limiting without losing the retry floor', async () => {
@@ -250,6 +251,7 @@ it('aborts the only active request on unmount and never restores its late reply'
   const wrapper = provider(client);
   const mount = () => renderHook(() => useAuthorizedQuery({ identity, key, read }), { wrapper });
   const first = mount();
+  await act(async () => {});
   first.unmount();
   expect(read.mock.calls[0]?.[0].aborted).toBe(true);
   await act(async () => resolve({ value: 'late' }));

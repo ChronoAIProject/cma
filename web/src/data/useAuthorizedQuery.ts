@@ -1,16 +1,18 @@
-import {
-  hashKey,
-  skipToken,
-  useQuery,
-  useQueryClient,
-  type QueryClient,
-} from '@tanstack/react-query';
-import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { hashKey, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { AuthorizedRead, AuthorizedValue } from './authorizedTypes';
 import { observeAuthority, type Observation } from './authorizedObservation';
 import { retryFloor } from './authorizedRetry';
-import { subscribeForeground } from './foreground';
 import { useQuerySession } from './queryIdentity';
+import { queryReadRuntime } from './readRuntime';
+import { scheduledReadKey } from './readIdentity';
+import {
+  watchRead,
+  type ReadClass,
+  type ReadIdentity,
+  type ReadObservation,
+  type ReadSubscription,
+} from './readScheduler';
 
 export interface AuthorizedIdentity {
   readonly userId: string;
@@ -25,17 +27,26 @@ interface Options<Value> {
   readonly key: readonly (string | number | boolean | null)[];
   readonly read: ((signal: AbortSignal) => Promise<AuthorizedValue<Value>>) | undefined;
   readonly retainStale?: boolean;
+  readonly resourceClass?: ReadClass;
   readonly retryWhen?: Parameters<typeof observeAuthority<Value>>[0]['retryWhen'];
 }
 
-const visible = () => document.visibilityState !== 'hidden';
+type Sample<Value> = ReadObservation<Observation<Value>>;
 
 export function useAuthorizedQuery<Value>(
-  { identity, key, read, retainStale, retryWhen, retryKey }: Options<Value>,
+  {
+    identity,
+    key,
+    read,
+    retainStale,
+    retryWhen,
+    retryKey,
+    resourceClass = 'authority',
+  }: Options<Value>,
   queryClient?: QueryClient,
 ) {
   const client = useQueryClient(queryClient);
-  const cache = client.getQueryCache();
+  const runtime = queryReadRuntime(client);
   const session = useQuerySession();
   const enabled =
     identity !== undefined &&
@@ -43,139 +54,94 @@ export function useAuthorizedQuery<Value>(
     session.ready &&
     (session.subject === undefined ||
       (identity.userId === session.subject && identity.authEpoch === session.epoch));
+  const semantics = hashKey([
+    identity?.userId ?? null,
+    identity?.authEpoch ?? 0,
+    'manager',
+    'resource',
+    String(key[0] ?? ''),
+    'read',
+    ...key.slice(1),
+  ]);
   const retryScope = hashKey([identity?.userId, identity?.authEpoch, ...(retryKey ?? key)]);
-  const queryKey = [
-    enabled ? identity.userId : null,
-    'authorized',
-    enabled ? identity.authEpoch : null,
-    ...key,
-  ];
-  const hash = hashKey(queryKey);
-  useQuery(
-    // Caller keys encode the reader's inputs. The function, cancellation signal,
-    // client, and retry policy are runtime controls for the same read.
-    // eslint-disable-next-line @tanstack/query/exhaustive-deps
-    {
-      queryKey,
-      queryKeyHashFn: hashKey,
-      queryFn: enabled
-        ? ({ signal }) =>
-            observeAuthority({
-              read,
-              signal: session.signal ? AbortSignal.any([signal, session.signal]) : signal,
-              retry: { client, scope: retryScope },
-              previous: cache.get<Observation<Value>>(hash)?.state.data,
-              retryWhen,
-            })
-        : skipToken,
-      enabled: () => enabled && visible(),
-      retry: false,
-      // Authorization outcomes include their own wall-clock retry and expiry.
-      gcTime: 0,
-      staleTime: 0,
-      initialData: undefined,
-      placeholderData: undefined,
-      structuralSharing: false,
-      networkMode: 'always',
-      refetchOnMount: false,
-      refetchOnReconnect: false,
-      refetchOnWindowFocus: false,
-      refetchInterval: (query) =>
-        query.state.data?.kind === 'failure' && query.state.data.error.retryAt ? false : 30_000,
-      refetchIntervalInBackground: false,
-      // Publish directly from the cache. A queued observer notification can
-      // arrive a frame after an authorization refusal or a scope change.
-      notifyOnChangeProps: [],
-    },
-    client,
-  );
-  // gcTime 0 still schedules a timeout. Evict immediately so a same-tick
-  // remount cannot see the previous observer's value.
-  useEffect(
-    () =>
-      cache.subscribe((event) => {
-        if (
-          event.type === 'observerRemoved' &&
-          event.query.queryKey[1] === 'authorized' &&
-          event.query.getObserversCount() === 0
-        )
-          cache.remove(event.query);
-      }),
-    [cache],
-  );
-  const subscribe = useCallback(
-    (notify: () => void) =>
-      cache.subscribe((event) => {
-        if (event.query.queryHash !== hash) return;
-        if (event.type === 'updated' || event.type === 'removed') notify();
-      }),
-    [cache, hash],
-  );
-  const snapshot = useCallback(() => cache.get<Observation<Value>>(hash)?.state, [cache, hash]);
-  const current = useSyncExternalStore(subscribe, snapshot, snapshot);
-  const observation = enabled ? current?.data : undefined;
-  const lease = observation?.kind === 'failure' ? observation.retained : observation;
-  const retryAt = observation?.kind === 'failure' ? observation.error.retryAt : undefined;
+  const latest = useRef({ read, retryWhen, signal: session.signal, enabled });
+  useLayoutEffect(() => {
+    latest.current = { read, retryWhen, signal: session.signal, enabled };
+  }, [read, retryWhen, session.signal, enabled]);
 
-  const check = useCallback(
-    (manual = false) => {
-      if (!enabled || session.signal?.aborted) return;
-      const query = cache.get<Observation<Value>>(hash);
-      const data = query?.state.data;
-      const lease = data?.kind === 'failure' ? data.retained : data;
-      if (query && data?.kind === 'failure' && lease && lease.deadline <= Date.now())
-        query.setData({ ...data, retained: undefined }, { manual: true });
-      if (data?.kind === 'authorized' && (data.deadline <= Date.now() || (manual && !retainStale)))
-        // Reset discards the lease and aborts any in-flight refresh.
-        query?.reset();
-      if (manual && data?.kind === 'failure' && data.error.retryAt === undefined) query?.reset();
-      if (!visible()) return;
-      if ((retryFloor(client, retryScope)?.retryAt ?? 0) > Date.now()) return;
-      void client.refetchQueries(
-        { predicate: (candidate) => candidate.queryHash === hash },
-        { cancelRefetch: false },
-      );
-    },
-    [cache, client, enabled, hash, retainStale, retryScope, session.signal],
-  );
-
+  const manual = useRef<ReadSubscription<Observation<Value>>>(undefined);
+  const [sample, setSample] = useState<{ semantics: string; value: Sample<Value> }>();
   useEffect(() => {
     if (!enabled) return;
-    return subscribeForeground(() => check());
-  }, [check, enabled]);
-
-  useEffect(() => {
-    let expire: ReturnType<typeof setTimeout> | undefined;
-    const checkExpiry = () => {
-      if (!lease) return;
-      const remaining = lease.deadline - Date.now();
-      if (remaining > 0) expire = setTimeout(checkExpiry, remaining);
-      else check();
-    };
-    if (lease) expire = setTimeout(checkExpiry, Math.max(0, lease.deadline - Date.now()));
-    const refresh =
-      observation?.kind === 'authorized' && observation.refreshAt !== undefined
-        ? setTimeout(check, Math.max(250, observation.refreshAt - Date.now()))
-        : undefined;
-    let retry: ReturnType<typeof setTimeout> | undefined;
-    const retryWhenAllowed = () => {
-      // A different query in this retry scope can extend the deadline.
-      const remaining = (retryFloor(client, retryScope)?.retryAt ?? 0) - Date.now();
-      if (remaining > 0) retry = setTimeout(retryWhenAllowed, remaining);
-      else check();
-    };
-    if (retryAt !== undefined)
-      retry = setTimeout(retryWhenAllowed, Math.max(0, retryAt - Date.now()));
+    const readIdentity = JSON.parse(semantics) as ReadIdentity;
+    const queryKey = scheduledReadKey(readIdentity);
+    let previous: Observation<Value> | undefined;
+    const subscription = watchRead(
+      runtime,
+      {
+        identity: readIdentity,
+        resourceClass,
+        activity: 'idle',
+        enabled,
+        read: async (signal) => {
+          const current = latest.current;
+          if (!current.read || !current.enabled)
+            throw new DOMException('Read unavailable', 'AbortError');
+          const active = current.signal ? AbortSignal.any([signal, current.signal]) : signal;
+          const value = await observeAuthority({
+            read: current.read,
+            signal: active,
+            previous,
+            retry: { client, scope: retryScope },
+            retryWhen: current.retryWhen,
+            authority: resourceClass === 'authority',
+          });
+          active.throwIfAborted();
+          return {
+            value,
+            refreshAt:
+              value.kind === 'authorized'
+                ? Math.min(value.refreshAt ?? Infinity, value.deadline)
+                : value.error.retryAt,
+          };
+        },
+      },
+      (value) => {
+        if (value.kind === 'ready') previous = value.result.value;
+        setSample({ semantics, value });
+      },
+    );
+    manual.current = subscription;
     return () => {
-      clearTimeout(expire);
-      clearTimeout(refresh);
-      clearTimeout(retry);
+      manual.current = undefined;
+      subscription.dispose();
+      const query = client.getQueryCache().find({ queryKey, exact: true });
+      if (query?.getObserversCount() === 0) client.removeQueries({ queryKey, exact: true });
     };
-  }, [check, client, lease, observation, retryAt, retryScope]);
+  }, [client, enabled, resourceClass, retryScope, runtime, semantics, session.signal]);
 
-  const refreshing = current?.fetchStatus === 'fetching';
+  const active = enabled && sample?.semantics === semantics ? sample.value : undefined;
+  const observation = active?.kind === 'ready' ? active.result.value : undefined;
+  const retained = observation?.kind === 'failure' ? observation.retained : observation;
+  const [, renderAtExpiry] = useState(0);
+  useEffect(() => {
+    if (!retained || !Number.isFinite(retained.deadline)) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const deadline = retained.deadline;
+    function expire() {
+      const remaining = deadline - Date.now();
+      if (remaining > 0) timer = setTimeout(expire, remaining);
+      else renderAtExpiry((tick) => tick + 1);
+    }
+    timer = setTimeout(expire, Math.max(0, retained.deadline - Date.now()));
+    return () => clearTimeout(timer);
+  }, [retained]);
+  const refreshing = active?.kind === 'ready' && active.refreshing;
   const state = project(observation, retainStale, refreshing);
-  const reload = useCallback(() => check(true), [check]);
+  const reload = useCallback(() => {
+    if ((retryFloor(client, retryScope)?.retryAt ?? 0) <= Date.now())
+      manual.current?.refresh('user');
+  }, [client, retryScope]);
   return { state, reload, refreshing: state.status === 'ready' && refreshing };
 }
 
