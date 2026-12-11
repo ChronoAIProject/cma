@@ -159,16 +159,15 @@ pub(super) async fn list(
             )
             .await
             .map_err(HierarchyProblem::sandbox_read)?;
-        let mut items: Vec<_> = stored
-            .items
-            .into_iter()
-            .map(|row| match row {
+        let mut items = Vec::with_capacity(stored.items.len());
+        for row in stored.items {
+            items.push(match row {
                 layer2_core::sandbox::SandboxInventoryReading::Personal(value) => {
-                    personal_summary(&state, &caller, *value)
+                    personal_summary(&state, &caller, *value).await?
                 }
                 shared => shared.into(),
-            })
-            .collect();
+            });
+        }
         for item in &mut items {
             if let AccessibleSandboxSummaryView::Personal(value) = item {
                 value.sandbox.owner_name = names.get(&value.sandbox.owner).cloned();
@@ -217,36 +216,43 @@ pub(super) async fn list(
             }
         },
     );
+    let mut items = Vec::with_capacity(page.items.len());
+    for row in page.items {
+        let mut summary = personal_summary(&state, &caller, row).await?;
+        if let AccessibleSandboxSummaryView::Personal(view) = &mut summary {
+            view.sandbox.owner_name = names.get(&view.sandbox.owner).cloned();
+            view.sandbox.color = colors.get(&view.sandbox.id).cloned();
+        }
+        items.push(summary);
+    }
     Ok(Json(AccessibleSandboxPageView {
-        items: page
-            .items
-            .into_iter()
-            .map(|row| {
-                let mut summary = personal_summary(&state, &caller, row);
-                if let AccessibleSandboxSummaryView::Personal(view) = &mut summary {
-                    view.sandbox.owner_name = names.get(&view.sandbox.owner).cloned();
-                    view.sandbox.color = colors.get(&view.sandbox.id).cloned();
-                }
-                summary
-            })
-            .collect(),
+        items,
         next: page.next,
     }))
 }
 
-fn personal_summary(
+async fn personal_summary(
     state: &HierarchyState,
     caller: &layer2_core::Caller,
     row: layer2_core::sandbox::SandboxHierarchySummary,
-) -> AccessibleSandboxSummaryView {
-    let result = state
-        .sandboxes
-        .rotation_lifecycle_result(caller, &row.sandbox);
+) -> Result<AccessibleSandboxSummaryView, HierarchyProblem> {
+    let result =
+        if layer2_core::sandbox::SandboxLifecycleAdmission::uses_command_receipt(&row.sandbox) {
+            state
+                .sandboxes
+                .lifecycle_result(caller, &row.sandbox)
+                .await
+                .map_err(HierarchyProblem::sandbox)?
+        } else {
+            state
+                .sandboxes
+                .rotation_lifecycle_result(caller, &row.sandbox)
+        };
     let mut view = OwnerSandboxSummaryView::from(row);
     if let Some(result) = result {
         view.sandbox.lifecycle.result = Some(result.into());
     }
-    AccessibleSandboxSummaryView::Personal(Box::new(view))
+    Ok(AccessibleSandboxSummaryView::Personal(Box::new(view)))
 }
 
 #[utoipa::path(get, path = "/api/v1/sandboxes/{id}", tag = "sandboxes", params(("id" = String, Path)), responses((status = 200, body = AccessibleSandboxDetailView), (status = 404, body = crate::rest::ProblemDocument)))]

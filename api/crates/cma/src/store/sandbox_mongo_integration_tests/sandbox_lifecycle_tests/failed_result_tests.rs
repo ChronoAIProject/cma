@@ -345,7 +345,7 @@ async fn failed_lifecycle_history_survives_fresh_readers_and_owner_retirement() 
         );
         let app = router(replica.clone());
         let (observed, retired) = tokio::join!(
-            store.failed_lifecycle_admission(&failed),
+            store.lifecycle_result_admission(&failed),
             call(
                 &app,
                 &failed.id,
@@ -360,7 +360,7 @@ async fn failed_lifecycle_history_survives_fresh_readers_and_owner_retirement() 
         }
         assert_eq!(retired["status"], "retiring");
         assert_eq!(
-            store.failed_lifecycle_admission(&failed).await.unwrap(),
+            store.lifecycle_result_admission(&failed).await.unwrap(),
             None
         );
         let mut stale = failed.clone();

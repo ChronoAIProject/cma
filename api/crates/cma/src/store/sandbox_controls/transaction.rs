@@ -88,7 +88,7 @@ async fn stage_control(
                 ),
             };
             let result = store
-                .stage_owner_lifecycle_command(scope, current, &command)
+                .stage_owner_lifecycle_command(scope, current, record, &command)
                 .await
                 .map_err(lifecycle_error)?;
             let SandboxLifecycleCommandResult::Accepted(outcome) = result else {

@@ -19,7 +19,7 @@ impl SandboxControlAuthorizer for Custody {
     }
 }
 
-fn controls(
+pub(super) fn controls(
     store: &Arc<MongoSandboxStore>,
 ) -> (Arc<SandboxControlService>, Arc<SandboxControlWorker>) {
     let access = Arc::new(ResourceAccessService::new(
@@ -36,7 +36,7 @@ fn controls(
     (service, worker)
 }
 
-async fn open(client: &Client, name: &str) -> Arc<MongoSandboxStore> {
+pub(super) async fn open(client: &Client, name: &str) -> Arc<MongoSandboxStore> {
     let store = MongoSandboxStore::open(client, name).await.unwrap();
     store.install_sandbox_admission_routing_fixture().unwrap();
     Arc::new(store)

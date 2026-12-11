@@ -3,14 +3,14 @@ use layer2_core::resource_access::*;
 use layer2_core::sandbox::control::*;
 use std::time::{Duration, SystemTime};
 
-#[path = "sandbox_control_retained_tests.rs"]
-mod retained;
 #[path = "sandbox_control_deadline_tests.rs"]
 mod deadline;
 #[path = "sandbox_control_operator_tests.rs"]
 mod operator;
 #[path = "sandbox_control_platform_tests.rs"]
 mod platform;
+#[path = "sandbox_control_retained_tests.rs"]
+mod retained;
 
 fn context(subject: &str) -> CallerContext {
     CallerContext {
@@ -85,6 +85,21 @@ struct Fixture {
 impl Fixture {
     async fn new(client: &Client, name: &str) -> Self {
         let (store, agent, parent) = fixture(name, client).await;
+        Self::from_parts(store, agent, parent).await
+    }
+
+    async fn retained(client: &Client, name: &str) -> (Self, Vec<Agent>) {
+        use crate::store::sandbox_mongo_integration_tests::sandbox_lifecycle_tests::active_pause_fixture;
+        let store = MongoSandboxStore::open(client, name).await.unwrap();
+        store.install_sandbox_admission_routing_fixture().unwrap();
+        let (parent, agents) = active_pause_fixture(&store, "control").await;
+        (
+            Self::from_parts(store, agents[0].clone(), parent).await,
+            agents,
+        )
+    }
+
+    async fn from_parts(store: MongoSandboxStore, agent: Agent, parent: Sandbox) -> Self {
         let store = Arc::new(store);
         let access = Arc::new(ResourceAccessService::new(
             store.clone(),

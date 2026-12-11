@@ -14,6 +14,7 @@ use crate::store::{
 };
 use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
 use layer2_core::agent_ownership::WorkScope;
+use layer2_core::sandbox::control::SandboxControlRecord;
 use layer2_core::sandbox::lifecycle::{AdmissionRequest, MajorOpKind};
 use layer2_core::sandbox::store::{
     apply_sandbox_lifecycle_command, SandboxLifecycleCommand, SandboxLifecycleCommandApplication,
@@ -24,7 +25,6 @@ use layer2_core::sandbox::store::{
 use layer2_core::sandbox::{
     Sandbox, SandboxEvent, SandboxEventKind, SandboxReviveCause, SandboxStatus,
 };
-use layer2_core::{sandbox_shard_id, DeterministicKeyTree};
 use mongodb::bson::{self, doc, Bson, Document};
 use mongodb::ClientSession;
 
@@ -51,9 +51,12 @@ pub(super) struct LifecycleCommandReceipt {
 #[derive(Clone, Copy)]
 enum LifecycleAdmission<'a, 'm> {
     Command,
-    DurableControl,
+    DurableControl(&'a SandboxControlRecord),
     LostRevive(&'a WorkScope<'m>),
 }
+
+#[path = "command_successor.rs"]
+mod successor;
 
 #[path = "lost_revive.rs"]
 mod lost_revive;
@@ -105,7 +108,7 @@ impl MongoSandboxStore {
             LifecycleAdmission::LostRevive(scope) => {
                 (TRANSACTION_ATTEMPTS, Some(scope.member_instance_id))
             }
-            LifecycleAdmission::Command | LifecycleAdmission::DurableControl => (1, None),
+            LifecycleAdmission::Command | LifecycleAdmission::DurableControl(_) => (1, None),
         };
         for attempt in 0..limit {
             backoff(attempt).await;
@@ -166,11 +169,17 @@ impl MongoSandboxStore {
         &self,
         scope: TransactionScope<'_>,
         current: &Sandbox,
+        record: &SandboxControlRecord,
         command: &SandboxLifecycleCommand,
     ) -> Result<SandboxLifecycleCommandResult, ApplyError> {
-        self.stage_lifecycle_command(scope, current, command, LifecycleAdmission::DurableControl)
-            .await
-            .map(|(outcome, _)| outcome)
+        self.stage_lifecycle_command(
+            scope,
+            current,
+            command,
+            LifecycleAdmission::DurableControl(record),
+        )
+        .await
+        .map(|(outcome, _)| outcome)
     }
 
     async fn stage_lifecycle_command(
@@ -244,42 +253,8 @@ impl MongoSandboxStore {
             _ => None,
         };
         let lease = if let Some((_, kind)) = fresh {
-            let shard = sandbox_shard_id(expected.id.as_str());
-            let unavailable = || {
-                ApplyError::Domain(SandboxStoreError::Unavailable(
-                    "Sandbox lifecycle placement is unavailable".into(),
-                ))
-            };
-            let view = self
-                .sandbox_admission_routing()
-                .and_then(|routing| routing.snapshot(tokio::time::Instant::now()))
-                .ok_or_else(unavailable)?;
-            let member = view
-                .owner_of(shard)
-                .map(|member| member.instance_id.as_str())
-                .ok_or_else(unavailable)?;
-            if let LifecycleAdmission::LostRevive(startup) = authority {
-                if view.placement_revision() != startup.placement_revision
-                    || startup.member_instance_id != member
-                    || !startup.buckets.contains(&shard)
-                {
-                    return Err(conflict());
-                }
-            }
-            let operation_id = if matches!(authority, LifecycleAdmission::LostRevive(_)) {
-                expected.runtime_loss_operation_id(
-                    expected.revision.checked_add(1).ok_or_else(conflict)?,
-                )
-            } else {
-                DeterministicKeyTree::new(expected.id.as_str(), "lifecycle", expected.revision)
-                    .supervisor_operation_key(match kind {
-                        MajorOpKind::PauseSandbox => "pause.admit",
-                        _ => "revive.admit",
-                    })
-                    .to_string()
-            };
             Some(
-                self.retained_successor(&row, kind, &operation_id, member, None)
+                self.command_successor(&row, expected, kind, authority)
                     .await?,
             )
         } else {
@@ -333,7 +308,7 @@ impl MongoSandboxStore {
                         .await?;
                     match cohort {
                         Some(staged) => staged,
-                        None if matches!(authority, LifecycleAdmission::DurableControl) => {
+                        None if matches!(authority, LifecycleAdmission::DurableControl(_)) => {
                             return Ok((
                                 SandboxLifecycleCommandResult::NotEligible(expected.clone()),
                                 None,
