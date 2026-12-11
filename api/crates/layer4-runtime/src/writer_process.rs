@@ -334,7 +334,7 @@ fn process_table_from(
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn parse_stat(pid: i32, stat: &str) -> Result<ProcessRecord, String> {
+pub(super) fn parse_stat(pid: i32, stat: &str) -> Result<ProcessRecord, String> {
     let (prefix, fields) = stat
         .rsplit_once(')')
         .ok_or_else(|| format!("process {pid} has malformed stat"))?;
