@@ -274,6 +274,9 @@ pub(super) fn admission(value: CommandAdmissionError) -> Response {
         );
     }
     match value {
+        CommandAdmissionError::Input(layer2_core::sandbox::AgentOperationError::Financial(error)) => {
+            crate::rest::sandbox_funding_problem::from_admission(error)
+        }
         CommandAdmissionError::Ledger(CommandLedgerError::SessionCapacityUnavailable)
         | CommandAdmissionError::Input(
             layer2_core::sandbox::AgentOperationError::SessionCapacityUnavailable,

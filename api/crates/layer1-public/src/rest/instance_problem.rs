@@ -160,6 +160,7 @@ impl From<AgentReadError> for InstanceProblem {
 impl From<AgentOperationError> for InstanceProblem {
     fn from(error: AgentOperationError) -> Self {
         match error {
+            AgentOperationError::Financial(error) => Self::SandboxFunding(error),
             AgentOperationError::Connection(error) => Self::Connection(error),
             AgentOperationError::Budget(reason) => Self::Budget(reason),
             AgentOperationError::AdmissionPaused => Self::AdmissionPaused,

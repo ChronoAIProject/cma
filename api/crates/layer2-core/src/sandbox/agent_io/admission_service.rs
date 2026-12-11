@@ -8,6 +8,7 @@ use crate::resource_access::{
     AccessError, AccessPurpose, AuthorizedResource, CallerContext, ResourceAccessError,
     ResourceAccessService, ResourceCapability, ResourceTarget,
 };
+use crate::sandbox::financial_admission::{FinancialAdmission, SpendingAction};
 use crate::sandbox::{task_acceptance::permits_admission, AgentOperationError};
 use crate::AgentId;
 
@@ -81,6 +82,7 @@ pub struct AgentCommandService {
     cancel_wake: Option<Arc<tokio::sync::Notify>>,
     model_credit_required: bool,
     model_funding: Option<Arc<crate::sandbox::model_credit::AgentTurnFunding>>,
+    financial_admission: Option<Arc<dyn FinancialAdmission>>,
 }
 
 impl AgentCommandService {
@@ -98,6 +100,17 @@ impl AgentCommandService {
             cancel_wake: None,
             model_credit_required: false,
             model_funding: None,
+            financial_admission: None,
+        })
+    }
+
+    pub fn with_financial_admission(
+        self: Arc<Self>,
+        admission: Option<Arc<dyn FinancialAdmission>>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            financial_admission: admission,
+            ..Self::clone(&self)
         })
     }
 
@@ -291,11 +304,23 @@ impl AgentCommandService {
         let requires_funding = self
             .require_model_credit(&request.envelope.command)
             .is_err();
+        let financial_admission = self.financial_admission.as_ref().filter(|_| {
+            use crate::sandbox::AgentApprovalDecision;
+            matches!(
+                request.envelope.command,
+                AgentCommand::Message { .. }
+                    | AgentCommand::Steer { .. }
+                    | AgentCommand::AnswerApproval {
+                        decision: AgentApprovalDecision::Allow,
+                        ..
+                    }
+            )
+        });
         let policy_refused = (AnswerContext::from_command(&request.envelope.command)?.is_some()
             && !self.task_experience.allows(&context.caller.subject,
                 crate::sandbox::task_experience::TaskExperienceCapability::SuggestedFollowupAdmission))
             || !permits_admission(&self.task_experience, context, &request.envelope);
-        if requires_funding || policy_refused || lookup_first {
+        if requires_funding || policy_refused || lookup_first || financial_admission.is_some() {
             let existing = self
                 .with_authority_bound(
                     &authorized,
@@ -334,6 +359,10 @@ impl AgentCommandService {
         let mut deferred_refusal = self.model_credit_refusal();
         let result = async {
             for attempt in 0..ADMISSION_ATTEMPTS {
+                if let Some(financial) = financial_admission {
+                    financial.require_current(&authorized.snapshot.lineage.sandbox.owner, SpendingAction::ContinueCompute)
+                        .await.map_err(AgentOperationError::Financial)?;
+                }
                 let may_refresh = refresh.enabled() && attempt + 1 < ADMISSION_ATTEMPTS;
                 let mut result = self
                     .reserve_with_model_credit(
