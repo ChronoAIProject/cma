@@ -1,6 +1,5 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { EffectiveAccess, SharedAgent as SharedAgentDetail } from '@cma/client';
-import { ApiError } from '@cma/client';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ApiError, type EffectiveAccess, type SharedAgent as SharedAgentDetail } from '@cma/client';
 import type { CmaWebClient } from '../api/client';
 import { CommandKeys } from '../api/client';
 import type { ResourceViewsClient } from './client';
@@ -66,19 +65,22 @@ export function SharedAgent({
   onOpenFiles,
 }: Props) {
   const agentId = detail.id;
-  const title = agentDisplayTitle(detail);
-  useDocumentTitle(title, 'task');
   const history = useSharedAgentHistory(client, agentId, onAccessChanged);
+  const { reload } = history;
+  const [refused, setRefused] = useState<EffectiveAccess>();
+  const withdrawn = refused !== undefined && refused === access;
+  const title = withdrawn ? 'Opening Agent' : agentDisplayTitle(detail);
+  useDocumentTitle(title, 'task');
   const historyGate = observedAccess(history.state, history.refreshing);
-  const refreshAccess = () => {
-    history.reload();
+  const refreshAccess = useCallback(() => {
+    reload();
     onAccessChanged();
-  };
-  const ready = history.state.status === 'ready' ? history.state.value : undefined;
-  const readyRef = useRef(ready);
-  useEffect(() => {
-    readyRef.current = ready;
-  }, [ready]);
+  }, [reload, onAccessChanged]);
+  const ready = !withdrawn && history.state.status === 'ready' ? history.state.value : undefined;
+  const accessRef = useRef({ ready, access });
+  useLayoutEffect(() => {
+    accessRef.current = { ready, access };
+  }, [ready, access]);
   // Renewing unchanged access must not restart a healthy stream or replace its
   // rich state with the transcript-only snapshot. Losing access changes the
   // basis immediately, even while its next authorization read is pending.
@@ -94,13 +96,11 @@ export function SharedAgent({
   }>();
   const [hydrationRevision, setHydrationRevision] = useState(0);
   const observed = basis !== undefined && live?.basis === basis ? live.conversation : undefined;
-  const observedTools = observed?.toolCalls;
-  const observedRun = observed?.activeRunId;
   const observedLoaded = live?.basis === basis && live?.historyLoaded === true;
   useLayoutEffect(() => {
-    computerObservation?.publish(observedTools, observedRun, observedLoaded);
+    computerObservation?.publish(observed?.toolCalls, observed?.activeRunId, observedLoaded);
     return () => computerObservation?.publish(undefined);
-  }, [computerObservation, observedTools, observedRun, observedLoaded]);
+  }, [computerObservation, observed?.toolCalls, observed?.activeRunId, observedLoaded]);
   const [historyError, setHistoryError] = useState<{
     readonly basis: typeof basis;
     readonly revision: number;
@@ -118,12 +118,8 @@ export function SharedAgent({
   const mutation = useRef<{ cancel: () => void } | undefined>(undefined);
   const provenance = useAgentProvenance(agentId, access !== undefined || ready !== undefined);
   useEffect(() => {
-    const authorization = readyRef.current;
-    if (basis === undefined || authorization === undefined) {
-      mutation.current?.cancel();
-      mutation.current = undefined;
-      return;
-    }
+    const { ready: authorization } = accessRef.current;
+    if (!basis || !authorization) return;
     const stream = new AbortController();
     let retry: ReturnType<typeof setTimeout> | undefined;
     let buffering = true;
@@ -139,6 +135,11 @@ export function SharedAgent({
     const accessFailure = (cause: unknown) =>
       cause instanceof SharedAgentAccessChangedError ||
       (cause instanceof ApiError && [401, 403, 404, 409].includes(cause.status));
+    const withdraw = () => {
+      stream.abort();
+      setRefused(accessRef.current.access);
+      onAccessChanged();
+    };
     const replay = async () => {
       if (stream.signal.aborted || replayStarted) return;
       replayStarted = true;
@@ -157,7 +158,7 @@ export function SharedAgent({
       } catch (cause) {
         if (stream.signal.aborted) return;
         if (accessFailure(cause)) {
-          onAccessChanged();
+          withdraw();
           return;
         }
       }
@@ -199,7 +200,7 @@ export function SharedAgent({
         void replay();
       })
       .catch((cause: unknown) => {
-        if (!stream.signal.aborted && accessFailure(cause)) onAccessChanged();
+        if (!stream.signal.aborted && accessFailure(cause)) withdraw();
         // Older clients or a temporary head outage retain transcript-first replay.
       });
     void loadSharedAgentTranscript(web, client, authorization, stream.signal)
@@ -230,7 +231,7 @@ export function SharedAgent({
             buffering = false;
             buffered.discardBuffered();
             if (accessFailure(cause)) {
-              onAccessChanged();
+              withdraw();
               return;
             }
             setHistoryError({
@@ -246,7 +247,7 @@ export function SharedAgent({
         buffering = false;
         buffered.discardBuffered();
         if (accessFailure(cause)) {
-          onAccessChanged();
+          withdraw();
           return;
         }
         setHistoryError({
@@ -262,7 +263,6 @@ export function SharedAgent({
       mutation.current = undefined;
     };
   }, [web, client, agentId, basis, onAccessChanged, hydrationRevision]);
-  useEffect(() => () => mutation.current?.cancel(), []);
 
   const can = (capability: string) => ready?.access.capabilities.includes(capability) === true;
   const authorizeSettings = async (signal: AbortSignal) => {
@@ -276,7 +276,7 @@ export function SharedAgent({
       )
         throw new Error('Your access no longer permits changing Agent settings.');
     } catch (cause) {
-      if (!signal.aborted) onAccessChanged();
+      if (!signal.aborted) refreshAccess();
       throw cause;
     }
   };
