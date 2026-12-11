@@ -195,6 +195,13 @@ function project<Value>(
       : { status: 'loading' };
   const { error, retained } = observation;
   return retainStale && retained && retained.deadline > Date.now()
-    ? { status: 'ready', value: retained.value, stale: true, refreshError: error.message }
+    ? {
+        status: 'ready',
+        value: retained.value,
+        stale: true,
+        refreshError: error.message,
+        retainedUntil: retained.deadline,
+        retryAt: error.retryAt,
+      }
     : error;
 }

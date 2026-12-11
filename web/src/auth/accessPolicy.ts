@@ -15,13 +15,18 @@ export function readAccessObservation(
         ? { kind: 'refused', status: state.httpStatus }
         : { kind: 'failed', retryAt: state.retryAt };
     case 'ready':
-      // The authorized query only publishes retained data within its proof deadline.
+      if (state.refreshError !== undefined)
+        return {
+          kind: 'failed',
+          retryAt: state.retryAt,
+          retained: { validUntil: state.retainedUntil },
+        };
       return { kind: 'granted', canAct: state.stale !== true, refreshing };
   }
 }
 
 export function observedAccess(state: AuthorizedRead<unknown>, refreshing = false) {
-  return evaluateAccessGate({ account: readAccessObservation(state, refreshing) });
+  return evaluateAccessGate({ account: readAccessObservation(state, refreshing) }, Date.now());
 }
 
 export function accountAccess(

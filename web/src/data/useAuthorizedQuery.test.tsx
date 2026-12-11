@@ -3,6 +3,7 @@ import { act, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
+import { observedAccess } from '../auth/accessPolicy';
 import { useAuthorizedQuery, type AuthorizedIdentity } from './useAuthorizedQuery';
 
 afterEach(() => {
@@ -92,12 +93,13 @@ it('aborts a disabled reader and discards a late reply after the same user chang
 it('withdraws a retained lease during rate limiting without losing the retry floor', async () => {
   vi.useFakeTimers();
   vi.spyOn(Math, 'random').mockReturnValue(0);
+  const started = Date.now();
   const read = vi
     .fn()
     .mockResolvedValueOnce({
       value: 'still authorized',
-      refreshAt: new Date(Date.now() + 1000).toISOString(),
-      revalidateAt: new Date(Date.now() + 3000).toISOString(),
+      refreshAt: new Date(started + 1000).toISOString(),
+      revalidateAt: new Date(started + 3000).toISOString(),
     })
     .mockRejectedValueOnce(new ApiError(429, 'Busy', undefined, undefined, 10_000))
     .mockResolvedValue({ value: 'revalidated' });
@@ -107,8 +109,20 @@ it('withdraws a retained lease during rate limiting without losing the retry flo
   await act(async () => {});
   await act(() => vi.advanceTimersByTimeAsync(1000));
   expect(hook.result.current.state).toMatchObject({ status: 'ready', value: 'still authorized' });
+  expect(observedAccess(hook.result.current.state)).toMatchObject({
+    state: 'error',
+    canRead: true,
+    canAct: false,
+    validUntil: started + 3000,
+    retryAt: started + 11_000,
+  });
   await act(() => vi.advanceTimersByTimeAsync(2000));
-  expect(hook.result.current.state.status).toBe('error');
+  expect(observedAccess(hook.result.current.state)).toMatchObject({
+    state: 'error',
+    canRead: false,
+    canAct: false,
+    retryAt: started + 11_000,
+  });
   act(() => hook.result.current.reload());
   expect(read).toHaveBeenCalledTimes(2);
   await act(() => vi.advanceTimersByTimeAsync(8000));
