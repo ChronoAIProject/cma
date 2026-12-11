@@ -5,7 +5,6 @@ import { connectionCopy } from '../vocabulary/connect';
 import { StateDot } from '../ui/StateDot';
 import { Button } from '../ui/Button';
 import { Form } from '../ui/Form';
-import { Modal } from '../ui/Modal';
 import {
   subscriptionService,
   type ConnectionReport,
@@ -33,7 +32,6 @@ interface ViewProps {
   forceSubscription: boolean;
   description: string;
   presentation: 'inline' | 'dialog';
-  dialogTitle: string;
   onCancel: (() => void) | undefined;
   onRetry: () => void;
   connect: () => void;
@@ -62,7 +60,6 @@ export function ConnectionWizardView({
   forceSubscription,
   description,
   presentation,
-  dialogTitle,
   onCancel,
   onRetry,
   connect,
@@ -248,29 +245,15 @@ export function ConnectionWizardView({
     </section>
   );
   if (presentation === 'inline') return content;
-  // Check connected sessions without moving focus. Open recovery only when
-  // the server reports work to do, or verification needs a retry.
   return (
-    <Modal
-      open={
-        !done &&
-        (resumeRequired ||
-          waiting ||
-          error !== undefined ||
-          (report !== undefined && (!report.ready || forceSubscription || handoff !== undefined)))
-      }
-      title={dialogTitle}
-      onClose={cancel}
+    <Form
+      onSubmit={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        submit('connect');
+      }}
     >
-      <Form
-        onSubmit={(event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          submit('connect');
-        }}
-      >
-        {content}
-      </Form>
-    </Modal>
+      {content}
+    </Form>
   );
 }

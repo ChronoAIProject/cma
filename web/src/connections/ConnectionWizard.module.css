@@ -1,0 +1,5 @@
+.body {
+  block-size: min(28rem, 65dvh);
+  overflow: auto;
+  scrollbar-gutter: stable;
+}

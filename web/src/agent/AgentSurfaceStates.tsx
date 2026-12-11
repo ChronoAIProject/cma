@@ -30,8 +30,8 @@ export function AgentConnectionSetup({
   readonly onReady: (report: ConnectionReport) => void;
   readonly onCancel: () => void;
 }) {
-  if (gate.pending) return null;
   const target = { type: 'agent', id: agentId } as const;
+  if (!explicit && gate.pending) return null;
   if (!explicit)
     return (
       <ConnectionWizard
@@ -46,6 +46,7 @@ export function AgentConnectionSetup({
     <Button
       size="sm"
       variant="outline"
+      disabled={gate.pending}
       onClick={() =>
         gate.run(
           target,

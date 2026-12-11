@@ -7,7 +7,7 @@ import type { WizardProps } from './ConnectionWizard.types';
 export { RepositoryConnectionRepair } from './RepositoryConnectionRepair';
 export type { WizardProps } from './ConnectionWizard.types';
 
-export function ConnectionWizard(props: WizardProps) {
+export function ConnectionWizard(props: WizardProps & { readonly openWhileChecking?: boolean }) {
   const [retry, setRetry] = useState(0);
   const authority = useConnectionWizardRead(props.target.type === 'launch', props.expectedOwner);
   const retryFloor = useConnectionRetry(props, authority);

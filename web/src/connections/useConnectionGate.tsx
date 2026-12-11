@@ -12,6 +12,7 @@ interface PendingAction {
   readonly target: ConnectionTarget;
   readonly action: (report: ConnectionReport) => void;
   readonly forceSubscription: boolean;
+  readonly openWhileChecking?: boolean;
   readonly owner?: string;
   readonly cancelRead?: () => void;
   readonly onCancelled?: () => void;
@@ -48,7 +49,14 @@ export function useConnectionGate(
     owner?: string,
   ) => {
     if (!enabled || active.current !== undefined) return;
-    const value = { id: ++serial.current, target, action, forceSubscription, owner };
+    const value = {
+      id: ++serial.current,
+      target,
+      action,
+      forceSubscription,
+      owner,
+      openWhileChecking: true,
+    };
     active.current = value;
     setError(undefined);
     setActionView({ action: value, phase: 'interactive' });
@@ -131,6 +139,7 @@ export function useConnectionGate(
         key={current.id}
         target={current.target}
         presentation="dialog"
+        openWhileChecking={current.openWhileChecking}
         dialogTitle="Connect your accounts"
         forceSubscription={current.forceSubscription}
         expectedOwner={current.owner}

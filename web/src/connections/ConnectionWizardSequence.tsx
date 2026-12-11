@@ -35,11 +35,13 @@ export function ConnectionWizardSequence({
   expectedOwner,
   repositoryRecovery = false,
   presentation = 'inline',
+  openWhileChecking = false,
   dialogTitle = 'Connect required services',
   description = 'Connect the accounts this sandbox needs. CMA verifies each connection automatically, then continues opening your Sandbox.',
   client = connectionClient,
   read,
 }: WizardProps & {
+  readonly openWhileChecking?: boolean;
   readonly onRetry: () => void;
   readonly onRecoverySelected: () => void;
   readonly read: ReturnType<typeof useConnectionWizardRead>['read'];
@@ -473,6 +475,7 @@ export function ConnectionWizardSequence({
         forceSubscription,
         description,
         presentation,
+        openWhileChecking,
         dialogTitle,
         onCancel,
         onRetry,
