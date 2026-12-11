@@ -1,27 +1,27 @@
 use std::{
     collections::VecDeque,
     sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, Ordering},
         Arc, Mutex,
     },
     time::Duration,
 };
 
-use axum::{http::StatusCode, response::IntoResponse, routing::get, Router};
 use mongodb::{
     bson::doc, event::command::CommandEvent, event::EventHandler, options::ClientOptions, Client,
 };
 use tokio::sync::Notify;
 
-use super::super::{identity, FinancialAuthority};
-use super::SyntheticProducer;
+use super::{
+    super::{identity, FinancialAuthority},
+    reconciler::standing_server,
+};
 use crate::{
-    config::{SandboxBillingConfig, SandboxFinancialConfig},
     sandbox::funding::{
-        standing::{wall_ms, StandingClient},
+        standing::wall_ms,
         standing_wire::{
-            Action, Decimal, FundingState, OwnerKind, OwnerRef, Reason, Standing, StandingError,
-            SERVICE_ID,
+            Action, Decimal, FundingState, Observation, OwnerKind, OwnerRef, Reason, Standing,
+            StandingError, SERVICE_ID,
         },
     },
     store::MongoSandboxStore,
@@ -41,21 +41,26 @@ async fn gated_client(gate: Arc<UpdateGate>, command: &'static str) -> Client {
     .await
     .unwrap();
     let events = gate.clone();
-    options.command_event_handler = Some(EventHandler::async_callback(move |event| {
-        let hold = matches!(event, CommandEvent::Started(event) if event.command_name == command)
-            && events.armed.swap(false, Ordering::SeqCst);
-        let events = events.clone();
-        Box::pin(async move {
-            if hold {
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        if matches!(event, CommandEvent::Started(event) if event.command_name == command)
+            && events.armed.swap(false, Ordering::SeqCst)
+        {
+            // The driver's async event callback runs in a separate task. Only
+            // the synchronous callback can stop the write before it is sent.
+            tokio::task::block_in_place(|| {
                 events.entered.notify_one();
-                events.release.notified().await;
-            }
-        })
+                tokio::runtime::Handle::current().block_on(async {
+                    tokio::time::timeout(Duration::from_secs(10), events.release.notified())
+                        .await
+                        .expect("newer Mongo writer must finish before releasing the older write");
+                });
+            });
+        }
     }));
     Client::with_options(options).unwrap()
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn standing_mongo_cas_preserves_newer_same_revision_lease() {
     let gate = Arc::new(UpdateGate::default());
@@ -72,59 +77,9 @@ async fn standing_mongo_cas_preserves_newer_same_revision_lease() {
     let older = standing(&owner, now - 2_000);
     let newer = standing(&owner, now - 1_000);
     let replies = Arc::new(Mutex::new(VecDeque::from([initial, older, newer.clone()])));
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base_url = format!("http://{}/", listener.local_addr().unwrap())
-        .parse()
-        .unwrap();
-    let app = Router::new().route(
-        "/account-standing",
-        get(move || async move {
-            let reply = replies.lock().unwrap().pop_front();
-            match reply {
-                Some(value) => ([("cache-control", "no-store")], axum::Json(value)).into_response(),
-                None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
-            }
-        }),
-    );
-    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let authority = FinancialAuthority {
-        client: StandingClient::with_producer(
-            SandboxFinancialConfig {
-                producer: SandboxBillingConfig {
-                    base_url,
-                    credential_ref: String::new(),
-                    client_credentials: None,
-                    producer_id: "synthetic-producer".into(),
-                },
-                issuer: owner.issuer.clone(),
-                checkout_base: "https://identity.example".parse().unwrap(),
-                return_url: "https://cma.example/usage?billing_return=1"
-                    .parse()
-                    .unwrap(),
-                enforce: false,
-            },
-            Arc::new(SyntheticProducer(AtomicUsize::new(0))),
-        )
-        .unwrap(),
-        records: store.sandbox_standing_records().clone_with_type(),
-        store,
-        issuer: owner.issuer.clone(),
-        enforcement: false,
-    };
-    let race = tokio::time::timeout(Duration::from_secs(10), async {
-        authority.refresh_within_budget(&owner, None).await?;
-        gate.armed.store(true, Ordering::SeqCst);
-        let (older_result, newer_result) =
-            tokio::join!(authority.refresh_within_budget(&owner, None), async {
-                // The driver has built A's replacement from the initial row.
-                gate.entered.notified().await;
-                let newer_result = authority.refresh_within_budget(&owner, None).await;
-                gate.release.notify_one();
-                newer_result
-            },);
-        Ok::<_, StandingError>((older_result, newer_result))
-    })
-    .await;
+    let (authority, server) = standing_server(&store, &owner, replies).await;
+    authority.refresh_within_budget(&owner, None).await.unwrap();
+    let (older_result, newer_result) = race_writes(authority.clone(), &owner, &gate).await;
     server.abort();
     let retained = authority
         .records
@@ -132,9 +87,6 @@ async fn standing_mongo_cas_preserves_newer_same_revision_lease() {
         .await;
     mongo.database(&name).drop().await.unwrap();
 
-    let (older_result, newer_result) = race
-        .expect("writers must reach the update barrier and finish")
-        .expect("initial standing must persist");
     assert_eq!(newer_result.unwrap().standing, newer);
     assert_eq!(
         older_result.unwrap_err(),
@@ -147,7 +99,7 @@ async fn standing_mongo_cas_preserves_newer_same_revision_lease() {
     assert_eq!(retained.valid_until_ms, newer.valid_until_ms);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn standing_mongo_first_insert_race_preserves_newer_authority() {
     let gate = Arc::new(UpdateGate::default());
@@ -163,19 +115,8 @@ async fn standing_mongo_first_insert_race_preserves_newer_authority() {
     let older = standing(&owner, now - 2_000);
     let newer = standing(&owner, now - 1_000);
     let replies = Arc::new(Mutex::new(VecDeque::from([older, newer.clone()])));
-    let (authority, server) = super::reconciler::standing_server(&store, &owner, replies).await;
-
-    gate.armed.store(true, Ordering::SeqCst);
-    let race = tokio::time::timeout(Duration::from_secs(10), async {
-        tokio::join!(authority.refresh_within_budget(&owner, None), async {
-            // Both writers must observe an empty row before the older insert is sent.
-            gate.entered.notified().await;
-            let result = authority.refresh_within_budget(&owner, None).await;
-            gate.release.notify_one();
-            result
-        })
-    })
-    .await;
+    let (authority, server) = standing_server(&store, &owner, replies).await;
+    let (older_result, newer_result) = race_writes(authority.clone(), &owner, &gate).await;
     server.abort();
     let retained = authority
         .records
@@ -183,7 +124,6 @@ async fn standing_mongo_first_insert_race_preserves_newer_authority() {
         .await;
     client.database(&name).drop().await.unwrap();
 
-    let (older_result, newer_result) = race.expect("first inserts must reach the barrier");
     assert_eq!(newer_result.unwrap().standing, newer);
     assert_eq!(
         older_result.unwrap_err(),
@@ -192,6 +132,33 @@ async fn standing_mongo_first_insert_race_preserves_newer_authority() {
     let retained = retained.unwrap().unwrap();
     assert_eq!(retained.observed_at_ms, newer.observed_at_ms);
     assert_eq!(retained.valid_until_ms, newer.valid_until_ms);
+}
+
+async fn race_writes(
+    authority: Arc<FinancialAuthority>,
+    owner: &OwnerRef,
+    gate: &UpdateGate,
+) -> (
+    Result<Observation, StandingError>,
+    Result<Observation, StandingError>,
+) {
+    gate.armed.store(true, Ordering::SeqCst);
+    let older_writer = authority.clone();
+    let older_owner = owner.clone();
+    let older =
+        tokio::spawn(async move { older_writer.refresh_within_budget(&older_owner, None).await });
+    // The older write has already captured its replacement predicate or
+    // observed a missing row. Publish the newer lease before it reaches Mongo.
+    tokio::time::timeout(Duration::from_secs(10), gate.entered.notified())
+        .await
+        .expect("older Mongo writer must reach the command barrier");
+    let newer = authority.refresh(owner, None).await;
+    gate.release.notify_one();
+    let older = tokio::time::timeout(Duration::from_secs(10), older)
+        .await
+        .expect("older Mongo writer must finish after release")
+        .expect("older Mongo writer must not panic");
+    (older, newer)
 }
 
 fn standing(owner: &OwnerRef, observed_ms: u64) -> Standing {
