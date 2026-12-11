@@ -84,13 +84,13 @@ fn recognized_provider_failures_use_only_the_bounded_transport_status() {
 }
 
 #[test]
-fn unsupported_or_malformed_provider_failures_are_generic_despite_spoofed_classes() {
+fn opaque_diagnostics_in_provider_errors_keep_attribution_despite_spoofed_classes() {
     let overlong = format!(
         "unexpected status 503 {}: PRIVATE_BODY_SENTINEL",
         "A".repeat(128)
     );
     for message in [
-        "",
+        "PRIVATE_BODY_SENTINEL",
         "503",
         "PRIVATE_BODY_SENTINEL unexpected status 503:",
         "unexpected status 5030:",
@@ -112,13 +112,17 @@ fn unsupported_or_malformed_provider_failures_are_generic_despite_spoofed_classe
                 check(
                     &frame,
                     bounded,
-                    "agent_turn_failed",
-                    "The Agent run failed.",
+                    "provider_turn_failed",
+                    "The provider reported an error while processing this Turn. The underlying cause is unknown.",
                 );
             }
         }
     }
-    for frame in [
+}
+
+#[test]
+fn missing_or_empty_diagnostics_remain_generic() {
+    for frame in envelopes("").into_iter().chain(envelopes("  \t\n")).chain([
         json!(null),
         json!({}),
         json!({"error":null}),
@@ -126,7 +130,7 @@ fn unsupported_or_malformed_provider_failures_are_generic_despite_spoofed_classe
         json!({"result":null}),
         json!({"result":{"stopReason":"PRIVATE_BODY_SENTINEL"}}),
         json!({"result":{"stopReason":"end_turn","_meta":{"jetbrains":{"air":{"sessionFailure":{}}}}}}),
-    ] {
+    ]) {
         for bounded in [false, true] {
             check(
                 &frame,
