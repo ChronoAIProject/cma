@@ -177,8 +177,7 @@ export function useSandboxInput(
       if (revision.current !== undefined && sandbox.revision < revision.current)
         throw new Error('Sandbox lifecycle revision moved backwards.');
       revision.current = sandbox.revision;
-      const delay = sandboxRefreshDelay(sandbox);
-      const changing = delay < 5000;
+      const changing = sandboxRefreshDelay(sandbox) < 5000 || sandbox.lifecycle === undefined;
       const parked = sandboxHasParkedRuntimeUpdate(sandbox);
       const expiresIn = changing
         ? 1500 + timeoutMs
@@ -191,7 +190,7 @@ export function useSandboxInput(
           observedAt: new Date().toISOString(),
           expiresAt: performance.now() + expiresIn,
         },
-        activity: changing || incomplete ? 'pending' : undefined,
+        activity: changing ? 'pending' : undefined,
         refreshAt: parked ? Date.now() + 5000 : undefined,
       };
     },
