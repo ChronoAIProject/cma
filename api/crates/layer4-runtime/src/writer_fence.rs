@@ -41,6 +41,13 @@ impl SupervisorBoundary {
         }
     }
 
+    /// The boundary a PID 1 supervisor installs, for tests that cannot run
+    /// as PID 1. Unlike `install`, it sets up no subreaper or reaper thread.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn pid_namespace_root() -> Self {
+        Self { root: Some(1) }
+    }
+
     pub(crate) fn require_no_writers(self) -> Result<(), String> {
         self.require_no_writers_with_desktop(None)
     }

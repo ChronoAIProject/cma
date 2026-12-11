@@ -23,7 +23,11 @@ impl Slot {
         Self::start_with(script, BTreeMap::new())
     }
 
-    fn start_with(script: &str, mut environment: BTreeMap<String, String>) -> Self {
+    fn start_with(script: &str, environment: BTreeMap<String, String>) -> Self {
+        Self::start_args(vec!["-c".into(), script.into()], environment)
+    }
+
+    fn start_args(args: Vec<String>, mut environment: BTreeMap<String, String>) -> Self {
         let home = std::env::temp_dir().join(format!("cma-custodian-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&home).unwrap();
         // The bridge clears the environment; the scripts need setsid and sleep.
@@ -35,7 +39,7 @@ impl Slot {
             cwd: home.to_string_lossy().into_owned(),
             home: home.to_string_lossy().into_owned(),
             program: "/bin/sh".into(),
-            args: vec!["-c".into(), script.into()],
+            args,
             env: BTreeMap::new(),
         };
         let bridge = Bridge::start(&launch, &environment).unwrap();
@@ -189,6 +193,14 @@ async fn slot_stop_drains_fork_chain() {
     assert!(remaining.is_empty(), "{remaining:?}");
 }
 
+/// Whether every standard descriptor of `pid` is `/dev/null`.
+fn stdio_detached(pid: i32) -> bool {
+    (0..=2).all(|fd| {
+        std::fs::read_link(format!("/proc/{pid}/fd/{fd}"))
+            .is_ok_and(|target| target == std::path::Path::new("/dev/null"))
+    })
+}
+
 /// Mutation: drop `detach_stdio()` from the custodian. It then holds the
 /// read end of the input pipe while it closes, and input is accepted for
 /// nobody.
@@ -198,22 +210,58 @@ async fn slot_input_fails_once_the_program_has_exited() {
     let slot = Slot::start(&format!("{}{program}", orphan("orphan", true)));
     let orphan = slot.recorded("orphan").await;
     let program = slot.recorded("program").await;
+    let custodian = slot.custodian();
+    // Under the mutation this wait ends unmet, and the refusal below fails.
+    let _ = tokio::time::timeout(Duration::from_secs(2), async {
+        while !stdio_detached(custodian.0) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    // A stopped custodian can take no part in refusing the input.
+    // SAFETY: the bridge has not reaped its child, so the PID is still its.
+    assert_eq!(unsafe { libc::kill(custodian.0, libc::SIGSTOP) }, 0);
     assert!(slot.bridge.send(b"exit".to_vec()).await);
     assert!(ended(program).await);
     let refused = Instant::now() + Duration::from_millis(300);
     while slot.bridge.send(b"lost".to_vec()).await {
-        assert!(Instant::now() < refused, "input accepted after the program exited");
+        assert!(
+            Instant::now() < refused,
+            "input accepted after the program exited"
+        );
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    // The orphan ignores SIGTERM, so the custodian is still in its grace
-    // period: the refusal did not wait for it.
-    assert!(alive(slot.custodian()));
+    assert!(alive(custodian));
+    // SAFETY: as above.
+    assert_eq!(unsafe { libc::kill(custodian.0, libc::SIGCONT) }, 0);
     let status = tokio::time::timeout(Duration::from_secs(5), slot.bridge.wait_exit_status())
         .await
         .expect("the custodian kills the orphan after its grace period")
         .unwrap();
     assert_eq!(status.code(), Some(EXIT_CLOSED));
     assert!(!alive(orphan));
+}
+
+/// Mutation: in `process::start`, skip removing the delegation variables,
+/// or in `delegated`, read one argument fewer. The program then sees those
+/// variables, or loses its trailing empty argument.
+#[tokio::test]
+async fn slot_program_gets_its_exact_arguments_without_delegation_variables() {
+    let script = r#"for arg in "$0" "$@"; do printf '[%s]\n' "$arg"; done > "$HOME/args"
+env > "$HOME/environment"
+echo "$$" > "$HOME/program"
+exec cat"#;
+    let args = ["-c", script, "zero", "two words", "", "line\nbreak", ""];
+    let slot = Slot::start_args(args.map(String::from).to_vec(), BTreeMap::new());
+    slot.recorded("program").await;
+    let received = std::fs::read_to_string(slot.home.join("args")).unwrap();
+    assert_eq!(received, "[zero]\n[two words]\n[]\n[line\nbreak]\n[]\n");
+    let environment = std::fs::read_to_string(slot.home.join("environment")).unwrap();
+    assert!(!environment.contains("CMA_SLOT_CUSTODIAN"), "{environment}");
+    // The custodian itself received the program through those variables.
+    let count = format!("{}={}", crate::slot_custodian::ARGC_ENV, args.len());
+    assert!(environment_holds(slot.custodian().0, count.as_bytes()));
+    slot.stop().await;
 }
 
 /// Mutation: make the running loop reap only the program, with

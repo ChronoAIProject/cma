@@ -22,6 +22,61 @@ fn slot_custodian_fixture() {
     std::process::exit(run_command());
 }
 
+/// Mutation: in `closed`, accept every exit code as closed, or no signal.
+#[test]
+fn closed_accepts_only_statuses_that_prove_no_descendant() {
+    use std::os::unix::process::ExitStatusExt as _;
+    use std::process::ExitStatus;
+
+    use crate::writer_process::slot_process_group::SlotCloseError;
+
+    let exit = |code: i32| ExitStatus::from_raw(code << 8);
+    let killed = ExitStatus::from_raw;
+    assert!(closed(exit(EXIT_CLOSED)).is_ok());
+    assert!(matches!(
+        closed(exit(EXIT_NOT_EMPTIED)),
+        Err(SlotCloseError::NotEmptied)
+    ));
+    // Either close request ends a custodian whose handlers are not yet
+    // installed, which has started no program.
+    assert!(closed(killed(libc::SIGTERM)).is_ok());
+    assert!(closed(killed(libc::SIGUSR1)).is_ok());
+    assert!(matches!(
+        closed(killed(libc::SIGKILL)),
+        Err(SlotCloseError::CustodyLost(_))
+    ));
+    assert!(matches!(
+        closed(exit(1)),
+        Err(SlotCloseError::CustodyLost(_))
+    ));
+    // A custodian that never started the program has no descendant.
+    let enoent = exit(EXIT_NOT_STARTED + libc::ENOENT);
+    assert!(closed(enoent).is_ok());
+    assert_eq!(not_started(enoent), Some(libc::ENOENT));
+    assert_eq!(not_started(exit(EXIT_NOT_STARTED)), Some(0));
+    for started in [
+        exit(EXIT_CLOSED),
+        exit(EXIT_NOT_EMPTIED),
+        killed(libc::SIGKILL),
+    ] {
+        assert_eq!(not_started(started), None);
+    }
+}
+
+#[test]
+fn not_started_status_keeps_an_errno_that_fits() {
+    let status = |error| not_started_status(&error);
+    assert_eq!(
+        status(std::io::Error::from_raw_os_error(libc::EACCES)),
+        EXIT_NOT_STARTED + libc::EACCES
+    );
+    assert_eq!(
+        status(std::io::Error::from_raw_os_error(256 - EXIT_NOT_STARTED)),
+        EXIT_NOT_STARTED
+    );
+    assert_eq!(status(std::io::Error::other("no errno")), EXIT_NOT_STARTED);
+}
+
 fn record(parent: i32, started: u64) -> ProcessRecord {
     ProcessRecord {
         parent,

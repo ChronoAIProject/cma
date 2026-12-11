@@ -306,6 +306,57 @@ async fn v4_pid_one_reopen_needs_no_scan_beside_an_untracked_process() {
     desktop.shutdown().await;
 }
 
+/// A boundary recording a PID 1 supervisor stands in for one, so this runs
+/// without its own PID namespace. Mutation: drop the `began_pid_namespace`
+/// condition at the claim site (no tombstones) or the clearing site
+/// (tombstones). The scan then runs in a process that is not PID 1 and
+/// refuses the reopen as `agent_process_finality_unconfirmed`.
+#[cfg(target_os = "linux")]
+async fn reopen_prior_writer_as_namespace_root(tombstone: bool) {
+    let fixture = SlotFixture::new().await;
+    fixture.bootstrap().await;
+    let opened = fixture.open_at(2).await.receipt;
+    fixture
+        .supervisor
+        .bridge(SLOT)
+        .await
+        .unwrap()
+        .terminate()
+        .await
+        .unwrap();
+    let fixture = advance_slot_generation(fixture, async |config| {
+        Supervisor::start(config, SupervisorBoundary::pid_namespace_root()).await
+    })
+    .await;
+    // An absent retired workspace: the tombstone selects the clearing site
+    // and settles without moving anything.
+    let retired = fixture.config.home.join("retired");
+    let tombstones = if tombstone {
+        vec![RetainedDirectoryTombstone {
+            home_identity: HOME_IDENTITY.into(),
+            incarnation_id: "retired-workspace".into(),
+            path: retired.to_str().unwrap().into(),
+        }]
+    } else {
+        Vec::new()
+    };
+    let batch = reopen_batch(&fixture, 3, &opened, tombstones);
+    expect_batch_reopen(&fixture, &batch, &opened).await;
+    fixture.stop(4).await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn v4_namespace_root_claims_a_prior_writer_without_a_scan() {
+    reopen_prior_writer_as_namespace_root(false).await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn v4_namespace_root_clears_a_prior_writer_without_a_scan() {
+    reopen_prior_writer_as_namespace_root(true).await;
+}
+
 #[tokio::test]
 async fn v4_slot_cold_adoption_preserves_an_unclaimed_stage() {
     let fixture = SlotFixture::new().await;
