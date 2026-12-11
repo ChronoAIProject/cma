@@ -25,10 +25,11 @@ export function ConnectionWizardContent({
     </RouteContentBoundary>
   );
   if (props.presentation === 'inline') return content;
-  const { done, resumeRequired, report, forceSubscription, handoff } = props;
+  const { done, error, resumeRequired, report, forceSubscription, handoff } = props;
   const open =
     !done &&
     (openWhileChecking ||
+      error !== undefined ||
       resumeRequired ||
       (report !== undefined && (!report.ready || forceSubscription || handoff !== undefined)));
   return (
