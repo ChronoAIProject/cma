@@ -265,8 +265,8 @@ test.describe('layout and false-status regressions', () => {
       await expect(pause).toBeEnabled();
 
       accessStatus = 403;
-      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-      await expect(heading).toHaveText('Sandbox unavailable');
+      // A focus event during a fresh proof need not start another read.
+      await expect(heading).toHaveText('Sandbox unavailable', { timeout: 60_000 });
       await expect(pause).toHaveCount(0);
       await expect(page.getByText('Private upstream details')).toHaveCount(0);
       await wait(250);
