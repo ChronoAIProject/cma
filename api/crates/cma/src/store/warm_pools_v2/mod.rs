@@ -12,11 +12,13 @@ mod lease_ops;
 pub(crate) mod mutation_permits;
 pub(crate) mod prepared_buffer;
 mod prepared_predecessor;
+mod prepared_slots;
 mod prepared_surplus;
 #[cfg(feature = "qualification-hooks")]
 mod qualification;
 mod reconcile_txns;
 mod release_queries;
+mod release_stage;
 mod release_txns;
 mod release_txns_fast;
 pub(crate) mod selection;

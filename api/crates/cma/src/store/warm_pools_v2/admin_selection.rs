@@ -30,6 +30,7 @@ impl MongoWarmPoolV2Store {
         WarmPoolV2StoreError,
     > {
         let AdminPoolWriteKind::Create {
+            prepared_slots,
             image,
             lane,
             target_replicas,
@@ -38,7 +39,10 @@ impl MongoWarmPoolV2Store {
         else {
             return Err(WarmPoolV2StoreError::Invalid("create selected pool"));
         };
-        if image.is_empty() || !(1..=MAX_TARGET_REPLICAS).contains(target_replicas) {
+        if prepared_slots.is_some_and(|slots| slots > 2)
+            || image.is_empty()
+            || !(1..=MAX_TARGET_REPLICAS).contains(target_replicas)
+        {
             return Err(WarmPoolV2StoreError::Invalid("selected pool target"));
         }
         let release = self.admin_lane(tx, *lane).await?;
@@ -97,6 +101,9 @@ impl MongoWarmPoolV2Store {
             .configuration
             .as_ref()
             .ok_or(WarmPoolV2StoreError::Invalid("selected configuration"))?;
+        if prepared_slots.is_some_and(|slots| slots > 0) && !config.spec.home.mounts_full_home() {
+            return Err(WarmPoolV2StoreError::Invalid("prepared pool home"));
+        }
         if config.config_sha256 != req.pool_id
             || &config.spec.image.uri != image
             || config.spec.cpu_millis == 0
@@ -163,6 +170,9 @@ impl MongoWarmPoolV2Store {
         } else {
             None
         };
+        let slots = prepared_slots
+            .or_else(|| previous.as_ref().and_then(|row| row.prepared_slots))
+            .unwrap_or(0);
         let seq = self
             .write_selection(
                 tx,
@@ -175,12 +185,20 @@ impl MongoWarmPoolV2Store {
             .await?;
         if let Some(current) = existing {
             let row = self
-                .apply_resize_in_session(tx, req, &current, *target_replicas, pending, Some(seq))
+                .apply_resize_in_session(
+                    tx,
+                    req,
+                    &current,
+                    *target_replicas,
+                    pending,
+                    Some((seq, slots)),
+                )
                 .await?
                 .ok_or(WarmPoolV2StoreError::Superseded)?;
             return Ok(Ok((row, disabled)));
         }
         let row = WarmPoolTargetDoc {
+            prepared_slots: Some(slots),
             target: WarmPoolTarget {
                 pool_id: req.pool_id.clone(),
                 shard_id: pool_shard_id(&req.pool_id),

@@ -18,8 +18,8 @@ use tokio::{
 
 use super::worker_v2_port::{LaneSlotCounts, Trigger};
 pub(crate) use super::worker_v2_port::{
-    PreparedBufferPort, PreparedBufferTargets, PreparedPoolIdentity, PreparedReconcileSummary,
-    PreparedSlotAdoption, PreparedSlotSummary,
+    PreparedBufferPort, PreparedPoolIdentity, PreparedReconcileSummary, PreparedSlotAdoption,
+    PreparedSlotSummary,
 };
 use crate::{
     agent_manager::{
@@ -66,7 +66,6 @@ pub(crate) struct NativePreparedWorkerV2 {
     buffer: Arc<dyn PreparedBufferPort>,
     routing: DispatchRouting,
     wake: WakeAfterCommit,
-    targets: PreparedBufferTargets,
     max_refills_per_pass: usize,
     shutdown: Option<watch::Receiver<bool>>,
     watch_snap: Mutex<Option<WatchSnap>>,
@@ -79,7 +78,6 @@ impl NativePreparedWorkerV2 {
         buffer: Arc<dyn PreparedBufferPort>,
         routing: DispatchRouting,
         wake: WakeAfterCommit,
-        targets: PreparedBufferTargets,
     ) -> Self {
         Self {
             store,
@@ -87,7 +85,6 @@ impl NativePreparedWorkerV2 {
             buffer,
             routing,
             wake,
-            targets,
             max_refills_per_pass: DEFAULT_MAX_REFILLS_PER_PASS,
             shutdown: None,
             watch_snap: Mutex::new(None),
@@ -307,24 +304,24 @@ impl NativePreparedWorkerV2 {
         if !self.can_mutate_lane(lane) {
             return Ok(());
         }
-        let configured = self.targets.for_lane(lane);
-        let enabled = match (
-            rel.active_default_pool_id.as_ref(),
-            rel.active_operator_replicas,
-        ) {
-            (None, _) => false,
-            (Some(_), Some(replicas)) => replicas > 0,
-            (Some(id), None) if configured > 0 => self
-                .store
-                .get_target(id)
-                .await
-                .map_err(|e| e.to_string())?
-                .is_some_and(|row| row.target.target_replicas > 0),
-            _ => false,
-        };
-        let desired = if enabled { configured } else { 0 };
         let Some(img) = rel.active_image.as_deref() else {
             return Ok(());
+        };
+        let desired = match rel.active_default_pool_id.as_deref() {
+            Some(id) if rel.active_operator_replicas != Some(0) => {
+                let row = self
+                    .store
+                    .get_target(id)
+                    .await
+                    .map_err(|error| error.to_string())?
+                    .ok_or("selected prepared pool missing")?;
+                if row.target.target_replicas > 0 {
+                    usize::from(row.prepared_slots.unwrap_or(0))
+                } else {
+                    0
+                }
+            }
+            _ => 0,
         };
         let (seq, pid) = (rel.release_seq, rel.active_default_pool_id.as_deref());
         let cached = pid
