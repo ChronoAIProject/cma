@@ -16,10 +16,6 @@ jobs:
             layer: 2
             before: "0.21.128"
             after: "0.21.129"
-          - image: cma-runtime-omarchy
-            layer: 9
-            before: "0.21.130"
-            after: "0.21.131"
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -87,8 +83,10 @@ jobs:
                   script = """
                   find /usr/share/fonts -type d -exec touch -m -d "@$1" {} +
                   SOURCE_DATE_EPOCH=0 dpkg-reconfigure -fnoninteractive fontconfig >&2
-                  fc-match sans-serif >&2
                   tar -C / -cf - var/cache/fontconfig
+                  grep -nE 'fc-cache|HOME|runuser|su ' /var/lib/dpkg/info/fontconfig.postinst >&2
+                  find /usr/share/fonts -type d -exec touch -m -d @0 {} +
+                  fc-match sans-serif >&2
                   """
                   stamp = "1000000001" if version == os.environ["BEFORE"] else "1100000123"
                   result = subprocess.run(["docker","run","--rm","--user","0","--network","none",
@@ -111,6 +109,7 @@ jobs:
                           payload = io.BytesIO(data)
                       if repo == "chronoaiproject/cma-runtime" and path.startswith("var/cache/fontconfig/") and path.endswith(".cache-9"):
                           data = fonts[path]
+                          print("HEADER", version, path, int.from_bytes(data[48:52], "little"), int.from_bytes(data[56:64], "little"), hashlib.sha256(data).hexdigest())
                           m.size = len(data)
                           payload = io.BytesIO(data)
                       out.addfile(m, payload)
