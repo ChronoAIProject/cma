@@ -28,6 +28,7 @@ pub(crate) mod canary_admission;
 pub(crate) mod canary_key;
 mod custody;
 mod startup;
+mod winner;
 pub(crate) use canary_admission::CanaryProfiles;
 pub(super) use custody::seal_child_admission;
 pub(crate) use custody::LifecycleTakeover;
