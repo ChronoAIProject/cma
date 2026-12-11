@@ -19,6 +19,7 @@ mod native_home_store;
 mod native_proof;
 #[cfg(feature = "test-support")]
 mod retained_runtime_fixture;
+mod retiring_pod;
 pub use native_home_snapshots::{
     NativeHomeSnapshotObservation, NativeHomeSnapshotRequest, NativeHomeSnapshotSource,
 };

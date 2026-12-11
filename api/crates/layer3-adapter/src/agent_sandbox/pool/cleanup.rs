@@ -68,6 +68,12 @@ impl NativePoolCleanup {
     }
 }
 
+pub(super) enum CleanupCause<'a> {
+    Reclamation,
+    PermanentRelease,
+    CreateRollback(&'a ClaimRollbackGuard<'a>),
+}
+
 pub(super) enum CleanupObservation {
     Pending(&'static str),
     Absent { pod_list_version: String },
@@ -181,7 +187,15 @@ impl AgentSandboxPools {
     /// Call only with a durable plan. Pending GC or an unrecorded member causes
     /// a retry; successful return proves claim, owned Sandbox and Pod absence.
     pub async fn cleanup(&self, original: &NativePoolCleanup) -> Result<()> {
-        self.cleanup_compute(original, None)
+        self.cleanup_home(original, CleanupCause::Reclamation).await
+    }
+
+    pub(super) async fn cleanup_home(
+        &self,
+        original: &NativePoolCleanup,
+        cause: CleanupCause<'_>,
+    ) -> Result<()> {
+        self.cleanup_compute(original, cause)
             .await?
             .require_absence()?;
         self.cleanup_owned_volumes(original).await
@@ -190,7 +204,7 @@ impl AgentSandboxPools {
     pub(super) async fn cleanup_compute(
         &self,
         original: &NativePoolCleanup,
-        guard: Option<&ClaimRollbackGuard<'_>>,
+        cause: CleanupCause<'_>,
     ) -> Result<CleanupObservation> {
         if self.plan_cleanup(original).await? != *original {
             return Ok(CleanupObservation::Pending(
@@ -198,6 +212,16 @@ impl AgentSandboxPools {
             ));
         }
         if let Some(claim) = &original.claim {
+            let guard = match cause {
+                CleanupCause::PermanentRelease => {
+                    for member in &original.members {
+                        self.stop_retiring_pod(member).await?;
+                    }
+                    None
+                }
+                CleanupCause::Reclamation => None,
+                CleanupCause::CreateRollback(guard) => Some(guard),
+            };
             self.delete_claim_after_confirmation(claim, guard).await?;
             for member in &original.members {
                 let Some(actual) = self

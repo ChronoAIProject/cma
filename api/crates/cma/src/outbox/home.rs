@@ -383,7 +383,10 @@ async fn clean_and_confirm(
     require_current(current)?;
     // The provider re-observes the exact Claim, Sandbox and all owned Pods
     // before checking controller-owned PVC finality, including PVC 404.
-    pools.cleanup(durable).await.map_err(provider_failure)?;
+    pools
+        .cleanup_permanent_home(durable)
+        .await
+        .map_err(provider_failure)?;
     require_current(current)?;
     if let Some(attachment) = attachment {
         storage
