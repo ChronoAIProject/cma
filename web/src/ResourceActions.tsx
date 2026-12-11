@@ -4,6 +4,7 @@ import { Presence } from './ui/Presence';
 import type { CmaWebClient } from './api/client';
 import { CommandKeys } from './api/client';
 import type { TreeAction } from './shell/Tree';
+import type { NavigationState } from './shell/navigation';
 import { StopAgentDialog } from './agent/StopAgentDialog';
 import { DeletionDialog } from './DeletionDialog';
 import { useConnectionGate } from './connections/useConnectionGate';
@@ -52,6 +53,7 @@ export function useResourceActions(
   settlements?: DeletionSettlements,
   noticeContext: DeletionNoticeContext = { view: '', environment: true },
   recheckEpoch?: number,
+  navigation?: NavigationState,
 ) {
   const changed = useRef(onChanged);
   useLayoutEffect(() => {
@@ -148,7 +150,7 @@ export function useResourceActions(
   const inFlight = useRef(false);
   const connectionScope = useMemo(() => ({ client, viewerId }), [client, viewerId]);
   const connections = useConnectionGate(enabled, connectionScope);
-  const history = useHistoryExport(client, viewerId, enabled);
+  const history = useHistoryExport(client, viewerId, authorized, authority);
   const execute = async (action: LifecycleAction) => {
     if (!authorized || inFlight.current) return;
     inFlight.current = true;
@@ -351,11 +353,11 @@ export function useResourceActions(
   });
   useLayoutEffect(() => {
     const resource = 'agent-manager:history-export';
-    if (!authorized || !history.notice) return;
-    const scope = { viewerId, authEpoch, resource, stateRevision: history.notice };
+    if (!authorized || !history.completionId) return;
+    const scope = { viewerId, authEpoch, resource, stateRevision: history.completionId };
     setToastScope(scope);
     publishToast({ id: resource, scope, tone: 'success', message: 'History exported.' });
-  }, [authorized, viewerId, authEpoch, history.notice]);
+  }, [authorized, viewerId, authEpoch, history.completionId]);
   return {
     select,
     viewDeletion,
@@ -394,6 +396,7 @@ export function useResourceActions(
         {notice.open && !noticeDisabled && deletionRequests.length > 0 ? (
           <DeletionProgress
             requests={deletionRequests}
+            navigation={navigation}
             isStopped={isStopped}
             getReturnFocus={() => queueReturnFocus.current?.() ?? null}
             onClose={notice.closeList}

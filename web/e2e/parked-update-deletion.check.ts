@@ -71,7 +71,7 @@ for (const uncertain of [false, true]) {
         'not been confirmed',
       );
       await expect(
-        page.getByRole('alert').filter({ hasText: 'Delete response unavailable' }),
+        page.getByRole('alert').filter({ hasText: 'The request could not be confirmed' }),
       ).toBeVisible();
       expect(deletes).toHaveLength(1);
       await page.getByRole('button', { name: 'Check request', exact: true }).click();

@@ -168,7 +168,9 @@ for (const kind of ['Agent', 'Sandbox'] as const)
       });
       const original = command.mock.calls[0]![1].idempotencyKey;
       if (failure === 'unknown') {
-        expect(await screen.findByText('Response lost')).toBeVisible();
+        expect(
+          await screen.findByText('The request could not be confirmed. Check its current status.'),
+        ).toBeVisible();
         await act(async () => fireEvent.click(screen.getByText('Close', { selector: 'button' })));
       }
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -198,9 +200,11 @@ for (const kind of ['Agent', 'Sandbox'] as const)
       const progress = screen.getByRole('dialog', { name: 'Deletion progress' });
       expect(within(progress).getAllByRole('listitem')).toHaveLength(1);
       const row = within(progress).getByRole('listitem');
-      expect(within(row).getByRole('code')).toHaveTextContent('second');
+      expect(within(row).getByText(`${kind} 1`)).toBeVisible();
       await act(async () => fireEvent.click(within(row).getByRole('button')));
       const status = await screen.findByRole('dialog', { name: `Deleting ${kind}` });
+      expect(within(status).getByText(original)).not.toBeVisible();
+      fireEvent.click(within(status).getByText('Technical details'));
       expect(within(status).getByText(original)).toBeVisible();
       expect(command).toHaveBeenCalledTimes(1);
       if (failure === 'unknown') {
@@ -223,7 +227,7 @@ it('resets the open aggregate when the viewer changes without reading or submitt
   for (const viewer of ['first-owner', 'second-owner'])
     persistDeletion(viewer, {
       key: viewer,
-      accepted: true,
+      accepted: viewer === 'first-owner',
       action: { kind: 'delete_agent', agentId: viewer },
     });
   const source = agentClient({ readAgent: vi.fn(), deleteAgent: vi.fn() });
@@ -237,12 +241,12 @@ it('resets the open aggregate when the viewer changes without reading or submitt
   }
   const view = render(<Notice viewer="first-owner" />);
   fireEvent.click(screen.getByRole('button', { name: 'View status' }));
-  expect(screen.getByRole('dialog')).toHaveTextContent('first-owner');
+  expect(screen.getByRole('dialog')).toHaveTextContent('Agent delete request accepted.');
   view.rerender(<Notice viewer="second-owner" />);
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'View status' }));
-  expect(screen.getByRole('dialog')).toHaveTextContent('second-owner');
-  expect(screen.getByRole('dialog')).not.toHaveTextContent('first-owner');
+  expect(screen.getByRole('dialog')).toHaveTextContent('Agent delete request is not confirmed.');
+  expect(screen.getByRole('dialog')).not.toHaveTextContent('Agent delete request accepted.');
   expect(source.readAgent).not.toHaveBeenCalled();
   expect(source.deleteAgent).not.toHaveBeenCalled();
 });

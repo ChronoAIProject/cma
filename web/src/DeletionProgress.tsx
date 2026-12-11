@@ -1,4 +1,6 @@
 import { deletionTarget, type DeletionRequest } from './deletion';
+import { deletionDisplayName } from './deletionDisplayName';
+import type { NavigationState } from './shell/navigation';
 import { Button } from './ui/Button';
 import { Modal } from './ui/Modal';
 import { isFocusAvailable } from './ui/plate';
@@ -6,17 +8,24 @@ import styles from './DeletionProgress.module.css';
 
 export function DeletionProgress({
   requests,
+  navigation,
   isStopped = () => false,
   getReturnFocus,
   onClose,
   onViewStatus,
 }: {
   readonly requests: readonly DeletionRequest[];
+  readonly navigation?: NavigationState;
   readonly isStopped?: (request: DeletionRequest) => boolean;
   readonly getReturnFocus?: () => HTMLElement | null;
   readonly onClose: () => void;
   readonly onViewStatus: (request: DeletionRequest) => void;
 }) {
+  const sandboxNames = new Map(
+    navigation?.status === 'ready' && !navigation.refreshError
+      ? navigation.items.map(({ sandbox }) => [sandbox.id, sandbox.name])
+      : [],
+  );
   return (
     <Modal
       open
@@ -28,14 +37,14 @@ export function DeletionProgress({
       <ul className={styles.requests}>
         {requests.map((request, index) => {
           const action = request.action;
-          const id =
+          const fallback = `${deletionTarget(action)} ${index + 1}`;
+          const label =
             action.kind === 'delete_sandbox'
-              ? action.sandboxId
-              : action.kind === 'delete_agent'
-                ? action.agentId
-                : action.workspaceId;
+              ? deletionDisplayName(sandboxNames.get(action.sandboxId), action.sandboxId, fallback)
+              : fallback;
           return (
             <li key={request.key}>
+              <strong>{label}</strong>
               <p>
                 {deletionTarget(action)}{' '}
                 {isStopped(request)
@@ -46,8 +55,7 @@ export function DeletionProgress({
                       ? 'delete request accepted. Open the receipt to check the current cleanup status.'
                       : 'delete request accepted. Cleanup continues in the background.'}
               </p>
-              <code>{id}</code>
-              <Button size="sm" onClick={() => onViewStatus(request)}>
+              <Button size="sm" placement={styles.control} onClick={() => onViewStatus(request)}>
                 View {deletionTarget(action)} deletion status ({index + 1})
               </Button>
             </li>

@@ -179,7 +179,9 @@ it('retains an uncertain original request across close and reload, requiring exp
   const api = client({ deleteAgent });
   const view = render(<Actions client={api} />);
   await remove('Delete first');
-  expect(await screen.findByRole('alert', { hidden: false })).toHaveTextContent('Response lost');
+  expect(await screen.findByRole('alert', { hidden: false })).toHaveTextContent(
+    'The request could not be confirmed. Check its current status.',
+  );
   await act(async () => fireEvent.click(screen.getByText('Close', { selector: 'button' })));
   expect(screen.getByRole('button', { name: 'Unrelated action' })).toBeEnabled();
   view.unmount();

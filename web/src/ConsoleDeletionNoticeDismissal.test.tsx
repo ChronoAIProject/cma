@@ -85,9 +85,7 @@ it.each([
   );
   await actor.click(within(notice).getByRole('button', { name: 'View status' }));
   const reopened = screen.getByRole('dialog', { name: 'Deletion progress' });
-  const row = within(reopened)
-    .getAllByRole('listitem')
-    .find((item) => within(item).getByRole('code').textContent === sandbox.id)!;
+  const row = within(reopened).getByText('Sandbox deletion stopped.').closest('li')!;
   expect(row).toHaveTextContent('Sandbox deletion stopped.');
   await actor.click(within(row).getByRole('button'));
   expect(await screen.findByRole('dialog', { name: receipt.title })).toBeVisible();

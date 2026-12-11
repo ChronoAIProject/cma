@@ -1,4 +1,4 @@
-.region {
+.toastRegion {
   position: fixed;
   z-index: 900;
   inset-inline-end: 20px;
@@ -10,7 +10,7 @@
   justify-content: flex-end;
   pointer-events: none;
 }
-.stack {
+.toastStack {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -22,7 +22,7 @@
   list-style: none;
   pointer-events: none;
 }
-.toast {
+.toastCard {
   display: flex;
   flex: none;
   flex-wrap: wrap;
@@ -36,35 +36,47 @@
   font: var(--dsw-font-xs-13);
   pointer-events: auto;
 }
-.icon {
+.toastIcon {
   display: grid;
   flex: none;
   place-items: center;
   inline-size: 16px;
   block-size: 16px;
 }
-.message {
+.toastMessage {
   flex: 1 1 120px;
   min-inline-size: 0;
   overflow-wrap: anywhere;
 }
-.toast button:focus-visible {
+.toastCard button {
+  min-block-size: 36px;
+}
+.toastCard .toastDismiss {
+  inline-size: 36px;
+  min-inline-size: 36px;
+  padding-inline: 0;
+}
+.toastCard button:focus-visible {
   outline: 2px solid var(--dsw-alias-preview-dark-label);
   outline-offset: 2px;
 }
 @media (max-width: 860px) {
-  .region {
+  .toastRegion {
     inset-inline-start: calc(16px + env(safe-area-inset-left));
     inset-inline-end: calc(16px + env(safe-area-inset-right));
     inset-block-end: calc(16px + env(safe-area-inset-bottom));
     inline-size: auto;
   }
-  .toast button {
+  .toastCard button {
     min-block-size: 44px;
+    min-inline-size: 44px;
+  }
+  .toastCard .toastDismiss {
+    inline-size: 44px;
     min-inline-size: 44px;
   }
 }
 
-.stack[hidden] {
+.toastStack[hidden] {
   display: none;
 }

@@ -97,7 +97,7 @@
   color: var(--dsw-alias-state-error-primary);
 }
 
-.deletion-reference {
+.deletion-reference[open] {
   display: grid;
   justify-items: start;
   gap: 8px;
@@ -107,6 +107,10 @@
   border: 1px solid var(--dsw-alias-border-l1);
   border-radius: 12px;
   font: var(--dsw-font-xs-13);
+}
+
+.deletion-reference > summary {
+  cursor: pointer;
 }
 
 .deletion-reference code {

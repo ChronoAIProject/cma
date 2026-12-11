@@ -267,13 +267,16 @@ export function registerDeletionStatusCases() {
           page
             .getByRole('list', { name: 'Current notifications' })
             .getByText('Deleting 1 environment'),
-        ).toHaveCount(0);
+        ).toBeVisible();
         await page
           .getByRole('list', { name: 'Current notifications' })
           .getByRole('button', { name: 'View status', exact: true })
           .click();
         const progress = page.getByRole('dialog', { name: 'Deletion progress', exact: true });
-        await expect(progress.getByRole('code')).toHaveText(fixture.boundary.sandbox.id);
+        await expect(
+          progress.getByRole('button', { name: 'View Sandbox deletion status (1)' }),
+        ).toBeEnabled();
+        await expect(progress).not.toContainText(fixture.boundary.sandbox.id);
         await page.keyboard.press('Escape');
         await expect(progress).toHaveCount(0);
         expect(fixture.reads).toHaveLength(reads);
@@ -297,7 +300,9 @@ export function registerDeletionStatusCases() {
             .getByRole('list', { name: 'Current notifications' })
             .getByText('Deleting 1 environment'),
         ).toHaveCount(0);
-        await expect(page.getByText('Deleting 1 Agent')).toBeVisible();
+        await expect(
+          page.getByRole('list', { name: 'Current notifications' }).getByText('Deleting 1 Agent'),
+        ).toBeVisible();
         expect(
           await page.evaluate(() => localStorage.getItem('cma:deletion:local-owner')),
         ).toBeNull();
@@ -348,6 +353,7 @@ export function registerDeletionStatusCases() {
             ),
           ).toBeVisible();
           await captureDeletion(page, dialog, info, '12-delete-progress', theme, width, zoom);
+          await dialog.getByText('Technical details', { exact: true }).click();
           await dialog.getByRole('button', { name: 'Copy reference', exact: true }).click();
           await expect(dialog.getByText('Reference copied.', { exact: true })).toBeVisible();
           expect(

@@ -233,9 +233,11 @@ test('LOCAL Agent deletion retains quota until separately confirmed Sandbox reti
   await expect(page.getByLabel('Your task')).toHaveValue('Use the next available environment');
   await capacity.getByRole('button', { name: 'Environments', exact: true }).click();
   const inventory = page.getByRole('complementary', { name: 'Application navigation' });
+  await inventory.getByRole('button', { name: 'Expand Idle · No tasks sandboxes' }).click();
+  await inventory.getByRole('button', { name: 'Expand Paused sandboxes' }).click();
   await expect(inventory.getByRole('treeitem', { level: 1 })).toHaveCount(10);
   await page.screenshot({ path: info.outputPath('environment-inventory.png'), fullPage: true });
-  await inventory.getByRole('link', { name: /^Environment 00 Live$/ }).click();
+  await inventory.getByRole('link', { name: 'Environment 00 Running', exact: true }).click();
   await page.getByRole('button', { name: 'More actions', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Delete Sandbox', exact: true }).click();
   const confirmation = page.getByRole('dialog', { name: 'Delete Sandbox', exact: true });
@@ -270,7 +272,10 @@ test('LOCAL Agent deletion retains quota until separately confirmed Sandbox reti
     .click();
   const progress = page.getByRole('dialog', { name: 'Deletion progress', exact: true });
   await expect(progress.getByRole('listitem')).toHaveCount(1);
-  await expect(progress.getByRole('code')).toHaveText(acceptedDeletion.action.sandboxId);
+  await expect(
+    progress.getByRole('button', { name: 'View Sandbox deletion status (1)' }),
+  ).toBeEnabled();
+  await expect(progress).not.toContainText(acceptedDeletion.action.sandboxId);
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   expect(await retainedDeletion()).toEqual(acceptedDeletion);

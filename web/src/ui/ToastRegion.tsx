@@ -69,7 +69,7 @@ function ToastItem({ entry }: { readonly entry: ToastEntry }) {
   return (
     <li
       ref={element}
-      className={styles.toast}
+      className={styles.toastCard}
       data-tone={entry.tone}
       onPointerEnter={() => setHovered(true)}
       onPointerLeave={() => setHovered(false)}
@@ -78,7 +78,7 @@ function ToastItem({ entry }: { readonly entry: ToastEntry }) {
         if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
       }}
     >
-      <span className={styles.icon} aria-hidden="true">
+      <span className={styles.toastIcon} aria-hidden="true">
         {entry.tone === 'success' ? (
           <IconCheckOutline16 />
         ) : entry.tone === 'info' ? (
@@ -87,7 +87,7 @@ function ToastItem({ entry }: { readonly entry: ToastEntry }) {
           <IconWarningOutline16 />
         )}
       </span>
-      <span className={styles.message}>{entry.message}</span>
+      <span className={styles.toastMessage}>{entry.message}</span>
       {entry.action ? (
         <Button
           size="sm"
@@ -101,6 +101,7 @@ function ToastItem({ entry }: { readonly entry: ToastEntry }) {
       <Button
         size="sm"
         variant="toolbar"
+        placement={styles.toastDismiss}
         icon={<IconCloseOutline16 />}
         aria-label="Dismiss notification"
         onClick={() => dismissToast(entry.id, entry.revision)}
@@ -158,7 +159,7 @@ export function ToastRegion() {
     return () => resize.disconnect();
   });
   return (
-    <section className={styles.region} aria-label="Notifications">
+    <section className={styles.toastRegion} aria-label="Notifications">
       <AsyncStatus live="polite" aria-atomic="true" className="sr-only">
         {polite ? <span key={polite.revision}>{polite.message}</span> : null}
       </AsyncStatus>
@@ -167,7 +168,7 @@ export function ToastRegion() {
       </AsyncStatus>
       <ul
         ref={stack}
-        className={styles.stack}
+        className={styles.toastStack}
         aria-label="Current notifications"
         hidden={visible.length === 0}
       >

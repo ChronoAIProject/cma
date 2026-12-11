@@ -333,7 +333,7 @@ for (const { combined, uncertain, sharedDesktop } of [
     });
     await expect(progress).toBeVisible();
     if (uncertain) {
-      await expect(progress.getByRole('alert')).toContainText('Stop response unavailable');
+      await expect(progress.getByRole('alert')).toContainText('The request could not be confirmed');
       expect(stops).toHaveLength(1);
       await progress.getByRole('button', { name: 'Retry stop request' }).click();
     }
@@ -366,7 +366,7 @@ for (const { combined, uncertain, sharedDesktop } of [
       await deletion.getByRole('checkbox').check();
       await deletion.getByRole('button', { name: 'Delete Agent', exact: true }).click();
     } else if (uncertain) {
-      await expect(progress.getByRole('alert')).toContainText('Delete response unavailable');
+      await expect(progress.getByRole('alert')).toContainText('The request could not be confirmed');
       expect(deletes).toHaveLength(1);
       await page.reload();
       await expect(progress).toBeVisible();

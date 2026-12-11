@@ -9,8 +9,9 @@ import type { DeletionRequest } from './deletion';
 
 afterEach(() => invalidateToasts({}));
 
+const sentinel = '02468ace13579bdf02468ace13579bdf';
 const requests: DeletionRequest[] = [
-  { action: { kind: 'delete_sandbox', sandboxId: 'environment' }, key: 'first', accepted: true },
+  { action: { kind: 'delete_sandbox', sandboxId: sentinel }, key: 'first', accepted: true },
   { action: { kind: 'delete_agent', agentId: 'task' }, key: 'second', accepted: false },
   { action: { kind: 'remove_workspace', workspaceId: 'workspace' }, key: 'third', accepted: true },
 ];
@@ -65,9 +66,10 @@ it('keeps every mixed and unconfirmed request reachable with its original identi
       ),
     ).toBeVisible();
     const row = within(progress).getAllByRole('listitem')[index]!;
-    expect(within(row).getByRole('code')).toHaveTextContent(
-      ['environment', 'task', 'workspace'][index]!,
-    );
+    expect(progress.outerHTML).not.toContain(sentinel);
+    expect(
+      within(row).getByText(`${['Sandbox', 'Agent', 'Workspace'][index]} ${index + 1}`),
+    ).toBeVisible();
     fireEvent.click(within(row).getByRole('button'));
     expect(select).toHaveBeenLastCalledWith(request);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();

@@ -159,7 +159,7 @@ operationsAccessibilityTest(
     const completed = {
       ...local.sandbox,
       id: 'sbx_completed',
-      status: 'retired',
+      status: 'retiring',
       name: 'Completed environment',
     };
     const stopped = {
@@ -179,6 +179,12 @@ operationsAccessibilityTest(
       },
     };
     await local.route(page, baseURL!);
+    let confirmCompletion = false;
+    await page.route(/\/api\/v1\/sandboxes(?:\?|$)/, (route) =>
+      route.fulfill({
+        json: { items: [local.sandbox, stopped, ...(confirmCompletion ? [] : [completed])] },
+      }),
+    );
     await page.addInitScript(
       (ids) => {
         for (const sandboxId of ids) {
@@ -198,7 +204,12 @@ operationsAccessibilityTest(
     for (const sandbox of [completed, stopped]) {
       await page.route(`**/api/v1/sandboxes/${sandbox.id}`, (route) => {
         expect(route.request().method()).toBe('GET');
-        return route.fulfill({ json: sandbox });
+        return route.fulfill({
+          json: {
+            ...sandbox,
+            status: sandbox === completed && confirmCompletion ? 'retired' : sandbox.status,
+          },
+        });
       });
       await page.route(`**/api/v1/sandboxes/${sandbox.id}/events**`, (route) => {
         expect(route.request().method()).toBe('GET');
@@ -210,17 +221,19 @@ operationsAccessibilityTest(
     const trigger = page
       .getByRole('list', { name: 'Current notifications' })
       .getByRole('button', { name: 'View status', exact: true });
+    const recovery = page.getByRole('button', { name: 'View deletion receipts', exact: true });
+    const focusTarget = page.viewportSize()?.width === 390 ? trigger : recovery;
     const progress = page.getByRole('dialog', { name: 'Deletion progress', exact: true });
+    await trigger.focus();
     for (const receipt of [
       { sandbox: completed, title: 'Sandbox deleted', dismiss: 'Done' },
       { sandbox: stopped, title: 'Sandbox deletion stopped', dismiss: 'Close' },
     ]) {
-      await trigger.press('Enter');
-      await progress
-        .getByRole('listitem')
-        .filter({ hasText: receipt.sandbox.id })
-        .getByRole('button')
-        .press('Enter');
+      await page.keyboard.press('Enter');
+      const row = progress.getByRole('listitem').filter({ hasText: receipt.sandbox.name });
+      await expect(row.getByText(receipt.sandbox.name, { exact: true })).toBeVisible();
+      confirmCompletion = true;
+      await row.getByRole('button').press('Enter');
       const dialog = page.getByRole('dialog', { name: receipt.title });
       await expect(dialog).toBeVisible();
       if (receipt.dismiss === 'Done') await dialog.getByText('Cleanup progress').press('Enter');
@@ -229,7 +242,7 @@ operationsAccessibilityTest(
         .getByRole('button', { name: receipt.dismiss })
         .press('Enter');
       await expect(dialog).toHaveCount(0);
-      await expect(trigger).toBeFocused();
+      await expect(focusTarget).toBeFocused();
     }
     expect(local.writes).toEqual([]);
     expect(local.unexpected).toEqual([]);

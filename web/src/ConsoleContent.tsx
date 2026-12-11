@@ -151,6 +151,7 @@ export function ConsoleContent({
     settlements,
     { view: routePath(route), environment: route.kind === 'sandbox', agentId: personalAgentId },
     authEpoch,
+    navigation,
   );
   const environments = useEnvironmentNavigation(
     navigation,

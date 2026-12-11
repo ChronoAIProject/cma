@@ -451,9 +451,9 @@ for (const width of [390, 1600]) {
         .getByRole('button', { name: 'View status', exact: true });
       await launcher.focus();
       for (const attempt of [1, 2, 3]) {
-        await launcher.press('Enter');
+        await page.keyboard.press('Enter');
         const queue = page.getByRole('dialog', { name: 'Deletion progress' });
-        const row = queue.getByRole('listitem').filter({ hasText: boundary.sandbox.id });
+        const row = queue.getByRole('listitem');
         await expect(row, `queue visit ${attempt}`).toContainText(
           attempt === 1
             ? 'Sandbox delete request accepted. Open the receipt to check the current cleanup status.'
@@ -465,7 +465,10 @@ for (const width of [390, 1600]) {
         await expect(receipt.getByRole('status')).toContainText(
           'Automatic cleanup stopped after repeated failures. Contact support with this request reference.',
         );
-        await expect(receipt.getByText(request.key, { exact: true })).toBeVisible();
+        const reference = receipt.getByText(request.key, { exact: true });
+        await expect(reference).toBeHidden();
+        await receipt.getByText('Technical details', { exact: true }).press('Enter');
+        await expect(reference).toBeVisible();
         await expect(receipt.getByText(/while deletion finishes/)).toHaveCount(0);
         if (attempt === 3) {
           boundary.sandbox = { ...boundary.sandbox, status: 'retired', lifecycle: undefined };
@@ -479,7 +482,9 @@ for (const width of [390, 1600]) {
           break;
         }
         await receipt.getByText('Close', { exact: true }).press('Enter');
-        await expect(launcher).toBeFocused();
+        await expect(
+          width === 390 ? launcher : page.getByRole('button', { name: 'View deletion receipts' }),
+        ).toBeFocused();
       }
       noEffects(boundary);
     });

@@ -13,6 +13,7 @@ import {
 import { RetiredAgentRow } from './PersonalAgentTree';
 import { Tree as NavigationTree } from '../ui/Tree';
 import { DeletionProgressList } from './DeletionProgressList';
+import deletionStyles from '../DeletionProgress.module.css';
 import { runtimeAttention, type RuntimeAttention } from './runtimeAttention';
 import { SkeletonRows } from '../ui/Skeleton';
 import type { AgentDetail, SandboxSummary } from '../api/types';
@@ -466,7 +467,13 @@ function ViewerNavigation({
         </TreeCreationScope>
       </div>
       {onViewAllDeletions && !sidebar?.collapsed ? (
-        <Button variant="ghost" size="sm" data-deletion-recovery onClick={onViewAllDeletions}>
+        <Button
+          variant="ghost"
+          size="sm"
+          placement={deletionStyles.control}
+          data-deletion-recovery
+          onClick={onViewAllDeletions}
+        >
           View deletion receipts
         </Button>
       ) : null}

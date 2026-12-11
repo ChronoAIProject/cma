@@ -1,5 +1,8 @@
-import { AsyncStatus } from '../ui/AsyncStatus';
-import { useState } from 'react';
+import { useId, useLayoutEffect, useMemo } from 'react';
+import { useQuerySession } from '../data/queryIdentity';
+import { invalidateToasts, publishToast, setToastScope } from '../state/toasts';
+import { deletionDisplayName } from '../deletionDisplayName';
+import styles from '../DeletionProgress.module.css';
 import type { SandboxSummary } from '../api/types';
 import {
   sandboxRetirementFailed,
@@ -23,8 +26,47 @@ function DeletionProgressRow({
   readonly sandbox: DeletingSandbox;
   readonly onViewStatus: (id: string) => void;
 }) {
-  const [copy, setCopy] = useState<'copied' | 'failed'>();
-  const name = sandbox.name.trim() || 'Sandbox';
+  const name = deletionDisplayName(sandbox.name, sandbox.id);
+  const copyAction = useId();
+  const { subject, epoch, ready, signal } = useQuerySession();
+  const scope = useMemo(
+    () => ({
+      viewerId: subject ?? null,
+      authEpoch: epoch,
+      resource: `agent-manager:deletion-reference:${copyAction}`,
+      stateRevision: JSON.stringify([sandbox.status, sandbox.unknown]),
+    }),
+    [subject, epoch, copyAction, sandbox.status, sandbox.unknown],
+  );
+  useLayoutEffect(() => {
+    if (!ready) return;
+    setToastScope(scope);
+    return () => invalidateToasts(scope);
+  }, [ready, scope]);
+  const copyReference = () => {
+    if (!ready || signal?.aborted) return;
+    void Promise.resolve()
+      .then(() => {
+        signal?.throwIfAborted();
+        return navigator.clipboard.writeText(sandbox.id);
+      })
+      .then(
+        () =>
+          publishToast({
+            id: scope.resource,
+            scope,
+            tone: 'success',
+            message: 'Support reference copied.',
+          }),
+        () =>
+          publishToast({
+            id: scope.resource,
+            scope,
+            tone: 'error',
+            message: 'Copy unavailable. Try again or contact support.',
+          }),
+      );
+  };
   const delayed = !sandbox.unknown && sandboxRetirementWaitExceeded(sandbox);
   const failed = !sandbox.unknown && sandboxRetirementFailed(sandbox);
   return (
@@ -32,9 +74,6 @@ function DeletionProgressRow({
       <span className="deletion-progress__name" title={name}>
         {name}
       </span>
-      <code className="deletion-progress__identifier" title={sandbox.id}>
-        {sandbox.id}
-      </code>
       <span className="deletion-progress__state">
         <IconWarningOutline16 />
         {sandbox.unknown
@@ -49,7 +88,7 @@ function DeletionProgressRow({
       </span>
       <p className="deletion-progress__note">
         {failed
-          ? 'Automatic cleanup stopped after repeated failures. Contact support with the Sandbox identifier.'
+          ? 'Automatic cleanup stopped after repeated failures. Copy the support reference when contacting support.'
           : delayed
             ? 'The expected deletion time has passed. Check status for the latest cleanup progress.'
             : 'Check status for cleanup progress.'}
@@ -57,6 +96,7 @@ function DeletionProgressRow({
       <div className="deletion-progress__actions">
         <Button
           size="sm"
+          placement={styles.control}
           aria-label={`View status for ${name}`}
           onClick={() => onViewStatus(sandbox.id)}
         >
@@ -65,26 +105,13 @@ function DeletionProgressRow({
         <Button
           size="sm"
           icon={<IconCopyOutline16 />}
-          aria-label={`Copy identifier for ${name}`}
-          title="Copy identifier"
-          onClick={() => {
-            void Promise.resolve()
-              .then(() => navigator.clipboard.writeText(sandbox.id))
-              .then(
-                () => setCopy('copied'),
-                () => setCopy('failed'),
-              );
-          }}
+          placement={`${styles.control} ${styles.iconControl}`}
+          aria-label={`Copy support reference for ${name}`}
+          title="Copy support reference"
+          disabled={!ready}
+          onClick={copyReference}
         />
       </div>
-      {copy === undefined ? null : (
-        <AsyncStatus as="p" live="polite" className="deletion-progress__feedback">
-          {copy === 'copied'
-            ? 'Identifier copied.'
-            : 'Copy unavailable. Select the full identifier below.'}
-        </AsyncStatus>
-      )}
-      {copy === 'failed' ? <code className="deletion-progress__full">{sandbox.id}</code> : null}
     </li>
   );
 }
