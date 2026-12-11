@@ -309,8 +309,10 @@ impl MongoNativeStartup {
 
     async fn start_background_sweep(&self) {
         self.control.background_sweep.store(true, Ordering::SeqCst);
-        advance_clock(30).await;
-        self.reconciler.run_due(self.now).await.unwrap();
+        // An earlier inspection can already have backed off these historical
+        // bindings. Drive a fresh binding page once every sibling is due.
+        advance_clock(300).await;
+        self.reconciler.settle_fixture_bindings().await.unwrap();
         assert!(self.is_held());
         assert!(self.control.other_settled.load(Ordering::SeqCst) >= 16);
     }
@@ -466,7 +468,13 @@ async fn startup_native_pool_drift_or_absence_preserves_retained_binding() {
             }
         }
         advance_clock(60).await;
-        fixture.reconciler.settle_fixture_bindings().await.unwrap();
+        let refusal = fixture
+            .reconciler
+            .settle_fixture_bindings()
+            .await
+            .unwrap_err();
+        assert!(matches!(refusal, SandboxStoreError::Unavailable(ref reason)
+            if reason.ends_with("native pool binding UID changed")));
         assert!(fixture.is_held());
         // Restore provider visibility of the original objects, not recreation.
         {
