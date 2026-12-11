@@ -42,16 +42,18 @@ function mount(provider: AuthProvider) {
   );
 }
 
-async function fixture() {
+async function fixture(bound = false) {
   const current = vi.fn<AuthProvider['current']>().mockResolvedValue(owner('owner-a'));
   const provider: AuthProvider = { current, signIn: vi.fn(), signOut: vi.fn() };
+  const runtime = bound ? createReadRuntime() : undefined;
+  if (runtime) bindAuthRuntime(provider, runtime);
   const view = mount(provider);
   await act(async () => {});
   const held = deferred();
   current.mockReturnValueOnce(held.promise);
-  await hint('focus');
+  await hint(bound ? 'online' : 'focus');
   expect(current).toHaveBeenCalledTimes(2);
-  return { current, provider, view, held };
+  return { current, provider, view, held, runtime };
 }
 
 async function hint(event: string) {
@@ -259,21 +261,30 @@ it('does not let a queued navigation restart silent sign-in after explicit sign-
   expect(screen.getByText('anonymous')).toBeInTheDocument();
 });
 
-it('discards an in-flight identity reply when another tab signs out', async () => {
-  const { current, held } = await fixture();
-  expect(screen.getByText('owner-a')).toBeInTheDocument();
+it.each(['standalone', 'shared'] as const)(
+  'discards an in-flight identity reply when another tab signs out with %s reads',
+  async (reader) => {
+    const { current, held, runtime, view } = await fixture(reader === 'shared');
+    try {
+      expect(screen.getByText('owner-a')).toBeInTheDocument();
 
-  window.localStorage.setItem(SIGN_OUT_NOTICE_KEY, crypto.randomUUID());
-  fireEvent(window, new StorageEvent('storage', { key: SIGN_OUT_NOTICE_KEY }));
-  expect(screen.getByText('anonymous')).toBeInTheDocument();
-  expect(screen.getByLabelText('sign-out notice')).toHaveTextContent('received');
-  expect(screen.getByLabelText('session reads')).toHaveTextContent('paused');
+      window.localStorage.setItem(SIGN_OUT_NOTICE_KEY, crypto.randomUUID());
+      fireEvent(window, new StorageEvent('storage', { key: SIGN_OUT_NOTICE_KEY }));
+      expect(screen.getByText('anonymous')).toBeInTheDocument();
+      expect(screen.getByLabelText('sign-out notice')).toHaveTextContent('received');
+      expect(screen.getByLabelText('session reads')).toHaveTextContent('paused');
+      if (runtime) expect(current.mock.calls[1]?.[0]?.aborted).toBe(true);
 
-  await act(async () => held.resolve(owner('owner-a')));
-  await hint('focus');
-  expect(screen.queryByText('owner-a')).not.toBeInTheDocument();
-  expect(current).toHaveBeenCalledTimes(2);
-});
+      await act(async () => held.resolve(owner('owner-a')));
+      await hint('focus');
+      expect(screen.queryByText('owner-a')).not.toBeInTheDocument();
+      expect(current).toHaveBeenCalledTimes(2);
+    } finally {
+      view.unmount();
+      runtime?.queryClient.clear();
+    }
+  },
+);
 
 it('hides the saved page until its restored session has been verified', async () => {
   const current = vi.fn<AuthProvider['current']>().mockResolvedValueOnce(owner('owner-a'));
