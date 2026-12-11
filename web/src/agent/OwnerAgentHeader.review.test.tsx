@@ -76,6 +76,7 @@ it('keeps focus as configuration restrictions change and explains each reported 
         }}
         readOnly={false}
         requestPending={requestPending}
+        parentSandbox={{ ...AGENT_DETAIL.sandbox, status: status === 'paused' ? 'paused' : 'active' }}
         historyIncomplete={historyIncomplete}
         title="Task"
         status={status}

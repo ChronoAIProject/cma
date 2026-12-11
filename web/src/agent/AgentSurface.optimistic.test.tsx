@@ -53,11 +53,11 @@ it('keeps idle input in one ordinary bubble through queued discovery and its own
   await act(async () => h.durable(1, { type: 'turn_started', turn_sequence: 1 }, binding));
   expect(document.querySelector('.queued-messages')).toBeNull();
   expect(bubbles('Immediate local message')).toHaveLength(1);
+  const nextReads = h.listQueued.mock.calls.length;
   await act(async () => {
     h.durable(2, { type: 'message', role: 'user', content: 'Immediate local message' });
     h.durable(3, { type: 'turn_completed', turn_sequence: 1 });
   });
-  const nextReads = h.listQueued.mock.calls.length;
   await waitFor(() => expect(h.listQueued.mock.calls.length).toBeGreaterThan(nextReads));
   expect(document.querySelector('.queued-messages')).toBeNull();
   expect(bubbles('Immediate local message')).toHaveLength(1);
@@ -286,7 +286,7 @@ it('retains two separately accepted identical messages until their own command a
   expect(h.post).toHaveBeenCalledTimes(2);
   const next = deferred<Response>();
   h.post.mockReturnValueOnce(next.promise);
-  fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), {
+  fireEvent.change(await screen.findByRole('textbox', { name: 'Message' }), {
     target: { value: 'After reload' },
   });
   await waitFor(() => expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled());

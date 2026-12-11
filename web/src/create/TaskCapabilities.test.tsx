@@ -1,5 +1,5 @@
 import { AVAILABLE_CAPACITY } from '../test/capacity';
-import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { unavailableClient, type CmaWebClient } from '../api/client';
 import { useTaskExperience } from '../taskExperience';
@@ -31,9 +31,14 @@ function pendingPolicy() {
     readTaskRepositorySupport: async () => true,
     createAgentLifecycle: vi.fn(),
   };
+  async function waitForRequest(index: number) {
+    await waitFor(() => expect(requests[index]).toBeDefined());
+    return requests[index]!;
+  }
   const settle = async (index: number, admitted: boolean, account = 'owner') => {
+    const request = await waitForRequest(index);
     await act(async () =>
-      requests[index]!.resolve({
+      request.resolve({
         object: 'cma.ui.task_experience',
         schema_version: 1,
         account_id: account,
@@ -47,7 +52,7 @@ function pendingPolicy() {
       }),
     );
   };
-  return { client, read, requests, settle };
+  return { client, read, waitForRequest, settle };
 }
 
 function noFallback() {
@@ -81,13 +86,30 @@ it.each(['focus', 'visibilitychange', 'online'])(
     const policy = pendingPolicy();
     draw(policy.client);
     await policy.settle(0, true);
-    fireEvent(
-      event === 'visibilitychange' ? document : window,
-      new Event(event, { bubbles: true }),
-    );
-    expect(policy.read).toHaveBeenCalledTimes(2);
+    if (event === 'visibilitychange') {
+      const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+      fireEvent(document, new Event('visibilitychange', { bubbles: true }));
+      visibility.mockReturnValue('visible');
+      fireEvent(document, new Event('visibilitychange', { bubbles: true }));
+      visibility.mockRestore();
+    } else if (event === 'online') {
+      fireEvent(window, new Event('online'));
+      expect(policy.read).toHaveBeenCalledOnce();
+      expect(screen.getByRole('button', { name: 'Start task' })).toBeEnabled();
+      fireEvent(window, new Event('offline'));
+      expect(screen.getByRole('button', { name: 'Start task' })).toBeDisabled();
+      fireEvent(window, new Event('online'));
+    } else {
+      fireEvent.focus(window);
+    }
+    await waitFor(() => expect(policy.read).toHaveBeenCalledTimes(2));
     noFallback();
-    expect(screen.getByRole('button', { name: 'Start task' })).toBeEnabled();
+    if (event === 'online') {
+      expect(screen.getByRole('textbox', { name: 'Your task' })).toHaveValue('Keep this task');
+      expect(screen.getByRole('button', { name: 'Start task' })).toBeDisabled();
+    } else {
+      expect(screen.getByRole('button', { name: 'Start task' })).toBeEnabled();
+    }
     await policy.settle(1, false);
     expect(screen.getByText(unavailable)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'New agent' })).toBeInTheDocument();
@@ -102,14 +124,16 @@ it.each(['denied', 'failed', 'wrong account', 'absent reader'])(
     draw(
       outcome === 'absent reader' ? { ...policy.client, taskExperience: undefined } : policy.client,
     );
-    if (outcome === 'failed')
-      await act(async () => policy.requests[0]!.reject(new Error('Unavailable')));
-    else if (outcome !== 'absent reader')
+    if (outcome === 'failed') {
+      const request = await policy.waitForRequest(0);
+      await act(async () => request.reject(new Error('Unavailable')));
+    } else if (outcome !== 'absent reader') {
       await policy.settle(
         0,
         outcome === 'wrong account',
         outcome === 'wrong account' ? 'other' : 'owner',
       );
+    }
     expect(screen.getByText(unavailable)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'New agent' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Start task' })).toBeDisabled();
@@ -122,7 +146,8 @@ it('fails closed when a refresh fails after an admitted result', async () => {
   await policy.settle(0, true);
   fireEvent.focus(window);
   noFallback();
-  await act(async () => policy.requests[1]!.reject(new Error('Read failed')));
+  const request = await policy.waitForRequest(1);
+  await act(async () => request.reject(new Error('Read failed')));
   expect(screen.getByText(unavailable)).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Start task' })).toBeDisabled();
 });
@@ -132,6 +157,7 @@ it('invalidates offline capabilities without misleading fallback copy and waits 
   draw(policy.client);
   await policy.settle(0, true);
   fireEvent.focus(window);
+  await policy.waitForRequest(1);
   vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
   fireEvent(window, new Event('offline'));
   noFallback();
@@ -166,6 +192,7 @@ it.each(['client', 'account'])(
     expect(view.result.current.task_home_admission).toBe(false);
     await first.settle(0, true);
     fireEvent.focus(window);
+    await first.waitForRequest(1);
     expect(view.result.current.suggested_followup_admission).toBe(true);
     expect(view.result.current.desktop_enable).toBe(true);
     const boundary = seen.length;
@@ -209,6 +236,10 @@ it('keeps creation and repository checking out of the visible layout while prese
   );
   await policy.settle(0, true);
   expect(screen.getByRole('button', { name: 'Start task' })).toBeDisabled();
+  await waitFor(() => {
+    expect(creation).toBeDefined();
+    expect(repository).toBeDefined();
+  });
   await act(async () => {
     creation(true);
     repository(true);

@@ -394,7 +394,7 @@ it.each([false, true])(
       wrapper: auth.Wrapper,
     });
     await act(() => vi.advanceTimersByTimeAsync(0));
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
     expect(view.result.current.state).toMatchObject({ status: 'ready', pollError: true });
     expect(readWorkspace).toHaveBeenCalledTimes(2);
     await act(async () => fireEvent.focus(window));

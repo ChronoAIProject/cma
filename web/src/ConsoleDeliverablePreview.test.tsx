@@ -62,6 +62,12 @@ it.each([1440, 390, 320])(
         );
       },
     });
+    vi.spyOn(sdk.resourceAccess, 'effective').mockResolvedValue({
+      capabilities: ['view_details'],
+      owner: { kind: 'person', is_current_person: true },
+      policy_revision: 1,
+      revalidate_at: new Date(Date.now() + 50_000).toISOString(),
+    });
     const turn = AGENT_TRANSCRIPT.turns[0]!;
     const client = agentClient({
       resourceViews: sdk,

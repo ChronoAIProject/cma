@@ -171,30 +171,24 @@ function interruptedDesktop() {
     ['agent_startup', 'ready'],
   ] as const;
   const events = advances.map(([phase, status], index) => ({
-    seq: index + 1,
+    sequence: index + 1,
     phase,
     status,
-    detail: phase,
+    message: phase,
     occurred_at: queued.accepted_at!,
   }));
   const refused = () =>
-    new Response(JSON.stringify({ status: 503, code: 'store_failed', retryable: false }), {
-      status: 503,
-      headers: { 'Retry-After': '3' },
-    });
-  const complete = () => new Response(JSON.stringify({ ...queued, status: 'succeeded', events }));
+    Response.json(
+      { status: 503, code: 'store_failed', retryable: false },
+      { status: 503, headers: { 'Retry-After': '3' } },
+    );
+  const complete = () => Response.json({ ...queued, status: 'succeeded', events });
   const fetcher = vi
-    .fn()
-    .mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          ...queued,
-          phase: 'key_scope_ready',
-          events: events.slice(0, 3),
-        }),
-      ),
+    .fn<typeof fetch>()
+    .mockImplementationOnce(async () =>
+      Response.json({ ...queued, phase: 'key_scope_ready', events: events.slice(0, 3) }),
     )
-    .mockResolvedValueOnce(refused())
+    .mockImplementationOnce(async () => refused())
     .mockImplementation(async () => complete());
   vi.stubGlobal('fetch', fetcher);
   const client = createRestWebClient(createClient({ baseUrl: 'https://cma.test' }));
@@ -235,7 +229,10 @@ it('resumes Shared Desktop setup after a fresh authorized read and coalesces a r
   await advance(0);
   fireEvent.click(retrySetup());
   expect(h.fetcher).toHaveBeenCalledTimes(3);
-  expect(h.fetcher.mock.calls[2]?.[0]).toBe('/api/agent-manager/v1/agent-lifecycle/operation-one');
+  expect(String(h.fetcher.mock.calls[2]?.[0])).toBe(
+    'https://cma.test/api/agent-manager/v1/agent-lifecycle/operation-one',
+  );
+  expect(h.fetcher.mock.calls[2]?.[1]?.method).toBe('GET');
   await act(async () => finish(h.complete()));
   for (const label of ['Sandbox', 'Service access', 'Workspace', 'Agent startup'])
     expect(setupStep(label)).toHaveTextContent('Ready');
