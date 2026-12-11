@@ -1,6 +1,7 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { useCallback, useState, type ReactNode } from 'react';
 import { isServiceDenial, useServiceSession } from '../data/services/adapter';
+import { evaluateAccessGate, type AccessObservation } from '../auth/accessGate';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { DocumentTitleScope, useDocumentTitle } from '../ui/useDocumentTitle';
@@ -73,14 +74,22 @@ export function ServicePage({
       } else if (observed.error) {
         setState({
           ...state,
-          error: observed.error instanceof Error ? observed.error.message : 'Service unavailable.',
+          error: 'Event Gateway could not be checked. Try again.',
         });
       } else if (observed.data) {
         setState({ scope, session: observed.data, confirmedFor: scope });
       }
     }
   }
-  const withheld = !observed.ready || state.confirmedFor !== scope;
+  let observation: AccessObservation = { kind: 'pending' };
+  if (state.refusedFor === scope && state.anonymous) observation = { kind: 'refused', status: 401 };
+  if (state.refusedFor === scope && state.forbidden) observation = { kind: 'refused', status: 403 };
+  if (!refusedFor(state, scope)) {
+    if (observed.ready && state.confirmedFor === scope) observation = { kind: 'granted' };
+    else if (state.error) observation = { kind: 'failed' };
+  }
+  const gate = evaluateAccessGate({ account: observation }, Date.now());
+  const withheld = !gate.canRead;
   useDocumentTitle(name, withheld ? 'task' : 'inherit');
   const notice = state.error ? (
     <Alert
@@ -102,14 +111,14 @@ export function ServicePage({
   const status = (
     <>
       {notice}
-      {signedOutOfGateway ? (
+      {gate.state === 'sign_in_required' ? (
         <section className="service-panel">
           <p>Sign in with NyxID to open {name}.</p>
           <a className="service-link" href="/auth/login?return_to=%2Fevent-gateway">
             Sign in with NyxID
           </a>
         </section>
-      ) : state.forbidden && state.refusedFor === scope ? (
+      ) : gate.state === 'forbidden' ? (
         // The alert is the whole answer; a panel around it would draw a second edge.
         <section className="service-forbidden">
           <Alert

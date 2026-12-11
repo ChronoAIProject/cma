@@ -32,7 +32,7 @@ import { consoleLinks } from './ConsoleLinks';
 import { ShellCommandMenu } from './shell/ShellCommandMenu';
 import { ConsoleNotices, NotFoundView, UnavailableView, useConsoleTitle } from './ConsoleViews';
 import { ConsoleLanding } from './ConsoleLanding';
-import { consoleCreationAccess } from './ConsoleCreationAccess';
+import { managerAccess } from './auth/accessPolicy';
 import { useTaskPreparationHandoff } from './preparation/TaskPreparationHandoff';
 import { openingPreparationFallback } from './preparation/OpeningPreparation';
 import './Console.css';
@@ -135,8 +135,9 @@ export function ConsoleContent({
     if (!accessUncertain && agent.state.status === 'ready')
       agent.state.v2?.journal.reconcileDraft();
   }, [accessUncertain, agent.state, draft.recoveryBlocked]);
-  const { canStartNewAgent, canCreateInScope, newAgentUnavailable, permissions } =
-    consoleCreationAccess(user, navigationScope, scopeReady, accessUncertain, Boolean(onCreate));
+  const creationScope = { epoch: authEpoch, navigationScope, scopeReady, accessUncertain };
+  const creationAccess = managerAccess(user, creationScope, onCreate !== undefined);
+  const { canStartNewAgent, canCreateInScope, newAgentUnavailable, permissions } = creationAccess;
   const actions = useResourceActions(
     client,
     (target) => {

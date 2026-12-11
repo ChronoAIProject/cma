@@ -3,6 +3,7 @@ import { useContext, useState, type ReactNode } from 'react';
 import { BotManagement, canManageBots } from '../BotManagement';
 import { useCmaClient } from '../api/context';
 import { useAuth } from '../auth/context';
+import { useAccessGate } from '../auth/useAccessGate';
 import { IdentityError } from '../auth/IdentityNotice';
 import { ShellLoading } from '../ui/Skeleton';
 import { SignInLanding } from '../landing/SignInLanding';
@@ -36,6 +37,7 @@ export function EventGatewayPortal({
   readonly onSidebarCollapsedChange: (collapsed: boolean) => void;
 }) {
   const { state, signIn, explicitlySignedOut } = useAuth();
+  const gate = useAccessGate();
   const client = useCmaClient();
   const authority = useContext(QueryIdentity);
   const consumers = isBotRoute(route);
@@ -45,7 +47,8 @@ export function EventGatewayPortal({
   );
   if (!consumers && !visitedChannels) setVisitedChannels(true);
   if (consumers && consumerRoute !== route) setConsumerRoute(route);
-  const canManage = state.status === 'authenticated' && canManageBots(state.user, client);
+  const canManage =
+    gate.canAct && state.status === 'authenticated' && canManageBots(state.user, client);
   const navigation = (selected: 'channels' | 'consumers', channels?: ReactNode) => (
     <nav className="gateway-navigation" aria-label="Event Gateway navigation">
       <div className="navigation-filters">
@@ -93,7 +96,7 @@ export function EventGatewayPortal({
       {content}
     </PortalFrame>
   );
-  if (explicitlySignedOut || state.status === 'anonymous') {
+  if (explicitlySignedOut || gate.state === 'sign_in_required') {
     return (
       <ServiceBody visible={visible}>
         <RouteBoundary route={route} observeArrival={visible}>

@@ -4,6 +4,7 @@ import { useAgentAccess } from './agentAccess';
 import { useOwnerViews } from './retainedOwnerViews';
 import { useOpeningPreparation } from '../agent/useOpeningPreparation';
 import { useIdentityUncertain } from '../auth/context';
+import { observedAccess } from '../auth/accessPolicy';
 import { parseRoute, type AppRouter } from '../routing/routes';
 
 /** Keep personal routing and retained origin data inside the same access boundary. */
@@ -18,9 +19,8 @@ export function useConsoleAgentAccess(
   const ownerViews = useOwnerViews();
   const authority = useMemo(() => ({ client, authEpoch }), [client, authEpoch]);
   const agentAccess = useAgentAccess(client.resourceViews, agentId, viewerId, authority);
-  const denied =
-    agentAccess.state.status === 'error' &&
-    (agentAccess.state.httpStatus === 403 || agentAccess.state.httpStatus === 404);
+  const gate = observedAccess(agentAccess.state);
+  const denied = gate.state === 'forbidden' || gate.reason === 'missing';
   const identityUncertain = useIdentityUncertain();
   const mayRedirect = visible && !identityUncertain;
   useEffect(() => {

@@ -3,6 +3,7 @@ import { Console } from './Console';
 import { Operations } from './ConsolePages';
 import { ConnectionReturnPage } from './connections/ConnectionReturnPage';
 import { useAuth } from './auth/context';
+import { useAccessGate } from './auth/useAccessGate';
 import { ShellLoading } from './ui/Skeleton';
 import { SignInLanding } from './landing/SignInLanding';
 import { legalTermsOf, type LegalTerms } from './auth/types';
@@ -53,7 +54,7 @@ const QueryDevtools =
 
 export function App() {
   const browserRouter = useAppRouter();
-  const { state: identity } = useAuth();
+  const { state: identity, explicitlySignedOut } = useAuth();
   const identityScope =
     identity.status === 'authenticated'
       ? JSON.stringify([
@@ -61,9 +62,11 @@ export function App() {
           identity.user.visitor,
           [...identity.user.capabilities].sort(),
         ])
-      : identity.status;
+      : identity.status === 'anonymous' || explicitlySignedOut
+        ? 'anonymous'
+        : undefined;
   const [scope, setScope] = useState({ identity: identityScope, epoch: 0 });
-  if (scope.identity !== identityScope)
+  if (identityScope !== undefined && scope.identity !== identityScope)
     setScope({ identity: identityScope, epoch: scope.epoch + 1 });
   return (
     <QueryIdentityProvider epoch={scope.epoch}>
@@ -291,7 +294,8 @@ function AppContent({
 }
 function HomeLanding() {
   const { state, signIn } = useAuth();
-  if (state.status === 'checking') return <RouteLoading label="Loading" />;
+  const gate = useAccessGate();
+  if (gate.state === 'checking') return <RouteLoading label="Loading" />;
   return (
     <SignInLanding legalTerms={legalTermsOf(state)} onSignIn={() => signIn('/agent-manager')} />
   );
@@ -312,6 +316,7 @@ function AgentApp({
   readonly onServiceNavigate?: (route: AppRoute) => void;
 }) {
   const { state, signIn, signOut } = useAuth();
+  const gate = useAccessGate();
   const client = useCmaClient();
   const creation = useCreationClient();
   const publicClient = usePublicClient();
@@ -347,7 +352,7 @@ function AgentApp({
     );
   }
 
-  if (state.status === 'checking') {
+  if (gate.state === 'checking' || state.status === 'checking') {
     return <ShellLoading label="Signing you in" />;
   }
   if (state.status === 'error') return <IdentityError state={state} />;

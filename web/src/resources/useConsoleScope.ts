@@ -3,6 +3,7 @@ import { routePath, type AppRoute } from '../routing/routes';
 import type { ResourceViewsClient } from './client';
 import { scopeValue } from './scope';
 import { useEffectiveResourceAccess } from '../data/resourceAccess';
+import { observedAccess } from '../auth/accessPolicy';
 
 /** Reloads derive resource scope from current authority, never from browser storage. */
 export function useConsoleScope(
@@ -41,6 +42,7 @@ export function useConsoleScope(
     });
   }
   const current = useEffectiveResourceAccess(client, targetKind, targetId, !selection.explicit);
+  const gate = observedAccess(current.state, current.refreshing);
   const access = current.state.status === 'ready' ? current.state.value : undefined;
   const owner = access?.capabilities.includes('view_details') ? access.owner : undefined;
   const resolved =
@@ -70,6 +72,6 @@ export function useConsoleScope(
       client === undefined ||
       targetKind === undefined ||
       selection.explicit ||
-      (current.state.status === 'ready' && resolved !== undefined),
+      (gate.canAct && resolved !== undefined),
   };
 }
