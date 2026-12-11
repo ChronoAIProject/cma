@@ -65,7 +65,7 @@ fn stat(
 }
 
 #[test]
-fn session_fallback_requires_all_remaining_processes_to_be_attributed() {
+fn namespace_absence_requires_all_remaining_processes_to_be_attributed() {
     let record = |pid, parent, session, start| {
         parse_stat(
             pid,
@@ -78,33 +78,33 @@ fn session_fallback_requires_all_remaining_processes_to_be_attributed() {
     let sibling_child = record(6, 5, 5, 101);
     let mut live = BTreeMap::from([(1, supervisor), (5, sibling), (6, sibling_child)]);
     let siblings = [(5, 100)];
-    assert!(verify_fallback_absence(&live, 1, &siblings, never_relay).is_ok());
+    assert!(verify_absence_since(&live, 1, &siblings, &BTreeSet::new(), never_relay).is_ok());
 
     // Another slot's detached descendant is attributable while its ancestry
     // reaches a verified sibling. A recycled parent cannot establish custody.
     live.insert(7, record(7, 6, 7, 102));
-    assert!(verify_fallback_absence(&live, 1, &siblings, never_relay).is_ok());
+    assert!(verify_absence_since(&live, 1, &siblings, &BTreeSet::new(), never_relay).is_ok());
     live.insert(6, record(6, 5, 5, 103));
-    assert!(verify_fallback_absence(&live, 1, &siblings, never_relay).is_err());
+    assert!(verify_absence_since(&live, 1, &siblings, &BTreeSet::new(), never_relay).is_err());
     live.remove(&7);
 
     // An unconfirmed leader never supplies authority over the process now
     // occupying its PID. Only an independently captured sibling can explain it.
-    assert!(verify_fallback_absence(&live, 1, &[], never_relay).is_err());
-    assert!(verify_fallback_absence(&live, 1, &[(5, 99)], never_relay).is_err());
-    assert!(verify_fallback_absence(&live, 1, &[(5, 100)], never_relay).is_ok());
+    assert!(verify_absence_since(&live, 1, &[], &BTreeSet::new(), never_relay).is_err());
+    assert!(verify_absence_since(&live, 1, &[(5, 99)], &BTreeSet::new(), never_relay).is_err());
+    assert!(verify_absence_since(&live, 1, &[(5, 100)], &BTreeSet::new(), never_relay).is_ok());
 
     // A detached child is still live after its original session leader exits.
     live.insert(8, record(8, 1, 8, 104));
-    assert!(verify_fallback_absence(&live, 1, &siblings, never_relay).is_err());
+    assert!(verify_absence_since(&live, 1, &siblings, &BTreeSet::new(), never_relay).is_err());
     live.remove(&8);
-    assert!(verify_fallback_absence(&live, 1, &siblings, never_relay).is_ok());
+    assert!(verify_absence_since(&live, 1, &siblings, &BTreeSet::new(), never_relay).is_ok());
 
     // A later scan may expose the child only after it loses its original parent.
     live.insert(8, record(8, 1, 8, 104));
-    assert!(verify_fallback_absence(&live, 1, &siblings, never_relay).is_err());
+    assert!(verify_absence_since(&live, 1, &siblings, &BTreeSet::new(), never_relay).is_err());
     live.remove(&8);
-    assert!(verify_fallback_absence(&live, 1, &[(5, 99)], never_relay).is_err());
+    assert!(verify_absence_since(&live, 1, &[(5, 99)], &BTreeSet::new(), never_relay).is_err());
 }
 
 fn never_relay(_pid: i32) -> Result<bool, String> {
@@ -123,8 +123,6 @@ fn setup_absence_exempts_only_exact_preexisting_identities() {
         verify_absence_since(&table, 1, &[], &preexisting, never_relay),
         Ok(())
     );
-    // The Agent stop path records no identities and still refuses the daemon.
-    assert!(verify_fallback_absence(&table, 1, &[], never_relay).is_err());
     assert!(verify_absence_since(&table, 1, &[], &BTreeSet::new(), never_relay).is_err());
 
     // A process reusing the daemon's PID after it exited is a new writer.
@@ -224,63 +222,78 @@ fn with_exec_relay() -> (BTreeMap<i32, ProcessRecord>, [(i32, u64); 1]) {
 }
 
 #[test]
-fn session_fallback_exempts_a_verified_nonwriting_relay() {
+fn namespace_absence_exempts_a_verified_nonwriting_relay() {
     let (live, siblings) = with_exec_relay();
     let mut inspected = Vec::new();
     let relay = |pid: i32| -> Result<bool, String> {
         inspected.push(pid);
         Ok(pid == RELAY)
     };
-    assert_eq!(verify_fallback_absence(&live, 1, &siblings, relay), Ok(()));
+    assert_eq!(
+        verify_absence_since(&live, 1, &siblings, &BTreeSet::new(), relay),
+        Ok(())
+    );
     // Attributed processes are never inspected.
     assert_eq!(inspected, [RELAY]);
     // The same process is a writer unless it is proved to be the relay.
-    assert!(verify_fallback_absence(&live, 1, &siblings, never_relay).is_err());
+    assert!(verify_absence_since(&live, 1, &siblings, &BTreeSet::new(), never_relay).is_err());
 }
 
 #[test]
-fn session_fallback_refuses_unattributed_writers_beside_the_relay() {
+fn namespace_absence_refuses_unattributed_writers_beside_the_relay() {
     let (mut live, siblings) = with_exec_relay();
     let relay = |pid: i32| -> Result<bool, String> { Ok(pid == RELAY) };
     // A parentless process and one with a visible parent.
     for (writer, parent) in [(31, 0), (32, 1)] {
         live.insert(writer, live_record(writer, parent, writer, 201));
-        assert!(verify_fallback_absence(&live, 1, &siblings, relay).is_err());
+        assert!(verify_absence_since(&live, 1, &siblings, &BTreeSet::new(), relay).is_err());
         live.remove(&writer);
     }
-    assert_eq!(verify_fallback_absence(&live, 1, &siblings, relay), Ok(()));
+    assert_eq!(
+        verify_absence_since(&live, 1, &siblings, &BTreeSet::new(), relay),
+        Ok(())
+    );
 }
 
 #[test]
-fn session_fallback_exempts_a_parented_relay_but_not_a_relay_child() {
+fn namespace_absence_exempts_a_parented_relay_but_not_a_relay_child() {
     let (mut live, siblings) = with_exec_relay();
     let relays = |pid: i32| -> Result<bool, String> { Ok(matches!(pid, RELAY | 32)) };
     // As in `require_no_other_processes`, a verified relay is exempt even
     // when its parent is visible.
     live.insert(32, live_record(32, 1, 32, 202));
-    assert_eq!(verify_fallback_absence(&live, 1, &siblings, relays), Ok(()));
+    assert_eq!(
+        verify_absence_since(&live, 1, &siblings, &BTreeSet::new(), relays),
+        Ok(())
+    );
     // A non-relay process spawned by either relay is still a writer.
     for (child, parent) in [(31, RELAY), (33, 32)] {
         live.insert(child, live_record(child, parent, parent, 203));
-        assert!(verify_fallback_absence(&live, 1, &siblings, relays).is_err());
+        assert!(verify_absence_since(&live, 1, &siblings, &BTreeSet::new(), relays).is_err());
         live.remove(&child);
     }
-    assert_eq!(verify_fallback_absence(&live, 1, &siblings, relays), Ok(()));
+    assert_eq!(
+        verify_absence_since(&live, 1, &siblings, &BTreeSet::new(), relays),
+        Ok(())
+    );
 }
 
 #[test]
-fn session_fallback_fails_closed_when_relay_inspection_fails() {
+fn namespace_absence_fails_closed_when_relay_inspection_fails() {
     let (mut live, siblings) = with_exec_relay();
     let failed = |_pid: i32| -> Result<bool, String> {
         Err("inspect potential control relay: Permission denied".into())
     };
     assert_eq!(
-        verify_fallback_absence(&live, 1, &siblings, failed),
+        verify_absence_since(&live, 1, &siblings, &BTreeSet::new(), failed),
         Err("inspect potential control relay: Permission denied".to_string())
     );
     // An exited relay needs no inspection.
     live.get_mut(&RELAY).unwrap().state = 'Z';
-    assert_eq!(verify_fallback_absence(&live, 1, &siblings, failed), Ok(()));
+    assert_eq!(
+        verify_absence_since(&live, 1, &siblings, &BTreeSet::new(), failed),
+        Ok(())
+    );
 }
 
 #[test]
@@ -348,81 +361,16 @@ fn workspace_recovery_refuses_descendants_siblings_and_stopped_writers() {
 }
 
 #[test]
-fn slot_live_members_includes_detached_descendants_and_excludes_siblings() {
+fn namespace_absence_attributes_a_reparented_child_of_a_sibling_session() {
     let table = BTreeMap::from([
-        (1, live_record(1, 0, 1, 1)),
-        (10, live_record(10, 1, 10, 10)),
-        // Target slot leader + same-session helper + detached PTY shell + nested child +
-        // reparented member sharing the detached session.
-        (100, live_record(100, 10, 100, 1000)),
-        (101, live_record(101, 100, 100, 1001)),
-        (102, live_record(102, 101, 102, 1002)),
-        (103, live_record(103, 102, 102, 1003)),
-        (104, live_record(104, 1, 102, 1004)),
-        (105, live_record(105, 104, 105, 1005)),
-        // Sibling slot started after target slot, plus its own detached child and a relay.
-        (200, live_record(200, 10, 200, 1010)),
-        (201, live_record(201, 200, 201, 1011)),
-        (RELAY, live_record(RELAY, 0, RELAY, 1020)),
-    ]);
-    let verified = BTreeSet::from([(100, 1000)]);
-    let (leader_present, members) = slot_live_members(&table, 100, 1000, false, &verified).unwrap();
-    assert!(leader_present);
-    let pids: Vec<i32> = members.iter().map(|(pid, _)| *pid).collect();
-    assert_eq!(pids, vec![100, 101, 102, 103, 104, 105]);
-}
-
-#[test]
-fn slot_live_members_tracks_reparented_verified_detached_child_after_root_exits() {
-    // Iteration 2: root 100 exited after SIGTERM; previously verified detached shell 102
-    // was reparented to PID 1 and spawned a new child 106 before SIGKILL.
-    let table = BTreeMap::from([
-        (1, live_record(1, 0, 1, 1)),
-        (10, live_record(10, 1, 10, 10)),
-        (102, live_record(102, 1, 102, 1002)),
-        (106, live_record(106, 102, 102, 1006)),
-        (200, live_record(200, 10, 200, 1010)),
-    ]);
-    let verified = BTreeSet::from([(100, 1000), (102, 1002)]);
-    let (leader_present, members) = slot_live_members(&table, 100, 1000, false, &verified).unwrap();
-    assert!(!leader_present);
-    let pids: Vec<i32> = members.iter().map(|(pid, _)| *pid).collect();
-    assert_eq!(pids, vec![102, 106]);
-}
-
-#[test]
-fn slot_live_members_ignores_recycled_parent_and_rejects_invalid_identities() {
-    // Recycled parent (started=1050 > child started=1002) cannot claim an older process.
-    let mut table = BTreeMap::from([
-        (1, live_record(1, 0, 1, 1)),
-        (100, live_record(100, 1, 100, 1000)),
-        (101, live_record(101, 100, 100, 1050)),
-        (102, live_record(102, 101, 102, 1002)),
-    ]);
-    let verified = BTreeSet::from([(100, 1000)]);
-    let (_, members) = slot_live_members(&table, 100, 1000, false, &verified).unwrap();
-    let pids: Vec<i32> = members.iter().map(|(pid, _)| *pid).collect();
-    assert_eq!(pids, vec![100, 101]);
-
-    // Contradictory process group (pgid == root outside root's session) still fails closed.
-    table.insert(
-        103,
-        parse_stat(103, &stat(103, "escaped", 'S', 1, 100, 103, 1060)).unwrap(),
-    );
-    assert_eq!(
-        slot_live_members(&table, 100, 1000, false, &verified).unwrap_err(),
-        "slot process escaped its verified session"
-    );
-
-    // Sibling detached session with reparented child remains attributable during fallback scan.
-    let fallback_table = BTreeMap::from([
         (1, live_record(1, 0, 1, 1)),
         (5, live_record(5, 1, 5, 100)),
         (7, live_record(7, 5, 7, 102)),
         (9, live_record(9, 1, 7, 104)),
     ]);
+    let siblings = [(5, 100)];
     assert_eq!(
-        verify_fallback_absence(&fallback_table, 1, &[(5, 100)], never_relay),
+        verify_absence_since(&table, 1, &siblings, &BTreeSet::new(), never_relay),
         Ok(())
     );
 }

@@ -18,12 +18,6 @@ pub(super) struct ProcessRecord {
     pub started: u64,
 }
 
-#[cfg(any(target_os = "linux", test))]
-#[path = "slot_process_members.rs"]
-mod slot_process_members;
-#[cfg(any(target_os = "linux", test))]
-use slot_process_members::slot_live_members;
-
 #[cfg(target_os = "linux")]
 #[path = "slot_process_group.rs"]
 pub(crate) mod slot_process_group;
@@ -144,22 +138,12 @@ pub(crate) async fn verify_slot_namespace_absence(
     }
 }
 
+/// A process is exempt through `preexisting` only when both its PID and its
+/// kernel start time match, so a process that reuses a PID is still checked.
 /// `is_relay` decides whether a live process is the fixed non-writing control
 /// relay. Production passes `writer_control_relay::is_nonwriting_relay`.
 #[cfg(any(target_os = "linux", test))]
-pub(super) fn verify_fallback_absence(
-    table: &BTreeMap<i32, ProcessRecord>,
-    supervisor: i32,
-    siblings: &[(i32, u64)],
-    is_relay: impl FnMut(i32) -> Result<bool, String>,
-) -> Result<(), String> {
-    verify_absence_since(table, supervisor, siblings, &BTreeSet::new(), is_relay)
-}
-
-/// A process is exempt through `preexisting` only when both its PID and its
-/// kernel start time match, so a process that reuses a PID is still checked.
-#[cfg(any(target_os = "linux", test))]
-fn verify_absence_since(
+pub(super) fn verify_absence_since(
     table: &BTreeMap<i32, ProcessRecord>,
     supervisor: i32,
     siblings: &[(i32, u64)],

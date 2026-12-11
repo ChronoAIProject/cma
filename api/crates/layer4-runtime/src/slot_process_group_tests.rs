@@ -1,76 +1,52 @@
-use std::os::unix::process::CommandExt as _;
-use std::process::Stdio;
+use std::collections::BTreeMap;
+
+use layer3_adapter::{AgentLaunch, AgentSlot};
 
 use super::*;
-use crate::writer_fence::{ManagedChild, ManagedSpawnPermit};
 
-static SLOT_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
+/// A slot whose program leaves a writer in its own or a detached session,
+/// started through the bridge and therefore under a slot custodian.
 struct RunningSlot {
-    child: tokio::process::Child,
-    group: SlotProcessGroup,
+    bridge: Bridge,
     home: PathBuf,
-    _managed: ManagedChild,
 }
 
 impl RunningSlot {
-    async fn new(cgroup: Option<SlotCgroup>, detached: bool) -> Self {
+    fn new(cgroup: Option<&SlotCgroup>, detached: bool) -> Self {
         let home = std::env::temp_dir().join(format!("cma-slot-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&home).unwrap();
-        let membership = cgroup
-            .as_ref()
-            .map(|group| group.entry_file().try_clone().unwrap());
         let writer =
             r#"printf '%s\n' "$$" > writer.pid; while :; do printf x >> marker; sleep 0.03; done"#;
-        let mut command = tokio::process::Command::new("/bin/sh");
-        command
-            .args([
-                "-c",
-                if detached {
-                    "setsid /bin/sh -c \"$1\" & wait"
-                } else {
-                    "nohup /bin/sh -c \"$1\" & wait"
-                },
-                "slot",
-                writer,
-            ])
-            .current_dir(&home)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .kill_on_drop(true);
-        // SAFETY: the child uses setsid and at most one write before exec.
-        unsafe {
-            command.as_std_mut().pre_exec(move || {
-                if libc::setsid() == -1 {
-                    return Err(io::Error::last_os_error());
-                }
-                if let Some(fd) = &membership {
-                    write_control(fd.as_raw_fd(), b"0")?;
-                }
-                Ok(())
-            });
-        }
-        // The supervisor's adopted-child reaper must leave this direct child
-        // available to the fixture's explicit wait.
-        let spawn = ManagedSpawnPermit::begin();
-        let child = command.spawn().unwrap();
-        let managed = spawn.register(child.id());
-        let root = i32::try_from(child.id().unwrap()).unwrap();
-        let identity = capture_slot_leader(root).unwrap();
-        let group = SlotProcessGroup::capture(identity, cgroup.map(Arc::new)).unwrap();
-        Self {
-            child,
-            group,
-            home,
-            _managed: managed,
-        }
+        let program = if detached {
+            "setsid /bin/sh -c \"$1\" & wait"
+        } else {
+            "nohup /bin/sh -c \"$1\" & wait"
+        };
+        let launch = AgentLaunch {
+            operation_id: "a".repeat(64),
+            request_sha256: "b".repeat(64),
+            agent_id: AgentSlot::new("agent"),
+            cwd: home.to_string_lossy().into_owned(),
+            home: home.to_string_lossy().into_owned(),
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), program.into(), "slot".into(), writer.into()],
+            env: BTreeMap::new(),
+        };
+        // The bridge clears the environment; the writer needs setsid and sleep.
+        let path = BTreeMap::from([("PATH".to_string(), "/usr/bin:/bin".to_string())]);
+        let entry = cgroup.map(SlotCgroup::entry_file);
+        let bridge = Bridge::start_contained(&launch, &path, false, entry).unwrap();
+        Self { bridge, home }
     }
 
-    async fn wait_for_writer(&self, detached: bool) -> i32 {
+    fn custodian(&self) -> (i32, u64) {
+        self.bridge.writer_session_identity().unwrap()
+    }
+
+    async fn wait_for_writer(&self, detached: bool) -> (i32, u64) {
         let marker = self.home.join("marker");
         let writer = self.home.join("writer.pid");
-        tokio::time::timeout(Duration::from_secs(2), async {
+        tokio::time::timeout(Duration::from_secs(5), async {
             while !marker.try_exists().unwrap() {
                 tokio::time::sleep(POLL).await;
             }
@@ -79,32 +55,21 @@ impl RunningSlot {
         .expect("writer produced observable data");
         let writer: i32 = fs::read_to_string(writer).unwrap().trim().parse().unwrap();
         let record = read_process(writer).unwrap().unwrap();
-        assert_eq!(record.session != self.group.root, detached);
-        writer
+        assert_eq!(record.session != self.custodian().0, detached);
+        (writer, record.started)
     }
 
-    async fn verify_finality(self, detached: bool) {
-        self.verify_finality_with_siblings(detached, &[]).await;
-    }
-
-    async fn verify_finality_with_siblings(mut self, detached: bool, siblings: &[(i32, u64)]) {
+    async fn verify_finality(self, detached: bool, cgroup: Option<&SlotCgroup>) {
         let marker = self.home.join("marker");
         let writer = self.wait_for_writer(detached).await;
-        self.group.quiesce(siblings).await.unwrap();
-        self.child.wait().await.unwrap();
-        let count = self.group.live_members().unwrap().1.len();
-        assert_eq!(count, 0);
-        assert!(read_process(writer)
-            .unwrap()
-            .is_none_or(|record| !is_live(record)));
+        self.bridge.seal_slot_ingress().await;
+        close_slot(&self.bridge, cgroup).await.unwrap();
+        assert!(!alive(writer));
+        assert!(!alive(self.custodian()));
         let stopped = fs::read(&marker).unwrap();
         tokio::time::sleep(Duration::from_millis(120)).await;
         assert_eq!(fs::read(marker).unwrap(), stopped);
-        eprintln!(
-            "slot_root={} writer_pid={writer} live_processes={count} retained_marker_bytes={}",
-            self.group.root,
-            stopped.len(),
-        );
+        assert!(self.home.is_dir());
     }
 }
 
@@ -116,57 +81,53 @@ impl Drop for RunningSlot {
     }
 }
 
+/// Whether the process observed at `started` still holds `pid`.
+fn alive((pid, started): (i32, u64)) -> bool {
+    read_process(pid)
+        .unwrap()
+        .is_some_and(|record| record.started == started && is_live(record))
+}
+
 #[tokio::test]
 async fn v4_slot_stop_clears_nohup_child_and_keeps_home() {
-    let _guard = SLOT_TEST_LOCK.lock().await;
     RunningSlot::new(None, false)
-        .await
-        .verify_finality(false)
+        .verify_finality(false, None)
         .await;
 }
 
 #[tokio::test]
 async fn v4_slot_stop_clears_detached_session_without_cgroup() {
-    let _guard = SLOT_TEST_LOCK.lock().await;
     RunningSlot::new(None, true)
-        .await
-        .verify_finality(true)
+        .verify_finality(true, None)
         .await;
 }
 
 #[tokio::test]
 async fn v4_slot_stop_detached_session_preserves_sibling_slot() {
-    let _guard = SLOT_TEST_LOCK.lock().await;
-    let sibling = RunningSlot::new(None, true).await;
+    let sibling = RunningSlot::new(None, true);
     let sibling_writer = sibling.wait_for_writer(true).await;
-    let sibling_identity = sibling.group.identity();
     let sibling_marker = sibling.home.join("marker");
 
     RunningSlot::new(None, true)
-        .await
-        .verify_finality_with_siblings(true, &[sibling_identity])
+        .verify_finality(true, None)
         .await;
 
-    assert!(read_process(sibling_identity.0)
-        .unwrap()
-        .is_some_and(is_live));
-    assert!(read_process(sibling_writer).unwrap().is_some_and(is_live));
+    assert!(alive(sibling.custodian()));
+    assert!(alive(sibling_writer));
     let before = fs::read(&sibling_marker).unwrap().len();
     tokio::time::sleep(Duration::from_millis(120)).await;
     assert!(fs::read(&sibling_marker).unwrap().len() > before);
 
-    sibling.verify_finality(true).await;
+    sibling.verify_finality(true, None).await;
 }
 
 #[tokio::test]
 #[ignore = "requires a writable delegated Linux cgroup v2"]
 async fn v4_slot_linux_cgroup_kills_detached_session() {
-    let _guard = SLOT_TEST_LOCK.lock().await;
     let cgroup = SlotCgroup::create(&std::process::id().to_string(), "detached", "slot-open")
         .unwrap()
         .expect("the qualification fixture must provide a delegated cgroup");
-    RunningSlot::new(Some(cgroup), true)
-        .await
-        .verify_finality(true)
+    RunningSlot::new(Some(&cgroup), true)
+        .verify_finality(true, Some(&cgroup))
         .await;
 }
