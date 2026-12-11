@@ -5,7 +5,7 @@ import type { AgentV2Session } from './client';
 import { commandOutcome, type QueuedInputOutcome } from './queuedCommandOutcomes';
 import { retrySchedule } from './readRetry';
 import { isIdentityChanged } from './identity';
-import { watchRead, useReadRuntime, type ReadResult } from '../../data/readScheduler';
+import { watchRecovery, useReadRuntime } from '../../data/readScheduler';
 import { useResourceAuthority, resourceScopeId } from '../../data/resourceQuery';
 
 type ReviewRead =
@@ -31,8 +31,7 @@ export function useActiveCommandReview(
     if (!session || !commandId || !responseId || turnSequence === undefined) return;
     if (session.journal.queuedInputs.managedCommands().has(commandId)) return;
     let failures = 0;
-    let delivered: ReviewRead | undefined;
-    const observer = watchRead(
+    const observer = watchRecovery<ReviewRead>(
       runtime,
       {
         identity: [
@@ -47,45 +46,31 @@ export function useActiveCommandReview(
           turnSequence,
           resourceScopeId(session.responses),
         ],
-        resourceClass: 'conversation',
-        activity: 'pending',
-        enabled: true,
-        forgetOnDispose: true,
-        read: async (signal): Promise<ReadResult<ReviewRead | undefined>> => {
-          try {
-            await session.authorize(signal);
-            const status = await session.responses.readCommand(commandId, { signal });
-            await session.authorize(signal);
-            signal.throwIfAborted();
-            const outcome =
-              status.review_required === true &&
-              status.receipt.command_id === commandId &&
-              status.receipt.agent_id === session.journal.agentId &&
-              status.receipt.response_id === responseId &&
-              status.turn_sequence === turnSequence
-                ? { commandId, responseId, ...commandOutcome(status) }
-                : undefined;
-            return {
-              value: outcome ? { kind: 'review', outcome } : undefined,
-              recovery: { kind: 'settled' },
-            };
-          } catch (error) {
-            signal.throwIfAborted();
-            if (isIdentityChanged(error))
-              return { value: { kind: 'identity-changed', error }, recovery: { kind: 'settled' } };
-            if (transientReadFailure(error) && ++failures < 3) {
-              const due = Date.now() + retrySchedule(error, failures).next;
-              return { value: undefined, recovery: { kind: 'pending', nextAt: due, retryAt: due } };
-            }
-            return { value: undefined, recovery: { kind: 'settled' } };
-          }
-        },
       },
-      (observation) => {
-        if (observation.kind !== 'ready') return;
-        const value = observation.result.value;
-        if (!value || value === delivered) return;
-        delivered = value;
+      async (signal, publish) => {
+        try {
+          await session.authorize(signal);
+          const status = await session.responses.readCommand(commandId, { signal });
+          await session.authorize(signal);
+          if (
+            status.review_required === true &&
+            status.receipt.command_id === commandId &&
+            status.receipt.agent_id === session.journal.agentId &&
+            status.receipt.response_id === responseId &&
+            status.turn_sequence === turnSequence
+          )
+            publish({
+              kind: 'review',
+              outcome: { commandId, responseId, ...commandOutcome(status) },
+            });
+        } catch (error) {
+          signal.throwIfAborted();
+          if (isIdentityChanged(error)) publish({ kind: 'identity-changed', error });
+          else if (transientReadFailure(error) && ++failures < 3)
+            return retrySchedule(error, failures);
+        }
+      },
+      (value) => {
         if (value.kind === 'identity-changed') {
           setReview(undefined);
           onIdentityChange(value.error);

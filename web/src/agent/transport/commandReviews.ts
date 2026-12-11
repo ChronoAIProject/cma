@@ -5,7 +5,7 @@ import type { AgentV2Session } from './client';
 import { isIdentityChanged } from './identity';
 import type { QueuedInputOutcome } from './queuedCommandOutcomes';
 import { retrySchedule } from './readRetry';
-import { watchRead, useReadRuntime, type ReadResult } from '../../data/readScheduler';
+import { watchRecovery, useReadRuntime } from '../../data/readScheduler';
 import { useResourceAuthority, resourceScopeId } from '../../data/resourceQuery';
 
 export function useCommandReviews(
@@ -30,8 +30,7 @@ export function useCommandReviews(
     const { session } = scope;
     if (!session) return;
     let failures = 0;
-    let delivered: Discovery | undefined;
-    const observer = watchRead(
+    const observer = watchRecovery<Discovery>(
       runtime,
       {
         identity: [
@@ -46,61 +45,48 @@ export function useCommandReviews(
           revision,
           resourceScopeId(session.responses),
         ],
-        resourceClass: 'conversation',
-        activity: 'pending',
-        enabled: true,
-        read: async (signal): Promise<ReadResult<Discovery | undefined>> => {
-          try {
-            const reviews = new Map<string, QueuedInputOutcome>();
-            let after: string | undefined;
-            let absent = false;
-            do {
-              await session.authorize(signal);
-              const result = await session.responses.listCommandReviews(session.journal.agentId, {
-                after,
-                signal,
-              });
-              await session.authorize(signal);
-              signal.throwIfAborted();
-              if (result === null) {
-                absent = true;
-                break;
-              }
-              for (const item of result.data)
-                reviews.set(item.command_id, {
-                  commandId: item.command_id,
-                  responseId: item.response_id,
-                  kind: 'review',
-                  terminal: false,
-                });
-              after = result.next_after ?? undefined;
-            } while (after !== undefined);
-            return {
-              value: {
-                kind: 'reviews',
-                result: {
-                  reviews: absent ? [] : [...reviews.values()],
-                  ...(absent ? { absent: true } : {}),
-                },
-              },
-              recovery: { kind: 'settled' },
-            };
-          } catch (error) {
-            if (signal.aborted) throw error;
-            if (isIdentityChanged(error))
-              return { value: { kind: 'identity-changed', error }, recovery: { kind: 'settled' } };
-            if (!transientReadFailure(error) || ++failures >= 3)
-              return { value: undefined, recovery: { kind: 'settled' } };
-            const due = Date.now() + retrySchedule(error, failures).next;
-            return { value: undefined, recovery: { kind: 'pending', nextAt: due, retryAt: due } };
-          }
-        },
       },
-      (result) => {
-        if (result.kind !== 'ready') return;
-        const value = result.result.value;
-        if (!value || value === delivered) return;
-        delivered = value;
+      async (signal, publish) => {
+        try {
+          const reviews = new Map<string, QueuedInputOutcome>();
+          let after: string | undefined;
+          let absent = false;
+          do {
+            await session.authorize(signal);
+            const result = await session.responses.listCommandReviews(session.journal.agentId, {
+              after,
+              signal,
+            });
+            await session.authorize(signal);
+            signal.throwIfAborted();
+            if (result === null) {
+              absent = true;
+              break;
+            }
+            for (const item of result.data)
+              reviews.set(item.command_id, {
+                commandId: item.command_id,
+                responseId: item.response_id,
+                kind: 'review',
+                terminal: false,
+              });
+            after = result.next_after ?? undefined;
+          } while (after !== undefined);
+          publish({
+            kind: 'reviews',
+            result: {
+              reviews: absent ? [] : [...reviews.values()],
+              ...(absent ? { absent: true } : {}),
+            },
+          });
+        } catch (error) {
+          signal.throwIfAborted();
+          if (isIdentityChanged(error)) publish({ kind: 'identity-changed', error });
+          else if (transientReadFailure(error) && ++failures < 3)
+            return retrySchedule(error, failures);
+        }
+      },
+      (value) => {
         if (value.kind === 'identity-changed') {
           setObserved(undefined);
           onIdentityChange(value.error);
