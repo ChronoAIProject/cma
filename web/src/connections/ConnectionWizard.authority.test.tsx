@@ -1,4 +1,4 @@
-import { act } from '@testing-library/react';
+import { act, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { QueryAuthorityEpoch, QueryIdentityReady } from '../data/queryIdentity';
 import { renderWithQueryClient } from '../test/query';
@@ -85,4 +85,44 @@ it('keeps the public launch bootstrap available before a viewer is known', async
   await act(async () => {});
   expect(onReady).toHaveBeenCalledExactlyOnceWith(report);
   expect(mounted.queryClient.getQueryCache().getAll()).toEqual([]);
+});
+
+it('opens the same focused dialog before explicit Connect readiness resolves', async () => {
+  let finish!: (report: Awaited<ReturnType<ConnectionClient['check']>>) => void;
+  const check = vi.fn<ConnectionClient['check']>().mockReturnValue(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  renderWithQueryClient(
+    <ConnectionWizard
+      target={{ type: 'agent', id: 'agent' }}
+      client={{ check, start: vi.fn(), cancel: vi.fn() }}
+      presentation="dialog"
+      openWhileChecking
+      onReady={vi.fn()}
+    />,
+  );
+  const dialog = screen.getByRole('dialog', { name: 'Connect required services' });
+  const close = screen.getByRole('button', { name: 'Close' });
+  expect(close).toHaveFocus();
+  await act(async () =>
+    finish({
+      owner: 'viewer-a',
+      ready: false,
+      checked_at: '',
+      services: [
+        {
+          service: 'code',
+          display_name: 'Code',
+          kind: 'nyxid',
+          state: 'missing',
+          connection_mode: 'hosted',
+        },
+      ],
+    }),
+  );
+  expect(screen.getByRole('dialog', { name: 'Connect required services' })).toBe(dialog);
+  expect(screen.getByRole('button', { name: 'Connect all' })).toBeEnabled();
+  expect(close).toHaveFocus();
 });

@@ -176,26 +176,6 @@ it('verifies a connected session without opening a dialog or taking focus', asyn
   expect(window.open).not.toHaveBeenCalled();
 });
 
-it('opens the same dialog before readiness resolves when Connect is requested', async () => {
-  const { client } = fixture();
-  render(
-    <ConnectionWizard
-      target={target}
-      client={client}
-      presentation="dialog"
-      openWhileChecking
-      onReady={vi.fn()}
-    />,
-  );
-  const dialog = screen.getByRole('dialog', { name: 'Connect required services' });
-  const close = screen.getByRole('button', { name: 'Close' });
-  expect(close).toHaveFocus();
-  await flush();
-  expect(screen.getByRole('dialog', { name: 'Connect required services' })).toBe(dialog);
-  expect(screen.getByRole('button', { name: 'Connect all' })).toBeEnabled();
-  expect(close).toHaveFocus();
-});
-
 it('puts missing connections in a modal and returns focus after verification', async () => {
   const { client, connected } = fixture();
   const ready = vi.fn();

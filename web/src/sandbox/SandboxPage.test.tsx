@@ -55,19 +55,6 @@ const savingSandbox = (): SandboxDetail => ({
   },
 });
 
-it('uses the same header and scroller while the initial detail is pending', async () => {
-  let resolveDetail: (detail: SandboxDetail) => void = () => {};
-  lifecyclePage(() => new Promise((resolve) => (resolveDetail = resolve)));
-  const heading = screen.getByRole('heading', { name: 'Sandbox' });
-  const scroller = heading.closest('.sandbox-page');
-  expect(scroller).toHaveAttribute('aria-busy', 'true');
-  expect(screen.getByRole('button', { name: 'Try again' })).toBeDisabled();
-  await act(async () => resolveDetail(sandboxFixture()));
-  expect(screen.getByRole('heading', { name: 'Atlas' })).toBe(heading);
-  expect(heading.closest('.sandbox-page')).toBe(scroller);
-  expect(scroller).not.toHaveAttribute('aria-busy');
-});
-
 it('explains provider persistence while workspace, pause and delete actions remain usable', async () => {
   lifecyclePage(async () => sandboxFixture());
   fireEvent.click(await screen.findByRole('tab', { name: 'Machine' }));

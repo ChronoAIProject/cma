@@ -40,6 +40,19 @@ function page(
   );
 }
 
+it('uses the same header and scroller while the initial detail is pending', async () => {
+  let resolveDetail: (detail: SandboxDetail) => void = () => {};
+  page(() => new Promise((resolve) => (resolveDetail = resolve)));
+  const heading = screen.getByRole('heading', { name: 'Sandbox' });
+  const scroller = heading.closest('.sandbox-page');
+  expect(scroller).toHaveAttribute('aria-busy', 'true');
+  expect(screen.getByRole('button', { name: 'Try again' })).toBeDisabled();
+  await act(async () => resolveDetail(sandboxFixture()));
+  expect(screen.getByRole('heading', { name: 'Atlas' })).toBe(heading);
+  expect(heading.closest('.sandbox-page')).toBe(scroller);
+  expect(scroller).not.toHaveAttribute('aria-busy');
+});
+
 it('opens the tab the URL names and keeps the selection in the query', async () => {
   window.history.replaceState(null, '', '/sandboxes/sbx_1?tab=access');
   page();
