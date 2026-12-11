@@ -28,24 +28,10 @@ jobs:
         with:
           tool: cargo-nextest@0.9.151
           fallback: none
-      - name: Check warm slot removal
-        working-directory: api
-        run: cargo nextest run --locked -p layer3-adapter -E 'test(warm_stop_and_purge_recheck) or test(native_http_reuses_control_for_mutation_and_history_with_fresh_pod_reads)' --no-fail-fast --status-level all
-      - name: Reverse the named binding comparison
-        working-directory: api
+      - name: Combine the fixture ports with the binding check
         run: |
-          python3 - <<'PYTHON'
-          from pathlib import Path
-          p = Path('crates/layer3-adapter/src/hosted/native_transport.rs')
-          s = p.read_text()
-          old = '|| endpoint.requires_slot_binding()'
-          assert s.count(old) == 1
-          p.write_text(s.replace(old, ''))
-          PYTHON
-          set +e
-          cargo nextest run --locked -p layer3-adapter -E 'test(warm_stop_and_purge_recheck)' > "$RUNNER_TEMP/reversed.log" 2>&1
-          code=$?
-          set -e
-          cat "$RUNNER_TEMP/reversed.log"
-          test "$code" = 100
-          grep -Fq 'changed controller must refuse the queued slot mutation' "$RUNNER_TEMP/reversed.log"
+          git -c user.name=CI -c user.email=ci@example.invalid merge --no-commit --no-ff 3f04ab2f27c6a8a82072a89f57221cc7e53c6588
+          git write-tree
+      - name: Check queued refusal, binding controls and stream reuse
+        working-directory: api
+        run: cargo nextest run --locked -p layer3-adapter -E 'test(changed_pod_controller_refuses_queued_open_and_pooled_stop_before_delivery) or test(warm_stop_and_purge_recheck) or test(native_http_reuses_control_for_mutation_and_history_with_fresh_pod_reads)' --no-fail-fast --status-level all
