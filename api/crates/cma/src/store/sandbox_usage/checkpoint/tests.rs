@@ -1,6 +1,7 @@
 use super::*;
 
 pub(super) mod races;
+mod regressions;
 mod scale;
 use crate::store::sandbox_usage::checkpoint_schema;
 use layer2_core::sandbox::store::{SandboxEventStore, SandboxStore};
