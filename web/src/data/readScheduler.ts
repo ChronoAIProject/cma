@@ -79,7 +79,7 @@ export interface ReadSubscription<T> {
 }
 
 export function useReadRuntime() {
-  return queryReadRuntime(useResourceQueryClient());
+  return queryReadRuntime(useResourceQueryClient()!);
 }
 
 interface RecoveryPlan {

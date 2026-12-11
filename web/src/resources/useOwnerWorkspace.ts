@@ -9,16 +9,16 @@ import { resourceScopeId, useResourceAuthority } from '../data/resourceQuery';
 import { readOnce, useReadRuntime, useScheduledRead } from '../data/readScheduler';
 import { useReadLease } from '../data/authorizedObservation';
 
+type WorkspaceHierarchy = { readonly workspace: WorkspaceDetail; readonly sandbox: SandboxDetail };
+
 export type OwnerWorkspaceState =
   | { readonly status: 'loading' }
   | { readonly status: 'error'; readonly message: string }
-  | {
+  | (WorkspaceHierarchy & {
       readonly status: 'ready';
-      readonly workspace: WorkspaceDetail;
-      readonly sandbox: SandboxDetail;
       /** The last read failed; what is shown is the last confirmed observation. */
       readonly pollError: boolean;
-    };
+    });
 
 const wrongWorkspace = 'We couldn’t verify this workspace. Open it again from Environments.';
 
@@ -27,7 +27,7 @@ export function useOwnerWorkspace(client: CmaWebClient, workspaceId: string, rev
   const { subject, epoch, enabled, session } = useResourceAuthority();
   const knownOwner = !useIdentityUncertain() && subject !== undefined;
   const source = resourceScopeId(detailReadSource(client));
-  const { observation, refresh } = useScheduledRead(
+  const { observation, refresh } = useScheduledRead<WorkspaceHierarchy>(
     {
       identity: [subject ?? null, epoch, 'manager', 'workspace', workspaceId, 'hierarchy', source],
       resourceClass: 'lifecycle',
