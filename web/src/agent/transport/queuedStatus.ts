@@ -1,4 +1,5 @@
-import { observeRead } from './readObserver';
+import { watchRecovery, useReadRuntime } from '../../data/readScheduler';
+import { useResourceAuthority, resourceScopeId } from '../../data/resourceQuery';
 import { retrySchedule } from './readRetry';
 import { useEffect, useRef, useState } from 'react';
 import { ApiError, commandIsTerminal, type V2QueuedCancellationObservation } from '@cma/client';
@@ -25,6 +26,8 @@ export function useQueuedMessage(
   onIdentityChange: (error: unknown) => boolean,
 ): QueuedMessageControl {
   const [revision, refresh] = useState(0);
+  const runtime = useReadRuntime();
+  const authority = useResourceAuthority();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ session: AgentV2Session; message: string }>();
   const [observed, setObserved] = useState<{
@@ -52,35 +55,61 @@ export function useQueuedMessage(
     if (session === undefined || responseId === undefined || commandId === undefined || !enabled)
       return;
     let failures = 0;
-    const observer = observeRead(async (signal) => {
-      try {
-        await session.authorize(signal);
-        const value = await session.responses.observeQueuedCancellation(
+    const observer = watchRecovery(
+      runtime,
+      {
+        identity: [
+          session.owner,
+          authority.epoch,
+          'responses',
+          'agent',
           session.journal.agentId,
+          'queued-status',
           responseId,
-          { signal: signal },
-        );
-        await session.authorize(signal);
-        if (value.response.receipt.command_id !== commandId)
-          throw new Error('The message observation changed its original request.');
-        setObserved({ session, responseId, value });
-        if (commandIsTerminal(value.response)) return;
-        failures = 0;
-      } catch (cause) {
-        if (signal.aborted || onIdentityChange(cause)) return;
-        // An older server cannot offer this optional operation.
-        if (cause instanceof ApiError && cause.status === 404) {
-          setObserved({ session, responseId });
-          return;
+          commandId,
+          revision,
+          resourceScopeId(session.journal),
+        ],
+      },
+      async (signal) => {
+        try {
+          await session.authorize(signal);
+          const value = await session.responses.observeQueuedCancellation(
+            session.journal.agentId,
+            responseId,
+            { signal: signal },
+          );
+          await session.authorize(signal);
+          if (value.response.receipt.command_id !== commandId)
+            throw new Error('The message observation changed its original request.');
+          setObserved({ session, responseId, value });
+          if (commandIsTerminal(value.response)) return;
+          failures = 0;
+        } catch (cause) {
+          if (signal.aborted || onIdentityChange(cause)) return;
+          // An older server cannot offer this optional operation.
+          if (cause instanceof ApiError && cause.status === 404) {
+            setObserved({ session, responseId });
+            return;
+          }
+          setObserved({ session, responseId, error: 'Your latest message status is unavailable.' });
+          if (!transientReadFailure(cause)) return;
+          return retrySchedule(cause, ++failures);
         }
-        setObserved({ session, responseId, error: 'Your latest message status is unavailable.' });
-        if (!transientReadFailure(cause)) return;
-        return retrySchedule(cause, ++failures);
-      }
-      return { next: 1000, cooldown: 1000 };
-    });
+        return { next: 1000, cooldown: 1000 };
+      },
+    );
     return () => observer.dispose();
-  }, [session, responseId, commandId, enabled, revision, onIdentityChange]);
+  }, [
+    session,
+    responseId,
+    commandId,
+    enabled,
+    revision,
+    onIdentityChange,
+    runtime,
+    authority.epoch,
+  ]);
 
   const current =
     observed?.session === session && observed?.responseId === responseId ? observed : undefined;
