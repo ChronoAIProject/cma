@@ -217,7 +217,7 @@ impl SlotProcessGroup {
 }
 
 /// The custodian bounds its own close; this allows for those bounds.
-const CUSTODIAN_CLOSE: Duration = Duration::from_secs(3);
+pub(crate) const CUSTODIAN_CLOSE: Duration = Duration::from_secs(3);
 /// After a cgroup proves empty, the custodian's wait status follows.
 const CUSTODIAN_REAP: Duration = Duration::from_millis(800);
 const CLOSING: &str = "slot custodian is still closing the slot";

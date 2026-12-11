@@ -176,13 +176,15 @@ impl Bridge {
         #[cfg(target_os = "linux")]
         let writer_session_identity = writer_session_root
             .and_then(crate::writer_process::slot_process_group::capture_slot_leader);
-        // Pin the custodian while the spawn gate keeps its PID unreaped.
+        // Pin the custodian while the spawn gate keeps its PID unreaped. A
+        // slot that could not later be closed through its custodian is refused.
         #[cfg(target_os = "linux")]
-        let custodian = writer_session_root.and_then(|pid| {
-            crate::slot_custodian::CustodianHandle::open(pid)
-                .inspect_err(|error| tracing::warn!(%error, "could not pin the slot custodian"))
-                .ok()
-        });
+        let custodian = match writer_session_root.map(crate::slot_custodian::CustodianHandle::open)
+        {
+            Some(Ok(custodian)) => Some(custodian),
+            Some(Err(error)) => return Err(custody::refuse_unpinned(&mut child, error)),
+            None => None,
+        };
         let spawn_elapsed = spawn_started.elapsed();
         let managed = spawn.register(child.id());
         let open_diagnostics = Arc::new(OpenDiagnostics::new(launch.agent_id.as_str()));
