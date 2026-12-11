@@ -33,15 +33,13 @@ export function useConnectionGate(
   const [error, setError] = useState<string>();
   const active = useRef<PendingAction | undefined>(undefined);
   const serial = useRef(0);
-  useLayoutEffect(
-    () => () => {
-      active.current?.cancelRead?.();
-      active.current?.onCancelled?.();
-      active.current = undefined;
-      setActionView(undefined);
-    },
-    [enabled, scope],
-  );
+  const cancel = useCallback(() => {
+    active.current?.cancelRead?.();
+    active.current?.onCancelled?.();
+    active.current = undefined;
+    setActionView(undefined);
+  }, []);
+  useLayoutEffect(() => cancel, [cancel, enabled, scope]);
   const run = (
     target: ConnectionTarget,
     action: (report: ConnectionReport) => void,
@@ -61,12 +59,6 @@ export function useConnectionGate(
     setError(undefined);
     setActionView({ action: value, phase: 'interactive' });
   };
-  const cancel = useCallback(() => {
-    active.current?.cancelRead?.();
-    active.current?.onCancelled?.();
-    active.current = undefined;
-    setActionView(undefined);
-  }, []);
   const complete = (value: PendingAction, report: ConnectionReport) => {
     if (active.current !== value) return;
     active.current = undefined;

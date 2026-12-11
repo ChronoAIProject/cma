@@ -129,15 +129,7 @@ export function SandboxPage({
   const sharingAllowed = useSharingAllowed(sharingClient, { kind: 'sandbox', id: sandboxId });
   // Opened for one client, so a changed or withdrawn client closes the dialog.
   const [sharingFor, setSharingFor] = useState<ResourceViewsClient>();
-  const [connectionScope, setConnectionScope] = useState<{
-    client: CmaWebClient;
-    sandboxId: string;
-    viewerId?: string;
-  }>();
-  const connectionsReady =
-    connectionScope?.client === client &&
-    connectionScope?.sandboxId === sandboxId &&
-    connectionScope?.viewerId === viewerId;
+  const [connectedFor, setConnectedFor] = useState<typeof pollScope>();
   const lifecycleReasonId = useId();
   const { heading, progress, workspaces, tab, selectTab, viewProgress } = useSandboxPageNavigation(
     sandboxId,
@@ -245,7 +237,7 @@ export function SandboxPage({
     );
   const { sandbox } = state;
   const needsConnections =
-    viewerId !== undefined && sandbox.owner === viewerId && !connectionsReady;
+    viewerId !== undefined && sandbox.owner === viewerId && connectedFor !== pollScope;
   const lifecycleAction = sandboxLifecycleAction(sandbox, pollError);
   const lifecycleAllowed =
     lifecycleAction.kind === 'revive_sandbox' ? canResume : lifecycleAction.allowed;
@@ -372,8 +364,9 @@ export function SandboxPage({
         <ConnectionWizard
           target={{ type: 'sandbox', id: sandboxId }}
           presentation="dialog"
+          passive
           expectedOwner={viewerId}
-          onReady={() => setConnectionScope({ client, sandboxId, viewerId })}
+          onReady={() => setConnectedFor(pollScope)}
           onCancel={() => onNavigate({ kind: 'home' })}
         />
       ) : null}

@@ -1,4 +1,4 @@
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import * as readiness from '../data/connections/readiness';
 import { QueryAuthorityEpoch, QueryIdentityReady } from '../data/queryIdentity';
@@ -20,8 +20,53 @@ vi.mock('../auth/context', () => ({
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   session.subject = 'viewer-a';
   session.signal = undefined;
+});
+
+it('only opens a passive wizard once verification confirms a connection is needed', async () => {
+  vi.useFakeTimers();
+  vi.stubEnv('VITE_CONNECTION_INTENT_RECOVERY_ENABLED', 'true');
+  const check = vi
+    .fn<ConnectionClient['check']>()
+    .mockRejectedValueOnce(new Error('First check failed'))
+    .mockResolvedValueOnce({
+      owner: 'viewer-a',
+      ready: false,
+      checked_at: '',
+      services: [],
+    })
+    .mockRejectedValueOnce(new Error('Another check failed'))
+    .mockImplementation(() => new Promise(() => {}));
+  const client = { check, start: vi.fn(), cancel: vi.fn() };
+  const wizard = (api: ConnectionClient) => (
+    <>
+      <button autoFocus>Keep focus</button>
+      <ConnectionWizard
+        target={{ type: 'sandbox', id: 'sandbox' }}
+        client={api}
+        presentation="dialog"
+        passive
+        onReady={vi.fn()}
+      />
+    </>
+  );
+  const view = renderWithQueryClient(wizard(client));
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(check).toHaveBeenCalledOnce();
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Keep focus' })).toHaveFocus();
+  await act(() => vi.advanceTimersByTimeAsync(4000));
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+  vi.useRealTimers();
+  const retry = await screen.findByRole('button', { name: 'Verify again' });
+  fireEvent.click(retry);
+  await waitFor(() => expect(check).toHaveBeenCalledTimes(4));
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+  view.rerender(wizard({ ...client, check: vi.fn(() => new Promise(() => {})) }));
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 });
 
 it('gives fixed feedback when access ends during an explicit connection check', async () => {

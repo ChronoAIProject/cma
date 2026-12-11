@@ -1,4 +1,4 @@
-import type { ComponentProps } from 'react';
+import { useLayoutEffect, type ComponentProps } from 'react';
 import { lazyRoute } from '../routing/lazyRoute';
 import { RouteContentBoundary, RouteLoading } from '../routing/RouteBoundary';
 import { Modal } from '../ui/Modal';
@@ -11,10 +11,12 @@ const ConnectionWizardView = lazyRoute(() =>
 export function ConnectionWizardContent({
   dialogTitle,
   openWhileChecking,
+  onDialogOpen,
   ...props
 }: ComponentProps<typeof ConnectionWizardView> & {
   readonly dialogTitle: string;
   readonly openWhileChecking: boolean;
+  readonly onDialogOpen?: () => void;
 }) {
   const content = (
     <RouteContentBoundary
@@ -24,14 +26,18 @@ export function ConnectionWizardContent({
       <ConnectionWizardView {...props} />
     </RouteContentBoundary>
   );
-  if (props.presentation === 'inline') return content;
-  const { done, error, resumeRequired, report, forceSubscription, handoff } = props;
+  const { presentation, done, error, resumeRequired, report, forceSubscription, handoff } = props;
   const open =
+    presentation === 'dialog' &&
     !done &&
     (openWhileChecking ||
-      error !== undefined ||
+      (error !== undefined && onDialogOpen === undefined) ||
       resumeRequired ||
       (report !== undefined && (!report.ready || forceSubscription || handoff !== undefined)));
+  useLayoutEffect(() => {
+    if (open) onDialogOpen?.();
+  }, [open, onDialogOpen]);
+  if (presentation === 'inline') return content;
   return (
     <Modal open={open} title={dialogTitle} onClose={props.cancel}>
       <div className={styles.body}>{content}</div>

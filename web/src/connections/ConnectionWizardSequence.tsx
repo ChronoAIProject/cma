@@ -38,11 +38,13 @@ export function ConnectionWizardSequence({
   repositoryRecovery = false,
   presentation = 'inline',
   openWhileChecking = false,
+  onDialogOpen,
   dialogTitle = 'Connect required services',
   description = 'Connect the accounts this sandbox needs. CMA verifies each connection automatically, then continues opening your Sandbox.',
   client = connectionClient,
 }: WizardProps & {
   readonly openWhileChecking?: boolean;
+  readonly onDialogOpen?: () => void;
   readonly onRetry: () => void;
   readonly onRecoverySelected: () => void;
   readonly retryFloor: ReturnType<typeof useConnectionRetry>;
@@ -479,6 +481,7 @@ export function ConnectionWizardSequence({
         description,
         presentation,
         openWhileChecking,
+        onDialogOpen,
         dialogTitle,
         onCancel,
         onRetry,
