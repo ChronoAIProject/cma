@@ -324,9 +324,63 @@ fn conversation_not_ready(value: &Value, unadmitted: bool, json: bool) -> bool {
 }
 
 #[cfg(test)]
+#[path = "frozen_refusal_tests.rs"]
+mod funding_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[tokio::test]
+    async fn preparation_funding_outage_requires_exact_delay_and_non_admission() {
+        for (label, delay, admitted, partial, expect_busy) in [
+            ("proved outage", Some("5"), false, false, true),
+            ("missing delay", None, false, false, false),
+            ("different delay", Some("4"), false, false, false),
+            ("accepted response ID", Some("5"), true, false, false),
+            ("partial authority", Some("5"), false, true, false),
+        ] {
+            let mut body = serde_json::json!({"error": {
+                "type": "server_error",
+                "code": "sandbox_funding_unavailable",
+                "message": "Synthetic funding outage.",
+                "param": null,
+                "reason_code": "funding_unavailable",
+                "retryable": true,
+                "account_ref": null,
+                "standing_revision": null,
+                "top_up_url": null
+            }});
+            if partial {
+                body["error"]["standing_revision"] = "42".into();
+            }
+            let mut response = axum::http::Response::builder()
+                .status(503)
+                .header("content-type", "application/json");
+            if let Some(delay) = delay {
+                response = response.header("retry-after", delay);
+            }
+            if admitted {
+                response = response.header("x-cma-response-id", "resp_fixture");
+            }
+            let response = response
+                .body(reqwest::Body::from(body.to_string()))
+                .unwrap();
+            let outcome = preparation_funding_refusal(response.into(), None).await;
+            if expect_busy {
+                assert!(
+                    matches!(
+                        outcome,
+                        ProviderError::Busy { retry_after: Some(delay) } if delay == Duration::from_secs(5)
+                    ),
+                    "{label}"
+                );
+            } else {
+                assert!(matches!(outcome, ProviderError::Unavailable(_)), "{label}");
+            }
+        }
+    }
 
     fn response(header: &str, admitted: bool, json: bool) -> reqwest::Response {
         let mut response = axum::http::Response::builder()
