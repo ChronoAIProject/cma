@@ -78,6 +78,27 @@ it('aborts an imperative caller without aborting an identical outstanding subscr
   runtime.queryClient.clear();
 });
 
+it('does not let a disabled hook retain an enabled peer’s request', async () => {
+  const runtime = createReadRuntime();
+  let incoming!: AbortSignal;
+  const read = vi.fn((signal: AbortSignal) => {
+    incoming = signal;
+    return new Promise<ReadResult<string>>(() => {});
+  });
+  const disabled = renderHook(() =>
+    useScheduledRead({ ...descriptor(read), enabled: false }, runtime),
+  );
+  const active = watchRead(runtime, descriptor(read), vi.fn());
+  await tick();
+  expect(read).toHaveBeenCalledOnce();
+  expect(incoming.aborted).toBe(false);
+  active.dispose();
+  expect(incoming.aborted).toBe(true);
+  expect(disabled.result.current.observation).toEqual({ kind: 'pending' });
+  disabled.unmount();
+  runtime.queryClient.clear();
+});
+
 it('blocks disabled or stale authority at dispatch and ignores a late old-scope reply', async () => {
   const runtime = createReadRuntime();
   const grant = new AbortController();
