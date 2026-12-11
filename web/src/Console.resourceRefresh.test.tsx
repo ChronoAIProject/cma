@@ -5,6 +5,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CmaClientProvider } from './api/context';
 import { Console } from './Console';
+import { ToastRegion } from './ui/ToastRegion';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, AGENT_USAGE, agentClient } from './test/agent';
 import { sandboxFixture, workspaceFixture } from './test/hierarchy';
 import type { AgentEvent, ResourcePage, SandboxStatus } from './api/types';
@@ -78,6 +79,7 @@ it.each([false, true])(
           onNavigate={vi.fn()}
           onSignOut={vi.fn()}
         />
+        <ToastRegion />
       </CmaClientProvider>,
     );
     await act(async () => {
@@ -94,13 +96,22 @@ it.each([false, true])(
     const initialEvents = readAgentEvents.mock.calls.length;
     const initialReplay = replay.mock.calls.length;
     fireEvent.click(screen.getByRole('button', { name: 'Environments' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Idle · No tasks sandboxes' }));
     fireEvent.click(screen.getByRole('button', { name: 'Options for Borealis' }));
     await act(async () => fireEvent.click(screen.getByRole('menuitem', { name: 'Pause' })));
     expect(pauseSandbox).toHaveBeenCalledOnce();
-    expect(within(screen.getByRole('main')).getByText('Pause request accepted.')).toBeVisible();
+    expect(
+      within(screen.getByRole('list', { name: 'Current notifications' })).getByText(
+        'Pause request accepted.',
+      ),
+    ).toBeVisible();
     status = 'paused';
-    await act(() => vi.advanceTimersByTimeAsync(250));
-    expect(within(screen.getByRole('main')).getByText('Sandbox paused.')).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(
+      within(screen.getByRole('list', { name: 'Current notifications' })).getByText(
+        'Sandbox paused.',
+      ),
+    ).toBeVisible();
     expect(readAgent).toHaveBeenCalledOnce();
     expect(readAgentTranscript).toHaveBeenCalledOnce();
     expect(readAgentUsage).toHaveBeenCalledOnce();
@@ -167,6 +178,7 @@ it('keeps the desktop mounted while its own Sandbox pauses and resumes, includin
         onNavigate={vi.fn()}
         onSignOut={vi.fn()}
       />
+      <ToastRegion />
     </CmaClientProvider>,
   );
   await act(async () => {
@@ -183,17 +195,22 @@ it('keeps the desktop mounted while its own Sandbox pauses and resumes, includin
   expect(readAgent).toHaveBeenCalledTimes(2);
   expect(panel).toHaveTextContent('Desktop waiting');
   status = 'paused';
-  await act(() => vi.advanceTimersByTimeAsync(250));
+  await act(() => vi.advanceTimersByTimeAsync(2000));
   expect(readAgent).toHaveBeenCalledTimes(3);
-  expect(within(screen.getByRole('main')).getByText('Sandbox paused.')).toBeVisible();
+  expect(
+    within(screen.getByRole('list', { name: 'Current notifications' })).getByText(
+      'Sandbox paused.',
+    ),
+  ).toBeVisible();
   // Finishing the old history request must not restore its opening Active metadata.
   await act(async () => finish({ items: [] }));
   expect(panel).toHaveTextContent('Desktop waiting');
+  fireEvent.click(screen.getByRole('button', { name: 'Expand Paused sandboxes' }));
   fireEvent.click(screen.getByRole('button', { name: 'Options for Atlas' }));
   await act(async () => fireEvent.click(screen.getByRole('menuitem', { name: 'Resume' })));
   expect(readAgent).toHaveBeenCalledTimes(4);
   status = 'active';
-  await act(() => vi.advanceTimersByTimeAsync(250));
+  await act(() => vi.advanceTimersByTimeAsync(2000));
   expect(readAgent).toHaveBeenCalledTimes(5);
   expect(panel).toHaveTextContent('Desktop ready');
   expect(screen.getByTestId('desktop')).toBe(panel);
@@ -234,6 +251,7 @@ it('leaves the existing unavailable state after deleting the current Workspace',
   );
   await screen.findByRole('heading', { name: AGENT_DETAIL.title });
   fireEvent.click(screen.getByRole('button', { name: 'Environments' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Expand Atlas' }));
   fireEvent.click(screen.getByRole('button', { name: /Options for.*chrono-bot/ }));
   await act(async () => fireEvent.click(screen.getByRole('menuitem', { name: 'Remove' })));
   fireEvent.click(screen.getByRole('checkbox'));
