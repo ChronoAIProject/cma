@@ -144,14 +144,14 @@ it('carries a custom 503 floor between reader modes and starts fresh for a new g
   expect(hook.result.current.state).toEqual({ status: 'ready', value: 'new generation' });
 });
 
-function concurrentReaders() {
+async function concurrentReaders() {
   vi.useFakeTimers();
   vi.spyOn(Math, 'random').mockReturnValue(0);
   const client = new QueryClient();
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
-  const mount = (key: string) => {
+  const mount = async (key: string) => {
     let resolve!: (value: { value: string }) => void;
     let reject!: (error: ApiError) => void;
     const pending = new Promise<{ value: string }>((yes, no) => {
@@ -172,6 +172,7 @@ function concurrentReaders() {
         }),
       { wrapper, initialProps: { authEpoch: 1 } },
     );
+    await act(async () => {});
     expect(read).toHaveBeenCalledOnce();
     return {
       read,
@@ -181,13 +182,13 @@ function concurrentReaders() {
         act(async () => reject(new ApiError(status, 'Busy', undefined, undefined, after))),
     };
   };
-  return { first: mount('detail'), second: mount('list') };
+  return { first: await mount('detail'), second: await mount('list') };
 }
 
 it.each(['success', 'refusal'] as const)(
   'preserves a shared retry floor after an older in-flight %s',
   async (outcome) => {
-    const { first, second } = concurrentReaders();
+    const { first, second } = await concurrentReaders();
     await first.fail(429, 20_000);
     if (outcome === 'success') await second.succeed();
     else await second.fail(403);
@@ -201,7 +202,7 @@ it.each(['success', 'refusal'] as const)(
 it.each([false, true])(
   'resumes both readers at the longer shared deadline (short response first: %s)',
   async (shortFirst) => {
-    const { first, second } = concurrentReaders();
+    const { first, second } = await concurrentReaders();
     if (shortFirst) {
       await second.fail(429, 1000);
       await first.fail(429, 20_000);
@@ -219,7 +220,7 @@ it.each([false, true])(
 );
 
 it('ignores a cancelled older response after an authority generation change', async () => {
-  const { first, second } = concurrentReaders();
+  const { first, second } = await concurrentReaders();
   const oldSignal = second.read.mock.calls[0]?.[0];
   await first.fail(429, 20_000);
   second.hook.rerender({ authEpoch: 2 });

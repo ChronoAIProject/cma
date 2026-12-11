@@ -45,17 +45,24 @@ it('preserves a 429 deadline through reload, focus storms and hidden tabs, then 
   hook.unmount();
   expect(vi.getTimerCount()).toBe(0);
 });
-it('refuses a permanent authorization error without automatic retry', async () => {
+it.each([401, 403, 404])('stops automatic authority reads after HTTP %i', async (status) => {
   vi.useFakeTimers();
-  const read = vi.fn().mockRejectedValue(new ApiError(403, 'Forbidden'));
+  const read = vi
+    .fn()
+    .mockRejectedValueOnce(new ApiError(status, 'Access denied'))
+    .mockResolvedValue({ value: 'current authority' });
   const hook = renderHookWithQueryClient(() => useAuthorizedQueryScenario(read));
   await act(async () => {});
   expect(hook.result.current.state).toEqual({
     status: 'error',
-    message: 'Forbidden',
-    httpStatus: 403,
+    message: 'Access denied',
+    httpStatus: status,
   });
-  await act(() => vi.advanceTimersByTimeAsync(29_999));
+  await act(() => vi.advanceTimersByTimeAsync(60_001));
+  await act(async () => fireEvent.focus(window));
   expect(read).toHaveBeenCalledTimes(1);
+  await act(async () => hook.result.current.reload());
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(hook.result.current.state).toEqual({ status: 'ready', value: 'current authority' });
   hook.unmount();
 });

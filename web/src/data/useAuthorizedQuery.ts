@@ -1,5 +1,6 @@
 import { hashKey, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ApiError } from '@cma/client';
 import type { AuthorizedRead, AuthorizedValue } from './authorizedTypes';
 import { observeAuthority, type Observation } from './authorizedObservation';
 import { retryFloor } from './authorizedRetry';
@@ -32,6 +33,16 @@ interface Options<Value> {
 }
 
 type Sample<Value> = ReadObservation<Observation<Value>>;
+type Denied = Extract<AuthorizedRead<never>, { status: 'error' }>;
+
+class AuthorizationRefusal extends ApiError {
+  constructor(
+    status: number,
+    readonly projection: Denied,
+  ) {
+    super(status, projection.message);
+  }
+}
 
 export function useAuthorizedQuery<Value>(
   {
@@ -69,8 +80,15 @@ export function useAuthorizedQuery<Value>(
     latest.current = { read, retryWhen, signal: session.signal, enabled };
   }, [read, retryWhen, session.signal, enabled]);
 
-  const manual = useRef<ReadSubscription<Observation<Value>>>(undefined);
-  const [sample, setSample] = useState<{ semantics: string; value: Sample<Value> }>();
+  const manual = useRef<{
+    subscription: ReadSubscription<Observation<Value>>;
+    queryKey: ReturnType<typeof scheduledReadKey>;
+  }>(undefined);
+  const [sample, setSample] = useState<{
+    semantics: string;
+    value: Sample<Value>;
+    refusal?: Denied;
+  }>();
   useEffect(() => {
     if (!enabled) return;
     const readIdentity = JSON.parse(semantics) as ReadIdentity;
@@ -97,6 +115,11 @@ export function useAuthorizedQuery<Value>(
             authority: resourceClass === 'authority',
           });
           active.throwIfAborted();
+          if (value.kind === 'failure') {
+            const status = value.error.httpStatus;
+            if (status === 401 || status === 403 || status === 404)
+              throw new AuthorizationRefusal(status, value.error);
+          }
           return {
             value,
             refreshAt:
@@ -107,11 +130,17 @@ export function useAuthorizedQuery<Value>(
         },
       },
       (value) => {
+        const error = value.kind === 'error' ? client.getQueryState(queryKey)?.error : undefined;
         if (value.kind === 'ready') previous = value.result.value;
-        setSample({ semantics, value });
+        else if (error instanceof AuthorizationRefusal) previous = undefined;
+        setSample({
+          semantics,
+          value,
+          refusal: error instanceof AuthorizationRefusal ? error.projection : undefined,
+        });
       },
     );
-    manual.current = subscription;
+    manual.current = { subscription, queryKey };
     return () => {
       manual.current = undefined;
       subscription.dispose();
@@ -120,7 +149,8 @@ export function useAuthorizedQuery<Value>(
     };
   }, [client, enabled, resourceClass, retryScope, runtime, semantics, session.signal]);
 
-  const active = enabled && sample?.semantics === semantics ? sample.value : undefined;
+  const current = enabled && sample?.semantics === semantics ? sample : undefined;
+  const active = current?.value;
   const observation = active?.kind === 'ready' ? active.result.value : undefined;
   const retained = observation?.kind === 'failure' ? observation.retained : observation;
   const [, renderAtExpiry] = useState(0);
@@ -137,10 +167,14 @@ export function useAuthorizedQuery<Value>(
     return () => clearTimeout(timer);
   }, [retained]);
   const refreshing = active?.kind === 'ready' && active.refreshing;
-  const state = project(observation, retainStale, refreshing);
+  const state = current?.refusal ?? project(observation, retainStale, refreshing);
   const reload = useCallback(() => {
-    if ((retryFloor(client, retryScope)?.retryAt ?? 0) <= Date.now())
-      manual.current?.refresh('user');
+    const current = manual.current;
+    if (!current || (retryFloor(client, retryScope)?.retryAt ?? 0) > Date.now()) return;
+    if (client.getQueryState(current.queryKey)?.error instanceof AuthorizationRefusal) {
+      // A deliberate recheck clears the settled refusal so the shared scheduler can admit it.
+      void client.resetQueries({ queryKey: current.queryKey, exact: true });
+    } else current.subscription.refresh('user');
   }, [client, retryScope]);
   return { state, reload, refreshing: state.status === 'ready' && refreshing };
 }
