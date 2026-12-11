@@ -1,5 +1,17 @@
-import type { AgentDetail } from '../api/types';
+import type { AgentDetail, SandboxDetail } from '../api/types';
 import type { SelectedRetiredAgent } from '../useDeletionNoticeReconciliation';
+
+export function currentSandboxLifecycle(
+  observation: { readonly sandbox: SandboxDetail; readonly stale: boolean } | undefined,
+  sandboxId: string,
+  viewerId?: string,
+): SandboxDetail | undefined {
+  if (observation === undefined || observation.stale) return undefined;
+  const { sandbox } = observation;
+  if (sandbox.id !== sandboxId || (viewerId !== undefined && sandbox.owner !== viewerId))
+    return undefined;
+  return sandbox;
+}
 
 export interface RetiredAgentIdentity {
   readonly viewerId: string;

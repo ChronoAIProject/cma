@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
 import { CmaClientProvider } from '../api/context';
 import type { SandboxDetail } from '../api/types';
-import { agentClient } from '../test/agent';
+import { AGENT_DETAIL, agentClient } from '../test/agent';
 import { sandboxFixture } from '../test/hierarchy';
 import { AgentSurface } from './AgentSurface';
 import { useAgentController } from './controller';
@@ -12,6 +12,32 @@ import { useAgentController } from './controller';
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+it('keeps the Sandbox status neutral until its own lifecycle read resolves', async () => {
+  vi.useFakeTimers();
+  let resolveSandbox: (sandbox: SandboxDetail) => void = () => {};
+  const client = agentClient({
+    readAgent: async () => ({
+      ...AGENT_DETAIL,
+      sandbox: { ...AGENT_DETAIL.sandbox, status: 'retired' },
+    }),
+    readSandbox: () => new Promise<SandboxDetail>((resolve) => (resolveSandbox = resolve)),
+  });
+  function ObservedAgent() {
+    const controller = useAgentController(client, 'agt_1');
+    return <AgentSurface agentId="agt_1" controller={controller} onNavigate={vi.fn()} />;
+  }
+  render(
+    <CmaClientProvider client={client}>
+      <ObservedAgent />
+    </CmaClientProvider>,
+  );
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  const sandbox = screen.getByRole('link', { name: 'Sandbox' });
+  expect(screen.queryByText('Sandbox · Deleted')).not.toBeInTheDocument();
+  await act(async () => resolveSandbox(sandboxFixture()));
+  expect(screen.getByRole('link', { name: 'Sandbox · Running' })).toBe(sandbox);
 });
 
 it('submits exactly once during a slow successful Sandbox refresh without losing the draft', async () => {

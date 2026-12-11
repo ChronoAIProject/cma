@@ -39,10 +39,9 @@ export function OwnerAgentHeader({
     URL.canParse(source.url)
       ? new URL(source.url).pathname.replace(/^\/|\.git$/g, '')
       : undefined;
-  const sandbox = header.parentSandbox ?? detail.sandbox;
   const configReason = agentConfigurationReason({
     status: header.status,
-    sandboxStatus: sandbox.status,
+    sandboxStatus: header.parentSandbox?.status,
     requestPending,
     historyIncomplete,
     busy: busy || actionsBusy,
@@ -70,7 +69,7 @@ export function OwnerAgentHeader({
     <>
       <AgentHeader
         {...header}
-        parentSandbox={readOnly ? undefined : sandbox}
+        parentSandbox={readOnly ? undefined : header.parentSandbox}
         repository={repository}
         branch={repository ? detail.worktree.branch : undefined}
         readOnly={readOnly && !header.accessUncertain}
@@ -185,7 +184,7 @@ function agentConfigurationReason({
   busy,
 }: {
   status: AgentDetail['status'];
-  sandboxStatus: AgentDetail['sandbox']['status'];
+  sandboxStatus: AgentDetail['sandbox']['status'] | undefined;
   requestPending: boolean;
   historyIncomplete: boolean;
   busy: boolean;

@@ -49,6 +49,7 @@ import { turnRetryAvailable } from './turnRetryAvailability';
 import { agentHistoryIssue, WORKSPACE_READ_RECONNECTING } from './controllerError';
 import { openSandboxTab, sandboxTabPath } from '../sandbox/sandboxTabRoute';
 import { useComposerViewport } from './useComposerViewport';
+import { currentSandboxLifecycle } from './retiredPresentation';
 const SIGN_IN_AGAIN = 'subscription-sign-in';
 const SIGN_IN_AGAIN_LABEL = 'Sign in to your ChatGPT subscription again';
 export function ActiveAgentSurface({
@@ -212,14 +213,13 @@ export function ActiveAgentSurface({
     observed,
   );
   const reviewEnvironment = setupRoute ? () => onNavigate(setupRoute) : undefined;
-  const currentSandbox = observed?.sandbox.id === detail.sandbox.id ? observed.sandbox : undefined;
-  const parentSandbox = (observed?.stale === false ? currentSandbox : undefined) ?? detail.sandbox;
+  const currentSandbox = currentSandboxLifecycle(observed, detail.sandbox.id, viewerId);
   const preparation = agentPreparation(detail, state.sandboxEvents);
   const turnAvailability = ownerTurnAvailability(
-    parentSandbox,
+    currentSandbox ?? detail.sandbox,
     status,
     preparation !== undefined || (recoveryNotice && issue !== undefined && !controller.stopRetry),
-    recoveryNotice || accessUncertain || observed?.stale === true,
+    recoveryNotice || accessUncertain || currentSandbox === undefined,
   );
   const stopRetry = readOnly ? undefined : controller.stopRetry;
   const stopDisplay = readOnly ? undefined : (stopRetry ?? controller.stopPresentation);
@@ -255,7 +255,7 @@ export function ActiveAgentSurface({
           onViewDeletionStatus={onViewDeletionStatus}
           onTitleUpdated={controller.applyAgentTitle}
           detail={detail}
-          parentSandbox={parentSandbox}
+          parentSandbox={currentSandbox}
           environmentHref={readOnly ? undefined : sandboxTabPath(sandboxId, 'overview')}
           onOpenEnvironment={readOnly ? undefined : openEnvironment}
           onOpenProgress={

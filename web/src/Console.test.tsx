@@ -129,7 +129,7 @@ it('keeps composer settings available while Environment and tree navigation rema
   expect(composer.getByLabelText('Permission mode')).toHaveTextContent('Autonomous');
   await actor.click(screen.getByRole('button', { name: 'More Agent actions' }));
   expect(screen.getByRole('menuitem', { name: 'Sandbox operation progress' })).toBeVisible();
-  expect(screen.getByRole('link', { name: /^Sandbox ·/ })).toHaveAttribute(
+  expect(screen.getByRole('link', { name: /^Sandbox(?: ·|$)/ })).toHaveAttribute(
     'href',
     '/sandboxes/sbx_1',
   );

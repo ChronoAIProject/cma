@@ -3,6 +3,7 @@ import { useContext, useEffect, useState, type Ref } from 'react';
 import type { AgentStatus } from '../api/types';
 import { AgentMascot } from '../brand/AgentMascot';
 import { agentVisual } from '../brand/agentVisual';
+import styles from './AgentSurfaceStates.module.css';
 import { sandboxStatusPresentation, type SandboxStatusObservation } from '../sandbox/presentation';
 import type { ActivityStatus } from './activityStatus';
 import { Button } from '../ui/Button';
@@ -103,6 +104,7 @@ export function AgentHeader({
           : 'neutral';
   const sandbox =
     parentSandbox && !accessUncertain ? sandboxStatusPresentation(parentSandbox) : undefined;
+  const sandboxTone = sandbox?.tone === 'active' ? 'neutral' : (sandbox?.tone ?? 'neutral');
   const SandboxPill = environmentHref ? 'a' : 'span';
   const startedAt = tone === 'active' ? Date.parse(activeRunStartedAt ?? '') : NaN;
   const [now, setNow] = useState(Date.now);
@@ -208,7 +210,7 @@ export function AgentHeader({
             </time>
           ) : null}
         </span>
-        {sandbox && parentSandbox ? (
+        {sandbox || (environmentHref && !accessUncertain) ? (
           <SandboxPill
             href={environmentHref}
             onClick={
@@ -226,12 +228,12 @@ export function AgentHeader({
                 onOpenEnvironment();
               })
             }
-            className="agent-toolbar__pill"
-            data-sandbox-status={sandbox.status}
-            data-tone={sandbox.tone === 'active' ? 'neutral' : sandbox.tone}
+            className={`agent-toolbar__pill ${styles.sandboxStatus}`}
+            data-sandbox-status={sandbox?.status ?? 'unknown'}
+            data-tone={sandboxTone}
           >
-            {toneDot(sandbox.tone === 'active' ? 'neutral' : sandbox.tone)}
-            Sandbox · {sandbox.label}
+            {toneDot(sandboxTone)}
+            {sandbox ? `Sandbox · ${sandbox.label}` : 'Sandbox'}
           </SandboxPill>
         ) : null}
         {readOnly ? <Badge tone="neutral">Read only</Badge> : null}
