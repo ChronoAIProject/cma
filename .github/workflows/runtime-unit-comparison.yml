@@ -12,7 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - revision: d79c73d1ad61e51865fc62735bed56b9f0a6dc87
+          - revision: 06d0ab644e15cd76104eb89a1ed56c1d5ef61581
             suite: binding
     env:
       RUST_MIN_STACK: 33554432
