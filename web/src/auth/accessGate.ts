@@ -29,6 +29,7 @@ interface ScopedObservation {
 export interface AccessRequirement {
   readonly account: AccessObservation;
   readonly viewerId?: string;
+  readonly epoch?: number;
   readonly service?: ScopedObservation;
   readonly resource?: ScopedObservation;
   readonly lifecycle?: ScopedObservation;
@@ -120,7 +121,10 @@ export function evaluateAccessGate(requirement: AccessRequirement, now = 0): Acc
   if (!gate.canRead) return gate;
   for (const proof of [requirement.service, requirement.resource, requirement.lifecycle]) {
     if (proof === undefined) continue;
-    if (requirement.viewerId !== undefined && proof.scope.viewerId !== requirement.viewerId)
+    if (
+      (requirement.viewerId !== undefined && proof.scope.viewerId !== requirement.viewerId) ||
+      (requirement.epoch !== undefined && proof.scope.epoch !== requirement.epoch)
+    )
       return denied('checking');
     const next = classify(proof.observation, proof.scope, now);
     if (!next.canRead) return next;

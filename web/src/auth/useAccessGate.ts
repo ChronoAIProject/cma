@@ -1,15 +1,17 @@
-import { useCallback, useSyncExternalStore } from 'react';
+import { useCallback, useContext, useSyncExternalStore } from 'react';
+import { QueryAuthorityEpoch } from '../data/queryIdentity';
 import { useAuth } from './context';
 import { evaluateAccessGate, type AccessObservation, type AccessRequirement } from './accessGate';
 import { accountAccess } from './accessPolicy';
 import type { Capability } from './types';
 
 export function useAccessGate(
-  requirement: Omit<AccessRequirement, 'account' | 'viewerId'> & {
+  requirement: Omit<AccessRequirement, 'account' | 'viewerId' | 'epoch'> & {
     readonly capability?: Capability;
   } = {},
 ) {
   const { state, outage } = useAuth();
+  const epoch = useContext(QueryAuthorityEpoch);
   const { capability, ...otherAuthorities } = requirement;
   const account = accountAccess(state, capability, outage !== undefined);
   const { service, resource, lifecycle } = otherAuthorities;
@@ -34,6 +36,7 @@ export function useAccessGate(
       account,
       ...otherAuthorities,
       viewerId: state.status === 'authenticated' ? state.user.id : undefined,
+      epoch,
     },
     expired ? deadline : 0,
   );
