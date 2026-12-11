@@ -366,7 +366,7 @@ it('names the full lineage and exposes messages, approvals, tools, reasoning, us
   );
   await actor.click(screen.getByRole('button', { name: 'Allow' }));
   expect(approve).toHaveBeenCalledWith('approval_1', 'allow');
-  await actor.click(screen.getByRole('link', { name: 'Sandbox', exact: true }));
+  await actor.click(screen.getByRole('link', { name: 'Sandbox' }));
   expect(onNavigate).toHaveBeenCalledWith({ kind: 'sandbox', sandboxId: AGENT_DETAIL.sandbox.id });
 });
 

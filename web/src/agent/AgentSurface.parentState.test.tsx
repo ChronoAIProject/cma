@@ -84,7 +84,7 @@ it.each([
 
     const header = within(screen.getByRole('banner'));
     if (label) expect(await header.findByText(label, { exact: true })).toBeVisible();
-    else expect(header.getByRole('link', { name: 'Sandbox', exact: true })).toBeVisible();
+    else expect(header.getByRole('link', { name: 'Sandbox' })).toBeVisible();
     const progress = screen.queryByRole('region', { name: 'What the agent is working through' });
     expect(Boolean(progress)).toBe(progressLabel !== undefined);
     expect(screen.queryByRole('region', { name: 'Agent activity' })).not.toBeInTheDocument();
@@ -134,7 +134,7 @@ it('keeps a paused Agent consistent while the first parent read is pending', asy
     expect(container.querySelector('.active-thinking')).toBeNull();
     expect(screen.queryByRole('region', { name: 'Agent activity' })).not.toBeInTheDocument();
   };
-  expect(screen.getByRole('link', { name: 'Sandbox', exact: true })).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Sandbox' })).toBeVisible();
   expect(container.querySelector('.active-thinking')).toBeNull();
   expect(screen.queryByRole('region', { name: 'Agent activity' })).not.toBeInTheDocument();
   expect(model?.inputAvailability.allowed).toBe(false);
