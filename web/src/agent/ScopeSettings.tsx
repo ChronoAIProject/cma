@@ -1,12 +1,11 @@
 import { useCommand } from '../data/command';
+import { useScheduledRead } from '../data/readScheduler';
+import { useResourceAuthority } from '../data/resourceQuery';
 import { useTransientRead } from '../data/transientRead';
 import { useAsyncAction } from '../ui/actions/useAsyncAction';
 import { AsyncStatus } from '../ui/AsyncStatus';
-import { observeRead } from './transport/readObserver';
-import { retrySchedule } from './transport/readRetry';
 import { useEffect, useRef, useState } from 'react';
 import { useCmaClient } from '../api/context';
-import { useAgentDetailRequest } from '../data/agentDetails/request';
 import type { AgentDetail } from '../api/types';
 import { ConnectionWizard } from '../connections/ConnectionWizard';
 import { Button } from '../ui/Button';
@@ -31,7 +30,7 @@ export function ScopeSettings({
   readonly active?: boolean;
 }) {
   const client = useCmaClient();
-  const readDetail = useAgentDetailRequest(detail.id, owner);
+  const authority = useResourceAuthority();
   const [saved, setSaved] = useState(() => loadScopeUpdate(owner, detail.id));
   const intent = saved.intent;
   const [granted, setGranted] = useState(() => scopes(detail.reach));
@@ -81,33 +80,41 @@ export function ScopeSettings({
   useEffect(() => {
     observeRef.current = observe;
   });
-  useEffect(() => {
-    if (!active || !intent?.requestId || result?.status === 'failed') return;
-    const started = performance.now();
-    let failures = 0;
-    const observer = observeRead(async (signal) => {
-      try {
-        const requests = await readDetail('scope-updates', signal, (active) =>
-          accessRequests.list(detail.id, active),
-        );
-        if (signal.aborted) return;
-        const request = requests.find(({ id }) => id === intent.requestId);
-        if (request) {
-          observeRef.current(request);
-          if (['succeeded', 'failed', 'denied'].includes(request.status)) return;
-        }
-        setError(undefined);
-        failures = 0;
-      } catch (cause) {
-        if (signal.aborted) return;
-        setError(cause instanceof Error ? cause.message : 'The update could not be checked.');
-        return retrySchedule(cause, ++failures);
-      }
-      const next = performance.now() - started < 5000 ? 500 : 2000;
-      return { next, cooldown: next };
-    });
-    return () => observer.dispose();
-  }, [active, detail.id, intent?.requestId, result?.status, readDetail]);
+  const requestId = intent?.requestId;
+  const settled =
+    result?.id === requestId &&
+    (result?.status === 'succeeded' || result?.status === 'failed' || result?.status === 'denied');
+  const { observation } = useScheduledRead({
+    identity: [
+      owner ?? null,
+      authority.epoch,
+      'manager',
+      'agent',
+      detail.id,
+      'scope-update',
+      requestId ?? null,
+    ],
+    resourceClass: 'operation',
+    activity: 'pending',
+    enabled:
+      active &&
+      !!owner &&
+      !!requestId &&
+      !settled &&
+      authority.enabled &&
+      (authority.subject === undefined || authority.subject === owner),
+    read: async (signal) => {
+      const requests = await accessRequests.list(detail.id, signal);
+      signal.throwIfAborted();
+      const request = requests.find(
+        ({ id, agent_id }) => id === requestId && agent_id === detail.id,
+      );
+      if (request) observeRef.current(request);
+      return { value: request };
+    },
+  });
+  const observationError =
+    observation.kind === 'error' ? 'The update could not be checked.' : undefined;
 
   const save = async () => {
     if (inFlight.current || !owner || saved.error || (!intent && !connections.ready)) return;
@@ -243,7 +250,9 @@ export function ScopeSettings({
           }}
         />
       ) : null}
-      {saved.error || error ? <p role="alert">{saved.error ?? error}</p> : null}
+      {saved.error || error || observationError ? (
+        <p role="alert">{saved.error ?? error ?? observationError}</p>
+      ) : null}
       {result?.status === 'failed' || conflict ? (
         <>
           <p role="alert">
