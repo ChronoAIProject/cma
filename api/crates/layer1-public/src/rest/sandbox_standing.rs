@@ -84,7 +84,140 @@ fn minimum_revision(query: Option<&str>) -> Result<Option<u64>, ()> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
+    use axum::http::{header, Request};
+    use layer2_core::{Authorization, Capability};
+    use tower::ServiceExt;
+
     use super::*;
+
+    type ReadCall = (SubjectId, Option<u64>);
+
+    struct FixtureReader {
+        calls: Mutex<Vec<ReadCall>>,
+        response: Result<Option<Value>, StandingUnavailable>,
+    }
+
+    #[async_trait::async_trait]
+    impl StandingReader for FixtureReader {
+        async fn read(
+            &self,
+            owner: &SubjectId,
+            minimum: Option<u64>,
+        ) -> Result<Option<Value>, StandingUnavailable> {
+            self.calls.lock().unwrap().push((owner.clone(), minimum));
+            self.response
+                .as_ref()
+                .cloned()
+                .map_err(|_| StandingUnavailable)
+        }
+    }
+
+    fn request(suffix: &str, body: Body, authority: Option<&str>) -> Request<Body> {
+        let mut request = Request::builder()
+            .uri(format!("/api/v1/account/sandbox-standing{suffix}"))
+            .body(body)
+            .unwrap();
+        let extensions = request.extensions_mut();
+        extensions.insert(crate::AuthenticatedSubject(SubjectId::new("owner")));
+        extensions.insert(Authorization::new([Capability::UseOwnSandboxes]));
+        if let Some(subject) = authority {
+            extensions.insert(OwnerSessionAuthority::verified_personal(SubjectId::new(
+                subject,
+            )));
+        }
+        request
+    }
+
+    #[tokio::test]
+    async fn c5_standing_route_projects_only_current_owner_authority() {
+        let standing = json!({
+            "schema_version": 1,
+            "owner_ref": {"issuer":"https://identity.example","subject":"owner","kind":"user"},
+            "account_ref": "synthetic-account",
+            "service_id": "cma-sandbox",
+            "standing_revision": "42",
+            "policy_version": "synthetic-policy",
+            "funding_state": "restricted",
+            "reason_code": "buffer_exceeded",
+            "observed_at_ms": "1796880000000",
+            "valid_until_ms": "1796880120000",
+            "allowed_actions": ["read_history", "download_files", "delete_sandbox", "top_up"],
+            "usage_watermark": "synthetic-watermark",
+            "top_up_url": "https://identity.example/billing/top-up?return_to=https%3A%2F%2Fcma.example%2Fusage%3Fbilling_return%3D1"
+        });
+        let reader = Arc::new(FixtureReader {
+            calls: Mutex::default(),
+            response: Ok(Some(standing.clone())),
+        });
+        let app = router(Some(reader.clone()));
+        for (request, status) in [
+            (
+                Request::builder()
+                    .uri("/api/v1/account/sandbox-standing")
+                    .body(Body::empty())
+                    .unwrap(),
+                StatusCode::UNAUTHORIZED,
+            ),
+            (request("", Body::empty(), None), StatusCode::FORBIDDEN),
+            (
+                request("", Body::empty(), Some("another-owner")),
+                StatusCode::FORBIDDEN,
+            ),
+            (
+                request("?owner_subject=another-owner", Body::empty(), Some("owner")),
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                request("", Body::from("{}"), Some("owner")),
+                StatusCode::BAD_REQUEST,
+            ),
+        ] {
+            let result = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(result.status(), status);
+            assert_eq!(result.headers()[header::CACHE_CONTROL], "private, no-store");
+        }
+        let options = || request("?min_standing_revision=41", Body::empty(), Some("owner"));
+        let off = router(None).oneshot(options()).await.unwrap();
+        assert_eq!(off.status(), StatusCode::OK);
+        assert_eq!(json_body(off).await, json!({"enabled":false}));
+        assert!(reader.calls.lock().unwrap().is_empty());
+
+        let on = app.oneshot(options()).await.unwrap();
+        assert_eq!(on.status(), StatusCode::OK);
+        assert_eq!(
+            json_body(on).await,
+            json!({"enabled":true,"standing":standing})
+        );
+        assert_eq!(
+            *reader.calls.lock().unwrap(),
+            [(SubjectId::new("owner"), Some(41))]
+        );
+
+        let unavailable = router(Some(Arc::new(FixtureReader {
+            calls: Mutex::default(),
+            response: Err(StandingUnavailable),
+        })))
+        .oneshot(options())
+        .await
+        .unwrap();
+        assert_eq!(unavailable.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(unavailable.headers()[header::RETRY_AFTER], "5");
+        assert_eq!(
+            json_body(unavailable).await["error"]["account_ref"],
+            Value::Null
+        );
+    }
+
+    async fn json_body(response: Response) -> Value {
+        assert_eq!(
+            response.headers()[header::CACHE_CONTROL],
+            "private, no-store"
+        );
+        let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
 
     #[test]
     fn rejects_unknown_duplicate_and_noncanonical_query_fields() {
