@@ -11,14 +11,19 @@ export async function reopenAgent(
   retained: ReadyAgent,
   signal: AbortSignal,
   lineage?: AgentLoadLineage,
-): Promise<ReadyAgent> {
+) {
   const { id, sandbox } = retained.detail;
   const workspaceId = retained.workspace.id;
   await retained.v2?.authorize(signal);
+  const attempt = new AbortController();
+  const lifetime = AbortSignal.any([signal, attempt.signal]);
   const [detail, workspace] = await Promise.all([
-    client.readAgent(id, { signal }),
-    client.readWorkspace(workspaceId, { signal }),
-  ]);
+    client.readAgent(id, { signal: lifetime }),
+    client.readWorkspace(workspaceId, { signal: lifetime }),
+  ]).catch((error: unknown) => {
+    attempt.abort();
+    throw error;
+  });
   signal.throwIfAborted();
   if (
     detail.id !== id ||
@@ -33,7 +38,7 @@ export async function reopenAgent(
   )
     throw new Error('Agent projections changed identity.');
   await retained.v2?.authorize(signal);
-  return { ...retained, detail, workspace };
+  return { detail, workspace };
 }
 
 export function refreshConversation(

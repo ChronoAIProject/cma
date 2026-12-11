@@ -10,8 +10,8 @@ import type { CmaWebClient } from '../api/client';
 import type { AgentResourceState } from './controllerTypes';
 import { transientReadFailure, type AgentLoadLineage } from './loadAgent';
 import { useQuerySession } from '../data/queryIdentity';
-import { isTransientReadCancellation } from '../data/transientRead';
-import { useAgentDetailRefreshRead } from '../data/agentDetails/refresh';
+import { isTransientReadCancellation, useTransientRead } from '../data/transientRead';
+import { reopenAgent } from './reopenAgent';
 import { agentReadRetryAt } from './controllerError';
 import { WorkspaceReadUnavailable } from '../api/rest/workspaceRead';
 import { rateLimitDelay } from './transport/readRetry';
@@ -45,7 +45,7 @@ export function useAgentDetailRefresh({
   reload,
   onIdentityChange,
 }: Options) {
-  const startRead = useAgentDetailRefreshRead();
+  const startRead = useTransientRead();
   const { ready: sessionReady, signal: sessionSignal, epoch } = useQuerySession();
   // Keep the view lifetime and retry deadline through same-account session renewal.
   const authority = useRef({ startRead, ready: sessionReady, signal: sessionSignal });
@@ -73,7 +73,9 @@ export function useAgentDetailRefresh({
         else queued = true;
         return;
       }
-      const request = readAuthority.startRead(client, retained, viewerId, lineage);
+      const request = readAuthority.startRead(viewerId, (signal) =>
+        reopenAgent(client, retained, signal, lineage),
+      );
       inFlight = request;
       queued = false;
       pendingRetry = false;
