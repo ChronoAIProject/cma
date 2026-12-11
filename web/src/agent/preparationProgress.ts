@@ -17,7 +17,7 @@ import { WorkspaceReadUnavailable } from '../api/rest/workspaceRead';
 import { readPreparation } from './preparationRead';
 import { isIdentityChanged } from './transport/identity';
 import { refreshConversation } from './reopenAgent';
-import type { ReadinessWake } from './readinessWait';
+import { readinessDelay, type ReadinessWake } from './readinessWait';
 import { WORKSPACE_READ_RECONNECTING } from './controllerError';
 
 type PreparationEvidence =
@@ -25,7 +25,7 @@ type PreparationEvidence =
   | { kind: 'progress'; detail: AgentDetail; startedAt?: number }
   | {
       kind: 'ready';
-      next: Awaited<ReturnType<typeof readPreparation>>;
+      next: NonNullable<Awaited<ReturnType<typeof readPreparation>>>;
       events: readonly SandboxEvent[];
       startedAt?: number;
     }
@@ -73,6 +73,7 @@ export function usePreparationProgress({
   useEffect(() => {
     if (!provisioning || agentId === undefined || pending !== undefined) return;
     let failures = 0;
+    let unchanged = 0;
     let events: readonly SandboxEvent[] = [];
     let observedStatus: string | undefined;
     const initial = stateRef.current;
@@ -101,21 +102,18 @@ export function usePreparationProgress({
             client,
             agentId,
             signal,
-            { current: snapshot },
-            (update) => {
-              const value = typeof update === 'function' ? update(snapshot) : update;
-              if (value.status === 'ready')
-                publish({ kind: 'progress', detail: value.detail, startedAt });
-            },
-            wake,
+            snapshot,
+            (detail) => publish({ kind: 'progress', detail, startedAt }),
             (at) => {
               startedAt = at;
               publish({ kind: 'authorized', startedAt: at });
             },
           );
+          failures = 0;
+          if (!next) return { next: readinessDelay(unchanged++), cooldown: 1000 };
+          unchanged = 0;
           events = await readSandboxHistory(client, next.detail.sandbox.id, signal, events);
           publish({ kind: 'ready', next, events, startedAt });
-          failures = 0;
           return { next: 1500, cooldown: 1500 };
         } catch (error) {
           signal.throwIfAborted();
@@ -183,7 +181,11 @@ export function usePreparationProgress({
         }
       },
     );
-    return () => observer.dispose();
+    const unsubscribe = wake.subscribe(() => observer.refresh('event'));
+    return () => {
+      unsubscribe();
+      observer.dispose();
+    };
   }, [
     agentId,
     client,

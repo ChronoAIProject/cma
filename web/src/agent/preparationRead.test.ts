@@ -6,6 +6,9 @@ import { workspaceFixture } from '../test/hierarchy';
 import type { AgentResourceState } from './controllerTypes';
 import { conversationFromTranscript } from './conversation';
 import { readPreparation } from './preparationRead';
+import { createReadRuntime } from '../data/readRuntime';
+import { watchRecovery } from '../data/readScheduler';
+import { readinessDelay } from './readinessWait';
 import { harness } from './transport/controller.fixture';
 
 function deferred<T>() {
@@ -45,19 +48,45 @@ async function setup() {
     state.current = typeof next === 'function' ? next(state.current) : next;
   });
   const abort = new AbortController();
-  const start = (onAuthorizedRead?: (startedAt: number) => void) =>
-    readPreparation(
-      h.client,
-      'agt_1',
-      abort.signal,
-      state,
-      publish,
-      undefined,
-      onAuthorizedRead,
-    ).then(
-      (value) => ({ value, error: undefined }),
-      (error: unknown) => ({ value: undefined, error }),
+  function start(onAuthorizedRead?: (startedAt: number) => void) {
+    const runtime = createReadRuntime();
+    return new Promise<{ value?: Awaited<ReturnType<typeof readPreparation>>; error?: unknown }>(
+      (resolve) => {
+        const settle = (result: Parameters<typeof resolve>[0]) => {
+          subscription.dispose();
+          runtime.queryClient.clear();
+          resolve(result);
+        };
+        let attempt = 0;
+        const subscription = watchRecovery(
+          runtime,
+          { identity: [null, 0, 'manager', 'agent', 'agt_1', 'preparation'] },
+          async (signal) => {
+            try {
+              const value = await readPreparation(
+                h.client,
+                'agt_1',
+                signal,
+                state.current,
+                (detail) =>
+                  publish((current) =>
+                    current.status === 'ready' ? { ...current, detail } : current,
+                  ),
+                onAuthorizedRead,
+              );
+              if (!value) return { next: readinessDelay(attempt++), cooldown: 1000 };
+              settle({ value });
+            } catch (error) {
+              if (!signal.aborted) settle({ error });
+            }
+          },
+        );
+        abort.signal.addEventListener('abort', () => settle({ error: abort.signal.reason }), {
+          once: true,
+        });
+      },
     );
+  }
   h.currentUser.mockClear();
   return { ...h, state, detail, conversation, publish, abort, start };
 }

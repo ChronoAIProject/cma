@@ -4,42 +4,9 @@ export class ReadinessWake {
   hint() {
     for (const listener of this.listeners) listener();
   }
-  async wait(ms: number, signal: AbortSignal) {
-    signal.throwIfAborted();
-    await new Promise<void>((resolve, reject) => {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const started = Date.now();
-      let due = started + ms;
-      const finish = () => {
-        clearTimeout(timer);
-        signal.removeEventListener('abort', abort);
-        document.removeEventListener('visibilitychange', visible);
-        this.listeners.delete(hint);
-        if (signal.aborted) reject(signal.reason);
-        else resolve();
-      };
-      const ready = () => {
-        due = Infinity;
-        if (!document.hidden) finish();
-      };
-      const hint = () => {
-        if (document.hidden) return;
-        const at = Math.max(Date.now(), started + 1000);
-        if (at >= due) return;
-        due = at;
-        clearTimeout(timer);
-        // A burst of frames cannot create a faster-than-once-per-second loop.
-        timer = setTimeout(ready, Math.max(0, at - Date.now()));
-      };
-      const visible = () => {
-        if (!document.hidden) hint();
-      };
-      const abort = () => finish();
-      signal.addEventListener('abort', abort, { once: true });
-      document.addEventListener('visibilitychange', visible);
-      this.listeners.add(hint);
-      timer = setTimeout(ready, ms);
-    });
+  subscribe(listener: () => void) {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
   }
 }
 
