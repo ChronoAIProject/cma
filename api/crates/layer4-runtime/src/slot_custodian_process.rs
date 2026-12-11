@@ -8,6 +8,7 @@
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::os::fd::{AsRawFd as _, FromRawFd as _, IntoRawFd as _, OwnedFd};
+use std::os::unix::process::CommandExt as _;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::time::Duration;
 
@@ -132,10 +133,12 @@ fn install_handlers() -> io::Result<OwnedFd> {
 
 /// Start the program with this process's environment, directory and stdio,
 /// less the variables that delegated it. The loop reaps it by PID, so its
-/// child handle is never waited on.
+/// child handle is never waited on. The program leads its own process group
+/// in the custodian's session: a signal addressed to the custodian's group
+/// then reaches only the custodian, which closes the tree in order.
 fn start(program: &OsStr, args: &[OsString], scrub: &[String]) -> io::Result<i32> {
     let mut command = std::process::Command::new(program);
-    command.args(args);
+    command.args(args).process_group(0);
     for name in scrub {
         command.env_remove(name);
     }
