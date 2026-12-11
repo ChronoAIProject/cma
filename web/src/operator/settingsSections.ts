@@ -1,28 +1,83 @@
-export const settingsSections = [
-  { id: 'warm-pools', label: 'Warm pools' },
-  { id: 'sandbox-limits', label: 'Sandbox limits' },
-  { id: 'feature-switches', label: 'Feature switches' },
-  { id: 'service-configuration', label: 'Service configuration and spend' },
+// The one table of Platform settings sections and their items. A stored setting's label is
+// also its card title; panels are the tools shown beside the stored settings.
+const table = [
+  { id: 'warm-pools', label: 'Warm pools', settings: [], panels: [] },
+  {
+    id: 'sandbox-limits',
+    label: 'Sandbox limits',
+    settings: [
+      { id: 'auto_pause', label: 'Automatic pause' },
+      { id: 'idle_threshold', label: 'Idle threshold' },
+      { id: 'sandboxes_per_user', label: 'Sandboxes per user' },
+      { id: 'visitor_sandboxes', label: 'Visitor Sandboxes' },
+      { id: 'visitor_launches', label: 'Visitor launches per day' },
+    ],
+    panels: [],
+  },
+  {
+    id: 'feature-switches',
+    label: 'Feature switches',
+    settings: [
+      { id: 'measured_usage', label: 'Measured usage' },
+      { id: 'triggers_enabled', label: 'Triggers' },
+      { id: 'trigger_orchestration', label: 'Trigger orchestration' },
+      { id: 'marketplace', label: 'Marketplace' },
+    ],
+    panels: [{ id: 'runtime-switches', label: 'Runtime switches' }],
+  },
+  {
+    id: 'service-configuration',
+    label: 'Service configuration and spend',
+    settings: [
+      { id: 'spend_controls', label: 'Spend controls' },
+      { id: 'platform_period', label: 'Platform period' },
+      { id: 'cloud_metering', label: 'Cloud metering' },
+      { id: 'default_owner_policy', label: 'Default owner policy' },
+      { id: 'owner_overrides', label: 'Owner overrides' },
+      { id: 'request_models', label: 'Request models' },
+      { id: 'sandbox_profile', label: 'Default Sandbox Profile' },
+      { id: 'workspace_profile', label: 'Default Workspace Profile' },
+      { id: 'agent_profile', label: 'Default Agent Profile' },
+      { id: 'agent_log_retention', label: 'Agent log retention' },
+    ],
+    panels: [
+      { id: 'spend-status', label: 'Spend status' },
+      { id: 'startup-snapshot', label: 'Startup snapshot' },
+    ],
+  },
 ] as const;
 
-export type SettingsSection = (typeof settingsSections)[number]['id'];
+type Entry = (typeof table)[number];
+export type SettingsSection = Entry['id'];
+export type StoredSettingId = Entry['settings'][number]['id'];
+export type SettingsPanel = Entry['panels'][number]['id'];
+export type SettingsItemId = StoredSettingId | SettingsPanel;
+
+interface Item<Id extends string> {
+  readonly id: Id;
+  readonly label: string;
+}
+
+export interface SettingsSectionEntry {
+  readonly id: SettingsSection;
+  readonly label: string;
+  readonly settings: readonly Item<StoredSettingId>[];
+  readonly panels: readonly Item<SettingsPanel>[];
+}
+
+export const settingsSections: readonly SettingsSectionEntry[] = table;
+
+/** The id and card title of a stored setting. */
+export function storedSetting(id: StoredSettingId) {
+  const settings = settingsSections.flatMap((section) => section.settings);
+  return { id, title: settings.find((setting) => setting.id === id)?.label ?? id };
+}
 
 export function storedSettingSection(id: string): SettingsSection {
-  switch (id) {
-    case 'auto_pause':
-    case 'idle_threshold':
-    case 'sandboxes_per_user':
-    case 'visitor_sandboxes':
-    case 'visitor_launches':
-      return 'sandbox-limits';
-    case 'measured_usage':
-    case 'triggers_enabled':
-    case 'trigger_orchestration':
-    case 'marketplace':
-      return 'feature-switches';
-    default:
-      return 'service-configuration';
-  }
+  return (
+    settingsSections.find(({ settings }) => settings.some((setting) => setting.id === id))?.id ??
+    'service-configuration'
+  );
 }
 
 export function settingsSection(url: URL): SettingsSection {
@@ -31,7 +86,7 @@ export function settingsSection(url: URL): SettingsSection {
   if (tab === 'effective_config') return 'service-configuration';
   if (url.hash.startsWith('#setting-'))
     return storedSettingSection(url.hash.slice('#setting-'.length));
-  if (!url.searchParams.has('section')) return settingsSections[0].id;
+  if (!url.searchParams.has('section')) return table[0].id;
   return (
     settingsSections.find(({ id }) => id === url.searchParams.get('section'))?.id ??
     'service-configuration'
