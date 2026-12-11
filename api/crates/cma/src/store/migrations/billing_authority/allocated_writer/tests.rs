@@ -38,11 +38,24 @@ fn reader_proof_is_bound_to_the_release_and_bounded() {
         proof_bytes(&release, 10, &[]),
         proof_bytes(&release, 10, &too_many),
         b"{".to_vec(),
-        vec![b' '; MAX_PROOF_BYTES as usize + 1],
     ] {
         assert!(parse_proof(invalid.as_slice(), Some(&release)).is_err());
     }
     assert!(parse_proof(valid.as_slice(), None).is_err());
+}
+
+#[test]
+fn reader_proof_enforces_the_byte_limit_even_for_valid_json() {
+    let release = "a".repeat(40);
+    let mut proof = proof_bytes(&release, 10, &["one".into()]);
+    proof.resize(MAX_PROOF_BYTES as usize, b' ');
+    assert!(parse_proof(proof.as_slice(), Some(&release)).is_ok());
+    proof.push(b' ');
+    assert!(serde_json::from_slice::<Fleet>(&proof).is_ok());
+    assert_eq!(
+        parse_proof(proof.as_slice(), Some(&release)).err(),
+        Some("reader qualification too large"),
+    );
 }
 
 #[tokio::test]
