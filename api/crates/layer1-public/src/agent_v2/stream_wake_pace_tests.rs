@@ -163,6 +163,7 @@ async fn live_text_keeps_pace(wake: Wake) {
     let expected: String = (0..CHUNKS).map(chunk).collect();
     let mut body = response(open).into_body().into_data_stream();
     let (mut live, mut recorded, mut last_recorded) = (String::new(), 0_usize, 0_u64);
+    let mut most_behind = 0;
     while live.len() < expected.len() {
         let Ok(Some(bytes)) = tokio::time::timeout(Duration::from_secs(5), body.next()).await
         else {
@@ -194,12 +195,14 @@ async fn live_text_keeps_pace(wake: Wake) {
         }
         let delivered = live.len() / chunk(0).len();
         let behind = produced.load(Ordering::SeqCst).saturating_sub(delivered);
+        most_behind = most_behind.max(behind);
         assert!(
             behind <= MAX_CHUNKS_BEHIND,
             "{wake:?}: live text is {behind} chunks behind while {recorded} records arrived"
         );
     }
     assert_eq!(live, expected, "{wake:?}: every chunk arrives as live text");
+    eprintln!("paced live text {wake:?}: at most {most_behind} chunks behind, {recorded} records");
     producer.await.unwrap();
 }
 
