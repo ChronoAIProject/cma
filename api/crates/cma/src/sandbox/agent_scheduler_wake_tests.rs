@@ -1,3 +1,5 @@
+use futures_util::FutureExt;
+
 use super::*;
 
 #[tokio::test(start_paused = true)]
@@ -379,4 +381,108 @@ async fn foreign_owner_defer_deadline_wakes_event_driven_reconciliation_before_f
     assert_eq!(probe.reconciliation_slices.load(Ordering::SeqCst), 2);
     shutdown.send(true).unwrap();
     scheduler.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn work_offered_while_its_agent_holds_a_slot_runs_when_the_slot_is_released() {
+    let probe = Arc::new(Probe::default());
+    let release = Arc::new(Notify::new());
+    let id = probe.put("agt_busy", Behavior::WaitThenDue(release.clone()));
+    let mut scheduler = probe.scheduler(2);
+    scheduler.sweep_interval = SWEEP_INTERVAL;
+    let admitted = scheduler.admitted.clone();
+    let (shutdown, signal) = watch::channel(false);
+    let scheduler = scheduler.spawn(signal);
+    settle().await;
+    assert_eq!(probe.calls(&id), 1);
+    assert_eq!(probe.polls.load(Ordering::SeqCst), 1);
+
+    // A command admitted for the busy Agent wakes discovery. Its page offers
+    // the Agent, which cannot start twice, so that wake is spent.
+    admitted.notify_one();
+    settle().await;
+    assert_eq!(probe.calls(&id), 1);
+    assert_eq!(probe.polls.load(Ordering::SeqCst), 2);
+
+    let released_at = Instant::now();
+    release.notify_one();
+    settle().await;
+    assert_eq!(probe.calls(&id), 2);
+    assert!(probe.completed.lock().unwrap().contains(&id));
+    assert_eq!(Instant::now(), released_at);
+    assert_eq!(probe.polls.load(Ordering::SeqCst), 3);
+    assert_eq!(probe.peak.load(Ordering::SeqCst), 1);
+    shutdown.send(true).unwrap();
+    scheduler.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_attempt_that_did_no_work_asks_for_no_discovery_on_release() {
+    let probe = Arc::new(Probe::default());
+    let release = Arc::new(Notify::new());
+    let id = probe.put("agt_idle", Behavior::WaitThenIdle(release.clone()));
+    let mut scheduler = probe.scheduler(2);
+    scheduler.sweep_interval = SWEEP_INTERVAL;
+    let admitted = scheduler.admitted.clone();
+    let (shutdown, signal) = watch::channel(false);
+    let scheduler = scheduler.spawn(signal);
+    settle().await;
+    admitted.notify_one();
+    settle().await;
+    assert_eq!(probe.calls(&id), 1);
+    assert_eq!(probe.polls.load(Ordering::SeqCst), 2);
+
+    // The page offered the Agent while it held the slot, but its attempt
+    // changes nothing. A discovery here would offer it again without end.
+    release.notify_one();
+    settle().await;
+    assert_eq!(probe.polls.load(Ordering::SeqCst), 2);
+    assert_eq!(probe.calls(&id), 1);
+    shutdown.send(true).unwrap();
+    scheduler.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn released_slot_without_a_spent_wake_starts_no_discovery() {
+    let probe = Arc::new(Probe::default());
+    let release = Arc::new(Notify::new());
+    let id = probe.put("agt_busy", Behavior::Wait(release.clone()));
+    let mut scheduler = probe.scheduler(2);
+    scheduler.sweep_interval = SWEEP_INTERVAL;
+    let (shutdown, signal) = watch::channel(false);
+    let scheduler = scheduler.spawn(signal);
+    settle().await;
+    assert_eq!(probe.calls(&id), 1);
+
+    release.notify_one();
+    settle().await;
+    assert!(probe.completed.lock().unwrap().contains(&id));
+    assert_eq!(probe.polls.load(Ordering::SeqCst), 1);
+    shutdown.send(true).unwrap();
+    scheduler.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn draining_a_slot_with_a_spent_wake_does_not_wake_discovery() {
+    let probe = Arc::new(Probe::default());
+    let release = Arc::new(Notify::new());
+    let id = probe.put("agt_busy", Behavior::WaitThenDue(release.clone()));
+    let mut scheduler = probe.scheduler(2);
+    scheduler.sweep_interval = SWEEP_INTERVAL;
+    let admitted = scheduler.admitted.clone();
+    let (shutdown, signal) = watch::channel(false);
+    let scheduler = scheduler.spawn(signal);
+    settle().await;
+    admitted.notify_one();
+    settle().await;
+    assert_eq!(probe.polls.load(Ordering::SeqCst), 2);
+
+    shutdown.send(true).unwrap();
+    settle().await;
+    release.notify_one();
+    scheduler.await.unwrap();
+
+    assert_eq!(probe.polls.load(Ordering::SeqCst), 2);
+    assert_eq!(probe.calls(&id), 1);
+    assert!(admitted.notified().now_or_never().is_none());
 }
