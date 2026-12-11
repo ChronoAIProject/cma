@@ -58,9 +58,10 @@ export function useQueuedInputs(
     onIdentityChange,
   );
   const { epoch } = useResourceAuthority();
-  // A new authority epoch retires the previous queue even if the transport handle survives.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const tracker = useMemo(() => session && new QueuedCommandTracker(session), [session, epoch]);
+  const tracker = useMemo(
+    () => session && new QueuedCommandTracker(session, epoch),
+    [session, epoch],
+  );
   const [stored, setStored] = useState<{
     tracker: QueuedCommandTracker;
     view: ReturnType<QueuedCommandTracker['snapshot']>;
@@ -73,11 +74,11 @@ export function useQueuedInputs(
   const actions = useRef(new Map<string, AbortController>());
   const errors = useRef(new Map<string, string>());
   const active = useRef(activeTurn);
-  const scope = useRef({ session, enabled, messages, epoch });
+  const scope = useRef({ tracker, enabled, messages });
   useLayoutEffect(() => {
     active.current = activeTurn;
-    scope.current = { session, enabled, messages, epoch };
-  }, [session, enabled, activeTurn, messages, epoch]);
+    scope.current = { tracker, enabled, messages };
+  }, [tracker, enabled, activeTurn, messages]);
   const readRuntime = useReadRuntime();
   const schedule = useRef<Pick<ReturnType<typeof watchRecovery>, 'refresh'>>(undefined);
   const refresh = useCallback(() => {
@@ -124,13 +125,10 @@ export function useQueuedInputs(
     >(
       readRuntime,
       {
-        forgetOnDispose: () =>
-          scope.current.session !== session ||
-          scope.current.epoch !== epoch ||
-          scope.current.enabled,
+        forgetOnDispose: () => scope.current.tracker !== tracker || scope.current.enabled,
         identity: [
           session.owner,
-          epoch,
+          tracker.epoch,
           'responses',
           'agent',
           session.journal.agentId,
@@ -186,7 +184,7 @@ export function useQueuedInputs(
         }
       },
       (evidence) => {
-        if (scope.current.session !== session || !scope.current.enabled) return;
+        if (scope.current.tracker !== tracker || !scope.current.enabled) return;
         if (evidence.kind === 'identity-changed') {
           setStored(undefined);
           onIdentityChange(evidence.error);
@@ -204,7 +202,7 @@ export function useQueuedInputs(
       observer.dispose();
       if (schedule.current === observer) schedule.current = undefined;
     };
-  }, [tracker, session, enabled, onIdentityChange, bump, readRuntime, epoch]);
+  }, [tracker, session, enabled, onIdentityChange, bump, readRuntime]);
 
   useEffect(() => {
     const previous = observed.current;

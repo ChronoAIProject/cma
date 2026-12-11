@@ -40,7 +40,6 @@ export function useAgentController(
 ): AgentController {
   const { suspended, lineage, retained } = useControllerMode(client, agentId, options);
   const runtime = useReadRuntime();
-  const epoch = options.authEpoch ?? 0;
   const [revision, setRevision] = useState(0);
   const [replayRevision, setReplayRevision] = useState(0);
   const [requestRevision, setRequestRevision] = useState(0);
@@ -246,7 +245,7 @@ export function useAgentController(
             setStreamError,
             observeApprovalProjection(v2, agentId, controller.signal, stateRef, setState),
             stop,
-            (signal) => v2.authorizeReplay(runtime, epoch, signal),
+            (signal) => v2.authorizeReplay(runtime, options.authEpoch ?? 0, signal),
           );
     void replay.catch((error: unknown) => {
       if (controller.signal.aborted || onIdentityChange(error)) return;
@@ -268,7 +267,7 @@ export function useAgentController(
     onIdentityChange,
     stop,
     runtime,
-    epoch,
+    options.authEpoch,
   ]);
   useLayoutEffect(() => {
     return () => {
