@@ -2,6 +2,9 @@ use crate::SubjectId;
 
 pub mod hold;
 
+#[cfg(test)]
+pub(crate) mod test_support;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SpendingAction {
     CreateSandbox,

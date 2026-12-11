@@ -1,6 +1,97 @@
 use super::*;
 
 #[tokio::test]
+async fn sandbox_creation_requires_standing_before_catalogue_admission() {
+    use crate::sandbox::financial_admission::{
+        test_support::{restricted, ScriptedStanding},
+        SpendingAction,
+    };
+    use crate::sandbox::store::PageRequest;
+
+    let profiles = Arc::new(InMemoryProfileStore::default());
+    let reference = publish(
+        &profiles,
+        profile(
+            "sbp_standing",
+            "owner",
+            "standing",
+            ProfileVisibility::Private,
+            false,
+        ),
+    )
+    .await;
+    let service = SandboxService::new(
+        Arc::new(InMemorySandboxStore::default()),
+        profiles,
+        policy(3, 1),
+        Arc::new(crate::sandbox::FixedSandboxCredentialPrerequisite::Ready),
+    );
+    let refusal = restricted();
+    let standing = Arc::new(ScriptedStanding::new([
+        Err(refusal.clone()),
+        Err(refusal.clone()),
+        Ok(()),
+    ]));
+    service
+        .attach_financial_admission(standing.clone())
+        .unwrap();
+    let owner = caller(
+        "owner",
+        [Capability::CreateSandbox, Capability::UseOwnSandboxes],
+    );
+    let page = PageRequest::default();
+    assert_eq!(
+        service
+            .create(&owner, request(reference.clone()))
+            .await
+            .unwrap_err(),
+        SandboxServiceError::Financial(refusal.clone())
+    );
+    assert!(service
+        .list_own(&owner, &page)
+        .await
+        .unwrap()
+        .items
+        .is_empty());
+
+    let mut launch = request(reference);
+    launch.origin = SandboxOrigin::Trigger {
+        launch_id: "synthetic-launch".into(),
+    };
+    assert_eq!(
+        service
+            .create_for_launch(&owner, Capability::CreateSandbox, launch.clone())
+            .await
+            .unwrap_err(),
+        SandboxServiceError::Financial(refusal)
+    );
+    assert!(service
+        .list_own(&owner, &page)
+        .await
+        .unwrap()
+        .items
+        .is_empty());
+    let created = service
+        .create_for_launch(&owner, Capability::CreateSandbox, launch.clone())
+        .await
+        .unwrap();
+    let replayed = service
+        .create_for_launch(&owner, Capability::CreateSandbox, launch)
+        .await
+        .unwrap();
+    assert_eq!(replayed.id, created.id);
+    assert_eq!(
+        service.list_own(&owner, &page).await.unwrap().items.len(),
+        1
+    );
+    standing.assert_calls(&[
+        (owner.subject.clone(), SpendingAction::CreateSandbox),
+        (owner.subject.clone(), SpendingAction::CreateSandbox),
+        (owner.subject.clone(), SpendingAction::CreateSandbox),
+    ]);
+}
+
+#[tokio::test]
 async fn create_uses_origin_specific_capabilities_and_limits() {
     let profiles = Arc::new(InMemoryProfileStore::default());
     let reference = publish(
