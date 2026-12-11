@@ -175,6 +175,11 @@ pub(super) fn require_current(version: i64) -> Result<(), StoreError> {
 pub(super) fn unknown_version_filter(collection: &str) -> Document {
     let versions = if collection == "sandboxes" {
         super::work_schema::SANDBOX_VERSIONS.to_vec()
+    } else if matches!(
+        collection,
+        super::sandbox_usage_export::CAPTURES | super::sandbox_usage_export::OUTBOX
+    ) {
+        vec![1_i64, 2]
     } else if matches!(collection, "agents" | "agent_reuse_bindings" | "bots") {
         vec![1_i64, 2]
     } else if collection == "sandbox_credentials" {

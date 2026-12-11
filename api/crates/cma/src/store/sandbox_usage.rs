@@ -1,7 +1,7 @@
 //! Transactional lifecycle middleware and retained allocation usage ledger.
 
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{Sandbox, SandboxEvent, SandboxEventKind};
+use layer2_core::sandbox::{Sandbox, SandboxEvent, SandboxEventKind, SandboxStatus};
 use layer2_core::sandbox_usage::{
     observe, observe_capture_checkpoint, observe_funded_checkpoint, rebaseline, SandboxUsage,
     UsageEvent,
@@ -26,8 +26,10 @@ mod checkpoint_finalization;
 pub(in crate::store) mod checkpoint_lease;
 pub(in crate::store) mod checkpoint_schema;
 pub(in crate::store) mod interval_index;
+mod prior;
 pub(in crate::store) mod raw_event;
 mod reads;
+use prior::prior_lifecycle;
 pub(super) mod save;
 
 pub(super) use batch::{
@@ -303,11 +305,13 @@ async fn record_observation(
         prefetched_current,
     )
     .await?;
-    let Some((state, event)) = recorded else {
+    let Some((state, event, prior_status)) = recorded else {
         return Ok(None);
     };
     if let Some(capture) = &store.usage_capture {
-        capture.record(session, &state, &event, sandbox).await?;
+        capture
+            .record(session, &state, &event, sandbox, prior_status)
+            .await?;
     }
     Ok(Some(event))
 }
@@ -335,6 +339,7 @@ pub(super) async fn record_collections(
         None,
     )
     .await
+    .map(|record| record.map(|(state, event, _)| (state, event)))
 }
 
 async fn load_previous_state(
@@ -413,7 +418,7 @@ async fn record_collections_with_current(
     expected_source: (u64, u64),
     mode: impl Into<UsageObservation>,
     prefetched_current: Option<Option<Document>>,
-) -> Result<Option<(SandboxUsage, UsageEvent)>, TransactionEventError> {
+) -> Result<Option<(SandboxUsage, UsageEvent, Option<SandboxStatus>)>, TransactionEventError> {
     let previous = load_previous_state(collections.0, session, sandbox, prefetched_current).await?;
     // Compare the usage watermark with the aggregate BEFORE this write. Legacy
     // replicas can mutate it during the first rolling overlap; their missing
@@ -458,5 +463,6 @@ async fn record_collections_with_current(
         .session(&mut *session)
         .await
         .map_err(TransactionEventError::Driver)?;
-    Ok(Some((state, event)))
+    let prior_status = prior_lifecycle(previous.as_ref(), &event);
+    Ok(Some((state, event, prior_status)))
 }

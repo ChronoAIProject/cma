@@ -21,6 +21,7 @@ mod erasure;
 mod inventory;
 mod projection;
 mod safety;
+mod version_rollout;
 
 const NOW: &str = "2026-09-05T00:00:00Z";
 const MINUTE: &str = "2026-09-05T00:01:00Z";

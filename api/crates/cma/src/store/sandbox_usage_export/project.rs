@@ -5,7 +5,8 @@ use super::super::sandbox_mongo::{
 };
 use super::{
     payload,
-    records::{decode, encode, hash, number, Captured, Stream},
+    records::{encode, hash, number, Captured, Stream},
+    records_v2::Version,
     *,
 };
 use crate::store::transaction_terminal::GuardedTerminal as _;
@@ -62,7 +63,7 @@ impl CaptureStore {
         else {
             return Ok(false);
         };
-        let capture = read_capture(&document).map_err(Domain)?;
+        let (capture, version) = read_versioned_capture(&document).map_err(Domain)?;
         if document
             .get_bool("complete")
             .map_err(|_| Domain(corrupt()))?
@@ -114,12 +115,11 @@ impl CaptureStore {
             / layer2_core::sandbox_usage_evidence::MAX_FACTS as u64;
         let ids = payload::Ids::for_window(&stream, &capture, part, &batch.facts);
         if stream.sequence == 0 {
-            let event = payload::opening(&stream, &capture, &ids.opening, now).map_err(Domain)?;
+            let event = payload_v2::opening(&stream, &capture, &ids.opening, now, version)
+                .map_err(Domain)?;
             self.append(session, &mut stream, &capture, -1, &event)
                 .await?;
         }
-        let event =
-            payload::usage(&stream, &capture, &batch.facts, &ids, part, now).map_err(Domain)?;
         let facts = batch.facts.iter().zip(&ids.facts).map(|(fact, fact_id)| {
             Ok(doc! {
                 "_id":fact_id, "document_schema_version":1_i64,"stream_id":&stream.id,
@@ -135,14 +135,21 @@ impl CaptureStore {
                 .await
                 .map_err(Driver)?;
         }
-        self.append(
-            session,
-            &mut stream,
-            &capture,
-            number(part).map_err(Domain)?,
-            &event,
-        )
-        .await?;
+        // Empty v2 source transitions advance the projection without a usage
+        // event. Only the opening carries lineage when no interval elapsed.
+        if version == Version::V1 || !batch.facts.is_empty() {
+            let event =
+                payload_v2::usage(&stream, &capture, &batch.facts, &ids, part, now, version)
+                    .map_err(Domain)?;
+            self.append(
+                session,
+                &mut stream,
+                &capture,
+                number(part).map_err(Domain)?,
+                &event,
+            )
+            .await?;
+        }
         if batch.complete {
             stream.projected_revision = Some(capture.source.revision);
         }
@@ -184,16 +191,20 @@ impl CaptureStore {
             .checked_add(1)
             .filter(|v| *v <= i64::MAX as u64)
             .ok_or_else(|| Domain(corrupt()))?;
+        let mut row = doc! {
+            "_id":event["event_id"].as_str().ok_or_else(|| Domain(corrupt()))?,
+            "document_schema_version":event["schema_version"].as_i64().ok_or_else(|| Domain(corrupt()))?,
+            "stream_id":&stream.id,
+            "owner":&stream.owner,"sandbox_id":&stream.sandbox_id,
+            "sequence":number(stream.sequence).map_err(Domain)?,
+            "source_id":capture.source.transaction_id(),"part":part,
+            "digest":&digest,"payload":Binary { subtype: BinarySubtype::Generic, bytes },
+        };
+        if event["schema_version"] == 1 {
+            row.insert("charge_disposition", "nonbillable_shadow");
+        }
         self.collection(OUTBOX)
-            .insert_one(doc! {
-                "_id":event["event_id"].as_str().ok_or_else(|| Domain(corrupt()))?,
-                "document_schema_version":1_i64,"stream_id":&stream.id,
-                "owner":&stream.owner,"sandbox_id":&stream.sandbox_id,
-                "sequence":number(stream.sequence).map_err(Domain)?,
-                "source_id":capture.source.transaction_id(),"part":part,
-                "digest":&digest,"payload":Binary { subtype: BinarySubtype::Generic, bytes },
-                "charge_disposition":"nonbillable_shadow",
-            })
+            .insert_one(row)
             .session(&mut *session)
             .await
             .map_err(Driver)?;
@@ -203,17 +214,20 @@ impl CaptureStore {
 }
 
 pub(super) fn read_capture(document: &Document) -> Result<Captured, SandboxStoreError> {
-    let capture: Captured = decode(document)?;
+    read_versioned_capture(document).map(|(capture, _)| capture)
+}
+
+fn read_versioned_capture(document: &Document) -> Result<(Captured, Version), SandboxStoreError> {
+    let (capture, version) = Version::read(document)?;
     let event = &capture.source;
     if document.get_str("_id").ok() != Some(event.transaction_id().as_str())
         || document.get_str("sandbox_id").ok() != Some(event.sandbox_id.as_str())
         || document.get_str("owner").ok() != Some(event.owner.as_str())
         || document.get_str("stream_id").ok() != Some(capture.stream_id.as_str())
         || document.get_i64("revision").ok() != Some(number(event.revision)?)
-        || document.get_str("source_digest").ok()
-            != Some(hash(&serde_json::to_vec(&capture).map_err(|_| corrupt())?).as_str())
+        || document.get_str("source_digest").ok() != Some(version.digest(&capture)?.as_str())
     {
         return Err(corrupt());
     }
-    Ok(capture)
+    Ok((capture, version))
 }

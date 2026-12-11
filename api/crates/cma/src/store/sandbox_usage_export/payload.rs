@@ -23,7 +23,7 @@ pub(super) fn billing_id(
         .to_string()
 }
 
-fn ms(seconds: u64) -> Result<String, SandboxStoreError> {
+pub(super) fn ms(seconds: u64) -> Result<String, SandboxStoreError> {
     seconds
         .checked_mul(1000)
         .filter(|v| *v <= i64::MAX as u64)

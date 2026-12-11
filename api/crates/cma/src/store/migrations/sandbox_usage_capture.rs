@@ -1,21 +1,13 @@
 use crate::store::sandbox_usage_export::{schema, COLLECTIONS};
 use mongodb::Database;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 
 pub(super) const ID: &str = schema::MIGRATION;
 
 pub(super) fn checksum() -> String {
-    let mut digest = Sha256::new();
-    digest.update(ID);
-    digest.update(include_bytes!("sandbox_usage_capture.rs"));
-    digest.update(include_bytes!("../sandbox_usage_export/schema.rs"));
-    digest.update(include_bytes!("../schema/index_contract_v1.rs"));
-    for name in COLLECTIONS {
-        digest.update(name);
-        digest.update([0]);
-    }
-    format!("{:x}", digest.finalize())
+    // The original migration hashed the reader source, which now also
+    // supports v2. Its installed v1 manifest must retain the original digest.
+    "5b260023aecd7585acb235650028097f73b4524367c1a4231f3d63627b19742b".into()
 }
 
 pub(super) async fn inspect(database: &Database) -> super::Result<Value> {

@@ -5,7 +5,15 @@ use sha2::{Digest, Sha256};
 
 const ID: &str = "am-billing-authority-v1";
 
-pub(super) fn command(arguments: &[String]) -> Option<super::Result<Value>> {
+mod allocated_writer;
+
+pub(super) async fn command(arguments: &[String]) -> Option<super::Result<Value>> {
+    if arguments
+        .get(1)
+        .is_some_and(|id| id == allocated_writer::ID)
+    {
+        return Some(allocated_writer::command(arguments).await);
+    }
     if !arguments.iter().any(|argument| argument == ID) {
         return None;
     }

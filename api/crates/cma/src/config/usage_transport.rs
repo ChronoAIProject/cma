@@ -9,7 +9,7 @@ pub(crate) struct UsageExportConfig {
 }
 
 impl UsageExportConfig {
-    pub(super) fn from_lookup(
+    pub(crate) fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Option<Self>, String> {
         match lookup("CHRONO_SANDBOX_USAGE_EXPORT_ENABLED")?.as_deref() {
