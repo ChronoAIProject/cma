@@ -88,6 +88,7 @@ export function useOpenAgent({
   >(undefined);
   useEffect(() => {
     if (suspended) return;
+    setPending(undefined);
     if (agentId === undefined) {
       loaded.current = undefined;
       setState({ status: 'idle' });
@@ -110,7 +111,6 @@ export function useOpenAgent({
     if (reopening) liveCursorRef.current = retained.conversation.cursor;
     setActionError(undefined);
     setStreamError(undefined);
-    setPending(undefined);
     const metadataAtStart = metadataVersion.current;
     const observer = watchRecovery<OpeningRead>(
       readRuntime,
