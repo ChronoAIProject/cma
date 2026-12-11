@@ -122,7 +122,6 @@ export function SandboxPage({
     connectionScope?.sandboxId === sandboxId &&
     connectionScope?.viewerId === viewerId;
   const lifecycleReasonId = useId();
-  const createReasonId = useId();
   const { heading, progress, workspaces, tab, selectTab, viewProgress } = useSandboxPageNavigation(
     sandboxId,
     state.status,
@@ -274,7 +273,6 @@ export function SandboxPage({
   const lifecycleReason = permissions.pauseSandbox ? lifecycleAction.reason : undefined;
   const actionContext = { busy: submitting, lifecycleBusy, stale, needsConnections };
   const childReason = sandboxCreateReason(sandbox, actionContext);
-  const createReason = permissions.createAgent ? childReason : undefined;
   const runtime =
     sandbox.runtimeUpdate !== undefined && viewerId !== undefined && sandbox.owner === viewerId ? (
       <div ref={runtimePanel} tabIndex={-1}>
@@ -350,6 +348,7 @@ export function SandboxPage({
                   )
                 }
                 disabled={busy || stale || !lifecycleAllowed}
+                title={lifecycleReason}
                 aria-describedby={
                   lifecycleAction.reason === undefined ? undefined : lifecycleReasonId
                 }
@@ -379,13 +378,10 @@ export function SandboxPage({
           </>
         }
       />
-      {lifecycleReason === undefined && createReason === undefined ? null : (
-        <div className="sandbox-page__reasons">
-          {lifecycleReason === undefined ? null : <p id={lifecycleReasonId}>{lifecycleReason}</p>}
-          {createReason === undefined || createReason === lifecycleReason ? null : (
-            <p id={createReasonId}>{createReason}</p>
-          )}
-        </div>
+      {lifecycleReason === undefined ? null : (
+        <span id={lifecycleReasonId} hidden>
+          {lifecycleReason}
+        </span>
       )}
       {verifyConnectionsOnOpen ? (
         <ConnectionWizard

@@ -51,15 +51,6 @@
 .sandbox-page__status-text {
   margin: 0;
 }
-/* Why a header action is unavailable, under the header it belongs to (§17). */
-.sandbox-page__reasons {
-  margin-top: 8px;
-}
-.sandbox-page__reasons p {
-  margin: 0;
-  font-size: 0.8125rem;
-  line-height: 1.25rem;
-}
 .sandbox-page__band {
   min-width: 0;
   margin-top: 24px;
