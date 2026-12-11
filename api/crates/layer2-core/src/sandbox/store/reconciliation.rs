@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use async_trait::async_trait;
 
 use crate::agent_ownership::{ScopedCursor, WorkScope};
-use crate::sandbox::lifecycle::MajorOpKind;
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::runtime_recovery_agents::recover_agent;
 use crate::sandbox::{
     Agent, AgentLogKind, AgentStatus, RuntimeBinding, Sandbox, SandboxEventKind, SandboxStatus,
@@ -19,6 +19,7 @@ pub struct SandboxRuntimeLossRequest {
     pub sandbox_id: SandboxId,
     pub expected_revision: u64,
     pub expected_runtime: Option<RuntimeBinding>,
+    pub expected_lease: Option<ActiveOpLease>,
     /// Preserve a storage-owning provider object while replacing its process.
     pub retain_runtime: bool,
     /// Set only after proof of exact whole-Sandbox native retirement finality.
@@ -358,7 +359,9 @@ pub fn precheck_sandbox_runtime_loss(
     current
         .validate()
         .map_err(|error| corrupt(&error.to_string()))?;
-    if current.revision != request.expected_revision || current.runtime != request.expected_runtime
+    if current.revision != request.expected_revision
+        || current.runtime != request.expected_runtime
+        || current.operation_lease() != request.expected_lease.as_ref()
     {
         return Ok(Some(SandboxRuntimeLossOutcome::Superseded));
     }

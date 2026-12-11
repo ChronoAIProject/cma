@@ -317,7 +317,7 @@ impl SandboxReconciliationStore for MongoSandboxStore {
         request: SandboxRuntimeLossRequest,
     ) -> Result<SandboxRuntimeLossOutcome, SandboxStoreError> {
         validate_sandbox_runtime_loss_request(&request)?;
-        recover(self, request, None, false).await
+        recover(self, request, None, false, None).await
     }
 
     async fn recover_startup_runtime_loss(
@@ -325,7 +325,7 @@ impl SandboxReconciliationStore for MongoSandboxStore {
         request: SandboxRuntimeLossRequest,
     ) -> Result<SandboxRuntimeLossOutcome, SandboxStoreError> {
         validate_sandbox_runtime_loss_request(&request)?;
-        recover(self, request, None, self.startup_document_containment).await
+        recover(self, request, None, self.startup_document_containment, None).await
     }
 }
 
@@ -334,6 +334,7 @@ async fn recover(
     request: SandboxRuntimeLossRequest,
     retirement: Option<&RetirementAction>,
     contain_event_gap: bool,
+    member: Option<&WorkScope<'_>>,
 ) -> Result<SandboxRuntimeLossOutcome, SandboxStoreError> {
     let mut last_transient = None;
     for attempt in 0..TRANSACTION_ATTEMPTS {
@@ -396,6 +397,28 @@ async fn recover(
                 return Err(SandboxStoreError::Unavailable(error.to_string()));
             }
         };
+        if let Some(scope) = member {
+            match transaction::confirm_loss_member(store, scope, &request.sandbox_id, &mut session)
+                .await
+            {
+                Ok(()) => {}
+                Err(ApplyError::Driver(error)) if is_transient(&error) => {
+                    let _ = session.abort_guarded().await;
+                    last_transient = Some(error.to_string());
+                    continue;
+                }
+                Err(error) => {
+                    let _ = session.abort_guarded().await;
+                    return Err(match error {
+                        ApplyError::Driver(error) => {
+                            SandboxStoreError::Unavailable(error.to_string())
+                        }
+                        ApplyError::Domain(error) => error,
+                        ApplyError::EventSequenceConflict => SandboxStoreError::SequenceConflict,
+                    });
+                }
+            }
+        }
         let commit = {
             let mut phase = telemetry::Phase::new("commit");
             let result = commit_transaction(&mut session).await;

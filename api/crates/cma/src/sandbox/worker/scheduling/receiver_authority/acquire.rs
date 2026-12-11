@@ -279,7 +279,8 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
             None
         };
         let stopped = if let Some(until) = provider_until.filter(|_| !unpublished) {
-            match self.effects.prove_stopped_source(claim).await {
+            let current = || placement_accepts(routing, candidate) && Instant::now() < until;
+            match self.effects.prove_stopped_source(claim, &current).await {
                 Ok(proof) => proof.map(|proof| (until, proof)),
                 Err(
                     PhaseBError::CustodyLost

@@ -133,9 +133,6 @@ impl SandboxReconciler {
             return Ok(BindingStep::AuthorityLost);
         }
         let observed_at = SystemTime::now();
-        // Fix the durable boundary before provider I/O, as the unrouted path
-        // does: a later read never authorizes recovery over newer work.
-        let boundary = super::super::fresh_recovery_boundary(sandbox, observed_at);
         let observed = tokio::time::timeout(
             OBSERVATION_TIMEOUT,
             transient::classify(self.inspect_retained_binding(sandbox, generation)),
@@ -174,29 +171,27 @@ impl SandboxReconciler {
             hold.take().unwrap().refused();
             return Ok(BindingStep::Settled);
         };
-        if matches!(sandbox.runtime_process_matches(status), Ok(false))
-            && sandbox.requires_runtime_loss_recovery()
-        {
-            return self
-                .recover_replaced_process(publisher, sandbox, status, boundary, current, hold)
-                .await;
-        }
         if !current() {
             return Ok(BindingStep::AuthorityLost);
         }
-        let publication = match publisher
-            .publish_binding(
-                scope,
-                BindingObservation {
-                    sandbox,
-                    lease: lease.as_ref(),
-                    generation,
-                    status,
-                    observed_at,
-                },
-            )
-            .await
+        let observation = BindingObservation {
+            sandbox,
+            lease: lease.as_ref(),
+            generation,
+            status,
+            observed_at,
+        };
+        if sandbox.status == SandboxStatus::Active
+            && matches!(sandbox.runtime_process_matches(status), Ok(false))
         {
+            if lease.as_ref() != sandbox.operation_lease() {
+                return Ok(conflict_step(current, false));
+            }
+            return self
+                .recover_replaced_process(scope, publisher, observation, current, hold)
+                .await;
+        }
+        let publication = match publisher.publish_binding(scope, observation).await {
             Ok(publication) => publication,
             Err(SandboxStoreError::Conflict) => return Ok(conflict_step(current, true)),
             Err(error) => return Err(error),
@@ -218,25 +213,34 @@ impl SandboxReconciler {
     /// enters the same retained-home recovery transaction as the unrouted path.
     async fn recover_replaced_process<'a>(
         &'a self,
+        scope: &WorkScope<'_>,
         publisher: &dyn ScopedBindingStore,
-        sandbox: &Sandbox,
-        status: &layer3_adapter::RuntimeStatus,
-        boundary: super::super::RecoveryBoundary,
+        observation: BindingObservation<'_>,
         current: &(impl Fn() -> bool + Sync),
         hold: &mut Option<BindingAttempt<'a>>,
     ) -> Result<BindingStep, SandboxStoreError> {
-        if boundary.stale {
-            hold.take().unwrap().raced();
-            return Ok(BindingStep::Settled);
-        }
+        let BindingObservation {
+            sandbox,
+            status,
+            observed_at,
+            ..
+        } = observation;
         if !current() {
             return Ok(BindingStep::AuthorityLost);
         }
-        if !self
-            .recover_missing(sandbox, boundary.observed_at, false)
-            .await?
+        match bound_store_step(
+            STORE_STEP,
+            "startup replaced runtime recovery",
+            self.recover_missing(sandbox, observed_at, false, Some(scope)),
+        )
+        .await
         {
-            return Ok(conflict_step(current, true));
+            Ok(true) if current() => {}
+            Ok(true) => return Ok(BindingStep::AuthorityLost),
+            Ok(false) | Err(SandboxStoreError::Conflict | SandboxStoreError::SequenceConflict) => {
+                return Ok(conflict_step(current, true));
+            }
+            Err(error) => return Err(error),
         }
         tracing::warn!(
             sandbox_id = %sandbox.id,

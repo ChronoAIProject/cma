@@ -15,6 +15,7 @@ use layer2_core::{rfc3339_at, seconds_from_rfc3339, SandboxId};
 use layer3_adapter::binding_diagnostics::{adapter_outcome, measure, Outcome, Stage};
 use layer3_adapter::{RuntimeAdoptionRequest, RuntimeObservation, SandboxAdapter};
 
+use self::loss_observation::fresh_recovery_boundary;
 use self::transient::provider_error;
 use super::runtime_mapping::sandbox_spec;
 use crate::agent_manager::shard_router::{DispatchRouting, ShardView};
@@ -404,7 +405,7 @@ impl SandboxReconciler {
                     return Ok(false);
                 }
                 return self
-                    .recover_missing(sandbox, boundary.observed_at, startup)
+                    .recover_missing(sandbox, boundary.observed_at, startup, None)
                     .await;
             }
             return Ok(true);
@@ -456,7 +457,7 @@ impl SandboxReconciler {
         }
         if sandbox.requires_runtime_loss_recovery() {
             return self
-                .recover_missing(sandbox, boundary.observed_at, startup)
+                .recover_missing(sandbox, boundary.observed_at, startup, None)
                 .await;
         }
         Ok(true)
@@ -478,23 +479,6 @@ impl SandboxReconciler {
             self.skip_k8s_orphan_inventory(),
         )
         .await
-    }
-}
-
-#[derive(Clone, Copy)]
-struct RecoveryBoundary {
-    observed_at: SystemTime,
-    stale: bool,
-}
-
-fn fresh_recovery_boundary(sandbox: &Sandbox, floor: SystemTime) -> RecoveryBoundary {
-    let observed_at = SystemTime::now();
-    let durable = seconds_from_rfc3339(&sandbox.updated_at)
-        .map(|seconds| UNIX_EPOCH + Duration::from_secs(seconds))
-        .unwrap_or(UNIX_EPOCH);
-    RecoveryBoundary {
-        observed_at,
-        stale: floor > observed_at || durable > observed_at,
     }
 }
 

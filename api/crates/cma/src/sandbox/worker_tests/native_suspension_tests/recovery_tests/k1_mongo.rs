@@ -143,6 +143,7 @@ async fn stale_loss_observation_and_worker_cannot_suspend_a_newer_recovery() {
     let stale_observation = SandboxRuntimeLossRequest {
         sandbox_id: active.id.clone(),
         expected_revision: active.revision,
+        expected_lease: active.operation_lease().cloned(),
         expected_runtime: active.runtime.clone(),
         native_retirement_finality: false,
         retain_runtime: true,
@@ -197,7 +198,7 @@ async fn stale_loss_observation_and_worker_cannot_suspend_a_newer_recovery() {
     );
     let worker = fixture.worker_for(&runtime_image(), &stale.lease.owner_member);
     assert!(worker
-        .prove_stopped_without_revive_launch(store, &stale)
+        .prove_stopped_without_revive_launch(store, &stale, &|| true)
         .await
         .unwrap()
         .is_none());
@@ -216,7 +217,13 @@ async fn process_loss_retains_object_home_and_conversations_across_every_worker_
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn routed_binding_page_recovers_in_place_process_restart() {
-    routed_restart::routed_binding_page_recovers_in_place_process_restart().await;
+    routed_restart::recover_in_place_process_restart(false).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn expired_unlaunched_loss_recovers_in_place_process_restart() {
+    routed_restart::recover_in_place_process_restart(true).await;
 }
 
 #[tokio::test]

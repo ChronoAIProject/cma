@@ -31,7 +31,7 @@ use crate::store::sandbox_controls::atomic_pause_revive::{
 };
 
 mod scoped;
-pub(super) use scoped::apply_scoped;
+pub(super) use scoped::{apply_scoped, confirm_loss_member};
 
 #[derive(Debug)]
 pub(super) enum ApplyError {
@@ -462,4 +462,15 @@ fn validate_retirement_children(
         }
     }
     Ok(())
+}
+
+impl MongoSandboxStore {
+    pub(crate) async fn recover_registered_runtime_loss(
+        &self,
+        request: SandboxRuntimeLossRequest,
+        scope: &layer2_core::agent_ownership::WorkScope<'_>,
+    ) -> Result<SandboxRuntimeLossOutcome, SandboxStoreError> {
+        super::validate_sandbox_runtime_loss_request(&request)?;
+        super::recover(self, request, None, false, Some(scope)).await
+    }
 }

@@ -160,28 +160,10 @@ impl ScopedBindingStore for GuardedPublisher {
         if current != *sandbox {
             return Ok(Publication::Superseded);
         }
-        if matches!(
-            sandbox.status,
-            SandboxStatus::Active | SandboxStatus::Pausing
-        ) && (!observation.status.installation_ready || !observation.status.credential_ready)
-        {
-            return Ok(Publication::Superseded);
-        }
-        if !sandbox
-            .runtime_process_matches(observation.status)
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?
-        {
-            return Ok(Publication::Superseded);
-        }
         let mut next = sandbox.clone();
-        next.record_runtime_boot(
-            sandbox.runtime.as_ref().unwrap(),
-            observation.status,
-            rfc3339_at(observation.observed_at),
-        )
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        if next == *sandbox {
-            return Ok(Publication::AlreadyObserved);
+        let outcome = observation.apply_status(&mut next)?;
+        if outcome != Publication::Published {
+            return Ok(outcome);
         }
         self.store.save_sandbox(sandbox.revision, next).await?;
         Ok(Publication::Published)
@@ -302,7 +284,7 @@ async fn routed_binding_page_schedules_recovery_for_a_replaced_runtime_process()
         MajorOpKind::ReviveSandbox
     );
     assert_eq!(fixture.publisher.publications.load(Ordering::SeqCst), 0);
-    assert_eq!(fixture.wakes(), [row.id.clone()]);
+    assert_eq!(fixture.wakes(), std::slice::from_ref(&row.id));
     assert_eq!(fixture.adapter.inspections.load(Ordering::SeqCst), 1);
     assert!(!fixture.reconciler.binding_is_held(&row.id));
 
@@ -402,6 +384,7 @@ async fn routed_binding_page_never_repeats_a_recovery_committed_after_its_read()
         SandboxRuntimeLossRequest {
             sandbox_id: row.id.clone(),
             expected_revision: row.revision,
+            expected_lease: row.operation_lease().cloned(),
             expected_runtime: row.runtime.clone(),
             native_retirement_finality: false,
             retain_runtime: true,
@@ -426,4 +409,93 @@ async fn routed_binding_page_never_repeats_a_recovery_committed_after_its_read()
     assert_eq!(fixture.stored().await, recovered);
     assert_eq!(fixture.adapter.inspections.load(Ordering::SeqCst), 1);
     assert!(fixture.wakes().is_empty());
+}
+
+#[tokio::test]
+async fn routed_replacement_does_not_preempt_a_lifecycle_operation() {
+    for (status, kind) in [
+        (SandboxStatus::Pausing, MajorOpKind::PauseSandbox),
+        (SandboxStatus::Provisioning, MajorOpKind::ProvisionSandbox),
+        (SandboxStatus::Reviving, MajorOpKind::ReviveSandbox),
+    ] {
+        let mut row = recorded_active(0);
+        let lease = ActiveOpLease::successor(
+            row.operation_lease(),
+            "operation".into(),
+            kind,
+            "fixture-member".into(),
+            1_000,
+        )
+        .unwrap();
+        if status == SandboxStatus::Pausing {
+            row.begin_pause(row.updated_at.clone(), Some("Paused by you.".into()), lease)
+                .unwrap();
+        } else {
+            row.status = status;
+            row.hydrate_operation_lease(Some(lease));
+            if status == SandboxStatus::Reviving {
+                row.lifecycle.home_recovery =
+                    Some(Box::new(layer2_core::sandbox::SandboxHomeRecovery {
+                        home_identity: row
+                            .lifecycle
+                            .home
+                            .as_ref()
+                            .unwrap()
+                            .attachment()
+                            .unwrap()
+                            .identity()
+                            .unwrap(),
+                        source_generation: row.lifecycle.runtime_generation_high_water,
+                        resume_pause: None,
+                    }));
+            }
+        }
+        row.validate().unwrap();
+        let fixture = routed(
+            row.clone(),
+            Report::Boot {
+                boot_id: REPLACED_BOOT,
+                credential_ready: false,
+            },
+        )
+        .await;
+        assert!(matches!(
+            fixture.page().await.unwrap(),
+            StartupPage::Settled { next: None }
+        ));
+        assert_eq!(
+            fixture.stored().await,
+            row,
+            "binding inspection must preserve the {status:?} operation"
+        );
+        assert!(fixture.wakes().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn loss_conflicts_defer_the_binding_and_allow_the_page_to_settle() {
+    for error in [
+        SandboxStoreError::Conflict,
+        SandboxStoreError::SequenceConflict,
+    ] {
+        let fixture = routed(
+            recorded_active(0),
+            Report::Boot {
+                boot_id: REPLACED_BOOT,
+                credential_ready: false,
+            },
+        )
+        .await;
+        *fixture.store.loss_error.lock().unwrap() = Some(error);
+        assert!(
+            matches!(
+                fixture.page().await,
+                Ok(StartupPage::Settled { next: None })
+            ),
+            "one loss conflict must not fail the routed page"
+        );
+        assert_eq!(fixture.stored().await, fixture.row);
+        assert!(fixture.wakes().is_empty());
+        assert_eq!(fixture.hold_reasons(), [HoldReason::Raced]);
+    }
 }

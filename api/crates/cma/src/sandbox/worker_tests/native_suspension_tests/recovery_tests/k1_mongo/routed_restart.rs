@@ -1,7 +1,7 @@
 use super::*;
 
 /// The production reconciler: scoped binding pages under dispatch routing.
-fn routed(fixture: &FencedNativeFixture, image: &str) -> SandboxReconciler {
+fn routed(fixture: &FencedNativeFixture, image: &str, registered: bool) -> SandboxReconciler {
     SandboxReconciler::new(
         fixture.store.clone(),
         fixture.adapter(image),
@@ -11,7 +11,7 @@ fn routed(fixture: &FencedNativeFixture, image: &str) -> SandboxReconciler {
     .with_dispatch_routing(
         fixture.store.sandbox_admission_routing().unwrap().clone(),
         fixture.store.clone(),
-        false,
+        registered,
     )
 }
 
@@ -70,7 +70,7 @@ async fn begin_turn(
 /// A supervisor that restarts in place (same Pod, new boot id, credential not
 /// yet delivered) must be recovered by the routed binding page production runs,
 /// not only by the unrouted reconciler.
-pub(super) async fn routed_binding_page_recovers_in_place_process_restart() {
+pub(super) async fn recover_in_place_process_restart(expired: bool) {
     use layer2_core::sandbox::store::{AgentLogStore, WorktreeStore};
     use layer2_core::sandbox::AgentLogKind;
 
@@ -94,10 +94,26 @@ pub(super) async fn routed_binding_page_recovers_in_place_process_restart() {
     let original = fixture.backend().snapshot().await;
     fixture.backend().restart_process().await;
     let before_observation = after_durable_boundary(&active).await;
-    assert!(routed(&fixture, &runtime_image())
-        .run_startup_binding_fixture()
+    use crate::store::agent_ownership::MongoAgentOwnership;
+    use layer2_core::agent_ownership::{Member, OwnershipStore, PROTOCOL_VERSION};
+
+    let db = fixture.database();
+    MongoAgentOwnership::open(db.client(), db.name())
         .await
-        .unwrap());
+        .unwrap()
+        .register(Member {
+            instance_id: "fixture-member".into(),
+            protocol: PROTOCOL_VERSION,
+            relay_address: "http://fixture.invalid".into(),
+            expires_at_ms: 0,
+            draining: false,
+            owned_agents: 0,
+            max_owned_agents: 16,
+        })
+        .await
+        .unwrap();
+    let reconciler = routed(&fixture, &runtime_image(), true);
+    assert!(reconciler.run_startup_binding_fixture().await.unwrap());
     let completed_observation = SystemTime::now();
 
     let recovering = fixture.stored(&active.id).await;
@@ -143,41 +159,50 @@ pub(super) async fn routed_binding_page_recovers_in_place_process_restart() {
     );
 
     // A second routed page sees the recorded recovery and schedules nothing new.
-    assert!(routed(&fixture, &runtime_image())
-        .run_startup_binding_fixture()
-        .await
-        .unwrap());
+    assert!(reconciler.run_startup_binding_fixture().await.unwrap());
     assert_eq!(fixture.stored(&active.id).await, recovering);
 
-    // Op 7 resumes only from a proved-stopped predecessor: its Pod must be gone
-    // (native: Suspended member, member Pods absent), and a replaced supervisor
-    // cannot answer the receiver challenge bound to the recorded boot. Nothing
-    // in Op 7 suspends a predecessor that is still running, so a Revive step
-    // makes no progress while the restarted Pod lives.
     let due = SystemTime::UNIX_EPOCH
         + Duration::from_millis(u64::try_from(original_claim.lease.lease_until_ms).unwrap());
     if let Ok(wait) = due.duration_since(SystemTime::now()) {
         tokio::time::sleep(wait + Duration::from_millis(10)).await;
     }
     let newer = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
-    assert!(!fixture
-        .worker(&newer)
-        .run_one(&active.id, SystemTime::now())
-        .await
-        .unwrap());
-    assert_eq!(
-        fixture.stored(&active.id).await.status,
-        SandboxStatus::Reviving
-    );
-    assert!(!fixture
-        .backend()
-        .calls
-        .snapshot()
-        .contains(&"suspend".into()));
-    // As in the connection-recovery sibling, the old Pod then goes away; the
-    // first Resume reply is lost and replayed, as in the process-loss sibling.
-    fixture.backend().lose_process().await;
+    if expired {
+        let phases = fixture.store.sandbox_phases("reviving");
+        let elapsed = phases.server_time_ms().await.unwrap() - 1;
+        let row = db
+            .collection::<Document>("sandboxes")
+            .update_one(
+                doc! { "_id": active.id.as_str(), "op_lease.op_id": &original_claim.lease.op_id },
+                doc! { "$set": { "op_lease.deadline_at_ms": elapsed } },
+            )
+            .await
+            .unwrap();
+        assert_eq!(row.modified_count, 1);
+        fixture
+            .drive(&active.id, SandboxStatus::Paused, &newer)
+            .await;
+        assert!(reconciler.run_startup_binding_fixture().await.unwrap());
+        assert_eq!(fixture.stored(&active.id).await.status, SandboxStatus::Reviving,
+            "the stopped, unlaunched runtime-loss rollback must regain a Revive without owner input");
+    }
     fixture.backend().lose_resume.store(true, Ordering::SeqCst);
+    if !expired {
+        fixture
+            .worker(&newer)
+            .run_one(&active.id, SystemTime::now())
+            .await
+            .unwrap();
+    }
+    assert!(
+        fixture
+            .backend()
+            .calls
+            .snapshot()
+            .contains(&"suspend".into()),
+        "runtime-loss Revive must suspend the replaced process before Resume"
+    );
     let resumed = fixture
         .drive(&active.id, SandboxStatus::Active, &newer)
         .await;
@@ -210,7 +235,7 @@ pub(super) async fn routed_binding_page_recovers_in_place_process_restart() {
     assert_eq!(snapshot.worktrees, original.worktrees);
     assert_eq!(snapshot.homes, original.homes);
     let calls = fixture.backend().calls.snapshot();
-    for (operation, count) in [("create", 1), ("resume", 1), ("suspend", 0)] {
+    for (operation, count) in [("create", 1), ("resume", 1), ("suspend", 1)] {
         assert_eq!(
             calls
                 .iter()
@@ -220,6 +245,9 @@ pub(super) async fn routed_binding_page_recovers_in_place_process_restart() {
             "{calls:?}"
         );
     }
+    let first = |name: &str| calls.iter().position(|call| call == name).unwrap();
+    assert!(first("suspend") < first("verify-suspended"));
+    assert!(first("verify-suspended") < first("resume"));
     assert!(calls.contains(&"inspect-retained-predecessor".into()));
     assert!(calls.contains(&"resume-replay".into()));
     assert!(!calls.contains(&"delete-retained".into()));

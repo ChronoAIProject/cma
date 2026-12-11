@@ -189,7 +189,7 @@ impl MongoSandboxStore {
             return Err(conflict());
         }
         if let LifecycleAdmission::LostRevive(startup) = authority {
-            if !lost_revive::settled_dispatch(expected, &row)? {
+            if !lost_revive::settled_loss_rollback(expected, &row)? {
                 return Ok((
                     SandboxLifecycleCommandResult::NotEligible(expected.clone()),
                     None,

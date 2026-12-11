@@ -163,6 +163,7 @@ impl SandboxAdapter for InspectAdapter {
 #[derive(Default)]
 struct RaceStore {
     inner: InMemorySandboxStore,
+    loss_error: Mutex<Option<SandboxStoreError>>,
     queued_wakes: Mutex<Vec<SandboxId>>,
     rotation_attempts: Mutex<Vec<SandboxId>>,
     rotation_scheduled: Mutex<Vec<SandboxId>>,
@@ -224,6 +225,9 @@ impl SandboxReconciliationStore for RaceStore {
         &self,
         request: SandboxRuntimeLossRequest,
     ) -> Result<SandboxRuntimeLossOutcome, SandboxStoreError> {
+        if let Some(error) = self.loss_error.lock().unwrap().take() {
+            return Err(error);
+        }
         self.inner.recover_runtime_loss(request).await
     }
 }

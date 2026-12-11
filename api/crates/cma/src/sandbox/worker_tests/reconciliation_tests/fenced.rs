@@ -346,6 +346,7 @@ pub(super) async fn runtime_loss_restores_verified_home_and_holds_historical_unk
         let loss = SandboxRuntimeLossRequest {
             sandbox_id: active.id.clone(),
             expected_revision: active.revision,
+            expected_lease: active.operation_lease().cloned(),
             expected_runtime: Some(source.clone()),
             native_retirement_finality: false,
             retain_runtime: true,
@@ -473,6 +474,7 @@ pub(super) async fn runtime_loss_restores_verified_home_and_holds_historical_unk
                 store
                     .recover_runtime_loss(SandboxRuntimeLossRequest {
                         expected_revision: recovered.revision,
+                        expected_lease: recovered.operation_lease().cloned(),
                         observed_at: layer2_core::now_rfc3339(),
                         ..loss
                     })

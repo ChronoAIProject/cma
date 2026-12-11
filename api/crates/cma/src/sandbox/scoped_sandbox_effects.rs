@@ -202,11 +202,12 @@ impl SandboxOperationEffects for RetainedSandboxEffects {
     async fn prove_stopped_source(
         &self,
         ctx: &OperationContext,
+        current: &(dyn Fn() -> bool + Sync),
     ) -> Result<Option<RetainedStartupPolicyPredecessor>, PhaseBError> {
         match ctx.lease.op_kind {
             MajorOpKind::ReviveSandbox => {
                 self.phase_b_worker()?
-                    .prove_stopped_without_revive_launch(&self.store, ctx)
+                    .prove_stopped_without_revive_launch(&self.store, ctx, current)
                     .await
             }
             MajorOpKind::UpdateSandboxImage => {
@@ -435,8 +436,9 @@ impl SandboxOperationEffects for ComposedSandboxEffects {
     async fn prove_stopped_source(
         &self,
         ctx: &OperationContext,
+        current: &(dyn Fn() -> bool + Sync),
     ) -> Result<Option<RetainedStartupPolicyPredecessor>, PhaseBError> {
-        self.effects.prove_stopped_source(ctx).await
+        self.effects.prove_stopped_source(ctx, current).await
     }
     async fn qualify_observed_receiver(
         &self,
