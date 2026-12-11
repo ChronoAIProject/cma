@@ -9,6 +9,7 @@ use std::{
 };
 mod evidence;
 mod fixture;
+mod hold;
 mod http;
 mod missing_http_tests;
 mod missing_tests;

@@ -1,0 +1,87 @@
+use std::sync::Mutex;
+
+use layer2_core::sandbox::financial_admission::{
+    hold::{
+        DesiredHold, FundingControl, HoldAction, HoldIntent, HoldReason, HoldResult, HoldStanding,
+    },
+    RestrictionReason,
+};
+
+use super::sandbox;
+
+#[derive(Default)]
+struct RecordingControl(Mutex<Vec<HoldIntent>>);
+
+#[async_trait::async_trait]
+impl FundingControl for RecordingControl {
+    async fn reconcile_financial_hold(&self, intent: HoldIntent) -> HoldResult {
+        self.0.lock().unwrap().push(intent);
+        HoldResult::Accepted {
+            operation_id: "synthetic-operation".into(),
+        }
+    }
+}
+
+#[tokio::test]
+async fn c6_handover_targets_the_current_runtime_and_preserves_retry_identity() {
+    let mut sandbox = sandbox();
+    sandbox.runtime.as_mut().unwrap().provision_generation = Some(1);
+    let owner = sandbox.owner.clone();
+    let observation = HoldStanding {
+        owner: &owner,
+        account_ref: "synthetic-account",
+        standing_revision: 42,
+        policy_version: "synthetic-policy",
+        valid_until_ms: 120_000,
+        restriction: Some(RestrictionReason::BufferExceeded),
+    };
+    let intent = HoldIntent::for_observation(&sandbox, &observation).unwrap();
+    assert_eq!(intent.desired, DesiredHold::Restricted);
+    assert_eq!(intent.reason, HoldReason::BufferExceeded);
+    assert!(intent.expired_lease(120_001).is_none());
+    let port = RecordingControl::default();
+    let restored: HoldIntent =
+        serde_json::from_slice(&serde_json::to_vec(&intent).unwrap()).unwrap();
+    for delivery in [intent.clone(), restored] {
+        assert!(delivery.matches_runtime(&sandbox, &intent));
+        assert_eq!(delivery.identity(), intent.identity());
+        assert!(matches!(
+            port.reconcile_financial_hold(delivery).await,
+            HoldResult::Accepted { .. }
+        ));
+    }
+    assert_eq!(port.0.lock().unwrap().len(), 2);
+    sandbox.runtime.as_mut().unwrap().provision_generation = Some(2);
+    assert!(!intent.matches_runtime(&sandbox, &intent));
+    sandbox.owner = layer2_core::SubjectId::new("another-owner");
+    assert!(HoldIntent::for_observation(&sandbox, &observation).is_none());
+}
+
+#[test]
+fn c6_handover_same_revision_refresh_supersedes_the_earlier_expiry() {
+    let mut sandbox = sandbox();
+    sandbox.runtime.as_mut().unwrap().provision_generation = Some(1);
+    let first = HoldStanding {
+        owner: &sandbox.owner,
+        account_ref: "synthetic-account",
+        standing_revision: 42,
+        policy_version: "synthetic-policy",
+        valid_until_ms: 120_000,
+        restriction: None,
+    };
+    let eligible = HoldIntent::for_observation(&sandbox, &first).unwrap();
+    assert!(eligible.expired_lease(119_999).is_none());
+    let expiry = eligible.expired_lease(120_000).unwrap();
+    assert_eq!(
+        expiry.identity().unwrap().action,
+        HoldAction::ExpireLease(120_000)
+    );
+    let second = HoldStanding {
+        valid_until_ms: 125_000,
+        ..first
+    };
+    let refreshed = HoldIntent::for_observation(&sandbox, &second).unwrap();
+    assert_eq!(refreshed.identity(), eligible.identity());
+    assert!(!expiry.matches_runtime(&sandbox, &refreshed));
+    assert!(refreshed.expired_lease(120_000).is_none());
+}
