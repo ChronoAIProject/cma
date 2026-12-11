@@ -84,7 +84,7 @@ export function StopAgentDialog({
   });
   const status = observation.kind === 'ready' ? observation.result.value : undefined;
   if (!complete && status === 'stopped') setCompletedScope(scope);
-  const announced = useRef<string>();
+  const announced = useRef<string>(undefined);
   useEffect(() => {
     if (!complete || announced.current === scope) return;
     announced.current = scope;
