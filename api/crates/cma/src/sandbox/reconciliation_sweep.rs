@@ -206,7 +206,7 @@ impl Sweep {
                         let mut authority = self.authority.clone();
                         authority.accept(page)?;
                         for row in authority.items.values() {
-                            reconciler.exercise_scoped_candidate(row).await?;
+                            Box::pin(reconciler.exercise_scoped_candidate(row)).await?;
                         }
                         self.authority = authority;
                         self.orphan_custody = Some(OrphanCustody::from_authority(

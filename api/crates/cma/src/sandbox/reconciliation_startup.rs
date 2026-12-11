@@ -267,10 +267,10 @@ impl SandboxReconciler {
         let mut candidate = Cow::Borrowed(sandbox);
         let mut revision_churn = false;
         for attempt in 1..=REVISION_CONFLICT_ATTEMPTS {
-            match self
-                .recover_binding_attempt(scope, publisher, &candidate, current, &mut hold)
-                .await?
-            {
+            let step: futures_util::future::BoxFuture<'_, _> = Box::pin(
+                self.recover_binding_attempt(scope, publisher, &candidate, current, &mut hold),
+            );
+            match step.await? {
                 binding::BindingStep::Settled => return Ok(true),
                 binding::BindingStep::AuthorityLost => return Ok(false),
                 binding::BindingStep::RevisionConflict { from_publication } => {

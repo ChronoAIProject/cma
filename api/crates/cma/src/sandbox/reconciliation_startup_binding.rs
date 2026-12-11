@@ -55,9 +55,7 @@ impl SandboxReconciler {
             return Ok(BindingStep::AuthorityLost);
         }
         if sandbox.status == SandboxStatus::Reviving && sandbox.runtime.is_none() {
-            let ok = self
-                .reconcile_dispatched_revive(scope, sandbox, current)
-                .await?;
+            let ok = Box::pin(self.reconcile_dispatched_revive(scope, sandbox, current)).await?;
             return Ok(if ok {
                 settle_hold(&self.binding_holds, Some(sandbox), hold)
             } else {
@@ -176,9 +174,15 @@ impl SandboxReconciler {
             if lease.as_ref() != sandbox.operation_lease() {
                 return Ok(conflict_step(current, false));
             }
-            return self
-                .recover_replaced_process(scope, publisher, observation, current, hold)
-                .await;
+            // A healthy binding does not carry the runtime-loss transaction on its worker stack.
+            return Box::pin(self.recover_replaced_process(
+                scope,
+                publisher,
+                observation,
+                current,
+                hold,
+            ))
+            .await;
         }
         let publication = match publisher.publish_binding(scope, observation).await {
             Ok(publication) => publication,

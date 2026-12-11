@@ -52,7 +52,7 @@ mod fixture {
         let mut orphan = sandbox_spec(&base, "test").unwrap();
         orphan.sandbox_id = "sbx_startup_orphan".into();
         harness.adapter.provision(&orphan).await.unwrap();
-        let control = Control::new(count, fail, None, Duration::ZERO);
+        let control = Control::new(count, fail);
         let adapter = CodexAdapter::with_backend(
             Backend {
                 inner: harness.backend.clone(),
@@ -124,8 +124,6 @@ async fn startup_thirty_four_bindings_finish_before_orphan_and_home_cleanup() {
     }
 }
 
-/// A non-transient runtime refusal still stops startup; see `transient` for the
-/// unreachable-runtime case that defers one binding instead.
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn startup_error_waits_for_started_adoptions_and_never_enters_cleanup() {

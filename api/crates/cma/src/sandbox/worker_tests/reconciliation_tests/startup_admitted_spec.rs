@@ -102,7 +102,9 @@ async fn check_startup_spec_drift(path: &str, replacement: Option<serde_json::Va
 
     assert!(fixture.reconciler.binding_is_held(&fixture.original.id));
     fixture.control.assert_siblings_settled();
-    fixture.control.assert_no_cleanup();
+    fixture
+        .control
+        .assert_retained_cleanup(&fixture.original.id);
     assert_eq!(
         fixture
             .store

@@ -55,10 +55,6 @@ impl SandboxReconciler {
         ))
     }
 
-    pub(crate) fn binding_held(&self, id: &str) -> bool {
-        self.binding_holds.contains(id)
-    }
-
     pub(crate) async fn initialize(&self, _: SystemTime) -> Result<(), SandboxStoreError> {
         let inventory = self
             .adapter

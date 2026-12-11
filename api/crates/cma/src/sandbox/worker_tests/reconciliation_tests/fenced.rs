@@ -216,7 +216,10 @@ impl MongoReconciliation {
     }
 
     pub(super) async fn active_snapshot(&self) -> (Sandbox, SystemTime) {
-        let mut sandbox = self.harness.create().await;
+        self.bootstrap_snapshot(self.harness.create().await).await
+    }
+
+    pub(super) async fn bootstrap_snapshot(&self, mut sandbox: Sandbox) -> (Sandbox, SystemTime) {
         sandbox.lifecycle.home = Some(Box::new(self.homes.retained_home(&sandbox.id)));
         let now = SystemTime::now();
         let material = self

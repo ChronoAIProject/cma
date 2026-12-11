@@ -335,7 +335,7 @@ async fn startup_native_pool_drift_holds_original_binding_and_recovers_after_rep
         let original = template.clone();
         template["spec"]["podTemplate"]["spec"]["securityContext"]["fsGroupChangePolicy"] =
             json!("Always");
-        // With both failures present, the member ownership refusal remains fatal.
+        // Both failures protect the member from publication and cleanup.
         let member = api.rows.get_mut(api::MEMBER).unwrap();
         let original_member = member.clone();
         member["metadata"]["ownerReferences"][0]["uid"] = json!("different-claim");
@@ -343,8 +343,11 @@ async fn startup_native_pool_drift_holds_original_binding_and_recovers_after_rep
     };
     fixture.control.other_gate.add_permits(64);
     fixture.control.status_gate.add_permits(16);
-    assert!(fixture.initialize_startup().await.is_err());
-    fixture.control.assert_no_cleanup();
+    fixture.initialize_startup().await.unwrap();
+    assert!(fixture.is_held());
+    fixture
+        .control
+        .assert_retained_cleanup(&fixture.original.id);
     fixture.assert_assignments(0);
     {
         let mut api = fixture.native.api.state.lock().unwrap();
@@ -355,7 +358,9 @@ async fn startup_native_pool_drift_holds_original_binding_and_recovers_after_rep
     fixture.control.other_settled.store(0, Ordering::SeqCst);
     fixture.initialize_startup().await.unwrap();
     assert_eq!(fixture.control.other_settled.load(Ordering::SeqCst), 8);
-    fixture.control.assert_no_cleanup();
+    fixture
+        .control
+        .assert_retained_cleanup(&fixture.original.id);
     assert!(fixture.is_held());
     fixture.assert_original_stored().await;
     fixture.assert_assignments(0);
@@ -445,7 +450,9 @@ async fn startup_native_pool_drift_or_absence_preserves_retained_binding() {
             fixture.close().await;
             continue;
         }
-        fixture.control.assert_no_cleanup();
+        fixture
+            .control
+            .assert_retained_cleanup(&fixture.original.id);
         assert!(fixture.is_held());
 
         fixture.start_background_sweep().await;

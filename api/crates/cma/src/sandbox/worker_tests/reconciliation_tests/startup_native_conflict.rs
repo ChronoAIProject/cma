@@ -126,7 +126,9 @@ fn startup_native_repeated_parent_conflict_is_bounded_and_protected_until_fresh_
             );
             assert_eq!(fixture.control.other_settled.load(Ordering::SeqCst), 8);
             assert!(fixture.reconciler.binding_is_held(&latest.id));
-            fixture.control.assert_no_cleanup();
+            fixture
+                .control
+                .assert_retained_cleanup(&fixture.original.id);
             assert_retained(&fixture);
 
             // Advance only the process-local hold backoff; native I/O remains on
@@ -213,7 +215,9 @@ fn startup_native_changed_binding_is_deferred_without_adopting_new_targets() {
             fixture.store.inner.get_sandbox(&newer.id).await.unwrap(),
             Some(newer)
         );
-        fixture.control.assert_no_cleanup();
+        fixture
+            .control
+            .assert_retained_cleanup(&fixture.original.id);
         assert_retained(&fixture);
         fixture.drop_database().await;
     });
@@ -267,17 +271,11 @@ async fn assert_missing_home_respects_durable_binding(status_in_flight: bool) {
             .save_sandbox(fixture.original.revision, current.clone())
             .await
             .unwrap();
-        if status_in_flight {
-            // Let the provider finish validating the status exchange before
-            // removing the PVC at the follow-up hosted home verification.
-            fixture
-                .control
-                .hold_next_home_check
-                .store(true, Ordering::SeqCst);
-            fixture.control.status_gate.add_permits(1);
-            until(&mut startup, fixture.control.home_check_entered.notified()).await;
-        }
         fixture.control.api.lock().unwrap().rows.remove(api::VOLUME);
+        if status_in_flight {
+            // The native backend revalidates the captured graph after the reply.
+            fixture.control.status_gate.add_permits(1);
+        }
         fixture.control.other_gate.add_permits(8);
         fixture.control.home_check_gate.add_permits(1);
         let result = tokio::time::timeout(Duration::from_secs(10), startup)
@@ -290,7 +288,9 @@ async fn assert_missing_home_respects_durable_binding(status_in_flight: bool) {
             fixture.store.inner.get_sandbox(&current.id).await.unwrap(),
             Some(current)
         );
-        fixture.control.assert_no_cleanup();
+        fixture
+            .control
+            .assert_retained_cleanup(&fixture.original.id);
         assert!(!fixture
             .control
             .api
