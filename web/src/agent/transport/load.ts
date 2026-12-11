@@ -40,20 +40,19 @@ export async function loadV2Agent(
   prepared?.assertCurrent();
   if (prepared !== undefined && prepared.owner !== v2.owner) throw new IdentityChangedError();
   const reads = prepared?.reads ?? readAgentProjections(client, agentId, signal, lineage);
-  const readTranscript = async () => {
+  const tolerateIncomplete = async <Value>(read: () => Promise<Value>) => {
     try {
-      return await reads.transcript;
+      return await read();
     } catch (error) {
       if (signal.aborted || !allowIncomplete || !transientReadFailure(error)) throw error;
-      return undefined;
     }
   };
   let pageHandoff: (() => boolean) | undefined;
   const readPage = async (
     pageCursor?: string,
     preparedPage?: Promise<V2AgentEventPage | undefined>,
-  ) => {
-    try {
+  ) =>
+    tolerateIncomplete(async () => {
       // Only the immediately preceding post-page proof can admit the next
       // page. Publication callbacks and expired handoffs require a fresh read.
       if (pageCursor !== undefined && !pageHandoff?.()) await v2.authorize(signal);
@@ -71,11 +70,7 @@ export async function loadV2Agent(
         toolExitCodes: true,
         retainedOutput: true,
       });
-    } catch (error) {
-      if (signal.aborted || !allowIncomplete || !transientReadFailure(error)) throw error;
-      return undefined;
-    }
-  };
+    });
   // Input authority and the latest transcript do not depend on rich event pages.
   // Observe every parallel failure even if another read or early callback fails.
   // Projections that finish before metadata can share one publication check.
@@ -106,34 +101,23 @@ export async function loadV2Agent(
     () => v2.journal.read(),
     signal,
   );
-  const hierarchyPublished =
-    onInputReady === undefined
-      ? hierarchy
-      : publish((metadata) => {
-          // A complete prepared history goes straight to the final fresh
-          // check. Avoid mounting a loading notice only to fade it out again.
-          if (preparedHistoryComplete()) return;
-          onInputReady({
-            ...metadata,
-            v2,
-            v2Items: [],
-            conversation: conversationFromTranscript({ agentId, turns: [], throughSeq: 0 }),
-            historyLoading: true,
-          });
-        });
-  const publishTranscript = async (transcript: AgentTranscript | undefined) => {
-    const preview = transcript === undefined ? undefined : conversationFromTranscript(transcript);
-    if (preview !== undefined && onInputReady !== undefined)
-      await publish((metadata) => {
-        if (preparedHistoryComplete()) return;
-        onInputReady({
+  const blank = conversationFromTranscript({ agentId, turns: [], throughSeq: 0 });
+  const publishPreview = (preview: ConversationState, skipIfComplete = true) =>
+    publish((metadata) => {
+      if (!skipIfComplete || !preparedHistoryComplete())
+        onInputReady?.({
           ...metadata,
           v2,
           v2Items: [],
           conversation: preview,
           historyLoading: true,
         });
-      });
+    });
+  const hierarchyPublished = onInputReady ? publishPreview(blank) : hierarchy;
+  const publishTranscript = async (transcript: AgentTranscript | undefined) => {
+    if (!transcript) return;
+    const preview = conversationFromTranscript(transcript);
+    if (onInputReady) await publishPreview(preview);
     return preview;
   };
   // A completed route read can join metadata's fresh publication check now.
@@ -141,7 +125,7 @@ export async function loadV2Agent(
   const completedTranscript = reads.completedTranscript();
   const transcriptPublished =
     completedTranscript === undefined
-      ? readTranscript().then(publishTranscript)
+      ? tolerateIncomplete(() => reads.transcript).then(publishTranscript)
       : publishTranscript(completedTranscript);
   const projections = Promise.all([hierarchy, transcriptPublished]).then(([metadata, preview]) => ({
     ...metadata,
@@ -151,35 +135,28 @@ export async function loadV2Agent(
     completedFirstPage = page;
     return page;
   });
-  const liveHead = (async () => {
+  const liveHead = tolerateIncomplete(async () => {
     if (onInputReady === undefined) return undefined;
-    try {
-      const head =
-        prepared?.replay === undefined
-          ? await v2.events.head(agentId, { signal, externalApprovals: true })
-          : await prepared.replay.head;
-      if (head === undefined) return undefined;
-      const conversation = conversationFromHead(head);
-      observedHead = conversation;
-      // A head publication would queue behind this metadata publication anyway.
-      // If the complete fixed prefix has arrived meanwhile, the final fresh
-      // check can publish it directly. A pending/partial/older prefix still
-      // needs its independent head so live controls never wait for history.
-      await hierarchyPublished;
-      if (
-        completedFirstPage === undefined ||
-        completedFirstPage.next_page_cursor !== null ||
-        conversation.cursor > Number(completedFirstPage.through_cursor.split('.').at(-1))
-      )
-        await publish((metadata) => {
-          onInputReady({ ...metadata, v2, v2Items: [], conversation, historyLoading: true });
-        });
-      return conversation;
-    } catch (error) {
-      if (signal.aborted || !allowIncomplete || !transientReadFailure(error)) throw error;
-      return undefined;
-    }
-  })();
+    const head =
+      prepared?.replay === undefined
+        ? await v2.events.head(agentId, { signal, externalApprovals: true })
+        : await prepared.replay.head;
+    if (head === undefined) return undefined;
+    const conversation = conversationFromHead(head);
+    observedHead = conversation;
+    // A head publication would queue behind this metadata publication anyway.
+    // If the complete fixed prefix has arrived meanwhile, the final fresh
+    // check can publish it directly. A pending/partial/older prefix still
+    // needs its independent head so live controls never wait for history.
+    await hierarchyPublished;
+    if (
+      completedFirstPage === undefined ||
+      completedFirstPage.next_page_cursor !== null ||
+      conversation.cursor > Number(completedFirstPage.through_cursor.split('.').at(-1))
+    )
+      await publishPreview(conversation, false);
+    return conversation;
+  });
   const [{ detail, workspace, preview: latest }, usage, firstPage, head] = await Promise.all([
     projections,
     usageRead,
@@ -191,10 +168,7 @@ export async function loadV2Agent(
   await v2.authorize(signal);
   pageHandoff = createIdentityHandoff(IDENTITY_HANDOFF_ENABLED);
   const preview = latest === undefined ? undefined : { ...latest, usage };
-  let conversation: ConversationState = {
-    ...conversationFromTranscript({ agentId, throughSeq: 0, turns: [] }),
-    usage,
-  };
+  let conversation: ConversationState = { ...blank, usage };
   const items: V2AgentEventItem[] = [];
   let incarnation: string | undefined;
   let page = firstPage;
@@ -275,7 +249,7 @@ export async function loadV2Agent(
     preview === undefined
       ? complete
         ? conversation
-        : { ...conversationFromTranscript({ agentId, throughSeq: 0, turns: [] }), usage }
+        : { ...blank, usage }
       : complete
         ? mergeTranscriptSnapshot(conversation, preview, conversation.cursor, true)
         : preview;
