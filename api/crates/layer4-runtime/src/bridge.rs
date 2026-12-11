@@ -13,6 +13,8 @@ use tokio::sync::{mpsc, Mutex};
 
 #[path = "bridge_custody.rs"]
 mod custody;
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use custody::refuse_unpinned;
 #[path = "bridge_observation.rs"]
 mod observation;
 #[cfg(test)]

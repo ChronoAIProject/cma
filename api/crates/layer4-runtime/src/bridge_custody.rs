@@ -55,9 +55,9 @@ impl Bridge {
 /// spawn gate keeps the adopted-child reaper away, so a signal by PID
 /// reaches it. SIGUSR1 closes its tree at once; before its handlers exist
 /// the default action ends it, and the program has not been started yet.
-/// Only a reaped custodian keeps the OS error, which releases the writer.
+/// Keep the OS error that releases the writer only after proof of an empty tree.
 #[cfg(target_os = "linux")]
-pub(super) fn refuse_unpinned(
+pub(crate) fn refuse_unpinned(
     child: &mut tokio::process::Child,
     error: std::io::Error,
 ) -> std::io::Error {
@@ -65,7 +65,7 @@ pub(super) fn refuse_unpinned(
 
     tracing::warn!(%error, "could not pin the slot custodian");
     let Some(pid) = child.id().and_then(|pid| i32::try_from(pid).ok()) else {
-        return error;
+        return std::io::Error::other(format!("unpinned slot custodian has no PID: {error}"));
     };
     for signal in [libc::SIGCONT, libc::SIGUSR1] {
         // SAFETY: kill sends one signal to this process's unreaped child.
@@ -74,12 +74,14 @@ pub(super) fn refuse_unpinned(
     let deadline = std::time::Instant::now() + CUSTODIAN_CLOSE;
     loop {
         match child.try_wait() {
-            Ok(Some(_)) => return error,
+            Ok(Some(status)) if crate::slot_custodian::closed(status).is_ok() => return error,
             Ok(None) if std::time::Instant::now() < deadline => {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
             _ => break,
         }
     }
-    std::io::Error::other(format!("unpinned slot custodian did not close: {error}"))
+    std::io::Error::other(format!(
+        "unpinned slot custodian did not prove its tree empty: {error}"
+    ))
 }

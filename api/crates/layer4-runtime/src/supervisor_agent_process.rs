@@ -464,19 +464,7 @@ impl Supervisor {
         let bridge = match Bridge::start_contained_in(&launch, spawn_dir, &environment, true, entry)
         {
             Ok(bridge) => Arc::new(bridge),
-            Err(error) => {
-                // Command::spawn supplies the OS error. Bridge post-spawn
-                // invariant errors carry no OS code and keep the writer held.
-                if error.raw_os_error().is_some() {
-                    if let Err(refusal) = self.clear_unspawned_writer(permit, &binding).await? {
-                        return Ok(Err(refusal));
-                    }
-                }
-                return Err(RuntimeError::unavailable(
-                    "agent_spawn_failed",
-                    error.to_string(),
-                ));
-            }
+            Err(error) => return self.refuse_slot_spawn(permit, &binding, error).await,
         };
 
         #[cfg(target_os = "linux")]
