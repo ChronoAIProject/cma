@@ -4,6 +4,7 @@ import { ApiError } from '@cma/client';
 import type { CmaWebClient } from '../api/client';
 import { CommandKeys } from '../api/client';
 import type { ResourceViewsClient } from './client';
+import { observedAccess } from '../auth/accessPolicy';
 import { useConcurrentCommands } from '../data/command';
 import { useSharedAgentHistory } from '../data/resourceDetails';
 import {
@@ -68,6 +69,7 @@ export function SharedAgent({
   const title = agentDisplayTitle(detail);
   useDocumentTitle(title, 'task');
   const history = useSharedAgentHistory(client, agentId, onAccessChanged);
+  const historyGate = observedAccess(history.state, history.refreshing);
   const refreshAccess = () => {
     history.reload();
     onAccessChanged();
@@ -321,7 +323,7 @@ export function SharedAgent({
       return result;
     } catch (caught) {
       if (!request.signal.aborted) {
-        setError(caught instanceof Error ? caught.message : 'The Agent command did not complete.');
+        setError('The Agent command did not complete.');
         if (caught instanceof ApiError && [401, 403, 404, 409, 503].includes(caught.status))
           onAccessChanged();
       }
@@ -386,15 +388,12 @@ export function SharedAgent({
             ) : null}
           </section>
         ) : null}
-        <Button size="sm" onClick={refreshAccess}>
+        <Button size="sm" onClick={refreshAccess} aria-busy={historyGate.state === 'checking'}>
           Refresh access
         </Button>
-        {history.state.status === 'loading' ? (
-          <Alert tone="info">Checking Agent access</Alert>
-        ) : null}
-        {history.state.status === 'error' ? (
+        {!historyGate.canRead && historyGate.state !== 'checking' ? (
           <Alert tone="error" actions={<Button onClick={refreshAccess}>Check access again</Button>}>
-            {history.state.message}
+            Agent access could not be verified.
           </Alert>
         ) : null}
         {historyError?.basis === basis && historyError?.revision === hydrationRevision ? (
