@@ -2,7 +2,13 @@ import { expect, it, vi } from 'vitest';
 import { focusManager } from '@tanstack/react-query';
 import { currentTransportUser, watchCurrentAccount } from '../auth/retryMetadata';
 import type { AuthProvider, AuthState } from '../auth/types';
-import { watchRead, type ReadClass } from './readScheduler';
+import {
+  readOnce,
+  watchRead,
+  watchRecovery,
+  type ReadClass,
+  type ReadDescriptor,
+} from './readScheduler';
 import {
   authReadRuntime,
   bindAuthRuntime,
@@ -11,7 +17,119 @@ import {
   queryReadRuntime,
   readAuthority,
   registerReadAuthority,
+  retainReadRuntime,
 } from './readRuntime';
+
+it('rejects the cancelled account check after a rapid hide and return', async () => {
+  const runtime = createReadRuntime();
+  const owner = { id: 'owner', handle: 'Fixture', visitor: false, capabilities: [] };
+  let interrupted: AbortSignal | undefined;
+  const current = vi
+    .fn<AuthProvider['current']>()
+    .mockResolvedValueOnce({ status: 'authenticated', user: owner })
+    .mockImplementationOnce((signal) => {
+      interrupted = signal;
+      return new Promise(() => {});
+    });
+  const provider: AuthProvider = { current, signIn: vi.fn(), signOut: vi.fn() };
+  bindAuthRuntime(provider, runtime);
+  focusManager.setFocused(true);
+  const release = retainReadRuntime(runtime);
+  try {
+    const check = currentTransportUser(provider);
+    await expect(check()).resolves.toBe(owner.id);
+    const pending = check();
+    const cancelled = expect(pending).rejects.toBeDefined();
+    await vi.waitFor(() => expect(interrupted).toBeDefined());
+    focusManager.setFocused(false);
+    expect(interrupted?.aborted).toBe(true);
+    focusManager.setFocused(true);
+    await cancelled;
+    expect(current).toHaveBeenCalledTimes(2);
+  } finally {
+    release();
+    runtime.queryClient.clear();
+    focusManager.setFocused(undefined);
+  }
+});
+
+it('rejects a cancelled fresh read after authority is restored for the same owner', async () => {
+  const runtime = createReadRuntime();
+  const grant = { viewer: 'owner', epoch: 1, canRead: () => true };
+  let release = registerReadAuthority(runtime, grant);
+  let interrupted: AbortSignal | undefined;
+  const read = vi
+    .fn<ReadDescriptor<string>['read']>()
+    .mockResolvedValueOnce({ value: 'cached result' })
+    .mockImplementationOnce((signal) => {
+      interrupted = signal;
+      return new Promise(() => {});
+    });
+  const descriptor = {
+    identity: ['owner', 1, 'manager', 'agent', 'fixture', 'detail'],
+    resourceClass: 'detail',
+    activity: 'idle',
+    enabled: true,
+    read,
+  } satisfies ReadDescriptor<string>;
+  focusManager.setFocused(true);
+  try {
+    await expect(readOnce(runtime, descriptor)).resolves.toEqual({ value: 'cached result' });
+    const pending = readOnce(runtime, descriptor);
+    const cancelled = expect(pending).rejects.toBeDefined();
+    await vi.waitFor(() => expect(interrupted).toBeDefined());
+    release();
+    expect(interrupted?.aborted).toBe(true);
+    release = registerReadAuthority(runtime, { ...grant });
+    await cancelled;
+    expect(read).toHaveBeenCalledTimes(2);
+  } finally {
+    release();
+    runtime.queryClient.clear();
+    focusManager.setFocused(undefined);
+  }
+});
+
+it.each(['event', 'mutation'] as const)(
+  'resumes an interrupted %s recovery once for two subscribers',
+  async (reason) => {
+    vi.useFakeTimers();
+    focusManager.setFocused(true);
+    const runtime = createReadRuntime();
+    const identity = ['owner', 1, 'manager', 'agent', 'fixture', 'recovery'] as const;
+    let interrupted: AbortSignal | undefined;
+    const read = vi
+      .fn<Parameters<typeof watchRecovery>[2]>()
+      .mockResolvedValueOnce({ cooldown: 2000 })
+      .mockImplementationOnce((signal) => {
+        interrupted = signal;
+        return new Promise(() => {});
+      })
+      .mockResolvedValue({ cooldown: 2000 });
+    const first = watchRecovery(runtime, { identity }, read);
+    const second = watchRecovery(runtime, { identity }, read);
+    try {
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(read).toHaveBeenCalledOnce();
+      first.refresh(reason);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(read).toHaveBeenCalledTimes(2);
+      focusManager.setFocused(false);
+      expect(interrupted?.aborted).toBe(true);
+      await vi.advanceTimersByTimeAsync(65_000);
+      expect(read).toHaveBeenCalledTimes(2);
+      focusManager.setFocused(true);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(read).toHaveBeenCalledTimes(3);
+    } finally {
+      first.dispose();
+      second.dispose();
+      runtime.queryClient.clear();
+      focusManager.setFocused(undefined);
+      vi.useRealTimers();
+    }
+  },
+);
 
 it('keeps one runtime and one client per bound auth provider', () => {
   const provider = {} as AuthProvider;

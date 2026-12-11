@@ -79,7 +79,7 @@ export interface ReadSubscription<T> {
 }
 
 export function useReadRuntime() {
-  return queryReadRuntime(useResourceQueryClient()!);
+  return queryReadRuntime(useResourceQueryClient());
 }
 
 interface RecoveryPlan {
@@ -185,7 +185,7 @@ function describeError<T>(
 function readOptions<T>(
   runtime: ReadRuntime,
   descriptor: ReadDescriptor<T>,
-  recheck: () => ApiError | undefined = () => undefined,
+  recheck: () => ApiError | undefined,
 ) {
   const queryClient = runtime.queryClient;
   const queryKey = scheduledReadKey(descriptor.identity);
@@ -212,7 +212,6 @@ function readOptions<T>(
   const options = {
     queryKey,
     queryFn: async ({ signal }: { signal: AbortSignal }): Promise<Sample<T>> => {
-      if (!permitted()) throw new DOMException('Read unavailable', 'AbortError');
       const lifetime = authority.signal ? AbortSignal.any([signal, authority.signal]) : signal;
       const previous = state()?.data;
       const result = await raceWithAbortSignal(lifetime, () => {
@@ -297,6 +296,7 @@ export function watchRead<T>(
   let disposed = false;
   let pending: RefreshReason | undefined;
   let fetching = observer.getCurrentResult().isFetching;
+  let continuingRecovery = fetching && recovery()?.kind === 'pending';
   let eventRevision = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const runPending = () => {
@@ -328,31 +328,30 @@ export function watchRead<T>(
   };
   const wake = () => {
     const plan = recovery();
-    if (
-      plan?.kind === 'pending' &&
-      plan.nextAt !== undefined &&
-      !observer.getCurrentResult().isFetching
-    )
-      pending ??= 'event';
+    if (plan?.kind === 'pending' && plan.nextAt !== undefined && !fetching) pending ??= 'event';
     if (pending === undefined && floor() > Date.now() && !denied()) pending = 'foreground';
     runPending();
     observer.setOptions(options);
   };
   const release = retainReadRuntime(runtime, wake, () => {
     clearTimeout(timer);
+    if (fetching && continuingRecovery) pending ??= 'foreground';
     descriptor.onHidden?.();
   });
   const unsubscribe = observer.subscribe(() => {
     if (disposed) return;
     const started = observer.getCurrentResult().isFetching;
-    if (started && !fetching && pending === 'event' && admitted()) pending = undefined;
+    if (started && !fetching) {
+      continuingRecovery = recovery()?.kind === 'pending';
+      if ((pending === 'event' || pending === 'foreground') && admitted()) pending = undefined;
+    }
     fetching = started;
     const current = snapshot();
     listener(current);
     if (current.kind === 'error' && readIsDenied(current.httpStatus)) pending = undefined;
     if (pending === undefined && admitted() && floor() > Date.now() && !denied())
       pending = 'foreground';
-    if (pending !== undefined && !observer.getCurrentResult().isFetching) {
+    if (pending !== undefined && !started) {
       clearTimeout(timer);
       timer = setTimeout(runPending, 0);
     }
@@ -427,7 +426,6 @@ export function useScheduledRead<T>(
       ...currentDescriptor(),
       identity: JSON.parse(identity) as ReadIdentity,
       onHidden: () => pause(identity),
-      enabled,
       read: (...args: Parameters<ReadDescriptor<T>['read']>) => readCurrent(identity, ...args),
     };
     const active = watchRead(runtime, stableDescriptor, (observation) =>
@@ -464,27 +462,28 @@ export async function readOnce<T>(
   recheck = false,
   freshAfter = Infinity,
 ): Promise<ReadResult<T>> {
-  const attempt: { refusal?: ApiError } = {};
-  const { options, admitted, permitted, denied } = readOptions(
-    runtime,
-    descriptor,
-    () => attempt.refusal,
-  );
+  let refusal: ApiError | undefined;
+  const { options, admitted, permitted, denied } = readOptions(runtime, descriptor, () => refusal);
   signal?.throwIfAborted();
-  const refusal = denied();
-  if (recheck) attempt.refusal = refusal;
-  if (admitted() && refusal && !recheck) throw refusal;
+  const deniedRead = denied();
+  if (admitted() && deniedRead && !recheck) throw deniedRead;
+  if (recheck) refusal = deniedRead;
   if (!permitted()) throw new DOMException('Read unavailable', 'AbortError');
   const queryClient = runtime.queryClient;
-  const cached = queryClient.getQueryState(options.queryKey);
-  const staleTime =
-    cached?.fetchStatus === 'idle' && cached.dataUpdatedAt > freshAfter ? options.staleTime : 0;
   const observer = new QueryObserver<Sample<T>, Error>(queryClient, { ...options, enabled: false });
+  const query = observer.getCurrentQuery();
+  const { fetchStatus, dataUpdatedAt } = query.state;
+  const staleTime = fetchStatus === 'idle' && dataUpdatedAt > freshAfter ? options.staleTime : 0;
   const unsubscribe = observer.subscribe(() => {});
   signal?.addEventListener('abort', unsubscribe, { once: true });
   const release = retainReadRuntime(runtime);
   try {
-    const load = () => queryClient.fetchQuery({ ...options, staleTime });
+    const load = () => {
+      const stale = query.isStaleByTime(staleTime);
+      const request = queryClient.fetchQuery({ ...options, staleTime });
+      // Query can restore cached data on cancellation. The fetch itself must also succeed.
+      return stale ? Promise.all([request, query.promise]).then(([sample]) => sample) : request;
+    };
     const sample = await (signal ? raceWithAbortSignal(signal, load) : load());
     signal?.throwIfAborted();
     if (!admitted() || expired(sample.result))
