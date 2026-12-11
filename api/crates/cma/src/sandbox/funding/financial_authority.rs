@@ -5,6 +5,7 @@ use std::{
 };
 
 use layer2_core::sandbox::financial_admission::{
+    hold::{HoldIntent, HoldStanding},
     FinancialAdmission, FinancialAdmissionError, RestrictionReason, SpendingAction,
 };
 use mongodb::{
@@ -18,17 +19,18 @@ use crate::{config::SandboxFinancialConfig, store::MongoSandboxStore};
 use super::{
     standing::StandingClient,
     standing_wire::{
-        Decimal, Observation, OwnerKind, OwnerRef, Standing, StandingError, SERVICE_ID,
+        Decimal, Observation, OwnerKind, OwnerRef, Reason, Standing, StandingError, SERVICE_ID,
     },
+    Sandbox,
 };
 
 const ATTEMPTS: usize = 4;
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Retained {
+pub(super) struct Retained {
     #[serde(rename = "_id")]
-    id: Document,
+    pub(super) id: Document,
     document_schema_version: i64,
     standing_schema_version: i32,
     owner_ref: OwnerRef,
@@ -36,10 +38,12 @@ struct Retained {
     service_id: String,
     standing_revision: Decimal,
     decision_fingerprint: String,
-    observed_at_ms: Decimal,
+    pub(super) observed_at_ms: Decimal,
     valid_until_ms: Decimal,
     policy_version: String,
     allowed_actions: Vec<super::standing_wire::Action>,
+    #[serde(default)]
+    reason_code: Option<Reason>,
     usage_watermark: String,
     refresh_after_ms: i64,
 }
@@ -60,6 +64,7 @@ impl Retained {
             valid_until_ms: standing.valid_until_ms,
             policy_version: standing.policy_version.clone(),
             allowed_actions: standing.allowed_actions.clone(),
+            reason_code: Some(standing.reason_code),
             usage_watermark: standing.usage_watermark.clone(),
             refresh_after_ms: standing
                 .observed_at_ms
@@ -69,12 +74,51 @@ impl Retained {
         }
     }
 
+    fn matches_owner(&self, owner: &OwnerRef) -> bool {
+        self.document_schema_version == 1
+            && self.standing_schema_version == 2
+            && &self.owner_ref == owner
+            && self.id == identity(owner)
+            && self.service_id == SERVICE_ID
+    }
+
+    fn hold_standing<'a>(&'a self, owner: &'a layer2_core::SubjectId) -> Option<HoldStanding<'a>> {
+        let reason = match self.reason_code? {
+            Reason::BufferExceeded => Some(RestrictionReason::BufferExceeded),
+            Reason::ServiceLimit => Some(RestrictionReason::ServiceLimit),
+            Reason::AccountSuspended => Some(RestrictionReason::AccountSuspended),
+            Reason::Ok | Reason::WithinNegativeBuffer => None,
+        };
+        Some(HoldStanding {
+            owner,
+            account_ref: &self.account_ref,
+            standing_revision: self.standing_revision.0,
+            policy_version: &self.policy_version,
+            valid_until_ms: self.valid_until_ms.0,
+            restriction: reason,
+        })
+    }
+
+    pub(super) fn hold_for(&self, sandbox: &Sandbox, now_ms: u64) -> Option<HoldIntent> {
+        if self.owner_ref.subject != sandbox.owner.as_str() || !self.has_live_lease(now_ms) {
+            return None;
+        }
+        HoldIntent::for_observation(sandbox, &self.hold_standing(&sandbox.owner)?)
+    }
+
+    fn has_live_lease(&self, now_ms: u64) -> bool {
+        self.valid_until_ms.0 > now_ms
+            && self.observed_at_ms.0 <= now_ms.saturating_add(super::standing_wire::CLOCK_SKEW_MS)
+            && self
+                .valid_until_ms
+                .0
+                .checked_sub(self.observed_at_ms.0)
+                .is_some_and(|lease| (1..=super::standing_wire::MAX_LEASE_MS).contains(&lease))
+    }
+
     fn accept(&self, observation: &Observation) -> Result<(), StandingError> {
         let standing = &observation.standing;
-        if self.standing_schema_version != 2
-            || self.document_schema_version != 1
-            || self.owner_ref != standing.owner_ref
-            || self.service_id != standing.service_id
+        if !self.matches_owner(&standing.owner_ref)
             || self.account_ref != standing.account_ref
             || standing.standing_revision < self.standing_revision
             || standing.observed_at_ms < self.observed_at_ms
@@ -136,14 +180,15 @@ impl FinancialAuthority {
     pub(super) async fn refresh_if_due(
         &self,
         subject: &layer2_core::SubjectId,
-    ) -> Result<Option<Observation>, StandingError> {
+        reconcile: bool,
+    ) -> Result<(bool, Option<Retained>), StandingError> {
         let owner = OwnerRef {
             issuer: self.issuer.clone(),
             subject: subject.to_string(),
             kind: OwnerKind::User,
         };
-        let now =
-            i64::try_from(super::standing::wall_ms()?).map_err(|_| StandingError::Unavailable)?;
+        let wall = super::standing::wall_ms()?;
+        let now = i64::try_from(wall).map_err(|_| StandingError::Unavailable)?;
         let recent = self
             .records
             .find_one(doc! {
@@ -151,10 +196,21 @@ impl FinancialAuthority {
             })
             .await
             .map_err(|_| StandingError::Unavailable)?;
-        if recent.is_some() {
-            return Ok(None);
+        if let Some(recent) = recent {
+            if !recent.matches_owner(&owner) {
+                return Err(StandingError::Invalid);
+            }
+            if !reconcile {
+                return Ok((false, None));
+            }
+            // Older rows lack the reason needed to reconstruct C6 authority.
+            if recent.reason_code.is_some() && recent.has_live_lease(wall) {
+                return Ok((false, Some(recent)));
+            }
         }
-        self.refresh(&owner, None).await.map(Some)
+        let observation = self.refresh(&owner, None).await?;
+        let stage = reconcile && observation.expires > Instant::now();
+        Ok((true, stage.then(|| Retained::new(&observation))))
     }
 
     pub(super) async fn is_current_hold(
@@ -163,7 +219,7 @@ impl FinancialAuthority {
         observed_at: Decimal,
         intent: &layer2_core::sandbox::financial_admission::hold::HoldIntent,
     ) -> Result<bool, StandingError> {
-        use layer2_core::sandbox::financial_admission::hold::DesiredHold;
+        use layer2_core::sandbox::financial_admission::hold::{DesiredHold, HoldReason};
         let owner = OwnerRef {
             issuer: self.issuer.clone(),
             subject: intent.owner.to_string(),
@@ -178,15 +234,21 @@ impl FinancialAuthority {
             .await
             .map_err(|_| StandingError::Unavailable)?;
         Ok(row.is_some_and(|row| {
-            row.document_schema_version == 1
-                && row.standing_schema_version == 2
-                && row.owner_ref == owner
-                && row.service_id == SERVICE_ID
+            let expected_reason = match row.reason_code {
+                Some(Reason::Ok | Reason::WithinNegativeBuffer) => HoldReason::Cleared,
+                Some(Reason::BufferExceeded) => HoldReason::BufferExceeded,
+                Some(Reason::ServiceLimit | Reason::AccountSuspended) => {
+                    HoldReason::PolicyRestricted
+                }
+                None => return false,
+            };
+            row.matches_owner(&owner)
                 && row.account_ref == intent.account_ref
                 && row.policy_version == intent.policy_version
                 && row.standing_revision.0 == intent.standing_revision
                 && row.observed_at_ms == observed_at
                 && row.valid_until_ms.0 == intent.valid_until_ms
+                && expected_reason == intent.reason
                 && (intent.desired == DesiredHold::Eligible)
                     == row
                         .allowed_actions

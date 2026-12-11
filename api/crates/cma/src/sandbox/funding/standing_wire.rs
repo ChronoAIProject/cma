@@ -5,8 +5,8 @@ use sha2::{Digest, Sha256};
 use std::time::{Duration, Instant};
 
 pub(super) const SERVICE_ID: &str = "cma-sandbox";
-const MAX_LEASE_MS: u64 = 120_000;
-const CLOCK_SKEW_MS: u64 = 5_000;
+pub(super) const MAX_LEASE_MS: u64 = 120_000;
+pub(super) const CLOCK_SKEW_MS: u64 = 5_000;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]

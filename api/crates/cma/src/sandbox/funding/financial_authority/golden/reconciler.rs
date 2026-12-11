@@ -109,47 +109,8 @@ async fn c6_reconciler_persists_retry_and_expiry_across_restart() {
     let now = crate::sandbox::funding::standing::wall_ms().unwrap();
     let first = standing(&owner, now, now + 20_000);
     let renewed = standing(&owner, now + 1, now + 120_000);
-    let replies = Arc::new(Mutex::new(VecDeque::from([first.clone(), first.clone()])));
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base_url = format!("http://{}/", listener.local_addr().unwrap())
-        .parse()
-        .unwrap();
-    let serve = replies.clone();
-    let app = Router::new().route(
-        "/account-standing",
-        get(move || async move {
-            let reply = serve.lock().unwrap().pop_front();
-            match reply {
-                Some(value) => ([("cache-control", "no-store")], axum::Json(value)).into_response(),
-                None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
-            }
-        }),
-    );
-    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let authority = Arc::new(FinancialAuthority {
-        client: StandingClient::with_producer(
-            SandboxFinancialConfig {
-                producer: crate::config::SandboxBillingConfig {
-                    base_url,
-                    credential_ref: String::new(),
-                    client_credentials: None,
-                    producer_id: "synthetic-producer".into(),
-                },
-                issuer: owner.issuer.clone(),
-                checkout_base: "https://identity.example".parse().unwrap(),
-                return_url: "https://cma.example/usage?billing_return=1"
-                    .parse()
-                    .unwrap(),
-                enforce: false,
-            },
-            Arc::new(SyntheticProducer(AtomicUsize::new(0))),
-        )
-        .unwrap(),
-        records: store.sandbox_standing_records().clone_with_type(),
-        store: store.clone(),
-        issuer: owner.issuer.clone(),
-        enforcement: false,
-    });
+    let replies = Arc::new(Mutex::new(VecDeque::from([first])));
+    let (authority, server) = standing_server(&store, &owner, replies.clone()).await;
     let rows = store.sandbox_standing_records();
     let record = doc! {"_id": {"funding_intent_v2": sandbox.id.as_str()}};
     let seen = doc! {"_id": identity(&owner)};
@@ -158,10 +119,6 @@ async fn c6_reconciler_persists_retry_and_expiry_across_restart() {
     let shadow = StandingReconciler::new(legacy.clone(), authority.clone(), None);
     shadow.renew_due(time(now)).await.unwrap();
     assert!(rows.find_one(record.clone()).await.unwrap().is_none());
-    rows.update_one(seen.clone(), doc! {"$set": {"refresh_after_ms": 0_i64}})
-        .await
-        .unwrap();
-
     let port = Arc::new(RecordingControl::default());
     *port.results.lock().unwrap() = VecDeque::from([
         HoldResult::Retryable,
@@ -216,6 +173,144 @@ async fn c6_reconciler_persists_retry_and_expiry_across_restart() {
     assert_eq!(calls[3].delivery_key(), calls[0].delivery_key());
     assert!(calls[3].valid_until_ms > calls[0].valid_until_ms);
     assert_eq!(store.get_sandbox(&sandbox.id).await.unwrap(), Some(sandbox));
+    server.abort();
+    client.database(&name).drop().await.unwrap();
+}
+
+async fn standing_server(
+    store: &Arc<MongoSandboxStore>,
+    owner: &OwnerRef,
+    replies: Arc<Mutex<VecDeque<Standing>>>,
+) -> (Arc<FinancialAuthority>, tokio::task::JoinHandle<()>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base_url = format!("http://{}/", listener.local_addr().unwrap())
+        .parse()
+        .unwrap();
+    let app = Router::new().route(
+        "/account-standing",
+        get(move || async move {
+            match replies.lock().unwrap().pop_front() {
+                Some(value) => ([("cache-control", "no-store")], axum::Json(value)).into_response(),
+                None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+            }
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let authority = FinancialAuthority::with_client(
+        SandboxFinancialConfig {
+            producer: crate::config::SandboxBillingConfig {
+                base_url,
+                credential_ref: String::new(),
+                client_credentials: None,
+                producer_id: "synthetic-producer".into(),
+            },
+            issuer: owner.issuer.clone(),
+            checkout_base: "https://identity.example".parse().unwrap(),
+            return_url: "https://cma.example/usage?billing_return=1"
+                .parse()
+                .unwrap(),
+            enforce: false,
+        },
+        store.clone(),
+        |config| {
+            StandingClient::with_producer(config, Arc::new(SyntheticProducer(AtomicUsize::new(0))))
+        },
+    )
+    .unwrap();
+    (authority, server)
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn c6_reconciles_recent_authority_across_pages_and_workers() {
+    use crate::sandbox::funding::standing_wire::{Action, Reason};
+    use std::collections::BTreeSet;
+
+    let client = Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+        .await
+        .unwrap();
+    let name = format!("cma_c6_pages_{}", uuid::Uuid::new_v4().simple());
+    let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
+    let mut sandbox = crate::sandbox::funding::tests::sandbox();
+    sandbox.revision = 1;
+    sandbox.runtime.as_mut().unwrap().provision_generation = Some(1);
+    let mut ids = BTreeSet::new();
+    for index in 0..65 {
+        sandbox.id = layer2_core::SandboxId(format!("sbx_{index:032x}"));
+        sandbox.name = format!("synthetic-{index}");
+        sandbox.lifecycle.home = None;
+        store.create_sandbox(sandbox.clone()).await.unwrap();
+        ids.insert(sandbox.id.clone());
+    }
+
+    let owner = OwnerRef {
+        issuer: "https://identity.example".into(),
+        subject: sandbox.owner.to_string(),
+        kind: OwnerKind::User,
+    };
+    let replies = Arc::new(Mutex::new(VecDeque::new()));
+    let (authority, server) = standing_server(&store, &owner, replies.clone()).await;
+    let port = Arc::new(RecordingControl::default());
+    let new_worker = || {
+        StandingReconciler::new(
+            Arc::new(NoopFundingAdapter),
+            authority.clone(),
+            Some(port.clone()),
+        )
+    };
+    let worker = new_worker();
+    let second = new_worker();
+
+    let start = crate::sandbox::funding::standing::wall_ms().unwrap();
+    for (offset, revision, hold_action, worker) in [
+        (0, 41, HoldAction::Restrict, &worker),
+        (1, 42, HoldAction::Clear, &worker),
+        (2, 42, HoldAction::Clear, &second),
+    ] {
+        let observed = crate::sandbox::funding::standing::wall_ms()
+            .unwrap()
+            .max(start + offset);
+        let mut body = standing(&owner, observed, observed + 90_000 + offset);
+        body.standing_revision = Decimal(revision);
+        if hold_action == HoldAction::Restrict {
+            body.funding_state = FundingState::Restricted;
+            body.reason_code = Reason::BufferExceeded;
+            body.allowed_actions = vec![
+                Action::ReadHistory,
+                Action::DownloadFiles,
+                Action::DeleteSandbox,
+                Action::TopUp,
+            ];
+        }
+        port.results
+            .lock()
+            .unwrap()
+            .extend(std::iter::repeat_n(HoldResult::AlreadyApplied, 65));
+        for page in 0..2 {
+            replies.lock().unwrap().push_back(body.clone());
+            authority.refresh(&owner, None).await.unwrap();
+            let tick = UNIX_EPOCH + Duration::from_millis(observed);
+            assert_eq!(
+                worker.renew_due(tick).await.unwrap(),
+                0,
+                "page {page} must reuse the recent read"
+            );
+        }
+        let calls = std::mem::take(&mut *port.calls.lock().unwrap());
+        assert_eq!(calls.len(), ids.len());
+        assert_eq!(
+            calls
+                .iter()
+                .map(|intent| intent.sandbox_id.clone())
+                .collect::<BTreeSet<_>>(),
+            ids
+        );
+        assert!(calls
+            .iter()
+            .all(|intent| intent.identity().unwrap().action == hold_action
+                && intent.standing_revision == revision
+                && intent.valid_until_ms == body.valid_until_ms.0));
+    }
     server.abort();
     client.database(&name).drop().await.unwrap();
 }

@@ -2,17 +2,15 @@
 use std::{
     collections::BTreeMap,
     sync::Arc,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, SystemTime},
 };
 
 use futures_util::{stream, StreamExt};
 use layer2_core::{
     sandbox::{
-        financial_admission::{
-            hold::{FundingControl, HoldIntent, HoldResult, HoldStanding},
-            RestrictionReason,
-        },
+        financial_admission::hold::{FundingControl, HoldResult},
         store::SandboxStore,
+        Sandbox,
     },
     SandboxId, SubjectId,
 };
@@ -20,9 +18,9 @@ use mongodb::Collection;
 use tokio::sync::Mutex;
 
 use super::{
-    financial_authority::{self, FinancialAuthority},
-    standing_wire::{Observation, Reason, StandingError},
-    FundingError, Sandbox, SandboxFundingAdapter,
+    financial_authority::{FinancialAuthority, Retained},
+    standing_wire::StandingError,
+    FundingError, SandboxFundingAdapter,
 };
 
 mod intent;
@@ -78,19 +76,23 @@ impl StandingReconciler {
             targets.entry(owner).or_default().push(SandboxId(id));
         }
         let mut reads = stream::iter(targets.into_iter().map(|(owner, sandboxes)| async move {
-            let observation = tokio::time::timeout(IO, self.authority.refresh_if_due(&owner))
-                .await
-                .map_err(|_| standing_failure(StandingError::Unavailable))?
-                .map_err(standing_failure)?;
-            Ok::<_, FundingError>((sandboxes, observation))
+            let (refreshed, observation) = tokio::time::timeout(
+                IO,
+                self.authority
+                    .refresh_if_due(&owner, self.control.is_some()),
+            )
+            .await
+            .map_err(|_| standing_failure(StandingError::Unavailable))?
+            .map_err(standing_failure)?;
+            Ok::<_, FundingError>((sandboxes, refreshed, observation))
         }))
         .buffer_unordered(16);
         let mut refreshed = 0;
         while let Some(read) = reads.next().await {
             match read {
-                Ok((sandboxes, Some(observation))) => {
-                    refreshed += 1;
-                    if self.control.is_some() {
+                Ok((sandboxes, read_provider, observation)) => {
+                    refreshed += usize::from(read_provider);
+                    if let Some(observation) = observation {
                         for id in sandboxes {
                             if let Err(error) = self.stage(&id, &observation, now).await {
                                 tracing::warn!(%error, "Sandbox financial intent could not be staged");
@@ -98,7 +100,6 @@ impl StandingReconciler {
                         }
                     }
                 }
-                Ok((_, None)) => {}
                 Err(error) => tracing::warn!(%error, "Sandbox standing observation unavailable"),
             }
         }
@@ -108,12 +109,9 @@ impl StandingReconciler {
     async fn stage(
         &self,
         id: &SandboxId,
-        observation: &Observation,
+        observation: &Retained,
         now: i64,
     ) -> Result<(), FundingError> {
-        if observation.expires <= Instant::now() {
-            return Err(FundingError::Conflict);
-        }
         let Some(sandbox) = self
             .authority
             .store
@@ -123,30 +121,13 @@ impl StandingReconciler {
         else {
             return Ok(());
         };
-        let standing = &observation.standing;
-        let owner = SubjectId::new(&standing.owner_ref.subject);
-        let restriction = match standing.reason_code {
-            Reason::BufferExceeded => Some(RestrictionReason::BufferExceeded),
-            Reason::ServiceLimit => Some(RestrictionReason::ServiceLimit),
-            Reason::AccountSuspended => Some(RestrictionReason::AccountSuspended),
-            Reason::Ok | Reason::WithinNegativeBuffer => None,
-        };
-        let Some(current) = HoldIntent::for_observation(
-            &sandbox,
-            &HoldStanding {
-                owner: &owner,
-                account_ref: &standing.account_ref,
-                standing_revision: standing.standing_revision.0,
-                policy_version: &standing.policy_version,
-                valid_until_ms: standing.valid_until_ms.0,
-                restriction,
-            },
-        ) else {
+        let wall = super::standing::wall_ms().map_err(standing_failure)?;
+        let Some(current) = observation.hold_for(&sandbox, wall) else {
             return Ok(());
         };
         let reference = ObservationRef {
-            account_record_id: financial_authority::identity(&standing.owner_ref),
-            observed_at_ms: standing.observed_at_ms,
+            account_record_id: observation.id.clone(),
+            observed_at_ms: observation.observed_at_ms,
         };
         if !self
             .authority
