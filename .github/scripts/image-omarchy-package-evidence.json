@@ -190,7 +190,7 @@
       "occurrences": 1,
       "ownership": {
         "build_inputs": {
-          "api/crates/layer4-runtime/Dockerfile": "__RUNTIME_DOCKERFILE_SHA__",
+          "api/crates/layer4-runtime/Dockerfile": "48ca4ba66829c34e6fee6901fc03f5cd5f27ec3846549be5c3b0cb8a4ec4cd9e",
           "api/crates/layer4-runtime/src/omarchy/install.sh": "f47cb65f445ee3f85e8bae6075069fc2d90adf94240abee550e4197f543af83b"
         }
       },
@@ -359,7 +359,7 @@
       "occurrences": 2,
       "ownership": {
         "build_inputs": {
-          "api/crates/layer4-runtime/Dockerfile": "__RUNTIME_DOCKERFILE_SHA__",
+          "api/crates/layer4-runtime/Dockerfile": "48ca4ba66829c34e6fee6901fc03f5cd5f27ec3846549be5c3b0cb8a4ec4cd9e",
           "api/crates/layer4-runtime/image/build-arch-openssl-cli.sh": "197eca4614bfc35634d442e4f72b323cebe716c52c78ee5db1498e75d7af4d56",
           "api/crates/layer4-runtime/image/build-omarchy-base.sh": "87ffb596ef639b183286ab24d6d7d45cf51cc822fc45dcc7c7e79504e9d7ee3c",
           "api/crates/layer4-runtime/image/install-arch-openssl-cli.sh": "cabc06916d5d4e529eea51f2d441cf1f6181b5012ab48050b5717681ec49c7e5",
@@ -4595,7 +4595,7 @@
       "occurrences": 1,
       "ownership": {
         "build_inputs": {
-          "api/crates/layer4-runtime/Dockerfile": "__RUNTIME_DOCKERFILE_SHA__"
+          "api/crates/layer4-runtime/Dockerfile": "48ca4ba66829c34e6fee6901fc03f5cd5f27ec3846549be5c3b0cb8a4ec4cd9e"
         }
       },
       "package_member": {
@@ -4742,7 +4742,7 @@
       "occurrences": 1,
       "ownership": {
         "build_inputs": {
-          "api/crates/layer4-runtime/Dockerfile": "__RUNTIME_DOCKERFILE_SHA__"
+          "api/crates/layer4-runtime/Dockerfile": "48ca4ba66829c34e6fee6901fc03f5cd5f27ec3846549be5c3b0cb8a4ec4cd9e"
         }
       },
       "package_member": {
@@ -4826,7 +4826,7 @@
       "occurrences": 1,
       "ownership": {
         "build_inputs": {
-          "api/crates/layer4-runtime/Dockerfile": "__RUNTIME_DOCKERFILE_SHA__"
+          "api/crates/layer4-runtime/Dockerfile": "48ca4ba66829c34e6fee6901fc03f5cd5f27ec3846549be5c3b0cb8a4ec4cd9e"
         }
       },
       "package_member": {
@@ -4977,7 +4977,7 @@
       "occurrences": 1,
       "ownership": {
         "build_inputs": {
-          "api/crates/layer4-runtime/Dockerfile": "__RUNTIME_DOCKERFILE_SHA__",
+          "api/crates/layer4-runtime/Dockerfile": "48ca4ba66829c34e6fee6901fc03f5cd5f27ec3846549be5c3b0cb8a4ec4cd9e",
           "api/crates/layer4-runtime/image/desktop-provider/package-lock.json": "0d5577c9d86f4b301ac2b0c09f18d35308a3cb077317482f43bb46979dac5763",
           "api/crates/layer4-runtime/image/desktop-provider/package.json": "88416478fafd50bc0151d12c7cbc9801a1672b9dbf7332b3239547f2d2f90f26",
           "api/crates/layer4-runtime/image/install-provider.sh": "15206d61bf50d368485cfb17278c611ef7406367f9bece5b72ecd4d6ea915168"
@@ -5012,7 +5012,7 @@
       "occurrences": 1,
       "ownership": {
         "build_inputs": {
-          "api/crates/layer4-runtime/Dockerfile": "__RUNTIME_DOCKERFILE_SHA__",
+          "api/crates/layer4-runtime/Dockerfile": "48ca4ba66829c34e6fee6901fc03f5cd5f27ec3846549be5c3b0cb8a4ec4cd9e",
           "api/crates/layer4-runtime/image/desktop-provider/package-lock.json": "0d5577c9d86f4b301ac2b0c09f18d35308a3cb077317482f43bb46979dac5763",
           "api/crates/layer4-runtime/image/desktop-provider/package.json": "88416478fafd50bc0151d12c7cbc9801a1672b9dbf7332b3239547f2d2f90f26",
           "api/crates/layer4-runtime/image/install-provider.sh": "15206d61bf50d368485cfb17278c611ef7406367f9bece5b72ecd4d6ea915168"
@@ -5047,7 +5047,7 @@
       "occurrences": 1,
       "ownership": {
         "build_inputs": {
-          "api/crates/layer4-runtime/Dockerfile": "__RUNTIME_DOCKERFILE_SHA__",
+          "api/crates/layer4-runtime/Dockerfile": "48ca4ba66829c34e6fee6901fc03f5cd5f27ec3846549be5c3b0cb8a4ec4cd9e",
           "api/crates/layer4-runtime/image/desktop-provider/package-lock.json": "0d5577c9d86f4b301ac2b0c09f18d35308a3cb077317482f43bb46979dac5763",
           "api/crates/layer4-runtime/image/desktop-provider/package.json": "88416478fafd50bc0151d12c7cbc9801a1672b9dbf7332b3239547f2d2f90f26",
           "api/crates/layer4-runtime/image/install-provider.sh": "15206d61bf50d368485cfb17278c611ef7406367f9bece5b72ecd4d6ea915168"
@@ -5106,7 +5106,7 @@
       "occurrences": 1,
       "ownership": {
         "build_inputs": {
-          "api/crates/layer4-runtime/Dockerfile": "__RUNTIME_DOCKERFILE_SHA__"
+          "api/crates/layer4-runtime/Dockerfile": "48ca4ba66829c34e6fee6901fc03f5cd5f27ec3846549be5c3b0cb8a4ec4cd9e"
         }
       },
       "package_member": {
@@ -5138,7 +5138,7 @@
       "occurrences": 1,
       "ownership": {
         "build_inputs": {
-          "api/crates/layer4-runtime/Dockerfile": "__RUNTIME_DOCKERFILE_SHA__",
+          "api/crates/layer4-runtime/Dockerfile": "48ca4ba66829c34e6fee6901fc03f5cd5f27ec3846549be5c3b0cb8a4ec4cd9e",
           "api/crates/layer4-runtime/image/install-npm.sh": "590ea469e323c7e03411d130684bb02fdd21738dec81d072c967fca8f3e7b613",
           "api/crates/layer4-runtime/image/npm/package-lock.json": "ac7ca8516e50dac2e7f507d7c59795816f1baa5620bd25e109aa539d8e2149bc",
           "api/crates/layer4-runtime/image/npm/package.json": "acfe34b995f6f26c27024f19e6f1a8379a90b33c60551d9981e0e28ba94674f9"
@@ -5173,7 +5173,7 @@
       "occurrences": 1,
       "ownership": {
         "build_inputs": {
-          "api/crates/layer4-runtime/Dockerfile": "__RUNTIME_DOCKERFILE_SHA__",
+          "api/crates/layer4-runtime/Dockerfile": "48ca4ba66829c34e6fee6901fc03f5cd5f27ec3846549be5c3b0cb8a4ec4cd9e",
           "api/crates/layer4-runtime/image/install-npm.sh": "590ea469e323c7e03411d130684bb02fdd21738dec81d072c967fca8f3e7b613",
           "api/crates/layer4-runtime/image/npm/package-lock.json": "ac7ca8516e50dac2e7f507d7c59795816f1baa5620bd25e109aa539d8e2149bc",
           "api/crates/layer4-runtime/image/npm/package.json": "acfe34b995f6f26c27024f19e6f1a8379a90b33c60551d9981e0e28ba94674f9"
@@ -5222,7 +5222,7 @@
       "occurrences": 1,
       "ownership": {
         "build_inputs": {
-          "api/crates/layer4-runtime/Dockerfile": "__RUNTIME_DOCKERFILE_SHA__",
+          "api/crates/layer4-runtime/Dockerfile": "48ca4ba66829c34e6fee6901fc03f5cd5f27ec3846549be5c3b0cb8a4ec4cd9e",
           "api/crates/layer4-runtime/image/install-npm.sh": "590ea469e323c7e03411d130684bb02fdd21738dec81d072c967fca8f3e7b613",
           "api/crates/layer4-runtime/image/npm/package-lock.json": "ac7ca8516e50dac2e7f507d7c59795816f1baa5620bd25e109aa539d8e2149bc",
           "api/crates/layer4-runtime/image/npm/package.json": "acfe34b995f6f26c27024f19e6f1a8379a90b33c60551d9981e0e28ba94674f9"
@@ -5281,7 +5281,7 @@
       "occurrences": 1,
       "ownership": {
         "build_inputs": {
-          "api/crates/layer4-runtime/Dockerfile": "__RUNTIME_DOCKERFILE_SHA__",
+          "api/crates/layer4-runtime/Dockerfile": "48ca4ba66829c34e6fee6901fc03f5cd5f27ec3846549be5c3b0cb8a4ec4cd9e",
           "api/crates/layer4-runtime/image/install-npm.sh": "590ea469e323c7e03411d130684bb02fdd21738dec81d072c967fca8f3e7b613",
           "api/crates/layer4-runtime/image/npm/package-lock.json": "ac7ca8516e50dac2e7f507d7c59795816f1baa5620bd25e109aa539d8e2149bc",
           "api/crates/layer4-runtime/image/npm/package.json": "acfe34b995f6f26c27024f19e6f1a8379a90b33c60551d9981e0e28ba94674f9"
@@ -5323,7 +5323,7 @@
       "occurrences": 1,
       "ownership": {
         "build_inputs": {
-          "api/crates/layer4-runtime/Dockerfile": "__RUNTIME_DOCKERFILE_SHA__",
+          "api/crates/layer4-runtime/Dockerfile": "48ca4ba66829c34e6fee6901fc03f5cd5f27ec3846549be5c3b0cb8a4ec4cd9e",
           "api/crates/layer4-runtime/image/install-npm.sh": "590ea469e323c7e03411d130684bb02fdd21738dec81d072c967fca8f3e7b613",
           "api/crates/layer4-runtime/image/npm/package-lock.json": "ac7ca8516e50dac2e7f507d7c59795816f1baa5620bd25e109aa539d8e2149bc",
           "api/crates/layer4-runtime/image/npm/package.json": "acfe34b995f6f26c27024f19e6f1a8379a90b33c60551d9981e0e28ba94674f9"
@@ -5365,7 +5365,7 @@
       "occurrences": 1,
       "ownership": {
         "build_inputs": {
-          "api/crates/layer4-runtime/Dockerfile": "__RUNTIME_DOCKERFILE_SHA__",
+          "api/crates/layer4-runtime/Dockerfile": "48ca4ba66829c34e6fee6901fc03f5cd5f27ec3846549be5c3b0cb8a4ec4cd9e",
           "api/crates/layer4-runtime/image/install-npm.sh": "590ea469e323c7e03411d130684bb02fdd21738dec81d072c967fca8f3e7b613",
           "api/crates/layer4-runtime/image/npm/package-lock.json": "ac7ca8516e50dac2e7f507d7c59795816f1baa5620bd25e109aa539d8e2149bc",
           "api/crates/layer4-runtime/image/npm/package.json": "acfe34b995f6f26c27024f19e6f1a8379a90b33c60551d9981e0e28ba94674f9"
@@ -5400,7 +5400,7 @@
       "occurrences": 1,
       "ownership": {
         "build_inputs": {
-          "api/crates/layer4-runtime/Dockerfile": "__RUNTIME_DOCKERFILE_SHA__",
+          "api/crates/layer4-runtime/Dockerfile": "48ca4ba66829c34e6fee6901fc03f5cd5f27ec3846549be5c3b0cb8a4ec4cd9e",
           "api/crates/layer4-runtime/image/install-npm.sh": "590ea469e323c7e03411d130684bb02fdd21738dec81d072c967fca8f3e7b613",
           "api/crates/layer4-runtime/image/npm/package-lock.json": "ac7ca8516e50dac2e7f507d7c59795816f1baa5620bd25e109aa539d8e2149bc",
           "api/crates/layer4-runtime/image/npm/package.json": "acfe34b995f6f26c27024f19e6f1a8379a90b33c60551d9981e0e28ba94674f9"
@@ -5435,7 +5435,7 @@
       "occurrences": 1,
       "ownership": {
         "build_inputs": {
-          "api/crates/layer4-runtime/Dockerfile": "__RUNTIME_DOCKERFILE_SHA__",
+          "api/crates/layer4-runtime/Dockerfile": "48ca4ba66829c34e6fee6901fc03f5cd5f27ec3846549be5c3b0cb8a4ec4cd9e",
           "api/crates/layer4-runtime/image/install-npm.sh": "590ea469e323c7e03411d130684bb02fdd21738dec81d072c967fca8f3e7b613",
           "api/crates/layer4-runtime/image/npm/package-lock.json": "ac7ca8516e50dac2e7f507d7c59795816f1baa5620bd25e109aa539d8e2149bc",
           "api/crates/layer4-runtime/image/npm/package.json": "acfe34b995f6f26c27024f19e6f1a8379a90b33c60551d9981e0e28ba94674f9"
@@ -6055,7 +6055,7 @@
       "occurrences": 1,
       "ownership": {
         "build_inputs": {
-          "api/crates/layer4-runtime/Dockerfile": "__RUNTIME_DOCKERFILE_SHA__",
+          "api/crates/layer4-runtime/Dockerfile": "48ca4ba66829c34e6fee6901fc03f5cd5f27ec3846549be5c3b0cb8a4ec4cd9e",
           "api/crates/layer4-runtime/src/omarchy/install.sh": "f47cb65f445ee3f85e8bae6075069fc2d90adf94240abee550e4197f543af83b"
         }
       },
@@ -6288,7 +6288,7 @@
       "occurrences": 1,
       "ownership": {
         "build_inputs": {
-          "api/crates/layer4-runtime/Dockerfile": "__RUNTIME_DOCKERFILE_SHA__",
+          "api/crates/layer4-runtime/Dockerfile": "48ca4ba66829c34e6fee6901fc03f5cd5f27ec3846549be5c3b0cb8a4ec4cd9e",
           "api/crates/layer4-runtime/src/omarchy/install.sh": "f47cb65f445ee3f85e8bae6075069fc2d90adf94240abee550e4197f543af83b"
         }
       },
@@ -6555,7 +6555,7 @@
       "occurrences": 1,
       "ownership": {
         "build_inputs": {
-          "api/crates/layer4-runtime/Dockerfile": "__RUNTIME_DOCKERFILE_SHA__",
+          "api/crates/layer4-runtime/Dockerfile": "48ca4ba66829c34e6fee6901fc03f5cd5f27ec3846549be5c3b0cb8a4ec4cd9e",
           "api/crates/layer4-runtime/src/omarchy/install.sh": "f47cb65f445ee3f85e8bae6075069fc2d90adf94240abee550e4197f543af83b",
           "api/crates/layer4-runtime/src/omarchy/remove-google-account.patch": "6cc22a06a77dd6e474896f3c5176acc43247e8d2d14df016d98855fbcbec74f1"
         }
@@ -6589,7 +6589,7 @@
       "occurrences": 1,
       "ownership": {
         "build_inputs": {
-          "api/crates/layer4-runtime/Dockerfile": "__RUNTIME_DOCKERFILE_SHA__",
+          "api/crates/layer4-runtime/Dockerfile": "48ca4ba66829c34e6fee6901fc03f5cd5f27ec3846549be5c3b0cb8a4ec4cd9e",
           "api/crates/layer4-runtime/src/omarchy/install.sh": "f47cb65f445ee3f85e8bae6075069fc2d90adf94240abee550e4197f543af83b",
           "api/crates/layer4-runtime/src/omarchy/remove-google-account.patch": "6cc22a06a77dd6e474896f3c5176acc43247e8d2d14df016d98855fbcbec74f1"
         }
@@ -6623,7 +6623,7 @@
       "occurrences": 1,
       "ownership": {
         "build_inputs": {
-          "api/crates/layer4-runtime/Dockerfile": "__RUNTIME_DOCKERFILE_SHA__",
+          "api/crates/layer4-runtime/Dockerfile": "48ca4ba66829c34e6fee6901fc03f5cd5f27ec3846549be5c3b0cb8a4ec4cd9e",
           "api/crates/layer4-runtime/src/omarchy/install.sh": "f47cb65f445ee3f85e8bae6075069fc2d90adf94240abee550e4197f543af83b",
           "api/crates/layer4-runtime/src/omarchy/remove-google-account.patch": "6cc22a06a77dd6e474896f3c5176acc43247e8d2d14df016d98855fbcbec74f1"
         }
@@ -6657,7 +6657,7 @@
       "occurrences": 1,
       "ownership": {
         "build_inputs": {
-          "api/crates/layer4-runtime/Dockerfile": "__RUNTIME_DOCKERFILE_SHA__",
+          "api/crates/layer4-runtime/Dockerfile": "48ca4ba66829c34e6fee6901fc03f5cd5f27ec3846549be5c3b0cb8a4ec4cd9e",
           "api/crates/layer4-runtime/src/omarchy/install.sh": "f47cb65f445ee3f85e8bae6075069fc2d90adf94240abee550e4197f543af83b",
           "api/crates/layer4-runtime/src/omarchy/remove-google-account.patch": "6cc22a06a77dd6e474896f3c5176acc43247e8d2d14df016d98855fbcbec74f1"
         }
@@ -6691,7 +6691,7 @@
       "occurrences": 1,
       "ownership": {
         "build_inputs": {
-          "api/crates/layer4-runtime/Dockerfile": "__RUNTIME_DOCKERFILE_SHA__",
+          "api/crates/layer4-runtime/Dockerfile": "48ca4ba66829c34e6fee6901fc03f5cd5f27ec3846549be5c3b0cb8a4ec4cd9e",
           "api/crates/layer4-runtime/src/omarchy/install.sh": "f47cb65f445ee3f85e8bae6075069fc2d90adf94240abee550e4197f543af83b",
           "api/crates/layer4-runtime/src/omarchy/remove-google-account.patch": "6cc22a06a77dd6e474896f3c5176acc43247e8d2d14df016d98855fbcbec74f1"
         }
@@ -7011,7 +7011,7 @@
     },
     {
       "component": "runtime-omarchy",
-      "file_sha256": "__NATIVE_SHA_AMD64__",
+      "file_sha256": "2e9fa83e46bd4b1fb7c60987e1e8cc9378739d46848eabcd6d6e2044ddd1769f",
       "matches": [
         {
           "candidate_sha256": "fbbb0e0379f291c26d972f0b535f833ce54d89bd0fe4d87d2e8327a5aaa0ad9b",
@@ -7032,7 +7032,7 @@
       "occurrences": 1,
       "ownership": {
         "build_inputs": {
-          "api/crates/layer4-runtime/Dockerfile": "__RUNTIME_DOCKERFILE_SHA__",
+          "api/crates/layer4-runtime/Dockerfile": "48ca4ba66829c34e6fee6901fc03f5cd5f27ec3846549be5c3b0cb8a4ec4cd9e",
           "api/crates/layer4-runtime/image/desktop-provider/package-lock.json": "0d5577c9d86f4b301ac2b0c09f18d35308a3cb077317482f43bb46979dac5763",
           "api/crates/layer4-runtime/image/desktop-provider/package.json": "88416478fafd50bc0151d12c7cbc9801a1672b9dbf7332b3239547f2d2f90f26",
           "api/crates/layer4-runtime/image/install-codex-package.py": "74dc27f50b2295f90d5dd7a143fb71d8c1adbd40933941eb087fb477d894e14e",
@@ -7045,16 +7045,16 @@
           "decoded",
           "bin/codex"
         ],
-        "sha256": "__NATIVE_SHA_AMD64__",
+        "sha256": "2e9fa83e46bd4b1fb7c60987e1e8cc9378739d46848eabcd6d6e2044ddd1769f",
         "type": "regular"
       },
-      "package_sha256": "__PKG_SHA_AMD64__",
+      "package_sha256": "1a2166a21c1c62afa8f3e0eee92f2c72b2b079b9e5a3ac16cc5799bf1f0bc2ce",
       "path": "usr/local/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex",
       "platform": "linux/amd64"
     },
     {
       "component": "runtime-omarchy",
-      "file_sha256": "__CODE_MODE_SHA_AMD64__",
+      "file_sha256": "f501200448c1d49a4c2aa6479cc37101f5da09e5f0e62189c3550f9ff49901a3",
       "matches": [
         {
           "candidate_sha256": "a64264b43ba005f6628875ffa672c043f8ba1778190b811907d2a746b1257f70",
@@ -7068,7 +7068,7 @@
       "occurrences": 1,
       "ownership": {
         "build_inputs": {
-          "api/crates/layer4-runtime/Dockerfile": "__RUNTIME_DOCKERFILE_SHA__",
+          "api/crates/layer4-runtime/Dockerfile": "48ca4ba66829c34e6fee6901fc03f5cd5f27ec3846549be5c3b0cb8a4ec4cd9e",
           "api/crates/layer4-runtime/image/desktop-provider/package-lock.json": "0d5577c9d86f4b301ac2b0c09f18d35308a3cb077317482f43bb46979dac5763",
           "api/crates/layer4-runtime/image/desktop-provider/package.json": "88416478fafd50bc0151d12c7cbc9801a1672b9dbf7332b3239547f2d2f90f26",
           "api/crates/layer4-runtime/image/install-codex-package.py": "74dc27f50b2295f90d5dd7a143fb71d8c1adbd40933941eb087fb477d894e14e",
@@ -7081,10 +7081,10 @@
           "decoded",
           "bin/codex-code-mode-host"
         ],
-        "sha256": "__CODE_MODE_SHA_AMD64__",
+        "sha256": "f501200448c1d49a4c2aa6479cc37101f5da09e5f0e62189c3550f9ff49901a3",
         "type": "regular"
       },
-      "package_sha256": "__PKG_SHA_AMD64__",
+      "package_sha256": "1a2166a21c1c62afa8f3e0eee92f2c72b2b079b9e5a3ac16cc5799bf1f0bc2ce",
       "path": "usr/local/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex-code-mode-host",
       "platform": "linux/amd64"
     }
@@ -7436,8 +7436,8 @@
     },
     {
       "architecture": "x86_64",
-      "artifact_sha256": "__PKG_SHA_AMD64__",
-      "authority_sha256": "__AMD64_MANIFEST_SHA__",
+      "artifact_sha256": "1a2166a21c1c62afa8f3e0eee92f2c72b2b079b9e5a3ac16cc5799bf1f0bc2ce",
+      "authority_sha256": "6592d20504a9850a7b1cbf7eaedf85d15463f379fffef2e45c0fd8816989478c",
       "authority_type": "pinned-upstream",
       "name": "cma-codex-native",
       "version": "cma-codex-0.165.0-71dd0da24a45"
