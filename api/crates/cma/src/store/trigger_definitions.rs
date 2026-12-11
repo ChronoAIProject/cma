@@ -84,7 +84,7 @@ impl MongoTriggerDefinitionStore {
     }
 
     #[cfg(test)]
-    pub(super) async fn open(
+    pub(crate) async fn open(
         client: &Client,
         database_name: &str,
         profiles: Arc<MongoProfileStore>,
