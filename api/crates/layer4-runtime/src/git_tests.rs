@@ -39,6 +39,30 @@ impl Drop for Fixture {
     }
 }
 
+#[tokio::test]
+async fn runtime_git_waits_for_maintenance_in_both_source_modes() {
+    let fixture = Fixture::new();
+    for allow_local in [false, true] {
+        let config = GitRunner::new(allow_local)
+            .checked(
+                &fixture.0,
+                ["config", "--list"],
+                "inspect runtime Git configuration",
+            )
+            .await
+            .unwrap()
+            .stdout;
+        let entries: Vec<_> = config.split_whitespace().collect();
+        for setting in ["gc.autodetach=false", "maintenance.autodetach=false"] {
+            assert!(
+                entries.contains(&setting),
+                "runtime Git must finish maintenance before setup: {setting}"
+            );
+        }
+        assert_eq!(entries.contains(&"protocol.file.allow=always"), allow_local);
+    }
+}
+
 struct RunningGit<T> {
     task: tokio::task::JoinHandle<Result<T>>,
     process_group_file: PathBuf,
