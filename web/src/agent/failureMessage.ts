@@ -2,6 +2,7 @@ import { modelLimitMessage } from '../vocabulary/limits';
 import { defineVocabulary } from '../vocabulary/catalog';
 
 type FailureCategory =
+  | 'provider_turn_failed'
   | 'upstream_unavailable'
   | 'upstream_timeout'
   | 'insufficient_credits'
@@ -19,6 +20,7 @@ type FailureCategory =
 
 export const turnFailureCategory = defineVocabulary(
   {
+    provider_turn_failed: 'Provider reported a Turn error',
     upstream_unavailable: 'Upstream service unavailable',
     upstream_timeout: 'Upstream request timed out',
     insufficient_credits: 'Insufficient model credits',
@@ -84,6 +86,13 @@ export function failureMessage(
     case 'approval_wait_disconnected':
       return {
         detail: 'The approval request disconnected and could not continue. This turn has ended.',
+        nextStep,
+        technicalDetails: { category },
+      };
+    case 'provider_turn_failed':
+      return {
+        detail:
+          'The provider reported an error while processing this Turn. The underlying cause is unknown. Review the conversation and saved files before sending a new message to continue.',
         nextStep,
         technicalDetails: { category },
       };

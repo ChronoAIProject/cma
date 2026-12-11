@@ -339,8 +339,8 @@ async fn recovered_terminal_waits_for_handshake_and_routes_exact_failure_once() 
         outcome,
         ConversationUpdate::FailedForPrompt { prompt_id, message, capability }
             if prompt_id == crate::PromptIdentity::new("conversation-held", 17, 8)
-                && message.starts_with("The Agent run failed.")
-                && capability.as_deref() == Some("agent_turn_failed")
+                && message.starts_with("The provider reported an error")
+                && capability.as_deref() == Some("provider_turn_failed")
     ));
     assert!(
         tokio::time::timeout(Duration::from_millis(40), recovered.recv())
