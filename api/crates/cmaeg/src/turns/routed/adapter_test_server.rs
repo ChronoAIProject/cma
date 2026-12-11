@@ -39,6 +39,7 @@ pub struct Config {
     pub acceptance_fault: Option<&'static str>,
     pub conversation_status: u16,
     pub conversation_problem: Option<String>,
+    pub conversation_retry_after: Option<&'static str>,
     pub conversation_delay: Duration,
     pub on_conversation: Option<Arc<dyn Fn() + Send + Sync>>,
     pub on_post: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -70,6 +71,7 @@ impl Default for Config {
             acceptance_fault: None,
             conversation_status: 201,
             conversation_problem: None,
+            conversation_retry_after: None,
             conversation_delay: Duration::ZERO,
             on_conversation: None,
             on_post: None,
@@ -183,9 +185,13 @@ async fn handle(State(memory): State<Arc<Mutex<Memory>>>, request: Request) -> R
         } else {
             config.conversation_status
         };
-        return Response::builder()
+        let mut response = Response::builder()
             .status(status)
-            .header("content-type", "application/json")
+            .header("content-type", "application/json");
+        if let Some(delay) = config.conversation_retry_after {
+            response = response.header("retry-after", delay);
+        }
+        return response
             .body(Body::from(
                 config.conversation_problem.unwrap_or_else(|| "{}".into()),
             ))
