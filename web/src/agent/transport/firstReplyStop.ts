@@ -1,11 +1,10 @@
 import { ApiError } from '@cma/client';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { ResponseControlAvailability } from '../controlReadiness';
 import type { AgentResourceState } from '../controllerTypes';
 import { transientReadFailure } from '../loadAgent';
-import type { AgentV2Session } from './client';
-import { observeRead } from './readObserver';
-import { retrySchedule } from './readRetry';
+import { useScheduledRead } from '../../data/readScheduler';
+import { useResourceAuthority } from '../../data/resourceQuery';
 
 /** Observe the exact inline first reply without blocking history or issuing a command. */
 export function useFirstReplyStop(
@@ -26,19 +25,27 @@ export function useFirstReplyStop(
         first.state === 'execution_observed');
   const responseId = availability === 'available' && isFirstReply ? turn.responseId : undefined;
   const turnSequence = responseId === undefined ? undefined : turn?.turnSequence;
-  const [read, setRead] = useState<{
-    session: AgentV2Session;
-    responseId: string;
-    turnSequence: number;
-    availability: ResponseControlAvailability;
-  }>();
-
-  useEffect(() => {
-    if (!session || responseId === undefined || turnSequence === undefined) return;
-    const publish = (availability: ResponseControlAvailability) =>
-      setRead({ session, responseId, turnSequence, availability });
-    let failures = 0;
-    const observer = observeRead(async (signal) => {
+  const authority = useResourceAuthority();
+  const identity = [
+    session?.owner ?? null,
+    authority.epoch,
+    'manager',
+    'agent',
+    session?.journal.agentId ?? '',
+    'first-reply-controls',
+    responseId ?? null,
+    turnSequence ?? null,
+  ] as const;
+  const scope = JSON.stringify(identity);
+  const [settled, setSettled] = useState<string>();
+  const { observation } = useScheduledRead<ResponseControlAvailability>({
+    identity,
+    resourceClass: 'operation',
+    activity: settled === scope ? 'idle' : 'pending',
+    enabled: !!session && responseId !== undefined && turnSequence !== undefined,
+    read: async (signal) => {
+      if (!session || responseId === undefined || turnSequence === undefined)
+        throw new DOMException('Read unavailable', 'AbortError');
       try {
         const observed = await session.responses.observeControls(
           session.journal.agentId,
@@ -47,24 +54,25 @@ export function useFirstReplyStop(
             signal,
           },
         );
-        if (signal.aborted) return;
+        signal.throwIfAborted();
         if (!observed.target_active || observed.target?.turn_sequence !== turnSequence)
-          publish('inactive');
-        else publish(observed.runtime_support.cancel ? 'available' : 'unsupported');
+          return { value: 'inactive' };
+        return { value: observed.runtime_support.cancel ? 'available' : 'unsupported' };
       } catch (error) {
-        if (signal.aborted) return;
-        if (error instanceof ApiError && error.status === 403) publish('denied');
-        else if (transientReadFailure(error)) return retrySchedule(error, ++failures);
-        else publish('check-failed');
+        signal.throwIfAborted();
+        if (error instanceof ApiError && error.status === 403) return { value: 'denied' };
+        if (!transientReadFailure(error)) return { value: 'check-failed' };
+        throw error;
       }
-    });
-    return () => observer.dispose();
-  }, [session, responseId, turnSequence]);
+    },
+  });
 
   if (!session || responseId === undefined) return availability;
-  return read?.session === session &&
-    read.responseId === responseId &&
-    read.turnSequence === turnSequence
-    ? read.availability
-    : 'checking';
+  if (observation.kind === 'ready' && !observation.refreshing) {
+    if (settled !== scope) setSettled(scope);
+    return observation.result.value;
+  }
+  if (observation.kind === 'error' && observation.transient && settled === scope)
+    setSettled(undefined);
+  return observation.kind === 'error' && !observation.transient ? 'check-failed' : 'checking';
 }
