@@ -12,8 +12,8 @@ use std::os::unix::process::CommandExt as _;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::time::Duration;
 
+use super::not_started_status;
 use super::tree::{self, Bounds, ProcessControl, Tree};
-use super::EXIT_CLOSED;
 
 const BOUNDS: Bounds = Bounds {
     grace: Duration::from_millis(500),
@@ -32,14 +32,14 @@ pub(super) fn run(program: &OsStr, args: &[OsString], scrub: &[String]) -> i32 {
         Ok(wake) => wake,
         Err(error) => {
             eprintln!("agent slot custodian could not take custody: {error}");
-            return EXIT_CLOSED;
+            return not_started_status(&error);
         }
     };
     let program = match start(program, args, scrub) {
         Ok(pid) => pid,
         Err(error) => {
             eprintln!("agent slot custodian could not start the program: {error}");
-            return EXIT_CLOSED;
+            return not_started_status(&error);
         }
     };
     // Only the program and its descendants hold the slot's pipes from here,

@@ -159,10 +159,21 @@ impl SlotProcess {
                 "slot leader custody could not be established at spawn",
             ));
         }
-        self.bridge
-            .verify_initialize(deadline)
-            .await
-            .map_err(|error| RuntimeError::rejected("agent_startup_failed", error.to_string()))
+        let error = match self.bridge.verify_initialize(deadline).await {
+            Ok(initialized) => return Ok(initialized),
+            Err(error) => error,
+        };
+        // A program the custodian could not start failed as a spawn does.
+        #[cfg(target_os = "linux")]
+        if error.kind() == std::io::ErrorKind::BrokenPipe {
+            if let Some(detail) = self.bridge.program_not_started().await {
+                return Err(RuntimeError::unavailable("agent_spawn_failed", detail));
+            }
+        }
+        Err(RuntimeError::rejected(
+            "agent_startup_failed",
+            error.to_string(),
+        ))
     }
 
     pub(in crate::supervisor) async fn confirm_session(

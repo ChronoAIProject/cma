@@ -14,6 +14,20 @@ impl Bridge {
         result.as_ref().expect("reaper published a result").clone()
     }
 
+    /// Why the custodian could not start the program, once its exit is
+    /// observed. It exits at once in that case, so the wait is short.
+    #[cfg(target_os = "linux")]
+    pub(crate) async fn program_not_started(&self) -> Option<String> {
+        let exit = std::time::Duration::from_secs(1);
+        let status = tokio::time::timeout(exit, self.wait_exit_status()).await;
+        let errno = crate::slot_custodian::not_started(status.ok()?.ok()?)?;
+        let detail = "agent program could not be started";
+        Some(match errno {
+            0 => detail.to_owned(),
+            errno => format!("{detail}: {}", std::io::Error::from_raw_os_error(errno)),
+        })
+    }
+
     /// Ask the custodian to close the slot's process tree. `immediate` skips
     /// its grace period. Returns `false` when the custodian was never pinned.
     #[cfg(target_os = "linux")]

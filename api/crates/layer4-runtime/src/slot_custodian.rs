@@ -26,10 +26,13 @@ pub(crate) const COMMAND: &str = "--agent-slot-custodian";
 const PROGRAM_ENV: &str = "CMA_SLOT_CUSTODIAN_PROGRAM";
 const ARGC_ENV: &str = "CMA_SLOT_CUSTODIAN_ARGC";
 const ARG_ENV_PREFIX: &str = "CMA_SLOT_CUSTODIAN_ARG_";
-/// No descendant remains, including when the program could not start.
+/// No descendant remains.
 pub(crate) const EXIT_CLOSED: i32 = 0;
 /// The close bound passed while a descendant still existed.
 pub(crate) const EXIT_NOT_EMPTIED: i32 = 70;
+/// The program was never started, so no descendant exists. The failure's
+/// errno is added when the sum stays below 256; otherwise it is unknown.
+pub(crate) const EXIT_NOT_STARTED: i32 = 150;
 
 /// The Agent program, passed through the environment so that the
 /// custodian's own argument list never names it.
@@ -120,6 +123,7 @@ pub(crate) fn closed(status: ExitStatus) -> Result<(), SlotCloseError> {
     match (status.code(), status.signal()) {
         (Some(EXIT_CLOSED), _) => Ok(()),
         (Some(EXIT_NOT_EMPTIED), _) => Err(SlotCloseError::NotEmptied),
+        (Some(code), _) if code >= EXIT_NOT_STARTED => Ok(()),
         // The custodian handles both before it starts the program, so their
         // default action can only have ended it while it had no child.
         (_, Some(libc::SIGTERM | libc::SIGUSR1)) => Ok(()),
@@ -127,6 +131,20 @@ pub(crate) fn closed(status: ExitStatus) -> Result<(), SlotCloseError> {
             let detail = format!("agent slot custodian ended with {status}");
             Err(SlotCloseError::CustodyLost(detail))
         }
+    }
+}
+
+/// The errno of a program the custodian could not start, `Some(0)` when it
+/// is unknown, or `None` when the program was started.
+pub(crate) fn not_started(status: ExitStatus) -> Option<i32> {
+    let code = status.code().filter(|code| *code >= EXIT_NOT_STARTED)?;
+    Some(code - EXIT_NOT_STARTED)
+}
+
+fn not_started_status(error: &io::Error) -> i32 {
+    match error.raw_os_error() {
+        Some(errno) if (1..256 - EXIT_NOT_STARTED).contains(&errno) => EXIT_NOT_STARTED + errno,
+        _ => EXIT_NOT_STARTED,
     }
 }
 
