@@ -1,47 +1,79 @@
 use super::*;
 use crate::sandbox::worker_tests::execution_tests::k1_cold::ColdFixture;
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+#[tokio::test(start_paused = true)]
 async fn native_create_retry_observation_failure_keeps_ordinary_delay_even_after_pending() {
     for prior_pending in [false, true] {
         for stalled in [false, true] {
-            let mut fixture = NumberedRetry::open().await;
-            fixture.pools.pending_claim.store(true, Ordering::SeqCst);
+            let h = Harness::new(vec![], 0, Duration::from_secs(60)).await;
+            let created = h.create().await;
+            let pools = pools(&h, &[]);
+            pools.pending_claim.store(true, Ordering::SeqCst);
+            pools.observation.set_delay(Duration::from_millis(100));
             let fail_read = || {
                 if stalled {
-                    fixture.pools.stall_observe.store(true, Ordering::SeqCst);
+                    pools.stall_observe.store(true, Ordering::SeqCst);
                 } else {
-                    *fixture.pools.observe_error.lock().unwrap() =
+                    *pools.observe_error.lock().unwrap() =
                         Some(AdapterError::Unavailable("transport".into()));
                 }
             };
-            let timing = if prior_pending {
-                let inject = async {
-                    fixture.pools.observed.notified().await;
-                    fail_read();
-                };
-                tokio::time::timeout(Duration::from_secs(20), async {
-                    tokio::join!(fixture.schedule_retry(false), inject).0
-                })
-                .await
-                .expect("Create must observe Pending before the injected failure")
-            } else {
+            if !prior_pending {
                 fail_read();
-                fixture.schedule_retry(false).await
-            };
-            assert_retry_window(&timing, false);
-            let original = assert_original_claim(&fixture.stored().await, &fixture.pools);
-            fixture.pools.stall_observe.store(false, Ordering::SeqCst);
-            fixture.pools.pending_claim.store(false, Ordering::SeqCst);
-            let recovered = fixture.recover(timing.due_at_ms).await;
-            let home = recovered.lifecycle.home.unwrap();
-            let claim = home.native_pool.unwrap().claim.unwrap();
-            assert_eq!(claim.uid, original.uid);
+            }
+            let worker = cold_worker(&h, pools.clone(), true);
+            let now = start_time(&created);
+            let id = created.id.clone();
+            let job = tokio::spawn(async move { worker.run_one(&id, now).await });
+            if prior_pending {
+                pools.observed.notified().await;
+                fail_read();
+            } else {
+                tokio::task::yield_now().await;
+            }
+            let original = h.stored(&created.id).await.lifecycle.home;
+            assert!(original
+                .as_ref()
+                .unwrap()
+                .native_pool
+                .as_ref()
+                .unwrap()
+                .claim
+                .is_some());
+            assert!(job.await.unwrap().unwrap());
+            let stored = h.stored(&created.id).await;
+            assert_eq!(
+                stored.work.ready_at,
+                rfc3339_at(now + Duration::from_secs(30))
+            );
+            assert_eq!(stored.lifecycle.home, original);
+            assert_eq!(stored.work.attempts, 1);
+            assert_eq!(call_count(&pools, "claim"), 1);
+            assert_eq!(call_count(&pools, "adopt"), 0);
+            assert_eq!(call_count(&pools, "reclaim"), 0);
+            pools.stall_observe.store(false, Ordering::SeqCst);
+            pools.pending_claim.store(false, Ordering::SeqCst);
+            cold_worker(&h, pools.clone(), true)
+                .run_one(&created.id, now + Duration::from_secs(30))
+                .await
+                .unwrap();
+            let recovered = h.stored(&created.id).await;
+            let claim = &recovered
+                .lifecycle
+                .home
+                .as_ref()
+                .unwrap()
+                .native_pool
+                .as_ref()
+                .unwrap()
+                .claim;
+            assert_eq!(
+                claim.as_ref().unwrap().uid,
+                original.unwrap().native_pool.unwrap().claim.unwrap().uid
+            );
             assert!(recovered.runtime.is_some());
-            assert_eq!(call_count(&fixture.pools, "claim"), 1);
-            assert_eq!(call_count(&fixture.pools, "adopt"), 1);
-            fixture.cold.mongo.drop_database().await;
+            assert_eq!(call_count(&pools, "claim"), 1);
+            assert_eq!(call_count(&pools, "adopt"), 1);
         }
     }
 }
