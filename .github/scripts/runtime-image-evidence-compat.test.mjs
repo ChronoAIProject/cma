@@ -5,9 +5,10 @@ import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpath
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { assertPublicHomeSeed, qualifySlotControls, sha256, waitForWriterProgress } from './runtime-image-probe.mjs';
+import { qualifySlotControls, slotConversationCases, waitForWriterProgress } from './runtime-image-probe.mjs';
+import { assertPublicHomeSeed, sha256 } from './runtime-home-probe.mjs';
 import { assertInstallReceipt, assertInstallReplay, bootstrapPayloadSha256, bootstrapRequest, responseJson } from './runtime-bootstrap-probe.mjs';
-import { pins, validateEvidence, validateHistoricalEvidence } from './runtime-image-evidence.mjs';
+import { pins, probeModules, validateEvidence, validateHistoricalEvidence } from './runtime-image-evidence.mjs';
 
 // Reviewer #1742 reproduction: a complete pre-change v1 record bound to its
 // original commit/image, with the eight original artifact fields. This frozen
@@ -51,6 +52,36 @@ test('runtime response readback bounds bytes before decoding and rejects sensiti
   await assert.rejects(responseJson(new Response('{"value":"private-marker"}'), ['private-marker']));
 });
 
+test('the slot fixture reopens the exact conversation recorded in the retained Agent home', () => {
+  const root = mkdtempSync(join(tmpdir(), 'cma-slot-fixture-'));
+  const home = join(root, 'home');
+  const cwd = join(root, 'worktree');
+  const shell = `read -r request
+case "$request" in
+${slotConversationCases}
+esac
+printf '%s\\n' "$result"`;
+  const call = (method, params = {}) => spawnSync('/bin/sh', ['-c', shell], {
+    cwd, env: { ...process.env, HOME: home }, encoding: 'utf8',
+    input: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) + '\n',
+  });
+  try {
+    mkdirSync(home);
+    mkdirSync(cwd);
+    const opened = call('session/new');
+    assert.equal(opened.status, 0);
+    const { sessionId } = JSON.parse(opened.stdout);
+    const record = join(home, 'sessions', 'rollout.jsonl');
+    assert.ok(lstatSync(record, { throwIfNoEntry: false })?.isFile(), 'session/new must persist a retained conversation record');
+    assert.equal(JSON.parse(readFileSync(record, 'utf8')).payload.id, sessionId);
+    assert.notEqual(call('session/new').status, 0);
+    assert.equal(call('session/load', { sessionId }).status, 0);
+    assert.notEqual(call('session/load', { sessionId: 'other-conversation' }).status, 0);
+    rmSync(record);
+    assert.notEqual(call('session/load', { sessionId }).status, 0);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test('v4 slot qualification refuses failed preparation and mismatched retained restart receipts', async () => {
   const provenance = { originating_fence: 3, workspace_id: 'workspace-fixture', runtime: {
     sandbox_id: 'sandbox-fixture', generation: 1, home_identity: 'a'.repeat(43), boot_id: 'b'.repeat(32),
@@ -63,13 +94,14 @@ test('v4 slot qualification refuses failed preparation and mismatched retained r
     home: '/agents/agent-fixture/home', branch: 'agent-fixture', base_commit: plan.resources.base };
   const conversation_id = 'retained-conversation';
   const reopened = { agent_id: slot, conversation_id };
+  const output_stream_id = '12345678-1234-4234-8234-123456789abc';
   const commands = [
-    ['prepare_agent_resources_v4', { credential, resources: plan.resources, conversation_id, launch }, { resources, conversation_id }],
+    ['prepare_agent_resources_v4', { credential, resources: plan.resources, conversation_id, launch }, { resources, conversation_id, output_stream_id }],
     ['stop_agent', { slot }, { slot, live_processes: 0 }],
     ['restart_agent', { agent: { ...reopened, cwd: resources.worktree_path, home: resources.home, launch } }, { reopened }],
   ];
   const complete = ['slot-prepare-retains-identity', 'slot-restart-retains-conversation'];
-  for (const fault of ['prepare-refused', 'prepare-mismatch', 'restart-refused', 'restart-mismatch', null]) {
+  for (const fault of [null, 'prepare-refused', 'prepare-mismatch', 'prepare-missing-stream', 'prepare-invalid-stream', 'prepare-nil-stream', 'prepare-extra-field', 'restart-refused', 'restart-mismatch']) {
     const checks = [];
     const opIds = new Set();
     const issue = async (path, { t, d }) => {
@@ -85,11 +117,15 @@ test('v4 slot qualification refuses failed preparation and mismatched retained r
       if (t === 'prepare_agent_resources_v4' && fault === 'prepare-refused') throw new Error('prepare refused');
       if (t === 'restart_agent' && fault === 'restart-refused') throw new Error('restart refused');
       if (t === 'prepare_agent_resources_v4' && fault === 'prepare-mismatch') response.d.receipt.resources.home = '/other/home';
+      if (fault === 'prepare-missing-stream') delete response.d.receipt.output_stream_id;
+      if (fault === 'prepare-invalid-stream') response.d.receipt.output_stream_id = 'invalid';
+      if (fault === 'prepare-nil-stream') response.d.receipt.output_stream_id = '00000000-0000-0000-0000-000000000000';
+      if (fault === 'prepare-extra-field') response.d.receipt.unexpected = true;
       if (t === 'restart_agent' && fault === 'restart-mismatch') response.d.receipt.reopened.conversation_id = 'new-conversation';
       return response;
     };
     const run = qualifySlotControls(issue, provenance, plan, { resources, conversation_id }, credential, value => checks.push(value));
-    if (fault === null) await run;
+    if (fault === null) await assert.doesNotReject(run, 'valid prepare receipt with an output stream must qualify');
     else await assert.rejects(run, fault.endsWith('refused') ? / refused$/ : { code: 'ERR_ASSERTION' });
     assert.equal(opIds.size, fault?.startsWith('prepare') ? 1 : 3);
     assert.deepEqual(checks, complete.slice(0, fault === null ? 2 : fault.startsWith('prepare') ? 0 : 1));
@@ -175,8 +211,7 @@ test('verify CLI dispatches historical v1 and v2 and refuses incomplete or unkno
     mkdirSync(scripts, { recursive: true });
     mkdirSync(join(directory, 'api/crates/layer4-runtime'), { recursive: true });
     copyFileSync(originalPins, join(directory, 'api/crates/layer4-runtime/Dockerfile'));
-    for (const name of ['runtime-image-evidence.mjs', 'runtime-image-probe.mjs',
-      'runtime-bootstrap-probe.mjs', 'runtime-github-probe.mjs']) {
+    for (const name of ['runtime-image-evidence.mjs', ...probeModules]) {
       copyFileSync(new URL(name, import.meta.url), join(scripts, name));
     }
     const script = join(scripts, 'runtime-image-evidence.mjs');

@@ -1,12 +1,18 @@
 import assert from 'node:assert/strict';
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, lstatSync, readdirSync, readlinkSync, rmSync, symlinkSync, existsSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
+// One direction only: no module imported here imports this one back. An import
+// back would leave this entry module's top-level await unsettled, and Node
+// would end the probe before its handler ran.
+import { assertInstallReceipt, assertReadiness, bootstrapPath, bootstrapRequest, negotiatedStatus,
+  requestHttp, responseJson } from './runtime-bootstrap-probe.mjs';
 import { githubProxyProbe } from './runtime-github-probe.mjs';
+import { initializeEmptyVolume, homeSnapshot, sha256 } from './runtime-home-probe.mjs';
 
 export const historicalChecks = [
   'installed-artifacts', 'non-root-read-only', 'empty-volume-initialization', 'credential-before-install-refused',
@@ -34,7 +40,6 @@ export const diagnosticStages = [
   'agent-home-helper-process', 'agent-home-helper-layout', 'agent-home-helper-targets',
   'agent-home-helper-target-read', 'agent-home-helper-target-mismatch',
 ];
-export const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 // Repository harnesses call these by name: ps answers lock-owner liveness and
 // jq filters GitHub CLI output. Every runtime variant ships both on PATH.
@@ -90,93 +95,6 @@ export async function waitForWriterProgress(read, { timeoutMs = 5000, intervalMs
   assert.fail('background writer did not advance before the deadline');
 }
 
-function homeSnapshot(root) {
-  const entries = [];
-  const visit = (relative) => {
-    const path = join(root, relative);
-    const stat = lstatSync(path);
-    const entry = { path: relative, mode: stat.mode };
-    if (stat.isDirectory()) {
-      entries.push({ ...entry, kind: 'directory' });
-      for (const child of readdirSync(path).sort()) visit(join(relative, child));
-    } else if (stat.isFile()) entries.push({ ...entry, kind: 'file', sha256: sha256(readFileSync(path)) });
-    else if (stat.isSymbolicLink()) entries.push({ ...entry, kind: 'symlink', target: readlinkSync(path) });
-    else assert.fail('sandbox home has an unsupported entry');
-  };
-  visit('');
-  return sha256(JSON.stringify(entries));
-}
-
-export function assertPublicHomeSeed(source) {
-  const pending = [source];
-  while (pending.length) {
-    const path = pending.pop();
-    const stat = lstatSync(path);
-    assert.ok(stat.isDirectory() || stat.isFile(), 'public home seed must contain only ordinary entries');
-    if (stat.isDirectory()) for (const child of readdirSync(path)) pending.push(join(path, child));
-  }
-  const skill = join(source, '.codex', 'skills', 'nyxid');
-  assert.deepEqual(readFileSync(join(skill, 'POST_INSTALL.md')), readFileSync(join(skill, 'references', 'post-install.md')));
-  assert.equal(homeSnapshot(join(skill, 'tools')), homeSnapshot(join(skill, 'scripts')));
-}
-
-function initializeEmptyVolume(onStage, fullHome = false) {
-  const volume = mkdtempSync(join(tmpdir(), 'cma-empty-home-'));
-  const source = '/usr/share/cma-runtime-home';
-  const command = fullHome ? '--initialize-home-tree' : '--initialize-home';
-  const marker = fullHome ? '.cma-home-layout-v2' : '.cma-home-layout-v1';
-  const seededHome = join(volume, 'home', ...(fullHome ? ['cma'] : []));
-  const initialize = () => execFileSync('/usr/local/bin/layer4-runtime', [command, volume], {
-    encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  const before = homeSnapshot('/home/cma');
-  const publicHome = homeSnapshot(source);
-  try {
-    onStage('empty-volume-public-seed');
-    assert.equal(lstatSync(source).uid, 0);
-    assertPublicHomeSeed(source);
-    for (const path of ['.codex/auth.json', '.nyxid/access_token', '.cma/provider/codex/auth.json']) {
-      assert.equal(existsSync(join(source, path)), false);
-    }
-    onStage('empty-volume-first-initialization');
-    initialize();
-    onStage('empty-volume-owned-layout');
-    for (const name of ['home', 'state', 'transfer', marker, ...(fullHome ? ['home/cma', 'home/.codex'] : [])]) {
-      const metadata = lstatSync(join(volume, name));
-      assert.ok(metadata.isDirectory() && !metadata.isSymbolicLink());
-      assert.equal(metadata.uid, 10001);
-    }
-    onStage('empty-volume-seeded-skills');
-    assertPublicHomeSeed(seededHome);
-    for (const name of ['nyxid', 'ornn-agent-manual-cli']) {
-      const relative = join('.codex', 'skills', name, 'SKILL.md');
-      assert.deepEqual(readFileSync(join(seededHome, relative)), readFileSync(join(source, relative)));
-    }
-    assert.deepEqual(readdirSync(join(volume, 'state')), []);
-    assert.deepEqual(readdirSync(join(volume, 'transfer')), []);
-    writeFileSync(join(seededHome, 'uncommitted-work'), 'preserve across suspension');
-    writeFileSync(join(volume, 'state', 'retained-binding'), 'same identity');
-    symlinkSync('uncommitted-work', join(seededHome, 'user-link'));
-    if (fullHome) writeFileSync(join(volume, 'home', '.codex', 'retained-session'), 'synthetic codex session');
-    writeFileSync(join(volume, 'transfer', 'retained-data'), 'unfinished transfer');
-    const retained = homeSnapshot(volume);
-    assert.throws(() => execFileSync('/usr/local/bin/layer4-runtime', [
-      fullHome ? '--initialize-home' : '--initialize-home-tree', volume,
-    ], { timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'] }));
-    assert.equal(homeSnapshot(volume), retained);
-    onStage('empty-volume-retained-replay');
-    initialize();
-    onStage('empty-volume-content-preserved');
-    assert.equal(homeSnapshot(volume), retained);
-    assert.equal(homeSnapshot('/home/cma'), before);
-    assert.equal(homeSnapshot(source), publicHome);
-    rmSync(join(volume, marker), { recursive: true });
-    onStage('empty-volume-uncommitted-layout-refused');
-    assert.throws(initialize);
-    assert.equal(readFileSync(join(seededHome, 'uncommitted-work'), 'utf8'), 'preserve across suspension');
-  } finally { rmSync(volume, { recursive: true, force: true }); }
-}
-
 export function installedCodexVersion(home, command = execFileSync) {
   const before = homeSnapshot(home);
   const scratch = mkdtempSync(join(tmpdir(), 'cma-codex-version-'));
@@ -228,7 +146,7 @@ const operation = {
   restart: 'f6733c934d6213049fbdf30c1306344af45c5cf2e7c73d7140ddd07da906c715',
 };
 
-async function workspaceProof(base, token, runtime, requestHttp, responseJson) {
+async function workspaceProof(base, token, runtime) {
   const envelope = { authority_fence: 2, provenance: { originating_fence: 2, runtime },
     request: { rt_op_id: operation.workspace,
       workspace: { workspace_id: 'release-probe-workspace', name: 'ci-batch',
@@ -259,8 +177,14 @@ export async function qualifySlotControls(issue, provenance, plan, opened, crede
   const { launch } = plan;
   const slot = resources.agent_id;
   const control = async (t, request, receipt) => {
-    assert.deepEqual(await issue('/runtime/control', { t, d: { authority_fence, provenance, request } }),
-      { t, d: { authority_fence, receipt: { rt_op_id: request.rt_op_id, ...receipt } } });
+    const response = await issue('/runtime/control', { t, d: { authority_fence, provenance, request } });
+    if (t === 'prepare_agent_resources_v4') {
+      const stream = response.d.receipt.output_stream_id;
+      assert.match(stream, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+      assert.notEqual(stream, '00000000-0000-0000-0000-000000000000');
+      receipt = { ...receipt, output_stream_id: stream };
+    }
+    assert.deepEqual(response, { t, d: { authority_fence, receipt: { rt_op_id: request.rt_op_id, ...receipt } } });
   };
   await control('prepare_agent_resources_v4', {
     rt_op_id: operation.prepare, credential, resources: plan.resources, conversation_id, launch,
@@ -273,16 +197,21 @@ export async function qualifySlotControls(issue, provenance, plan, opened, crede
   complete('slot-restart-retains-conversation');
 }
 
-async function slotProof(base, token, runtime, workspace, credential, requestHttp, responseJson, complete) {
+export const slotConversationCases = [
+  `    *session/new*) record="$HOME/sessions/rollout.jsonl"; test ! -e "$record" && mkdir -p "$HOME/sessions" || exit 1`,
+  `      printf '%s\\n' '{"type":"session_meta","payload":{"id":"smoke-conversation"}}' > "$record" || exit 1`,
+  `      result='{"sessionId":"smoke-conversation"}' ;;`,
+  `    *session/load*) record="$HOME/sessions/rollout.jsonl"; session=$(printf '%s\\n' "$request" | jq -er .params.sessionId) || exit 1`,
+  `      retained=$(jq -er '.payload.id' "$record") && test "$session" = "$retained" || exit 1; result='{}' ;;`,
+].join('\n');
+
+async function slotProof(base, token, runtime, workspace, credential, complete) {
   const slot = 'ci-batch-agent';
   const worktree = { workspace: workspace.name, name: slot };
   const shell = [
     'while IFS= read -r request; do',
     '  case "$request" in',
-    `    *session/new*) test ! -e .cma-probe-conversation || exit 1`,
-    `      printf '%s\\n' smoke-conversation > .cma-probe-conversation; result='{"sessionId":"smoke-conversation"}' ;;`,
-    `    *session/load*) session=$(printf '%s\\n' "$request" | jq -er .params.sessionId) || exit 1`,
-    `      test "$session" = "$(cat .cma-probe-conversation)" || exit 1; result='{}' ;;`,
+    slotConversationCases,
     `    *) result='{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}' ;;`,
     '  esac',
     '  id=$(printf "%s\n" "$request" | jq -c .id)',
@@ -351,8 +280,6 @@ export async function probe(onStage = () => {}) {
   const token = process.env.CHRONO_RUNTIME_CONTROL_TOKEN;
   const homeIdentity = process.env.CHRONO_RUNTIME_HOME_IDENTITY;
   const base = 'http://127.0.0.1:9090';
-  const { bootstrapPath, bootstrapRequest, assertInstallReceipt, assertReadiness, negotiatedStatus,
-    requestHttp, responseJson } = await import('./runtime-bootstrap-probe.mjs');
   assert.match(token, /^[0-9a-f]{64}$/);
   assert.match(homeIdentity, /^[A-Za-z0-9_-]{43}$/);
   let ready;
@@ -425,9 +352,9 @@ export async function probe(onStage = () => {}) {
   assertInstallReceipt(installed, request);
   assert.deepEqual(await bootstrap(), installed);
   complete('fenced-bootstrap-replay');
-  const workspace = await workspaceProof(base, token, runtime, requestHttp, responseJson);
+  const workspace = await workspaceProof(base, token, runtime);
   complete('workspace-replay-retains-files');
-  const slot = await slotProof(base, token, runtime, workspace, credential, requestHttp, responseJson, complete);
+  const slot = await slotProof(base, token, runtime, workspace, credential, complete);
   await githubProxyProbe(credential, async (fixture) => {
     const generation = fixture.custody_generation;
     const fence = generation + 1;
