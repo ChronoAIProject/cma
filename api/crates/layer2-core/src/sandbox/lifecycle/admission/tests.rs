@@ -282,9 +282,39 @@ fn in_flight_agent_controls_have_distinct_preemption_rules() {
         admit(state, RestartAgent(AgentStatus::Stopping)),
         Conflict409
     );
-    for agent in [AgentStatus::Stopping, AgentStatus::Restarting] {
-        assert_eq!(admit(state, DeleteAgent(agent)), Preempt);
+    assert_eq!(admit(state, DeleteAgent(AgentStatus::Restarting)), Preempt);
+    assert_eq!(
+        admit(state, DeleteAgent(AgentStatus::Stopping)),
+        Conflict409
+    );
+}
+
+#[test]
+fn delete_takes_over_an_unfinished_stop_only_under_a_paused_parent() {
+    for sandbox in [
+        SandboxStatus::Provisioning,
+        SandboxStatus::Active,
+        SandboxStatus::Pausing,
+        SandboxStatus::Reviving,
+        SandboxStatus::Rotating,
+        SandboxStatus::Failed,
+    ] {
+        assert_eq!(
+            admit(
+                AdmissionState::new(sandbox),
+                DeleteAgent(AgentStatus::Stopping)
+            ),
+            Conflict409,
+            "{sandbox:?}"
+        );
     }
+    assert_eq!(
+        admit(
+            AdmissionState::new(SandboxStatus::Paused),
+            DeleteAgent(AgentStatus::Stopping)
+        ),
+        Preempt
+    );
 }
 
 #[test]

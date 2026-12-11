@@ -145,6 +145,7 @@ export function ConsoleContent({
     settlements,
     { view: routePath(route), environment: route.kind === 'sandbox', agentId: personalAgentId },
     authEpoch,
+    navigation,
   );
   const environments = useEnvironmentNavigation(
     navigation,
@@ -426,6 +427,7 @@ export function ConsoleContent({
                 busySandboxIds={actions.busySandboxIds}
                 deletingSandboxIds={actions.deletingSandboxIds}
                 onViewDeletion={actions.viewDeletion}
+                onViewAllDeletions={actions.viewAllDeletionReceipts}
                 deletionNotice={actions.environmentNotice}
                 onNavigate={(next) => {
                   if (next.kind !== 'usage') onSidebarNavigate();

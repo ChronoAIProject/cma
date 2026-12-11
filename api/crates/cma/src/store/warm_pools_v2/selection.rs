@@ -57,6 +57,23 @@ impl SelectedPool {
     }
 }
 
+#[cfg(test)]
+impl SelectedPool {
+    /// An Agent-lane selection and the lane release row that makes it current.
+    pub(crate) fn fixture(image: &str, capacity: SandboxCapacity) -> (Self, Document) {
+        let pool = Self {
+            lane: WarmPoolLane::Agent,
+            id: "pool-fixture".into(),
+            image: image.into(),
+            capacity,
+            replicas: 1,
+            release_seq: 1,
+        };
+        let row = pool.filter();
+        (pool, row)
+    }
+}
+
 pub(crate) async fn capacity(
     database: Option<&Database>,
     lane: WarmPoolLane,

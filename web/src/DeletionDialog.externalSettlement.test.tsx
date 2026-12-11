@@ -1,3 +1,4 @@
+import { ToastRegion } from './ui/ToastRegion';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DeletionDialog } from './DeletionDialog';
@@ -80,6 +81,7 @@ function fixture(target: 'Agent' | 'Sandbox' = 'Agent') {
       <>
         {actions.overlay}
         {actions.notice}
+        <ToastRegion />
         <button disabled={!actions.viewDeletionStatus} onClick={actions.viewDeletionStatus}>
           Reopen request
         </button>

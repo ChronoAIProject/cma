@@ -1,3 +1,4 @@
+import { ToastRegion } from './ui/ToastRegion';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
@@ -50,6 +51,7 @@ function setup({ remaining = true, stopped = false } = {}) {
         onNavigate={vi.fn()}
         onSignOut={vi.fn()}
       />
+      <ToastRegion />
     </CmaClientProvider>,
   );
   return {
@@ -78,7 +80,7 @@ async function openReceipt(
   count = 2,
 ) {
   if (source === 'sidebar') return openSidebarReceipt(actor, count);
-  await actor.click(screen.getByRole('button', { name: 'View deletion status' }));
+  await actor.click(screen.getByRole('button', { name: 'View deletion receipts' }));
   const progress = screen.getByRole('dialog', { name: 'Deletion progress' });
   const opener = within(progress).getByRole('button', {
     name: 'View Sandbox deletion status (1)',
@@ -95,7 +97,7 @@ it.each(
   'returns to persistent deletion status after $dismiss dismisses a completed receipt from $source',
   async ({ source, dismiss }) => {
     const { actor, complete } = setup();
-    const fallback = screen.getByRole('button', { name: 'View deletion status' });
+    const fallback = screen.getByRole('button', { name: 'View deletion receipts' });
     const opener = await openReceipt(actor, source);
     const dialog = await complete();
     expect(opener).not.toBeInTheDocument();
@@ -117,7 +119,7 @@ it.each(['sidebar', 'status button'] as const)(
   async (source) => {
     const { actor, complete } = setup({ remaining: false });
     const fallback = screen.getByRole('main');
-    const status = screen.getByRole('button', { name: 'View deletion status' });
+    const status = screen.getByRole('button', { name: 'View deletion receipts' });
     const opener = await openReceipt(actor, source, 1);
     const dialog = await complete();
     expect(opener).not.toBeInTheDocument();
@@ -132,7 +134,7 @@ it.each(['available', 'removed', 'disabled', 'hidden'] as const)(
   'returns focus after footer Close on a stopped receipt with an %s opener',
   async (availability) => {
     const { actor } = setup({ stopped: true });
-    const fallback = screen.getByRole('button', { name: 'View deletion status' });
+    const fallback = screen.getByRole('button', { name: 'View deletion receipts' });
     const opener = await openSidebarReceipt(actor);
     const dialog = await screen.findByRole('dialog', { name: 'Sandbox deletion stopped' });
     if (availability === 'removed') opener.remove();

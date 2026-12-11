@@ -25,6 +25,27 @@ pub(crate) const COLLECTION: &str = "released_runtimes";
 pub(crate) const TRANSITIONS_COLLECTION: &str = "released_runtime_transitions";
 const SCHEMA_VERSION: i64 = 1;
 
+/// What an admission fence found in the caller's transaction.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum LaneFence {
+    /// The captured release is the lane's active one; the fence is written.
+    Active,
+    /// The lane's active release is no longer the captured one.
+    Moved,
+    /// Another open transaction holds the lane record: nothing is decided.
+    Contended,
+}
+
+impl LaneFence {
+    /// For a caller that repeats its whole operation on any fence it lost.
+    pub(crate) fn held(self) -> Result<(), SandboxStoreError> {
+        match self {
+            Self::Active => Ok(()),
+            Self::Moved | Self::Contended => Err(SandboxStoreError::Conflict),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LaneDocument {
@@ -405,7 +426,7 @@ impl MongoReleasedRuntimes {
         image: &str,
         active_revision: u64,
         session: &mut ClientSession,
-    ) -> Result<(), SandboxStoreError> {
+    ) -> Result<LaneFence, SandboxStoreError> {
         let result = self
             .lanes
             .update_one(
@@ -418,18 +439,12 @@ impl MongoReleasedRuntimes {
                 doc! {"$inc": {"record.admissions": 1_i64}},
             )
             .session(session)
-            .await
-            .map_err(|error| {
-                if super::sandbox_mongo::is_transient(&error) {
-                    SandboxStoreError::Conflict
-                } else {
-                    unavailable(error)
-                }
-            })?;
-        if result.matched_count == 1 {
-            Ok(())
-        } else {
-            Err(SandboxStoreError::Conflict)
+            .await;
+        match result {
+            Ok(result) if result.matched_count == 1 => Ok(LaneFence::Active),
+            Ok(_) => Ok(LaneFence::Moved),
+            Err(error) if super::sandbox_mongo::is_transient(&error) => Ok(LaneFence::Contended),
+            Err(error) => Err(unavailable(error)),
         }
     }
 }
@@ -444,7 +459,7 @@ impl super::sandbox_mongo::MongoSandboxStore {
         let Some(lanes) = &self.released_lanes else {
             return Ok(());
         };
-        lanes.fence_snapshot(captured, lane, session).await
+        lanes.fence_snapshot(captured, lane, session).await?.held()
     }
 }
 
@@ -454,11 +469,11 @@ impl MongoReleasedRuntimes {
         captured: &layer3_adapter::ReleasedRuntime,
         lane: ReleasedLane,
         session: &mut ClientSession,
-    ) -> Result<(), SandboxStoreError> {
+    ) -> Result<LaneFence, SandboxStoreError> {
         let Some(revisions) = captured.lane_revisions else {
             // Startup must verify and bootstrap the lane before a store-backed
             // replica admits work. The unverified pin cannot race bootstrap.
-            return Err(SandboxStoreError::Conflict);
+            return Ok(LaneFence::Moved);
         };
         let (image, revision) = match lane {
             ReleasedLane::Agent => (Some(captured.agent.as_str()), Some(revisions.agent)),
@@ -468,7 +483,7 @@ impl MongoReleasedRuntimes {
             (Some(image), Some(revision)) => {
                 self.fence_admission(lane, image, revision, session).await
             }
-            _ => Err(SandboxStoreError::Conflict),
+            _ => Ok(LaneFence::Moved),
         }
     }
 }

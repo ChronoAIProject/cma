@@ -165,7 +165,9 @@ it('retains the same command key after an uncertain response and never automatic
     />,
   );
   await actor.click(screen.getByRole('button', { name: 'Check request' }));
-  expect(await screen.findByText('Connection lost')).toBeInTheDocument();
+  expect(
+    await screen.findByText('The request could not be confirmed. Check its current status.'),
+  ).toBeInTheDocument();
   await actor.click(screen.getByRole('button', { name: 'Check request' }));
   expect(deleteSandbox.mock.calls.map((call) => call[1].idempotencyKey)).toEqual([
     initial.key,

@@ -424,7 +424,9 @@ it('only explicitly retries uncertain Stop when a stopped poll is withdrawn by a
   await tick(1500);
   expect(f.remove).not.toHaveBeenCalled();
   expect(f.stop).toHaveBeenCalledOnce();
-  expect(screen.getByText('Stop reply unknown')).toBeInTheDocument();
+  expect(
+    screen.getByText('The request could not be confirmed. Check its current status.'),
+  ).toBeInTheDocument();
   expect(restoreDeletion('owner')).toEqual(original);
   fireEvent.click(screen.getByRole('button', { name: 'Retry stop request' }));
   await tick();

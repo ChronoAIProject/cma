@@ -1,3 +1,4 @@
+import { ToastRegion } from './ui/ToastRegion';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
@@ -69,6 +70,7 @@ function fixture() {
       <>
         {actions.overlay}
         {actions.notice}
+        <ToastRegion />
         <button disabled={!actions.viewDeletionStatus} onClick={actions.viewDeletionStatus}>
           Reopen request
         </button>
@@ -125,7 +127,7 @@ it.each(['Agent', 'Sandbox'] as const)(
       }
     });
     expect(restoreDeletions('owner')).toEqual([]);
-    expect(screen.queryByRole('region', { name: 'Deletion request' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Current notifications' })).not.toBeInTheDocument();
     await act(() => vi.advanceTimersByTimeAsync(1500));
     expect(f.deleteAgent).not.toHaveBeenCalled();
     expect(f.deleteSandbox).not.toHaveBeenCalled();
@@ -166,7 +168,7 @@ it.each(['successful detail', 'parent refusal', 'history refusal'] as const)(
     expect(stopAgent).not.toHaveBeenCalled();
     expect.soft(writes).not.toHaveBeenCalled();
     expect(restoreDeletions('owner')).toEqual([]);
-    expect(screen.queryByRole('region', { name: 'Deletion request' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Current notifications' })).not.toBeInTheDocument();
     expect(screen.getByText('Reopen request', { selector: 'button' })).toBeDisabled();
     const readCounts = [
       readAgent.mock.calls.length,

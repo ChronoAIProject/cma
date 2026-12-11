@@ -5,6 +5,7 @@ import { CmaClientProvider } from './api/context';
 import type { CmaWebClient } from './api/client';
 import type { SandboxDetail } from './api/types';
 import { Console } from './Console';
+import { ToastRegion } from './ui/ToastRegion';
 import { connectionClient, type ConnectionReport } from './connections/client';
 import { agentClient } from './test/agent';
 import { parkedRuntimeUpdateFixture, sandboxFixture } from './test/hierarchy';
@@ -224,6 +225,7 @@ it('lets an owner delete a parked update and retains asynchronous cleanup status
         onNavigate={vi.fn()}
         onSignOut={vi.fn()}
       />
+      <ToastRegion />
     </CmaClientProvider>,
   );
   await actor.click(await screen.findByRole('button', { name: 'More actions' }));
@@ -233,7 +235,9 @@ it('lets an owner delete a parked update and retains asynchronous cleanup status
   );
   await actor.click(screen.getByRole('button', { name: 'Request deletion' }));
   await waitFor(() => expect(deleteSandbox).toHaveBeenCalledOnce());
-  expect(await screen.findByText('Deleting 1 environment')).toBeInTheDocument();
+  expect(await screen.findByRole('list', { name: 'Current notifications' })).toHaveTextContent(
+    'Deleting 1 environment',
+  );
   await actor.click(screen.getByRole('button', { name: 'View status' }));
   await actor.click(screen.getByRole('button', { name: /View Sandbox deletion status/ }));
   expect(await screen.findByRole('dialog', { name: 'Deleting Sandbox' })).toBeInTheDocument();
@@ -291,12 +295,15 @@ it('submits Delete after an owner Resume is accepted but conversation reopening 
         onNavigate={vi.fn()}
         onSignOut={vi.fn()}
       />
+      <ToastRegion />
     </CmaClientProvider>,
   );
   const resume = await screen.findByRole('button', { name: 'Resume' });
   await waitFor(() => expect(resume).toBeEnabled());
   await actor.click(resume);
-  await screen.findByText('Resume request accepted.');
+  expect(await screen.findByRole('list', { name: 'Current notifications' })).toHaveTextContent(
+    'Resume request accepted.',
+  );
   expect(reviveSandbox).toHaveBeenCalledOnce();
   expect(screen.getByRole('button', { name: 'Resume' })).toBeDisabled();
   await actor.click(screen.getByRole('button', { name: 'More actions' }));

@@ -6,7 +6,7 @@ import { navigation } from './resource-lifecycle.fixture';
 
 const names = [
   'Synthetic research environment with a descriptive name '.repeat(4),
-  'synthetic_environment_with_a_very_long_unbroken_name_'.repeat(5),
+  '長期間の環境調査を行うための検証用作業環境'.repeat(8),
   '合成環境の長い名前 — Synthetic environment '.repeat(6),
 ];
 const ids = names.map((_, index) => `sbx_fixture_${index}_${'long_identifier_'.repeat(5)}`);
@@ -88,28 +88,18 @@ test('LOCAL the Environments deletion notice keeps whole words and reachable act
     .getByLabel('Navigation view')
     .getByRole('button', { name: 'Environments', exact: true })
     .click();
-  const notice = page.getByRole('region', { name: 'Deletion request', exact: true });
-  const status = notice.getByRole('status');
+  const notice = page.getByRole('list', { name: 'Current notifications', exact: true });
+  const status = notice.getByText('Deleting 6 environments', { exact: true });
   const view = notice.getByRole('button', { name: 'View status', exact: true });
-  const dismiss = notice.getByRole('button', { name: 'Dismiss deletion notice', exact: true });
+  const dismiss = notice.getByRole('button', { name: 'Dismiss notification', exact: true });
   await expect(status).toHaveText('Deleting 6 environments');
   await page.evaluate(() => document.fonts.ready);
-  const lines = () =>
-    status.evaluate((element) => {
-      const range = document.createRange();
-      range.selectNodeContents(element);
-      return Array.from(range.getClientRects(), ({ bottom }) => bottom);
-    });
-  await expect.poll(lines).toHaveLength(1);
-  const statusLine = (await lines())[0]!;
-  expect((await view.boundingBox())!.y - statusLine).toBeGreaterThanOrEqual(7);
   const assertFits = async () => {
     const bounds = (await notice.boundingBox())!;
-    for (const control of [status, view, dismiss]) {
-      const box = (await control.boundingBox())!;
-      expect(box.x).toBeGreaterThanOrEqual(bounds.x + 15);
-      expect(box.x + box.width).toBeLessThanOrEqual(bounds.x + bounds.width - 15);
-    }
+    const viewport = page.viewportSize()!;
+    expect(bounds.x).toBeGreaterThanOrEqual(0);
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(viewport.width);
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual(viewport.height);
   };
   await assertFits();
   await view.press('Enter');
@@ -126,8 +116,6 @@ test('LOCAL the Environments deletion notice keeps whole words and reachable act
     await assertFits();
   }
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole('button', { name: 'Show navigation', exact: true, expanded: false }).click();
-  await expect(page.getByRole('dialog', { name: 'Navigation', exact: true })).toBeVisible();
   await expect(status).toBeVisible();
   await assertFits();
   expect(fixture.writes).toEqual([]);
@@ -147,11 +135,28 @@ for (const [width, theme] of [
       accepted: true,
       action: { kind: 'delete_sandbox', sandboxId: `sbx_aggregate_${index}` },
     }));
+    const sandboxes = requests.map(({ action }, index) => ({
+      ...fixture.boundary.sandbox,
+      id: action.sandboxId,
+      name: `Research environment ${index + 1}`,
+      status: 'retiring',
+      workspaces: [],
+      workspace_count: 0,
+      worktree_count: 0,
+      agent_count: 0,
+    }));
     const terminal = new Set<string>();
     try {
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await fixture.route(page, baseURL!);
+      await page.route(/\/api\/v1\/sandboxes(?:\?|$)/, (route) =>
+        route.fulfill({
+          json: {
+            items: [fixture.boundary.sandbox, ...sandboxes.filter(({ id }) => !terminal.has(id))],
+          },
+        }),
+      );
       await page.addInitScript((pending) => {
         for (const request of pending)
           localStorage.setItem(
@@ -163,26 +168,18 @@ for (const [width, theme] of [
         if (route.request().method() !== 'GET') return route.fallback();
         const path = new URL(route.request().url()).pathname;
         if (path.endsWith('/events')) return route.fulfill({ json: [] });
-        const id = path.split('/').at(-1)!;
+        const sandbox = sandboxes.find(({ id }) => path === `/api/v1/sandboxes/${id}`);
+        if (!sandbox) return route.fallback();
         return route.fulfill({
-          json: {
-            ...fixture.boundary.sandbox,
-            id,
-            name: id,
-            status: terminal.has(id) ? 'retired' : 'retiring',
-            workspaces: [],
-            workspace_count: 0,
-            worktree_count: 0,
-            agent_count: 0,
-          },
+          json: { ...sandbox, status: terminal.has(sandbox.id) ? 'retired' : sandbox.status },
         });
       });
-      const notice = page.getByRole('region', { name: 'Deletion request', exact: true });
+      const notice = page.getByRole('list', { name: 'Current notifications', exact: true });
       const composer = page.getByRole('textbox', { name: 'Message', exact: true });
       await page.goto('/agents/agt_contract');
       await expect(composer).toBeEnabled();
       await expect(composer).toBeInViewport();
-      await expect(notice).toHaveCount(0);
+      await expect(notice).toContainText('Deleting 5 environments');
       await page.goto(`/sandboxes/${fixture.boundary.sandbox.id}`);
       await page.evaluate(
         (theme) => document.body.toggleAttribute('data-ds-dark-theme', theme === 'dark'),
@@ -190,7 +187,10 @@ for (const [width, theme] of [
       );
       await expect(notice).toHaveCount(1);
       await expect(notice).toContainText('Deleting 5 environments');
-      expect((await notice.boundingBox())!.height).toBeLessThanOrEqual(72);
+      await expect(notice.getByRole('listitem')).toHaveCount(1);
+      expect((await notice.getByRole('listitem').boundingBox())!.height).toBeLessThanOrEqual(
+        width === 390 ? 110 : 100,
+      );
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
       ).toBe(true);
@@ -202,18 +202,17 @@ for (const [width, theme] of [
       await page.keyboard.press('Escape');
       await expect(list).toHaveCount(0);
       await expect(open).toBeFocused();
-      for (const [index, request] of requests.entries()) {
+      for (const [index, sandbox] of sandboxes.entries()) {
         await open.click();
-        await expect(list.getByText(request.action.sandboxId, { exact: true })).toBeVisible();
-        terminal.add(request.action.sandboxId);
-        await list
-          .getByRole('listitem')
-          .filter({ has: page.getByText(request.action.sandboxId, { exact: true }) })
-          .getByRole('button')
-          .click();
+        const row = list.getByRole('listitem').filter({ hasText: sandbox.name });
+        await expect(row.getByText(sandbox.name, { exact: true })).toBeVisible();
+        await expect(list).not.toContainText(sandbox.id);
+        terminal.add(sandbox.id);
+        await row.getByRole('button').click();
         await expect(list).toHaveCount(0);
         const completed = page.getByRole('dialog', { name: 'Sandbox deleted', exact: true });
         await expect(completed).toBeVisible();
+        await expect(completed).toContainText(sandbox.name);
         await completed.getByRole('button', { name: 'Done', exact: true }).click();
         const remaining = 4 - index;
         if (remaining) await expect(notice).toContainText(`Deleting ${remaining} environment`);
@@ -284,13 +283,10 @@ for (const restored of [false, true]) {
           .filter((key) => key.startsWith('cma:deletion-requests:local-owner:'))
           .map((key) => JSON.parse(localStorage.getItem(key)!)),
       );
-    // Set the clock before navigation so jumping to the anchor cannot advance an in-flight read.
-    const anchor = Date.now();
-    await page.clock.install({ time: anchor - 60_000 });
-    await page.clock.pauseAt(anchor);
+    // Freeze the clock only after the app and confirmation are ready.
+    await page.clock.install();
     await page.goto(`/agents/${boundary.agent.id}`);
     const moreActions = page.getByRole('button', { name: 'More Agent actions', exact: true });
-    await expect(moreActions).toBeVisible();
     let submit;
     if (restored) {
       submit = page.getByRole('button', { name: 'Check request', exact: true });
@@ -302,6 +298,8 @@ for (const restored of [false, true]) {
       submit = confirmation.getByRole('button', { name: 'Delete Agent', exact: true });
     }
     await expect(submit).toBeEnabled();
+    await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 100);
+    const anchor = await page.evaluate(() => Date.now());
     expect(deletes).toEqual([]);
     const [acceptance] = await Promise.all([
       page.waitForResponse(
@@ -313,7 +311,7 @@ for (const restored of [false, true]) {
     ]);
     expect(acceptance.status()).toBe(202);
     const reopen = page
-      .getByRole('region', { name: 'Agent deletion', exact: true })
+      .getByRole('list', { name: 'Current notifications', exact: true })
       .getByRole('button', { name: 'View status', exact: true });
     await expect(reopen).toBeEnabled();
     const original = (await receipts()).find(
@@ -329,6 +327,10 @@ for (const restored of [false, true]) {
     if (restored) expect(original.key).toBe(uncertain.key);
     await page.clock.runFor(100);
     await reopen.press('Enter');
+    await page
+      .getByRole('dialog', { name: 'Deletion progress' })
+      .getByRole('button', { name: 'View Agent deletion status (2)' })
+      .press('Enter');
     expect(await page.evaluate(() => Date.now())).toBe(anchor + 100);
     await expect(page.getByRole('dialog', { name: 'Deleting Agent', exact: true })).toBeVisible();
     boundary.agent = {
@@ -445,13 +447,15 @@ for (const theme of ['light', 'dark']) {
         await expect(view).toBeFocused();
         await page.keyboard.press('Tab');
         await expect(
-          rows.first().getByRole('button', { name: `Copy identifier for ${names[0]}` }),
+          rows.first().getByRole('button', { name: `Copy support reference for ${names[0]}` }),
         ).toBeFocused();
         await page.keyboard.press('Enter');
         expect(await page.evaluate(() => sessionStorage.getItem('synthetic-copied-id'))).toBe(
           ids[0],
         );
-        await expect(rows.first().getByRole('status')).toHaveText('Identifier copied.');
+        await expect(page.locator('[aria-label="Notifications"]')).toContainText(
+          'Support reference copied.',
+        );
         await page.evaluate(() =>
           Object.defineProperty(navigator, 'clipboard', {
             configurable: true,
@@ -464,12 +468,12 @@ for (const theme of ['light', 'dark']) {
         );
         await rows
           .nth(1)
-          .getByRole('button', { name: `Copy identifier for ${names[1]}` })
+          .getByRole('button', { name: `Copy support reference for ${names[1]}` })
           .click();
-        await expect(rows.nth(1).getByRole('status')).toHaveText(
-          'Copy unavailable. Select the full identifier below.',
+        await expect(page.locator('[aria-label="Notifications"]')).toContainText(
+          'Copy unavailable. Try again or contact support.',
         );
-        await expect(rows.nth(1).locator('.deletion-progress__full')).toHaveText(ids[1]!);
+        await expect(rows.nth(1)).not.toContainText(ids[1]!);
         expect(await geometry()).toBe(true);
         await page.screenshot({ path: info.outputPath(`deletion-${width}-${zoom}-${theme}.png`) });
         await view.focus();

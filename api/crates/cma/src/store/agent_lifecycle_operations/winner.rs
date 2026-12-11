@@ -7,8 +7,9 @@ use crate::agent_lifecycle::payload_digest;
 use layer2_core::operation_keys::DeterministicKeyTree;
 use mongodb::{bson::Timestamp, ClientSession};
 
-/// Bounds the wait for the winning insert to become majority-visible.
-const WINNER_READ_LIMIT: Duration = Duration::from_secs(5);
+/// Bounds each wait for the winner: for its open transaction to end, and for
+/// its insert to become majority-visible.
+pub(super) const WINNER_READ_LIMIT: Duration = Duration::from_secs(5);
 
 impl MongoAgentLifecycleStore {
     pub(super) async fn lookup_ingress(
