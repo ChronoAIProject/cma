@@ -200,63 +200,45 @@ async fn older_recovery_without_retained_binding_fails_without_reclaiming_origin
 
 #[tokio::test]
 async fn stale_loss_observation_and_worker_cannot_suspend_a_newer_recovery() {
-    let (fixture, active, _initial_now) = active_fixture().await;
-    fixture.backend.restart_process().await;
-    let now = after_durable_boundary(&active).await;
-    reconcile(&fixture, now).await;
-    let stale_loss = SandboxRuntimeLossRequest {
-        sandbox_id: active.id.clone(),
-        expected_revision: active.revision,
-        expected_runtime: active.runtime.clone(),
-        native_retirement_finality: false,
-        retain_runtime: true,
-        interruption_cause: Default::default(),
-        observed_at: rfc3339_at(now),
-    };
+    use crate::store::MongoSandboxStore;
+    use layer2_core::sandbox::store::{SandboxEventStore, SandboxStore};
+
+    let store = InMemorySandboxStore::default();
+    let active = MongoSandboxStore::retained_pause_fixture_sandbox();
+    store.create_sandbox(active.clone()).await.unwrap();
+    let observed = loss_of(&active);
     assert_eq!(
-        fixture
-            .harness
-            .store
-            .recover_runtime_loss(stale_loss)
-            .await
-            .unwrap(),
-        SandboxRuntimeLossOutcome::Superseded
+        store.recover_runtime_loss(observed.clone()).await.unwrap(),
+        SandboxRuntimeLossOutcome::RecoveryScheduled
     );
-    let expires = now + Duration::from_secs(2);
-    let stale = fixture
-        .harness
-        .store
-        .claim_sandbox_work(
-            &active.id,
-            "old-worker",
-            rfc3339_at(now),
-            rfc3339_at(expires),
-        )
-        .await
-        .unwrap()
+    let mut recovering = store.get_sandbox(&active.id).await.unwrap().unwrap();
+    let events = store.sandbox_events(&active.id, 0, 50).await.unwrap();
+    assert_eq!(
+        store.recover_runtime_loss(observed).await.unwrap(),
+        SandboxRuntimeLossOutcome::Superseded,
+    );
+    assert_eq!(
+        store.get_sandbox(&active.id).await.unwrap(),
+        Some(recovering.clone())
+    );
+    assert_eq!(
+        store.sandbox_events(&active.id, 0, 50).await.unwrap(),
+        events
+    );
+
+    // The dispatch readback and worker both qualify this exact numbered lease.
+    // Keep the same Home and operation so only the expired worker's custody changes.
+    let source = recovering.retained_home_recovery().unwrap().clone();
+    let first = recovering.in_flight_operation().unwrap().clone();
+    recovering.verify_revive_home(&source, &first).unwrap();
+    let peer = first
+        .take_over("successor".into(), first.lease_until_ms)
         .unwrap();
-    let worker = fixture
-        .harness
-        .worker_with_adapter("new-worker", fixture.adapter(&runtime_image()));
-    worker.run_due(expires).await.unwrap();
-    let current = fixture.harness.stored(&active.id).await;
-    let calls = fixture.backend.calls.snapshot();
-    assert_eq!(
-        fixture
-            .harness
-            .store
-            .renew_sandbox_authority(
-                &stale,
-                &rfc3339_at(expires),
-                &rfc3339_at(expires + Duration::from_secs(15)),
-            )
-            .await
-            .unwrap(),
-        None,
-        "the stale worker cannot renew the lease needed to dispatch a receiver effect"
-    );
-    assert_eq!(fixture.harness.stored(&active.id).await, current);
-    assert_eq!(fixture.backend.calls.snapshot(), calls);
+    assert_eq!(peer.op_id, first.op_id);
+    assert_eq!(peer.op_fence, first.op_fence + 1);
+    recovering.hydrate_operation_lease(Some(peer.clone()));
+    assert!(recovering.verify_revive_home(&source, &first).is_err());
+    recovering.verify_revive_home(&source, &peer).unwrap();
 }
 
 #[tokio::test]
