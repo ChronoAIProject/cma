@@ -6,7 +6,12 @@ import { command, input, read, segment, type CommandOptions } from '../resources
 
 const agentPreferences = object({
   title: optional(text),
-  system_prompt: text,
+  system_prompt: (value) => {
+    const prompt = text(value);
+    if (new TextEncoder().encode(prompt).length > 32768)
+      throw new ProtocolError('system_prompt exceeds 32 KiB');
+    return prompt;
+  },
   prompt_pending: boolean,
   prompt_supported: boolean,
   revision: integer,
@@ -36,23 +41,38 @@ const updatePreferences = (value: unknown) => {
   return result;
 };
 export type UpdateAgentPreferencesRequest = Output<typeof fields>;
+export interface AgentPreferencesOptions extends OperationOptions {
+  readonly settingsReasons?: boolean;
+}
+
 export function readAgentPreferences(
   config: ResolvedConfig,
   id: string,
-  options: OperationOptions,
+  options: AgentPreferencesOptions,
 ) {
-  return read(config, `/api/v1/agents/${segment(id)}/preferences`, agentPreferences, options);
+  return read(config, `/api/v1/agents/${segment(id)}/preferences`, agentPreferences, {
+    ...options,
+    cache: 'no-store',
+    credentials: 'same-origin',
+    legacyProblem: options.settingsReasons,
+  });
 }
 export function changeAgentPreferences(
   config: ResolvedConfig,
   id: string,
   body: UpdateAgentPreferencesRequest,
-  options: CommandOptions,
+  options: CommandOptions & AgentPreferencesOptions,
 ) {
+  const keyed = command(options);
+  const headers = new Headers(keyed.headers);
+  if (options.settingsReasons) headers.set('Prefer', 'cma-settings-reasons');
   return read(config, `/api/v1/agents/${segment(id)}/preferences`, agentPreferences, {
-    ...command(options),
+    ...keyed,
+    headers,
     method: 'PATCH',
     body: input(updatePreferences, body),
-    expectedStatus: 200,
+    cache: 'no-store',
+    credentials: 'same-origin',
+    legacyProblem: options.settingsReasons,
   });
 }

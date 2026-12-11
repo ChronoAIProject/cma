@@ -196,6 +196,38 @@ describe('credentials and correlation', () => {
 });
 
 describe('request boundaries', () => {
+  it('keeps a no-referrer policy and refuses document redirects at the transport boundary', async () => {
+    const transport = recorder();
+    await request(resolveConfig({ fetch: transport.fetch }), '/api/v1/documents', {
+      referrerPolicy: 'no-referrer',
+      redirect: 'error',
+      cache: 'no-store',
+    });
+    expect(transport.calls[0]?.init).toMatchObject({
+      referrerPolicy: 'no-referrer',
+      redirect: 'error',
+      cache: 'no-store',
+    });
+  });
+
+  it('preserves status and retry information for opted-in code-only problem responses', async () => {
+    const transport = recorder(
+      response('{"code":"store_failed","retryable":false}', {
+        status: 503,
+        headers: { 'Retry-After': '2', 'X-Request-Id': 'request-legacy' },
+      }),
+    );
+    await expect(
+      request(resolveConfig({ fetch: transport.fetch }), '/ready', { legacyProblem: true }),
+    ).rejects.toMatchObject({
+      status: 503,
+      code: 'store_failed',
+      requestId: 'request-legacy',
+      retryAfterMs: 2000,
+      extensions: { retryable: false },
+    });
+  });
+
   it('encodes JSON and applies credentials, status, and headers', async () => {
     const transport = recorder(response('{"accepted":true}', { status: 202 }));
     const configured = resolveConfig({

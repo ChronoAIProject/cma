@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { createClient } from '@cma/client';
 import { agentSettingsClient } from './agentSettings';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -16,9 +17,9 @@ it('preserves the settings problem code and Retry-After without exposing upstrea
       ),
     ),
   );
-  const error = await agentSettingsClient().readAgentSettings!('synthetic-agent').catch(
-    (cause: unknown) => cause,
-  );
+  const error = await agentSettingsClient(createClient().agents).readAgentSettings!(
+    'synthetic-agent',
+  ).catch((cause: unknown) => cause);
   expect(error).toMatchObject({
     status: 503,
     code: 'agent_delivery_ambiguous',
@@ -37,7 +38,9 @@ it('keeps status and retry metadata for a non-JSON settings response', async () 
       }),
     ),
   );
-  await expect(agentSettingsClient().readAgentSettings!('synthetic-agent')).rejects.toMatchObject({
+  await expect(
+    agentSettingsClient(createClient().agents).readAgentSettings!('synthetic-agent'),
+  ).rejects.toMatchObject({
     status: 429,
     retryAfterMs: 2000,
     message: 'Agent settings could not be loaded or updated.',
@@ -53,7 +56,9 @@ const defaults = {
 it('reads an older Agent whose profile leaves the model to the runtime', async () => {
   const legacy = { ...defaults, model: '' };
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(legacy))));
-  await expect(agentSettingsClient().readAgentSettings!('agent-one')).resolves.toEqual(legacy);
+  await expect(
+    agentSettingsClient(createClient().agents).readAgentSettings!('agent-one'),
+  ).resolves.toEqual(legacy);
 });
 
 it.each([undefined, '   '])('rejects an invalid settings model (%j)', async (model) => {
@@ -61,16 +66,16 @@ it.each([undefined, '   '])('rejects an invalid settings model (%j)', async (mod
     'fetch',
     vi.fn().mockResolvedValue(new Response(JSON.stringify({ ...defaults, model }))),
   );
-  await expect(agentSettingsClient().readAgentSettings!('agent-one')).rejects.toThrow(
-    'invalid Agent settings',
-  );
+  await expect(
+    agentSettingsClient(createClient().agents).readAgentSettings!('agent-one'),
+  ).rejects.toThrow('invalid Agent settings');
 });
 
 it('routes settings updates to Agent Manager with command identity and validates the response', async () => {
   const fetch = vi
     .spyOn(globalThis, 'fetch')
     .mockResolvedValue(new Response(JSON.stringify(defaults), { status: 200 }));
-  const client = agentSettingsClient();
+  const client = agentSettingsClient(createClient().agents);
   await expect(
     client.updateAgentSettings!('agent-one', defaults, { idempotencyKey: 'fixed-key' }),
   ).resolves.toEqual(defaults);
@@ -78,11 +83,11 @@ it('routes settings updates to Agent Manager with command identity and validates
     '/api/agent-manager/v1/agents/agent-one/settings',
     expect.objectContaining({
       method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        'Idempotency-Key': 'fixed-key',
-        Prefer: 'cma-settings-reasons',
-      },
+      headers: expect.objectContaining({
+        'content-type': 'application/json',
+        'idempotency-key': 'fixed-key',
+        prefer: 'cma-settings-reasons',
+      }),
       body: JSON.stringify(defaults),
     }),
   );
@@ -103,7 +108,7 @@ it('validates scoped Chrono model responses and preserves same-origin authentica
     ),
   );
   try {
-    const client = agentSettingsClient();
+    const client = agentSettingsClient(createClient().agents);
     await expect(client.readAgentModels!('agent/one')).resolves.toEqual([
       { id: 'available', label: 'Available', available: true },
     ]);
@@ -131,7 +136,7 @@ it('validates scoped Chrono model responses and preserves same-origin authentica
 it('treats a missing model capability as unavailable and rejects a malformed flag', async () => {
   const fetch = vi.spyOn(globalThis, 'fetch');
   try {
-    const client = agentSettingsClient();
+    const client = agentSettingsClient(createClient().agents);
     fetch.mockResolvedValue(
       new Response(JSON.stringify({ models: [{ id: 'gpt-6', label: 'GPT-6' }] })),
     );

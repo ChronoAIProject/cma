@@ -36,6 +36,8 @@ export interface OperationOptions {
 export interface RequestOptions extends OperationOptions {
   readonly cache?: RequestCache;
   readonly redirect?: RequestRedirect;
+  readonly referrerPolicy?: ReferrerPolicy;
+  readonly credentials?: 'same-origin';
   readonly method?: string;
   readonly body?: unknown;
   /** Binary body for upload endpoints; mutually exclusive with JSON body. */
@@ -43,6 +45,9 @@ export interface RequestOptions extends OperationOptions {
   readonly headers?: HeadersInit;
   readonly requireJson?: boolean;
   readonly expectedStatus?: number | readonly number[];
+  /** Older business routes may reply with only a problem code or an empty body. */
+  readonly legacyProblem?: boolean;
+  readonly decodeFailure?: (response: Response, signal: AbortSignal) => Promise<ApiError>;
 }
 
 interface CompletedResponse {
@@ -69,13 +74,32 @@ export async function request(
   path: string,
   options: RequestOptions = {},
 ): Promise<unknown> {
-  return withDeadline(config, options, async (signal, requestId) => {
-    const { response, metadata } = await send(config, path, options, signal, requestId);
-    await requireSuccess(response, options.expectedStatus, signal, metadata.requestId);
+  return requestDecoded(config, path, options, async (response, signal) => {
     if (response.status === 204) {
       return null;
     }
     return readJsonBody(response, signal, !options.requireJson);
+  });
+}
+
+/** Decode a successful response while the request deadline still covers its body. */
+export function requestDecoded<T>(
+  config: ResolvedConfig,
+  path: string,
+  options: RequestOptions,
+  decode: (response: Response, signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  return withDeadline(config, options, async (signal, requestId) => {
+    const { response, metadata } = await send(config, path, options, signal, requestId);
+    if (!response.ok && options.decodeFailure) throw await options.decodeFailure(response, signal);
+    await requireSuccess(
+      response,
+      options.expectedStatus,
+      signal,
+      metadata.requestId,
+      options.legacyProblem,
+    );
+    return decode(response, signal);
   });
 }
 
@@ -102,11 +126,9 @@ export async function requestBytes(
   options: RequestOptions = {},
   maxBytes = MAX_RESPONSE_BYTES,
 ): Promise<Uint8Array> {
-  return withDeadline(config, options, async (signal, requestId) => {
-    const { response, metadata } = await send(config, path, options, signal, requestId);
-    await requireSuccess(response, options.expectedStatus, signal, metadata.requestId);
-    return readBytes(response, signal, maxBytes);
-  });
+  return requestDecoded(config, path, options, (response, signal) =>
+    readBytes(response, signal, maxBytes),
+  );
 }
 
 /** Execute a request under one caller-visible deadline and correlation id. */
@@ -237,11 +259,16 @@ export async function send(
   const response = await config.fetch(urlOf(config, path), {
     method: options.method ?? 'GET',
     headers,
-    credentials: config.cookies ? 'include' : 'omit',
+    credentials: config.cookies
+      ? config.baseUrl === '' || config.baseUrl.startsWith('/')
+        ? (options.credentials ?? 'include')
+        : 'include'
+      : 'omit',
     body,
     signal,
     ...(options.cache === undefined ? {} : { cache: options.cache }),
     ...(options.redirect === undefined ? {} : { redirect: options.redirect }),
+    ...(options.referrerPolicy === undefined ? {} : { referrerPolicy: options.referrerPolicy }),
   });
   throwIfSignalAborted(signal);
   const metadata = await observeResponse(config, response);
@@ -254,9 +281,10 @@ export async function requireSuccess(
   expected: number | readonly number[] | undefined,
   signal?: AbortSignal,
   requestId?: string,
+  legacyProblem = false,
 ): Promise<void> {
   if (!response.ok) {
-    throw await errorFromResponse(response, signal, requestId);
+    throw await errorFromResponse(response, signal, requestId, legacyProblem);
   }
   if (expected === undefined) {
     return;
@@ -274,6 +302,7 @@ export async function errorFromResponse(
   response: Response,
   signal?: AbortSignal,
   requestId = responseRequestId(response),
+  legacyProblem = false,
 ): Promise<ApiError | ProtocolError> {
   const text = await readText(response, signal);
   let raw: unknown;
@@ -283,10 +312,26 @@ export async function errorFromResponse(
     const { status } = response;
     const message = `HTTP ${String(status)} did not carry a machine-readable problem document`;
     // Proxy error bodies and parse diagnostics can contain private upstream data.
-    if ([429, 502, 503, 504].includes(status)) {
+    if (legacyProblem || [429, 502, 503, 504].includes(status)) {
       return new ApiError(status, message, undefined, requestId, retryAfterMilliseconds(response));
     }
     return new ProtocolError(message);
+  }
+  if (
+    legacyProblem &&
+    raw !== null &&
+    typeof raw === 'object' &&
+    !Array.isArray(raw) &&
+    'code' in raw &&
+    typeof raw.code === 'string' &&
+    /^[a-z][a-z0-9_]{0,127}$/.test(raw.code) &&
+    !('detail' in raw) &&
+    !('title' in raw)
+  ) {
+    raw = {
+      ...raw,
+      title: `Request failed (HTTP ${String(response.status)}).`,
+    };
   }
   return errorFromBody(response, raw, requestId);
 }
