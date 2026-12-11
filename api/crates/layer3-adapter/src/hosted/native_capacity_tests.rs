@@ -1064,22 +1064,24 @@ async fn permit_starvation_40_startup_burst_enforces_unified_16_session_cap_and_
         "queued startup waiters must hold zero request permits"
     );
 
-    // One further ordinary caller cannot proceed: neither on the warmed Control
-    // lane, which now carries one Open, nor by opening a distinct pooled Control lane.
-    for blocked in [&endpoint, &extra_endpoint] {
-        let error = fixture
-            .transport
-            .control(blocked, &RequestFrame::Resources)
-            .await
-            .err()
-            .expect("further ordinary pooled call must not bypass the 4-session floor");
-        assert!(matches!(
-            error,
-            AdapterError::RuntimeCapacity(ref failure)
-                if failure.reason == RuntimeCapacityReason::NativeHttpSessions
-                    && failure.class == RuntimeWorkloadClass::Ordinary
-        ));
-    }
+    // The warm lane already belongs to an ordinary Open. A Control caller
+    // queues on its checkout before acquiring a request permit. A distinct
+    // lane would need a new session and must respect the ownership reserve.
+    let resources = RequestFrame::Resources;
+    let warm_control = fixture.transport.control(&endpoint, &resources);
+    tokio::pin!(warm_control);
+    assert!(futures_util::poll!(&mut warm_control).is_pending());
+    let error = fixture
+        .transport
+        .control(&extra_endpoint, &resources)
+        .await
+        .expect_err("a distinct ordinary lane must respect the 4-session floor");
+    assert!(matches!(
+        error,
+        AdapterError::RuntimeCapacity(ref failure)
+            if failure.reason == RuntimeCapacityReason::NativeHttpSessions
+                && failure.class == RuntimeWorkloadClass::Ordinary
+    ));
     assert_eq!(
         fixture.transport.runtime_capacity.available_requests(),
         config.request_limit - expected_ordinary_active
@@ -1140,6 +1142,13 @@ async fn permit_starvation_40_startup_burst_enforces_unified_16_session_cap_and_
         .state
         .hold_open_response
         .store(false, Ordering::SeqCst);
+    assert!(matches!(
+        tokio::time::timeout(Duration::from_secs(3), warm_control)
+            .await
+            .expect("queued Control must resume after the Open releases the warm lane")
+            .unwrap(),
+        ResponseFrame::Resources(_)
+    ));
     let mut receipts = BTreeSet::new();
     while let Some(result) = opens.join_next().await {
         let HostedMutationReceipt::OpenComplete(receipt) = result.unwrap().unwrap() else {
