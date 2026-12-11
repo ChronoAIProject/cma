@@ -20,6 +20,15 @@ import { isIdentityChanged } from './transport/identity';
 import { refreshConversation } from './reopenAgent';
 import { WORKSPACE_READ_RECONNECTING } from './controllerError';
 
+function sameAgentLocation(left: AgentDetail, right: AgentDetail) {
+  return (
+    left.id === right.id &&
+    left.workspace.id === right.workspace.id &&
+    left.sandbox.id === right.sandbox.id &&
+    left.worktree.id === right.worktree.id
+  );
+}
+
 /** Observe startup without repeatedly loading the still-empty conversation. */
 export async function prepareAgentSnapshot(
   client: CmaWebClient,
@@ -47,12 +56,7 @@ export async function prepareAgentSnapshot(
     const startedAt = performance.now();
     const detail = await client.readAgent(agentId, { signal });
     signal.throwIfAborted();
-    if (
-      detail.id !== agentId ||
-      detail.workspace.id !== lineage.workspaceId ||
-      detail.sandbox.id !== lineage.sandboxId ||
-      detail.worktree.id !== current.detail.worktree.id
-    )
+    if (!sameAgentLocation(detail, current.detail))
       throw new Error('Agent projections changed identity.');
     onAuthorizedRead?.(startedAt);
     if (
@@ -207,10 +211,7 @@ export function usePreparationProgress({
             const { detail } = evidence;
             setState((current) =>
               current.status === 'ready' &&
-              current.detail.id === detail.id &&
-              current.detail.workspace.id === detail.workspace.id &&
-              current.detail.sandbox.id === detail.sandbox.id &&
-              current.detail.worktree.id === detail.worktree.id &&
+              sameAgentLocation(current.detail, detail) &&
               Date.parse(current.detail.updatedAt) <= Date.parse(detail.updatedAt)
                 ? { ...current, detail }
                 : current,
@@ -220,12 +221,7 @@ export function usePreparationProgress({
           case 'ready': {
             const { next, events } = evidence;
             setState((current) => {
-              if (current.status !== 'ready' || current.detail.id !== agentId) return current;
-              if (
-                current.detail.sandbox.id !== next.detail.sandbox.id ||
-                current.detail.workspace.id !== next.detail.workspace.id ||
-                current.detail.worktree.id !== next.detail.worktree.id
-              )
+              if (current.status !== 'ready' || !sameAgentLocation(current.detail, next.detail))
                 return current;
               const conversation = refreshConversation(current.conversation, next);
               liveCursorRef.current = conversation.cursor;
