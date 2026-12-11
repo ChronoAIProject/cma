@@ -166,7 +166,9 @@ it('does not refresh or clear when the tab becomes hidden', async () => {
   act(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
   expect(hook.result.current.state).toEqual({ status: 'ready', value: 'fact' });
   expect(read).toHaveBeenCalledTimes(1);
+  hook.unmount();
   visibility.mockRestore();
+  act(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
 });
 
 it.each(['invalid timestamp', new Date(0).toISOString()])(

@@ -276,7 +276,7 @@ function readOptions<T>(runtime: ReadRuntime, descriptor: ReadDescriptor<T>) {
       );
     },
   };
-  return { options, authority, admitted, permitted, denied, settled, floor, recovery };
+  return { options, authority, admitted, permitted, denied, settled, floor, recovery, failure };
 }
 
 export function watchRead<T>(
@@ -284,21 +284,14 @@ export function watchRead<T>(
   descriptor: ReadDescriptor<T>,
   listener: (observation: ReadObservation<T>) => void,
 ): ReadSubscription<T> {
-  const { options, authority, admitted, permitted, denied, settled, floor, recovery } = readOptions(
-    runtime,
-    descriptor,
-  );
+  const { options, authority, admitted, permitted, denied, settled, floor, recovery, failure } =
+    readOptions(runtime, descriptor);
   const observer = new QueryObserver<Sample<T>, Error>(runtime.queryClient, options);
   const snapshot = (): ReadObservation<T> => {
     if (!descriptor.enabled || !authority.canRead()) return { kind: 'pending' };
     const current = observer.getCurrentResult();
-    if (current.error)
-      return describeError(
-        current.error,
-        current.errorUpdatedAt,
-        current.data?.result,
-        descriptor.resourceClass,
-      );
+    const error = failure();
+    if (error) return error;
     return current.data && !expired(current.data.result)
       ? { kind: 'ready', result: current.data.result, refreshing: current.isFetching }
       : { kind: 'pending' };
@@ -397,12 +390,16 @@ export function watchRead<T>(
   };
 }
 
-export function useScheduledRead<T>(descriptor: ReadDescriptor<T>): {
+export function useScheduledRead<T>(
+  descriptor: ReadDescriptor<T>,
+  scopedRuntime?: ReadRuntime,
+): {
   readonly observation: ReadObservation<T>;
   readonly refresh: (reason: RefreshReason) => void;
   readonly readFresh: (signal?: AbortSignal) => Promise<ReadResult<T>>;
 } {
-  const runtime = useReadRuntime();
+  const localRuntime = useReadRuntime();
+  const runtime = scopedRuntime ?? localRuntime;
   const authority = useResourceAuthority();
   const identity = JSON.stringify(descriptor.identity);
   const enabled = descriptor.enabled && (descriptor.identity[0] === null || authority.enabled);
