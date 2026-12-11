@@ -296,7 +296,11 @@ it('preserves the draft and withholds upstream details when a shared Agent comma
   const composer = await screen.findByRole('textbox', { name: 'Message' });
   await user.type(composer, 'Keep my draft');
   await user.click(screen.getByRole('button', { name: 'Send message' }));
-  expect(await screen.findByText('The Agent command did not complete.')).toBeVisible();
+  expect(
+    await screen.findByText(
+      'The Agent couldn’t complete this action. Refresh the conversation to check what happened.',
+    ),
+  ).toBeVisible();
   expect(screen.queryByText(upstreamDetail)).not.toBeInTheDocument();
   expect(composer).toHaveValue('Keep my draft');
 });

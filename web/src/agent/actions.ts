@@ -105,7 +105,7 @@ export function useAgentActions({
         return;
       if (answerContext && !matchesCurrentAnswer(current.conversation, answerContext)) {
         onRefused?.('answer_changed');
-        setActionError('This answer has changed. Use the latest answer or the message composer.');
+        setActionError('This answer has changed. Use the latest answer or write a new message.');
         return;
       }
       const session = current.v2;

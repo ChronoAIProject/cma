@@ -167,7 +167,7 @@ test.describe('layout and false-status regressions', () => {
       await expect(notifications).toHaveCount(1);
       await expect(
         notifications.getByRole('list', { name: 'Current notifications' }),
-      ).toContainText('The operation did not complete. Try again.');
+      ).toContainText('Couldn’t export the conversation. Try again.');
       await expect(page.getByText('Private upstream details')).toHaveCount(0);
       await expect(page.locator('#agent-manager-main .console__action-error')).toHaveCount(0);
       await notifications.getByRole('button', { name: 'Dismiss notification' }).click();

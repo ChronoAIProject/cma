@@ -8,6 +8,7 @@ import type { useConsoleAgentAccess } from './resources/consoleAgentAccess';
 import { routePath, type AppRoute } from './routing/routes';
 import { useContext, useEffect, useLayoutEffect, useRef } from 'react';
 import { useDraftAccess } from './agent/useDraftAccess';
+import { historyExportFailed, historyExportTimedOut } from './agent/useHistoryExport';
 import type { AgentResourceState } from './agent/controller';
 import { RouteNavigationContext } from './routing/RouteNavigation';
 import { useDocumentTitle } from './ui/useDocumentTitle';
@@ -88,13 +89,17 @@ export function useConsoleFeedback({
   active: boolean;
 }) {
   const resource = routePath(route);
+  const actionMessage =
+    error === historyExportFailed || error === historyExportTimedOut
+      ? error
+      : 'We couldn’t confirm your request. Check its status before trying again.';
   useConsoleErrorToast(
     viewerId,
     authEpoch,
     resource,
     'action',
     active ? error : undefined,
-    'The operation did not complete. Try again.',
+    actionMessage,
   );
   useConsoleErrorToast(
     viewerId,

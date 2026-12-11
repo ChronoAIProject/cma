@@ -250,7 +250,7 @@ function resourceAvailabilityFor(
   if (stale || (value && value.sandbox.lifecycle === undefined))
     return {
       state: 'unavailable',
-      notice: 'Sandbox status is unavailable. Live resources are held.',
+      notice: 'We couldn’t check the Sandbox. Refresh before opening Computer.',
     };
   if (!value) return { state: 'checking', notice: 'Checking Sandbox resources.' };
   if (value.sandbox.lifecycle?.operation !== undefined)
@@ -258,7 +258,7 @@ function resourceAvailabilityFor(
       state: 'inactive',
       notice:
         sandboxUnavailableNotice(value.sandbox) ??
-        'Sandbox state is changing. Live resources are held.',
+        'The Sandbox is updating. Wait for it to finish before opening Computer.',
     };
   if (value.sandbox.status === 'paused')
     return {

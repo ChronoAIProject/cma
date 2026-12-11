@@ -221,7 +221,7 @@ it('shows a failed history export in the single overlay without inserting a rout
   await actor.click(screen.getByRole('menuitem', { name: 'Export raw history' }));
 
   expect(await screen.findByRole('list', { name: 'Current notifications' })).toHaveTextContent(
-    'The operation did not complete. Try again.',
+    'Couldn’t export the conversation. Try again.',
   );
   expect(exportAgentHistory).toHaveBeenCalledOnce();
   expect(screen.getAllByRole('region', { name: 'Notifications' })).toHaveLength(1);

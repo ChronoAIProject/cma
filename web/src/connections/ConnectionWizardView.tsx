@@ -131,7 +131,7 @@ export function ConnectionWizardView({
             </AsyncStatus>
             {(['nyxid', 'codex'] as const).map((kind) => (
               <div className="connection-wizard__group" key={kind}>
-                <h3>{kind === 'nyxid' ? 'NyxID services' : 'Model subscription'}</h3>
+                <h3>{kind === 'nyxid' ? 'Connected services' : 'Model subscription'}</h3>
                 {report.services
                   .filter((row) => row.kind === kind)
                   .map((row) => (
@@ -154,7 +154,7 @@ export function ConnectionWizardView({
                             ? 'Waiting for sign-in'
                             : repositoryRepair && row.service === 'api-github'
                               ? row.state === 'inactive'
-                                ? 'Inactive in NyxID'
+                                ? 'Reconnect GitHub'
                                 : 'Check GitHub access'
                               : 'Connection needed'}
                       </small>

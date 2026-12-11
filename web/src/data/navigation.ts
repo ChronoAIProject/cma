@@ -121,7 +121,7 @@ export function useNavigation(
   if (observation.kind === 'error')
     return {
       status: 'error',
-      message: 'The Sandbox hierarchy could not be loaded.',
+      message: 'Couldn’t load your Environments. Try again.',
       refresh: manualRefresh,
     };
   return { status: 'loading', refresh: manualRefresh };

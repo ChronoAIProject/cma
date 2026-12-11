@@ -120,8 +120,9 @@ it('does not download a partial or wrong-Agent export', async () => {
   const client = agentClient({ readAgentTranscript: read });
   const hook = renderHook(() => useHistoryExport(client, 'owner', true));
   await act(() => hook.result.current.run('agt_1', true));
-  expect(hook.result.current.error).toContain('snapshot changed');
+  expect(hook.result.current.error).toBe('Couldn’t export the conversation. Try again.');
+  expect(downloadAgentHistory).not.toHaveBeenCalled();
   await act(() => hook.result.current.run('agt_1', true));
-  expect(hook.result.current.error).toContain('did not match');
+  expect(hook.result.current.error).toBe('Couldn’t export the conversation. Try again.');
   expect(downloadAgentHistory).not.toHaveBeenCalled();
 });

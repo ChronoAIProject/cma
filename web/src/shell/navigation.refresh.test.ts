@@ -248,7 +248,7 @@ it.each([401, 403, 404])(
     await act(async () => result.current.refresh());
     expect(result.current).toMatchObject({
       status: 'error',
-      message: 'The Sandbox hierarchy could not be loaded.',
+      message: 'Couldn’t load your Environments. Try again.',
     });
     expect(result.current).not.toHaveProperty('items');
     await act(() => vi.advanceTimersByTimeAsync(120_000));
@@ -272,7 +272,7 @@ it.each(['readSandbox', 'readWorkspace'] as const)(
     await act(async () => result.current.refresh());
     expect(result.current).toMatchObject({
       status: 'error',
-      message: 'The Sandbox hierarchy could not be loaded.',
+      message: 'Couldn’t load your Environments. Try again.',
     });
     expect(result.current).not.toHaveProperty('items');
   },

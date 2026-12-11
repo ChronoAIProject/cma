@@ -18,7 +18,7 @@ export type OwnerWorkspaceState =
       readonly pollError: boolean;
     };
 
-const wrongWorkspace = 'Workspace projection referred to another resource.';
+const wrongWorkspace = 'We couldn’t verify this workspace. Open it again from Environments.';
 
 export function useOwnerWorkspace(client: CmaWebClient, workspaceId: string, revision: number) {
   const runtime = useReadRuntime();
@@ -39,7 +39,10 @@ export function useOwnerWorkspace(client: CmaWebClient, workspaceId: string, rev
     read: async (signal) => {
       const workspace = await client.readWorkspace(workspaceId, { signal });
       signal.throwIfAborted();
-      if (workspace.id !== workspaceId) throw new ApiError(409, wrongWorkspace);
+      if (workspace.id !== workspaceId) {
+        console.warn('[workspace] Workspace response did not match the requested Workspace.');
+        throw new ApiError(409, wrongWorkspace);
+      }
       const { value: sandbox } = await readOnce(
         runtime,
         sandboxLifecycleRead({

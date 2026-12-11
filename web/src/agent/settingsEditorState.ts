@@ -47,7 +47,7 @@ export function hideDeniedContent<View, Proposal, Body>(
     intent: undefined,
     failure: state.failure && {
       ...state.failure,
-      message: 'Access to these preferences was refused. Refresh to check access before saving.',
+      message: 'You can’t change these preferences right now. Refresh the page to check whether you have access.',
     },
   };
   try {

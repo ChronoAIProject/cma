@@ -114,7 +114,9 @@ export function ScopeSettings({
     },
   });
   const observationError =
-    observation.kind === 'error' ? 'The update could not be checked.' : undefined;
+    observation.kind === 'error'
+      ? 'We couldn’t confirm your tool access changes. Check their status again.'
+      : undefined;
 
   const save = async () => {
     if (inFlight.current || !owner || saved.error || (!intent && !connections.ready)) return;

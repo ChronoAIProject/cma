@@ -289,7 +289,7 @@ export function useControlStatus(
             id: commandId,
             key: actionKey,
             unavailable: true,
-            text: 'Your response action status is unavailable. Its original receipt is retained.',
+            text: 'Your last request is saved, but its status is unavailable. Check its status again.',
           });
           return;
         }

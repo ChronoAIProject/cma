@@ -93,7 +93,7 @@ export function StopAgentDialog({
   }, [complete, scope]);
   const readError =
     observation.kind === 'error'
-      ? 'Stop status could not be refreshed. Completion is not yet confirmed.'
+      ? 'We couldn’t confirm that the Agent stopped. Check its status again.'
       : status === 'failed' || status === 'deleted'
         ? 'The Agent is unavailable. Stopping has not been confirmed.'
         : undefined;
