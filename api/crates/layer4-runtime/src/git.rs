@@ -100,14 +100,20 @@ impl GitRunner {
             .env("GCM_INTERACTIVE", "Never")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_ATTR_NOSYSTEM", "1")
-            .env("GIT_ASKPASS", "/bin/false");
+            .env("GIT_ASKPASS", "/bin/false")
+            // Finish checkout maintenance before setup takes its process snapshot.
+            .env(
+                "GIT_CONFIG_COUNT",
+                if self.allow_local_sources { "3" } else { "2" },
+            )
+            .env("GIT_CONFIG_KEY_0", "gc.autoDetach")
+            .env("GIT_CONFIG_VALUE_0", "false")
+            .env("GIT_CONFIG_KEY_1", "maintenance.autoDetach")
+            .env("GIT_CONFIG_VALUE_1", "false");
         if self.allow_local_sources {
             command
-                .env("GIT_CONFIG_COUNT", "1")
-                .env("GIT_CONFIG_KEY_0", "protocol.file.allow")
-                .env("GIT_CONFIG_VALUE_0", "always");
-        } else {
-            command.env("GIT_CONFIG_COUNT", "0");
+                .env("GIT_CONFIG_KEY_2", "protocol.file.allow")
+                .env("GIT_CONFIG_VALUE_2", "always");
         }
         #[cfg(unix)]
         unsafe {
@@ -127,7 +133,7 @@ impl GitRunner {
             )
         })?;
         let managed = spawn.register(child.id());
-        let session = child.id().and_then(|pid| i32::try_from(pid).ok());
+        let mut session = SessionGuard(child.id().and_then(|pid| i32::try_from(pid).ok()));
         let stdout = child.stdout.take().ok_or_else(|| {
             RuntimeError::unavailable("git_io_failed", "git stdout was not piped")
         })?;
@@ -138,14 +144,18 @@ impl GitRunner {
         let stderr = tokio::spawn(read_bounded(stderr));
 
         let status = match tokio::time::timeout(timeout, child.wait()).await {
-            Ok(status) => status.map_err(|error| {
-                RuntimeError::unavailable(
-                    "git_wait_failed",
-                    format!("wait for git {operation}: {error}"),
-                )
-            })?,
+            Ok(status) => {
+                // A reaped leader's process ID can be reused by another session.
+                session.0 = None;
+                status.map_err(|error| {
+                    RuntimeError::unavailable(
+                        "git_wait_failed",
+                        format!("wait for git {operation}: {error}"),
+                    )
+                })?
+            }
             Err(_) => {
-                terminate_session(session);
+                terminate_session(session.0.take());
                 let _ = child.kill().await;
                 let _ = child.wait().await;
                 return Err(RuntimeError::unavailable(
@@ -224,6 +234,16 @@ fn clean(bytes: &[u8]) -> String {
         .collect::<String>()
         .trim()
         .to_string()
+}
+
+/// Kills the whole git session when its wait is abandoned before the leader is
+/// reaped, as the timeout does, so no descendant keeps writing afterwards.
+struct SessionGuard(Option<i32>);
+
+impl Drop for SessionGuard {
+    fn drop(&mut self) {
+        terminate_session(self.0.take());
+    }
 }
 
 #[cfg(unix)]
