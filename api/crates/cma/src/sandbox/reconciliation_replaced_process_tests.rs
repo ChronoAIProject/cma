@@ -434,7 +434,15 @@ async fn routed_replacement_does_not_preempt_a_lifecycle_operation() {
         (SandboxStatus::Provisioning, MajorOpKind::ProvisionSandbox),
         (SandboxStatus::Reviving, MajorOpKind::ReviveSandbox),
     ] {
-        let mut row = recorded_active(0);
+        let fixture = routed(
+            recorded_active(0),
+            Report::Boot {
+                boot_id: REPLACED_BOOT,
+                credential_ready: false,
+            },
+        )
+        .await;
+        let mut row = fixture.row.clone();
         let lease = ActiveOpLease::successor(
             row.operation_lease(),
             "operation".into(),
@@ -448,6 +456,7 @@ async fn routed_replacement_does_not_preempt_a_lifecycle_operation() {
                 .unwrap();
         } else {
             row.status = status;
+            row.revision += 1;
             row.hydrate_operation_lease(Some(lease));
             if status == SandboxStatus::Reviving {
                 row.lifecycle.home_recovery =
@@ -467,14 +476,11 @@ async fn routed_replacement_does_not_preempt_a_lifecycle_operation() {
             }
         }
         row.validate().unwrap();
-        let fixture = routed(
-            row.clone(),
-            Report::Boot {
-                boot_id: REPLACED_BOOT,
-                credential_ready: false,
-            },
-        )
-        .await;
+        fixture
+            .store
+            .save_sandbox(fixture.row.revision, row.clone())
+            .await
+            .unwrap();
         assert!(matches!(
             fixture.page().await.unwrap(),
             StartupPage::Settled { next: None }
@@ -483,6 +489,10 @@ async fn routed_replacement_does_not_preempt_a_lifecycle_operation() {
             fixture.stored().await,
             row,
             "binding inspection must preserve the {status:?} operation"
+        );
+        assert!(
+            fixture.publisher.publications.load(Ordering::SeqCst) > 0,
+            "the {status:?} operation must keep authority over the bound runtime"
         );
         assert!(fixture.wakes().is_empty());
     }
