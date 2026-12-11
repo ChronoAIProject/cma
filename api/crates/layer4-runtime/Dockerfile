@@ -262,26 +262,6 @@ RUN --mount=type=bind,source=api/crates/layer4-runtime/image/install-os.sh,targe
     && useradd --no-log-init --create-home --uid 10001 --gid 10001 --shell /bin/bash cma
 FROM runtime-system AS runtime-tools
 ARG NYXID_CLI_VERSION=v0.10.0
-ARG CODEX_VERSION=0.165.0
-ARG CODEX_UPSTREAM_NATIVE_SHA256_AMD64=c06a67fd8ac76508dc78bd99ce20c9f317b8d568beda59485f3f4134df9962d5
-ARG CODEX_UPSTREAM_NATIVE_SHA256_ARM64=b32ece31af06440da980b733fb8fefdd1f193439595fda84096f1caaceec543f
-ARG CODEX_LAUNCHER_SHA256=61b0194f3bb6534439c8d26a3ed57d0805f84b884588b761795323eeb92fcf70
-ARG CODEX_FORK_RELEASE=cma-codex-0.165.0-71dd0da24a45
-ARG CODEX_FORK_PACKAGE_SHA256_AMD64=1a2166a21c1c62afa8f3e0eee92f2c72b2b079b9e5a3ac16cc5799bf1f0bc2ce
-ARG CODEX_FORK_PACKAGE_SHA256_ARM64=2c9f9e9b7947ba10b129f8bc7b03596c7a9da0ae77c7a76bed12d2b7e1b809f8
-ARG CODEX_NATIVE_SHA256_AMD64=2e9fa83e46bd4b1fb7c60987e1e8cc9378739d46848eabcd6d6e2044ddd1769f
-ARG CODEX_NATIVE_SHA256_ARM64=9fd08665fe8318bb176c3a7ca12a4713ffb4df523b9c136f96fa10337d6bf082
-ARG CODEX_FORK_CODE_MODE_SHA256_AMD64=f501200448c1d49a4c2aa6479cc37101f5da09e5f0e62189c3550f9ff49901a3
-ARG CODEX_FORK_CODE_MODE_SHA256_ARM64=e9e0f415097706b71ed48e62e43ef05ac6771d9d0c05afe35773b282eb95f401
-ARG CODEX_FORK_BWRAP_SHA256_AMD64=fdedfbcc81efe3509735bfc73c51acc5a2da061ad7f816dd6ad3c332c973166d
-ARG CODEX_FORK_BWRAP_SHA256_ARM64=2ec3517c8fd054be1f9c27a32b79c897fe88017a427d56852df08962dc49ecf3
-ARG CODEX_FORK_RG_SHA256_AMD64=e62198eb19b136b88c330af83647b5a962cb99b6b1f066758568f12de1974849
-ARG CODEX_FORK_RG_SHA256_ARM64=e36d0eb52e70696bdf1781392722e05a21bb91d3b7b762ef5ec20e5df2ec687b
-ARG DESKTOP_CODEX_VERSION=0.165.0
-ARG DESKTOP_CODEX_NATIVE_SHA256_AMD64=2e9fa83e46bd4b1fb7c60987e1e8cc9378739d46848eabcd6d6e2044ddd1769f
-ARG DESKTOP_CODEX_NATIVE_SHA256_ARM64=9fd08665fe8318bb176c3a7ca12a4713ffb4df523b9c136f96fa10337d6bf082
-ARG DESKTOP_CODEX_LAUNCHER_SHA256=61b0194f3bb6534439c8d26a3ed57d0805f84b884588b761795323eeb92fcf70
-ARG CODEX_ACP_VERSION=0.1.0
 # Node is downloaded from upstream and verified against digests recorded here.
 # Both Codex packages are JavaScript launchers for pinned native/runtime code.
 ARG NODE_VERSION=24.19.0
@@ -315,16 +295,6 @@ RUN --mount=type=bind,source=api/crates/layer4-runtime/image/npm,target=/tmp/cma
     --mount=type=bind,source=api/crates/layer4-runtime/image/remove-vendor-examples.py,target=/tmp/remove-vendor-examples.py,readonly \
     sh /tmp/install-npm.sh \
     && python3 -B /tmp/remove-vendor-examples.py npm
-# Install only the supported provider and its ACP bridge. Their package
-# metadata, launcher, bridge source, and architecture-specific native binary
-# are all checked against the reviewed pinned artifacts.
-RUN --mount=type=bind,source=api/crates/layer4-runtime/image/provider,target=/tmp/cma-image-inputs/provider,readonly \
-    --mount=type=bind,source=api/crates/layer4-runtime/image/desktop-provider,target=/tmp/cma-image-inputs/desktop-provider,readonly \
-    --mount=type=bind,source=api/crates/layer4-runtime/image/install-provider.sh,target=/tmp/install-provider.sh,readonly \
-    --mount=type=bind,source=api/crates/layer4-runtime/image/install-codex-package.py,target=/tmp/install-codex-package.py,readonly \
-    sh /tmp/install-provider.sh
-# Execute the verified native binary directly to avoid a Node.js launcher boot on every Agent start.
-ENV CODEX_PATH=/usr/local/bin/codex-native
 # Install the platform CLI from its pinned release and verify the published
 # checksum before placing the binary on PATH.
 RUN set -eux; \
@@ -401,6 +371,38 @@ RUN --mount=type=bind,source=api/crates/layer4-runtime/image/prepare-skill-docs.
     chmod -R a+rX,go-w /usr/share/cma-runtime-home; \
     rm -rf /tmp/baseline-skills /tmp/nyxid-source.tar.gz /tmp/ornn-source.tar.gz
 
+# Provider pins should invalidate only the provider installation and qualification.
+ARG CODEX_VERSION=0.165.0
+ARG CODEX_UPSTREAM_NATIVE_SHA256_AMD64=c06a67fd8ac76508dc78bd99ce20c9f317b8d568beda59485f3f4134df9962d5
+ARG CODEX_UPSTREAM_NATIVE_SHA256_ARM64=b32ece31af06440da980b733fb8fefdd1f193439595fda84096f1caaceec543f
+ARG CODEX_LAUNCHER_SHA256=61b0194f3bb6534439c8d26a3ed57d0805f84b884588b761795323eeb92fcf70
+ARG CODEX_FORK_RELEASE=cma-codex-0.165.0-71dd0da24a45
+ARG CODEX_FORK_PACKAGE_SHA256_AMD64=1a2166a21c1c62afa8f3e0eee92f2c72b2b079b9e5a3ac16cc5799bf1f0bc2ce
+ARG CODEX_FORK_PACKAGE_SHA256_ARM64=2c9f9e9b7947ba10b129f8bc7b03596c7a9da0ae77c7a76bed12d2b7e1b809f8
+ARG CODEX_NATIVE_SHA256_AMD64=2e9fa83e46bd4b1fb7c60987e1e8cc9378739d46848eabcd6d6e2044ddd1769f
+ARG CODEX_NATIVE_SHA256_ARM64=9fd08665fe8318bb176c3a7ca12a4713ffb4df523b9c136f96fa10337d6bf082
+ARG CODEX_FORK_CODE_MODE_SHA256_AMD64=f501200448c1d49a4c2aa6479cc37101f5da09e5f0e62189c3550f9ff49901a3
+ARG CODEX_FORK_CODE_MODE_SHA256_ARM64=e9e0f415097706b71ed48e62e43ef05ac6771d9d0c05afe35773b282eb95f401
+ARG CODEX_FORK_BWRAP_SHA256_AMD64=fdedfbcc81efe3509735bfc73c51acc5a2da061ad7f816dd6ad3c332c973166d
+ARG CODEX_FORK_BWRAP_SHA256_ARM64=2ec3517c8fd054be1f9c27a32b79c897fe88017a427d56852df08962dc49ecf3
+ARG CODEX_FORK_RG_SHA256_AMD64=e62198eb19b136b88c330af83647b5a962cb99b6b1f066758568f12de1974849
+ARG CODEX_FORK_RG_SHA256_ARM64=e36d0eb52e70696bdf1781392722e05a21bb91d3b7b762ef5ec20e5df2ec687b
+ARG DESKTOP_CODEX_VERSION=0.165.0
+ARG DESKTOP_CODEX_NATIVE_SHA256_AMD64=2e9fa83e46bd4b1fb7c60987e1e8cc9378739d46848eabcd6d6e2044ddd1769f
+ARG DESKTOP_CODEX_NATIVE_SHA256_ARM64=9fd08665fe8318bb176c3a7ca12a4713ffb4df523b9c136f96fa10337d6bf082
+ARG DESKTOP_CODEX_LAUNCHER_SHA256=61b0194f3bb6534439c8d26a3ed57d0805f84b884588b761795323eeb92fcf70
+ARG CODEX_ACP_VERSION=0.1.0
+# Install only the supported provider and its ACP bridge. Their package
+# metadata, launcher, bridge source, and architecture-specific native binary
+# are all checked against the reviewed pinned artifacts.
+RUN --mount=type=bind,source=api/crates/layer4-runtime/image/provider,target=/tmp/cma-image-inputs/provider,readonly \
+    --mount=type=bind,source=api/crates/layer4-runtime/image/desktop-provider,target=/tmp/cma-image-inputs/desktop-provider,readonly \
+    --mount=type=bind,source=api/crates/layer4-runtime/image/install-provider.sh,target=/tmp/install-provider.sh,readonly \
+    --mount=type=bind,source=api/crates/layer4-runtime/image/install-codex-package.py,target=/tmp/install-codex-package.py,readonly \
+    sh /tmp/install-provider.sh
+# Execute the verified native binary directly to avoid a Node.js launcher boot on every Agent start.
+ENV CODEX_PATH=/usr/local/bin/codex-native
+
 # Native SandboxTemplates use this same image as a non-root init container:
 # --initialize-home-tree /mnt/cma-home seeds home/cma and creates home/.codex;
 # home mounts at /home, with separate persistent state/transfer directories.
@@ -443,12 +445,13 @@ RUN --mount=type=bind,source=api/crates/layer3-adapter/src/codex,target=/tmp/cma
     && mkdir /out && printf 'qualified\n' > /out/qualification
 
 FROM runtime-tools AS runtime-tool-payload
-RUN mkdir -p /payload/usr/share /payload/usr /payload/etc \
+RUN --mount=type=bind,source=api/crates/layer4-runtime/image/split-provider-layers.sh,target=/tmp/split-provider-layers.sh,readonly \
+    mkdir -p /payload/usr/share /payload/usr /payload/etc \
     && cp -a /usr/local /payload/usr/ \
     && cp -a /usr/share/cma-runtime-home /payload/usr/share/ \
     && cp -a /home /payload/ \
     && if [ -d /etc/codex ]; then cp -a /etc/codex /payload/etc/; fi \
-    && find /payload -exec touch -h -d '@0' '{}' +
+    && sh /tmp/split-provider-layers.sh
 
 FROM runtime-system AS runtime-refreshed
 # Refresh OS files independently of the pinned tool payload; unchanged tool
@@ -491,6 +494,8 @@ RUN --mount=type=bind,from=runtime-qualification,source=/out/qualification,targe
 FROM runtime-refreshed AS runtime
 COPY --chmod=0755 api/crates/layer4-runtime/image/initialize-machine-id.py /usr/local/libexec/cma/initialize-sandbox
 COPY --link --from=runtime-tool-payload /payload/ /
+COPY --link --from=runtime-tool-payload /provider-support/ /
+COPY --link --from=runtime-tool-payload /provider-native/ /
 # Validate the base and the application payload separately; the final copy
 # assembles only checked files and keeps application edits in the last layer.
 RUN --mount=type=bind,source=api/crates/layer4-runtime/image/assert-no-private-keyrings.py,target=/tmp/assert-no-private-keyrings.py,readonly \
@@ -550,7 +555,8 @@ COPY api/crates/layer4-runtime/src/omarchy/build-hyprland.sh api/crates/layer4-r
 RUN --mount=type=bind,from=omarchy-bootstrap,source=/arch-openssl-cli,target=/run/cma-openssl-cli,readonly --mount=type=bind,from=omarchy-packages,source=/bundle,target=/run/cma-omarchy-packages,readonly bash /tmp/install-omarchy.sh "${ARCH_SNAPSHOT}" && sh /tmp/install-arch-openssl-cli.sh /run/cma-openssl-cli / && python -B /tmp/normalize-machine-id.py && python -B /tmp/assert-no-private-keyrings.py && rm /tmp/install-arch-openssl-cli.sh /tmp/assert-no-private-keyrings.py /tmp/normalize-machine-id.py /tmp/normalize-omarchy.py /tmp/install-omarchy.sh /tmp/secure-omarchy-tools.sh /tmp/build-graphics.sh /tmp/build-hyprland.sh /tmp/shm-allocator.hpp /tmp/wlroots-vkms.patch /tmp/aquamarine-fullscreen.patch /tmp/aquamarine-shm.patch /tmp/hyprland-shm.patch
 FROM omarchy-cma AS omarchy-tool-payload
 USER 0
-RUN mkdir -p /payload/usr/share /payload/usr/local/share /payload/etc \
+RUN --mount=type=bind,source=api/crates/layer4-runtime/image/split-provider-layers.sh,target=/tmp/split-provider-layers.sh,readonly \
+    mkdir -p /payload/usr/share /payload/usr/local/share /payload/etc \
     && cp -a /usr/local/bin /usr/local/lib /payload/usr/local/ \
     && cp -a /usr/local/share/cma-agent-home-template /payload/usr/local/share/ \
     && rm -f /payload/usr/local/bin/layer4-runtime /payload/usr/local/bin/codex-acp \
@@ -558,7 +564,7 @@ RUN mkdir -p /payload/usr/share /payload/usr/local/share /payload/etc \
         /payload/usr/local/bin/cma-desktop-browser /payload/usr/local/bin/cma-desktop-session \
     && cp -a /usr/share/cma-runtime-home /payload/usr/share/ \
     && cp -a /etc/codex /payload/etc/ \
-    && find /payload -exec touch -h -d '@0' '{}' +
+    && sh /tmp/split-provider-layers.sh
 FROM runtime-application AS omarchy-application
 COPY --chmod=0755 api/crates/layer4-runtime/src/omarchy/initialize-keyring.py /payload/usr/local/libexec/cma/initialize-sandbox
 COPY api/crates/layer4-runtime/src/omarchy/pacman-user.conf /payload/usr/share/cma-omarchy/pacman-user.conf
@@ -574,6 +580,8 @@ RUN --mount=type=bind,source=api/crates/layer4-runtime/image/assert-no-private-k
     && find /payload -exec touch -h -d '@0' '{}' +
 FROM omarchy-dependencies AS omarchy
 COPY --link --from=omarchy-tool-payload /payload/ /
+COPY --link --from=omarchy-tool-payload /provider-support/ /
+COPY --link --from=omarchy-tool-payload /provider-native/ /
 RUN --mount=type=bind,source=api/crates/layer4-runtime/image/assert-no-private-keyrings.py,target=/tmp/assert-no-private-keyrings.py,readonly \
     groupadd --gid 10001 cma \
     && useradd --no-log-init --create-home --uid 10001 --gid 10001 --shell /bin/bash cma \

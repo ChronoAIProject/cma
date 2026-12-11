@@ -78,6 +78,16 @@ class RuntimeLayerInputsTests(unittest.TestCase):
             self.assertIn("api", sources)
             self.assertIn("api/crates/layer4-runtime/src/browser/command.cjs", sources)
 
+    def test_provider_payloads_ship_in_independent_layers_on_both_runtimes(self):
+        root = Path(__file__).resolve().parents[3]
+        recipe = (root / "api/crates/layer4-runtime/Dockerfile").read_text()
+        for stage, variant in (("runtime-refreshed", "runtime"), ("omarchy-dependencies", "omarchy")):
+            final = recipe.split(f"FROM {stage} AS {variant}\n")[1].split("\nFROM ", 1)[0]
+            copies = [value for op, value in instructions(final)
+                      if op == "COPY" and f"--from={variant}-tool-payload " in value]
+            self.assertEqual(copies, [f"--link --from={variant}-tool-payload /{tree}/ /"
+                                      for tree in ("payload", "provider-support", "provider-native")])
+
     def test_tool_manifests_lock_the_reviewed_versions_and_transitive_payloads(self):
         root = Path(__file__).resolve().parents[3] / "api/crates/layer4-runtime/image"
         for variant in ("provider", "desktop-provider", "npm"):
