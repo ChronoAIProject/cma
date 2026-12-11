@@ -125,7 +125,7 @@ fn mongo_unavailable(error: mongodb::error::Error) -> SandboxStoreError {
 }
 
 #[cfg(test)]
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Authority {
     pub(super) request: PageRequest,
     pub(super) items: BTreeMap<SandboxId, Sandbox>,

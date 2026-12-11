@@ -12,6 +12,7 @@ enum Report {
         boot_id: &'static str,
         credential_ready: bool,
     },
+    StalledFirstObservation,
     Unavailable,
     Missing,
     NoStatus,
@@ -35,7 +36,7 @@ impl SandboxAdapter for RestartAdapter {
         &self,
         request: &RuntimeAdoptionRequest,
     ) -> layer3_adapter::Result<Option<RuntimeInspection>> {
-        self.inspections.fetch_add(1, Ordering::SeqCst);
+        let inspected = self.inspections.fetch_add(1, Ordering::SeqCst);
         let concurrent = self.concurrent_loss.lock().unwrap().take();
         if let Some((store, loss)) = concurrent {
             assert_eq!(
@@ -44,6 +45,10 @@ impl SandboxAdapter for RestartAdapter {
             );
         }
         let (boot_id, credential_ready) = match self.report {
+            Report::StalledFirstObservation if inspected == 0 => {
+                return std::future::pending().await
+            }
+            Report::StalledFirstObservation => (RECORDED_BOOT, true),
             Report::Unavailable => {
                 return Err(layer3_adapter::AdapterError::Unavailable(
                     "provider read failed".into(),
@@ -523,5 +528,38 @@ async fn loss_conflicts_defer_the_binding_and_allow_the_page_to_settle() {
         assert_eq!(fixture.stored().await, fixture.row);
         assert!(fixture.wakes().is_empty());
         assert_eq!(fixture.hold_reasons(), [HoldReason::Raced]);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn provider_deadline_and_page_cancellation_preserve_the_binding_for_retry() {
+    for cancel_page in [false, true] {
+        let fixture = routed(recorded_active(0), Report::StalledFirstObservation).await;
+        if cancel_page {
+            assert!(tokio::time::timeout(Duration::from_secs(1), fixture.page())
+                .await
+                .is_err());
+        } else {
+            assert!(matches!(
+                fixture.page().await,
+                Err(SandboxStoreError::Unavailable(_))
+            ));
+        }
+        assert!(fixture.reconciler.binding_is_held(&fixture.row.id));
+        assert_eq!(fixture.stored().await, fixture.row);
+        assert!(matches!(
+            fixture.page().await.unwrap(),
+            StartupPage::Settled { next: None }
+        ));
+        assert_eq!(fixture.adapter.inspections.load(Ordering::SeqCst), 1);
+        tokio::time::advance(Duration::from_secs(30)).await;
+        assert!(matches!(
+            fixture.page().await.unwrap(),
+            StartupPage::Settled { next: None }
+        ));
+        assert_eq!(fixture.adapter.inspections.load(Ordering::SeqCst), 2);
+        assert!(!fixture.reconciler.binding_is_held(&fixture.row.id));
+        assert_eq!(fixture.stored().await, fixture.row);
+        assert!(fixture.wakes().is_empty());
     }
 }

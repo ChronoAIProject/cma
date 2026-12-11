@@ -118,40 +118,6 @@ async fn binding_failures_back_off_across_sweeps_and_success_resets_attempts() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn timeout_and_cancellation_hold_the_row_but_release_the_cursor() {
-    for cancel in [false, true] {
-        let (store, reconciler) = setup(2, Duration::ZERO).await;
-        store.fail("get", "sbx_000", Failure::Deadline);
-        let started = Instant::now();
-        if cancel {
-            assert!(tokio::time::timeout(
-                Duration::from_secs(1),
-                reconciler.run_due(SystemTime::now())
-            )
-            .await
-            .is_err());
-            assert_eq!(started.elapsed(), Duration::from_secs(1));
-        }
-        complete(&reconciler).await;
-        if !cancel {
-            assert_eq!(started.elapsed(), OPERATION);
-        }
-        assert!(reconciler.binding_holds.contains("sbx_000"));
-        // One binding read each, then one manual-update reread of the
-        // candidate that is not held. The held row is never revisited.
-        assert_eq!(store.keys("get"), ["sbx_000", "sbx_001", "sbx_001"]);
-        assert_eq!(store.keys("pause"), ["sbx_001"]);
-        // The interval begins at completion, not at the start of slow I/O.
-        tokio::time::advance(Duration::from_secs(29)).await;
-        complete(&reconciler).await;
-        assert!(reconciler.binding_holds.contains("sbx_000"));
-        tokio::time::advance(Duration::from_secs(1)).await;
-        complete(&reconciler).await;
-        assert!(!reconciler.binding_holds.contains("sbx_000"));
-    }
-}
-
-#[tokio::test(start_paused = true)]
 async fn held_binding_retains_foreign_handle_and_home_owner_while_other_orphans_are_reclaimed() {
     let (store, reconciler) = setup(2, Duration::ZERO).await;
     let runtime = reconciler
@@ -183,11 +149,20 @@ async fn held_binding_retains_foreign_handle_and_home_owner_while_other_orphans_
     store.inner.save_sandbox(1, held.clone()).await.unwrap();
     complete(&reconciler).await;
     assert!(reconciler.binding_holds.contains("sbx_000"));
-    assert!(reconciler.binding_holds.contains("sbx_foreign"));
+    let remaining = reconciler.adapter.runtime_inventory().await.unwrap();
+    let owned = remaining.iter().find(|row| row.handle == runtime).unwrap();
+    assert!(reconciler.binding_holds.protects_runtime(owned));
+    let custody = BindingResources::from_global_authority([&held], &remaining);
+    let mut aliased_home =
+        crate::sandbox::reconciliation::startup::targets::inventory_fixture::Homes::new(
+            "foreign", 1,
+        )
+        .rows
+        .remove(0);
+    aliased_home.request.sandbox_id = owned.sandbox_id.clone();
+    assert!(custody.protects_home(&aliased_home));
     assert_eq!(store.inner.get_sandbox(&held.id).await.unwrap(), Some(held));
     assert!(!store.keys("runtime_fence").contains(&"sbx_foreign".into()));
-    let remaining = reconciler.adapter.runtime_inventory().await.unwrap();
-    assert!(remaining.iter().any(|r| r.handle == runtime));
     assert!(!remaining.iter().any(|r| r.handle == orphan));
     assert_eq!(store.keys("pause"), ["sbx_001"]);
 }
@@ -230,12 +205,16 @@ async fn each_ambiguous_binding_protects_its_runtime_owner() {
         expected.push(row);
     }
     complete(&reconciler).await;
-    assert_eq!(store.keys("get"), ["sbx_000", "sbx_001"]);
-    assert!(reconciler.binding_holds.contains("sbx_foreign"));
+    // Both observed leases and both saved maintenance candidates were read.
     assert_eq!(
-        reconciler.adapter.runtime_inventory().await.unwrap().len(),
-        2
+        store.keys("get"),
+        ["sbx_000", "sbx_001", "sbx_000", "sbx_001"]
     );
+    let remaining = reconciler.adapter.runtime_inventory().await.unwrap();
+    assert_eq!(remaining.len(), 2);
+    assert!(remaining
+        .iter()
+        .all(|row| reconciler.binding_holds.protects_runtime(row)));
     assert!(store.keys("runtime_fence").is_empty());
     assert!(store.keys("pause").is_empty());
     for row in expected {
@@ -261,11 +240,14 @@ async fn terminal_retired_sandboxes_skip_binding_rereads_while_live_rows_reconci
 }
 
 #[tokio::test(start_paused = true)]
-async fn retired_sandbox_with_hold_or_live_runtime_rereads_and_clears_hold() {
+async fn retired_sandbox_clears_its_hold_and_reclaims_an_orphan_runtime() {
     let (store, reconciler) = setup(2, Duration::ZERO).await;
-    // Sweep 1 fails sbx_000, creating a local binding hold.
-    store.fail("get", "sbx_000", Failure::Unavailable);
-    complete(&reconciler).await;
+    // A held row retires before the next page.
+    reconciler
+        .binding_holds
+        .begin(&sandbox(0), &[])
+        .unwrap()
+        .unavailable();
     assert!(reconciler.binding_is_held(&SandboxId("sbx_000".into())));
 
     // Both sandboxes retire before sweep 2; sbx_001 still has an orphan provider runtime.
@@ -287,8 +269,7 @@ async fn retired_sandbox_with_hold_or_live_runtime_rereads_and_clears_hold() {
         .await
         .unwrap();
 
-    // Sweep 2 (after backoff) still rereads sbx_000 (held) and sbx_001 (orphan runtime),
-    // clears sbx_000's hold, and reclaims sbx_001's orphan runtime.
+    // The next sweep clears the terminal row's hold and reclaims the orphan.
     tokio::time::advance(Duration::from_secs(30)).await;
     complete(&reconciler).await;
     assert!(!reconciler.binding_is_held(&SandboxId("sbx_000".into())));
@@ -299,21 +280,9 @@ async fn retired_sandbox_with_hold_or_live_runtime_rereads_and_clears_hold() {
         .unwrap()
         .iter()
         .all(|observed| observed.handle != orphan));
-    let gets_after_sweep2 = store.keys("get");
-    assert_eq!(
-        gets_after_sweep2
-            .iter()
-            .filter(|id| id.as_str() == "sbx_000")
-            .count(),
-        2
-    );
-    assert!(
-        gets_after_sweep2
-            .iter()
-            .filter(|id| id.as_str() == "sbx_001")
-            .count()
-            >= 2
-    );
+    // The terminal binding is settled from its page snapshot. The orphan's
+    // physical removal still needs a fresh read of its durable owner.
+    assert_eq!(store.keys("get"), ["sbx_001"]);
 
     // Sweep 3 performs zero get_sandbox rereads for either settled retired sandbox.
     let before_sweep3 = store.keys("get").len();

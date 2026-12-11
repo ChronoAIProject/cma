@@ -200,10 +200,15 @@ impl Sweep {
                         .sandbox_runtime_authority(&self.authority.request)
                         .await?;
                     let count = page.items.len() as u64;
-                    if self.authority.accept(page)? {
-                        for row in self.authority.items.values() {
+                    if page.next.is_none() {
+                        // Commit the final discovery page only once all its binding
+                        // work has settled. Cancellation must leave the cursor retryable.
+                        let mut authority = self.authority.clone();
+                        authority.accept(page)?;
+                        for row in authority.items.values() {
                             reconciler.exercise_scoped_candidate(row).await?;
                         }
+                        self.authority = authority;
                         self.orphan_custody = Some(OrphanCustody::from_authority(
                             &self.authority,
                             &self.inventory,
@@ -213,6 +218,8 @@ impl Sweep {
                         } else {
                             Phase::Runtimes
                         };
+                    } else {
+                        self.authority.accept(page)?;
                     }
                     return Ok(count);
                 }

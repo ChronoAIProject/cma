@@ -1,5 +1,44 @@
 use super::*;
 
+async fn setup_with_bound_candidate(
+    count: usize,
+) -> (std::sync::Arc<fixtures::Store>, SandboxReconciler) {
+    use crate::sandbox::reconciliation::startup::targets::inventory_fixture::Homes;
+    use layer2_core::sandbox::RuntimeBinding;
+    use layer3_adapter::{
+        codex::{CodexAdapter, CodexSandboxSpec},
+        HomeVolumeStore,
+    };
+
+    let (store, mut reconciler) = setup(count, Duration::ZERO).await;
+    let mut row = sandbox(0);
+    let mut home = policy_tests::active(0, false).lifecycle.home.unwrap();
+    let mut homes = Homes::new("bound", 0);
+    home.request.scope = homes.allocation_scope();
+    home.receipt.as_mut().unwrap().request_sha256 = home.request.computed_sha256();
+    homes.rows.push(home.attachment().unwrap());
+    row.lifecycle.home = Some(home);
+    let config = CodexSandboxSpec::default();
+    let image = config.deployment.image.uri.clone();
+    let (adapter, _) = CodexAdapter::in_memory(config);
+    reconciler.adapter = std::sync::Arc::new(adapter.with_home_volumes(std::sync::Arc::new(homes)));
+    let spec = crate::sandbox::runtime_mapping::sandbox_spec(&row, "test").unwrap();
+    let handle = reconciler.adapter.provision(&spec).await.unwrap();
+    let status = reconciler.adapter.runtime_status(&handle).await.unwrap();
+    row.lifecycle.runtime_generation_high_water = status.generation;
+    row.runtime = Some(RuntimeBinding {
+        runtime_id: handle.0,
+        runtime_version: image,
+        provision_generation: Some(status.generation),
+        boot_id: Some(status.boot_id),
+        bound_at: row.updated_at.clone(),
+    });
+    row.revision += 1;
+    row.validate().unwrap();
+    store.inner.save_sandbox(1, row).await.unwrap();
+    (store, reconciler)
+}
+
 // Derived from the reviewer's two 100-minute starvation probes. Assert bounded
 // recovery while the tail remains faulty, without granting orphan reclamation.
 #[tokio::test(start_paused = true)]
@@ -8,7 +47,7 @@ async fn due_binding_recovers_within_four_slices_despite_a_persistent_tail_failu
         ("runtime_fence", "sbx_orphan_probe", Phase::Runtimes),
         ("pause", "sbx_001", Phase::IdlePause),
     ] {
-        let (store, reconciler) = setup(2, Duration::ZERO).await;
+        let (store, reconciler) = setup_with_bound_candidate(2).await;
         let orphan = if phase == "runtime_fence" {
             Some(
                 reconciler
@@ -33,6 +72,11 @@ async fn due_binding_recovers_within_four_slices_despite_a_persistent_tail_failu
         assert!(reconciler.binding_holds.contains("sbx_000"));
         for invocation in 1..=20 {
             tokio::time::advance(Duration::from_secs(300)).await;
+            let reads_before = store
+                .keys("get")
+                .iter()
+                .filter(|id| *id == "sbx_000")
+                .count();
             store.fail(phase, key, Failure::Unavailable);
             reach_tail_failure(&reconciler).await;
             assert_eq!(
@@ -48,13 +92,17 @@ async fn due_binding_recovers_within_four_slices_despite_a_persistent_tail_failu
             );
             if invocation >= 2 {
                 assert!(!reconciler.binding_holds.contains("sbx_000"));
+                // Scoped processing reads the binding lease, then fences publication.
+                // A completed pass must inspect the bound candidate on every refresh.
                 assert_eq!(
                     store
                         .keys("get")
                         .iter()
                         .filter(|id| *id == "sbx_000")
-                        .count(),
-                    invocation
+                        .count()
+                        - reads_before,
+                    2,
+                    "refresh {invocation} must read the lease and fence publication"
                 );
             }
             if let Some(orphan) = &orphan {
@@ -108,7 +156,7 @@ async fn incomplete_refresh_authority_keeps_the_uncertain_cleanup_item_retained(
 
 #[tokio::test(start_paused = true)]
 async fn cancellation_during_refresh_retains_both_cursors_and_binding_protection() {
-    let (store, reconciler) = setup(2, Duration::ZERO).await;
+    let (store, reconciler) = setup_with_bound_candidate(2).await;
     store.fail("pause", "sbx_001", Failure::Unavailable);
     assert!(reconciler.run_due(SystemTime::now()).await.is_err());
     store.fail("get", "sbx_000", Failure::Deadline);
@@ -151,7 +199,7 @@ async fn cancellation_during_refresh_retains_both_cursors_and_binding_protection
 #[tokio::test(start_paused = true)]
 async fn a_new_hold_during_refresh_blocks_each_retained_admission_boundary() {
     for phase in [Phase::Profiles, Phase::ManualUpdate, Phase::IdlePause] {
-        let (store, reconciler) = setup(1, Duration::ZERO).await;
+        let (store, reconciler) = setup_with_bound_candidate(1).await;
         // Retain a candidate between its profile/update/pause stages.
         *reconciler.progress.lock().await = Some(Progress {
             sweep: Sweep {
@@ -164,9 +212,16 @@ async fn a_new_hold_during_refresh_blocks_each_retained_admission_boundary() {
             ..Default::default()
         });
         store.fail("get", "sbx_000", Failure::Unavailable);
+        assert!(matches!(
+            reconciler.run_due(SystemTime::now()).await,
+            Err(SandboxStoreError::Unavailable(_))
+        ));
         complete(&reconciler).await;
         assert!(reconciler.binding_holds.contains("sbx_000"));
-        assert_eq!(store.keys("get"), ["sbx_000"]);
+        // A hold on this Sandbox alone still permits a manual-update lookup.
+        let expected_reads = if phase == Phase::IdlePause { 1 } else { 2 };
+        assert_eq!(store.keys("get"), vec!["sbx_000"; expected_reads]);
+        assert!(store.keys("rotation_scheduled").is_empty());
         assert!(store.keys("pause").is_empty());
     }
 }
@@ -200,8 +255,7 @@ async fn a_refresh_that_exhausts_the_slice_still_gives_the_tail_its_next_opportu
     );
 }
 
-// A due slow binding now reserves a separate empty slice before the retained
-// tail resumes. The same tail must still be reached within a fixed bound.
+// A retained cleanup item must be reached within four bounded slices.
 async fn reach_tail_failure(reconciler: &SandboxReconciler) {
     for _ in 0..4 {
         let started = Instant::now();

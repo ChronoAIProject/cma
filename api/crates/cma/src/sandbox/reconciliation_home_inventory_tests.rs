@@ -88,6 +88,7 @@ async fn resumed_home_cleanup_rechecks_newly_published_ownership() {
     store.fail("get", &home.request.sandbox_id, Failure::Deadline);
     assert!(reconciler.run_due(SystemTime::now()).await.is_err());
     assert!(local.removed.lock().unwrap().is_empty());
+    let before_publication = store.keys("get").len();
     let mut owned = sandbox(0);
     owned.id = SandboxId(home.request.sandbox_id.clone());
     owned.lifecycle.home = Some(Box::new(layer2_core::sandbox::SandboxHome {
@@ -102,12 +103,9 @@ async fn resumed_home_cleanup_rechecks_newly_published_ownership() {
     assert!(local.removed.lock().unwrap().is_empty());
     assert_eq!(*local.calls.lock().unwrap(), [0]);
     assert_eq!(
-        store.keys("get"),
-        [
-            home.request.sandbox_id.clone(),
-            home.request.sandbox_id.clone(),
-            home.request.sandbox_id.clone()
-        ]
+        &store.keys("get")[before_publication..],
+        std::slice::from_ref(&home.request.sandbox_id),
+        "resumed cleanup must reread the owner after publication"
     );
 }
 
@@ -119,19 +117,34 @@ async fn held_binding_keeps_its_home_while_independent_orphan_cleanup_continues(
     let mut held = sandbox(0);
     held.id = SandboxId(local.rows[0].request.sandbox_id.clone());
     store.inner.create_sandbox(held.clone()).await.unwrap();
-    store.fail("get", held.id.as_str(), Failure::Unavailable);
-    complete(&reconciler).await;
+    reconciler
+        .binding_holds
+        .begin(&held, &[])
+        .unwrap()
+        .unavailable();
+    let lease = OrphanLease {
+        member_instance_id: "fixture-manager".into(),
+        placement_revision: 1,
+        fence: 1,
+    };
+    let authority = ConfirmedLeader(Mutex::new(Some(lease.clone())));
+    let mut inventory = HomeInventory::new(lease, Default::default());
+    let mut settled = false;
+    for _ in 0..20 {
+        if inventory.advance(&reconciler, &authority).await.unwrap() == HomeInventoryStep::Complete
+        {
+            settled = true;
+            break;
+        }
+    }
+    assert!(settled, "independent home cleanup must complete");
+    assert!(
+        !store.keys("get").iter().any(|id| id == held.id.as_str()),
+        "the held home must be protected before cleanup reads its owner"
+    );
     assert_eq!(
         local.removed.lock().unwrap().as_slice(),
         std::slice::from_ref(&local.rows[1].request.volume_id)
-    );
-    assert_eq!(
-        store
-            .keys("get")
-            .iter()
-            .filter(|id| *id == held.id.as_str())
-            .count(),
-        1
     );
     assert!(reconciler.binding_holds.contains(held.id.as_str()));
 }

@@ -483,8 +483,9 @@ pub(in crate::sandbox::reconciliation) mod inventory_fixture {
         ) -> layer3_adapter::Result<HomeVolumeReceipt> {
             unreachable!()
         }
-        async fn verify(&self, _: &HomeVolumeAttachment) -> layer3_adapter::Result<()> {
-            unreachable!()
+        async fn verify(&self, attachment: &HomeVolumeAttachment) -> layer3_adapter::Result<()> {
+            assert!(self.rows.contains(attachment));
+            Ok(())
         }
         async fn remove(
             &self,
