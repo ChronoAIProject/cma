@@ -29,6 +29,9 @@ use std::{
     },
 };
 
+#[path = "cross_replica_file_tests.rs"]
+mod files;
+
 const HANDLE: &str = "agent-sandbox:member:sandbox-uid";
 const BOOT: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
@@ -146,6 +149,11 @@ struct ReceiverState {
     volume: Value,
     pods: Value,
     ready_probes: AtomicUsize,
+    assignments: AtomicUsize,
+    assigned: std::sync::OnceLock<layer3_adapter::runtime_bootstrap::RuntimeBootstrapReceipt>,
+    replay_started: tokio::sync::Notify,
+    reply_to_replay: tokio::sync::Notify,
+    file_lists: AtomicUsize,
 }
 
 impl NativeReceiver {
@@ -214,7 +222,7 @@ impl NativeReceiver {
             pods: json!({
                 "apiVersion":"v1", "kind":"PodList", "metadata":{"resourceVersion":"8"},
                 "items":[{
-                    "metadata":{"name":"member-pod", "namespace":"fixture", "uid":"pod-uid",
+                    "metadata":{"name":"member", "namespace":"fixture", "uid":"pod-uid",
                         "labels":{"cma/control-plane":"fixture", "agents.x-k8s.io/sandbox-name-hash":sandbox_name_hash()},
                         "ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1", "kind":"Sandbox",
                             "name":"member", "uid":"sandbox-uid", "controller":true}]},
@@ -226,6 +234,11 @@ impl NativeReceiver {
                 }]
             }),
             ready_probes: AtomicUsize::new(0),
+            assignments: AtomicUsize::new(0),
+            assigned: Default::default(),
+            replay_started: Default::default(),
+            reply_to_replay: Default::default(),
+            file_lists: AtomicUsize::new(0),
         });
         let router =
             Router::new()
@@ -253,15 +266,16 @@ impl NativeReceiver {
                     }),
                 )
                 .route(
-                    "/api/v1/namespaces/fixture/pods/member-pod",
+                    "/api/v1/namespaces/fixture/pods/member",
                     get(|State(state): State<Arc<ReceiverState>>| async move {
                         Json(state.pods["items"][0].clone())
                     }),
                 )
                 .route(
-                    "/api/v1/namespaces/fixture/pods/member-pod/portforward",
+                    "/api/v1/namespaces/fixture/pods/member/portforward",
                     get(portforward),
                 )
+                .route("/api/v1/namespaces/fixture/pods/member/exec", get(files::assign))
                 .with_state(state.clone());
         let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         Self {
@@ -273,27 +287,30 @@ impl NativeReceiver {
     }
 
     fn client(address: SocketAddr) -> AgentSandboxClient {
-        AgentSandboxClient::new(
-            kube::Client::try_from(kube::Config::new(
-                format!("http://{address}").parse().unwrap(),
-            ))
-            .unwrap(),
-            AgentSandboxConfig {
-                namespace: "fixture".into(),
-                deployment: "fixture".into(),
-                runtime_class: None,
-                service_account: "runtime".into(),
-                image_pull_secrets: vec![],
-                template_network_policy: None,
-                template_fs_group_change_policy: None,
-                native_claim_guard_enabled: false,
-                native_resume_placement_enabled: false,
-                runtime_startup_breaker_enabled: false,
-                control_key: "fixture".repeat(8),
-            },
-            "fixture",
-        )
+        AgentSandboxClient::new(Self::kube(address), Self::config(), "fixture").unwrap()
+    }
+
+    fn kube(address: SocketAddr) -> kube::Client {
+        kube::Client::try_from(kube::Config::new(
+            format!("http://{address}").parse().unwrap(),
+        ))
         .unwrap()
+    }
+
+    fn config() -> AgentSandboxConfig {
+        AgentSandboxConfig {
+            namespace: "fixture".into(),
+            deployment: "fixture".into(),
+            runtime_class: None,
+            service_account: "runtime".into(),
+            image_pull_secrets: vec![],
+            template_network_policy: None,
+            template_fs_group_change_policy: None,
+            native_claim_guard_enabled: false,
+            native_resume_placement_enabled: false,
+            runtime_startup_breaker_enabled: false,
+            control_key: "fixture".repeat(8),
+        }
     }
 
     fn replica(&self) -> (Arc<CodexAdapter>, Arc<ProviderHostedControlTransport>) {
@@ -307,13 +324,23 @@ impl NativeReceiver {
         );
         let backend = AgentSandboxBackend::new(client, transport.clone());
         (
-            Arc::new(CodexAdapter::with_backend(
-                backend,
-                CodexSandboxSpec {
-                    deployment: self.deployment.clone(),
-                    ..Default::default()
-                },
-            )),
+            Arc::new(
+                CodexAdapter::with_backend(
+                    backend,
+                    CodexSandboxSpec {
+                        deployment: self.deployment.clone(),
+                        ..Default::default()
+                    },
+                )
+                .with_home_volumes(Arc::new(
+                    layer3_adapter::agent_sandbox::NativeHomeVolumes::new(
+                        Self::kube(self.address),
+                        Self::config(),
+                        "fixture",
+                    )
+                    .unwrap(),
+                )),
+            ),
             transport,
         )
     }
@@ -363,19 +390,27 @@ async fn ready_response(mut socket: WebSocket, state: Arc<ReceiverState>) {
     } else {
         assert!(head.starts_with("POST /runtime/control "));
         use layer3_adapter::wire::{RequestFrame, ResponseFrame};
-        let RequestFrame::RuntimeStatus(status) = serde_json::from_slice(body).unwrap() else {
-            panic!("expected a read-only RuntimeStatus request");
-        };
-        let annotations = &state.sandbox["metadata"]["annotations"];
-        assert_eq!(annotations["cma/sandbox"], status.sandbox_id);
-        assert_eq!(annotations["cma/home-identity"], status.home_identity);
-        assert_eq!(status.generation, 1);
-        let reply = serde_json::from_value(json!({
+        let frame = serde_json::from_slice(body).unwrap();
+        let response = match frame {
+            RequestFrame::ListAgentFiles(request) => {
+                state.file_lists.fetch_add(1, Ordering::SeqCst);
+                files::list_marker(&request)
+            }
+            RequestFrame::RuntimeStatus(status) => {
+                let annotations = &state.sandbox["metadata"]["annotations"];
+                assert_eq!(annotations["cma/sandbox"], status.sandbox_id);
+                assert_eq!(annotations["cma/home-identity"], status.home_identity);
+                assert_eq!(status.generation, 1);
+                let reply = serde_json::from_value(json!({
             "sandbox_id":status.sandbox_id, "generation":status.generation, "home_identity":status.home_identity,
-            "boot_id":BOOT, "installation_ready":true, "credential_ready":true,
+            "boot_id":BOOT, "agent_filesystem":true, "installation_ready":true, "credential_ready":true,
             "restore_pending":false, "agent_processes":1
         })).unwrap();
-        serde_json::to_string(&ResponseFrame::RuntimeStatus(reply)).unwrap()
+                ResponseFrame::RuntimeStatus(reply)
+            }
+            _ => panic!("unexpected receiver operation"),
+        };
+        serde_json::to_string(&response).unwrap()
     };
     let wire = format!(
         "HTTP/1.1 200 OK\r\n{}: application/json\r\n{}: {}\r\nConnection: close\r\n\r\n{body}",
