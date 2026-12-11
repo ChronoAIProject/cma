@@ -12,6 +12,7 @@ afterEach(() => invalidateToasts({}));
 
 const sentinel = '02468ace13579bdf02468ace13579bdf';
 const rawError = 'SYNTHETIC_RAW_ERROR: upstream deletion failed';
+const protocolName = 'Preference-Applied';
 const requests: DeletionRequest[] = [
   { action: { kind: 'delete_sandbox', sandboxId: sentinel }, key: 'first', accepted: true },
   { action: { kind: 'delete_agent', agentId: 'task' }, key: 'second', accepted: false },
@@ -23,6 +24,7 @@ it.each([
   ['ID only', sentinel, 'Sandbox 1'],
   ['raw error only', rawError, 'Sandbox 1'],
   ['raw error and ID', `${rawError} ${sentinel}`, 'Sandbox 1'],
+  ['protocol only', protocolName, 'Sandbox 1'],
 ])('uses human receipt copy for a %s and retains the exact request', (_, name, label) => {
   const request = requests[0]!;
   const sandbox = { ...sandboxFixture('retiring'), id: sentinel, name };
@@ -38,6 +40,7 @@ it.each([
   const modal = screen.getByRole('dialog', { name: 'Deletion progress' });
   expect(modal.outerHTML).not.toContain(rawError);
   expect(modal.outerHTML).not.toContain(sentinel);
+  expect(modal.outerHTML).not.toContain(protocolName);
   expect(within(modal).getByText(label, { exact: true })).toBeVisible();
   fireEvent.click(within(modal).getByRole('button', { name: 'View Sandbox deletion status (1)' }));
   expect(onViewStatus).toHaveBeenCalledExactlyOnceWith(request);

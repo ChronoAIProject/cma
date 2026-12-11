@@ -1,5 +1,6 @@
 import { ApiError } from '@cma/client';
 import { DeletionBlocked } from './agent/stopDeletion';
+import { protocolCopy } from './vocabulary/protocolCopy';
 
 const displayName = /^[\p{L}\p{N}][\p{L}\p{M}\p{N} .’'\p{Pd}]*$/u;
 
@@ -15,7 +16,7 @@ export function deletionDisplayName(
     (id !== '' && label.toLowerCase().includes(id.toLowerCase())) ||
     /[a-z0-9_-]{32,}/i.test(label) ||
     /\b(?:agent|agt|sandbox|sbx|workspace|wsp|worktree|wkt)[-_][a-z0-9_]+\b/i.test(label) ||
-    /\b(?:chrono-llm-public|ornn-api|authority|idempotency|raw.error|http \d{3})\b/i.test(label)
+    protocolCopy.test(label)
   )
     return fallback;
   return label;

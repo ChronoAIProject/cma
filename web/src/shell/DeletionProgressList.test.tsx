@@ -8,6 +8,7 @@ import { QueryIdentityReady } from '../data/queryIdentity';
 
 const sentinel = '02468ace13579bdf02468ace13579bdf';
 const rawError = 'SYNTHETIC_RAW_ERROR: upstream deletion failed';
+const protocolName = 'Preference-Applied';
 const sandboxes = [
   { id: sentinel, name: 'Readable environment name', status: 'active' as const },
   { id: 'sbx_other_identifier', name: 'Another environment', status: 'retiring' as const },
@@ -134,6 +135,7 @@ it.each([
   ['ID only', sentinel, 'Environment'],
   ['raw error only', rawError, 'Environment'],
   ['raw error and ID', `${rawError} ${sentinel}`, 'Environment'],
+  ['protocol only', protocolName, 'Environment'],
 ])('uses human copy for a %s and retains the recovery target', async (_, name, label) => {
   const user = userEvent.setup();
   const onViewStatus = vi.fn();
@@ -141,9 +143,10 @@ it.each([
     <DeletionProgressList sandboxes={[{ ...sandboxes[0]!, name }]} onViewStatus={onViewStatus} />,
   );
   await user.click(screen.getByText('Cleaning up 1 sandbox'));
-  expect(screen.getByText(label)).toHaveAttribute('title', label);
   expect(container.outerHTML).not.toContain(sentinel);
   expect(container.outerHTML).not.toContain(rawError);
+  expect(container.outerHTML).not.toContain(protocolName);
+  expect(screen.getByText(label)).toHaveAttribute('title', label);
   expect(screen.getByRole('button', { name: `Copy support reference for ${label}` })).toBeEnabled();
   await user.click(screen.getByRole('button', { name: `View status for ${label}` }));
   expect(onViewStatus).toHaveBeenCalledExactlyOnceWith(sentinel);

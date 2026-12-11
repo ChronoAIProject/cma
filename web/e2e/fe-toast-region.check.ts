@@ -225,6 +225,8 @@ for (const width of [1440, 390]) {
 
 const recoveryId = '02468ace13579bdf02468ace13579bdf';
 const recoveryError = 'SYNTHETIC_RAW_ERROR: upstream deletion failed';
+const recoveryProtocolName = 'Preference-Applied';
+const safeRecoveryName = 'Research environment';
 
 async function recoveryLeaks(surface: Locator): Promise<string[]> {
   return surface.evaluate(
@@ -250,7 +252,7 @@ async function recoveryLeaks(surface: Locator): Promise<string[]> {
       }
       return leaks;
     },
-    [recoveryId, recoveryError],
+    [recoveryId, recoveryError, recoveryProtocolName],
   );
 }
 
@@ -266,8 +268,12 @@ async function measureControl(control: Locator, size: number, square = false) {
 }
 
 for (const width of [1440, 390]) {
-  for (const theme of ['light', 'dark'] as const) {
-    test(`Deletion recovery ${width} ${theme}: human copy and control sizes`, async ({
+  for (const { theme, fixture, name } of [
+    { theme: 'light', fixture: 'safe name', name: safeRecoveryName },
+    { theme: 'dark', fixture: 'raw error only', name: recoveryError },
+    { theme: 'dark', fixture: 'protocol only', name: recoveryProtocolName },
+  ] as const) {
+    test(`Deletion recovery ${width} ${theme}: ${fixture} and control sizes`, async ({
       page,
       baseURL,
     }, info) => {
@@ -275,9 +281,8 @@ for (const width of [1440, 390]) {
       const size = width === 390 ? 44 : 36;
       let failedRead = false;
       let backendRefusals = 0;
-      const safeName = 'Research environment';
-      const name = theme === 'light' ? safeName : recoveryError;
-      const expectedName = theme === 'light' ? safeName : 'Environment';
+      const hasSafeName = name === safeRecoveryName;
+      const expectedName = hasSafeName ? name : 'Environment';
       const sandbox = {
         ...boundary.sandbox,
         id: recoveryId,
@@ -342,9 +347,9 @@ for (const width of [1440, 390]) {
       await dismiss.click();
       await expect(toasts.getByRole('list')).toBeHidden();
       await navigation(page, true);
-      if (theme === 'light')
+      if (hasSafeName)
         await expect(
-          page.locator('.deletion-progress__name').filter({ hasText: safeName }),
+          page.locator('.deletion-progress__name').filter({ hasText: name }),
         ).toHaveCount(1);
       const recovery = page.getByRole('button', { name: 'View deletion receipts' });
       const entry = await measureControl(recovery, size);
@@ -354,7 +359,7 @@ for (const width of [1440, 390]) {
       const receiptAction = await measureControl(receipt, size);
       expect(await recoveryLeaks(modal)).toEqual([]);
       await expect(
-        modal.getByText(theme === 'light' ? safeName : 'Sandbox 1', { exact: true }),
+        modal.getByText(hasSafeName ? name : 'Sandbox 1', { exact: true }),
       ).toBeVisible();
       await page.screenshot({ path: info.outputPath('recovery-dialog.png') });
       failedRead = true;
@@ -372,6 +377,7 @@ for (const width of [1440, 390]) {
       if (width === 390) await navigation(page, true);
       await page.getByText('Cleaning up 1 sandbox', { exact: true }).click();
       const rows = page.getByRole('list', { name: 'Sandbox deletion progress' });
+      expect(await recoveryLeaks(rows)).toEqual([]);
       const copy = rows.getByRole('button', { name: `Copy support reference for ${expectedName}` });
       const sidebarAction = await measureControl(
         rows.getByRole('button', { name: `View status for ${expectedName}` }),
@@ -419,6 +425,12 @@ for (const width of [1440, 390]) {
           attribute: '',
           value: recoveryError,
         },
+        {
+          name: 'sidebar protocol title',
+          surface: page.locator('.deletion-progress__list').first(),
+          attribute: 'title',
+          value: recoveryProtocolName,
+        },
       ];
       for (const { surface, attribute, value } of mutations) {
         await surface.evaluate(
@@ -441,6 +453,7 @@ for (const width of [1440, 390]) {
           {
             width,
             theme,
+            fixture,
             ...geometry,
             entry,
             receiptAction,
