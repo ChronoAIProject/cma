@@ -8,6 +8,8 @@ use mongodb::bson::{doc, Document};
 mod process_loss;
 #[path = "k1_mongo/recovery_audit.rs"]
 mod recovery_audit;
+#[path = "k1_mongo/routed_restart.rs"]
+mod routed_restart;
 
 async fn active_native() -> (FencedNativeFixture, Sandbox) {
     let fixture = FencedNativeFixture::new().await;
@@ -209,6 +211,12 @@ async fn stale_loss_observation_and_worker_cannot_suspend_a_newer_recovery() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn process_loss_retains_object_home_and_conversations_across_every_worker_restart() {
     process_loss::retains_object_home_and_conversations_across_every_worker_restart().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn routed_binding_page_recovers_in_place_process_restart() {
+    routed_restart::routed_binding_page_recovers_in_place_process_restart().await;
 }
 
 #[tokio::test]

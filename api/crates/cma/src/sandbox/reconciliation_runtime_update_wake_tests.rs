@@ -1191,3 +1191,6 @@ async fn repeated_revision_churn_and_lost_wake_still_admit_same_sandbox_once_on_
         1
     );
 }
+
+#[path = "reconciliation_replaced_process_tests.rs"]
+mod replaced_process;
