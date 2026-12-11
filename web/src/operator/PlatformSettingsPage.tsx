@@ -35,7 +35,7 @@ export function PlatformSettingsPage({
         current={item ?? section}
         items={settingsSections.map(({ id, label }) => ({
           id,
-          label: settingsLinkTitle(label),
+          label,
           href: settingsSectionHref(id),
           children: settingsSectionItems(id).map((child) => ({
             ...child,

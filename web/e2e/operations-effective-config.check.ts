@@ -170,7 +170,9 @@ test('section links expose the current page, preserve history and separate deplo
   const switches = nav.getByRole('link', { name: 'Feature Switches' });
   await expect(limits).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('region', { name: 'Visitor launches per day' })).toBeVisible();
-  const content = page.getByRole('region', { name: 'Sandbox limits', exact: true });
+  const sectionLabel = await limits.innerText();
+  const content = page.getByRole('region', { name: sectionLabel, exact: true });
+  await expect(content.getByRole('heading', { level: 2 })).toHaveText(sectionLabel);
   const railBox = (await nav.boundingBox())!;
   const contentBox = (await content.boundingBox())!;
   if (page.viewportSize()!.width >= 1024)

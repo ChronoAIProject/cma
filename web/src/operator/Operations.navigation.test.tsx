@@ -38,6 +38,7 @@ it.each([
   const entries = window.history.length;
   render(<Operations client={operatorClient()} capabilities={['configure_platform']} />);
   expect(await screen.findByRole('link', { name: label, current: 'page' })).toBeVisible();
+  expect(screen.getByRole('heading', { level: 2, name: label })).toBeVisible();
   expect(window.location.search).toContain('section=' + section);
   expect(window.location.search).toContain('owner=example');
   expect(window.history.length).toBe(entries);
@@ -132,7 +133,7 @@ it('lists the items of the current section only and shows a selected panel alone
   // The settings cards stay mounted, hidden, so the page keeps its one draft.
   const card = await screen.findByRole('heading', { name: 'Measured usage', hidden: true });
   expect(card).not.toBeVisible();
-  expect(screen.queryByRole('heading', { name: 'Feature switches' })).toBeNull();
+  expect(screen.queryByRole('heading', { name: 'Feature Switches' })).toBeNull();
   expect(screen.queryByRole('heading', { level: 3 })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Save settings' })).toBeNull();
 });
@@ -148,7 +149,8 @@ it('shows one setting card per item and keeps one draft without a prompt between
   render(<Operations client={client} capabilities={['configure_platform']} />);
   await actor.click(await screen.findByRole('button', { name: 'Edit Visitor Sandboxes' }));
   expect(cardTitles()).toEqual(['Visitor Sandboxes']);
-  expect(screen.getByRole('heading', { level: 2, name: 'Sandbox limits' })).toBeVisible();
+  const sectionLink = screen.getByRole('link', { name: 'Sandbox Limits' });
+  expect(screen.getByRole('heading', { level: 2, name: sectionLink.textContent! })).toBeVisible();
   expect(screen.queryByRole('navigation', { name: 'Settings overview' })).toBeNull();
   const field = screen.getByLabelText('Visitor Sandboxes', { selector: 'input' });
   fireEvent.change(field, { target: { value: '3' } });

@@ -1,18 +1,20 @@
 import { scalarDefinitions } from './scalarSettings';
 
+export const warmPoolsLabel = 'Warm Pools';
+
 // The one table of Platform settings sections and their items. A stored setting's label is
 // also its card title; panels are the tools shown beside the stored settings.
 const table = [
-  { id: 'warm-pools', label: 'Warm pools', settings: [], panels: [] },
+  { id: 'warm-pools', label: warmPoolsLabel, settings: [], panels: [] },
   {
     id: 'sandbox-limits',
-    label: 'Sandbox limits',
+    label: 'Sandbox Limits',
     settings: scalarDefinitions.filter((field) => field.category === 'sandbox-limits'),
     panels: [],
   },
   {
     id: 'feature-switches',
-    label: 'Feature switches',
+    label: 'Feature Switches',
     settings: [
       ...scalarDefinitions.filter((field) => field.category === 'feature-switches'),
       { id: 'marketplace', label: 'Marketplace' },
@@ -21,7 +23,7 @@ const table = [
   },
   {
     id: 'service-configuration',
-    label: 'Service configuration and spend',
+    label: 'Service Configuration and Spend',
     settings: [
       { id: 'spend_controls', label: 'Spend controls' },
       { id: 'platform_period', label: 'Platform period' },
