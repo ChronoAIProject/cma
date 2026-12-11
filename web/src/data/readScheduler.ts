@@ -9,7 +9,7 @@ import {
   type ReadRuntime,
 } from './readRuntime';
 import { scheduledReadKey, type ReadIdentity } from './readIdentity';
-import { readInterval, readStaleTime } from './readPolicy';
+import { readDelayUntil, readInterval, readIsDenied, readStaleTime } from './readPolicy';
 
 export type { ReadIdentity } from './readIdentity';
 export type ReadClass =
@@ -32,6 +32,15 @@ export interface ReadResult<T> {
   readonly value: T;
   readonly validUntil?: number;
   readonly refreshAt?: number;
+  /** Absolute protocol deadlines for a particular recovery, separate from class cadence. */
+  readonly recovery?:
+    | { readonly kind: 'settled' }
+    | {
+        readonly kind: 'pending';
+        readonly nextAt?: number;
+        readonly hintAt?: number;
+        readonly retryAt?: number;
+      };
 }
 
 export type ReadObservation<T> =
@@ -50,6 +59,8 @@ export interface ReadDescriptor<T> {
   readonly resourceClass: ReadClass;
   readonly activity: 'idle' | 'running' | 'pending';
   readonly enabled: boolean;
+  readonly notBefore?: number;
+  readonly onHidden?: () => void;
   readonly read: (signal: AbortSignal) => Promise<ReadResult<T>>;
 }
 
@@ -101,20 +112,22 @@ function readOptions<T>(runtime: ReadRuntime, descriptor: ReadDescriptor<T>) {
       ? describeError(current.error, current.errorUpdatedAt, current.data?.result)
       : undefined;
   };
-  const permitted = () => {
+  const recovery = () => state()?.data?.result.recovery;
+  const floor = () => {
     const last = failure();
-    return (
-      admitted() &&
-      !(
-        last?.kind === 'error' &&
-        ([401, 403, 404].includes(last.httpStatus ?? 0) || (last.retryAt ?? 0) > Date.now())
-      )
+    const current = recovery();
+    return Math.max(
+      descriptor.notBefore ?? 0,
+      current?.kind === 'pending' ? (current.retryAt ?? 0) : 0,
+      last?.kind === 'error' ? (last.retryAt ?? 0) : 0,
     );
   };
   const denied = () => {
     const last = failure();
-    return last?.kind === 'error' && [401, 403, 404].includes(last.httpStatus ?? 0);
+    return last?.kind === 'error' && readIsDenied(last.httpStatus);
   };
+  const settled = () => recovery()?.kind === 'settled';
+  const permitted = () => admitted() && !denied() && !settled() && floor() <= Date.now();
   // The semantic identity already contains the authority epoch; its signal is a lifetime, not a cache dimension.
   // eslint-disable-next-line @tanstack/query/exhaustive-deps
   const options = {
@@ -135,7 +148,7 @@ function readOptions<T>(runtime: ReadRuntime, descriptor: ReadDescriptor<T>) {
           : 0;
       return { result, unchanged };
     },
-    enabled: () => admitted() && !denied(),
+    enabled: () => admitted() && !denied() && !settled(),
     retry: false as const,
     retryOnMount: permitted(),
     staleTime: readStaleTime(descriptor.resourceClass),
@@ -149,6 +162,8 @@ function readOptions<T>(runtime: ReadRuntime, descriptor: ReadDescriptor<T>) {
     refetchIntervalInBackground: false as const,
     refetchInterval: () => {
       const current = state();
+      if (!permitted() && floor() > Date.now() && !denied() && !settled())
+        return readDelayUntil(floor());
       const error = failure();
       return readInterval(
         descriptor,
@@ -164,7 +179,7 @@ function readOptions<T>(runtime: ReadRuntime, descriptor: ReadDescriptor<T>) {
       );
     },
   };
-  return { options, authority, admitted, permitted, failure };
+  return { options, authority, admitted, permitted, denied, settled, floor, recovery };
 }
 
 export function watchRead<T>(
@@ -172,7 +187,10 @@ export function watchRead<T>(
   descriptor: ReadDescriptor<T>,
   listener: (observation: ReadObservation<T>) => void,
 ): ReadSubscription<T> {
-  const { options, authority, permitted } = readOptions(runtime, descriptor);
+  const { options, authority, admitted, permitted, denied, settled, floor, recovery } = readOptions(
+    runtime,
+    descriptor,
+  );
   const observer = new QueryObserver<Sample<T>, Error>(runtime.queryClient, options);
   const snapshot = (): ReadObservation<T> => {
     if (!descriptor.enabled || !authority.canRead()) return { kind: 'pending' };
@@ -183,20 +201,67 @@ export function watchRead<T>(
       ? { kind: 'ready', result: current.data.result, refreshing: current.isFetching }
       : { kind: 'pending' };
   };
-  const release = retainReadRuntime(runtime, () => observer.setOptions(options));
   let disposed = false;
+  let pending: RefreshReason | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const resetDelay = () => clearTimeout(timer);
+  const runPending = () => {
+    resetDelay();
+    if (disposed || !admitted() || settled() || observer.getCurrentResult().isFetching) return;
+    if (denied() && pending !== 'user') {
+      pending = undefined;
+      return;
+    }
+    const result = recovery();
+    const hintAt = pending === 'event' && result?.kind === 'pending' ? result.hintAt : undefined;
+    const due = Math.max(hintAt ?? 0, floor());
+    if (due > Date.now()) {
+      timer = setTimeout(runPending, readDelayUntil(due));
+      return;
+    }
+    if (pending === undefined) return;
+    const recheck = pending === 'user' && denied();
+    pending = undefined;
+    if (recheck) {
+      void runtime.queryClient.resetQueries({ queryKey: options.queryKey, exact: true });
+    } else if (permitted()) {
+      void observer.refetch({ cancelRefetch: false });
+    }
+  };
+  const wake = () => {
+    observer.setOptions(options);
+    runPending();
+  };
+  const release = retainReadRuntime(runtime, wake, () => {
+    resetDelay();
+    descriptor.onHidden?.();
+  });
   const unsubscribe = observer.subscribe(() => {
-    if (!disposed) listener(snapshot());
+    if (!disposed) {
+      const current = snapshot();
+      listener(current);
+      if (current.kind === 'error' && readIsDenied(current.httpStatus)) pending = undefined;
+      if (pending !== undefined && !observer.getCurrentResult().isFetching) {
+        resetDelay();
+        timer = setTimeout(runPending, 0);
+      }
+    }
   });
   listener(snapshot());
+  if (floor() > Date.now() && admitted() && !denied() && !settled()) {
+    pending = 'foreground';
+    runPending();
+  }
   return {
     getSnapshot: snapshot,
-    refresh: () => {
-      if (!disposed && permitted()) void observer.refetch({ cancelRefetch: false });
+    refresh: (reason) => {
+      if (pending === undefined || reason !== 'event') pending = reason;
+      runPending();
     },
     dispose() {
       if (disposed) return;
       disposed = true;
+      resetDelay();
       unsubscribe();
       release();
     },
@@ -223,6 +288,7 @@ export function useScheduledRead<T>(descriptor: ReadDescriptor<T>): {
       identity: JSON.parse(identity) as ReadIdentity,
       resourceClass: descriptor.resourceClass,
       activity: descriptor.activity,
+      notBefore: descriptor.notBefore,
       enabled,
       read: (signal: AbortSignal) => {
         const current = currentRead.current;
@@ -244,6 +310,7 @@ export function useScheduledRead<T>(descriptor: ReadDescriptor<T>): {
     identity,
     enabled,
     descriptor.activity,
+    descriptor.notBefore,
     descriptor.resourceClass,
     authority.session,
   ]);
@@ -260,7 +327,7 @@ export async function readOnce<T>(
   descriptor: ReadDescriptor<T>,
   signal?: AbortSignal,
 ): Promise<ReadResult<T>> {
-  const { options, permitted } = readOptions(runtime, descriptor);
+  const { options, admitted, permitted } = readOptions(runtime, descriptor);
   signal?.throwIfAborted();
   if (!permitted()) throw new DOMException('Read unavailable', 'AbortError');
   const observer = new QueryObserver<Sample<T>, Error>(runtime.queryClient, {
@@ -273,7 +340,7 @@ export async function readOnce<T>(
     const load = () => runtime.queryClient.fetchQuery({ ...options, staleTime: 0 });
     const sample = await (signal ? raceWithAbortSignal(signal, load) : load());
     signal?.throwIfAborted();
-    if (!permitted() || expired(sample.result))
+    if (!admitted() || expired(sample.result))
       throw new DOMException('Read unavailable', 'AbortError');
     return sample.result;
   } finally {

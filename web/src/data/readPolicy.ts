@@ -21,14 +21,22 @@ export function readStaleTime(resourceClass: ReadClass): number {
   return stale[resourceClass];
 }
 
+export function readIsDenied(status: number | undefined): boolean {
+  return status === 401 || status === 403 || status === 404;
+}
+
+export function readDelayUntil(at: number): number {
+  return Math.max(1, Math.min(2_147_483_647, at - Date.now()));
+}
+
 export function readInterval<T>(
   descriptor: Pick<ReadDescriptor<T>, 'resourceClass' | 'activity'>,
   observation: ReadObservation<T> | undefined,
   unchanged: number,
 ): number | false {
   if (observation?.kind === 'error') {
-    if ([401, 403, 404].includes(observation.httpStatus ?? 0)) return false;
-    if (observation.retryAt !== undefined) return Math.max(1, observation.retryAt - Date.now());
+    if (readIsDenied(observation.httpStatus)) return false;
+    if (observation.retryAt !== undefined) return readDelayUntil(observation.retryAt);
     if (!observation.transient && descriptor.activity === 'idle') return false;
     if (descriptor.activity !== 'idle') return 5000;
   }
@@ -43,11 +51,20 @@ export function readInterval<T>(
           : active && descriptor.resourceClass !== 'conversation'
             ? 2 * second
             : false;
-  if (active && interval === 2 * second) interval = [2, 5, 15][Math.min(unchanged, 2)]! * second;
+  if (
+    active &&
+    interval === 2 * second &&
+    !(descriptor.resourceClass === 'accessRequests' && descriptor.activity === 'pending')
+  )
+    interval = [2, 5, 15][Math.min(unchanged, 2)]! * second;
   if (observation?.kind === 'ready') {
-    const { validUntil, refreshAt } = observation.result;
-    const next = Math.min(validUntil ?? Infinity, refreshAt ?? Infinity) - Date.now();
-    if (next < Infinity) interval = Math.max(1, Math.min(interval || Infinity, next));
+    const { validUntil, refreshAt, recovery } = observation.result;
+    if (recovery?.kind === 'settled') return false;
+    if (recovery?.kind === 'pending') {
+      return recovery.nextAt === undefined ? false : readDelayUntil(recovery.nextAt);
+    }
+    const next = Math.min(validUntil ?? Infinity, refreshAt ?? Infinity);
+    if (next < Infinity) interval = Math.min(interval || Infinity, readDelayUntil(next));
   }
   return interval;
 }

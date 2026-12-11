@@ -111,7 +111,8 @@ it('pauses in hidden tabs, respects Retry-After and stops after refusal', async 
   const read = vi
     .fn()
     .mockRejectedValueOnce(new ApiError(429, 'Wait', undefined, undefined, 12000))
-    .mockRejectedValueOnce(new ApiError(403, 'Denied'));
+    .mockRejectedValueOnce(new ApiError(403, 'Denied'))
+    .mockResolvedValue({ value: 'verified', recovery: { kind: 'settled' } });
   const active = watchRead(runtime, descriptor(read), vi.fn());
   await tick(30000);
   expect(read).not.toHaveBeenCalled();
@@ -125,8 +126,52 @@ it('pauses in hidden tabs, respects Retry-After and stops after refusal', async 
   await tick(1);
   expect(read).toHaveBeenCalledTimes(2);
   expect(active.getSnapshot()).toMatchObject({ kind: 'error', httpStatus: 403 });
-  active.refresh('user');
+  active.refresh('event');
   await tick(60000);
+  expect(read).toHaveBeenCalledTimes(2);
+  active.refresh('user');
+  await tick();
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(active.getSnapshot()).toMatchObject({ kind: 'ready', result: { value: 'verified' } });
+  await tick(60000);
+  expect(read).toHaveBeenCalledTimes(3);
+  active.dispose();
+  runtime.queryClient.clear();
+});
+
+it('holds the first recovery deadline across hints and coalesces an in-flight mutation', async () => {
+  const runtime = createReadRuntime();
+  let finish!: (result: ReadResult<string>) => void;
+  const read = vi
+    .fn<ReadDescriptor<string>['read']>()
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    )
+    .mockResolvedValue({ value: 'complete', recovery: { kind: 'settled' } });
+  const active = watchRead(
+    runtime,
+    { ...descriptor(read), notBefore: Date.now() + 20_000 },
+    vi.fn(),
+  );
+  active.refresh('user');
+  focusManager.setFocused(false);
+  focusManager.setFocused(true);
+  await tick(19_999);
+  expect(read).not.toHaveBeenCalled();
+  await tick(1);
+  expect(read).toHaveBeenCalledOnce();
+  for (let index = 0; index < 20; index++) {
+    active.refresh('event');
+    active.refresh('mutation');
+  }
+  expect(read).toHaveBeenCalledOnce();
+  finish({ value: 'waiting', recovery: { kind: 'pending', hintAt: Date.now() + 2000 } });
+  await tick(100);
+  expect(read).toHaveBeenCalledTimes(2);
+  await tick(60_000);
   expect(read).toHaveBeenCalledTimes(2);
   active.dispose();
   runtime.queryClient.clear();

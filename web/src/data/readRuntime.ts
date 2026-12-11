@@ -105,28 +105,36 @@ export function readAuthority(runtime: ReadRuntime, identity: ReadIdentity) {
 
 const consumers = new WeakMap<
   ReadRuntime,
-  { count: number; unsubscribe: () => void; wake: Set<() => void> }
+  { count: number; unsubscribe: () => void; wake: Set<() => void>; hide: Set<() => void> }
 >();
 
-export function retainReadRuntime(runtime: ReadRuntime, onForeground?: () => void): () => void {
+export function retainReadRuntime(
+  runtime: ReadRuntime,
+  onForeground?: () => void,
+  onHidden?: () => void,
+): () => void {
   let retained = consumers.get(runtime);
   if (!retained) {
     const wake = new Set<() => void>();
+    const hide = new Set<() => void>();
     runtime.queryClient.mount();
     const unsubscribe = focusManager.subscribe((focused) => {
-      if (!focused || document.hidden)
+      if (!focused || document.hidden) {
+        for (const pause of hide) pause();
         void runtime.queryClient.cancelQueries({
           predicate: (query) => query.queryKey[2] === 'scheduled-read',
         });
-      else for (const resume of wake) resume();
+      } else for (const resume of wake) resume();
     });
-    retained = { count: 0, unsubscribe, wake };
+    retained = { count: 0, unsubscribe, wake, hide };
     consumers.set(runtime, retained);
   }
   retained.count += 1;
   if (onForeground) retained.wake.add(onForeground);
+  if (onHidden) retained.hide.add(onHidden);
   return () => {
     if (onForeground) retained!.wake.delete(onForeground);
+    if (onHidden) retained!.hide.delete(onHidden);
     retained!.count -= 1;
     if (!retained!.count) {
       retained!.unsubscribe();
