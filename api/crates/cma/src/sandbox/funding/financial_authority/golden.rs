@@ -5,6 +5,7 @@ use std::{
 
 use axum::{http::StatusCode, response::IntoResponse, routing::get, Router};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use crate::producer_token::{ProducerToken, ProducerTokenError, ProducerTokenProvider};
 
@@ -18,6 +19,16 @@ use super::{
 async fn c4_golden_client_cases() {
     let root = std::env::var_os("CMA_SANDBOX_GOLDEN_DIR").expect("golden fixture directory");
     let root = Path::new(&root);
+    let sums = std::fs::read(root.join("SHA256SUMS")).unwrap();
+    assert_eq!(
+        format!("{:x}", Sha256::digest(&sums)),
+        "90baf58c689f57aa915b850100f1126fc615697ea07d94fa3d3bbc05bb454385"
+    );
+    for record in std::str::from_utf8(&sums).unwrap().lines() {
+        let (hash, file) = record.split_once("  ").unwrap();
+        let bytes = std::fs::read(root.join(file)).unwrap();
+        assert_eq!(format!("{:x}", Sha256::digest(bytes)), hash, "{file}");
+    }
     let manifest: Value =
         serde_json::from_slice(&std::fs::read(root.join("CASES.json")).unwrap()).unwrap();
     let cases: Vec<_> = manifest["cases"]
