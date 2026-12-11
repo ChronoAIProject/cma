@@ -81,13 +81,12 @@ export function useOpenAgent({
   readonly replayAbortRef: RefObject<AbortController | undefined>;
 }) {
   const readRuntime = useReadRuntime();
-  const authority = useResourceAuthority();
-  const loaded = useRef<
-    | { client: CmaWebClient; agentId?: string; revision: number; lineage?: AgentLoadLineage }
-    | undefined
-  >(undefined);
+  const { subject, epoch, enabled } = useResourceAuthority();
+  const owner = subject ?? viewerId ?? null;
+  const visit = JSON.stringify([owner, epoch, agentId, revision, lineage]);
+  const loaded = useRef<{ client: CmaWebClient; visit: string }>(undefined);
   useEffect(() => {
-    if (suspended || !authority.enabled) return;
+    if (suspended || !enabled) return;
     setPending(undefined);
     if (agentId === undefined) {
       loaded.current = undefined;
@@ -96,9 +95,7 @@ export function useOpenAgent({
     }
     if (
       loaded.current?.client === client &&
-      loaded.current.agentId === agentId &&
-      loaded.current.revision === revision &&
-      loaded.current.lineage === lineage &&
+      loaded.current.visit === visit &&
       stateRef.current.status === 'ready'
     )
       return;
@@ -116,8 +113,8 @@ export function useOpenAgent({
       readRuntime,
       {
         identity: [
-          authority.subject ?? viewerId ?? null,
-          authority.epoch,
+          owner,
+          epoch,
           'manager',
           'agent',
           agentId,
@@ -184,7 +181,7 @@ export function useOpenAgent({
           case 'history': {
             const { ready, preserveEmpty } = value;
             if (!ready.historyLoading && !ready.historyUnavailable)
-              loaded.current = { client, agentId, revision, lineage };
+              loaded.current = { client, visit };
             setState((current) => {
               const snapshot = ready.conversation;
               const conversation =
@@ -209,7 +206,7 @@ export function useOpenAgent({
             break;
           }
           case 'reopened':
-            loaded.current = { client, agentId, revision, lineage };
+            loaded.current = { client, visit };
             if (!preserveMetadata)
               setState((current) =>
                 current.status === 'ready'
@@ -235,10 +232,10 @@ export function useOpenAgent({
     return observer.dispose;
   }, [
     agentId,
-    authority.enabled,
-    authority.epoch,
-    authority.subject,
-    viewerId,
+    enabled,
+    epoch,
+    owner,
+    visit,
     client,
     lineage,
     metadataVersion,
