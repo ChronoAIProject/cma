@@ -1,5 +1,5 @@
 import { ApiError, type AgentEnvironment } from '@cma/client';
-import { act } from '@testing-library/react';
+import { act, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import type { AgentFilesClient } from '../api/agentFiles';
 import { renderHookWithQueryClient } from '../test/query';
@@ -47,6 +47,7 @@ it('treats a missing environment as empty and clears denied or superseded observ
   expect(hook.result.current.state).toMatchObject({ status: 'error', httpStatus: 403 });
   hook.rerender({ subject: 'second' });
   expect(hook.result.current.state).toEqual({ status: 'loading' });
+  await waitFor(() => expect(environment).toHaveBeenCalledTimes(4));
   const signal = environment.mock.calls[3]?.[1]?.signal;
   expect(signal?.aborted).toBe(false);
   hook.unmount();

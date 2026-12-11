@@ -215,7 +215,7 @@ it('offers only Environment navigation and creation origin to a reader without m
   expect(screen.getAllByRole('menuitem')).toHaveLength(7);
   for (const item of screen.getAllByRole('menuitem').filter((item) => item !== progress))
     expect(item).toHaveAttribute('aria-disabled', 'true');
-  expect(screen.getByRole('link', { name: /^Sandbox ·/ })).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Sandbox', exact: true })).toBeVisible();
 });
 
 it('omits management actions and parent links for a shared reader with account permissions', async () => {

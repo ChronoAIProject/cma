@@ -137,7 +137,9 @@ it('keeps authenticated forms mounted and passes a retry notice into the portal 
   await act(async () => {
     fireEvent.focus(window);
   });
-  expect(await screen.findByRole('alert')).toHaveTextContent('Session refresh interrupted');
+  const notice = await screen.findByRole('alert');
+  expect(notice).toHaveTextContent('Event Gateway could not be checked. Try again.');
+  expect(notice).not.toHaveTextContent('Session refresh interrupted');
   expect(screen.getByLabelText('Draft')).toBe(input);
   expect(input).toHaveValue('Unsaved channel');
   await act(async () => {
