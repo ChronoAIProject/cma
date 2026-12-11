@@ -68,8 +68,12 @@ export function SharedAgent({
   const history = useSharedAgentHistory(client, agentId, onAccessChanged);
   const { reload } = history;
   const scheduleRecovery = useSharedAgentReplayRecovery(web, client, agentId, viewerId);
-  const [refused, setRefused] = useState<EffectiveAccess>();
-  const withdrawn = refused !== undefined && refused === access;
+  const proof = history.state.status === 'ready' ? history.state.value : undefined;
+  const [refused, setRefused] = useState<{ access?: EffectiveAccess; ready?: typeof proof }>();
+  const withdrawn =
+    refused !== undefined &&
+    refused.access === access &&
+    (access !== undefined || proof === undefined || refused.ready === proof);
   const title = withdrawn ? 'Opening Agent' : agentDisplayTitle(detail);
   useDocumentTitle(title, 'task');
   const historyGate = observedAccess(history.state, history.refreshing);
@@ -77,14 +81,13 @@ export function SharedAgent({
     reload();
     onAccessChanged();
   }, [reload, onAccessChanged]);
-  const ready = !withdrawn && history.state.status === 'ready' ? history.state.value : undefined;
+  const ready = withdrawn ? undefined : proof;
+  const shownAccess = withdrawn ? undefined : access;
   const accessRef = useRef({ ready, access });
   useLayoutEffect(() => {
     accessRef.current = { ready, access };
   }, [ready, access]);
-  // Renewing unchanged access must not restart a healthy stream or replace its
-  // rich state with the transcript-only snapshot. Losing access changes the
-  // basis immediately, even while its next authorization read is pending.
+  // Renewing unchanged access must not replace rich history or restart a healthy stream.
   const authority = ready === undefined ? undefined : sharedAgentAuthority(ready.access);
   const basis = useMemo(
     () => (authority === undefined ? undefined : { web, client, agentId, authority }),
@@ -96,28 +99,29 @@ export function SharedAgent({
     readonly historyLoaded: boolean;
   }>();
   const [hydrationRevision, setHydrationRevision] = useState(0);
-  const observed = basis !== undefined && live?.basis === basis ? live.conversation : undefined;
+  const conversation = basis !== undefined && live?.basis === basis ? live.conversation : undefined;
   const observedLoaded = live?.basis === basis && live?.historyLoaded === true;
   useLayoutEffect(() => {
-    computerObservation?.publish(observed?.toolCalls, observed?.activeRunId, observedLoaded);
+    computerObservation?.publish(
+      conversation?.toolCalls,
+      conversation?.activeRunId,
+      observedLoaded,
+    );
     return () => computerObservation?.publish(undefined);
-  }, [computerObservation, observed?.toolCalls, observed?.activeRunId, observedLoaded]);
+  }, [computerObservation, conversation?.toolCalls, conversation?.activeRunId, observedLoaded]);
   const [historyError, setHistoryError] = useState<{
     readonly basis: typeof basis;
     readonly revision: number;
     readonly message: string;
   }>();
   const liveRef = useRef(live);
-  useEffect(() => {
-    liveRef.current = live;
-  }, [live]);
   const startCommand = useConcurrentCommands();
   const [command, setCommand] = useState<{ readonly signal: AbortSignal }>();
   const busy = command !== undefined && !command.signal.aborted;
   const [error, setError] = useState<string>();
   const [keys] = useState(() => new CommandKeys());
   const mutation = useRef<{ cancel: () => void } | undefined>(undefined);
-  const provenance = useAgentProvenance(agentId, access !== undefined || ready !== undefined);
+  const provenance = useAgentProvenance(agentId, shownAccess !== undefined || ready !== undefined);
   useEffect(() => {
     const { ready: authorization } = accessRef.current;
     if (!basis || !authorization) return;
@@ -132,13 +136,16 @@ export function SharedAgent({
     const buffered = new HydrationEvents();
     let replayStarted = false;
     let liveBaseline = 0;
-    const publish = () => setLive({ basis, conversation, historyLoaded });
+    const publish = () => {
+      liveRef.current = { basis, conversation, historyLoaded };
+      setLive(liveRef.current);
+    };
     const accessFailure = (cause: unknown) =>
       cause instanceof SharedAgentAccessChangedError ||
       (cause instanceof ApiError && [401, 403, 404, 409].includes(cause.status));
     const withdraw = () => {
       stream.abort();
-      setRefused(accessRef.current.access);
+      setRefused(accessRef.current);
       onAccessChanged();
     };
     const failHistory = (cause: unknown, message: string) => {
@@ -331,7 +338,6 @@ export function SharedAgent({
       client.agents.answerApproval(agentId, id, { decision }, { signal, idempotencyKey }),
     );
   };
-  const conversation = live !== undefined && live.basis === basis ? live.conversation : undefined;
   const status =
     conversation?.agentStatus !== undefined &&
     conversation.agentStatusAt !== undefined &&
@@ -343,29 +349,31 @@ export function SharedAgent({
       <AgentHeader
         title={title}
         status={status}
+        accessUncertain={withdrawn}
         readOnly={
-          ready !== undefined &&
-          !can('interact') &&
-          !can('operate_agent') &&
-          !can('resolve_approval')
+          ready !== undefined && !['interact', 'operate_agent', 'resolve_approval'].some(can)
         }
-        onOpenFiles={access?.capabilities.includes('view_files') ? onOpenFiles : undefined}
+        onOpenFiles={shownAccess?.capabilities.includes('view_files') ? onOpenFiles : undefined}
         filesOpen={filesOpen}
         onFilesOpenChange={onFilesOpenChange}
-        menu={[{ type: 'label', id: 'creation-origin', text: creationLabel(provenance) }]}
+        menu={
+          withdrawn
+            ? []
+            : [{ type: 'label', id: 'creation-origin', text: creationLabel(provenance) }]
+        }
       />
       <div className="agent-surface__alerts">
-        {access ? (
+        {shownAccess ? (
           <section className="shared-agent__attribution" aria-label="Shared Agent access">
-            {access.shared_by ? (
+            {shownAccess.shared_by ? (
               <span role="note">
-                Shared by {access.shared_by.display_name?.trim() || 'the Agent owner'} ·{' '}
-                {access.capabilities.includes('operate_agent')
+                Shared by {shownAccess.shared_by.display_name?.trim() || 'the Agent owner'} ·{' '}
+                {shownAccess.capabilities.includes('operate_agent')
                   ? 'View and write access'
                   : 'View-only access'}
               </span>
             ) : null}
-            <ResourceAccessDetails client={client} access={access} />
+            <ResourceAccessDetails client={client} access={shownAccess} />
             <span>Your messages are attributed to you.</span>
             <span>{creationLabel(provenance)}</span>
             <span>Model: {detail.model ?? 'Provider default'}</span>
@@ -376,7 +384,7 @@ export function SharedAgent({
               </time>
             </span>
             <ChannelUsage client={client} id={agentId} />
-            {access.capabilities.includes('view_artifacts') ? (
+            {shownAccess.capabilities.includes('view_artifacts') ? (
               <ArtifactButton client={client} id={agentId} publicationScope={publicationScope} />
             ) : null}
           </section>
@@ -401,7 +409,7 @@ export function SharedAgent({
             {historyError.message}
           </Alert>
         ) : null}
-        {error === undefined ? null : <Alert tone="error">{error}</Alert>}
+        {withdrawn || error === undefined ? null : <Alert tone="error">{error}</Alert>}
       </div>
       <div className="agent-surface__conversation">
         {conversation === undefined ? null : (
