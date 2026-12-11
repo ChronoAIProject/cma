@@ -66,7 +66,7 @@ function hierarchyClient(read: () => readonly NavigationSandbox[]): CmaWebClient
   });
 }
 
-it('backs off unchanged full-tree reads without loading deleted subtrees, including minute boundaries', async () => {
+it('keeps full-tree reads idle without loading deleted subtrees, including minute boundaries', async () => {
   vi.useFakeTimers();
   const inventory = hierarchy();
   const client = hierarchyClient(() => inventory);
@@ -76,23 +76,17 @@ it('backs off unchanged full-tree reads without loading deleted subtrees, includ
   expect(client.listSandboxes).toHaveBeenCalledTimes(1);
   expect(client.readSandbox).toHaveBeenCalledTimes(1);
   expect(client.readWorkspace).toHaveBeenCalledTimes(1);
-  await act(() => vi.advanceTimersByTimeAsync(1500));
+  await act(() => vi.advanceTimersByTimeAsync(120_000));
   expect(client.listSandboxes).toHaveBeenCalledTimes(1);
-  expect(client.readSandbox).toHaveBeenCalledTimes(1);
-  expect(client.readWorkspace).toHaveBeenCalledTimes(1);
-  await act(() => vi.advanceTimersByTimeAsync(13499));
-  expect(client.listSandboxes).toHaveBeenCalledTimes(1);
-  await act(() => vi.advanceTimersByTimeAsync(1));
-  expect(client.listSandboxes).toHaveBeenCalledTimes(2);
-  await act(() => vi.advanceTimersByTimeAsync(45000));
+  await act(async () => result.current.refresh());
   for (const item of inventory.slice(1)) {
     expect(
       vi.mocked(client.readSandbox).mock.calls.filter(([id]) => id === item.sandbox.id),
     ).toHaveLength(0);
   }
-  expect(client.listSandboxes).toHaveBeenCalledTimes(3);
-  expect(client.readSandbox).toHaveBeenCalledTimes(3);
-  expect(client.readWorkspace).toHaveBeenCalledTimes(3);
+  expect(client.listSandboxes).toHaveBeenCalledTimes(2);
+  expect(client.readSandbox).toHaveBeenCalledTimes(2);
+  expect(client.readWorkspace).toHaveBeenCalledTimes(2);
 });
 
 it('rereads mutable descendants when summary counts stay unchanged and discovers new Workspaces and Agents', async () => {
@@ -112,7 +106,7 @@ it('rereads mutable descendants when summary counts stay unchanged and discovers
     })),
   };
   inventory[0] = { sandbox: first.sandbox, workspaces: [changed] };
-  await act(() => vi.advanceTimersByTimeAsync(15000));
+  await act(async () => result.current.refresh());
   expect(result.current).toMatchObject({
     status: 'ready',
     items: [{ workspaces: [{ agents: [{ title: 'Fresh title', status: 'working' }] }] }],
@@ -137,12 +131,12 @@ it('rereads mutable descendants when summary counts stay unchanged and discovers
     },
     workspaces: [changed, added],
   };
-  await act(() => vi.advanceTimersByTimeAsync(15000));
+  await act(async () => result.current.refresh());
   expect(result.current).toMatchObject({ status: 'ready', items: inventory.slice(0, 1) });
   expect(client.readWorkspace).toHaveBeenCalledWith('wsp_new', expect.any(Object));
 });
 
-it('refreshes lifecycle eligibility every fifteen seconds while settled or saving without reading deleted resources', async () => {
+it('revalidates lifecycle eligibility after an explicit refresh without reading deleted resources', async () => {
   vi.useFakeTimers();
   const inventory = hierarchy();
   inventory[0] = {
@@ -167,7 +161,7 @@ it('refreshes lifecycle eligibility every fifteen seconds while settled or savin
       },
     },
   };
-  await act(() => vi.advanceTimersByTimeAsync(15000));
+  await act(async () => result.current.refresh());
   expect(result.current).toMatchObject({
     status: 'ready',
     items: [
@@ -178,7 +172,7 @@ it('refreshes lifecycle eligibility every fifteen seconds while settled or savin
     ...inventory[0]!,
     sandbox: { ...inventory[0]!.sandbox, lifecycle: sandboxFixture().lifecycle },
   };
-  await act(() => vi.advanceTimersByTimeAsync(15000));
+  await act(async () => result.current.refresh());
   expect(result.current).toMatchObject({
     status: 'ready',
     items: [{ sandbox: { lifecycle: { pause: { allowed: true } } } }],
@@ -196,7 +190,7 @@ it('drops a newly deleted Sandbox and its descendants without another detail rea
     ...item,
     sandbox: { ...item.sandbox, status: 'retired' },
   }));
-  await act(() => vi.advanceTimersByTimeAsync(15000));
+  await act(async () => result.current.refresh());
   expect(result.current).toMatchObject({ status: 'ready', items: [] });
   expect(client.readSandbox).toHaveBeenCalledTimes(1);
 });
@@ -251,10 +245,15 @@ it.each([401, 403, 404])(
     const { result } = renderHook(() => useNavigation(client));
     await act(async () => {});
     vi.mocked(client.listSandboxes).mockRejectedValueOnce(new ApiError(status, 'Denied'));
-    await act(() => vi.advanceTimersByTimeAsync(15000));
-    expect(result.current).toMatchObject({ status: 'error', message: 'Denied' });
+    await act(async () => result.current.refresh());
+    expect(result.current).toMatchObject({
+      status: 'error',
+      message: 'The Sandbox hierarchy could not be loaded.',
+    });
     expect(result.current).not.toHaveProperty('items');
-    await act(() => vi.advanceTimersByTimeAsync(15000));
+    await act(() => vi.advanceTimersByTimeAsync(120_000));
+    expect(client.listSandboxes).toHaveBeenCalledTimes(2);
+    await act(async () => result.current.refresh());
     expect(result.current).toMatchObject({ status: 'ready', items: inventory.slice(0, 1) });
     expect(client.readSandbox).toHaveBeenCalledTimes(2);
     expect(client.readWorkspace).toHaveBeenCalledTimes(2);
@@ -270,8 +269,11 @@ it.each(['readSandbox', 'readWorkspace'] as const)(
     const { result } = renderHook(() => useNavigation(client));
     await act(async () => {});
     vi.mocked(client[method]).mockRejectedValueOnce(new ApiError(403, 'Denied'));
-    await act(() => vi.advanceTimersByTimeAsync(15000));
-    expect(result.current).toMatchObject({ status: 'error', message: 'Denied' });
+    await act(async () => result.current.refresh());
+    expect(result.current).toMatchObject({
+      status: 'error',
+      message: 'The Sandbox hierarchy could not be loaded.',
+    });
     expect(result.current).not.toHaveProperty('items');
   },
 );
@@ -285,10 +287,9 @@ it('revalidates the visible hierarchy on explicit refresh and with a replacement
     initialProps: { client },
   });
   await act(async () => {});
-  await act(() => vi.advanceTimersByTimeAsync(15000));
-  act(() => result.current.refresh());
-  await act(async () => {});
-  expect(client.readSandbox).toHaveBeenCalledTimes(3);
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  await act(async () => result.current.refresh());
+  expect(client.readSandbox).toHaveBeenCalledTimes(2);
   rerender({ client: replacement });
   await act(async () => {});
   expect(replacement.readSandbox).toHaveBeenCalledTimes(1);

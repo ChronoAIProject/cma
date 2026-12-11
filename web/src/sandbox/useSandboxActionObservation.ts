@@ -1,6 +1,7 @@
-import { useEffect, useCallback, useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import type { CmaWebClient } from '../api/client';
 import type { AppRoute } from '../routing/routes';
+import { sandboxLifecycleRead } from '../data/resourceAccess';
 import { useScheduledRead } from '../data/readScheduler';
 import { publishToast, invalidateToasts } from '../state/toasts';
 import { sandboxHasParkedRuntimeUpdate } from './parkedRuntimeUpdate';
@@ -17,32 +18,35 @@ export function useSandboxActionObservation(
   const resume = request.action.kind === 'revive_sandbox';
   const sandboxId = request.action.sandboxId;
   const { scope } = request;
-  const read = useCallback(
-    async (signal: AbortSignal) => {
-      const value = await client.readSandbox(sandboxId, { signal });
-      if (value.id !== sandboxId) throw new Error('Sandbox observation does not match');
-      return { value };
-    },
-    [client, sandboxId],
-  );
-  const { observation } = useScheduledRead({
-    identity: [
-      scope.viewerId,
-      scope.authEpoch,
-      'agent-manager',
-      'sandbox',
+  const observing = enabled && !finished && request.phase === 'accepted';
+  const { observation, readFresh } = useScheduledRead({
+    ...sandboxLifecycleRead({
+      client,
       sandboxId,
-      'lifecycle',
-      request.key,
-    ],
-    resourceClass: 'lifecycle',
+      viewer: scope.viewerId,
+      epoch: scope.authEpoch,
+      enabled: observing,
+    }),
     activity: 'pending',
-    enabled: enabled && !finished && request.phase === 'accepted',
-    read,
   });
+  const [checkedReceipt, setCheckedReceipt] = useState<string>();
+  const verify = useEffectEvent(async (signal: AbortSignal) => {
+    try {
+      await readFresh(signal);
+    } catch {
+      // The shared observer delivers failure and its retry floor.
+    }
+    if (!signal.aborted) setCheckedReceipt(request.key);
+  });
+  useEffect(() => {
+    if (!observing) return;
+    const lifetime = new AbortController();
+    void verify(lifetime.signal);
+    return () => lifetime.abort();
+  }, [observing, request.key]);
 
   useEffect(() => {
-    if (!enabled || finished || request.phase !== 'accepted') return;
+    if (!observing || checkedReceipt !== request.key) return;
     const settle = (complete: boolean) => {
       setFinished(true);
       onSettled(complete);
@@ -105,12 +109,12 @@ export function useSandboxActionObservation(
       });
     }
   }, [
-    enabled,
-    finished,
+    observing,
+    checkedReceipt,
     observation,
     onNavigate,
     onSettled,
-    request.phase,
+    request.key,
     resume,
     sandboxId,
     scope,
