@@ -90,9 +90,11 @@ def reclaim(path):
 
 def swap_budget(initial, current):
     reclaimed = max(0, current - initial)
-    # Preserve at least half the measured gain AND 4 GiB of net disk gain.
-    # Never spend pre-existing free space. Round down to whole GiB.
-    return max(0, min(8 * GIB, reclaimed // 2, reclaimed - 4 * GIB)) // GIB * GIB
+    # Keep the reclaimed-space allowance for small disks. Larger runners can
+    # also use free space above a 40 GiB reserve for the build.
+    reclaimed_budget = max(0, min(8 * GIB, reclaimed // 2, reclaimed - 4 * GIB))
+    headroom_budget = max(0, current - 40 * GIB)
+    return min(24 * GIB, max(reclaimed_budget, headroom_budget)) // GIB * GIB
 
 
 def swap_active():
