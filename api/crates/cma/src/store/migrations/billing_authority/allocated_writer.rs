@@ -26,6 +26,7 @@ type Result<T> = super::super::Result<T>;
 pub(super) const ID: &str = "am-allocated-usage-writer-v1";
 const IO: Duration = Duration::from_secs(5);
 const MAX_MEMBERS: usize = 128;
+const MAX_PROOF_BYTES: u64 = 32 * 1024;
 
 pub(super) async fn command(arguments: &[String]) -> Result<Value> {
     let args: Vec<_> = arguments.iter().map(String::as_str).collect();
@@ -159,13 +160,17 @@ struct Proof {
 }
 
 fn read_proof(path: &str) -> Result<Proof> {
+    let file = std::fs::File::open(path).map_err(|_| "reader qualification unavailable")?;
+    parse_proof(file, option_env!("CHRONO_BUILD_SHA"))
+}
+
+fn parse_proof(reader: impl Read, expected_build: Option<&str>) -> Result<Proof> {
     let mut bytes = Vec::new();
-    std::fs::File::open(path)
-        .map_err(|_| "reader qualification unavailable")?
-        .take(32 * 1024 + 1)
+    reader
+        .take(MAX_PROOF_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| "reader qualification unavailable")?;
-    if bytes.len() > 32 * 1024 {
+    if bytes.len() as u64 > MAX_PROOF_BYTES {
         return Err("reader qualification too large");
     }
     let fleet: Fleet =
@@ -174,7 +179,7 @@ fn read_proof(path: &str) -> Result<Proof> {
         || fleet.replicas.is_empty()
         || fleet.replicas.len() > MAX_MEMBERS
         || fleet.build_sha.len() != 40
-        || Some(fleet.build_sha.as_str()) != option_env!("CHRONO_BUILD_SHA")
+        || Some(fleet.build_sha.as_str()) != expected_build
     {
         return Err("reader qualification is for another release or incomplete fleet");
     }

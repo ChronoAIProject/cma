@@ -12,6 +12,39 @@ use crate::{
 };
 use mongodb::{bson::DateTime, Client};
 
+fn proof_bytes(build_sha: &str, observed_at_ms: i64, replicas: &[String]) -> Vec<u8> {
+    serde_json::to_vec(&json!({
+        "schema_version": 1, "build_sha": build_sha,
+        "observed_at_ms": observed_at_ms, "replicas": replicas,
+    }))
+    .unwrap()
+}
+
+#[test]
+fn reader_proof_is_bound_to_the_release_and_bounded() {
+    let release = "a".repeat(40);
+    let members = ["one".into()];
+    let valid = proof_bytes(&release, 10, &members);
+    let proof = parse_proof(valid.as_slice(), Some(&release)).unwrap();
+    assert_eq!(proof.digest, format!("{:x}", Sha256::digest(&valid)));
+    assert_eq!(proof.fleet.replicas, BTreeSet::from(members));
+
+    let mut wrong_schema: Value = serde_json::from_slice(&valid).unwrap();
+    wrong_schema["schema_version"] = 2.into();
+    let too_many: Vec<_> = (0..=MAX_MEMBERS).map(|n| format!("member-{n}")).collect();
+    for invalid in [
+        serde_json::to_vec(&wrong_schema).unwrap(),
+        proof_bytes(&"b".repeat(40), 10, &["one".into()]),
+        proof_bytes(&release, 10, &[]),
+        proof_bytes(&release, 10, &too_many),
+        b"{".to_vec(),
+        vec![b' '; MAX_PROOF_BYTES as usize + 1],
+    ] {
+        assert!(parse_proof(invalid.as_slice(), Some(&release)).is_err());
+    }
+    assert!(parse_proof(valid.as_slice(), None).is_err());
+}
+
 #[tokio::test]
 async fn allocated_writer_plan_defaults_to_version_one() {
     let plan = command(&["--migration-plan".into(), ID.into()])
@@ -30,9 +63,6 @@ async fn allocated_writer_requires_receiver_and_complete_fresh_fleet() {
         .await
         .unwrap();
     let db = client.database(&format!("cma_allocated_{}", uuid::Uuid::new_v4().simple()));
-    mutate(&db, None).await.unwrap();
-    assert_eq!(read_compatible(&db).await.unwrap(), Writer::Prepared);
-
     let build_sha = "a".repeat(40);
     let destination = "b".repeat(64);
     let observed_at_ms = db
@@ -42,15 +72,19 @@ async fn allocated_writer_requires_receiver_and_complete_fresh_fleet() {
         .get_datetime("localTime")
         .unwrap()
         .timestamp_millis();
-    let proof = Proof {
-        fleet: Fleet {
-            schema_version: 1,
-            build_sha: build_sha.clone(),
-            observed_at_ms,
-            replicas: BTreeSet::from(["one".into(), "two".into()]),
-        },
-        digest: "c".repeat(64),
-    };
+    let proof = proof_bytes(&build_sha, observed_at_ms, &["one".into(), "two".into()]);
+    let proof = parse_proof(proof.as_slice(), Some(&build_sha)).unwrap();
+    assert_eq!(read_compatible(&db).await.unwrap(), Writer::Legacy);
+    assert_eq!(
+        promote(&db, &Writer::Legacy, &proof, &destination, async {
+            panic!("an unprepared writer must not contact the receiver")
+        })
+        .await,
+        Err("allocated writer preparation is required")
+    );
+    assert_eq!(read_compatible(&db).await.unwrap(), Writer::Legacy);
+    mutate(&db, None).await.unwrap();
+    assert_eq!(read_compatible(&db).await.unwrap(), Writer::Prepared);
     let members = db.collection::<Document>(MEMBERS);
     members
         .insert_many(["one", "two"].map(|id| {
@@ -144,6 +178,29 @@ async fn allocated_writer_requires_receiver_and_complete_fresh_fleet() {
     assert_eq!(read_compatible(&db).await.unwrap(), Writer::Prepared);
 
     proof.fleet.replicas.insert("two".into());
+    members
+        .update_one(doc! {"_id":"two"}, doc! {"$set":{"expires_at":"malformed"}})
+        .await
+        .unwrap();
+    assert_eq!(
+        promote(&db, &Writer::Prepared, &proof, &destination, async {
+            request(200, capabilities.clone())
+                .await
+                .map_err(str::to_owned)
+        })
+        .await,
+        Err("allocated writer reader floor is unqualified")
+    );
+    assert_eq!(read_compatible(&db).await.unwrap(), Writer::Prepared);
+    members
+        .update_one(
+            doc! {"_id":"two"},
+            doc! {"$set":{
+                "expires_at":DateTime::from_millis(observed_at_ms + 120_000)
+            }},
+        )
+        .await
+        .unwrap();
     assert!(
         promote(&db, &Writer::Prepared, &proof, &destination, async {
             request(200, capabilities).await.map_err(str::to_owned)
@@ -163,5 +220,13 @@ async fn allocated_writer_requires_receiver_and_complete_fresh_fleet() {
     })
     .await
     .unwrap());
+    assert_eq!(
+        promote(&db, &promoted, &proof, &"d".repeat(64), async {
+            panic!("destination drift must not contact the receiver")
+        })
+        .await,
+        Err("allocated writer destination changed")
+    );
+    assert_eq!(read_compatible(&db).await.unwrap(), promoted);
     db.drop().await.unwrap();
 }
