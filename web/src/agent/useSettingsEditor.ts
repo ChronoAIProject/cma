@@ -207,9 +207,8 @@ export function useSettingsEditor<View, Proposal, Body>(
           authorityContext.epoch,
           'manager',
           'settings',
+          'settings',
           String(resourceScopeId(adapter)),
-          'editor-recovery',
-          resourceScopeId(readSettings),
         ],
       },
       async (signal) => {

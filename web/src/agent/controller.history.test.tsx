@@ -377,8 +377,9 @@ it('keeps an admitted send alive when usage hydration fails transiently, then re
     await act(() => vi.advanceTimersByTimeAsync(0));
     const accepted = vi.fn();
     let sending!: Promise<void>;
-    act(() => {
+    await act(async () => {
       sending = result.current.send('Continue', accepted);
+      await Promise.resolve();
     });
     expect(runAgent).toHaveBeenCalledOnce();
     await act(async () => rejectUsage(new ApiError(503, 'Usage unavailable')));

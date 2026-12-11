@@ -43,25 +43,26 @@ export function useAgentController(
   const [requestRevision, setRequestRevision] = useState(0);
   const [readinessWake] = useState(() => new ReadinessWake());
   const [state, setState, stateRef] = useRetainedAgentState(client, options.viewerId, agentId);
-  const { inputAvailability, resourceAvailability, progressObservation } = useSandboxInput(
-    client,
-    suspended ? undefined : agentId,
-    state.status === 'ready' && state.detail.id === agentId
-      ? state.detail.sandbox.id
-      : lineage?.sandboxId,
-    state.status === 'ready' &&
-      state.detail.id === agentId &&
-      state.detail.status === 'starting' &&
-      state.v2 !== undefined,
-    state.status === 'ready' && state.detail.id === agentId && state.v2 !== undefined
-      ? state.detail.bootstrap
-      : undefined,
-    options.viewerId,
-    options.viewerId !== undefined &&
-      (state.status === 'ready' && state.detail.id === agentId
-        ? state.v2 !== undefined
-        : lineage !== undefined),
-  );
+  const { inputAvailability, resourceAvailability, progressObservation, verifyInput } =
+    useSandboxInput(
+      client,
+      suspended ? undefined : agentId,
+      state.status === 'ready' && state.detail.id === agentId
+        ? state.detail.sandbox.id
+        : lineage?.sandboxId,
+      state.status === 'ready' &&
+        state.detail.id === agentId &&
+        state.detail.status === 'starting' &&
+        state.v2 !== undefined,
+      state.status === 'ready' && state.detail.id === agentId && state.v2 !== undefined
+        ? state.detail.bootstrap
+        : undefined,
+      options.viewerId,
+      options.viewerId !== undefined &&
+        (state.status === 'ready' && state.detail.id === agentId
+          ? state.v2 !== undefined
+          : lineage !== undefined),
+    );
   const conversation =
     state.status === 'ready' && state.detail.id === agentId ? state.conversation : undefined;
   const activeTurn = conversation?.activeRunId !== undefined;
@@ -132,6 +133,7 @@ export function useAgentController(
   const publishHistory = useHistoryPublication(agentId, setState, hydration, liveCursor);
   useOpenAgent({
     agentId,
+    viewerId: options.viewerId,
     client,
     lineage,
     publishHistory,
@@ -296,6 +298,7 @@ export function useAgentController(
     commandsBlocked: !controlReady,
     activeTurn,
     inputAvailability,
+    verifyInput,
     actionAbortRef,
     actionKindRef,
     replayAbortRef,

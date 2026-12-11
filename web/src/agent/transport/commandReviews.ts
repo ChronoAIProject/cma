@@ -5,7 +5,7 @@ import type { AgentV2Session } from './client';
 import { isIdentityChanged } from './identity';
 import type { QueuedInputOutcome } from './queuedCommandOutcomes';
 import { retrySchedule } from './readRetry';
-import { watchRecovery, useReadRuntime } from '../../data/readScheduler';
+import { watchRead, useReadRuntime, type ReadResult } from '../../data/readScheduler';
 import { useResourceAuthority, resourceScopeId } from '../../data/resourceQuery';
 
 export function useCommandReviews(
@@ -21,17 +21,14 @@ export function useCommandReviews(
     () => ({ session, revision, commandId, responseId }),
     [session, revision, commandId, responseId],
   );
-  const [observed, setObserved] = useState<{
-    scope: typeof scope;
-    reviews: readonly QueuedInputOutcome[];
-    absent?: true;
-  }>();
+  type Reviews = { reviews: readonly QueuedInputOutcome[]; absent?: true };
+  const [observed, setObserved] = useState<Reviews & { scope: typeof scope }>();
 
   useEffect(() => {
     const { session } = scope;
     if (!session) return;
     let failures = 0;
-    const observer = watchRecovery(
+    const observer = watchRead(
       runtime,
       {
         identity: [
@@ -46,41 +43,58 @@ export function useCommandReviews(
           revision,
           resourceScopeId(session.journal),
         ],
-      },
-      async (signal) => {
-        try {
-          const reviews = new Map<string, QueuedInputOutcome>();
-          let after: string | undefined;
-          do {
-            await session.authorize(signal);
-            const result = await session.responses.listCommandReviews(session.journal.agentId, {
-              after,
-              signal,
-            });
-            await session.authorize(signal);
-            signal.throwIfAborted();
-            if (result === null) {
-              setObserved({ scope, reviews: [], absent: true });
-              return;
-            }
-            for (const item of result.data)
-              reviews.set(item.command_id, {
-                commandId: item.command_id,
-                responseId: item.response_id,
-                kind: 'review',
-                terminal: false,
+        resourceClass: 'conversation',
+        activity: 'pending',
+        enabled: true,
+        read: async (signal): Promise<ReadResult<Reviews | undefined>> => {
+          try {
+            const reviews = new Map<string, QueuedInputOutcome>();
+            let after: string | undefined;
+            let absent = false;
+            do {
+              await session.authorize(signal);
+              const result = await session.responses.listCommandReviews(session.journal.agentId, {
+                after,
+                signal,
               });
-            after = result.next_after ?? undefined;
-          } while (after !== undefined);
-          setObserved({ scope, reviews: [...reviews.values()] });
-        } catch (error) {
-          if (signal.aborted) return;
-          if (isIdentityChanged(error)) {
-            onIdentityChange(error);
-            return;
+              await session.authorize(signal);
+              signal.throwIfAborted();
+              if (result === null) {
+                absent = true;
+                break;
+              }
+              for (const item of result.data)
+                reviews.set(item.command_id, {
+                  commandId: item.command_id,
+                  responseId: item.response_id,
+                  kind: 'review',
+                  terminal: false,
+                });
+              after = result.next_after ?? undefined;
+            } while (after !== undefined);
+            return {
+              value: {
+                reviews: absent ? [] : [...reviews.values()],
+                ...(absent ? { absent: true } : {}),
+              },
+              recovery: { kind: 'settled' },
+            };
+          } catch (error) {
+            if (signal.aborted) throw error;
+            if (isIdentityChanged(error)) {
+              onIdentityChange(error);
+              return { value: undefined, recovery: { kind: 'settled' } };
+            }
+            if (!transientReadFailure(error) || ++failures >= 3)
+              return { value: undefined, recovery: { kind: 'settled' } };
+            const due = Date.now() + retrySchedule(error, failures).next;
+            return { value: undefined, recovery: { kind: 'pending', nextAt: due, retryAt: due } };
           }
-          if (transientReadFailure(error) && ++failures < 3) return retrySchedule(error, failures);
-        }
+        },
+      },
+      (result) => {
+        if (result.kind === 'ready' && result.result.value)
+          setObserved({ scope, ...result.result.value });
       },
     );
     return observer.dispose;

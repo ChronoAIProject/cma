@@ -14,7 +14,7 @@ import {
   type ReadyAgent,
 } from './loadAgent';
 import type { CmaWebClient } from '../api/client';
-import { watchRecovery, useReadRuntime } from '../data/readScheduler';
+import { watchRead, useReadRuntime, type ReadResult } from '../data/readScheduler';
 import { useResourceAuthority, resourceScopeId } from '../data/resourceQuery';
 import { rateLimitDelay, retrySchedule } from './transport/readRetry';
 import { agentReadFailure, agentReadRetryAt, retainHistoryOnFailure } from './controllerError';
@@ -104,7 +104,8 @@ export function useHistoryRetry({
     if (suspended || !historyUnavailable || agentId === undefined) return;
     let failures = 0;
     let fallback = 5000;
-    const observer = watchRecovery(
+    const metadataAtStart = metadataVersion.current;
+    const observer = watchRead(
       readRuntime,
       {
         identity: [
@@ -116,28 +117,38 @@ export function useHistoryRetry({
           'history-recovery',
           resourceScopeId(client),
         ],
-        notBefore:
-          stateRef.current.status === 'ready' && stateRef.current.historyRetryAt
-            ? stateRef.current.historyRetryAt
-            : Date.now() + 5000,
-      },
-      async (signal) => {
-        const metadataAtStart = metadataVersion.current;
-        try {
-          const ready = await loadAgent(client, agentId, signal);
-          if (!signal.aborted)
-            publishHistory(ready, false, metadataVersion.current !== metadataAtStart);
-        } catch (error) {
-          if (signal.aborted) return;
-          if (transientReadFailure(error)) {
-            fallback = Math.min(fallback * 2, 30000);
-            const next = rateLimitDelay(error, fallback, ++failures);
-            return { next, cooldown: next, failed: true };
+        resourceClass: 'conversation',
+        activity: 'pending',
+        enabled: true,
+        forgetOnDispose: true,
+        notBefore: agentReadRetryAt(stateRef.current) || Date.now() + 5000,
+        read: async (signal): Promise<ReadResult<OpeningRead>> => {
+          try {
+            return openingResult({
+              kind: 'ready',
+              ready: await loadAgent(client, agentId, signal),
+            });
+          } catch (error) {
+            signal.throwIfAborted();
+            if (transientReadFailure(error)) {
+              fallback = Math.min(fallback * 2, 30000);
+              const next = rateLimitDelay(error, fallback, ++failures);
+              return openingResult({ kind: 'retrying' }, Date.now() + next);
+            }
+            return openingResult({ kind: 'failed', error });
           }
+        },
+      },
+      (observation) => {
+        if (observation.kind !== 'ready' || observation.refreshing) return;
+        const value = observation.result.value;
+        if (value.kind === 'ready') {
+          publishHistory(value.ready, false, metadataVersion.current !== metadataAtStart);
+        } else if (value.kind === 'failed') {
           actionAbortRef.current?.abort();
           replayAbortRef.current?.abort();
           hydration.current.reset();
-          setState(agentReadFailure(error));
+          setState(agentReadFailure(value.error));
         }
       },
     );
@@ -160,8 +171,28 @@ export function useHistoryRetry({
   ]);
 }
 
+type OpeningRead =
+  | { readonly kind: 'partial'; readonly ready: ReadyAgent; readonly preserveEmpty: boolean }
+  | { readonly kind: 'ready'; readonly ready: ReadyAgent }
+  | {
+      readonly kind: 'reopened';
+      readonly detail: ReadyAgent['detail'];
+      readonly workspace: ReadyAgent['workspace'];
+    }
+  | { readonly kind: 'failed'; readonly error: unknown; readonly retryAt?: number }
+  | { readonly kind: 'retrying' };
+
+function openingResult(value: OpeningRead, retryAt?: number): ReadResult<OpeningRead> {
+  return {
+    value,
+    recovery:
+      retryAt === undefined ? { kind: 'settled' } : { kind: 'pending', nextAt: retryAt, retryAt },
+  };
+}
+
 export function useOpenAgent({
   agentId,
+  viewerId,
   client,
   lineage,
   publishHistory,
@@ -179,6 +210,7 @@ export function useOpenAgent({
   replayAbortRef,
 }: {
   readonly agentId: string | undefined;
+  readonly viewerId?: string;
   readonly client: CmaWebClient;
   readonly lineage: AgentLoadLineage | undefined;
   readonly publishHistory: ReturnType<typeof useHistoryPublication>;
@@ -208,111 +240,128 @@ export function useOpenAgent({
       setState({ status: 'idle' });
       return;
     }
+    if (
+      loaded.current?.client === client &&
+      loaded.current.agentId === agentId &&
+      loaded.current.revision === revision &&
+      loaded.current.lineage === lineage &&
+      stateRef.current.status === 'ready'
+    )
+      return;
+
+    const retained = stateRef.current;
+    const reopening =
+      retained.status === 'ready' && !retained.historyLoading && !retained.historyUnavailable;
+    hydration.current.reset(reopening ? retained.conversation : undefined);
+    if (reopening) liveCursor.current = retained.conversation.cursor;
+    setActionError(undefined);
+    setStreamError(undefined);
+    setPending(undefined);
+    const metadataAtStart = metadataVersion.current;
     let failures = 0;
-    const observer = watchRecovery(
+    let delivered: OpeningRead | undefined;
+    let observerDispose: (() => void) | undefined;
+    const observer = watchRead(
       readRuntime,
       {
         identity: [
-          authority.subject ?? null,
+          authority.subject ?? viewerId ?? null,
           authority.epoch,
           'manager',
           'agent',
           agentId,
-          'initial-load',
+          reopening ? 'reopen-metadata' : 'initial-load',
           resourceScopeId(client),
-          // Opening publishes into this controller's hydration and retained state.
-          resourceScopeId(stateRef),
+          revision,
+          lineage?.workspaceId ?? (reopening ? retained.workspace.id : null),
+          lineage?.sandboxId ?? (reopening ? retained.detail.sandbox.id : null),
+          reopening ? retained.v2 !== undefined : false,
         ],
-        notBefore: agentReadRetryAt(stateRef.current),
-      },
-      async (lifetimeSignal) => {
-        const metadataAtStart = metadataVersion.current;
-        const operation = new AbortController();
-        const signal = AbortSignal.any([lifetimeSignal, operation.signal]);
-        setActionError(undefined);
-        setStreamError(undefined);
-        setPending(undefined);
-        if (
-          loaded.current?.client === client &&
-          loaded.current.agentId === agentId &&
-          loaded.current.revision === revision &&
-          loaded.current.lineage === lineage &&
-          stateRef.current.status === 'ready'
-        )
-          return;
-        const retained = stateRef.current;
-        const reopen =
-          retained.status === 'ready' && !retained.historyLoading && !retained.historyUnavailable;
-        hydration.current.reset(reopen ? retained.conversation : undefined);
-        if (!reopen && retained.status !== 'ready') setState({ status: 'loading' });
-        else if (reopen) liveCursor.current = retained.conversation.cursor;
-        return (
-          reopen
-            ? reopenAgent(client, retained, signal, lineage)
-            : loadAgent(
-                client,
-                agentId,
-                signal,
-                true,
-                (ready) => {
-                  if (!signal.aborted)
-                    publishHistory(ready, false, metadataVersion.current !== metadataAtStart);
-                },
-                lineage,
-                (ready) => {
-                  if (!signal.aborted)
-                    publishHistory(ready, true, metadataVersion.current !== metadataAtStart);
-                },
-              )
-        )
-          .then((ready) => {
-            if (signal.aborted) return;
-            loaded.current = { client, agentId, revision, lineage };
-            setState((current) => {
-              const conversation =
-                reopen && current.status === 'ready'
-                  ? current.conversation
-                  : hydration.current.merge(ready.conversation, agentId, !ready.historyUnavailable);
-              liveCursor.current = conversation.cursor;
-              return {
-                status: 'ready',
-                ...(metadataVersion.current === metadataAtStart
-                  ? ready
-                  : retainCurrentMetadata(ready, current)),
-                conversation,
-              };
-            });
-            return undefined;
-          })
-          .catch((error: unknown) => {
-            if (!lifetimeSignal.aborted) {
-              operation.abort();
-              const schedule = transientReadFailure(error)
-                ? retrySchedule(error, ++failures)
-                : undefined;
-              const retained = retainHistoryOnFailure(error, stateRef.current, agentId);
-              if (retained !== undefined) {
-                setState({
-                  ...retained,
-                  ...(schedule ? { historyRetryAt: Date.now() + schedule.next } : {}),
-                });
-                return undefined;
-              }
-              actionAbortRef.current?.abort();
-              replayAbortRef.current?.abort();
-              hydration.current.reset();
-              setState(agentReadFailure(error, schedule ? Date.now() + schedule.next : undefined));
-              return schedule;
+        resourceClass: 'conversation',
+        activity: 'pending',
+        enabled: true,
+        forgetOnDispose: true,
+        notBefore: agentReadRetryAt(retained),
+        read: async (signal, publish): Promise<ReadResult<OpeningRead>> => {
+          const operation = new AbortController();
+          const lifetime = AbortSignal.any([signal, operation.signal]);
+          try {
+            if (reopening) {
+              const { detail, workspace } = await reopenAgent(client, retained, lifetime, lineage);
+              return openingResult({ kind: 'reopened', detail, workspace });
             }
-            return undefined;
-          });
+            const ready = await loadAgent(
+              client,
+              agentId,
+              lifetime,
+              true,
+              (ready) => publish({ kind: 'partial', ready, preserveEmpty: false }),
+              lineage,
+              (ready) => publish({ kind: 'partial', ready, preserveEmpty: true }),
+            );
+            return openingResult({ kind: 'ready', ready });
+          } catch (error) {
+            signal.throwIfAborted();
+            operation.abort();
+            const retryAt = transientReadFailure(error)
+              ? Date.now() + retrySchedule(error, ++failures).next
+              : undefined;
+            return openingResult({ kind: 'failed', error, retryAt }, retryAt);
+          }
+        },
+      },
+      (observation) => {
+        if (observation.kind !== 'ready') return;
+        const value = observation.result.value;
+        if (value === delivered) return;
+        delivered = value;
+        const preserveMetadata = metadataVersion.current !== metadataAtStart;
+        switch (value.kind) {
+          case 'partial':
+            publishHistory(value.ready, value.preserveEmpty, preserveMetadata);
+            break;
+          case 'ready':
+            loaded.current = { client, agentId, revision, lineage };
+            publishHistory(value.ready, false, preserveMetadata);
+            break;
+          case 'reopened':
+            loaded.current = { client, agentId, revision, lineage };
+            if (!preserveMetadata)
+              setState((current) =>
+                current.status === 'ready'
+                  ? { ...current, detail: value.detail, workspace: value.workspace }
+                  : current,
+              );
+            break;
+          case 'failed': {
+            const retained = retainHistoryOnFailure(value.error, stateRef.current, agentId);
+            if (retained?.status === 'ready') {
+              setState({ ...retained, historyRetryAt: value.retryAt });
+              observerDispose?.();
+              break;
+            }
+            actionAbortRef.current?.abort();
+            replayAbortRef.current?.abort();
+            hydration.current.reset();
+            setState(agentReadFailure(value.error, value.retryAt));
+            break;
+          }
+        }
       },
     );
-    return () => observer.dispose();
+    observerDispose = observer.dispose;
+    if (
+      stateRef.current.status === 'ready' &&
+      stateRef.current.historyUnavailable &&
+      delivered?.kind === 'failed'
+    )
+      observer.dispose();
+    return observer.dispose;
   }, [
     agentId,
     authority.epoch,
     authority.subject,
+    viewerId,
     client,
     lineage,
     metadataVersion,

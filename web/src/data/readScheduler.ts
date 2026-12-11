@@ -63,7 +63,8 @@ export interface ReadDescriptor<T> {
   readonly enabled: boolean;
   readonly notBefore?: number;
   readonly onHidden?: () => void;
-  readonly read: (signal: AbortSignal) => Promise<ReadResult<T>>;
+  readonly forgetOnDispose?: boolean;
+  readonly read: (signal: AbortSignal, publish: (partial: T) => void) => Promise<ReadResult<T>>;
 }
 
 export interface ReadSubscription<T> {
@@ -204,11 +205,20 @@ function readOptions<T>(runtime: ReadRuntime, descriptor: ReadDescriptor<T>) {
       const previous = state()?.data;
       const result = await raceWithAbortSignal(lifetime, () => {
         if (!permitted()) throw new DOMException('Read unavailable', 'AbortError');
-        return descriptor.read(lifetime);
+        return descriptor.read(lifetime, (value) => {
+          if (!lifetime.aborted && admitted()) {
+            queryClient.setQueryData<Sample<T>>(queryKey, {
+              result: { value },
+              unchanged: 0,
+              activity: descriptor.activity,
+            });
+          }
+        });
       });
       lifetime.throwIfAborted();
       if (!admitted() || expired(result)) throw new DOMException('Read unavailable', 'AbortError');
       const unchanged =
+        descriptor.resourceClass !== 'conversation' &&
         previous?.activity === descriptor.activity &&
         previous.result.activity === result.activity &&
         JSON.stringify(previous.result.value) === JSON.stringify(result.value)
@@ -357,6 +367,14 @@ export function watchRead<T>(
       disposed = true;
       resetDelay();
       unsubscribe();
+      if (
+        descriptor.forgetOnDispose &&
+        runtime.queryClient
+          .getQueryCache()
+          .find({ queryKey: options.queryKey, exact: true })
+          ?.getObserversCount() === 0
+      )
+        runtime.queryClient.removeQueries({ queryKey: options.queryKey, exact: true });
       release();
     },
   };
@@ -365,6 +383,7 @@ export function watchRead<T>(
 export function useScheduledRead<T>(descriptor: ReadDescriptor<T>): {
   readonly observation: ReadObservation<T>;
   readonly refresh: (reason: RefreshReason) => void;
+  readonly readFresh: (signal?: AbortSignal) => Promise<ReadResult<T>>;
 } {
   const runtime = useReadRuntime();
   const authority = useResourceAuthority();
@@ -397,11 +416,11 @@ export function useScheduledRead<T>(descriptor: ReadDescriptor<T>): {
           currentRead.current.onHidden?.();
       },
       enabled,
-      read: (signal: AbortSignal) => {
+      read: (signal: AbortSignal, publish: (value: T) => void) => {
         const current = currentRead.current;
         if (current.identity !== identity || !current.enabled)
           throw new DOMException('Read unavailable', 'AbortError');
-        return current.read(signal);
+        return current.read(signal, publish);
       },
     };
     const active = watchRead(runtime, stableDescriptor, (observation) =>
@@ -423,6 +442,7 @@ export function useScheduledRead<T>(descriptor: ReadDescriptor<T>): {
   ]);
   const refresh = useCallback((reason: RefreshReason) => subscription.current?.refresh(reason), []);
   return {
+    readFresh: (signal) => readOnce(runtime, { ...descriptor, enabled }, signal),
     observation:
       current?.identity === identity && enabled ? current.observation : { kind: 'pending' },
     refresh,
