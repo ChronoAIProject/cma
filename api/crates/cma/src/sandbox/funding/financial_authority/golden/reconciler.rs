@@ -387,7 +387,12 @@ async fn standing_reload_uses_durable_minimum_and_fails_closed_on_a_corrupt_row(
 
     let reopened_store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
     let requested_minima = Arc::new(Mutex::new(Vec::new()));
-    replies.lock().unwrap().extend([older, original.clone()]);
+    let mut higher = original.clone();
+    higher.standing_revision = Decimal(43);
+    replies
+        .lock()
+        .unwrap()
+        .extend([older, original.clone(), higher.clone()]);
     let (reopened, server) = standing_server_with_minima(
         &reopened_store,
         &owner,
@@ -404,19 +409,42 @@ async fn standing_reload_uses_durable_minimum_and_fails_closed_on_a_corrupt_row(
         original
     );
     assert_eq!(
+        reopened
+            .refresh(&owner, Some(Decimal(43)))
+            .await
+            .unwrap()
+            .standing,
+        higher
+    );
+    assert_eq!(
         *requested_minima.lock().unwrap(),
-        [Some("42".into()), Some("42".into())]
+        [Some("42".into()), Some("42".into()), Some("43".into())]
     );
 
     let rows = reopened_store.sandbox_standing_records();
     let filter = doc! { "_id": identity(&owner) };
+    replies.lock().unwrap().push_back(higher);
+    rows.update_one(
+        filter.clone(),
+        doc! { "$set": { "document_schema_version": 97_i64 } },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        reopened.refresh(&owner, None).await.unwrap_err(),
+        StandingError::Invalid
+    );
+    assert_eq!(
+        replies.lock().unwrap().len(),
+        1,
+        "unsupported local schema must fail before the read"
+    );
     rows.update_one(
         filter.clone(),
         doc! { "$set": { "document_schema_version": "invalid" } },
     )
     .await
     .unwrap();
-    replies.lock().unwrap().push_back(original);
     assert_eq!(
         reopened.refresh(&owner, None).await.unwrap_err(),
         StandingError::Unavailable

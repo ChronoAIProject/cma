@@ -300,6 +300,12 @@ impl FinancialAuthority {
             .find_one(key.clone())
             .await
             .map_err(|_| StandingError::Unavailable)?;
+        if initial
+            .as_ref()
+            .is_some_and(|row| !row.matches_owner(owner))
+        {
+            return Err(StandingError::Invalid);
+        }
         let minimum = required.max(initial.map(|row| row.standing_revision));
         let observed = self.client.read(owner, minimum).await?;
         let next = Retained::new(&observed);
