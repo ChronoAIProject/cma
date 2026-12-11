@@ -72,7 +72,7 @@ export function useSandboxContents({
     .filter((row) => row.status !== 'removed')
     .map((row) => row.id);
   const resetCadence = useRef(false);
-  const childRead = useScheduledRead({
+  const childRead = useScheduledRead<SandboxContents>({
     identity: [viewer, epoch, 'manager', 'sandbox', sandbox.id, 'contents', source, key],
     resourceClass: 'report',
     activity: 'idle',
