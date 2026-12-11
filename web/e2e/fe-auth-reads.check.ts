@@ -136,6 +136,7 @@ test.describe('layout and false-status regressions', () => {
     await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
     await recordLayout(page);
     const { fixture, close } = await routeSettledConversation(page, baseURL!);
+    const { ready: scopeReady, release: resumeScope } = heldResponse();
     const { ready: connectionReady, release: resumeConnection } = heldResponse();
     const { ready: accessReady, release: resumeAccess } = heldResponse();
     let holdConnection = false;
@@ -143,6 +144,10 @@ test.describe('layout and false-status regressions', () => {
       ...fixture.boundary.agent,
       sandbox: { ...fixture.boundary.agent.sandbox, status: 'retired' },
     };
+    await page.route('**/api/v1/resource-access/agent/agt_contract', async (route) => {
+      await scopeReady;
+      await route.fallback();
+    });
     await page.route('**/api/v1/sandboxes/sbx_route', async (route) => {
       await wait(600);
       await route.fallback();
@@ -173,6 +178,16 @@ test.describe('layout and false-status regressions', () => {
     const started = performance.now();
     try {
       await page.goto(agentPath);
+      const newAgent = page.getByRole('button', { name: 'New agent', exact: true });
+      await expect(newAgent).toHaveAttribute('aria-busy', 'true');
+      await expect(newAgent).toBeDisabled();
+      await expect(page.locator('.sidebar__navigation')).toBeVisible();
+      await watchLandmarks(page, ['.sidebar__navigation', '.sidebar__new']);
+      await wait(500);
+      resumeScope();
+      await expect(newAgent).toBeEnabled();
+      await expect(newAgent).not.toHaveAttribute('aria-busy', 'true');
+      const sidebar = await layoutResult(page);
       const composer = page.getByRole('textbox', { name: 'Message', exact: true });
       await expect(composer).toBeEnabled();
       await expect(page.getByRole('link', { name: 'Sandbox · Running' })).toBeVisible();
@@ -185,7 +200,7 @@ test.describe('layout and false-status regressions', () => {
       await expect(dialog).toBeVisible();
       await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeFocused();
       const conversation = await layoutResult(page);
-      await watchLandmarks(page, ['.modal [role="dialog"], [role="dialog"].modal__panel']);
+      await watchLandmarks(page, ['[role="dialog"][aria-label="Connect your accounts"]']);
       const before = await dialog.boundingBox();
       await wait(800);
       resumeConnection();
@@ -194,6 +209,7 @@ test.describe('layout and false-status regressions', () => {
       ).toBeEnabled();
       const after = await dialog.boundingBox();
       expect(after).toEqual(before);
+      const connection = await layoutResult(page);
       await dialog.getByRole('button', { name: 'Close', exact: true }).click();
       await expect(dialog).toBeHidden();
       await page.getByRole('link', { name: /^Sandbox(?: ·|$)/ }).click();
@@ -212,13 +228,22 @@ test.describe('layout and false-status regressions', () => {
       await mkdir(dirname(measurements), { recursive: true });
       await writeFile(
         measurements,
-        JSON.stringify({ conversation, sandbox, dialog: { before, after } }, null, 2),
+        JSON.stringify(
+          { sidebar, conversation, connection, sandbox, dialog: { before, after } },
+          null,
+          2,
+        ),
       );
       await info.attach('layout-measurements', {
         path: measurements,
         contentType: 'application/json',
       });
-      for (const [surface, measured] of Object.entries({ conversation, sandbox })) {
+      for (const [surface, measured] of Object.entries({
+        sidebar,
+        conversation,
+        connection,
+        sandbox,
+      })) {
         expect(measured.cls, surface).toBeLessThanOrEqual(0.01);
         expect(Math.max(...Object.values(measured.drift)), surface).toBeLessThanOrEqual(1);
         expect(measured.falseTerminal, surface).toEqual([]);
@@ -228,6 +253,7 @@ test.describe('layout and false-status regressions', () => {
       await page.screenshot({ path: info.outputPath('layout-at-failure.png') });
       throw error;
     } finally {
+      resumeScope();
       resumeAccess();
       resumeConnection();
       await close();

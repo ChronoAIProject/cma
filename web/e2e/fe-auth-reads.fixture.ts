@@ -165,6 +165,8 @@ export async function layoutResult(page: Page) {
   for (const selector of audit.selectors) {
     const frames = audit.frames.flatMap((frame) => (frame[selector] ? [frame[selector]] : []));
     if (frames.length < 2) throw new Error(`Missing frames for ${selector}`);
+    if (frames.length !== audit.frames.length)
+      throw new Error(`${selector} disappeared during the transition`);
     const from = frames[0]!;
     drift[selector] = Math.max(
       ...frames.flatMap((frame) =>
