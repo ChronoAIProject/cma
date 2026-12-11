@@ -1,9 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { CmaWebClient } from '../api/client';
 import { detailReadSource } from '../api/detailReads';
 import { useResourceAuthority, resourceScopeId } from '../data/resourceQuery';
 import { useScheduledRead, type ReadObservation, type ReadResult } from '../data/readScheduler';
-import { PROLONGED_POLL_MS, unchangedPollMaximum } from './pollDelay';
 import type { SandboxDetail } from '../api/types';
 import { useOwnerViews, type SandboxContents } from '../resources/retainedOwnerViews';
 
@@ -73,10 +72,9 @@ export function useSandboxContents({
   const workspaceIds = sandbox.workspaces
     .filter((row) => row.status !== 'removed')
     .map((row) => row.id);
-  const resetCadence = useRef(false);
   const childRead = useScheduledRead<SandboxContents>({
     identity: [viewer, epoch, 'manager', 'sandbox', sandbox.id, 'contents', source, key],
-    resourceClass: 'report',
+    resourceClass: 'hierarchy',
     initial: initial?.key === key ? initial.read : undefined,
     activity: 'idle',
     enabled: readEnabled,
@@ -89,9 +87,7 @@ export function useSandboxContents({
         publish,
         previous?.value,
       );
-      const reset = resetCadence.current;
-      resetCadence.current = false;
-      return scheduleContents(value, reset ? undefined : previous);
+      return contentsObservation(value);
     },
   });
   const settings = pinned
@@ -129,7 +125,6 @@ export function useSandboxContents({
     settingsLoaded: pinned || settingsRead.observation.kind !== 'pending',
     contents: contents ?? (latest?.scope === scope ? latest.contents : retained),
     retry: () => {
-      resetCadence.current = true;
       childRead.refresh('user');
       settingsRead.refresh('user');
     },
@@ -140,18 +135,16 @@ function observed<T>(observation: ReadObservation<T>) {
   return observation.kind === 'ready' ? observation.result.value : undefined;
 }
 
-function scheduleContents(value: SandboxContents, previous?: ReadResult<SandboxContents>) {
-  const now = Date.now();
-  const unchanged =
-    !value.failed &&
-    !previous?.value.failed &&
-    JSON.stringify(value) === JSON.stringify(previous?.value);
-  const since = unchanged ? (previous?.observedAt ?? now) : now;
+function contentsObservation(value: SandboxContents): ReadResult<SandboxContents> {
+  const observedAt = Date.now();
+  const changing =
+    value.workspaces.some(({ status }) => status === 'preparing' || status === 'removing') ||
+    value.agents.some(({ status }) => status === 'starting' || status === 'working');
   return {
     value,
-    observedAt: since,
-    refreshAt:
-      now + (value.failed ? 5000 : Math.max(PROLONGED_POLL_MS, unchangedPollMaximum(now - since))),
+    observedAt,
+    activity: changing ? 'pending' : undefined,
+    refreshAt: value.failed ? observedAt + 5000 : undefined,
   };
 }
 

@@ -25,7 +25,7 @@ function fixture(initial = sandboxFixture()) {
   return { hook, rerender, readWorkspace, readAgent };
 }
 
-it('ignores new parent objects and refreshes child-only state within fifteen seconds', async () => {
+it('ignores new parent objects and refreshes child-only state on request', async () => {
   const sandbox = sandboxFixture();
   const f = fixture(sandbox);
   await tick();
@@ -49,9 +49,10 @@ it('ignores new parent objects and refreshes child-only state within fifteen sec
     status: 'working',
     title: 'Updated child title',
   });
-  await tick(12_999);
+  await tick(60_000);
   expect(f.readAgent).toHaveBeenCalledTimes(1);
-  await tick(1);
+  act(() => f.hook.result.current.retry());
+  await tick();
   expect(f.readAgent).toHaveBeenCalledTimes(2);
   expect(f.hook.result.current.contents?.agents[0]).toMatchObject({
     status: 'working',
@@ -87,22 +88,21 @@ it.each(['revision', 'status', 'agentCount', 'worktreeCount', 'membership'] as c
   },
 );
 
-it('bounds stable children for five minutes and extends to thirty seconds after ten unchanged minutes', async () => {
+it('does not poll settled children and stops active reads once they settle', async () => {
   const f = fixture();
-  await tick(300_000);
-  expect(f.readWorkspace).toHaveBeenCalledTimes(21);
-  expect(f.readAgent).toHaveBeenCalledTimes(21);
-  await tick(300_000);
-  expect(f.readWorkspace).toHaveBeenCalledTimes(41);
-  await tick(29_999);
-  expect(f.readWorkspace).toHaveBeenCalledTimes(41);
-  await tick(1);
-  expect(f.readWorkspace).toHaveBeenCalledTimes(42);
+  await tick(600_000);
+  expect(f.readWorkspace).toHaveBeenCalledOnce();
+  expect(f.readAgent).toHaveBeenCalledOnce();
+  f.readAgent.mockResolvedValueOnce({ ...AGENT_DETAIL, status: 'working' });
   act(() => f.hook.result.current.retry());
   await tick();
-  expect(f.readWorkspace).toHaveBeenCalledTimes(43);
-  await tick(15_000);
-  expect(f.readWorkspace).toHaveBeenCalledTimes(44);
+  expect(f.readWorkspace).toHaveBeenCalledTimes(2);
+  await tick(1999);
+  expect(f.readWorkspace).toHaveBeenCalledTimes(2);
+  await tick(1);
+  expect(f.readWorkspace).toHaveBeenCalledTimes(3);
+  await tick(60_000);
+  expect(f.readWorkspace).toHaveBeenCalledTimes(3);
 });
 
 it.each(['workspace', 'agent', 'identity'] as const)(
@@ -114,7 +114,8 @@ it.each(['workspace', 'agent', 'identity'] as const)(
     else if (failure === 'identity')
       f.readWorkspace.mockResolvedValueOnce({ ...workspaceFixture(), sandboxId: 'sbx_other' });
     else f.readAgent.mockRejectedValueOnce(new Error('offline'));
-    await tick(15_000);
+    act(() => f.hook.result.current.retry());
+    await tick();
     expect(f.hook.result.current.contents?.failed).toBe(true);
     await tick(4999);
     expect(f.readWorkspace).toHaveBeenCalledTimes(2);
@@ -145,9 +146,9 @@ it('suspends while hidden, resumes immediately and never overlaps a slow child r
   act(() => document.dispatchEvent(new Event('visibilitychange')));
   expect(f.readWorkspace).toHaveBeenCalledTimes(2);
   await act(async () => resolve(workspaceFixture()));
-  await tick(15_000);
-  expect(f.readWorkspace).toHaveBeenCalledTimes(3);
+  await tick(60_000);
+  expect(f.readWorkspace).toHaveBeenCalledTimes(2);
   f.hook.unmount();
   await tick(60_000);
-  expect(f.readWorkspace).toHaveBeenCalledTimes(3);
+  expect(f.readWorkspace).toHaveBeenCalledTimes(2);
 });
