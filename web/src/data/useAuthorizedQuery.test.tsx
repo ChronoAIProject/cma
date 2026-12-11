@@ -14,6 +14,24 @@ afterEach(() => {
 const identity = { userId: 'fixture-a', authEpoch: 0 };
 const key = ['resource'];
 
+it('keeps a confirmed refusal after a transient failure on explicit retry', async () => {
+  const read = vi
+    .fn()
+    .mockRejectedValueOnce(new ApiError(403, 'Access refused'))
+    .mockRejectedValueOnce(new ApiError(503, 'Unavailable'))
+    .mockResolvedValue({ value: 'verified' });
+  const hook = renderHook(() => useAuthorizedQuery({ identity, key, read }), {
+    wrapper: provider(new QueryClient()),
+  });
+  await act(async () => {});
+  expect(hook.result.current.state).toMatchObject({ status: 'error', httpStatus: 403 });
+  await act(async () => hook.result.current.reload());
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(hook.result.current.state).toMatchObject({ status: 'error', httpStatus: 403 });
+  await act(async () => hook.result.current.reload());
+  expect(hook.result.current.state).toEqual({ status: 'ready', value: 'verified' });
+});
+
 function provider(client: QueryClient) {
   return function Provider({ children }: { children: ReactNode }) {
     return <QueryClientProvider client={client}>{children}</QueryClientProvider>;

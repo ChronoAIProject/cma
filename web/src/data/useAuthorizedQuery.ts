@@ -91,7 +91,7 @@ export function useAuthorizedQuery<Value>(
       activity,
       enabled,
       forgetOnDispose: true,
-      read: async (signal, _publish, previous) => {
+      read: async (signal, _publish, previous, prior) => {
         if (!read) throw new DOMException('Read unavailable', 'AbortError');
         const active = session.signal ? AbortSignal.any([signal, session.signal]) : signal;
         const value = await observeAuthority({
@@ -107,6 +107,11 @@ export function useAuthorizedQuery<Value>(
           const status = value.error.httpStatus;
           if (status === 401 || status === 403 || status === 404)
             throw new AuthorizationRefusal(status, value.error);
+          if (
+            (value.error.transient || (status !== undefined && status >= 500)) &&
+            prior instanceof AuthorizationRefusal
+          )
+            throw prior;
         }
         return { value, refreshAt: nextCheck(value, resourceClass) };
       },
@@ -147,7 +152,7 @@ export function useAuthorizedQuery<Value>(
     [client, enabled, retryScope, refreshScheduled],
   );
   const reload = useCallback(() => refresh('user'), [refresh]);
-  return { state, reload, refresh, refreshing: state.status === 'ready' && refreshing };
+  return { state, reload, refresh, refreshing };
 }
 
 function project<Value>(

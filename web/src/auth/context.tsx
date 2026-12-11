@@ -462,6 +462,10 @@ export function useAuth(): AuthContextValue {
   return value;
 }
 
+export function useSignIn() {
+  return useContext(AuthContext)?.signIn;
+}
+
 export function useIdentityUncertain(): boolean {
   const value = useContext(AuthContext);
   return value !== null && (value.outage !== undefined || value.state.status !== 'authenticated');

@@ -250,8 +250,15 @@ test.describe('layout and false-status regressions', () => {
       await expect(heading).toHaveText('Sandbox unavailable');
       await expect(pause).toHaveCount(0);
       accessStatus = undefined;
+      const detailStarted = page.waitForRequest(
+        (request) => new URL(request.url()).pathname === '/api/v1/sandboxes/sbx_route',
+      );
+      await retry.focus();
       await retry.click();
+      await detailStarted;
       await expect(heading).toHaveText('Opening Sandbox');
+      await expect(retry).toBeDisabled();
+      await expect(retry).toBeFocused();
       await expect(pause).toHaveCount(0);
       detail.release();
       await expect(heading).toHaveText(fixture.boundary.sandbox.name);

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
-import { focusManager, QueryObserver } from '@tanstack/react-query';
+import { focusManager, QueryObserver, type QueryState } from '@tanstack/react-query';
 import { ApiError, TransportError, raceWithAbortSignal } from '@cma/client';
 import { useResourceAuthority, useResourceQueryClient } from './resourceQuery';
 import {
@@ -66,7 +66,7 @@ export interface ReadDescriptor<T> {
     signal: AbortSignal,
     publish: (partial: T) => void,
     previous?: ReadResult<T>,
-    recheck?: boolean,
+    refusal?: ApiError,
   ) => Promise<ReadResult<T>>;
 }
 
@@ -156,11 +156,12 @@ function expired<T>(result: ReadResult<T>) {
 }
 
 function describeError<T>(
-  error: Error,
-  updatedAt: number,
-  previous?: ReadResult<T>,
-  resourceClass?: ReadClass,
-): Extract<ReadObservation<T>, { kind: 'error' }> {
+  state: QueryState<Sample<T>, Error> | undefined,
+  resourceClass: ReadClass,
+): Extract<ReadObservation<T>, { kind: 'error' }> | undefined {
+  const error = state?.error;
+  if (!error) return;
+  const previous = state.data?.result;
   const httpStatus = error instanceof ApiError ? error.status : undefined;
   const transient =
     ((resourceClass === 'accessRequests' || resourceClass === 'lifecycle') &&
@@ -174,7 +175,9 @@ function describeError<T>(
     message: error.message,
     transient,
     retryAt:
-      error instanceof ApiError && error.retryAfterMs ? updatedAt + error.retryAfterMs : undefined,
+      error instanceof ApiError && error.retryAfterMs
+        ? state.errorUpdatedAt + error.retryAfterMs
+        : undefined,
     retained: transient && previous && !expired(previous) ? previous : undefined,
   };
 }
@@ -182,7 +185,7 @@ function describeError<T>(
 function readOptions<T>(
   runtime: ReadRuntime,
   descriptor: ReadDescriptor<T>,
-  recheck = () => false,
+  recheck: () => ApiError | undefined = () => undefined,
 ) {
   const queryClient = runtime.queryClient;
   const queryKey = scheduledReadKey(descriptor.identity);
@@ -190,16 +193,7 @@ function readOptions<T>(
   const admitted = () =>
     descriptor.enabled && authority.canRead() && focusManager.isFocused() && !document.hidden;
   const state = () => queryClient.getQueryState<Sample<T>, Error>(queryKey);
-  const failure = () => {
-    const current = state();
-    if (current?.error)
-      return describeError(
-        current.error,
-        current.errorUpdatedAt,
-        current.data?.result,
-        descriptor.resourceClass,
-      );
-  };
+  const failure = () => describeError(state(), descriptor.resourceClass);
   const recovery = () => state()?.data?.result.recovery;
   const floor = () => {
     const plan = recovery();
@@ -287,7 +281,7 @@ export function watchRead<T>(
   descriptor: ReadDescriptor<T>,
   listener: (observation: ReadObservation<T>) => void,
 ): ReadSubscription<T> {
-  let rechecking = false;
+  let rechecking: ApiError | undefined;
   const { options, authority, admitted, permitted, denied, settled, floor, recovery, failure } =
     readOptions(runtime, descriptor, () => rechecking);
   const observer = new QueryObserver<Sample<T>, Error>(runtime.queryClient, options);
@@ -325,10 +319,10 @@ export function watchRead<T>(
       timer = setTimeout(runPending, readDelayUntil(due));
       return;
     }
-    rechecking = pending === 'user' && !!denied();
+    rechecking = pending === 'user' ? denied() : undefined;
     pending = undefined;
     if (permitted())
-      void observer.refetch({ cancelRefetch: false }).finally(() => (rechecking = false));
+      void observer.refetch({ cancelRefetch: false }).finally(() => (rechecking = undefined));
   };
   const wake = () => {
     observer.setOptions(options);
@@ -454,9 +448,15 @@ export async function readOnce<T>(
   signal?: AbortSignal,
   recheck = false,
 ): Promise<ReadResult<T>> {
-  const { options, admitted, permitted, denied } = readOptions(runtime, descriptor, () => recheck);
+  const attempt: { refusal?: ApiError } = {};
+  const { options, admitted, permitted, denied } = readOptions(
+    runtime,
+    descriptor,
+    () => attempt.refusal,
+  );
   signal?.throwIfAborted();
   const refusal = denied();
+  if (recheck) attempt.refusal = refusal;
   if (admitted() && refusal && !recheck) throw refusal;
   if (!permitted()) throw new DOMException('Read unavailable', 'AbortError');
   const queryClient = runtime.queryClient;

@@ -91,7 +91,7 @@ it('rechecks a refused parent only on an admitted explicit retry', async () => {
     {
       ...parent,
       identity: ['owner', 1, 'manager', 'workspace', 'fixture', 'hierarchy'],
-      read: (signal, _publish, _previous, recheck) => readOnce(runtime, parent, signal, recheck),
+      read: (signal, _publish, _previous, refusal) => readOnce(runtime, parent, signal, !!refusal),
     },
     vi.fn(),
   );

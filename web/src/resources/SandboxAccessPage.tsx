@@ -14,6 +14,7 @@ import { WorkspaceBranch } from './WorkspaceContents';
 import { Button } from '../ui/Button';
 import { resourceCount } from '../vocabulary/count';
 import { observedAccess } from '../auth/accessPolicy';
+import { useSignIn } from '../auth/context';
 import styles from '../sandbox/SandboxPage.module.css';
 import { useSandboxControl } from './useSandboxControl';
 import { SandboxControls } from './SandboxControls';
@@ -34,15 +35,13 @@ export function SandboxAccessPage({
   readonly onNavigate: (route: AppRoute) => void;
 }) {
   const views = useOwnerViews();
+  const signIn = useSignIn();
   const retained =
     views !== undefined && views.client.resourceViews === client
       ? views.sandboxes.get(id)
       : undefined;
-  const [knownPersonal, setKnownPersonal] = useState<{
-    readonly client: ResourceViewsClient;
-    readonly id: string;
-    readonly views: typeof views;
-  }>();
+  const scope = useMemo(() => ({ client, id, views }), [client, id, views]);
+  const [knownPersonal, setKnownPersonal] = useState<typeof scope>();
   const current = useAccessibleSandbox(
     client,
     id,
@@ -52,19 +51,16 @@ export function SandboxAccessPage({
         ['retiring', 'retired'].includes(result.detail.status)
       )
         views?.forgetSandbox(id);
-      setKnownPersonal(
-        result.detail.access === 'shared' || !client ? undefined : { client, id, views },
-      );
+      setKnownPersonal(result.detail.access === 'shared' ? undefined : scope);
     },
     views,
   );
   const gate = observedAccess(current.state, current.refreshing);
-  const transient = gate.state === 'error';
   useEffect(() => {
-    if (!transient) return;
+    if (gate.state !== 'error') return;
     window.addEventListener('online', current.reload);
     return () => window.removeEventListener('online', current.reload);
-  }, [transient, current.reload]);
+  }, [gate.state, current.reload]);
   useEffect(() => {
     if (current.state.status === 'error') views?.forgetSandbox(id);
   }, [current.state, views, id]);
@@ -87,10 +83,7 @@ export function SandboxAccessPage({
   );
   const showPersonal =
     client === undefined ||
-    (knownPersonal?.client === client &&
-      knownPersonal?.id === id &&
-      knownPersonal?.views === views &&
-      current.state.status !== 'error') ||
+    (knownPersonal === scope && current.state.status !== 'error') ||
     (retained !== undefined && current.state.status === 'loading');
   useDocumentTitle(shared?.detail.name, showPersonal ? 'inherit' : 'task');
   if (knownPersonal !== undefined && current.state.status === 'error') setKnownPersonal(undefined);
@@ -98,21 +91,46 @@ export function SandboxAccessPage({
     return typeof personal === 'function'
       ? personal(client !== undefined && !gate.canAct)
       : personal;
-  if (current.state.status !== 'ready')
+  if (current.state.status !== 'ready') {
+    const pending = gate.state === 'checking' || current.refreshing;
+    const needsSignIn = gate.state === 'sign_in_required' && signIn !== undefined;
+    const missing = gate.reason === 'missing';
+    const message = needsSignIn
+      ? 'Sign in again to open this Sandbox.'
+      : missing
+        ? 'This Sandbox could not be found. Return to Agent Manager.'
+        : gate.state === 'forbidden'
+          ? 'Your account does not have permission to open this Sandbox.'
+          : 'The current environment status could not be checked.';
     return (
-      <SandboxPagePlaceholder
-        heading={gate.state === 'checking' ? 'Opening Sandbox' : 'Sandbox unavailable'}
-        onNavigate={onNavigate}
-        pending={gate.state === 'checking'}
-        message={
-          gate.state === 'forbidden'
-            ? 'Your account does not have permission to open this Sandbox.'
-            : 'The current environment status could not be checked.'
-        }
-        onRetry={current.reload}
-        retryLabel={transient ? 'Retry environment check' : 'Check Sandbox access'}
-      />
+      <section className="sandbox-page" aria-busy={pending || undefined}>
+        <SandboxPageHeader
+          heading={pending ? 'Opening Sandbox' : 'Sandbox unavailable'}
+          onNavigate={onNavigate}
+          actions={
+            <Button
+              aria-disabled={pending || undefined}
+              onClick={() => {
+                if (pending) return;
+                if (needsSignIn) void signIn(routePath({ kind: 'sandbox', sandboxId: id }));
+                else if (missing) onNavigate({ kind: 'agent_manager' });
+                else current.reload();
+              }}
+            >
+              {needsSignIn
+                ? 'Sign in'
+                : missing
+                  ? 'Return to Agent Manager'
+                  : gate.state === 'error'
+                    ? 'Retry environment check'
+                    : 'Check Sandbox access'}
+            </Button>
+          }
+        />
+        <SandboxPlaceholderBody pending={pending} label="Opening Sandbox" message={message} />
+      </section>
     );
+  }
   const sandbox = current.state.value.detail;
   return (
     <section className="sandbox-page">
@@ -187,33 +205,6 @@ export function SandboxPageHeader({
         { label: heading },
       ]}
     />
-  );
-}
-
-export function SandboxPagePlaceholder({
-  pending,
-  message,
-  onRetry,
-  retryLabel,
-  ...header
-}: Pick<Parameters<typeof SandboxPageHeader>[0], 'heading' | 'headingRef' | 'onNavigate'> & {
-  readonly pending: boolean;
-  readonly message: string;
-  readonly onRetry: () => void;
-  readonly retryLabel: string;
-}) {
-  return (
-    <section className="sandbox-page" aria-busy={pending || undefined}>
-      <SandboxPageHeader
-        {...header}
-        actions={
-          <Button disabled={pending} onClick={onRetry}>
-            {retryLabel}
-          </Button>
-        }
-      />
-      <SandboxPlaceholderBody pending={pending} label={header.heading} message={message} />
-    </section>
   );
 }
 

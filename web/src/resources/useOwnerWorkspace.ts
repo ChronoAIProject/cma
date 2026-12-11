@@ -53,7 +53,7 @@ export function useOwnerWorkspace(client: CmaWebClient, workspaceId: string, rev
           enabled,
         }),
         signal,
-        recheck,
+        recheck !== undefined,
       );
       return {
         value: { workspace, sandbox },
