@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useEffect,
   useLayoutEffect,
   useRef,
   type Dispatch,
@@ -10,6 +11,7 @@ import type { CmaWebClient } from '../api/client';
 import type { AgentResourceState } from './controllerTypes';
 import { transientReadFailure, type AgentLoadLineage } from './loadAgent';
 import { useQuerySession } from '../data/queryIdentity';
+import { readAuthority } from '../data/readRuntime';
 import { resourceScopeId } from '../data/resourceQuery';
 import { useReadRuntime, watchRecovery } from '../data/readScheduler';
 import { reopenAgent } from './reopenAgent';
@@ -47,12 +49,16 @@ export function useAgentDetailRefresh({
   const runtime = useReadRuntime();
   const { subject, ready: sessionReady, epoch } = useQuerySession();
   const metadataVersion = useRef(0);
-  const trigger = useRef<() => void>(undefined);
+  const trigger = useRef<(resuming?: boolean) => void>(undefined);
+  useEffect(() => {
+    if (sessionReady) trigger.current?.(true);
+  }, [sessionReady]);
   useLayoutEffect(() => {
     if (suspended || !ready || agentId === undefined) return;
     let observer: ReturnType<typeof watchRecovery> | undefined;
     let retryAt = 0;
     let retrying = false;
+    let readRevision = 0;
     const identity = [
       subject ?? viewerId ?? null,
       epoch,
@@ -65,36 +71,42 @@ export function useAgentDetailRefresh({
       lineage?.workspaceId ?? null,
       lineage?.sandboxId ?? null,
     ] as const;
-    trigger.current = () => {
+    trigger.current = (resuming) => {
+      if (resuming) return observer?.resume();
       if (Date.now() < retryAt) return;
       if (observer) return observer.refresh('mutation');
       observer = watchRecovery(runtime, { identity }, async (signal) => {
+        const reading = ++readRevision;
         const retained = stateRef.current;
         if (retained.status !== 'ready' || retained.detail.id !== agentId) return;
-        try {
-          const next = await reopenAgent(client, retained, signal, lineage);
-          signal.throwIfAborted();
-          retrying = false;
+        const publish = (next?: Awaited<ReturnType<typeof reopenAgent>>) =>
           setState((current) => {
             if (
               signal.aborted ||
               current.status !== 'ready' ||
               current.v2 !== retained.v2 ||
-              current.detail.id !== next.detail.id ||
-              current.workspace.id !== next.workspace.id ||
-              current.detail.workspace.id !== next.detail.workspace.id ||
-              current.detail.sandbox.id !== next.detail.sandbox.id
+              current.detail.id !== agentId ||
+              current.workspace.id !== retained.workspace.id ||
+              current.detail.sandbox.id !== retained.detail.sandbox.id ||
+              (next
+                ? current.detail.workspace.id !== next.detail.workspace.id
+                : current.workspaceUnavailable)
             )
               return current;
             metadataVersion.current += 1;
             return {
               ...current,
-              detail: next.detail,
-              workspace: next.workspace,
-              ...(current.workspaceUnavailable ? { workspaceUnavailable: false } : {}),
+              ...next,
+              ...(next && !current.workspaceUnavailable ? {} : { workspaceUnavailable: !next }),
             };
           });
+        try {
+          const next = await reopenAgent(client, retained, signal, lineage);
+          signal.throwIfAborted();
+          retrying = false;
+          publish(next);
         } catch (error) {
+          if (signal.aborted && reading === readRevision) observer?.refresh('foreground');
           signal.throwIfAborted();
           if (onIdentityChange(error)) return;
           if (!transientReadFailure(error)) {
@@ -102,21 +114,7 @@ export function useAgentDetailRefresh({
             reload();
             return;
           }
-          if (error instanceof WorkspaceReadUnavailable) {
-            setState((current) => {
-              if (
-                signal.aborted ||
-                current.status !== 'ready' ||
-                current.v2 !== retained.v2 ||
-                current.detail.id !== agentId ||
-                current.workspace.id !== retained.workspace.id ||
-                current.workspaceUnavailable
-              )
-                return current;
-              metadataVersion.current += 1;
-              return { ...current, workspaceUnavailable: true };
-            });
-          }
+          if (error instanceof WorkspaceReadUnavailable) publish();
           const delay = rateLimitDelay(error, 5000);
           retryAt = Date.now() + delay;
           const next = retrying ? undefined : delay;
@@ -129,6 +127,7 @@ export function useAgentDetailRefresh({
         }
         return { cooldown: 0 };
       });
+      if (!readAuthority(runtime, identity).canRead()) observer.refresh('mutation');
     };
     return () => {
       trigger.current = undefined;
@@ -149,7 +148,6 @@ export function useAgentDetailRefresh({
     epoch,
     subject,
     runtime,
-    sessionReady,
   ]);
   const refreshDetail = useCallback(() => trigger.current?.(), []);
   return { refreshDetail, metadataVersion };

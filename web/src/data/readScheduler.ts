@@ -73,6 +73,7 @@ export interface ReadDescriptor<T> {
 export interface ReadSubscription<T> {
   getSnapshot(): ReadObservation<T>;
   refresh(reason: RefreshReason): void;
+  resume(): void;
   captureEvent(): () => void;
   dispose(): void;
 }
@@ -152,9 +153,7 @@ function ready<T>(sample: Sample<T>, refreshing = false): ReadObservation<T> {
   return { kind: 'ready', result: sample.result, refreshing };
 }
 
-function expired<T>(result: ReadResult<T>) {
-  return (result.validUntil ?? Infinity) <= Date.now();
-}
+const expired = <T>(result: ReadResult<T>) => (result.validUntil ?? Infinity) <= Date.now();
 
 function describeError<T>(
   state: QueryState<Sample<T>, Error> | undefined,
@@ -297,6 +296,7 @@ export function watchRead<T>(
   };
   let disposed = false;
   let pending: RefreshReason | undefined;
+  let fetching = observer.getCurrentResult().isFetching;
   let eventRevision = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const runPending = () => {
@@ -327,7 +327,6 @@ export function watchRead<T>(
       void observer.refetch({ cancelRefetch: false }).finally(() => (rechecking = undefined));
   };
   const wake = () => {
-    observer.setOptions(options);
     const plan = recovery();
     if (
       plan?.kind === 'pending' &&
@@ -337,22 +336,25 @@ export function watchRead<T>(
       pending ??= 'event';
     if (pending === undefined && floor() > Date.now() && !denied()) pending = 'foreground';
     runPending();
+    observer.setOptions(options);
   };
   const release = retainReadRuntime(runtime, wake, () => {
     clearTimeout(timer);
     descriptor.onHidden?.();
   });
   const unsubscribe = observer.subscribe(() => {
-    if (!disposed) {
-      const current = snapshot();
-      listener(current);
-      if (current.kind === 'error' && readIsDenied(current.httpStatus)) pending = undefined;
-      if (pending === undefined && admitted() && floor() > Date.now() && !denied())
-        pending = 'foreground';
-      if (pending !== undefined && !observer.getCurrentResult().isFetching) {
-        clearTimeout(timer);
-        timer = setTimeout(runPending, 0);
-      }
+    if (disposed) return;
+    const started = observer.getCurrentResult().isFetching;
+    if (started && !fetching && pending === 'event' && admitted()) pending = undefined;
+    fetching = started;
+    const current = snapshot();
+    listener(current);
+    if (current.kind === 'error' && readIsDenied(current.httpStatus)) pending = undefined;
+    if (pending === undefined && admitted() && floor() > Date.now() && !denied())
+      pending = 'foreground';
+    if (pending !== undefined && !observer.getCurrentResult().isFetching) {
+      clearTimeout(timer);
+      timer = setTimeout(runPending, 0);
     }
   });
   listener(snapshot());
@@ -362,6 +364,7 @@ export function watchRead<T>(
   }
   return {
     getSnapshot: snapshot,
+    resume: wake,
     refresh: (reason) => {
       if (reason === 'event') eventRevision += 1;
       if (pending === undefined || reason !== 'event') pending = reason;

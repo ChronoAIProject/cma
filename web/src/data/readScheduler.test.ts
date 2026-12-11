@@ -363,6 +363,30 @@ it('keeps event-driven recovery parked on foreground return until a real hint ar
   runtime.queryClient.clear();
 });
 
+it('serves deferred hints for the same identity with one foreground read', async () => {
+  const runtime = createReadRuntime();
+  const identity = descriptor(async () => ({ value: 'fixture' })).identity;
+  const read = vi.fn(async () => ({ cooldown: 2000 }));
+  const first = watchRecovery(runtime, { identity }, read);
+  const second = watchRecovery(runtime, { identity }, read);
+  await tick();
+  expect(read).toHaveBeenCalledOnce();
+  focusManager.setFocused(false);
+  first.refresh('event');
+  second.refresh('event');
+  await tick(500);
+  focusManager.setFocused(true);
+  await tick(1499);
+  expect(read).toHaveBeenCalledOnce();
+  await tick(1);
+  expect(read).toHaveBeenCalledTimes(2);
+  await tick(30_000);
+  expect(read).toHaveBeenCalledTimes(2);
+  first.dispose();
+  second.dispose();
+  runtime.queryClient.clear();
+});
+
 it('publishes a settled semantic result to a later subscriber', async () => {
   const runtime = createReadRuntime();
   const read = vi.fn(async () => ({ value: 'shared', recovery: { kind: 'settled' as const } }));
