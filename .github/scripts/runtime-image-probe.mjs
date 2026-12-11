@@ -254,22 +254,25 @@ export async function qualifySlotControls(issue, provenance, plan, opened, crede
   complete('slot-restart-retains-conversation');
 }
 
+export const slotConversationShell = [
+  'record="$HOME/sessions/rollout.jsonl"',
+  'while IFS= read -r request; do',
+  '  case "$request" in',
+  `    *session/new*) test ! -e "$record" && mkdir -p "$HOME/sessions" || exit 1`,
+  `      printf '%s\\n' '{"type":"session_meta","payload":{"id":"smoke-conversation"}}' > "$record" || exit 1`,
+  `      result='{"sessionId":"smoke-conversation"}' ;;`,
+  `    *session/load*) session=$(printf '%s\\n' "$request" | jq -er .params.sessionId) || exit 1`,
+  `      retained=$(jq -er '.payload.id' "$record") && test "$session" = "$retained" || exit 1; result='{}' ;;`,
+  `    *) result='{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}' ;;`,
+  '  esac',
+  '  id=$(printf "%s\n" "$request" | jq -c .id)',
+  `  printf '{"jsonrpc":"2.0","id":%s,"result":%s}\\n' "$id" "$result"`,
+  'done',
+].join('\n');
+
 async function slotProof(base, token, runtime, workspace, credential, complete) {
   const slot = 'ci-batch-agent';
   const worktree = { workspace: workspace.name, name: slot };
-  const shell = [
-    'while IFS= read -r request; do',
-    '  case "$request" in',
-    `    *session/new*) test ! -e .cma-probe-conversation || exit 1`,
-    `      printf '%s\\n' smoke-conversation > .cma-probe-conversation; result='{"sessionId":"smoke-conversation"}' ;;`,
-    `    *session/load*) session=$(printf '%s\\n' "$request" | jq -er .params.sessionId) || exit 1`,
-    `      test "$session" = "$(cat .cma-probe-conversation)" || exit 1; result='{}' ;;`,
-    `    *) result='{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}' ;;`,
-    '  esac',
-    '  id=$(printf "%s\n" "$request" | jq -c .id)',
-    `  printf '{"jsonrpc":"2.0","id":%s,"result":%s}\\n' "$id" "$result"`,
-    'done',
-  ].join('\n');
   const issue = async (path, request) => {
     const response = await requestHttp(base + path, request, token);
     assert.equal(response.status, 200);
@@ -279,7 +282,7 @@ async function slotProof(base, token, runtime, workspace, credential, complete) 
   const open = { authority_fence: 2, provenance: origin, request: {
     rt_op_id: operation.slotOpen, resources: { agent_id: slot, worktree,
       base: workspace.resolved_commit, files: [{ path: 'AGENTS.md', bytes: [...Buffer.from('profile')] }] },
-    launch: { program: '/bin/sh', args: ['-c', shell] },
+    launch: { program: '/bin/sh', args: ['-c', slotConversationShell] },
   } };
   const openPath = '/runtime/agents/open-complete';
   const saved = await issue(openPath, open);
