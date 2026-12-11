@@ -280,7 +280,11 @@ async fn buffered_live_text_is_not_postponed_by_a_newer_unrelated_record() {
     assert!(open.release(&frame).await);
     assert!(open.deferred_live.is_empty());
     open.fill().await.unwrap();
-    assert_eq!(open.pending.len(), 1, "the released text is not queued again");
+    assert_eq!(
+        open.pending.len(),
+        1,
+        "the released text is not queued again"
+    );
     assert!(!open.pending[0].live);
 }
 

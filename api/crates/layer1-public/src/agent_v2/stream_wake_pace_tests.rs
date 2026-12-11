@@ -155,7 +155,15 @@ async fn live_text_keeps_pace(wake: Wake) {
             for index in 0..CHUNKS {
                 tokio::time::sleep(CHUNK_INTERVAL).await;
                 let text = chunk(index);
-                say(&updates, &id, generation, &mut assembly, "long-reply", &text).await;
+                say(
+                    &updates,
+                    &id,
+                    generation,
+                    &mut assembly,
+                    "long-reply",
+                    &text,
+                )
+                .await;
                 produced.fetch_add(1, Ordering::SeqCst);
             }
         }
@@ -187,9 +195,15 @@ async fn live_text_keeps_pace(wake: Wake) {
             "cma.agent.live" if data["kind"] == "text_delta" => {
                 // A live fragment never precedes its recorded predecessor.
                 let after = data["after_sequence"].as_u64().unwrap();
-                assert!(after <= last_recorded, "{wake:?}: {after} > {last_recorded}");
+                assert!(
+                    after <= last_recorded,
+                    "{wake:?}: {after} > {last_recorded}"
+                );
                 live.push_str(data["delta"].as_str().unwrap());
-                assert!(expected.starts_with(&live), "{wake:?}: out of order: {live}");
+                assert!(
+                    expected.starts_with(&live),
+                    "{wake:?}: out of order: {live}"
+                );
             }
             _ => panic!("{wake:?}: unexpected frame after {recorded} records: {wire}"),
         }
