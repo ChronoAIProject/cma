@@ -182,8 +182,19 @@ pub(super) async fn recover_in_place_process_restart(expired: bool) {
             .drive(&active.id, SandboxStatus::Paused, &newer)
             .await;
         assert!(reconciler.run_startup_binding_fixture().await.unwrap());
-        assert_eq!(fixture.stored(&active.id).await.status, SandboxStatus::Reviving,
+        let readmitted = fixture.stored(&active.id).await;
+        assert_eq!(readmitted.status, SandboxStatus::Reviving,
             "the stopped, unlaunched runtime-loss rollback must regain a Revive without owner input");
+        assert_eq!(
+            Some(
+                readmitted
+                    .retained_home_recovery()
+                    .unwrap()
+                    .source_generation
+            ),
+            active.runtime.as_ref().unwrap().provision_generation,
+            "the readmitted Revive must name the physical predecessor generation"
+        );
     }
     fixture.backend().lose_resume.store(true, Ordering::SeqCst);
     if !expired {
