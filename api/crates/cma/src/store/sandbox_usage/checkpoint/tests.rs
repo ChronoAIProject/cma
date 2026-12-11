@@ -5,15 +5,45 @@ mod regressions;
 mod scale;
 use crate::store::sandbox_usage::checkpoint_schema;
 use layer2_core::sandbox::store::{SandboxEventStore, SandboxStore};
-use mongodb::{bson::DateTime, Client, Database};
+use mongodb::{bson::DateTime, event::CommandEvent, options::ClientOptions, Client, Database};
 
 async fn fixture() -> (Database, MongoSandboxStore, String) {
+    checkpoint_fixture(false, None).await
+}
+
+async fn checkpoint_fixture(
+    capture: bool,
+    observer: Option<mongodb::event::EventHandler<CommandEvent>>,
+) -> (Database, MongoSandboxStore, String) {
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
-    let client = Client::with_uri_str(uri).await.unwrap();
+    let mut options = ClientOptions::parse(uri).await.unwrap();
+    options.command_event_handler = observer;
+    let client = Client::with_options(options).unwrap();
     let name = format!("cma_usage_lease_{}", uuid::Uuid::new_v4().simple());
     let database = client.database(&name);
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     checkpoint_schema::declare(&database).await.unwrap();
+    let store = if capture {
+        use crate::config::UsageCaptureConfig;
+        use crate::store::sandbox_usage_export::schema;
+
+        for _ in 0..schema::MAX_STEPS {
+            if !schema::apply_next(&database).await.unwrap() {
+                break;
+            }
+        }
+        store
+            .with_usage_capture(Some(UsageCaptureConfig {
+                namespace: "fixture-checkpoint-race".into(),
+                owner_issuer: "https://issuer.example.invalid".into(),
+                completeness_enabled: false,
+                live_checkpoint_seconds: 120,
+            }))
+            .await
+            .unwrap()
+    } else {
+        store
+    };
     let mut parent = crate::store::sandbox_mongo_integration_tests::sandbox("usage-lease-fixture");
     parent.runtime = Some(layer2_core::sandbox::RuntimeBinding {
         runtime_id: "fixture-runtime".into(),
@@ -328,11 +358,8 @@ async fn sandbox_usage_checkpoint_terminal_audit_retains_unreleased_home_and_gap
     assert!(!usage.allocation.running);
     assert!(!usage.complete_lifecycle);
     let audit = database.collection::<Document>(checkpoint_schema::AUDIT);
-    assert!(audit
-        .find_one(doc! {"_id":format!("hold:{id}")})
-        .await
-        .unwrap()
-        .is_some());
+    let hold = doc! {"_id": format!("hold:{id}")};
+    let original_hold = audit.find_one(hold.clone()).await.unwrap().unwrap();
     assert!(audit
         .find_one(doc! {"_id":"hold:a-malformed-terminal"})
         .await
@@ -379,6 +406,14 @@ async fn sandbox_usage_checkpoint_terminal_audit_retains_unreleased_home_and_gap
     )
     .await
     .is_ok());
+    assert_eq!(
+        store
+            .sandbox_usage
+            .find_one(doc! {"_id": &id})
+            .await
+            .unwrap(),
+        Some(row),
+    );
     assert!(matches!(
         commit_transaction(&mut tx).await,
         CommitOutcome::Committed
@@ -396,11 +431,18 @@ async fn sandbox_usage_checkpoint_terminal_audit_retains_unreleased_home_and_gap
         released.totals.disk_gib_seconds - usage.totals.disk_gib_seconds,
         100
     );
-    assert!(audit
-        .find_one(doc! {"_id":format!("hold:{id}")})
+    let event = store
+        .sandbox_usage_events
+        .find_one(doc! {"sandbox_id": &id, "revision": released.revision as i64})
         .await
         .unwrap()
-        .is_some());
+        .unwrap();
+    let event = read_event(&event).unwrap();
+    assert_eq!(event.started_at, usage.last_observed_at);
+    assert_eq!(event.ended_at, usage.last_observed_at + 10);
+    assert_eq!(event.quantity.uptime_seconds, 0);
+    assert_eq!(event.quantity.disk_gib_seconds, 100);
+    assert_eq!(audit.find_one(hold).await.unwrap(), Some(original_hold));
     database.drop().await.unwrap();
 }
 
