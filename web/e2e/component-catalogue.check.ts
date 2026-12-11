@@ -466,15 +466,23 @@ for (const width of [390, 1440]) {
       await expect(checkbox).toBeChecked();
       await expect(checkbox).toHaveJSProperty('indeterminate', false);
       const notes = page.getByRole('textbox', { name: 'Task notes' });
-      const neutralBorder = await page.evaluate(() => {
+      const { neutralBorder, focusRing } = await page.evaluate(() => {
         const swatch = document.createElement('span');
         swatch.hidden = true;
-        swatch.style.color = 'var(--dsw-alias-border-l3)';
+        swatch.style.color = 'var(--dsw-alias-border-l2)';
+        swatch.style.boxShadow = 'var(--dsw-specific-task-focus-ring)';
         document.body.append(swatch);
-        const color = getComputedStyle(swatch).color;
+        const { color, boxShadow } = getComputedStyle(swatch);
         swatch.remove();
-        return color;
+        return { neutralBorder: color, focusRing: boxShadow };
       });
+      await expect(notes).toHaveCSS('border-top-color', neutralBorder);
+      await expect(notes).toHaveCSS('box-shadow', 'none');
+      await notes.press('Tab');
+      await page.keyboard.press('Shift+Tab');
+      await expect(notes).toBeFocused();
+      expect(focusRing).not.toBe('none');
+      await expect(notes).toHaveCSS('box-shadow', focusRing);
       await expect(notes).toHaveCSS('border-top-color', neutralBorder);
       await notes.fill('Ready to share.');
       await expect(notes).toHaveValue('Ready to share.');

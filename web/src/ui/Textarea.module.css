@@ -11,7 +11,7 @@
   min-width: 0;
   padding: 12px;
   resize: vertical;
-  border: 1px solid var(--dsw-alias-border-l3);
+  border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 8px;
   background: var(--dsw-alias-bg-layer-1);
   font: inherit;
@@ -19,8 +19,9 @@
 }
 
 .textareaControl:focus-visible {
-  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline: 2px solid transparent;
   outline-offset: 2px;
+  box-shadow: var(--dsw-specific-task-focus-ring);
 }
 
 .textareaControl[aria-invalid='true'] {
