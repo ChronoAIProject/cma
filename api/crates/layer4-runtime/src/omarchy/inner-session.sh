@@ -384,7 +384,14 @@ stop() {
     } >/tmp/cma-x11-windows.log 2>&1
   fi
   kill "${browser_manager:-}" "${children[@]}" 2>/dev/null || true
-  wait "${browser_manager:-}" "${children[@]}" 2>/dev/null || true
+  wait "${children[@]}" 2>/dev/null || true
+  if [[ -n "${browser_manager:-}" ]]; then
+    wait "$browser_manager" || {
+      local manager_status=$?
+      printf 'desktop browser manager exited with status %d during shutdown\n' "$manager_status" >&2
+      exit "$manager_status"
+    }
+  fi
 }
 trap stop EXIT INT TERM
 python3 /usr/local/bin/cma-desktop-browser --serve "$CMA_DESKTOP_OWNER_PID" --wayland </dev/null >/tmp/cma-browser-manager.log 2>&1 9>&- &

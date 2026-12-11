@@ -52,6 +52,26 @@ def browsers():
     return found
 
 
+def adopted_children():
+    parent = os.getpid()
+    if os.readlink('/proc/self') != str(parent):
+        raise RuntimeError('desktop manager and procfs PID namespaces differ')
+    for entry in Path('/proc').iterdir():
+        if not entry.name.isdecimal():
+            continue
+        try:
+            record = (entry / 'stat').read_bytes()
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        # comm can contain any bytes, including spaces and closing parentheses.
+        _, end, fields = record.rpartition(b')')
+        fields = fields.split()
+        if not end or len(fields) < 2:
+            raise ValueError('invalid proc stat record')
+        if int(fields[1]) == parent:
+            yield int(entry.name)
+
+
 def run(args, deadline, env):
     return subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, close_fds=True, env=env,
@@ -172,12 +192,9 @@ class Manager:
         # Kill without reaping first so no PID can be reused before signaling.
         deadline = time.monotonic() + 2
         while time.monotonic() < deadline:
-            children = Path(f'/proc/self/task/{os.getpid()}/children').read_text().split()
-            if not children:
-                return
-            for pid in children:
+            for pid in adopted_children():
                 try:
-                    os.kill(int(pid), signal.SIGKILL)
+                    os.kill(pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
             while True:
@@ -185,8 +202,9 @@ class Manager:
                     if os.waitpid(-1, os.WNOHANG)[0] == 0:
                         break
                 except ChildProcessError:
-                    break
+                    return
             time.sleep(.01)
+        raise TimeoutError('desktop manager could not reap adopted children')
 
 
 def packet(connection):
@@ -256,9 +274,11 @@ def serve(owner, wayland):
                     except (BrokenPipeError, ConnectionResetError):
                         pass
     finally:
-        manager.close()
-        path.unlink(missing_ok=True)
-        lock.close()
+        try:
+            manager.close()
+        finally:
+            path.unlink(missing_ok=True)
+            lock.close()
 
 
 def request(args):

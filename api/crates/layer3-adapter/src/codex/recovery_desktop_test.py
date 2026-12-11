@@ -2,6 +2,9 @@
 import copy
 import hashlib
 from pathlib import Path
+import subprocess
+import sys
+import tempfile
 import types
 import unittest
 from unittest.mock import patch
@@ -70,6 +73,10 @@ class DesktopRecovery(unittest.TestCase):
 
     def test_retained_omarchy_launcher_keeps_recovery_authority(self):
         self.source = "b2b88eaf39c2bf6e6018e2a6185d5461cbaabe1f66fa76562c898c24914af609"
+        self.assertTrue(m.absent(self.plan(), self.live))
+
+    def test_previous_browser_manager_launcher_keeps_recovery_authority(self):
+        self.source = "e7eab92f35acef315b47e8cddec219006e3dda409834836a5bcf2eab3ab0aa00"
         self.assertTrue(m.absent(self.plan(), self.live))
 
     def test_retained_xfce_launcher_keeps_recovery_authority(self):
@@ -164,6 +171,42 @@ class DesktopRecovery(unittest.TestCase):
                 self.environment = env
                 with self.assertRaisesRegex(m.Refused, "desktop_environment"):
                     m.services(self.live)
+
+
+@unittest.skipUnless(sys.platform == "linux", "requires the Linux desktop manager")
+class DesktopShutdown(unittest.TestCase):
+    def test_manager_releases_socket_and_reports_reaping_result(self):
+        source = SOURCE / "../../../layer4-runtime/src/desktop-browser.py"
+        if not source.is_file():
+            source = Path("/usr/local/bin/cma-desktop-browser")
+        worker = """
+import os, runpy, sys
+from pathlib import Path
+manager = runpy.run_path(sys.argv[1])
+serve = manager["serve"]
+serve.__globals__["RUNTIME"] = Path(sys.argv[2])
+def shutdown(self):
+    def proc_view(event, args):
+        if event == "open" and str(args[0]).endswith("/children"):
+            raise FileNotFoundError("task children unavailable")
+        if event == "open" and str(args[0]).endswith("/stat") and sys.argv[3] == "denied":
+            raise PermissionError("fixture denied proc stat")
+    sys.addaudithook(proc_view)
+    return False
+manager["Manager"].alive = shutdown
+serve(os.getpid(), False)
+"""
+        for view in ("readable", "denied"):
+            with self.subTest(view=view), tempfile.TemporaryDirectory() as runtime:
+                result = subprocess.run([sys.executable, "-I", "-c", worker, str(source), runtime, view],
+                                        capture_output=True, text=True, timeout=5)
+                self.assertFalse((Path(runtime) / "browser.sock").exists(),
+                                 "manager must release its socket even when reaping fails")
+                if view == "readable":
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                else:
+                    self.assertNotEqual(result.returncode, 0, "unreadable stat must fail shutdown")
+                    self.assertIn("fixture denied proc stat", result.stderr)
 
 
 if __name__ == "__main__":

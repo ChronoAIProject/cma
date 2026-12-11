@@ -117,7 +117,9 @@ class Launcher(unittest.TestCase):
         self.manager = None
         self.helper = helper
 
-    def start(self, wayland=False):
+    def start(self, wayland=False, setup=''):
+        if setup:
+            self.helper.write_text(setup + '\n' + self.helper.read_text())
         self.manager = subprocess.Popen([sys.executable, str(self.helper), '--serve',
                                         str(self.owner.pid), *(['--wayland'] if wayland else [])],
                                        env=self.env, stdin=subprocess.DEVNULL,
@@ -251,13 +253,20 @@ class Launcher(unittest.TestCase):
 
     def test_desktop_sigkill_cleans_browser_and_separate_session_helper(self):
         (self.root / 'helper').touch()
-        self.start()
+        self.start(setup="""import sys
+def missing_children(event, args):
+    if event == 'open' and str(args[0]).startswith('/proc/') and str(args[0]).endswith('/children'):
+        raise FileNotFoundError('optional task children file unavailable')
+sys.addaudithook(missing_children)
+""")
         self.assertEqual(self.launch().returncode, 0)
         helper = int((self.root / 'helper-pid').read_text())
         pid = self.pid()
         os.killpg(self.owner.pid, signal.SIGKILL)
-        self.wait(lambda: browser.identity(pid) is None and browser.identity(helper) is None)
-        self.manager.wait(timeout=4)
+        self.assertEqual(self.manager.wait(timeout=4), 0,
+                         'shutdown must reap adopted helpers without the optional task children file')
+        self.assertFalse(Path(f'/proc/{helper}').exists(), 'the adopted helper must have been reaped')
+        self.assertIsNone(browser.identity(pid))
         self.assertFalse((self.runtime / 'browser.sock').exists())
 
     def test_profile_override_refused(self):
