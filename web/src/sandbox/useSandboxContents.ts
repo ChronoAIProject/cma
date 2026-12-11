@@ -7,6 +7,11 @@ import { PROLONGED_POLL_MS, unchangedPollMaximum } from './pollDelay';
 import type { SandboxDetail } from '../api/types';
 import { useOwnerViews, type SandboxContents } from '../resources/retainedOwnerViews';
 
+const retainedObservations = new WeakMap<
+  SandboxContents,
+  { key: string; read: ReadResult<SandboxContents> }
+>();
+
 function contentsKey(sandbox: SandboxDetail) {
   return JSON.stringify([
     sandbox.id,
@@ -49,17 +54,12 @@ export function useSandboxContents({
   const viewer = subject ?? sandbox.owner ?? null;
   const { agentProvider, modelAccess } = sandbox;
   const pinned = agentProvider !== undefined && modelAccess !== undefined;
+  const profileKey = JSON.stringify(sandbox.profile);
+  const retainedSettings = views?.settings.get(sandbox.id);
   const settingsRead = useScheduledRead({
-    identity: [
-      viewer,
-      epoch,
-      'manager',
-      'sandbox',
-      sandbox.id,
-      'settings',
-      source,
-      JSON.stringify(sandbox.profile),
-    ],
+    initial:
+      retainedSettings?.profileKey === profileKey ? { value: retainedSettings.value } : undefined,
+    identity: [viewer, epoch, 'manager', 'sandbox', sandbox.id, 'settings', source, profileKey],
     resourceClass: 'conversation',
     activity: 'idle',
     enabled: readEnabled && !pinned,
@@ -68,6 +68,8 @@ export function useSandboxContents({
     }),
   });
   const key = contentsKey(sandbox);
+  const retained = views?.contents.get(sandbox.id);
+  const initial = retained && retainedObservations.get(retained);
   const workspaceIds = sandbox.workspaces
     .filter((row) => row.status !== 'removed')
     .map((row) => row.id);
@@ -75,6 +77,7 @@ export function useSandboxContents({
   const childRead = useScheduledRead<SandboxContents>({
     identity: [viewer, epoch, 'manager', 'sandbox', sandbox.id, 'contents', source, key],
     resourceClass: 'report',
+    initial: initial?.key === key ? initial.read : undefined,
     activity: 'idle',
     enabled: readEnabled,
     read: async (signal, publish, previous) => {
@@ -98,7 +101,12 @@ export function useSandboxContents({
   const scope = JSON.stringify([viewer, epoch, source, sandbox.id]);
   const [latest, setLatest] = useState<{ scope: string; contents: SandboxContents }>();
   if (contents && latest?.contents !== contents) setLatest({ scope, contents });
-  const retained = views?.contents.get(sandbox.id);
+  useEffect(() => {
+    if (!views || pinned || settingsRead.observation.kind === 'pending') return;
+    if (settingsRead.observation.kind === 'error') views.settings.delete(sandbox.id);
+    else if (JSON.stringify(views.sandboxes.get(sandbox.id)?.sandbox.profile) === profileKey)
+      views.settings.put(sandbox.id, { profileKey, value: settingsRead.observation.result.value });
+  }, [views, pinned, sandbox.id, profileKey, settingsRead.observation]);
   useEffect(() => {
     if (
       !views ||
@@ -110,7 +118,10 @@ export function useSandboxContents({
     const parent = views.sandboxes.get(sandbox.id)?.sandbox;
     if (parent && contentsKey(parent) === key) {
       if (contents.failed) views.contents.delete(sandbox.id);
-      else views.contents.put(sandbox.id, contents);
+      else {
+        retainedObservations.set(contents, { key, read: childRead.observation.result });
+        views.contents.put(sandbox.id, contents);
+      }
     }
   }, [views, contents, childRead.observation, sandbox.id, key]);
   return {

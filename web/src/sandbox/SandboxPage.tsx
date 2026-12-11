@@ -166,6 +166,7 @@ export function SandboxPage({
     }
     if (observation.refreshing || observation.result.observedAt === undefined) return;
     const sandbox = observation.result.value;
+    if (accessUncertain && sandbox.owner !== viewerId) return;
     const value = {
       sandbox,
       observedAt: new Date(observation.result.observedAt).toISOString(),
@@ -188,8 +189,9 @@ export function SandboxPage({
         : { request, state: { status: 'ready', ...value }, pollError: false },
     );
   });
+  const canObserve = authority.enabled && (!accessUncertain || retained !== undefined);
   useEffect(() => {
-    if (!authority.enabled || accessUncertain) return;
+    if (!canObserve) return;
     const read = watchRead(
       runtimeReads,
       {
@@ -211,7 +213,7 @@ export function SandboxPage({
       poll.current = undefined;
       read.dispose();
     };
-  }, [runtimeReads, pollScope, authority.enabled, authority.session, accessUncertain]);
+  }, [runtimeReads, pollScope, canObserve, authority.session]);
   const latest = useRef(request);
   useEffect(() => {
     if (latest.current !== request && latest.current.pollScope === request.pollScope)
