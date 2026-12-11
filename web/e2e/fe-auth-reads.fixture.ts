@@ -1,4 +1,7 @@
-import type { Page, Request } from '@playwright/test';
+import { setTimeout as wait } from 'node:timers/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
+import { expect, type Page, type Request, type TestInfo } from '@playwright/test';
 import { binding, LocalAgentV2 } from './agent-v2.fixture';
 
 export const agentPath = '/agents/agt_contract';
@@ -175,4 +178,144 @@ export async function layoutResult(page: Page) {
     );
   }
   return { cls: audit.cls, drift, falseTerminal: audit.falseTerminal, shifts: audit.shifts };
+}
+
+const idleWindowMs = 600_000;
+const hiddenWindowMs = 65_000;
+const agentV2Path = '/api/v2/agents/agt_contract';
+const conversationStream = `${agentV2Path}/events`;
+const accountPath = '/auth/session';
+
+export function heldResponse() {
+  let release!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { ready, release };
+}
+
+export async function checkIdleReadBudget(
+  { page, baseURL }: { page: Page; baseURL?: string },
+  testInfo: TestInfo,
+) {
+  const sourceSha = process.env.FE_1C_SOURCE_SHA;
+  const mode = process.env.FE_1C_MEASUREMENT_MODE ?? 'candidate';
+  if (!sourceSha || !/^[a-f0-9]{40}$/.test(sourceSha))
+    throw new Error('FE_1C_SOURCE_SHA must identify the preview build.');
+  if (mode !== 'baseline' && mode !== 'candidate')
+    throw new Error('FE_1C_MEASUREMENT_MODE must be baseline or candidate.');
+  const build = await page.request.get('/build-info.json');
+  await expect(build).toBeOK();
+  expect(await build.json()).toMatchObject({ revision: sourceSha });
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  const { fixture, close } = await routeSettledConversation(page, baseURL!);
+  const activity = recordReadActivity(page);
+  const foregroundAccount = heldResponse();
+  const visibility: { at: number; state: string }[] = [];
+  const sampleVisibility = async () =>
+    visibility.push({
+      at: performance.now(),
+      state: await page.evaluate(() => document.visibilityState),
+    });
+  try {
+    await page.goto(agentPath);
+    await expect(page.getByText(settledReply)).toBeVisible();
+    await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeEnabled();
+    await expect.poll(() => fixture.streams.size).toBe(1);
+    await sampleVisibility();
+    expect(visibility[0]?.state).toBe('visible');
+    await wait(1500);
+    const start = performance.now();
+    await wait(idleWindowMs);
+    const idle = activity.between(start, start + idleWindowMs);
+    await sampleVisibility();
+    const hiddenStart = performance.now();
+    await emulateHidden(page, true);
+    await sampleVisibility();
+    expect(visibility.at(-1)?.state).toBe('hidden');
+    await wait(Math.max(0, hiddenStart + hiddenWindowMs - performance.now()));
+    const hiddenStreamCount = fixture.streams.size;
+    const hidden = activity.between(hiddenStart, hiddenStart + hiddenWindowMs);
+    if (mode === 'candidate') {
+      await page.route(`**${accountPath}`, async (route) => {
+        await foregroundAccount.ready;
+        await route.fallback();
+      });
+    }
+    const returnedAt = performance.now();
+    await emulateHidden(page, false);
+    await sampleVisibility();
+    expect(visibility.at(-1)?.state).toBe('visible');
+    if (mode === 'candidate') {
+      await expect
+        .poll(() => activity.between(returnedAt, performance.now()).totalByEndpoint[accountPath])
+        .toBe(1);
+      await wait(250);
+      expect(fixture.streams.size).toBe(0);
+      foregroundAccount.release();
+    }
+    await expect.poll(() => fixture.streams.size).toBe(1);
+    await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeEnabled();
+    await wait(1500);
+    const returnActivity = activity.between(returnedAt, performance.now());
+    const counts = testInfo.outputPath('read-counts.json');
+    await mkdir(dirname(counts), { recursive: true });
+    await writeFile(
+      counts,
+      JSON.stringify(
+        {
+          sourceSha,
+          mode,
+          idle,
+          hidden,
+          hiddenStreamCount,
+          returnActivity,
+          visibility,
+          browserErrors: activity.browserErrors,
+        },
+        null,
+        2,
+      ) + '\n',
+    );
+    await testInfo.attach('read-counts', { contentType: 'application/json', path: counts });
+    expect(fixture.boundary.errors).toEqual([]);
+    expect(fixture.errors).toEqual([]);
+    if (mode === 'candidate') {
+      expect(idle.starts).toBeLessThanOrEqual(60);
+      expect(Object.keys(idle.totalByEndpoint).sort()).toEqual(Object.keys(recurringBudget).sort());
+      for (const [endpoint, count] of Object.entries(idle.totalByEndpoint))
+        expect(count, endpoint).toBeLessThanOrEqual(recurringBudget[endpoint]!);
+      expect(hidden.starts).toBe(0);
+      expect(hiddenStreamCount).toBe(0);
+      expect(returnActivity.totalByEndpoint[accountPath]).toBe(1);
+      expect(returnActivity.totalByEndpoint[conversationStream]).toBe(1);
+      const resumed = fixture.reads
+        .filter((path) => path.startsWith(`${conversationStream}?`))
+        .at(-1);
+      expect(new URLSearchParams(resumed?.split('?')[1]).get('after_cursor')).toBe(
+        fixture.items.at(-1)?.cursor,
+      );
+      for (const endpoint of ['events/head', 'events/snapshot', 'command-reviews', 'queued-inputs'])
+        expect(returnActivity.totalByEndpoint[`${agentV2Path}/${endpoint}`]).toBeUndefined();
+    }
+  } catch (error) {
+    await testInfo.attach('read-check-diagnostic', {
+      contentType: 'application/json',
+      body: JSON.stringify({
+        requests: activity.between(0, performance.now()),
+        browserErrors: activity.browserErrors,
+        fixtureErrors: fixture.errors,
+        unsupportedPaths: fixture.boundary.unexpected,
+      }),
+    });
+    await testInfo.attach('conversation-at-failure', {
+      contentType: 'image/png',
+      body: await page.screenshot(),
+    });
+    throw error;
+  } finally {
+    foregroundAccount.release();
+    await close();
+  }
 }
