@@ -698,3 +698,38 @@ async fn refused_same_domain_candidate_preserves_the_verified_receipt_and_link()
     f.transport.retire(&f.handle).await.unwrap();
     drop((channel, socket));
 }
+
+#[tokio::test]
+async fn stop_requires_the_agent_fence_domain_to_close_a_proved_link() {
+    for known_agent in [false, true] {
+        let (f, provider, runtime) = wire_fixture().await;
+        let current = if known_agent {
+            let restart = f.restart(5, 5, &"a".repeat(64));
+            f.submit(&restart).await;
+            restart
+        } else {
+            // A manager can reattach from durable Restore identity alone.
+            f.restore(5, 5, &"b".repeat(64), false)
+        };
+        let (channel, socket) = attach(&f, &provider, &runtime, &current, true).await;
+        let channel = channel.unwrap();
+        let key = (f.handle.clone(), f.agent.agent_id.clone());
+        let id = f.transport.state.lock().await.links[&key].id;
+        if let Some(stamp) = f.transport.mutation_close_stamp(&key, 7).await {
+            f.transport.close_link_at(key.clone(), stamp).await;
+        }
+        assert_eq!(
+            f.transport
+                .state
+                .lock()
+                .await
+                .links
+                .get(&key)
+                .map(|link| link.id),
+            (!known_agent).then_some(id),
+            "an Agent Stop must preserve a link whose fence domain is unknown"
+        );
+        f.transport.retire(&f.handle).await.unwrap();
+        drop((channel, socket));
+    }
+}

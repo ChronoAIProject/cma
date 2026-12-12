@@ -255,7 +255,7 @@ impl ProviderHostedControlTransport {
     ) -> Option<LinkStamp> {
         let state = self.state.lock().await;
         let authority = state.links.get(key)?.authority?;
-        if authority.receipt_domain == Some(AttachmentDomain::Sandbox) {
+        if authority.receipt_domain != Some(AttachmentDomain::Agent) {
             return None;
         }
         // Only a strictly older link is a proven target. A receipt replay
