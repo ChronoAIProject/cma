@@ -1,4 +1,5 @@
 use std::env;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,6 +14,19 @@ use crate::jsonrpc::{parse_line, RpcError, RpcId, RpcMessage, RpcPeer};
 
 const MAX_STDERR_BYTES: usize = 8192;
 const MANAGED_PACKAGE_ROOT: &str = "/usr/local/lib/node_modules/@openai/codex";
+const SYSTEM_CA_BUNDLE: &str = "/etc/ssl/certs/ca-certificates.crt";
+
+// The packaged client negotiates HTTP/2 when given an explicit CA bundle.
+fn default_ca_bundle(
+    codex: Option<&OsStr>,
+    ssl: Option<&OsStr>,
+    bundle: &str,
+) -> Option<(String, String)> {
+    (codex.is_none_or(OsStr::is_empty)
+        && ssl.is_none_or(OsStr::is_empty)
+        && Path::new(bundle).is_file())
+    .then(|| ("CODEX_CA_CERTIFICATE".into(), bundle.into()))
+}
 
 #[derive(Debug, Clone)]
 pub struct CodexNotification {
@@ -109,6 +123,11 @@ pub fn resolve_codex_binary() -> (PathBuf, Vec<(String, String)>) {
         ));
     }
 
+    extra_env.extend(default_ca_bundle(
+        env::var_os("CODEX_CA_CERTIFICATE").as_deref(),
+        env::var_os("SSL_CERT_FILE").as_deref(),
+        SYSTEM_CA_BUNDLE,
+    ));
     (candidate, extra_env)
 }
 
@@ -293,4 +312,30 @@ impl CodexProc {
             listener_incarnation: incarnation,
         })
     }
+}
+
+#[test]
+fn packaged_ca_default_preserves_explicit_trust_and_older_images() {
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+    let empty = Some(OsStr::new(""));
+    let custom = Some(OsStr::new("/fixture/custom.pem"));
+    for (codex, ssl) in [(None, None), (empty, None), (None, empty), (empty, empty)] {
+        assert_eq!(
+            default_ca_bundle(codex, ssl, file),
+            Some(("CODEX_CA_CERTIFICATE".into(), file.into()))
+        );
+    }
+    for (codex, ssl) in [
+        (custom, None),
+        (None, custom),
+        (empty, custom),
+        (custom, custom),
+    ] {
+        assert_eq!(default_ca_bundle(codex, ssl, file), None);
+    }
+    assert_eq!(default_ca_bundle(None, None, "/fixture/missing.pem"), None);
+    assert_eq!(
+        default_ca_bundle(None, None, env!("CARGO_MANIFEST_DIR")),
+        None
+    );
 }
