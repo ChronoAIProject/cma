@@ -2,6 +2,43 @@ use super::*;
 use reqwest::StatusCode;
 
 #[tokio::test(start_paused = true)]
+async fn provider_readiness_times_out_without_a_verified_transport() {
+    let service = gate::Generation::new(Router::new(), None, None, None);
+    let dependency = Dependency::default();
+    let started = Clock::now();
+    let result = wait_for_readiness(&service, &dependency, std::future::pending()).await;
+    assert_eq!(started.elapsed(), PREREQUISITE_LIMIT);
+    assert_eq!(
+        result.unwrap_err(),
+        "Agent Manager readiness prerequisites expired before publication"
+    );
+    assert!(!dependency.has_failed());
+}
+
+#[tokio::test(start_paused = true)]
+async fn provider_readiness_preserves_rejection_and_rechecks_store_health() {
+    let service = gate::Generation::new(Router::new(), None, None, None);
+    let dependency = Dependency::default();
+    let rejected = wait_for_readiness(&service, &dependency, async {
+        Err("provider rejected".into())
+    })
+    .await;
+    assert_eq!(rejected.unwrap_err(), "provider rejected");
+    assert!(dependency.has_failed());
+
+    let dependency = Dependency::default();
+    let service = gate::Generation::new(Router::new(), None, None, Some(dependency.clone()));
+    let started = Clock::now();
+    let result = wait_for_readiness(&service, &dependency, async {
+        tokio::time::sleep(PREREQUISITE_LIMIT / 2).await;
+        Ok(())
+    })
+    .await;
+    assert!(result.is_err());
+    assert_eq!(started.elapsed(), PREREQUISITE_LIMIT);
+}
+
+#[tokio::test(start_paused = true)]
 async fn drain_latched_during_expiry_teardown_shortens_its_deadline() {
     let gate = Gate::new();
     let starting = Clock::now();
