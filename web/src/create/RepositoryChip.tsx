@@ -87,7 +87,7 @@ export function RepositoryChip({
         <>
           <Button
             id={triggerId}
-            placement="task-home__tool"
+            placement={styles.composerTool}
             icon={<IconRepositoryOutline16 />}
             disabled={Boolean(unavailableReason)}
             aria-describedby={unavailableReason ? reasonId : undefined}

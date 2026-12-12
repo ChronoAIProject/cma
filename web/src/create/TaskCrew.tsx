@@ -6,6 +6,7 @@ import { activityLabel, agentListAction, agentSignal } from '../shell/treePresen
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { selectTaskHomePresentation } from './taskHomePresentation';
+import styles from './TaskHome.module.css';
 
 export function TaskCrew({
   navigation,
@@ -29,24 +30,24 @@ export function TaskCrew({
     );
   const { crew: cards, commonStatus } = selectTaskHomePresentation({ navigation });
   return (
-    <section className="task-crew" aria-label="Your crew">
+    <section className={`task-crew ${styles.crew}`} aria-label="Your crew">
       {cards.length ? (
-        <div className="task-crew__heading">
+        <div className={`task-crew__heading ${styles.crewHeading}`}>
           <h2 className="task-home__section-label">Pick up where you left off</h2>
           {commonStatus ? <span>{commonStatus}</span> : null}
         </div>
       ) : null}
       {navigation.refreshError ? <p role="status">{navigation.refreshError}</p> : null}
-      <div className="task-crew__cards">
+      <div className={`task-crew__cards ${styles.crewCards}`}>
         {cards.map(({ agent, sandbox, presentation }) => (
           <button
             type="button"
             key={agent.id}
-            className="task-crew__card"
+            className={`task-crew__card ${styles.crewCard}`}
             aria-label={`${taskTitle(agent)}, ${presentation.label}${presentation.parentNotice ? `, ${presentation.parentNotice}` : ''}`}
             onClick={() => onNavigate({ kind: 'agent', agentId: agent.id })}
           >
-            <span className="task-crew__top">
+            <span className={`task-crew__top ${styles.crewTop}`}>
               {agentSignal(
                 agentListAction(agent.status, sandbox, presentation),
                 presentation.label,
@@ -69,12 +70,19 @@ export function TaskCrew({
             </span>
             <strong>{taskTitle(agent)}</strong>
             {presentation.parentNotice ? (
-              <span className="task-crew__notice">{presentation.parentNotice}</span>
+              <span className={`task-crew__notice ${styles.crewNotice}`}>
+                {presentation.parentNotice}
+              </span>
             ) : null}
             {!navigation.refreshError && previews[agent.id] ? (
               <>
-                <span className="task-crew__description">{previews[agent.id]!.text}</span>
-                <time className="task-crew__meta" dateTime={previews[agent.id]!.appendedAt}>
+                <span className={`task-crew__description ${styles.crewDescription}`}>
+                  {previews[agent.id]!.text}
+                </span>
+                <time
+                  className={`task-crew__meta ${styles.crewMeta}`}
+                  dateTime={previews[agent.id]!.appendedAt}
+                >
                   Replied{' '}
                   {activityLabel(previews[agent.id]!.appendedAt) === 'Now'
                     ? 'just now'

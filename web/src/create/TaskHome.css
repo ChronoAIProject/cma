@@ -38,13 +38,8 @@
 .task-home__model {
   margin-inline-end: auto;
 }
-.task-home__tool,
 .task-home__repo-name {
   height: 36px;
-}
-.task-home__tool[aria-expanded='true'] {
-  outline: 1.5px solid var(--dsw-specific-task-accent);
-  color: var(--dsw-specific-task-primary);
 }
 .task-home__divider {
   height: 20px;
@@ -263,9 +258,6 @@
     padding: 0 8px 6px;
   }
   .task-home[data-overview] .task-home__input {
-    padding-inline: 8px;
-  }
-  .task-home[data-overview] .task-home__tool {
     padding-inline: 8px;
   }
   .task-home[data-overview] .task-home__shortcut {

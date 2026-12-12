@@ -25,12 +25,13 @@
   min-height: 40px;
 }
 
-.composerRunTarget {
-  composes: task-home__tool from global;
+button.composerTool {
+  height: 36px;
 }
 
-.composerFooter > .composerRunTarget:first-child {
-  padding-inline-start: 0;
+.composerRunTarget[aria-expanded='true'] {
+  outline: 1.5px solid var(--dsw-specific-task-accent);
+  color: var(--dsw-specific-task-primary);
 }
 
 .composerRepo[data-retained] {
@@ -52,6 +53,9 @@
 }
 
 @media (max-width: 600px) {
+  [data-overview] .composerFooter .composerTool {
+    padding-inline: 8px;
+  }
   .composerRunTarget[data-compact] > :not(:first-child) {
     display: none;
   }

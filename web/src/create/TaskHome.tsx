@@ -37,7 +37,6 @@ import './AgentLifecycleCard.css';
 import './TaskHome.css';
 import './TaskStartLayout.css';
 import './TaskFeedback.css';
-import styles from './TaskHome.module.css';
 const recoverTask = { label: 'Recover original task', kind: 'recover' } as const;
 const continueTask = { label: 'Continue original task', kind: 'recover' } as const;
 const retryTaskStatus = { label: 'Retry task status', kind: 'status' } as const;
@@ -251,7 +250,6 @@ function TaskHomeContent({
       {templateDraft.feedback}
       {!intent ? (
         <form
-          className={styles.form}
           ref={form}
           noValidate
           onKeyDown={submitTaskOnShortcut}

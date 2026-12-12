@@ -39,7 +39,7 @@ export function RunTargetMenu({
       ]}
       anchor={
         <Button
-          placement={styles.composerRunTarget}
+          placement={`${styles.composerTool} ${styles.composerRunTarget}`}
           data-compact={compact || undefined}
           aria-label={label}
           title={label}
