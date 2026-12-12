@@ -74,7 +74,7 @@ it('explains the scope and renders only the request progress reported by the ser
   status.mockResolvedValueOnce({ ...receipt, status: 'blocked' });
   fireEvent.click(screen.getByRole('button', { name: 'Refresh status' }));
   expect(await screen.findByText('Cleanup is blocked')).toBeVisible();
-  expect(screen.getByText('Retire Sandboxes').parentElement).toHaveTextContent("Didn't work");
+  expect(screen.getByText('Retire Sandboxes').parentElement).toHaveTextContent('Needs attention');
   fireEvent.click(screen.getByRole('button', { name: 'Back to CMA' }));
   expect(onBack).toHaveBeenCalledTimes(1);
 });

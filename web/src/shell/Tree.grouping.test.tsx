@@ -78,7 +78,11 @@ it('places each visible Sandbox once, excludes deletion progress and preserves e
     'retired',
   ] as const;
   const items: NavigationSandbox[] = statuses.map((status) => ({
-    sandbox: { ...sandboxFixture(status), id: status, name: `${status} fixture` },
+    sandbox: {
+      ...sandboxFixture(status),
+      id: status === 'retiring' ? 'sbx_cleanup_1' : status,
+      name: `${status} fixture`,
+    },
     workspaces: [],
   }));
   items.push({
