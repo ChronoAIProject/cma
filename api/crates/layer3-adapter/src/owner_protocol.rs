@@ -453,11 +453,21 @@ pub struct SandboxOwnerWatermark {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SandboxOwnerRecord {
+    #[serde(deserialize_with = "empty_owner_record")]
     Absent,
     Present {
         owner: SandboxTransportOwner,
         retired: bool,
     },
+}
+
+// Serde ignores the remaining fields of an internally tagged unit variant.
+fn empty_owner_record<'de, D: serde::Deserializer<'de>>(input: D) -> Result<(), D::Error> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Empty {}
+
+    Empty::deserialize(input).map(|_| ())
 }
 
 impl SandboxOwnerWatermark {
