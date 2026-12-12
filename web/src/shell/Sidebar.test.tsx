@@ -248,7 +248,7 @@ it('keeps the Gateway creation action in the shared top row through collapse', a
   expect(onCreate).toHaveBeenCalledOnce();
 });
 
-it('keeps the New agent action distinct from navigation links and renders the platform search shortcut as a kbd', () => {
+it('styles an active New agent action without aria-current and renders the platform search shortcut as a kbd', () => {
   const view = render(
     <Sidebar
       collapsed={false}

@@ -76,7 +76,7 @@ it('never renders the unavailable fallback while the initial policy read is pend
 });
 
 it.each(['focus', 'visibilitychange', 'online'])(
-  'keeps admitted content stable during a pending %s refresh, then disables admission',
+  'keeps admitted content stable during a pending %s refresh, then shows a settled refusal',
   async (event) => {
     const policy = pendingPolicy();
     draw(policy.client);
@@ -95,7 +95,7 @@ it.each(['focus', 'visibilitychange', 'online'])(
 );
 
 it.each(['denied', 'failed', 'wrong account', 'absent reader'])(
-  'keeps task admission disabled after a settled %s read',
+  'shows the fallback for a settled %s read',
   async (outcome) => {
     const policy = pendingPolicy();
     draw(

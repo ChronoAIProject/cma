@@ -37,34 +37,37 @@ it.each([
   ['blank', ' \n ', true, 'Describe a task before starting.'],
   ['UTF-8 byte limit', '你'.repeat(87382), true, 'Your task exceeds the 262144-byte limit.'],
   ['permission', 'Compare tools', false, ''],
-])('does not admit a task with invalid %s', async (_name, text, permitted, error) => {
-  const transport = vi.fn<typeof fetch>();
-  vi.stubGlobal('fetch', transport);
-  const client = taskClient(transport);
-  render(
-    <TaskHome
-      client={client}
-      viewerId="owner"
-      canCreateSandbox={Boolean(permitted)}
-      onCreated={() => {}}
-    />,
-  );
-  const input = screen.getByLabelText('Your task');
-  if (permitted) {
-    fireEvent.change(input, { target: { value: 'A valid task' } });
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Start task' })).toBeEnabled());
-  }
-  fireEvent.change(input, { target: { value: text } });
-  if (_name === 'blank') {
-    expect(screen.getByRole('button', { name: 'Start task' })).toBeDisabled();
-    fireEvent.submit(screen.getByLabelText('Your task').closest('form')!);
-  } else fireEvent.click(screen.getByRole('button', { name: 'Start task' }));
-  if (error) expect(screen.getByRole('alert')).toHaveTextContent(error);
-  else expect(screen.getByRole('button', { name: 'Start task' })).toBeDisabled();
-  expect(transport).not.toHaveBeenCalled();
-});
+])(
+  'does not admit a task with invalid %s and explains why',
+  async (_name, text, permitted, error) => {
+    const transport = vi.fn<typeof fetch>();
+    vi.stubGlobal('fetch', transport);
+    const client = taskClient(transport);
+    render(
+      <TaskHome
+        client={client}
+        viewerId="owner"
+        canCreateSandbox={Boolean(permitted)}
+        onCreated={() => {}}
+      />,
+    );
+    const input = screen.getByLabelText('Your task');
+    if (permitted) {
+      fireEvent.change(input, { target: { value: 'A valid task' } });
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Start task' })).toBeEnabled());
+    }
+    fireEvent.change(input, { target: { value: text } });
+    if (_name === 'blank') {
+      expect(screen.getByRole('button', { name: 'Start task' })).toBeDisabled();
+      fireEvent.submit(screen.getByLabelText('Your task').closest('form')!);
+    } else fireEvent.click(screen.getByRole('button', { name: 'Start task' }));
+    if (error) expect(screen.getByRole('alert')).toHaveTextContent(error);
+    else expect(screen.getByRole('button', { name: 'Start task' })).toBeDisabled();
+    expect(transport).not.toHaveBeenCalled();
+  },
+);
 
-it('keeps task admission closed on an older service without creating an empty Agent', async () => {
+it('explains that an older service cannot start tasks without silently creating an empty Agent', async () => {
   const writes: string[] = [];
   const transport = vi.fn<typeof fetch>(async (input, options) => {
     if (options?.method === 'POST') writes.push(String(input));
