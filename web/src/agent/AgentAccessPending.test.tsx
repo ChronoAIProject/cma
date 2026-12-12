@@ -17,11 +17,11 @@ it('shows a busy countdown and automatically opens after a detail 429', async ()
     .mockRejectedValueOnce(new ApiError(429, 'Caller exhausted', undefined, undefined, 5000))
     .mockResolvedValue({ value: 'Agent ready' });
   function Page() {
-    const { state, reload } = useAuthorizedQueryScenario<string>(read);
+    const { state, reload, retrying } = useAuthorizedQueryScenario<string>(read);
     return state.status === 'ready' ? (
       <p>{state.value}</p>
     ) : (
-      <AgentAccessPending access={{ state, reload }} onNavigate={vi.fn()} />
+      <AgentAccessPending access={{ state, reload, retrying }} onNavigate={vi.fn()} />
     );
   }
   const page = renderWithQueryClient(<Page />);
@@ -40,7 +40,11 @@ it('shows a busy countdown and automatically opens after a detail 429', async ()
 it('keeps a confirmed refusal visible as an access error', () => {
   renderWithQueryClient(
     <AgentAccessPending
-      access={{ state: { status: 'error', message: 'Forbidden' }, reload: vi.fn() }}
+      access={{
+        state: { status: 'error', message: 'Forbidden' },
+        reload: vi.fn(),
+        retrying: false,
+      }}
       onNavigate={vi.fn()}
     />,
   );

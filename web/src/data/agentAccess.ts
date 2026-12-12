@@ -112,7 +112,7 @@ export function useAgentAccess(
   return {
     state,
     reload,
-    refreshing: detail.refreshing || (proof?.refreshing ?? false),
+    retrying: detail.retrying || (proof?.retrying ?? false),
     personalReady,
     personalLineage: personalReady ? lineage : undefined,
     personalReadOnly:
