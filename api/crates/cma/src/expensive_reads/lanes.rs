@@ -8,12 +8,9 @@ use layer1_public::rest::AgentFileQuery;
 
 pub(super) const FILE_CONTENT: &str = "/api/v1/agents/{id}/files/content";
 
-pub(super) fn small_file_read(uri: &Uri) -> bool {
-    Query::<AgentFileQuery>::try_from_uri(uri).is_ok_and(|query| {
-        matches!(query.max_bytes, Some(1..=1024))
-            && !query.path.is_empty()
-            && layer3_adapter::valid_agent_file_path(&query.path)
-    })
+pub(super) fn small_file_read(uri: &Uri) -> Option<AgentFileQuery> {
+    let Query(query) = Query::<AgentFileQuery>::try_from_uri(uri).ok()?;
+    (query.is_preview() && layer3_adapter::valid_agent_file_path(&query.path)).then_some(query)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

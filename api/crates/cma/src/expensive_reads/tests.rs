@@ -17,8 +17,8 @@ fn budget(slots: usize, bytes: usize) -> Arc<ReadBudget> {
     Arc::new(ReadBudget {
         policy: None,
         bulk_waiters: Semaphore::new(CONCURRENT_READS),
-        observations: Arc::new(Semaphore::new(2)),
-        observation_admission: Mutex::default(),
+        observations: Arc::new(Semaphore::new(OBSERVATION_WEIGHT)),
+        reserved_observation: Arc::new(Semaphore::new(1)),
         reports: Arc::new(Semaphore::new(2)),
         retain_frames: false,
         slots: Arc::new(Semaphore::new(slots)),
@@ -163,6 +163,11 @@ async fn actual_route_matching_covers_get_and_head_with_encoded_ids() {
         ),
     ] {
         let budget = budget(1, 32);
+        let reserve = budget
+            .reserved_observation
+            .clone()
+            .try_acquire_owned()
+            .unwrap();
         let slots = if template.ends_with("/usage") || template.ends_with("/resources") {
             &budget.observations
         } else {
@@ -184,6 +189,7 @@ async fn actual_route_matching_covers_get_and_head_with_encoded_ids() {
             );
         }
         drop(permit);
+        drop(reserve);
         assert_eq!(
             request(&router, Method::GET, url).await.status(),
             StatusCode::OK

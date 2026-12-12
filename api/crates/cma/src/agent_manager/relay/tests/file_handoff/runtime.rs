@@ -17,6 +17,7 @@ pub(super) struct Files {
     pub pause_next: AtomicBool,
     pub entered: Notify,
     pub resume: Notify,
+    pub held_bulk: Mutex<Option<Arc<tokio::sync::Semaphore>>>,
     pub writes: AtomicUsize,
     pub lose_write_ack: AtomicBool,
     contents: Option<Arc<Mutex<Vec<u8>>>>,
@@ -98,6 +99,14 @@ impl SandboxAdapter for Files {
         assert_eq!(request.path, FILE_PATH);
         assert!(request.owner_access);
         assert!(request.max_bytes >= FILE_BYTES.len() as u64);
+        let held = self.held_bulk.lock().unwrap().clone();
+        if let Some(gate) = held {
+            if request.max_bytes > 1024 {
+                gate.acquire().await.unwrap().forget();
+            } else {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }
         if self.pause_next.swap(false, Ordering::SeqCst) {
             self.entered.notify_one();
             self.resume.notified().await;

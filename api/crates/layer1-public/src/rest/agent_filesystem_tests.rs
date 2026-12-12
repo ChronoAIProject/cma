@@ -116,19 +116,86 @@ async fn filesystem_write_classifies_overlong_names_as_permanent_input_errors() 
     }
 }
 
-#[test]
-fn only_a_borrowed_file_read_slot_can_enter_when_file_handlers_are_busy() {
+#[tokio::test(start_paused = true)]
+async fn standalone_previews_and_writes_cannot_bypass_file_capacity() {
     let slots = tokio::sync::Semaphore::new(2);
-    let mut preview = Request::builder()
+    let preview = Request::builder()
         .uri("/api/v1/agents/a/files/content?path=notes&max_bytes=1024")
         .body(Body::empty())
         .unwrap();
-    let first = file_permit(&slots, &preview).unwrap().unwrap();
-    let second = file_permit(&slots, &preview).unwrap().unwrap();
-    assert!(file_permit(&slots, &preview).is_err());
-    preview.extensions_mut().insert(BorrowedFileReadSlot);
-    assert!(file_permit(&slots, &preview).unwrap().is_none());
+    let prepared = prepared_preview(&preview);
+    assert!(!prepared);
+    let first = file_permit(&slots, prepared).await.unwrap().unwrap();
+    let second = file_permit(&slots, prepared).await.unwrap().unwrap();
+    let mut queued = Box::pin(file_permit(&slots, prepared));
+    assert!(futures_util::poll!(&mut queued).is_pending());
+    drop(first);
+    let first = queued.await.unwrap().unwrap();
+    assert!(file_permit(&slots, prepared).await.is_err());
+    assert!(file_permit(&slots, true).await.unwrap().is_none());
     drop((first, second));
-    assert!(file_permit(&slots, &preview).unwrap().is_none());
+    assert!(file_permit(&slots, prepared).await.unwrap().is_some());
     assert_eq!(slots.available_permits(), 2);
+}
+
+#[tokio::test]
+async fn only_admitted_content_previews_skip_a_second_permit() {
+    let check = |request: axum::extract::Request| async move {
+        if prepared_preview(&request) {
+            StatusCode::OK
+        } else {
+            StatusCode::TOO_MANY_REQUESTS
+        }
+    };
+    let router = Router::new()
+        .route(FILE_CONTENT, get(check).post(check))
+        .route("/api/v1/agents/{id}/files/download", get(check));
+    for (method, route, cap, prepared, expected) in [
+        (Method::GET, "content", 1024, true, StatusCode::OK),
+        (Method::HEAD, "content", 1, true, StatusCode::OK),
+        (
+            Method::GET,
+            "content",
+            1,
+            false,
+            StatusCode::TOO_MANY_REQUESTS,
+        ),
+        (
+            Method::GET,
+            "content",
+            1025,
+            true,
+            StatusCode::TOO_MANY_REQUESTS,
+        ),
+        (
+            Method::GET,
+            "download",
+            1,
+            true,
+            StatusCode::TOO_MANY_REQUESTS,
+        ),
+        (
+            Method::POST,
+            "content",
+            1,
+            true,
+            StatusCode::TOO_MANY_REQUESTS,
+        ),
+    ] {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(format!(
+                "/api/v1/agents/a/files/{route}?path=notes&max_bytes={cap}"
+            ))
+            .body(Body::empty())
+            .unwrap();
+        if prepared {
+            let Query(query) = Query::<FileQuery>::try_from_uri(request.uri()).unwrap();
+            request.extensions_mut().insert(query);
+        }
+        assert_eq!(
+            router.clone().oneshot(request).await.unwrap().status(),
+            expected
+        );
+    }
 }

@@ -1,0 +1,110 @@
+use super::*;
+use std::time::{Duration, Instant};
+
+async fn get_file(client: reqwest::Client, url: String, cap: u64) -> (StatusCode, u128) {
+    let start = Instant::now();
+    let response = client
+        .get(url)
+        .query(&[("path", FILE_PATH), ("max_bytes", &cap.to_string())])
+        .send()
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = response.bytes().await.unwrap();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    if status == StatusCode::OK {
+        use base64::Engine as _;
+        assert_eq!(body["sha256"], runtime::digest());
+        let actual = base64::engine::general_purpose::STANDARD
+            .decode(body["content_base64"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(actual, FILE_BYTES);
+    } else {
+        println!("file_preview status={status} code={}", body["code"]);
+    }
+    (status, start.elapsed().as_millis())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI disposable replica set"]
+async fn relayed_previews_survive_two_held_bulk_reads_and_a_hundred_simultaneous_readers() {
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+    let admin = Client::with_uri_str(&uri).await.unwrap();
+    let name = format!("cma_preview_{}", uuid::Uuid::new_v4().simple());
+    let db = admin.database(&name);
+    let agent = resources(&admin, &name).await;
+    let replicas = [
+        Replica::bind(&uri, &db, &agent, 0, None).await,
+        Replica::bind(&uri, &db, &agent, 1, None).await,
+    ];
+    let selected =
+        super::super::preferred_member(replicas[0].instance.coordinator.store.as_ref(), &agent.id)
+            .await;
+    let index = replicas
+        .iter()
+        .position(|replica| replica.instance.coordinator.instance_id == selected)
+        .unwrap();
+    let (owner, peer) = (&replicas[index], &replicas[1 - index]);
+    let _authority = owner
+        .instance
+        .coordinator
+        .acquire(&agent.id)
+        .await
+        .unwrap()
+        .unwrap();
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    *owner.runtime.held_bulk.lock().unwrap() = Some(gate.clone());
+    let url = format!(
+        "{}/api/v1/agents/{}/files/content",
+        peer.instance.address, agent.id
+    );
+    let http = client();
+    let first = tokio::spawn(get_file(http.clone(), url.clone(), 4096));
+    let second = tokio::spawn(get_file(http.clone(), url.clone(), 4096));
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while owner.runtime.reads.load(SeqCst) != 2 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let mut total = 0;
+    for count in [2usize, 100] {
+        let start = Instant::now();
+        let requests = futures_util::future::join_all(
+            (0..count).map(|_| get_file(http.clone(), url.clone(), 1024)),
+        );
+        let results = tokio::select! {
+            results = requests => results,
+            _ = async {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    for replica in &replicas {
+                        assert!(replica.instance.coordinator.maintain().await.unwrap().is_empty());
+                    }
+                }
+            } => unreachable!(),
+        };
+        let mut elapsed: Vec<_> = results.iter().map(|(_, ms)| *ms).collect();
+        elapsed.sort_unstable();
+        let ok = results
+            .iter()
+            .filter(|(status, _)| *status == StatusCode::OK)
+            .count();
+        total += ok;
+        println!(
+            "file_preview wave={count} ok={ok} p50_ms={} p95_ms={} max_ms={} wall_ms={}",
+            elapsed[(count - 1) / 2],
+            elapsed[(count * 95).div_ceil(100) - 1],
+            elapsed[count - 1],
+            start.elapsed().as_millis()
+        );
+    }
+    gate.add_permits(2);
+    let bulk = [first.await.unwrap(), second.await.unwrap()];
+    db.drop().await.unwrap();
+    assert_eq!(total, 102);
+    assert_eq!(owner.runtime.reads.load(SeqCst), 104);
+    assert_eq!(peer.runtime.reads.load(SeqCst), 0);
+    assert!(bulk.iter().all(|(status, _)| *status == StatusCode::OK));
+}

@@ -5,7 +5,7 @@
 //! stop working immediately.
 use crate::{AuthenticatedCaller, AuthenticatedResourceCaller, DelegatedCredential};
 use axum::{
-    extract::{Path, Query, State},
+    extract::{MatchedPath, Path, Query, State},
     http::{header, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 const MAX_AGENT_FILE_BYTES: u64 = 32 * 1024 * 1024;
+const FILE_CONTENT: &str = "/api/v1/agents/{id}/files/content";
 #[path = "agent_browser.rs"]
 pub(crate) mod browser;
 #[path = "agent_browser_control.rs"]
@@ -26,7 +27,7 @@ pub(crate) mod browser_control;
 pub(crate) mod environment;
 use utoipa::ToSchema;
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FileQuery {
     #[serde(default)]
@@ -35,6 +36,12 @@ pub struct FileQuery {
     pub max_bytes: Option<u64>,
     #[serde(default)]
     recursive: bool,
+}
+
+impl FileQuery {
+    pub fn is_preview(&self) -> bool {
+        matches!(self.max_bytes, Some(1..=1024)) && !self.path.is_empty()
+    }
 }
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -87,10 +94,6 @@ pub(crate) struct FileMutationView {
     deleted: Option<bool>,
 }
 
-/// The buffered-read budget already holds its reserved slot for this small preview.
-#[derive(Clone, Copy)]
-pub struct BorrowedFileReadSlot;
-
 pub fn agent_filesystem_router(service: Arc<AgentFileService>) -> Router {
     Router::new()
         .route("/api/v1/agents/{id}/environment", get(environment::read))
@@ -121,23 +124,25 @@ pub fn agent_filesystem_router(service: Arc<AgentFileService>) -> Router {
         )
         .route("/api/v1/agents/{id}/files/tree", get(list))
         .route(
-            "/api/v1/agents/{id}/files/content",
+            FILE_CONTENT,
             get(read).layer(axum::middleware::from_fn(
                 super::dependency_diagnostics::file_content,
             )),
         )
         .route("/api/v1/agents/{id}/files/download", get(download))
-        .layer(axum::middleware::from_fn(bounded_request))
+        .layer(axum::middleware::from_fn_with_state(
+            Arc::new(tokio::sync::Semaphore::new(2)),
+            bounded_request,
+        ))
         .layer(axum::middleware::from_fn(private_headers))
         .with_state(service)
 }
 async fn bounded_request(
+    State(slots): State<Arc<tokio::sync::Semaphore>>,
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
-    static CAPACITY: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
-    let slots = CAPACITY.get_or_init(|| tokio::sync::Semaphore::new(2));
-    let Ok(_permit) = file_permit(slots, &request) else {
+    let Ok(_permit) = file_permit(&slots, prepared_preview(&request)).await else {
         return super::problem_response(
             StatusCode::TOO_MANY_REQUESTS,
             super::problem_document(
@@ -161,15 +166,33 @@ async fn bounded_request(
         ),
     }
 }
-fn file_permit<'a>(
-    slots: &'a tokio::sync::Semaphore,
-    request: &axum::extract::Request,
-) -> Result<Option<tokio::sync::SemaphorePermit<'a>>, tokio::sync::TryAcquireError> {
-    if request.extensions().get::<BorrowedFileReadSlot>().is_some() {
-        Ok(None)
-    } else {
-        slots.try_acquire().map(Some)
+fn prepared_preview(request: &axum::extract::Request) -> bool {
+    matches!(
+        *request.method(),
+        axum::http::Method::GET | axum::http::Method::HEAD
+    ) && request
+        .extensions()
+        .get::<MatchedPath>()
+        .map(MatchedPath::as_str)
+        == Some(FILE_CONTENT)
+        && request
+            .extensions()
+            .get::<FileQuery>()
+            .is_some_and(FileQuery::is_preview)
+}
+
+async fn file_permit(
+    slots: &tokio::sync::Semaphore,
+    prepared: bool,
+) -> Result<Option<tokio::sync::SemaphorePermit<'_>>, ()> {
+    if prepared {
+        return Ok(None);
     }
+    tokio::time::timeout(std::time::Duration::from_secs(2), slots.acquire())
+        .await
+        .map_err(|_| ())?
+        .map(Some)
+        .map_err(|_| ())
 }
 
 async fn private_headers(
@@ -231,9 +254,17 @@ async fn read(
     AuthenticatedCaller(caller): AuthenticatedCaller,
     resource: Option<AuthenticatedResourceCaller>,
     Path(id): Path<String>,
-    query: Result<Query<FileQuery>, axum::extract::rejection::QueryRejection>,
+    uri: axum::http::Uri,
+    prepared: Option<Extension<FileQuery>>,
 ) -> Result<Json<FileReadView>, FileProblem> {
-    let Query(query) = query.map_err(|_| FileProblem(AgentFileError::Invalid))?;
+    let query = match prepared {
+        Some(Extension(query)) => query,
+        None => {
+            Query::<FileQuery>::try_from_uri(&uri)
+                .map_err(|_| FileProblem(AgentFileError::Invalid))?
+                .0
+        }
+    };
     let value = service
         .read(
             &caller,

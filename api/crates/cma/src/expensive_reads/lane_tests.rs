@@ -29,7 +29,9 @@ async fn small_observations_and_reports_cannot_starve_history_or_each_other() {
         assert_eq!(problem["code"], "buffered_read_capacity_exhausted");
     }
     drop(held);
-    for slot in [&budget.slots, &budget.observations, &budget.reports] {
+    assert_eq!(budget.observations.available_permits(), OBSERVATION_WEIGHT);
+    assert_eq!(budget.reserved_observation.available_permits(), 1);
+    for slot in [&budget.slots, &budget.reports] {
         assert_eq!(slot.available_permits(), 2);
     }
 }
@@ -182,7 +184,7 @@ async fn small_lane_body_deadline_and_retained_frames_keep_independent_ownership
     let body = request(&router, Method::GET, VIEW).await.into_body();
     let bytes = to_bytes(body, 1024).await.unwrap();
     assert_eq!(budget.reports.available_permits(), 1);
-    assert_eq!(budget.observations.available_permits(), 2);
+    assert_eq!(budget.observations.available_permits(), OBSERVATION_WEIGHT);
     assert_eq!(budget.slots.available_permits(), 2);
     drop(bytes);
     assert_eq!(budget.reports.available_permits(), 2);
@@ -190,6 +192,64 @@ async fn small_lane_body_deadline_and_retained_frames_keep_independent_ownership
 
 const FILE_CONTENT: &str = "/api/v1/agents/{id}/files/content";
 const SMALL_FILE: &str = "/api/v1/agents/a/files/content?path=notes%2Fone.txt&max_bytes=1024";
+
+#[test]
+fn charged_preview_bytes_cover_maximum_escaped_file_and_content() {
+    use base64::Engine as _;
+    let part = "\u{1}".repeat(254);
+    let path = format!("{part}/{part}/{part}/{part}/{}", "\u{1}".repeat(4));
+    assert_eq!(path.len(), 1024);
+    assert!(layer3_adapter::valid_agent_file_path(&path));
+    let body = serde_json::json!({
+        "path": path,
+        "size_bytes": u64::MAX,
+        "sha256": "f".repeat(64),
+        "content_base64": base64::engine::general_purpose::STANDARD.encode([255u8; 1024]),
+    });
+    assert!(serde_json::to_vec(&body).unwrap().len() <= PREVIEW_BYTES);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_hundred_previews_share_one_lightweight_payload_budget() {
+    let budget = ReadBudget::new(true);
+    let _bulk = budget.slots.clone().try_acquire_many_owned(2).unwrap();
+    let active = Arc::new(AtomicUsize::new(0));
+    let peak = Arc::new(AtomicUsize::new(0));
+    let inside = active.clone();
+    let high = peak.clone();
+    let router = protected(
+        Router::new()
+            .route(
+                FILE_CONTENT,
+                get(move || {
+                    let active = inside.clone();
+                    let peak = high.clone();
+                    async move {
+                        let now = active.fetch_add(1, Ordering::SeqCst) + 1;
+                        peak.fetch_max(now, Ordering::SeqCst);
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                        active.fetch_sub(1, Ordering::SeqCst);
+                        "preview"
+                    }
+                }),
+            )
+            .route(USAGE, get(|| async { "usage" })),
+        budget.clone(),
+    );
+    let previews = futures_util::future::join_all((0..100).map(|_| async {
+        let response = request(&router, Method::GET, SMALL_FILE).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(to_bytes(response.into_body(), 7).await.unwrap(), "preview");
+    }));
+    tokio::pin!(previews);
+    assert!(futures_util::poll!(&mut previews).is_pending());
+    let usage = request(&router, Method::GET, "/api/v1/agents/a/usage").await;
+    assert_eq!(usage.status(), StatusCode::OK);
+    previews.await;
+    assert_eq!(peak.load(Ordering::SeqCst), OBSERVATION_WEIGHT);
+    assert_eq!(active.load(Ordering::SeqCst), 0);
+    assert_eq!(budget.observations.available_permits(), OBSERVATION_WEIGHT);
+}
 
 #[tokio::test(start_paused = true)]
 async fn bounded_file_read_can_finish_with_both_bulk_frames_held() {
@@ -202,7 +262,7 @@ async fn bounded_file_read_can_finish_with_both_bulk_frames_held() {
                 get(|request: Request| async move {
                     assert!(request
                         .extensions()
-                        .get::<layer1_public::rest::BorrowedFileReadSlot>()
+                        .get::<layer1_public::rest::AgentFileQuery>()
                         .is_some());
                     "file"
                 }),
@@ -226,6 +286,12 @@ async fn bounded_file_read_can_finish_with_both_bulk_frames_held() {
     let held = bytes.slice(1..);
     drop(bytes);
     assert_eq!(held, "ile");
+    let mut during = Vec::new();
+    for _ in 1..OBSERVATION_WEIGHT {
+        let response = request(&router, Method::GET, SMALL_FILE).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        during.push(response);
+    }
     assert_eq!(
         request(&router, Method::GET, SMALL_FILE).await.status(),
         StatusCode::TOO_MANY_REQUESTS
@@ -239,9 +305,10 @@ async fn bounded_file_read_can_finish_with_both_bulk_frames_held() {
     drop(held);
     assert_eq!(
         request(&router, Method::HEAD, SMALL_FILE).await.status(),
-        StatusCode::TOO_MANY_REQUESTS,
-        "a file cannot borrow while an observation is active"
+        StatusCode::OK,
+        "dropping one held slice frees one preview while usage is active"
     );
+    drop(during);
     drop(usage);
     assert_eq!(
         request(&router, Method::HEAD, SMALL_FILE).await.status(),
@@ -253,7 +320,7 @@ async fn bounded_file_read_can_finish_with_both_bulk_frames_held() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn only_explicit_bounded_file_queries_borrow_and_the_collected_body_is_capped() {
+async fn only_explicit_bounded_preview_queries_use_small_reads_and_always_cap_the_body() {
     let budget = ReadBudget::new(true);
     let router = protected(
         Router::new()
@@ -261,7 +328,7 @@ async fn only_explicit_bounded_file_queries_borrow_and_the_collected_body_is_cap
                 FILE_CONTENT,
                 get(|| async {
                     Body::from_stream(stream::iter([
-                        Ok::<_, Infallible>(vec![0; 64 * 1024]),
+                        Ok::<_, Infallible>(vec![0; PREVIEW_BYTES]),
                         Ok(vec![1]),
                     ]))
                 }),
@@ -303,7 +370,7 @@ async fn only_explicit_bounded_file_queries_borrow_and_the_collected_body_is_cap
     assert_eq!(
         denied.status(),
         StatusCode::SERVICE_UNAVAILABLE,
-        "borrowed chunks share the observation byte ceiling"
+        "small file chunks must fit the charged byte budget"
     );
     let body = to_bytes(denied.into_body(), 2048).await.unwrap();
     assert_eq!(
@@ -312,14 +379,11 @@ async fn only_explicit_bounded_file_queries_borrow_and_the_collected_body_is_cap
     );
     drop(bulk);
     let normal = request(&router, Method::GET, SMALL_FILE).await;
-    assert_eq!(
-        to_bytes(normal.into_body(), 65537).await.unwrap().len(),
-        65537
-    );
+    assert_eq!(normal.status(), StatusCode::SERVICE_UNAVAILABLE);
 }
 
 #[tokio::test(start_paused = true)]
-async fn cancelling_a_borrowed_file_body_returns_its_permit_and_preserves_denials() {
+async fn cancelling_a_small_file_body_returns_its_permit_and_preserves_denials() {
     let budget = ReadBudget::new(true);
     let router = protected(
         Router::new().route(
@@ -335,11 +399,11 @@ async fn cancelling_a_borrowed_file_body_returns_its_permit_and_preserves_denial
     assert!(futures_util::poll!(&mut pending).is_pending());
     assert_eq!(
         budget.observations.available_permits(),
-        1,
+        OBSERVATION_WEIGHT - 1,
         "only one slot is charged while the file body is pending"
     );
     drop(pending);
-    assert_eq!(budget.observations.available_permits(), 2);
+    assert_eq!(budget.observations.available_permits(), OBSERVATION_WEIGHT);
 
     let denied = protected(
         Router::new().route(
