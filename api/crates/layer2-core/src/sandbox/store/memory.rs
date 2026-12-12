@@ -103,6 +103,14 @@ impl SandboxStore for InMemorySandboxStore {
     ) -> Result<Option<crate::sandbox::SandboxLifecycleAdmission>, SandboxStoreError> {
         use crate::sandbox::SandboxLifecycleAdmission;
         let state = self.lock();
+        if let Some(id) = SandboxLifecycleAdmission::executing_command(sandbox) {
+            let record = state
+                .sandbox_controls
+                .get(&crate::ids::SandboxCommandId(id.into()));
+            return Ok(
+                record.and_then(|record| SandboxLifecycleAdmission::from_applied(sandbox, record))
+            );
+        }
         if state.sandboxes.get(&sandbox.id) != Some(sandbox) {
             return Ok(None);
         }
