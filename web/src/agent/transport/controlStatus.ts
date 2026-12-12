@@ -33,7 +33,7 @@ function retainedAction(session: AgentV2Session | undefined) {
       responseId: interruption.responseId,
       turnSequence: interruption.body.turn_sequence,
       interruption: true,
-      cancel: false,
+      cancel: true,
     };
   return control?.commandId
     ? {
@@ -76,7 +76,7 @@ export function useControlStatus(
     const action = retainedAction(session);
     commandId = action?.commandId;
     actionKey = action?.key;
-    if (stop && (action?.cancel || action?.interruption)) {
+    if (stop && action?.cancel) {
       noticeMatchesView =
         binding?.responseId === action.responseId && binding.turnSequence === action.turnSequence;
       if (
@@ -103,7 +103,8 @@ export function useControlStatus(
         stopRequest = 'checking-request';
         pendingStopKey = control.key;
       } else {
-        stopOwnsNotice = action?.cancel === true && action.key === control.key;
+        stopOwnsNotice =
+          action?.cancel === true && !action.interruption && action.key === control.key;
         receipt = {
           journal: session.journal,
           commandId: control.commandId,
@@ -140,7 +141,6 @@ export function useControlStatus(
     let previous: string | undefined;
     let fastUntil: number | undefined;
     let earlyRead: { ordinaryAt: number; expiresAt: number } | undefined;
-    let started = false;
     const observer = observeRead(
       async (signal) => {
         let key: string | undefined;
@@ -150,10 +150,8 @@ export function useControlStatus(
           key = intent.key;
           const target = intent.cancel ? { ...intent, journal: session.journal } : undefined;
           const active = target !== undefined && stop?.isCurrent(target);
-          if (!started) {
-            started = true;
-            if (target) fastUntil = stop?.reserveFast(target, Date.now());
-          }
+          if (target && stop?.admitted(target) && !intent.interruption)
+            fastUntil = Date.now() + 3000;
           const fastAttempt = earlyRead;
           if (fastAttempt !== undefined) {
             // A stale fast timer still owes the ordinary wait if its target changed.
