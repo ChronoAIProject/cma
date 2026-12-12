@@ -18,11 +18,16 @@ async fn rejected_reconnect_does_not_block_a_later_requested_attachment() {
     let (client, name) = database("reconnect_refusal").await;
     let fixture = MongoSandboxStore::open(&client, &name).await.unwrap();
     let blocked = retained_connection_agent(&fixture, "001_blocked", AgentStatus::Working).await;
-    let ready = retained_connection_agent(&fixture, "002_idle", AgentStatus::Ready).await;
+    let unverified =
+        retained_connection_agent(&fixture, "002_unverified", AgentStatus::Working).await;
+    let ready = retained_connection_agent(&fixture, "003_idle", AgentStatus::Ready).await;
     let (store, owner) = manager(&fixture, "reconnect-owner").await;
     let registry = Arc::new(LiveAgentRegistry::default());
     registry.install_ownership(owner.clone());
-    let adapter = Arc::new(ReconnectAdapter::default());
+    let adapter = Arc::new(ReconnectAdapter {
+        missing_status: Some(format!("runtime-{}", unverified.sandbox_id)),
+        ..Default::default()
+    });
     let runtime = format!("runtime-{}", blocked.sandbox_id);
     *adapter.fail_once.lock().unwrap() = Some((
         runtime.clone(),
@@ -64,7 +69,7 @@ async fn rejected_reconnect_does_not_block_a_later_requested_attachment() {
         .unwrap();
     assert!(demand.is_requested(&ready.id));
     let mut sweep = ConnectionSweep::default();
-    for _ in 0..2 {
+    for _ in 0..3 {
         if connections
             .reconcile_slice_in(&scope, SystemTime::now(), &mut sweep)
             .await
@@ -77,14 +82,16 @@ async fn rejected_reconnect_does_not_block_a_later_requested_attachment() {
     assert_recording(&registry, &ready);
     assert!(records_under(&registry, &ready, &authority.token));
     assert!(!demand.is_requested(&ready.id));
-    let candidate = AgentConnectionRecoveryCandidate::from_agent(&blocked).unwrap();
-    assert!(matches!(
-        store
-            .admit_connection_retry(&candidate, SystemTime::now())
-            .await
-            .unwrap(),
-        ConnectionRetryAdmission::Held
-    ));
+    for agent in [&blocked, &unverified] {
+        let candidate = AgentConnectionRecoveryCandidate::from_agent(agent).unwrap();
+        assert!(matches!(
+            store
+                .admit_connection_retry(&candidate, SystemTime::now())
+                .await
+                .unwrap(),
+            ConnectionRetryAdmission::Held
+        ));
+    }
     assert_eq!(
         connections
             .reconcile_in(&scope, SystemTime::now())
@@ -123,7 +130,7 @@ async fn rejected_reconnect_does_not_block_a_later_requested_attachment() {
     assert_recording(&registry, &blocked);
     assert!(records_under(&registry, &ready, &authority.token));
     assert_eq!(adapter.streams.lock().unwrap().len(), 2);
-    for agent in [&blocked, &ready] {
+    for agent in [&blocked, &unverified, &ready] {
         assert_eq!(
             fixture.get_agent(&agent.id).await.unwrap().as_ref(),
             Some(agent)

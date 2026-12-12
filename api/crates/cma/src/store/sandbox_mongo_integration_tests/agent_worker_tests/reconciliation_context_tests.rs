@@ -26,6 +26,7 @@ mod validation_reuse_tests;
 struct ReconnectAdapter {
     streams: Mutex<Vec<tokio::sync::mpsc::Sender<layer3_adapter::ConversationUpdate>>>,
     fail_once: Mutex<Option<(String, layer3_adapter::AdapterError)>>,
+    missing_status: Option<String>,
 }
 
 #[async_trait::async_trait]
@@ -66,7 +67,33 @@ impl layer3_adapter::SandboxAdapter for ReconnectAdapter {
                     reason: None,
                 },
             },
-            status: None,
+            status: (self.missing_status.as_deref() != Some(request.handle.as_str())).then(|| {
+                layer3_adapter::RuntimeStatus {
+                    agent_browser: false,
+                    agent_filesystem: false,
+                    agent_attachment_upload: false,
+                    agent_skill_install: false,
+                    agent_skill_upgrade: false,
+                    agent_model_catalog: false,
+                    exact_github_credential_route: false,
+                    github_repository_scope: false,
+                    sandbox_id: request.spec.sandbox_id.clone(),
+                    generation: request.generation,
+                    home_identity: request
+                        .spec
+                        .home_volume
+                        .as_ref()
+                        .unwrap()
+                        .identity()
+                        .unwrap(),
+                    boot_id: "b".repeat(32),
+                    installation_ready: true,
+                    credential_ready: true,
+                    restore_pending: false,
+                    agent_processes: 1,
+                    owner_watermark: None,
+                }
+            }),
         }))
     }
 
@@ -121,6 +148,9 @@ async fn retained_connection_agent(
         active_sandbox, insert_agent, ready_agent,
     };
     let mut parent = active_sandbox(&format!("sbx_agent_work_{suffix}"));
+    parent.lifecycle.home = Some(Box::new(
+        crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home(&parent.id),
+    ));
     let runtime = parent.runtime.as_mut().unwrap();
     runtime.boot_id = Some("b".repeat(32));
     let binding = runtime.clone();
