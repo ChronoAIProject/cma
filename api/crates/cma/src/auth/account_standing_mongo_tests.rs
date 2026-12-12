@@ -381,9 +381,7 @@ impl crate::connections::subscription_store::SubscriptionStore for NoSubscriptio
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn runtime_subscriptions_refuse_erasing_owner_before_token_custody() {
-    use layer2_core::sandbox::store::{
-        SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore,
-    };
+    use layer2_core::sandbox::store::SandboxStore;
     use layer3_adapter::hosted::HostedSubscriptionSource;
     let client = Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
         .await
@@ -398,24 +396,13 @@ async fn runtime_subscriptions_refuse_erasing_owner_before_token_custody() {
             .await
             .unwrap(),
     );
-    let sandbox = crate::store::sandbox_admission_mongo_integration_tests::sandbox(
+    let mut sandbox = crate::store::sandbox_admission_mongo_integration_tests::sandbox(
         "standing-runtime",
         "standing-launch",
     );
+    sandbox.origin = layer2_core::sandbox::SandboxOrigin::Manual;
     let id = sandbox.id.clone();
-    let name = sandbox.name.clone();
-    store
-        .admit_sandbox(
-            SandboxAdmission::new(
-                sandbox,
-                SandboxAdmissionName::Allocate(name),
-                100,
-                "2026-11-14T00:00:00Z".into(),
-            )
-            .unwrap(),
-        )
-        .await
-        .unwrap();
+    store.create_sandbox(sandbox).await.unwrap();
     deletions
         .request(&SubjectId::new("owner"), "delete", "2026-11-14T00:00:00Z")
         .await
