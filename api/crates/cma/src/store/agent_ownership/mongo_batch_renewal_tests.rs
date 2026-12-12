@@ -431,6 +431,87 @@ async fn batch_renewal_cancellation_releases_the_member_fence_without_writes() {
     store.database.drop().await.unwrap();
 }
 
+#[tokio::test]
+#[ignore = "requires disposable failpoint-enabled Mongo via CHRONO_TEST_MONGODB_FAILPOINT_URI"]
+async fn batch_commit_timeout_fences_all_owners_and_reacquires_each_exact_epoch() {
+    use layer2_core::agent_ownership::{MaintenancePolicy, OwnershipCoordinator, Settlement};
+    use std::sync::Arc;
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
+    let database = format!("cma_batch_timeout_{}", uuid::Uuid::new_v4().simple());
+    let mut options = ClientOptions::parse(uri).await.unwrap();
+    options.app_name = Some(database.clone());
+    options.default_database = Some(database.clone());
+    let client = Client::with_options(options).unwrap();
+    let mut store = MongoAgentOwnership::open(&client, &database).await.unwrap();
+    store.admission = Some(Arc::new(admission::MemberAdmission::new(INSTANCE.into())));
+    let store = Arc::new(store);
+    let coordinator = OwnershipCoordinator::prepare_with_policy_options(
+        store.clone(),
+        member(INSTANCE),
+        false,
+        MaintenancePolicy::ContainFailures,
+        true,
+    );
+    coordinator.activate().await.unwrap();
+    let mut originals = Vec::new();
+    for index in 0..7 {
+        let agent = AgentId(format!("batch-timeout-{index}"));
+        seed_fixture_agent(&store, &agent).await;
+        originals.push(coordinator.acquire(&agent).await.unwrap().unwrap());
+    }
+    let admin = client.database("admin");
+    let armed = admin
+        .run_command(doc! {
+            "configureFailPoint": "failCommand", "mode": {"times": 1},
+            "data": {"appName": &database, "failCommands": ["commitTransaction"],
+                     "blockConnection": true, "blockTimeMS": 2500},
+        })
+        .await
+        .unwrap();
+    let maintenance = coordinator.maintain_step().await;
+    let disarmed = admin
+        .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
+        .await
+        .unwrap();
+    assert_eq!(
+        disarmed.get_i64("count").unwrap(),
+        armed.get_i64("count").unwrap() + 1
+    );
+    assert!(matches!(
+        maintenance.unwrap(),
+        layer2_core::agent_ownership::MaintenanceStep::Confirmed { .. }
+    ));
+    assert!(coordinator.is_ready());
+    assert!(originals
+        .iter()
+        .all(|old| old.receiver_cancelled() && !old.is_current()));
+
+    // Settle the old slot before requesting fresh custody for the same Agent.
+    for old in &originals {
+        assert_eq!(
+            coordinator.retirement_background(old).await.unwrap(),
+            Some(Settlement::Released)
+        );
+    }
+    coordinator.maintain().await.unwrap();
+    for old in &originals {
+        let next = coordinator
+            .acquire(&old.token.agent_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(next.is_current());
+        assert_eq!(next.token.agent_id, old.token.agent_id);
+        assert_eq!(next.token.instance_id, old.token.instance_id);
+        assert_eq!(next.token.epoch, old.token.epoch + 1);
+        assert_eq!(store.renew(&old.token).await, Err(OwnershipError::Stale));
+        store.check(&next.token).await.unwrap();
+        assert!(!old.is_current());
+    }
+    store.database.drop().await.unwrap();
+}
+
 type Commands = std::sync::Arc<std::sync::Mutex<Vec<(String, String, bool)>>>;
 
 async fn monitored_fixture() -> (MongoAgentOwnership, Commands) {
