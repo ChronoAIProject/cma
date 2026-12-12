@@ -1,6 +1,143 @@
 use super::*;
 
 #[tokio::test]
+async fn paired_interruption_verifies_one_current_custody_per_request() {
+    let (store, service, authority, target) = fixture().await;
+    let submission = InterruptingMessageSubmission {
+        agent_id: target.agent_id,
+        target: target.target,
+        expected_agent_revision: target.expected_agent_revision,
+        text: "Replacement".into(),
+        idempotency_key: "one-paired-custody".into(),
+    };
+    let caller = context("owner");
+    let submit = || {
+        service.interrupt_with_message(
+            &caller,
+            "selected-credential",
+            CommandSubmissionSource::Api,
+            submission.clone(),
+        )
+    };
+    let before = authority.calls.load(Ordering::SeqCst);
+    let first = Box::pin(submit()).await.unwrap();
+    assert_eq!(
+        authority.calls.load(Ordering::SeqCst) - before,
+        1,
+        "one custody verification for an atomic pair"
+    );
+    assert_eq!(Box::pin(submit()).await.unwrap(), first);
+    assert_eq!(authority.calls.load(Ordering::SeqCst) - before, 2);
+    *authority.answer.lock().unwrap() = Err(CommandAuthorizationError::Revoked);
+    assert!(matches!(
+        Box::pin(submit()).await,
+        Err(TargetedControlError::Admission(
+            CommandAdmissionError::Authority(CommandAuthorizationError::Revoked)
+        ))
+    ));
+    assert_eq!(authority.calls.load(Ordering::SeqCst) - before, 3);
+    assert_eq!(
+        store
+            .command_work_page(&PageRequest::default())
+            .await
+            .unwrap()
+            .items
+            .len(),
+        3
+    );
+}
+
+#[tokio::test]
+async fn paired_interruption_rejects_a_closed_second_policy_and_an_expired_credential() {
+    struct CloseSecondOpening(AtomicUsize);
+    #[async_trait]
+    impl crate::account_deletion::AccountStanding for CloseSecondOpening {
+        async fn erasing(
+            &self,
+            _: &SubjectId,
+        ) -> Result<bool, crate::account_deletion::AccountDeletionError> {
+            Ok(self.0.fetch_add(1, Ordering::SeqCst) == 1)
+        }
+    }
+
+    let (store, service, authority, target) = fixture().await;
+    let submission = InterruptingMessageSubmission {
+        agent_id: target.agent_id,
+        target: target.target,
+        expected_agent_revision: target.expected_agent_revision,
+        text: "Replacement".into(),
+        idempotency_key: "paired-expiry".into(),
+    };
+    let opening = Arc::new(CloseSecondOpening(AtomicUsize::new(0)));
+    let access = ResourceAccessService::new(store.clone(), authority.clone())
+        .with_account_standing(opening.clone());
+    let guarded = AgentCommandService::new(store.clone(), Arc::new(access), authority.clone());
+    let caller = context("owner");
+    let before = authority.calls.load(Ordering::SeqCst);
+    let result = Box::pin(guarded.interrupt_with_message(
+        &caller,
+        "selected-credential",
+        CommandSubmissionSource::Api,
+        submission.clone(),
+    ))
+    .await;
+    assert!(
+        matches!(
+            result,
+            Err(TargetedControlError::Admission(
+                CommandAdmissionError::Access(ResourceAccessError::AccountDeletionInProgress)
+            ))
+        ),
+        "{result:?}"
+    );
+    assert_eq!(opening.0.load(Ordering::SeqCst), 2);
+    assert_eq!(authority.calls.load(Ordering::SeqCst), before);
+    let mut expired = caller;
+    expired.credential_source = CredentialSource::Independent {
+        expires_at: Some(SystemTime::UNIX_EPOCH),
+    };
+    let result = Box::pin(service.interrupt_with_message(
+        &expired,
+        "selected-credential",
+        CommandSubmissionSource::Api,
+        submission,
+    ))
+    .await;
+    assert!(result.is_err(), "{result:?}");
+    assert_eq!(
+        store
+            .command_work_page(&PageRequest::default())
+            .await
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
+}
+
+// Pause between the two policy openings. The second race point is the
+// shared custody call, after both openings and before the atomic reservation.
+struct SecondOpening {
+    calls: AtomicUsize,
+    entered: Arc<Notify>,
+    release: Arc<Notify>,
+}
+
+#[async_trait]
+impl crate::account_deletion::AccountStanding for SecondOpening {
+    async fn erasing(
+        &self,
+        _: &SubjectId,
+    ) -> Result<bool, crate::account_deletion::AccountDeletionError> {
+        if self.calls.fetch_add(1, Ordering::SeqCst) == 1 {
+            self.entered.notify_one();
+            self.release.notified().await;
+        }
+        Ok(false)
+    }
+}
+
+#[tokio::test]
 async fn interruption_recovers_the_exact_pair_or_proves_refusal_after_authorization_races() {
     for accepted in [false, true] {
         for advance_at in [1, 2] {
@@ -32,9 +169,17 @@ async fn interruption_recovers_the_exact_pair_or_proves_refusal_after_authorizat
             } else {
                 None
             };
-            let access = Arc::new(ResourceAccessService::new(store.clone(), authority));
             let entered = Arc::new(Notify::new());
             let release = Arc::new(Notify::new());
+            let access = Arc::new(
+                ResourceAccessService::new(store.clone(), authority).with_account_standing(
+                    Arc::new(SecondOpening {
+                        calls: AtomicUsize::new(0),
+                        entered: entered.clone(),
+                        release: release.clone(),
+                    }),
+                ),
+            );
             let gated = Arc::new(Authority {
                 gate: Some((entered.clone(), release.clone())),
                 ..Authority::new()

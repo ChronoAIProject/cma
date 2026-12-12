@@ -4,7 +4,7 @@ use crate::sandbox::Agent;
 use super::super::{
     AgentCommand, AgentCommandService, AgentInput, AgentInputOrder, CommandAdmissionError,
     CommandLedgerError, CommandSubmission, CommandSubmissionSource, TargetedControlError,
-    TargetedControlInspection, TargetedControlSubmission,
+    TargetedControlInspection, TargetedControlReservation, TargetedControlSubmission,
 };
 use super::{
     AdmittedInterruptingMessage, InterruptingMessageReservation, InterruptingMessageStatusView,
@@ -19,28 +19,24 @@ impl AgentCommandService {
         source: CommandSubmissionSource,
         submission: InterruptingMessageSubmission,
     ) -> Result<InterruptingMessageStatusView, TargetedControlError> {
-        let (control_authority, mut control) = self
-            .prepare_targeted(
-                context,
-                credential,
-                source,
-                TargetedControlSubmission {
-                    agent_id: submission.agent_id.clone(),
-                    target: submission.target.clone(),
-                    expected_agent_revision: submission.expected_agent_revision,
-                    command: AgentCommand::Interrupt,
-                    idempotency_key: submission.idempotency_key.clone(),
-                },
-            )
+        let (control_submission, target) = TargetedControlSubmission {
+            agent_id: submission.agent_id.clone(),
+            target: submission.target.clone(),
+            expected_agent_revision: submission.expected_agent_revision,
+            command: AgentCommand::Interrupt,
+            idempotency_key: submission.idempotency_key.clone(),
+        }
+        .into_command()?;
+        let control = self
+            .authorize_submission(context, credential, source, control_submission)
             .await?;
-        control.revision_policy = super::super::ControlRevisionPolicy::PairedInterrupt;
-        control.retry_deadline =
-            Some(tokio::time::Instant::now() + std::time::Duration::from_secs(5));
-        let (message_authority, message) = self
-            .prepare(
+        let retry_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        let [(control_authority, command), (message_authority, message)] = self
+            .prepare_paired_message(
                 context,
                 credential,
                 source,
+                control,
                 CommandSubmission {
                     agent_id: submission.agent_id.clone(),
                     command: AgentCommand::Message {
@@ -56,6 +52,10 @@ impl AgentCommandService {
                 },
             )
             .await?;
+        let mut control =
+            TargetedControlReservation::from_prepared(&control_authority, command, target)?;
+        control.revision_policy = super::super::ControlRevisionPolicy::PairedInterrupt;
+        control.retry_deadline = Some(retry_deadline);
         // Independently authorize both capabilities; a concurrent resource
         // revision cannot mix snapshots into a paired reservation.
         let message_agent = message_authority
