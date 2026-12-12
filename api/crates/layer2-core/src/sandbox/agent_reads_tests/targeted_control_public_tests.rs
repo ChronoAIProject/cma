@@ -225,6 +225,52 @@ async fn interruption_recovers_the_exact_pair_or_proves_refusal_after_authorizat
 }
 
 #[tokio::test]
+async fn paired_interruption_replays_both_receipts_after_interrupt_support_is_lost() {
+    let (store, service, _, target) = Box::pin(fixture()).await;
+    let caller = context("owner");
+    let mut pair = InterruptingMessageSubmission {
+        agent_id: target.agent_id,
+        target: target.target,
+        expected_agent_revision: target.expected_agent_revision,
+        text: "Replacement".into(),
+        idempotency_key: "retained-pair".into(),
+    };
+    let submit = |pair| {
+        Box::pin(service.interrupt_with_message(
+            &caller,
+            "selected-credential",
+            CommandSubmissionSource::Api,
+            pair,
+        ))
+    };
+    let accepted = submit(pair.clone()).await.unwrap();
+    let mut agent = store.get_agent(&pair.agent_id).await.unwrap().unwrap();
+    let previous = agent.revision;
+    agent.capabilities = RuntimeCapabilities::new([RuntimeCapability::Conversation]);
+    agent.revision += 1;
+    let current = agent.revision;
+    store.save_agent(previous, agent).await.unwrap();
+
+    assert_eq!(submit(pair.clone()).await.unwrap(), accepted);
+    pair.idempotency_key = "fresh-pair".into();
+    pair.expected_agent_revision = current;
+    assert!(matches!(
+        submit(pair).await,
+        Err(TargetedControlError::CapabilityUnsupported)
+    ));
+    assert_eq!(
+        store
+            .command_work_page(&PageRequest::default())
+            .await
+            .unwrap()
+            .items
+            .len(),
+        3,
+        "only the original response and the accepted pair exist"
+    );
+}
+
+#[tokio::test]
 async fn public_control_capability_refusal_is_distinct_and_replay_precedes_it() {
     let (store, service, _, mut request) = fixture().await;
     let accepted = service
