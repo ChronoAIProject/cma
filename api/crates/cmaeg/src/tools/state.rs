@@ -54,8 +54,6 @@ pub struct ToolsState {
     pub native_discord_media_card_replacements_enabled: bool,
     pub native_discord_media_card_sets_enabled: bool,
     pub whatsapp_interactions_enabled: bool,
-    /// Native issuance only; retained callback consumption is independent.
-    pub native_whatsapp_interactions_enabled: bool,
     pub consumer_interactions_enabled: bool,
     /// Advertise native relay media only after the deployed NyxID contract is verified.
     pub native_media_enabled: bool,
@@ -64,7 +62,6 @@ pub struct ToolsState {
     pub native_lark_multi_image_controls_enabled: bool,
     pub native_lark_media_card_replacements_enabled: bool,
     pub native_discord_voice_enabled: bool,
-    pub native_whatsapp_structured_replies_enabled: bool,
     pub native_lark_thread_start_ready: bool,
     /// Bounded native WhatsApp image/document/audio/sticker/video uploads, independently gated.
     /// Approved native template replies, independently default-off from relay templates/uploads.

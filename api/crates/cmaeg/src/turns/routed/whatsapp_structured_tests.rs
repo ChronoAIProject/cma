@@ -28,7 +28,7 @@ use std::{
 };
 
 #[tokio::test]
-async fn private_structured_replies_replay_after_gate_off_restart_and_keep_receipt_custody() {
+async fn private_structured_replies_replay_after_restart_and_keep_receipt_custody() {
     for named in [false, true] {
         for (content, _) in samples() {
             for uncertain in [false, true] {
@@ -51,7 +51,6 @@ async fn private_structured_replies_replay_after_gate_off_restart_and_keep_recei
                 let provider = super::adapter_test_server::HttpServer::start().await;
                 let relay = RelayClient::new("https://nyx.example", Duration::from_secs(5))
                     .unwrap()
-                    .with_native_whatsapp_structured_replies(true)
                     .with_whatsapp(
                         whatsapp::Client::production()
                             .unwrap()
@@ -63,12 +62,11 @@ async fn private_structured_replies_replay_after_gate_off_restart_and_keep_recei
                         keys.clone(),
                         provider.client(true, Duration::from_secs(2)),
                     )));
-                let disabled = relay.clone().with_native_whatsapp_structured_replies(false);
                 let (delivery, rx) = lane(&s);
                 let engine = DeliveryEngine::start(
                     rx,
                     keys,
-                    relay,
+                    relay.clone(),
                     DeliveryConfig::default(),
                     TurnTracker::new(Readiness::initialized()),
                     CustomDelivery::new("https://gateway.example".into(), Arc::default()),
@@ -140,7 +138,7 @@ async fn private_structured_replies_replay_after_gate_off_restart_and_keep_recei
                 let engine = DeliveryEngine::start(
                     rx,
                     Arc::new(fixture::keys()),
-                    disabled,
+                    relay,
                     DeliveryConfig::default(),
                     TurnTracker::new(Readiness::initialized()),
                     CustomDelivery::new("https://gateway.example".into(), Arc::default()),

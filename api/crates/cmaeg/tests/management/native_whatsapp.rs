@@ -116,7 +116,6 @@ async fn native_whatsapp_management_refuses_missing_proof_or_admission_prerequis
             3 => input["partition"]["key"] = "thread".into(),
             4 => state.providers = management_state(&provider, &cma, &nyxid, key_ring(1)).providers,
             5 => {
-                state.native_whatsapp_forms_enabled = true;
                 input["sources"][0]["forms_enabled"] = true.into();
             }
             _ => {}

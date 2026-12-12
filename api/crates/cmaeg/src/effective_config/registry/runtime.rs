@@ -69,16 +69,14 @@ cma_effective_config::settings! {
 
 cma_effective_config::settings! {
     EFFECTS {
-        pub(crate) WHATSAPP_FORMS: bool = Setting::boolean("whatsapp_forms", Serve, Startup).as_effect()
-            .with_dependencies(&["CMAEG_NATIVE_WHATSAPP_FORMS_ENABLED"]);
+        pub(crate) WHATSAPP_FORMS: bool = Setting::boolean("whatsapp_forms", Serve, Startup).as_effect();
         pub(crate) WHATSAPP_FLOW_WRITES: bool = Setting::boolean("whatsapp_flow_writes", Serve, Startup).as_effect();
         pub(crate) LARK_CONTROLS: bool = Setting::boolean("native_lark_controls", Serve, Startup).as_effect();
         pub(crate) LARK_THREAD_START: bool = Setting::boolean("native_lark_thread_start", Serve, Startup).as_effect();
         pub(crate) TELEGRAM_INGRESS_EFFECTS: bool = Setting::boolean("telegram_ingress_effects", Serve, Startup).as_effect();
         pub(crate) LARK_MEDIA_CONTROLS: bool = Setting::boolean("lark_media_controls", Serve, Startup).as_effect()
             .with_dependencies(&["native_lark_controls"]);
-        pub(crate) WHATSAPP_STRUCTURED_REPLIES: bool = Setting::boolean("whatsapp_structured_replies", Serve, Startup).as_effect()
-            .with_dependencies(&["CMAEG_NATIVE_WHATSAPP_STRUCTURED_REPLIES_ENABLED"]);
+        pub(crate) WHATSAPP_STRUCTURED_REPLIES: bool = Setting::boolean("whatsapp_structured_replies", Serve, Startup).as_effect();
         pub(crate) DISCORD_EFFECTS_ISSUANCE: bool = Setting::boolean("discord_effects_issuance", Serve, Startup).as_effect();
         pub(crate) CUSTOM_DURABLE_EXECUTION: bool = Setting::boolean("custom_durable_execution", Serve, Startup).as_effect();
         pub(crate) TELEGRAM_TOPIC_CREATION: bool = Setting::boolean("telegram_topic_creation", Serve, Startup).as_effect();

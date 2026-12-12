@@ -122,7 +122,6 @@ impl NativeMediaCapabilities {
                     Some(vec![NativePresentationProfile::voice(false)]);
             }
             if verified
-                && state.native_whatsapp_interactions_enabled
                 && (event.consumer.is_none() || state.consumer_interactions_enabled)
                 && matches!(event.reply, cmaeg_core::seal::ReplyAddress::Whatsapp { .. })
                 && crate::interactions::whatsapp::eligible(channel, event, activity)
