@@ -3,7 +3,7 @@ use super::{
 };
 use crate::AgentId;
 use std::{
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, OnceLock},
     time::Duration,
 };
 use tokio::{task::JoinHandle, time::Instant};
@@ -25,8 +25,8 @@ pub(super) enum WriteOutcome {
 /// The coordinator slot or exact authority owns the actual store task and its
 /// result. A timed-out or cancelled waiter cannot drop either one.
 pub(super) struct LeaseWrite {
-    task: tokio::sync::Mutex<Option<JoinHandle<WriteOutcome>>>,
-    result: Mutex<Option<WriteOutcome>>,
+    task: tokio::sync::Mutex<JoinHandle<()>>,
+    result: Arc<OnceLock<WriteOutcome>>,
     target: Option<Arc<OnceLock<AgentPlacementTarget>>>,
 }
 
@@ -121,9 +121,15 @@ impl LeaseWrite {
         target: Option<Arc<OnceLock<AgentPlacementTarget>>>,
         operation: impl std::future::Future<Output = WriteOutcome> + Send + 'static,
     ) -> Arc<Self> {
+        let result = Arc::new(OnceLock::new());
+        let completed = result.clone();
+        let task = tokio::spawn(async move {
+            // Publish before the task finishes, even if every waiter has gone.
+            let _ = completed.set(operation.await);
+        });
         Arc::new(Self {
-            task: tokio::sync::Mutex::new(Some(tokio::spawn(operation))),
-            result: Mutex::new(None),
+            task: tokio::sync::Mutex::new(task),
+            result,
             target,
         })
     }
@@ -133,7 +139,7 @@ impl LeaseWrite {
     }
 
     pub(super) fn completed(&self) -> Option<WriteOutcome> {
-        self.result.lock().unwrap().clone()
+        self.result.get().cloned()
     }
 
     pub(super) async fn join_until(&self, until: Instant) -> Result<WriteOutcome, OwnershipError> {
@@ -143,48 +149,47 @@ impl LeaseWrite {
         if Instant::now() >= until {
             return Err(unresolved());
         }
+        self.finish_until(until, false).await
+    }
+
+    pub(super) async fn abort_until(&self, until: Instant) -> Result<(), OwnershipError> {
+        self.finish_until(until, true).await.map(|_| ())
+    }
+
+    async fn finish_until(
+        &self,
+        until: Instant,
+        abort: bool,
+    ) -> Result<WriteOutcome, OwnershipError> {
         let mut task = tokio::time::timeout_at(until, self.task.lock())
             .await
             .map_err(|_| unresolved())?;
         if let Some(result) = self.completed() {
             return Ok(result);
         }
-        let handle = task.as_mut().ok_or_else(unresolved)?;
-        let result = tokio::time::timeout_at(until, handle)
-            .await
-            .map_err(|_| unresolved())?;
-        let result = result.unwrap_or_else(|_| {
-            WriteOutcome::Uncertain(OwnershipError::Invalid(
-                "owned lease operation terminated".into(),
-            ))
-        });
-        *self.result.lock().unwrap() = Some(result.clone());
-        task.take();
-        Ok(result)
-    }
-
-    pub(super) async fn abort_until(&self, until: Instant) -> Result<(), OwnershipError> {
-        let mut task = tokio::time::timeout_at(until, self.task.lock())
-            .await
-            .map_err(|_| unresolved())?;
-        if let Some(handle) = task.as_mut() {
-            handle.abort();
-            let result = tokio::time::timeout_at(until, handle)
-                .await
-                .map_err(|_| unresolved())?;
-            let result = result.unwrap_or_else(|_| WriteOutcome::Uncertain(unresolved()));
-            *self.result.lock().unwrap() = Some(result);
-            task.take();
+        if abort {
+            task.abort();
         }
-        Ok(())
+        let joined = tokio::time::timeout_at(until, &mut *task)
+            .await
+            .map_err(|_| unresolved())?;
+        Ok(self
+            .result
+            .get_or_init(|| {
+                debug_assert!(joined.is_err());
+                WriteOutcome::Uncertain(if abort {
+                    unresolved()
+                } else {
+                    OwnershipError::Invalid("owned lease operation terminated".into())
+                })
+            })
+            .clone())
     }
 }
 
 impl Drop for LeaseWrite {
     fn drop(&mut self) {
-        if let Some(task) = self.task.get_mut().as_ref() {
-            task.abort();
-        }
+        self.task.get_mut().abort();
     }
 }
 
