@@ -23,6 +23,7 @@ from staging_cd_receipts import canonical, final_tag_text
 from staging_cd_receipts_tests import fixture_receipt
 from staging_cd_release_tags import LocalTags
 from staging_cd_reservations import Reservations, claim_ref, pending_name, validate_reservation
+from staging_cd_set import dispatch_set, verify_set
 
 REMOTE = "https://github.com/ChronoAIProject/cma.git"
 FINALS, BURNED = 32, 83
@@ -188,6 +189,33 @@ def api_calls(counts):
 
 PENDING, FINAL = ("api git/matching-refs/tags/cma-agent-manager/" + suffix for suffix in ("pending/v", "v"))
 DEVELOP = "api git/ref/heads/develop"
+
+
+class DispatchCallCountTests(unittest.TestCase):
+    def test_shallow_dispatch_verifies_large_inventory_without_individual_tag_requests(self):
+        class WebLane(Lane):
+            def identity(self, index, run_id):
+                return dict(super().identity(index, run_id), component="web")
+
+        with tempfile.TemporaryDirectory() as directory:
+            lane = WebLane(Path(directory), finals=388, burned=0)
+            lane.checkout = lane.root / "shallow"
+            lane.git("clone", "--quiet", "--depth=1", "--no-tags", "--branch=develop",
+                     lane.remote.as_uri(), str(lane.checkout), cwd=lane.root)
+            self.assertEqual(lane.git("rev-parse", "--is-shallow-repository"), "true")
+            api = lane.github("fixture", local_tags=lane.reader(lane.checkout))
+            registry = Mock(exists=lambda *_: True, manifest=lambda *_: (lane.receipt["digest"], {}))
+            inputs = {"deployables": "web", "version": "0.10.2"}
+
+            def dispatch():
+                mode, value = dispatch_set(inputs, api, registry)
+                self.assertEqual(mode, "release")
+                self.assertEqual(value["receipts"]["web"]["source"], lane.sources[1])
+                self.assertEqual(verify_set(value, api, registry, automatic=False, inputs=inputs), value)
+
+            counts = lane.measure(dispatch)
+            self.assertEqual(counts, {"api git/matching-refs/tags/cma-web/v": 2, DEVELOP: 1, "git fetch": 2})
+            self.assertEqual(lane.git("for-each-ref", "refs/tags/"), "")
 
 
 class ReleaseCallCountTests(unittest.TestCase):

@@ -14,10 +14,8 @@ from staging_cd_versions import REPOSITORY
 
 OID = r"[0-9a-f]{40}"
 MAX_TAG = 64 * 1024
-# Only final and pending release refs may be named on a fetch command line.
+# Only final and pending release refs may be named in the fetch input.
 RELEASE_REF = r"refs/tags/[a-z0-9-]+(?:/pending)?/v[0-9]+\.[0-9]+\.[0-9]+"
-# One exact-ref fetch per inventory. Any further absent objects use the API.
-MAX_FETCH_REFS = 256
 REMOTE = f"https://github.com/{REPOSITORY}.git"
 # A local Git call never starts with less of the caller's budget than this.
 MIN_GIT_SECONDS = 2
@@ -127,10 +125,10 @@ class LocalTags:
         absent = set(absent)
         wanted = sorted(ref for ref, oid in refs.items()
                         if oid in absent and isinstance(ref, str) and re.fullmatch(RELEASE_REF, ref))
-        if wanted and self.remote is not None and self.fetch(wanted[:MAX_FETCH_REFS]):
+        if wanted and self.remote is not None and self.fetch(wanted):
             # Content addressing authenticates each object against the live ref's ID.
             # A ref that moved after the inventory read leaves its object absent.
-            found.update(self.read(refs[ref] for ref in wanted[:MAX_FETCH_REFS])[0])
+            found.update(self.read(refs[ref] for ref in wanted)[0])
         return found
 
     def fetch(self, refs):
@@ -143,10 +141,11 @@ class LocalTags:
             if self.run(["rev-parse", "--is-shallow-repository"], timeout=10).strip() != b"false":
                 # A shallow checkout would download whole release histories.
                 return False
+            # Stream the complete, validated inventory without an argv size limit.
             self.run(["-c", "credential.helper=", "-c", "http.extraHeader=", "-c", "gc.auto=0",
                       "-c", "maintenance.auto=false", "-c", "fetch.writeCommitGraph=false",
                       "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules",
-                      self.remote, *refs], timeout=60)
+                      "--stdin", self.remote], data="".join(ref + "\n" for ref in refs).encode(), timeout=60)
         except (OSError, subprocess.SubprocessError):
             return False
         return True
