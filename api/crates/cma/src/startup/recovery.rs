@@ -146,7 +146,7 @@ async fn supervise(
     loop {
         // A failed or timed-out schema check can drop in-flight reads on this
         // pool. Start each generation with a fresh probe client so its first
-        // ping is independent of the previous generation's outstanding reads.
+        // check is independent of the previous generation's outstanding reads.
         let database = tokio::select! {
             biased;
             () = gate.stopped() => return Ok(()),
@@ -232,14 +232,20 @@ async fn check_primary(probe: &mongodb::Database) -> Result<Probe, String> {
     match timeout(
         Duration::from_secs(3),
         probe
-            .run_command(doc! {"ping": 1})
+            .run_command(doc! {"hello": 1})
             .selection_criteria(ReadPreference::Primary.into()),
     )
     .await
     {
-        Ok(Ok(_)) => Ok(Probe::Available(crate::health::CompletedCheck::success(
-            started,
-        ))),
+        // A direct connection can ping a secondary despite Primary selection.
+        // Do not enter single-use registration while it is still read-only.
+        Ok(Ok(reply)) => match reply.get_bool("isWritablePrimary") {
+            Ok(true) => Ok(Probe::Available(crate::health::CompletedCheck::success(
+                started,
+            ))),
+            Ok(false) => Ok(Probe::Temporary),
+            Err(_) => Err("MongoDB startup probe did not confirm primary status".into()),
+        },
         Ok(Err(error)) if dependency::temporary(&error) => Ok(Probe::Temporary),
         _ => Err("MongoDB startup probe did not establish a usable dependency".into()),
     }
