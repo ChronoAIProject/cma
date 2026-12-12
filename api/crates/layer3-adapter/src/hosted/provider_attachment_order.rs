@@ -1,6 +1,6 @@
 //! Receipt fences belong to the runtime mutation scope. Only the local first
 //! issue sequence spans both scopes for one (runtime, slot) attachment.
-use super::{binding::ATTACHMENT_OPERATION_HISTORY, Arc, BTreeMap};
+use super::{binding::ATTACHMENT_OPERATION_HISTORY, Arc, AttachmentReceipt, BTreeMap};
 
 #[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd)]
 pub(super) enum AttachmentDomain {
@@ -9,12 +9,18 @@ pub(super) enum AttachmentDomain {
 }
 
 impl AttachmentDomain {
-    fn other(self) -> Self {
+    pub(super) fn other(self) -> Self {
         match self {
             Self::Agent => Self::Sandbox,
             Self::Sandbox => Self::Agent,
         }
     }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct LinkAuthority {
+    pub(super) fence: u64,
+    pub(super) receipt_domain: Option<AttachmentDomain>,
 }
 
 #[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
@@ -31,6 +37,7 @@ struct DomainOrder {
     authority: u64,
     foreign_sequence: u64,
     forgotten_through: u64,
+    pending: Option<AttachmentReceipt>,
 }
 
 #[derive(Default)]
@@ -38,6 +45,7 @@ pub(super) struct AttachmentOrder {
     domains: [DomainOrder; 2],
     // Retained through Purge so a delayed reply cannot republish that slot.
     pub(super) accepted: Option<(u64, u64)>,
+    pub(super) selected_domain: Option<AttachmentDomain>,
     pub(super) invalidated_link: Option<u64>,
     pub(super) issued: BTreeMap<AttachmentOperation, IssuedAttachmentOrder>,
 }
@@ -119,7 +127,7 @@ impl AttachmentOrder {
         order < scope.latest || order.1 <= scope.foreign_sequence
     }
 
-    pub(super) fn accept(
+    pub(super) fn advance(
         &mut self,
         operation: &AttachmentOperation,
         order: (u64, u64),
@@ -129,6 +137,7 @@ impl AttachmentOrder {
         if order <= scope.latest || fence < scope.authority {
             return false;
         }
+        scope.pending = None;
         scope.latest = order;
         scope.authority = fence;
         // A late receipt can advance its own domain without publishing across
@@ -140,13 +149,65 @@ impl AttachmentOrder {
                 || issued.invalidates_link
                 || (superseded && self.accepted == Some((key.origin, issued.sequence)))
         });
-        if superseded {
-            return false;
-        }
+        !superseded
+    }
+
+    pub(super) fn select(&mut self, domain: AttachmentDomain) {
+        let order = self.domains[domain as usize].latest;
+        self.selected_domain = Some(domain);
         self.accepted = Some(order);
-        let other = &mut self.domains[operation.domain.other() as usize];
+        let other = &mut self.domains[domain.other() as usize];
         other.foreign_sequence = other.foreign_sequence.max(order.1);
-        true
+        if other.latest.1 <= other.foreign_sequence {
+            other.pending = None;
+        }
+    }
+
+    pub(super) fn pending(&self, domain: AttachmentDomain) -> Option<&AttachmentReceipt> {
+        self.domains[domain as usize].pending.as_ref()
+    }
+
+    pub(super) fn remember_pending(
+        &mut self,
+        domain: AttachmentDomain,
+        receipt: AttachmentReceipt,
+    ) {
+        self.domains[domain as usize].pending = Some(receipt);
+    }
+
+    pub(super) fn raise_pending_authority(&mut self, domain: AttachmentDomain, fence: u64) {
+        self.domains[domain as usize]
+            .pending
+            .as_mut()
+            .unwrap()
+            .identity
+            .authority_fence = fence;
+    }
+
+    pub(super) fn latest(&self, domain: AttachmentDomain) -> (u64, u64) {
+        self.domains[domain as usize].latest
+    }
+
+    pub(super) fn open_candidate(
+        &self,
+        stream: &Arc<std::sync::OnceLock<uuid::Uuid>>,
+    ) -> Option<AttachmentDomain> {
+        [AttachmentDomain::Sandbox, AttachmentDomain::Agent]
+            .into_iter()
+            .find(|domain| {
+                self.pending(*domain)
+                    .is_some_and(|pending| Arc::ptr_eq(&pending.stream, stream))
+            })
+    }
+
+    pub(super) fn confirm(
+        &mut self,
+        stream: &Arc<std::sync::OnceLock<uuid::Uuid>>,
+    ) -> Option<(AttachmentDomain, AttachmentReceipt)> {
+        let domain = self.open_candidate(stream)?;
+        let receipt = self.domains[domain as usize].pending.take()?;
+        self.select(domain);
+        Some((domain, receipt))
     }
 
     pub(super) fn renew(&mut self, domain: AttachmentDomain, fence: u64) -> bool {
@@ -164,5 +225,25 @@ impl AttachmentOrder {
                     || self.accepted == Some((key.origin, issued.sequence))
             });
         }
+    }
+}
+
+impl super::TransportState {
+    pub(super) fn needs_attachment_proof(
+        &self,
+        key: &(crate::RuntimeHandle, crate::AgentSlot),
+        domain: AttachmentDomain,
+    ) -> bool {
+        let selected = self
+            .attachment_order
+            .get(key)
+            .and_then(|order| order.selected_domain);
+        selected.is_some_and(|current| current != domain)
+            || (selected.is_none() && self.attachment_receipts.contains_key(key))
+            || self.links.get(key).is_some_and(|link| {
+                link.authority
+                    .and_then(|authority| authority.receipt_domain)
+                    != Some(domain)
+            })
     }
 }

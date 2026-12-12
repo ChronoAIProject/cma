@@ -293,12 +293,19 @@ impl TransportState {
         fence: u64,
     ) -> Option<ActiveLink> {
         if let Some(order) = order {
+            let needs_proof = self.needs_attachment_proof(key, operation.domain);
             let entry = self.attachment_order.get_mut(key).expect("issued order");
             if entry.accepted == Some(order) {
                 if entry.renew(operation.domain, fence) {
                     self.advance_slot_epoch(key);
                 }
-            } else if entry.accept(operation, order, fence) {
+            } else if entry.advance(operation, order, fence) {
+                if needs_proof || entry.pending(operation.domain.other()).is_some() {
+                    // A terminal receipt can be replayed on a different manager.
+                    // Only the receiver can retire an independently owned live slot.
+                    return None;
+                }
+                entry.select(operation.domain);
                 self.attachment_receipts.remove(key);
                 if let Some(link) = self.links.get(key) {
                     if entry.invalidated_link != Some(link.id) {
@@ -312,11 +319,11 @@ impl TransportState {
                         .invalidates_link = true;
                 }
                 self.advance_slot_epoch(key);
-                return self.take_covered_invalidated_link(key, operation, fence, true);
+                return self.take_covered_invalidated_link(key, operation, fence);
             }
         }
         // A replay may finish closing only the link this operation captured.
-        self.take_covered_invalidated_link(key, operation, fence, false)
+        self.take_covered_invalidated_link(key, operation, fence)
     }
 
     pub(super) fn take_covered_invalidated_link(
@@ -324,7 +331,6 @@ impl TransportState {
         key: &(RuntimeHandle, AgentSlot),
         operation: &AttachmentOperation,
         fence: u64,
-        fresh_invalidation: bool,
     ) -> Option<ActiveLink> {
         let entry = self.attachment_order.get_mut(key)?;
         let target = entry.invalidated_link?;
@@ -333,14 +339,12 @@ impl TransportState {
             return None;
         }
         let link = self.links.get(key).filter(|link| link.id == target);
-        if let Some(authority) = link.and_then(|link| link.authority) {
-            let covered = match authority.receipt_domain {
-                Some(domain) if domain != operation.domain => fresh_invalidation,
-                _ => authority.fence <= fence,
-            };
-            if !covered {
-                return None;
-            }
+        if link.is_some_and(|link| {
+            link.authority.is_none_or(|authority| {
+                authority.receipt_domain != Some(operation.domain) || authority.fence > fence
+            })
+        }) {
+            return None;
         }
         entry.clear_invalidated_link();
         link?;

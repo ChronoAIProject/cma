@@ -198,6 +198,7 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
                 fence: request.writer_fence,
                 receipt_domain: None,
             }),
+            None,
         )
         .await
         .map_err(|_| crate::agent_capacity_recovery::CapacityRecoveryError::Unavailable)
@@ -358,9 +359,9 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
             (
                 epochs,
                 state
-                    .attachment_receipts
+                    .attachment_order
                     .get(&key)
-                    .map(|receipt| receipt.domain),
+                    .and_then(|order| order.selected_domain),
                 native_transport::ephemeral::register_opening_attachment(&mut state, handle),
             )
         };
@@ -421,16 +422,20 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
                     updates,
                 ),
             );
-            let opened = if let (Some(identity), Some(stream)) = (identity.clone(), pinned_stream) {
-                observe_attachment_stream(identity, stream, opening).await?
-            } else {
-                opening.await?
-            };
-            Ok::<_, AdapterError>((endpoint, ownership, opened))
+            let opened =
+                if let (Some(identity), Some(stream)) = (identity.clone(), pinned_stream.clone()) {
+                    observe_attachment_stream(identity, stream, opening).await?
+                } else {
+                    opening.await?
+                };
+            let verified = identity
+                .zip(pinned_stream)
+                .map(|(identity, stream)| AttachmentReceipt { identity, stream });
+            Ok::<_, AdapterError>((endpoint, ownership, opened, verified))
         };
         let retired_error =
             || AdapterError::Unavailable("agent link was closed or retired while opening".into());
-        let (endpoint, ownership, opened) = tokio::select! { biased;
+        let (endpoint, ownership, opened, verified_stream) = tokio::select! { biased;
             _ = retired.wait_for(|cancelled| *cancelled) => return Err(retired_error()),
             result = open_phase => result?,
         };
@@ -473,6 +478,7 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
                 fence: authority_fence,
                 receipt_domain,
             }),
+            verified_stream,
         )
         .await
     }

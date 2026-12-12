@@ -188,11 +188,13 @@ impl ProviderHostedControlTransport {
                 .attachment_order
                 .get(&key)
                 .and_then(|entry| entry.accepted);
+            let domain = stamp.operation.domain;
             let Some((conversation, confirmed_stream)) = attachment else {
-                if order.is_some()
-                    && current == order
-                    && state.attachment_receipts.contains_key(&key)
-                {
+                if order.is_some_and(|order| {
+                    let entry = &state.attachment_order[&key];
+                    (current == Some(order) && state.attachment_receipts.contains_key(&key))
+                        || (entry.latest(domain) == order && entry.pending(domain).is_some())
+                }) {
                     return Err(AdapterError::Rejected(
                         "mutation replay changed an attachment to a fault".into(),
                     ));
@@ -210,13 +212,20 @@ impl ProviderHostedControlTransport {
             let Some(order) = order else {
                 return Ok(());
             };
-            let previous = state.attachment_receipts.get_mut(&key);
+            let entry = &state.attachment_order[&key];
+            let pending = entry.latest(domain) == order && entry.pending(domain).is_some();
+            let previous = if pending {
+                entry.pending(domain)
+            } else {
+                state.attachment_receipts.get(&key)
+            };
             if let Some(previous) = previous.filter(|previous| {
-                previous.identity.boot_id == provenance.runtime.boot_id
+                (pending || current.is_some())
+                    && previous.identity.boot_id == provenance.runtime.boot_id
                     && previous.identity.rt_op_id == operation
             }) {
-                if current != Some(order) {
-                    if state.attachment_order[&key].superseded(stamp.operation.domain, order) {
+                if !pending && current != Some(order) {
+                    if entry.superseded(domain, order) {
                         return Ok(());
                     }
                     return Err(AdapterError::Rejected(
@@ -239,20 +248,30 @@ impl ProviderHostedControlTransport {
                     }
                 }
                 if fence > previous.identity.authority_fence {
-                    previous.identity.authority_fence = fence;
-                    let accepted = state
+                    let entry = state
                         .attachment_order
                         .get_mut(&key)
                         .expect("receipt has an order");
-                    accepted.renew(stamp.operation.domain, fence);
+                    entry.renew(domain, fence);
+                    if pending {
+                        entry.raise_pending_authority(domain, fence);
+                    } else {
+                        state
+                            .attachment_receipts
+                            .get_mut(&key)
+                            .unwrap()
+                            .identity
+                            .authority_fence = fence;
+                    }
                     state.advance_slot_epoch(&key);
                 }
-                closed_links.extend(state.take_covered_invalidated_link(
-                    &key,
-                    &stamp.operation,
-                    fence,
-                    false,
-                ));
+                if !pending {
+                    closed_links.extend(state.take_covered_invalidated_link(
+                        &key,
+                        &stamp.operation,
+                        fence,
+                    ));
+                }
                 return Ok(());
             }
             if current == Some(order) {
@@ -265,36 +284,39 @@ impl ProviderHostedControlTransport {
                     .attachment_order
                     .get_mut(&key)
                     .expect("issued order")
-                    .accept(&stamp.operation, order, fence)
+                    .advance(&stamp.operation, order, fence)
             {
                 return Ok(());
             }
-            state.advance_slot_epoch(&key);
-            closed_links.extend(state.take_covered_invalidated_link(
-                &key,
-                &stamp.operation,
-                fence,
-                false,
-            ));
             let stream = confirmed_stream.map_or_else(Default::default, |stream| {
                 Arc::new(std::sync::OnceLock::from(stream))
             });
-            state.attachment_receipts.insert(
-                key,
-                super::AttachmentReceipt {
-                    domain: stamp.operation.domain,
-                    identity: crate::hosted::HostedAttachmentIdentity {
-                        runtime: handle.clone(),
-                        slot: slot.clone(),
-                        authority_fence: fence,
-                        boot_id: provenance.runtime.boot_id.clone(),
-                        rt_op_id: operation.to_owned(),
-                        conversation_id: conversation.clone(),
-                        stream_id: None,
-                    },
-                    stream,
+            let receipt = super::AttachmentReceipt {
+                identity: crate::hosted::HostedAttachmentIdentity {
+                    runtime: handle.clone(),
+                    slot: slot.clone(),
+                    authority_fence: fence,
+                    boot_id: provenance.runtime.boot_id.clone(),
+                    rt_op_id: operation.to_owned(),
+                    conversation_id: conversation.clone(),
+                    stream_id: None,
                 },
-            );
+                stream,
+            };
+            let needs_confirmation = state.needs_attachment_proof(&key, domain);
+            let entry = state.attachment_order.get_mut(&key).unwrap();
+            if needs_confirmation {
+                entry.remember_pending(domain, receipt);
+            } else {
+                entry.select(domain);
+                state.advance_slot_epoch(&key);
+                closed_links.extend(state.take_covered_invalidated_link(
+                    &key,
+                    &stamp.operation,
+                    fence,
+                ));
+                state.attachment_receipts.insert(key, receipt);
+            }
             Ok(())
         };
         match receipt {
@@ -375,8 +397,17 @@ impl ProviderHostedControlTransport {
         let supplied_identity = current_attachment_identity();
         let (mut identity, pinned_stream) = {
             let state = self.state.lock().await;
-            let cached = state.attachment_receipts.get(key);
             let order = state.attachment_order.get(key);
+            let candidate = supplied_identity.as_ref().and_then(|supplied| {
+                [AttachmentDomain::Sandbox, AttachmentDomain::Agent]
+                    .into_iter()
+                    .filter_map(|domain| order?.pending(domain))
+                    .find(|pending| {
+                        pending.identity.boot_id == supplied.boot_id
+                            && pending.identity.rt_op_id == supplied.rt_op_id
+                    })
+            });
+            let cached = candidate.or_else(|| state.attachment_receipts.get(key));
             let accepted = order.and_then(|slot| slot.accepted);
             match cached {
                 Some(cached)
@@ -403,7 +434,12 @@ impl ProviderHostedControlTransport {
                     }
                     (Some(selected), Some(Arc::clone(&cached.stream)))
                 }
-                None if accepted.is_none() => (supplied_identity, None),
+                None if accepted.is_none() => {
+                    let stream = supplied_identity
+                        .as_ref()
+                        .map(|_| Arc::new(std::sync::OnceLock::new()));
+                    (supplied_identity, stream)
+                }
                 _ => {
                     return Err(AdapterError::Rejected(
                         "attachment receipt was superseded or purged".into(),

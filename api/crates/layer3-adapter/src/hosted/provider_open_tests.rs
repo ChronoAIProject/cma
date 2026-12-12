@@ -340,7 +340,7 @@ async fn measure_open(
     (elapsed, confirmations)
 }
 
-async fn reply_at(
+pub(super) async fn reply_at(
     socket: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
     cursor: u64,
     request: &serde_json::Value,
