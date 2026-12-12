@@ -237,12 +237,11 @@ impl<'a> Waiter<'a> {
 impl Drop for Waiter<'_> {
     fn drop(&mut self) {
         self.queue.state.send_if_modified(|state| {
+            // next() skips expired tickets, including ones whose timers have
+            // not been polled. This timeout may have unblocked a parked waiter.
             let wake = !state.held
                 && (state.next() == Some(self.ticket)
-                    || state
-                        .maintenance
-                        .first()
-                        .is_some_and(|(_, ticket)| *ticket == self.ticket));
+                    || self.deadline.is_some_and(|until| until <= Instant::now()));
             if let Some(until) = self.deadline {
                 state.maintenance.remove(&(until, self.ticket));
             } else {

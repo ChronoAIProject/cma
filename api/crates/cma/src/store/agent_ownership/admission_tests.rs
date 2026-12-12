@@ -22,6 +22,39 @@ async fn overdue_heartbeat_cannot_block_a_live_renewal_before_its_timeout_is_pol
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_unpolled_expiry_cannot_mask_the_next_timeout_wakeup() {
+    let gate = Arc::new(MemberAdmission::new("member".into()));
+    let now = Instant::now();
+    let deadline = now + Duration::from_secs(2);
+    let held = gate.acquire_for("member", deadline, false).await.unwrap();
+    let stale = gate.admit_member("member", now + Duration::from_millis(100), "heartbeat");
+    let second = gate.admit_member("member", now + Duration::from_millis(300), "renew_batch");
+    tokio::pin!(stale, second);
+    assert!(futures_util::poll!(&mut stale).is_pending());
+    assert!(futures_util::poll!(&mut second).is_pending());
+    tokio::time::advance(Duration::from_millis(120)).await;
+    drop(held);
+
+    // The renewal parks behind the second waiter while the first timer stays unpolled.
+    let (parked, waiting) = tokio::sync::oneshot::channel();
+    let renewal = tokio::spawn({
+        let gate = gate.clone();
+        async move {
+            let request = gate.admit_member("member", deadline, "renew");
+            tokio::pin!(request);
+            assert!(futures_util::poll!(&mut request).is_pending());
+            parked.send(()).unwrap();
+            request.await
+        }
+    });
+    waiting.await.unwrap();
+    tokio::time::advance(Duration::from_millis(200)).await;
+    assert!(second.await.is_err());
+    assert!(renewal.await.unwrap().is_ok());
+    assert!(stale.await.is_err());
+}
+
+#[tokio::test(start_paused = true)]
 async fn maintenance_uses_earliest_deadline_then_arrival_while_normals_keep_their_turn() {
     let gate = MemberAdmission::new("member".into());
     let deadline = Instant::now() + Duration::from_secs(2);
