@@ -46,7 +46,7 @@ async fn two_and_three_instances_route_to_exact_owner_and_preserve_authorization
         let id = AgentId("agt-routing".into());
         let (owner, authority) = acquire(&store, &instances, &id).await;
         for instance in &instances {
-            let url = format!("{}/api/v1/agents/{id}/environment", instance.address);
+            let url = format!("{}/api/v1/agents/{id}/models", instance.address);
             let response = client()
                 .get(&url)
                 .header("authorization", "Bearer synthetic-authorized")
@@ -107,7 +107,7 @@ async fn two_and_three_instances_route_to_exact_owner_and_preserve_authorization
         assert_eq!(
             client()
                 .get(format!(
-                    "{}/api/v1/agents/{id}/environment",
+                    "{}/api/v1/agents/{id}/models",
                     instances[other].address
                 ))
                 .header("authorization", "Bearer synthetic-authorized")
@@ -149,14 +149,18 @@ async fn file_requests_without_a_live_owner_are_served_locally_and_other_owner_r
         (Method::DELETE, "files"),
     ];
     let others = [
-        (Method::GET, "environment"),
+        (Method::GET, "browser/control"),
         (Method::GET, "models"),
         (Method::POST, "attachments"),
         (Method::POST, "recover-worktree"),
     ];
     // A stopped Agent has no live owner at all.
     for instance in &instances {
-        for (method, path) in files.clone() {
+        for (method, path) in files
+            .clone()
+            .into_iter()
+            .chain([(Method::GET, "environment")])
+        {
             let (status, body) = owner_routed(instance, method, &id, path).await;
             assert_eq!(status, StatusCode::OK, "{path}");
             assert_eq!(body["instance"], serde_json::Value::Null, "{path}");
