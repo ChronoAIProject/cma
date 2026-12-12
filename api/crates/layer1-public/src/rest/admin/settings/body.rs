@@ -296,10 +296,7 @@ pub(crate) struct PatchRequest {
 }
 
 impl PatchRequest {
-    pub(super) fn apply(
-        self,
-        mut settings: PlatformSettings,
-    ) -> Result<(u64, PlatformSettings), Failure> {
+    pub(super) fn apply(self, mut settings: PlatformSettings) -> Result<PlatformSettings, Failure> {
         let mut changed = apply(self.concurrency, &mut settings.concurrency, "concurrency")?;
         changed |= apply(
             self.model_budget,
@@ -320,7 +317,7 @@ impl PatchRequest {
         if !changed {
             return Err(Failure::Invalid(None));
         }
-        Ok((self.expected_revision, settings))
+        Ok(settings)
     }
 }
 

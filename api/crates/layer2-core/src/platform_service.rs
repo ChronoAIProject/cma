@@ -139,6 +139,36 @@ impl PlatformSettingsService {
         settings: &PlatformSettings,
     ) -> Result<StoredPlatformSettings, CoreError> {
         caller.require(Capability::ConfigurePlatform)?;
+        self.check_budget_writes(settings)?;
+        let current = self.current().await?;
+        self.commit_settings(caller, expected_revision, current, settings.clone())
+            .await
+    }
+
+    /// Merge an operator edit against the same revision used for validation and attribution.
+    pub async fn edit_platform<E: From<CoreError>>(
+        &self,
+        caller: &Caller,
+        expected_revision: u64,
+        merge: impl FnOnce(&PlatformSettings) -> Result<PlatformSettings, E>,
+    ) -> Result<StoredPlatformSettings, E> {
+        caller.require(Capability::ConfigurePlatform)?;
+        let current = self.current().await?;
+        if current.revision != expected_revision {
+            return Err(store_failed(StoreError::RevisionConflict {
+                expected: expected_revision,
+                actual: current.revision,
+            })
+            .into());
+        }
+        let settings = merge(&current.settings)?;
+        self.check_budget_writes(&settings)?;
+        Ok(self
+            .commit_settings(caller, expected_revision, current, settings)
+            .await?)
+    }
+
+    fn check_budget_writes(&self, settings: &PlatformSettings) -> Result<(), CoreError> {
         if !self.model_budget_writes_enabled && !settings.model_budget.is_empty_disabled() {
             return Err(CoreError::ModelBudgetWritesUnavailable);
         }
@@ -156,13 +186,21 @@ impl PlatformSettingsService {
         {
             return Err(CoreError::ModelBudgetWritesUnavailable);
         }
-        let current = self.current().await?;
-        let mut effective = settings.clone();
+        Ok(())
+    }
+
+    async fn commit_settings(
+        &self,
+        caller: &Caller,
+        expected_revision: u64,
+        current: StoredPlatformSettings,
+        mut effective: PlatformSettings,
+    ) -> Result<StoredPlatformSettings, CoreError> {
         let policy_changed = current.settings.inactivity.auto_pause_enabled
-            != settings.inactivity.auto_pause_enabled
+            != effective.inactivity.auto_pause_enabled
             || current.settings.inactivity.pause_after_seconds
-                != settings.inactivity.pause_after_seconds;
-        if settings.inactivity.auto_pause_enabled {
+                != effective.inactivity.pause_after_seconds;
+        if effective.inactivity.auto_pause_enabled {
             effective.inactivity.grace_started_at =
                 if policy_changed || current.settings.inactivity.grace_started_at.is_none() {
                     Some(crate::now_rfc3339())

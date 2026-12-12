@@ -270,3 +270,39 @@ async fn operator_changes_ordinary_relay_concurrency_without_losing_legacy_puts(
         );
     }
 }
+
+#[tokio::test]
+async fn concurrency_edits_merge_one_store_snapshot_and_keep_sibling_limits() {
+    let store = Arc::new(MemorySettings::default());
+    let service = Arc::new(PlatformSettingsService::new(
+        store.clone(),
+        ActivityService::new(Arc::new(MemoryActivity::default())),
+    ));
+    let app = super::platform_settings_router(service);
+    let patch = json!({"expected_revision": 0, "concurrency": {
+        "ordinary_relay_requests": 5, "file_preview_concurrency": 3
+    }});
+    let saved = send(&app, Method::PATCH, PATH, Some(patch), ADMIN).await;
+    assert_eq!(saved.status(), StatusCode::OK);
+    assert_eq!(
+        store.reads.load(std::sync::atomic::Ordering::Relaxed),
+        1,
+        "PATCH must merge and validate a single revisioned read"
+    );
+    let mut legacy = response_json(saved).await["settings"].clone();
+    legacy.as_object_mut().unwrap().remove("concurrency");
+    let replace = json!({"expected_revision":1,"settings":legacy});
+    let saved = send(&app, Method::PUT, PATH, Some(replace.clone()), ADMIN).await;
+    assert_eq!(saved.status(), StatusCode::OK);
+    assert_eq!(store.reads.load(std::sync::atomic::Ordering::Relaxed), 2);
+    assert_eq!(
+        response_json(saved).await["settings"]["concurrency"],
+        json!({"ordinary_relay_requests":5, "file_preview_concurrency":3})
+    );
+    assert_eq!(
+        send(&app, Method::PUT, PATH, Some(replace), ADMIN)
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+}

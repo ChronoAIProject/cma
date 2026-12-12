@@ -89,12 +89,14 @@ impl ActivityStore for MemoryActivity {
 }
 
 pub(crate) struct MemorySettings {
+    reads: std::sync::atomic::AtomicUsize,
     stored: Mutex<StoredPlatformSettings>,
 }
 
 impl Default for MemorySettings {
     fn default() -> Self {
         Self {
+            reads: Default::default(),
             stored: Mutex::new(StoredPlatformSettings {
                 changes: Default::default(),
                 revision: 0,
@@ -107,6 +109,8 @@ impl Default for MemorySettings {
 #[async_trait]
 impl PlatformSettingsStore for MemorySettings {
     async fn read(&self) -> Result<StoredPlatformSettings, StoreError> {
+        self.reads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Ok(self.stored.lock().unwrap().clone())
     }
 

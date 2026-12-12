@@ -188,34 +188,27 @@ pub(crate) async fn replace(
     AuthenticatedCaller(caller): AuthenticatedCaller,
     SettingsJson(body): SettingsJson<ReplaceRequest>,
 ) -> Result<Json<SettingsView>, Failure> {
-    caller.require(Capability::ConfigurePlatform)?;
     let has_concurrency = body.settings.has_concurrency();
     let has_budget = body.settings.has_model_budget();
     let mut settings: PlatformSettings = body.settings.into();
-    if !has_budget || !has_concurrency {
-        // Retain sections that predecessor clients cannot send.
-        let current = service.current().await?;
-        if current.revision != body.expected_revision {
-            return Err(Failure::Conflict);
-        }
-        if !has_budget {
-            settings.model_budget = current.settings.model_budget;
-        }
-        if !has_concurrency {
-            settings.concurrency = current.settings.concurrency;
-        }
-    }
-    Ok(Json(
-        view(
-            service
-                .configure_platform(&caller, body.expected_revision, &settings)
-                .await?,
-            &service,
-            &users,
-            &caller,
-        )
-        .await,
-    ))
+    let stored = if has_concurrency && has_budget {
+        service
+            .configure_platform(&caller, body.expected_revision, &settings)
+            .await?
+    } else {
+        service
+            .edit_platform(&caller, body.expected_revision, |current| {
+                if !has_budget {
+                    settings.model_budget = current.model_budget.clone();
+                }
+                if !has_concurrency {
+                    settings.concurrency = current.concurrency;
+                }
+                Ok::<_, Failure>(settings)
+            })
+            .await?
+    };
+    Ok(Json(view(stored, &service, &users, &caller).await))
 }
 
 #[utoipa::path(patch, path = "/api/v1/admin/settings", tag = "administration", request_body = PatchRequest, responses((status = 200, body = SettingsView), (status = 409, body = crate::rest::ProblemDocument), (status = 503, body = crate::rest::ProblemDocument)))]
@@ -224,23 +217,12 @@ pub(crate) async fn patch(
     AuthenticatedCaller(caller): AuthenticatedCaller,
     SettingsJson(body): SettingsJson<PatchRequest>,
 ) -> Result<Json<SettingsView>, Failure> {
-    caller.require(Capability::ConfigurePlatform)?;
-    let current = service.current().await?;
-    if current.revision != body.expected_revision {
-        return Err(Failure::Conflict);
-    }
-    let (expected_revision, settings) = body.apply(current.settings)?;
-    Ok(Json(
-        view(
-            service
-                .configure_platform(&caller, expected_revision, &settings)
-                .await?,
-            &service,
-            &users,
-            &caller,
-        )
-        .await,
-    ))
+    let stored = service
+        .edit_platform(&caller, body.expected_revision, |current| {
+            body.apply(current.clone())
+        })
+        .await?;
+    Ok(Json(view(stored, &service, &users, &caller).await))
 }
 
 #[utoipa::path(post, path = "/api/v1/admin/settings/reset", tag = "administration", request_body = ResetRequest, responses((status = 200, body = SettingsView), (status = 409, body = crate::rest::ProblemDocument), (status = 503, body = crate::rest::ProblemDocument)))]
