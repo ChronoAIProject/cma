@@ -38,6 +38,7 @@ impl ProviderHostedControlTransport {
         self.state.lock().await.attachment_receipts.insert(
             (handle.clone(), slot.clone()),
             AttachmentReceipt {
+                domain: AttachmentDomain::Agent,
                 identity,
                 stream: Arc::new(std::sync::OnceLock::new()),
             },
