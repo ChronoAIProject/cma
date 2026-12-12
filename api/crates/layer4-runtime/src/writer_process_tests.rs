@@ -112,6 +112,46 @@ fn never_relay(_pid: i32) -> Result<bool, String> {
 }
 
 #[test]
+fn setup_absence_exempts_only_exact_preexisting_identities() {
+    // A detached daemon that an installation command left before the setup.
+    let mut table = BTreeMap::from([
+        (1, live_record(1, 0, 1, 1)),
+        (40, live_record(40, 1, 40, 400)),
+    ]);
+    let preexisting = BTreeSet::from([(1, 1), (40, 400)]);
+    assert_eq!(
+        verify_absence_since(&table, 1, &[], &preexisting, never_relay),
+        Ok(())
+    );
+    // The Agent stop path records no identities and still refuses the daemon.
+    assert!(verify_fallback_absence(&table, 1, &[], never_relay).is_err());
+    assert!(verify_absence_since(&table, 1, &[], &BTreeSet::new(), never_relay).is_err());
+
+    // A process reusing the daemon's PID after it exited is a new writer.
+    table.insert(40, live_record(40, 1, 40, 401));
+    assert!(verify_absence_since(&table, 1, &[], &preexisting, never_relay).is_err());
+    table.insert(40, live_record(40, 1, 40, 400));
+
+    // Processes born after the record are checked, whether detached or
+    // children of an exempt process.
+    for (pid, parent, session) in [(41, 1, 41), (42, 40, 40)] {
+        table.insert(pid, live_record(pid, parent, session, 402));
+        assert!(verify_absence_since(&table, 1, &[], &preexisting, never_relay).is_err());
+        table.remove(&pid);
+    }
+
+    // A later child of a recorded desktop session needs the desktop identity.
+    table.insert(50, live_record(50, 1, 50, 300));
+    table.insert(51, live_record(51, 50, 50, 403));
+    let preexisting = BTreeSet::from([(1, 1), (40, 400), (50, 300)]);
+    assert!(verify_absence_since(&table, 1, &[], &preexisting, never_relay).is_err());
+    assert_eq!(
+        verify_absence_since(&table, 1, &[(50, 300)], &preexisting, never_relay),
+        Ok(())
+    );
+}
+
+#[test]
 fn writer_absence_requires_the_current_desktop_identity() {
     let desktop = (5, 100);
     let table = BTreeMap::from([
