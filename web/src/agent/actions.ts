@@ -14,7 +14,7 @@ import { inputRateLimited } from './transport/submit';
 import { recoverPendingV2Action } from './transport/recoverPending';
 import { runId } from './transport/runId';
 import { submitV2Control } from './transport/controls';
-import { submitV2Interruption, InterruptionNotSubmittedError } from './transport/interruption';
+import * as interruption from './transport/interruption';
 export function useAgentActions({
   agentId,
   client,
@@ -112,7 +112,7 @@ export function useAgentActions({
           return;
         }
       }
-      const session = current.status === 'ready' ? current.v2 : undefined;
+      const session = current.v2;
       const legacy =
         session === undefined
           ? client.agentTransport?.legacySession(agentId, options.viewerId)
@@ -138,7 +138,7 @@ export function useAgentActions({
       let retainedInput: InputErrorOwner | undefined;
       try {
         if (session !== undefined) {
-          const sendInput = async (text: string) => {
+          const sendInput = async (text: string, beforeSubmit?: () => void) => {
             recoveringInput = session.journal.read()?.state === 'pending';
             setInitialSend(!recoveringInput);
             const result = await session.send(
@@ -157,6 +157,7 @@ export function useAgentActions({
               (key) => {
                 retainedInput = { session, key };
               },
+              beforeSubmit,
             );
             if (
               result === 'refused' &&
@@ -178,7 +179,7 @@ export function useAgentActions({
             );
             keys.settle(scope);
           } else if (mode === 'interrupt') {
-            const result = await submitV2Interruption(
+            const result = await interruption.submitV2Interruption(
               session,
               current.conversation.responseBinding,
               approval,
@@ -187,8 +188,9 @@ export function useAgentActions({
             );
             if (result === undefined) {
               if (controller.signal.aborted || currentContext.current !== context) return;
-              onOrdinaryInput?.();
-              await sendInput(approval);
+              await sendInput(approval, () =>
+                interruption.confirmOrdinaryInput(current, stateRef.current, onOrdinaryInput),
+              );
               return;
             }
             if (!controller.signal.aborted && currentContext.current === context) {
@@ -309,7 +311,7 @@ export function useAgentActions({
           !accepted &&
           !recoveringInput &&
           (error instanceof DraftBindingError ||
-            error instanceof InterruptionNotSubmittedError ||
+            error instanceof interruption.InterruptionNotSubmittedError ||
             isV2InputRefusal(error, mode === 'interrupt'))
         )
           onRefused?.(

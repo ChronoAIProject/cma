@@ -2,6 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useAgentController } from '../controller';
 import { binding, harness, item, json, page } from './controller.fixture';
+import { deferred } from './load.test.fixture';
 import { agentTransportJournal } from './journal';
 import { commandStatus, observation } from './controls.fixture';
 
@@ -281,6 +282,63 @@ it('sends ordinary input when the original target is conclusively inactive befor
   expect(journal.read()).toMatchObject({ state: 'accepted', input: 'Keep this new message' });
   unmount();
 });
+
+it.each(['none', 'active', 'finished', 'during input authorization'] as const)(
+  'checks for a successor before converting an inactive interruption to ordinary input: %s',
+  async (successor) => {
+    const h = activeHarness();
+    const status = deferred<Response>();
+    h.observe.mockReturnValueOnce(status.promise);
+    const { result } = renderHook(() => useAgentController(h.client, 'agt_1'));
+    await waitFor(() => expect(h.streaming).toBe(true));
+    const refused = vi.fn();
+    const ordinary = vi.fn();
+    let done!: Promise<void>;
+    act(() => {
+      done = result.current.interruptWithMessage!(
+        'Keep my draft',
+        undefined,
+        undefined,
+        refused,
+        ordinary,
+      );
+    });
+    await waitFor(() => expect(h.observe).toHaveBeenCalledOnce());
+    const startNext = () =>
+      h.durable(
+        3,
+        { type: 'turn_started', turn_sequence: 3 },
+        {
+          response_id: 'resp_next',
+          command_id: 'cmd_next',
+          turn_sequence: 3,
+        },
+      );
+    await act(async () => {
+      h.durable(2, { type: 'turn_completed', turn_sequence: 1 });
+      if (successor === 'active' || successor === 'finished') startNext();
+      if (successor === 'finished') h.durable(4, { type: 'turn_completed', turn_sequence: 3 });
+    });
+    const inputIdentity = deferred<string>();
+    if (successor === 'during input authorization') {
+      h.currentUser.mockResolvedValueOnce('alice').mockReturnValueOnce(inputIdentity.promise);
+      h.currentUser.mockClear();
+    }
+    await act(async () => status.resolve(json({ ...observation(), target_active: false })));
+    if (successor === 'during input authorization') {
+      await waitFor(() => expect(h.currentUser.mock.calls.length).toBeGreaterThanOrEqual(2));
+      await act(async () => startNext());
+      inputIdentity.resolve('alice');
+    }
+    await act(() => done);
+    expect(h.post).toHaveBeenCalledTimes(successor === 'none' ? 1 : 0);
+    expect(ordinary).toHaveBeenCalledTimes(successor === 'none' ? 1 : 0);
+    expect(refused).toHaveBeenCalledTimes(successor === 'none' ? 0 : 1);
+    expect(h.interrupt).not.toHaveBeenCalled();
+    if (successor !== 'none')
+      expect(agentTransportJournal(sessionStorage, 'alice', 'agt_1').read()).toBeNull();
+  },
+);
 
 it('never turns a mismatched inactive observation into ordinary input or a new cancellation target', async () => {
   const h = activeHarness();
