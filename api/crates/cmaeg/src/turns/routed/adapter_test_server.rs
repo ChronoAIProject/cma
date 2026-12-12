@@ -1,4 +1,3 @@
-use crate::providers::{ProviderClient, ProviderRegistry};
 use axum::{
     body::{to_bytes, Body},
     extract::{Request, State},
@@ -118,23 +117,6 @@ impl HttpServer {
             axum::serve(listener, router).await.unwrap();
         });
         Self { base, memory, task }
-    }
-    pub fn client(&self, recovery: bool, timeout: Duration) -> Arc<ProviderClient> {
-        let mut value = json!([{"slug":"cma_codex","base_url":self.base,"kind":"responses_http","max_inflight":1,
-            "paths":{"agent_card":"/card","binding":"/bindings/{binding_id}","conversation":"/bindings/{binding_id}/conversations/{conversation_id}","responses":"/api/v2/responses"}}]);
-        if recovery {
-            value[0]["paths"]["recovery"] = json!({"response":"/api/v2/responses/{response_id}","events":"/api/v2/responses/{response_id}/events"});
-        }
-        Arc::new(
-            ProviderClient::new(
-                ProviderRegistry::parse(&value.to_string()).unwrap(),
-                Duration::from_secs(1),
-                timeout,
-                1,
-            )
-            .unwrap()
-            .with_funding_checkout("https://identity.example", "https://cma.example"),
-        )
     }
     pub fn seen(&self) -> Vec<Seen> {
         self.memory.lock().unwrap().seen.clone()
