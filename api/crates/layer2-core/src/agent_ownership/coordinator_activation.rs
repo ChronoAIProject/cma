@@ -137,6 +137,7 @@ pub(super) mod membership_test_support {
 
     pub(in crate::agent_ownership) struct SampleStore {
         initial: Membership,
+        pub next_view: std::sync::Mutex<Option<(std::time::Duration, Membership)>>,
         replies: std::sync::Mutex<
             std::collections::VecDeque<tokio::sync::oneshot::Receiver<Membership>>,
         >,
@@ -147,6 +148,7 @@ pub(super) mod membership_test_support {
         pub fn new(initial: Membership) -> Arc<Self> {
             Arc::new(Self {
                 initial,
+                next_view: std::sync::Mutex::default(),
                 replies: std::sync::Mutex::default(),
                 started: tokio::sync::Semaphore::new(0),
             })
@@ -191,6 +193,11 @@ pub(super) mod membership_test_support {
         }
 
         async fn membership(&self) -> Result<Membership, OwnershipError> {
+            let next = self.next_view.lock().unwrap().take();
+            if let Some((delay, view)) = next {
+                tokio::time::sleep(delay).await;
+                return Ok(view);
+            }
             Ok(self.initial.clone())
         }
 

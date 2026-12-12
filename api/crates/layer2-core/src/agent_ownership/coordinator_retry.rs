@@ -168,6 +168,17 @@ impl OwnershipCoordinator {
         started: Instant,
         membership: &Membership,
     ) -> Result<Instant, OwnershipError> {
+        deadline(
+            started,
+            membership.now_ms,
+            self.live_member_expiry(membership)?,
+        )
+    }
+
+    pub(super) fn live_member_expiry(
+        &self,
+        membership: &Membership,
+    ) -> Result<i64, OwnershipError> {
         membership.require_compatible()?;
         let mut matches = membership
             .members
@@ -177,10 +188,10 @@ impl OwnershipCoordinator {
         if matches.next().is_some() || member.protocol != PROTOCOL_VERSION {
             return Err(OwnershipError::IncompatibleProtocol);
         }
-        if member.draining {
+        if member.draining || !member.is_live(membership.now_ms) {
             return Err(OwnershipError::Stale);
         }
-        deadline(started, membership.now_ms, member.expires_at_ms)
+        Ok(member.expires_at_ms)
     }
 
     fn handoff_hints(

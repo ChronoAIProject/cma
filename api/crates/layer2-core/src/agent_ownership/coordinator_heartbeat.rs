@@ -230,8 +230,10 @@ impl OwnershipCoordinator {
         if started < *self.membership_sample_started.lock().unwrap() {
             return Ok(());
         }
-        let store_deadline = self.validate_heartbeat(started, &membership)?;
-        self.publish_membership(started, &membership, store_deadline.min(*current))
+        self.live_member_expiry(&membership)?;
+        // A read cannot renew membership. Publication already bounds the view
+        // by every live member, withdrawing it if this read arrived too late.
+        self.publish_membership(started, &membership, *current)
     }
 
     // Call with the member deadline locked so a delayed success cannot undo drain.
@@ -413,6 +415,48 @@ mod membership_tests {
 
     fn sample(members: Vec<Member>) -> Membership {
         Membership { now_ms: 0, members }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_late_placement_sample_withdraws_the_view_without_renewing_the_member() {
+        let local = member("local", 3600);
+        let store = SampleStore::new(sample(vec![local.clone()]));
+        let coordinator = OwnershipCoordinator::register(store.clone(), local.clone())
+            .await
+            .unwrap();
+        let updates = coordinator.subscribe_membership();
+        let deadline = *coordinator.member_deadline.lock().unwrap();
+        tokio::time::advance(Duration::from_millis(1800)).await;
+        *store.next_view.lock().unwrap() = Some((
+            Duration::from_millis(1100),
+            Membership {
+                now_ms: 2900,
+                members: vec![local.clone()],
+            },
+        ));
+        coordinator.refresh_membership_view().await.unwrap();
+        assert!(matches!(
+            *updates.borrow(),
+            MembershipUpdate::Unavailable { .. }
+        ));
+        assert_eq!(*coordinator.member_deadline.lock().unwrap(), deadline);
+        assert!(coordinator.is_ready());
+        for members in [
+            vec![],
+            vec![member("local", 0)],
+            vec![Member {
+                draining: true,
+                ..local.clone()
+            }],
+        ] {
+            *store.next_view.lock().unwrap() = Some((Duration::ZERO, sample(members)));
+            assert_eq!(
+                coordinator.refresh_membership_view().await,
+                Err(OwnershipError::Stale)
+            );
+        }
+        tokio::time::sleep_until(deadline).await;
+        assert!(!coordinator.is_ready());
     }
 
     #[tokio::test(start_paused = true)]
