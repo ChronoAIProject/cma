@@ -183,7 +183,7 @@ fn record_presentation(
     fields.insert(PRESENTATION, proof);
 }
 
-/// Place a claimed Interrupt immediately after the text revisions proved on
+/// Place a claimed Interrupt immediately after the same-Turn progress proved on
 /// this transaction's Agent row. Ordinary publication still validates and
 /// fences the resulting mutation and binds the command before commit.
 pub(in crate::store) fn sequence_interrupt(
@@ -217,7 +217,11 @@ pub(in crate::store) fn sequence_interrupt(
         || original.agent.conversation.last_seq != *operation_sequence
         || original.agent.revision != original.expected_agent_revision.checked_add(1)?
         || original.expected_last_seq >= current.conversation.last_seq
-        || original.expected_agent_revision < floor(row, current, operation.turn_sequence)?
+        || original.expected_agent_revision
+            < floor(row, current, operation.turn_sequence)
+                .into_iter()
+                .chain(presentation_floor(row, current, operation.turn_sequence))
+                .min()?
     {
         return None;
     }
@@ -358,3 +362,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "claimed_interrupt_progress_tests.rs"]
+mod claimed_interrupt_progress_tests;
