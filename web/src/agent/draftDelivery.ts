@@ -19,7 +19,7 @@ interface Submission {
 }
 const pending = new Set<Submission>();
 
-/** Correlate only the explicit composer submission with its transport's retained key. */
+/** A definitive refusal can replace the key before the same submission settles. */
 export function watchDraftSubmission(submission: Submission) {
   pending.add(submission);
   return () => {
@@ -43,7 +43,6 @@ export function bindDraftCommand(
     ) {
       const binding = submission.bind(key, storage);
       if (result !== 'unavailable') result = binding;
-      pending.delete(submission);
     }
   }
   return result;
