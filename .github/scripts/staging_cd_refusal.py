@@ -29,15 +29,15 @@ VERIFICATION_REASONS = frozenset({
 })
 
 
-def packet(path):
+def packet(path, limit=128):
     # Open without following links or waiting on an unexpected FIFO.
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
         try:
             info = os.fstat(fd)
-            if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_size > 128:
+            if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_size > limit:
                 return None
-            return os.read(fd, 129)
+            return os.read(fd, limit + 1)
         finally:
             os.close(fd)
     except OSError:
@@ -50,10 +50,10 @@ def packet(path):
 UNRECOGNIZED = "unrecognized"
 
 
-def bound_tokens(path, request, count):
+def bound_tokens(path, request, count, *, limit=128):
     """Return a well-formed packet's tokens if it is bound to request, else None."""
-    data = packet(path)
-    if data is None or not data.endswith(b"\n") or b"\n" in data[:-1]:
+    data = packet(path, limit)
+    if data is None or len(data) > limit or not data.endswith(b"\n") or b"\n" in data[:-1]:
         return None
     fields = data[:-1].split(b" ")
     if len(fields) != count + 1 or fields[0] != sha256(request).encode("ascii"):
