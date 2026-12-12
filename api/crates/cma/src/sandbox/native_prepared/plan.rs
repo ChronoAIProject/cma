@@ -22,23 +22,10 @@ impl PreparedPlans {
     }
 
     pub(crate) fn new(config: &Config, home_policy: &HomeVolumePolicy) -> Result<Self, String> {
-        let agent = lane_plan(
-            config,
-            home_policy,
-            config.runtime.native_prepared_target,
-            &config.runtime.sandbox_image,
-            false,
-        )?;
+        let agent = lane_plan(config, home_policy, &config.runtime.sandbox_image, false)?;
         let machine = match &config.runtime.machine_sandbox_image {
-            Some(image) => lane_plan(
-                config,
-                home_policy,
-                config.runtime.native_machine_prepared_target,
-                image,
-                true,
-            )?,
-            None if config.runtime.native_machine_prepared_target == 0 => None,
-            None => return Err("prepared Machine image missing".into()),
+            Some(image) => lane_plan(config, home_policy, image, true)?,
+            None => None,
         };
         Ok(Self { agent, machine })
     }
@@ -65,11 +52,10 @@ impl PreparedPlans {
 fn lane_plan(
     config: &Config,
     home_policy: &HomeVolumePolicy,
-    target: u8,
     image: &str,
     machine: bool,
 ) -> Result<Option<NativePreparedPlan>, String> {
-    if target == 0 {
+    if !config.runtime.allocate_agent_sandbox || !home_policy.mounts_full_home() {
         return Ok(None);
     }
     let services: Vec<_> = crate::config::REQUIRED_BASELINE_SERVICES

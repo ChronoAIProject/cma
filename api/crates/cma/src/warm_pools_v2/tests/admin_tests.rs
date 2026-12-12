@@ -18,6 +18,7 @@ async fn a_keyed_create_is_accepted_replayed_settled_and_refused_when_reused() {
     harness.source.release(WarmPoolLane::Agent, 1, 2);
     let admin = harness.admin();
     let body = ConfigureWarmPoolBody {
+        prepared_slots: None,
         runtime: Default::default(),
         cpu_millis: 2_000,
         memory_mib: 4_096,
@@ -75,6 +76,31 @@ async fn a_keyed_create_is_accepted_replayed_settled_and_refused_when_reused() {
         .unwrap();
     assert_eq!(settled.status, AdminWriteStatus::Ok200);
     assert_eq!(settled.pool.id, pool_id);
+
+    let explicit_zero = ConfigureWarmPoolBody {
+        prepared_slots: Some(0),
+        ..body.clone()
+    };
+    let reused = admin
+        .configure_outcome(&operator(), "create-1", explicit_zero)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        reused,
+        AdminWriteError::IdempotencyKeyReused,
+        "an explicit zero must have its own Configure fingerprint"
+    );
+    let out_of_range = ConfigureWarmPoolBody {
+        prepared_slots: Some(3),
+        ..body.clone()
+    };
+    assert_eq!(
+        admin
+            .configure_outcome(&operator(), "oversize", out_of_range)
+            .await
+            .unwrap_err(),
+        AdminWriteError::Pool(WarmPoolError::Invalid)
+    );
 
     let changed = ConfigureWarmPoolBody {
         target_replicas: 4,

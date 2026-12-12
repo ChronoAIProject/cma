@@ -133,6 +133,7 @@ async fn open_migrated_db(prefix: &str) -> (Database, MongoWarmPoolV2Store) {
 
 async fn seed_active_pool(db: &Database, pool_id: &str, now_ms: i64) {
     let row = WarmPoolTargetDoc {
+        prepared_slots: None,
         target: WarmPoolTarget {
             pool_id: pool_id.to_owned(),
             shard_id: pool_shard_id(pool_id),

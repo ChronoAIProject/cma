@@ -214,7 +214,8 @@ impl ControlPlaneComposition {
             (&routing, &wake, &worker_holder),
             &sandbox_lifecycle,
             admin,
-        )?;
+        )
+        .await?;
         let admin = runtime.attach_admin(admin, &stores);
         let (admin, binding_diagnostics) = binding_diagnostics::compose(
             config,

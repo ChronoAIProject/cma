@@ -25,9 +25,7 @@ use crate::{
     outbox::pool_claim_cleanup::{NativePoolCleanupBridge, PoolClaimCleanupEffects},
     sandbox::native_prepared::{
         plan::PreparedPlans,
-        worker_v2::{
-            tests::test_routing, NativePreparedWorkerV2, PreparedBufferPort, PreparedBufferTargets,
-        },
+        worker_v2::{tests::test_routing, NativePreparedWorkerV2, PreparedBufferPort},
         PreparedReservationRunner,
     },
     store::{
@@ -129,6 +127,11 @@ async fn exercise_refill(case: Case) {
         .unwrap();
     let binding = publish_agent_release(&pools, &controller, &planned, None, now).await;
 
+    database
+        .collection::<Document>(cma_service_migrations::warm_pool_v2::WARM_POOL_TARGETS_V2)
+        .update_one(doc! {"_id":pool_id}, doc! {"$set":{"prepared_slots":1_i64}})
+        .await
+        .unwrap();
     let plan = native_plan(image);
     let (_router, routing, wake) = test_routing("member-a");
     let buffer = Arc::new(MongoPreparedBufferPort::for_sandbox_store(
@@ -150,10 +153,6 @@ async fn exercise_refill(case: Case) {
         buffer.clone(),
         routing,
         wake.clone(),
-        PreparedBufferTargets {
-            agent: 1,
-            machine: 0,
-        },
     );
     let shard = [lane.shard_id()];
     let first = worker

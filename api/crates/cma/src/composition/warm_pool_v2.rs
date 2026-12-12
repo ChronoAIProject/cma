@@ -19,9 +19,7 @@ use crate::{
     outbox::pool_claim_cleanup::{NativePoolCleanupBridge, PoolClaimCleanupEffects},
     sandbox::{
         native_prepared::{
-            plan::PreparedPlans,
-            worker_v2::{NativePreparedWorkerV2, PreparedBufferTargets},
-            PreparedReservationRunner,
+            plan::PreparedPlans, worker_v2::NativePreparedWorkerV2, PreparedReservationRunner,
         },
         provision_pool_v2::ProvisionPoolV2Deps,
         SandboxLifecycleComposition,
@@ -121,7 +119,7 @@ fn refuse_if_required(required: bool, missing: &str) -> Result<(), String> {
 /// whenever an `agent-sandbox` pool client and a home policy are configured. When
 /// new Sandboxes are allocated on `agent-sandbox`, a missing pool client or home
 /// policy fails startup instead of composing without Warm Pool v2.
-pub(super) fn attach(
+pub(super) async fn attach(
     config: &Config,
     stores: &MongoStores,
     (pools_bundle, preparation): (
@@ -168,6 +166,21 @@ pub(super) fn attach(
         MongoWarmPoolV2Store::for_sandbox_store(&stores.sandbox_model, &config.deployment_id)
             .with_refill_creator(registered_member),
     );
+    for (lane, seed) in [
+        (
+            layer2_core::warm_pool::WarmPoolLane::Agent,
+            config.runtime.native_prepared_target,
+        ),
+        (
+            layer2_core::warm_pool::WarmPoolLane::Machine,
+            config.runtime.native_machine_prepared_target,
+        ),
+    ] {
+        mongo_v2
+            .seed_prepared_slots(lane, seed)
+            .await
+            .map_err(|error| error.to_string())?;
+    }
     #[cfg(feature = "qualification-hooks")]
     let target_bytes: Arc<dyn crate::warm_pools_v2::qual_ctl::stale::TargetBytes> =
         mongo_v2.clone();
@@ -216,6 +229,7 @@ pub(super) fn attach(
             Some(stores.runtime_switch_database()),
         ));
 
+    let plans = PreparedPlans::new(config, &home_policy)?;
     let admin_service: Arc<dyn WarmPoolAdministration> = Arc::new(WarmPoolV2Administration::new(
         pool_store.clone(),
         pool_control.clone(),
@@ -223,6 +237,7 @@ pub(super) fn attach(
         planner.clone(),
         pool_wake.clone(),
         member_id.to_owned(),
+        config.runtime.allocate_agent_sandbox,
     ));
     let cold_pools = Arc::new(
         ColdPools::new(
@@ -246,7 +261,6 @@ pub(super) fn attach(
     );
     sandbox_lifecycle.install_warm_pool_v2(provision_deps);
 
-    let plans = PreparedPlans::new(config, &home_policy)?;
     if !stores
         .sandbox_model
         .install_prepared_ready_health(PreparedReservationRunner::new(
@@ -277,10 +291,6 @@ pub(super) fn attach(
         buffer_port,
         routing.clone(),
         wake.clone(),
-        PreparedBufferTargets {
-            agent: usize::from(config.runtime.native_prepared_target),
-            machine: usize::from(config.runtime.native_machine_prepared_target),
-        },
     );
     let cleanup_effects = PoolClaimCleanupEffects {
         adapter: NativePoolCleanupBridge::port(wp2_adapter),

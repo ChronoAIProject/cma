@@ -537,3 +537,36 @@ async fn inventory_reads_the_runtime_pointer_and_target_at_one_cluster_time() {
     );
     f.db.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn resizing_an_upgraded_selection_preserves_its_pending_prepared_seed() {
+    use mongodb::bson::{doc, Document};
+    let f = Fixture::start().await;
+    let id = f.seed_serving().await;
+    f.db.collection::<Document>(WARM_POOL_TARGETS_V2)
+        .update_one(doc! {"_id": &id}, doc! {"$unset": {"prepared_slots": ""}})
+        .await
+        .unwrap();
+    f.disable(&id).await;
+    assert_eq!(
+        f.mongo
+            .get_target(&id)
+            .await
+            .unwrap()
+            .unwrap()
+            .prepared_slots,
+        None
+    );
+    f.mongo.seed_prepared_slots(LANE, 2).await.unwrap();
+    assert_eq!(
+        f.mongo
+            .get_target(&id)
+            .await
+            .unwrap()
+            .unwrap()
+            .prepared_slots,
+        Some(2)
+    );
+    f.db.drop().await.unwrap();
+}

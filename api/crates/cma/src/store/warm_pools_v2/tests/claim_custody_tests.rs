@@ -54,6 +54,7 @@ async fn seed_pool(db: &Database) {
     )
     .unwrap();
     let row = WarmPoolTargetDoc {
+        prepared_slots: None,
         target: WarmPoolTarget {
             pool_id: POOL.into(),
             shard_id: pool_shard_id(POOL),

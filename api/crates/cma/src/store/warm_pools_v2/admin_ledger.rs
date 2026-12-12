@@ -95,12 +95,13 @@ pub(super) fn operation_claim_id(subject: &str, route: &str, idempotency_key: &s
 pub(super) fn admin_payload_digest(
     req: &AdminPoolWriteRequest,
 ) -> Result<String, WarmPoolV2StoreError> {
-    let canonical = match &req.kind {
+    let mut canonical = match &req.kind {
         AdminPoolWriteKind::Create {
             image,
             lane,
             target_replicas,
             isolation_profile_sha256,
+            ..
         } => serde_json::json!({
             "kind": "create_or_update",
             "pool_id": req.pool_id,
@@ -119,6 +120,13 @@ pub(super) fn admin_payload_digest(
             "pool_id": req.pool_id,
         }),
     };
+    if let AdminPoolWriteKind::Create {
+        prepared_slots: Some(slots),
+        ..
+    } = &req.kind
+    {
+        canonical["prepared_slots"] = serde_json::json!(slots);
+    }
     let bytes = serde_json::to_vec(&canonical)
         .map_err(|_| WarmPoolV2StoreError::Invalid("admin_payload_json"))?;
     Ok(ingress_payload_digest(&bytes))

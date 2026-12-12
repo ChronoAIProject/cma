@@ -38,6 +38,7 @@ pub(crate) struct WarmPoolV2Administration {
     planner: Arc<dyn PoolPlanner>,
     wake: Arc<dyn PoolWake>,
     member_id: String,
+    native_allocation: bool,
 }
 
 impl WarmPoolV2Administration {
@@ -48,6 +49,7 @@ impl WarmPoolV2Administration {
         planner: Arc<dyn PoolPlanner>,
         wake: Arc<dyn PoolWake>,
         member_id: String,
+        native_allocation: bool,
     ) -> Self {
         Self {
             store,
@@ -56,6 +58,7 @@ impl WarmPoolV2Administration {
             planner,
             wake,
             member_id,
+            native_allocation,
         }
     }
 
@@ -179,6 +182,7 @@ impl WarmPoolV2Administration {
         let write = AdminPoolWrite {
             caller_subject: caller.subject.as_str().to_owned(),
             route,
+            prepared_slots: None,
             idempotency_key: key.map(str::to_owned),
             payload_digest: ingress_payload_digest(payload.as_bytes()),
             pool_id: id.to_owned(),
@@ -332,6 +336,7 @@ impl WarmPoolAdministration for WarmPoolV2Administration {
         authorize(caller)?;
         if body.target_replicas == 0
             || body.target_replicas > MAX_TARGET_REPLICAS
+            || body.prepared_slots.is_some_and(|slots| slots > 2)
             || body.cpu_millis == 0
             || body.memory_mib == 0
         {
@@ -368,6 +373,11 @@ impl WarmPoolAdministration for WarmPoolV2Administration {
                     .spec
             }
         };
+        if body.prepared_slots.is_some_and(|slots| slots > 0)
+            && (!self.native_allocation || !base.home.mounts_full_home())
+        {
+            return Err(WarmPoolError::Invalid.into());
+        }
         let spec = NativePoolSpec {
             cpu_millis: body.cpu_millis,
             memory_mib: body.memory_mib,
@@ -422,9 +432,13 @@ impl WarmPoolAdministration for WarmPoolV2Administration {
         if lane.is_machine() {
             payload.push_str("\nmachine");
         }
+        if let Some(slots) = body.prepared_slots {
+            payload.push_str(&format!("\nprepared_slots={slots}"));
+        }
         let write = AdminPoolWrite {
             caller_subject: caller.subject.as_str().to_owned(),
             route: CONFIGURE_ROUTE,
+            prepared_slots: body.prepared_slots,
             idempotency_key: Some(key.to_owned()),
             payload_digest: ingress_payload_digest(payload.as_bytes()),
             pool_id: planned.configuration.config_sha256.clone(),

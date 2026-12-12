@@ -55,6 +55,7 @@ pub(crate) fn project(
         && target.target_replicas > 0
         && ready == Some(0);
     WarmPoolView {
+        prepared_slots: record.prepared_slots,
         id: target.pool_id.clone(),
         revision: record.revision,
         image: spec.image.uri.clone(),

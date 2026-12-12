@@ -483,6 +483,7 @@ impl Harness {
             Arc::new(FakePlanner),
             self.wake.clone(),
             MEMBER.into(),
+            true,
         )
     }
 }

@@ -286,6 +286,7 @@ impl PreparedBufferPort for MongoPreparedBufferPort {
         {
             return Err("prepared adoption differs from its claim guard".into());
         }
+        let capacity = selected.prepared_slots;
         let target_id = target_document_id(slot.lane);
         let plan = mongodb::bson::serialize_to_bson(&plan).map_err(|error| error.to_string())?;
         let live = doc! {
@@ -316,26 +317,19 @@ impl PreparedBufferPort for MongoPreparedBufferPort {
                     if held.is_none() {
                         return Err(WarmPoolV2StoreError::StaleFence);
                     }
-                    let target = self
-                        .native_prepared
-                        .find_one_and_update(
-                            doc! {"_id":target_id,"kind":"target","target":{"$gt":0},"plan":plan},
+                    self.native_prepared.find_one_and_update(
+                            doc! {"_id":target_id,"kind":"target","target":i32::from(capacity),"plan":plan},
                             doc! {"$inc":{"fence":1_i64}},
                         )
                         .session(&mut *session)
                         .await?
                         .ok_or(WarmPoolV2StoreError::Conflict("prepared_target_changed"))?;
-                    let capacity = target
-                        .get_i32("target")
-                        .ok()
-                        .and_then(|value| u64::try_from(value).ok())
-                        .ok_or(WarmPoolV2StoreError::Invalid("prepared_target_capacity"))?;
                     let count = self
                         .native_prepared
                         .count_documents(live.clone())
                         .session(&mut *session)
                         .await?;
-                    if count >= capacity {
+                    if count >= u64::from(capacity) {
                         return Err(WarmPoolV2StoreError::Conflict("prepared_target_full"));
                     }
                     self.native_prepared

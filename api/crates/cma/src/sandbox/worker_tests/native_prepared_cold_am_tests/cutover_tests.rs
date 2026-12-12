@@ -19,7 +19,7 @@ use super::fixture::{
 use crate::{
     sandbox::native_prepared::{
         plan::PreparedPlans,
-        worker_v2::{tests::test_routing, NativePreparedWorkerV2, PreparedBufferTargets},
+        worker_v2::{tests::test_routing, NativePreparedWorkerV2},
         PreparedReservationRunner,
     },
     store::{
@@ -173,17 +173,7 @@ async fn cutover_during_health() {
         "test",
     ));
     let (_router, routing, wake) = test_routing("member-a");
-    let worker = NativePreparedWorkerV2::new(
-        pools,
-        provider,
-        buffer,
-        routing,
-        wake,
-        PreparedBufferTargets {
-            agent: 0,
-            machine: 0,
-        },
-    );
+    let worker = NativePreparedWorkerV2::new(pools, provider, buffer, routing, wake);
     let (shutdown, stop) = watch::channel(false);
     let task = worker.spawn(stop);
     let retired = tokio::time::timeout(Duration::from_secs(10), async {
