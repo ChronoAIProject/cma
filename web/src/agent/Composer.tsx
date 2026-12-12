@@ -26,7 +26,6 @@ import {
 } from './attachments';
 import type { MessageMediaAccess } from './mediaSources';
 import { useComposerAttachments } from './useComposerAttachments';
-import { useComposerResize } from './useComposerResize';
 import { ComposerAttachmentPicker, ComposerAttachments } from './ComposerAttachments';
 import { useComposerCommands } from './ComposerCommands';
 import { commandRefusal, type SessionCommand } from './slashCommands';
@@ -43,7 +42,7 @@ interface ComposerProps {
   readonly suggestionScope?: string;
   readonly draft?: AgentDraft;
   readonly availableCommands?: readonly SessionCommand[];
-  readonly settings?: ReactNode;
+  readonly settings?: (statusSlot: HTMLDivElement | null) => ReactNode;
   readonly steeringMode?: SteeringMode;
   readonly onSteeringModeChange?: (mode: SteeringMode) => void;
   readonly status: AgentStatus;
@@ -109,6 +108,7 @@ export function Composer({
   onStop,
   stopping = false,
 }: ComposerProps) {
+  const [statusSlot, setStatusSlot] = useState<HTMLDivElement | null>(null);
   const [localContent, setLocalContent] = useState('');
   const content = draft?.content ?? localContent;
   const setContent = draft?.setContent ?? setLocalContent;
@@ -232,7 +232,6 @@ export function Composer({
     queue && steeringMode === 'interrupt'
       ? 'Interrupt with a new message'
       : placeholder(status, onRestart !== undefined, queue);
-  useComposerResize(inputRef, visibleContent || inputPlaceholder);
   const submit = (quickMessage?: string) => {
     const message = quickMessage ?? messageContent;
     const prepare = quickMessage === undefined && canPrepareFirstSend;
@@ -378,18 +377,19 @@ export function Composer({
         <label className="sr-only" htmlFor="agent-message">
           Message
         </label>
+        <div ref={setStatusSlot} className="agent-composer__status" />
+        <ComposerAttachments
+          {...attachments}
+          attachmentMedia={attachmentMedia}
+          items={visibleAttachments}
+          enabled={attachmentEnabled && uploadAttachment !== undefined}
+          locked={submitting || requestPending}
+        />
         <div className="agent-composer__box">
-          <ComposerAttachments
-            {...attachments}
-            attachmentMedia={attachmentMedia}
-            items={visibleAttachments}
-            enabled={attachmentEnabled && uploadAttachment !== undefined}
-            locked={submitting || requestPending}
-          />
           <textarea
             ref={inputRef}
             id="agent-message"
-            rows={1}
+            rows={2}
             value={visibleContent}
             disabled={!usable}
             aria-describedby={hasNotice ? noticeId : undefined}
@@ -455,7 +455,7 @@ export function Composer({
                 />
               </span>
             )}
-            {settings ? <div className="agent-composer__settings">{settings}</div> : null}
+            {settings?.(statusSlot)}
             {steering && onSteeringModeChange !== undefined ? (
               <SteeringModePicker value={steeringMode} onChange={onSteeringModeChange} />
             ) : null}
@@ -484,6 +484,7 @@ export function Composer({
               </div>
             ) : (
               <ResponseStop
+                statusSlot={statusSlot}
                 control={stopControl}
                 shortcut={stopControl.enabled && inputFocused && !inputComposing && !commands.open}
               />

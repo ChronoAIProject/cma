@@ -36,8 +36,7 @@ async function pendingWrite() {
     </QueryAuthorityEpoch>
   );
   const view = render(draw());
-  fireEvent.click(await screen.findByRole('button', { name: /^Agent settings:/ }));
-  fireEvent.click(screen.getByRole('button', { name: 'Permission mode' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Permission mode' }));
   fireEvent.click(screen.getByRole('menuitemradio', { name: 'Guarded' }));
   fireEvent.click(screen.getByRole('button', { name: 'Apply settings' }));
   await waitFor(() => expect(update).toHaveBeenCalledOnce());

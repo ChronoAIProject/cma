@@ -1,4 +1,5 @@
 import { useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Button } from '../ui/Button';
 import { IconStopFill16 } from '../ui/icons';
 import type { ResponseControlAvailability } from './controlReadiness';
@@ -92,9 +93,11 @@ export function useResponseStop({
 export function ResponseStop({
   control,
   shortcut,
+  statusSlot,
 }: {
   control: ReturnType<typeof useResponseStop>;
   shortcut: boolean;
+  statusSlot?: HTMLDivElement | null;
 }) {
   const id = useId();
   const scopeId = `${id}-scope`;
@@ -104,28 +107,33 @@ export function ResponseStop({
     (control.inProgress || control.notice === 'Checking Stop request…');
   const description = [hint && id, control.enabled && scopeId].filter(Boolean).join(' ');
   const action = shortcut ? 'Stop response (Esc)' : 'Stop response';
+  const feedback = (
+    <>
+      {hint ? (
+        <span
+          id={id}
+          className={hiddenHint || !control.notice ? 'sr-only' : 'agent-composer__stop-hint'}
+          role={control.notice && !hiddenHint ? 'status' : undefined}
+        >
+          {hint}
+        </span>
+      ) : null}
+      {control.onCheckStatus ? (
+        <Button size="sm" onClick={control.onCheckStatus}>
+          Check status
+        </Button>
+      ) : null}
+    </>
+  );
   return (
     <>
       {control.enabled ? (
-        <span className="agent-composer__stop-scope" id={scopeId}>
+        <span className="sr-only" id={scopeId}>
           {RESPONSE_STOP_COMMAND_NOTICE}
         </span>
       ) : null}
+      {statusSlot ? createPortal(feedback, statusSlot) : feedback}
       <div className="agent-composer__actions">
-        {hint ? (
-          <span
-            id={id}
-            className={hiddenHint || !control.notice ? 'sr-only' : 'agent-composer__stop-hint'}
-            role={control.notice && !hiddenHint ? 'status' : undefined}
-          >
-            {hint}
-          </span>
-        ) : null}
-        {control.onCheckStatus ? (
-          <Button size="sm" onClick={control.onCheckStatus}>
-            Check status
-          </Button>
-        ) : null}
         <Button
           placement="agent-composer__submit agent-composer__submit--stop"
           variant="primary"

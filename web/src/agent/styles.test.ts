@@ -20,7 +20,7 @@ function declaration(rules: CSSRuleList, selector: string): CSSStyleDeclaration 
 }
 
 describe('conversation geometry with readable labels', () => {
-  it('draws the composer as one rounded box whose draft grows to a cap and scrolls', () => {
+  it('draws the composer as one rounded box with a fixed-height scrolling draft', () => {
     const rules = sheet('Composer.css');
     const box = declaration(rules, '.agent-composer__box');
     expect(box.getPropertyValue('border-radius')).toBe('18px');
@@ -28,8 +28,8 @@ describe('conversation geometry with readable labels', () => {
     expect(box.getPropertyValue('background')).toBe('var(--dsw-specific-menu)');
     expect(box.getPropertyValue('box-shadow')).toBe('var(--dsw-shadow-lv1), var(--dsw-shadow-lv3)');
     const field = declaration(rules, '.agent-composer textarea');
-    expect(field.getPropertyValue('min-height')).toBe('48px');
-    expect(field.getPropertyValue('max-height')).toBe('min(240px, 40dvh)');
+    expect(field.getPropertyValue('height')).toBe('72px');
+    expect(field.getPropertyValue('resize')).toBe('none');
     expect(field.getPropertyValue('overflow-y')).toBe('auto');
     expect(field.getPropertyValue('padding')).toBe('12px var(--space-4) 6px');
     expect(field.getPropertyValue('font-size')).toBe('15px');
@@ -39,8 +39,8 @@ describe('conversation geometry with readable labels', () => {
     ).toBe('var(--dsw-alias-label-caption)');
     const controls = declaration(rules, '.agent-composer__controls');
     expect(controls.getPropertyValue('display')).toBe('flex');
-    expect(controls.getPropertyValue('flex-wrap')).toBe('wrap');
-    expect(declaration(rules, '.agent-composer__stop-scope').getPropertyValue('order')).toBe('-1');
+    expect(controls.getPropertyValue('height')).toBe('44px');
+    expect(controls.getPropertyValue('flex-wrap') || 'nowrap').toBe('nowrap');
   });
 
   it('uses 34px action circles with 44px mobile targets and a neutral empty state', () => {

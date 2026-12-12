@@ -8,6 +8,7 @@ import type { AgentResourceState } from './controller';
 import type { AgentSurfaceProps } from './AgentSurfaceProps';
 import { Composer } from './Composer';
 import { SessionSettings } from './SessionSettings';
+import { composerUsage } from './usage';
 import { settingsApplyBlock } from './settingsApplyBlock';
 import { modelCatalogReady } from './modelReadiness';
 import { useMessageFeedback } from './useMessageFeedback';
@@ -416,17 +417,20 @@ export function ActiveAgentSurface({
             editorRef={editing.editorRef}
             suggestionScope={suggestions?.id}
             settings={
-              readOnly ? undefined : (
-                <SessionSettings
-                  usage={conversation?.usage}
-                  key={`settings:${viewerId}:${agentId}`}
-                  agentId={agentId}
-                  viewerId={viewerId}
-                  active={!accessUncertain}
-                  runtimeReady={modelCatalogReady(detail, observed, state.sandboxEvents)}
-                  applyBlockedBy={settingsApplyBlock(status, running, settingsPending)}
-                />
-              )
+              readOnly
+                ? undefined
+                : (statusSlot) => (
+                    <SessionSettings
+                      statusSlot={statusSlot}
+                      usage={composerUsage(conversation)}
+                      key={`settings:${viewerId}:${agentId}`}
+                      agentId={agentId}
+                      viewerId={viewerId}
+                      active={!accessUncertain}
+                      runtimeReady={modelCatalogReady(detail, observed, state.sandboxEvents)}
+                      applyBlockedBy={settingsApplyBlock(status, running, settingsPending)}
+                    />
+                  )
             }
             steeringMode={steeringMode}
             onSteeringModeChange={state.v2 === undefined ? undefined : setSteeringMode}

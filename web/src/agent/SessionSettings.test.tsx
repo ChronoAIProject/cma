@@ -1,11 +1,13 @@
 import { chooseOptionValue } from '../test/select';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../api/context';
 import { agentClient } from '../test/agent';
 import { SessionSettings } from './SessionSettings';
 import { AgentSettingsError } from '../api/rest/agentSettings';
+
+afterEach(() => vi.useRealTimers());
 
 const defaults = {
   model: 'gpt-6',
@@ -18,19 +20,14 @@ const catalog = async () => [
   { id: 'gpt-6-updated', label: 'Updated model', available: true },
 ];
 
-async function expandSettings() {
-  const summary = await screen.findByRole('button', { name: /^Agent settings:/ });
-  if (summary.getAttribute('aria-expanded') === 'false') fireEvent.click(summary);
-}
-
 const chip = () => screen.getByRole('button', { name: /^Model and reasoning effort/ });
 const card = () => screen.getByRole('dialog', { name: 'Model and reasoning effort' });
 const slider = () => within(card()).getByRole('slider', { name: 'Reasoning effort' });
-const model = () => within(card()).getByRole('button', { name: 'Model' });
+const model = (name: string) => within(card()).getByRole('radio', { name });
 
 async function openCard(user: UserEvent) {
   if (screen.queryByRole('dialog', { name: 'Model and reasoning effort' }) === null)
-    await user.click(chip());
+    await user.click(await screen.findByRole('button', { name: /^Model and reasoning effort:/ }));
   return card();
 }
 
@@ -72,10 +69,9 @@ it('loads actual settings and retains the same update body and key after an unce
       }),
     ),
   );
-  await expandSettings();
   expect(
-    await screen.findByRole('button', { name: 'Model and reasoning effort: GPT-6, High' }),
-  ).toHaveTextContent('GPT-6 High');
+    await screen.findByRole('button', { name: 'Model and reasoning effort: gpt-6, High' }),
+  ).toHaveTextContent('gpt-6 High');
   expect(screen.getByRole('button', { name: 'Permission mode' })).toHaveTextContent('Autonomous');
   expect(screen.queryByRole('button', { name: 'Apply settings' })).not.toBeInTheDocument();
   await chooseEffort(user, 'Medium');
@@ -83,7 +79,7 @@ it('loads actual settings and retains the same update body and key after an unce
   await user.click(screen.getByRole('button', { name: 'Apply settings' }));
   await screen.findByText('The update outcome is unconfirmed. Retry the same request to check it.');
   await openCard(user);
-  expect(model()).toBeDisabled();
+  expect(within(card()).getByRole('radio', { checked: true })).toBeDisabled();
   expect(slider()).toHaveAttribute('aria-disabled', 'true');
   expect(screen.getByRole('button', { name: 'Permission mode' })).toBeDisabled();
   await user.click(screen.getByRole('button', { name: 'Retry settings update' }));
@@ -91,7 +87,7 @@ it('loads actual settings and retains the same update body and key after an unce
   expect(update.mock.calls[1]?.[1]).toEqual(update.mock.calls[0]?.[1]);
   expect(update.mock.calls[1]?.[2].idempotencyKey).toBe(update.mock.calls[0]?.[2].idempotencyKey);
   await openCard(user);
-  expect(model()).toBeEnabled();
+  expect(await within(card()).findByRole('radio', { name: 'GPT-6' })).toBeEnabled();
 });
 
 it('does not offer an apply operation while a turn is active', async () => {
@@ -107,7 +103,6 @@ it('does not offer an apply operation while a turn is active', async () => {
       true,
     ),
   );
-  await expandSettings();
   await chooseEffort(user, 'Low');
   expect(screen.getByRole('button', { name: 'Apply settings' })).toBeDisabled();
   expect(
@@ -116,7 +111,7 @@ it('does not offer an apply operation while a turn is active', async () => {
   expect(update).not.toHaveBeenCalled();
 });
 
-it('closes the checked model choice without editing the confirmed settings', async () => {
+it('selects the checked model without editing the confirmed settings', async () => {
   const user = userEvent.setup();
   const update = vi.fn().mockResolvedValue(defaults);
   render(
@@ -128,13 +123,12 @@ it('closes the checked model choice without editing the confirmed settings', asy
       }),
     ),
   );
-  await expandSettings();
   await chooseEffort(user, 'High');
   await user.click(screen.getByRole('button', { name: 'Apply settings' }));
   await screen.findByText('Settings applied to this Agent.');
   await openCard(user);
-  await chooseOptionValue(user, model(), defaults.model);
-  expect(model()).toHaveAttribute('aria-expanded', 'false');
+  await user.click(model('GPT-6'));
+  expect(model('GPT-6')).toBeChecked();
   expect(slider()).toHaveAttribute('aria-valuetext', 'High');
   expect(screen.getByRole('status').textContent).toBe('Settings applied to this Agent.');
   expect(screen.queryByRole('button', { name: 'Apply settings' })).not.toBeInTheDocument();
@@ -156,15 +150,14 @@ it('allows correction after a definitive rejection without replaying its command
       }),
     ),
   );
-  await expandSettings();
   await openCard(user);
-  await chooseOptionValue(user, model(), 'invalid');
+  await user.click(await within(card()).findByRole('radio', { name: 'Retired model' }));
   expect(chip()).toHaveTextContent('Retired model High');
   await user.click(screen.getByRole('button', { name: 'Apply settings' }));
   await screen.findByText('The update was rejected. Check your changes, then try again.');
   await openCard(user);
-  expect(model()).toBeEnabled();
-  await chooseOptionValue(user, model(), 'gpt-6-updated');
+  expect(await within(card()).findByRole('radio', { name: 'GPT-6' })).toBeEnabled();
+  await user.click(await within(card()).findByRole('radio', { name: 'Updated model' }));
   await user.click(screen.getByRole('button', { name: 'Apply settings' }));
   await screen.findByText('Settings applied to this Agent.');
   expect(update.mock.calls[1]?.[2].idempotencyKey).not.toBe(
@@ -188,11 +181,10 @@ it('waits for runtime confirmation when the server reports pending settings', as
     ),
   );
   await act(() => vi.advanceTimersByTimeAsync(0));
-  fireEvent.click(screen.getByRole('button', { name: /^Agent settings:/ }));
   expect(screen.getByText('Waiting for the runtime to confirm these settings.')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Permission mode' })).toBeDisabled();
   fireEvent.click(chip());
-  expect(model()).toBeDisabled();
+  expect(within(card()).getByRole('radio', { checked: true })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Permission mode' })).toHaveAccessibleDescription(
     'Selected mode is Autonomous. Settings confirmation is pending.',
   );
@@ -201,8 +193,7 @@ it('waits for runtime confirmation when the server reports pending settings', as
   expect(
     screen.queryByText('Waiting for the runtime to confirm these settings.'),
   ).not.toBeInTheDocument();
-  expect(model()).toBeEnabled();
-  vi.useRealTimers();
+  expect(within(card()).getByRole('radio', { name: 'GPT-6' })).toBeEnabled();
 });
 
 it('loads the scoped model catalog, preserves an unavailable current model, and never invents choices', async () => {
@@ -220,19 +211,15 @@ it('loads the scoped model catalog, preserves an unavailable current model, and 
       }),
     ),
   );
-  await expandSettings();
   await openCard(user);
   await within(card()).findByText('Catalog unavailable');
-  expect(model()).toBeDisabled();
+  expect(within(card()).getByRole('radio', { checked: true })).toBeDisabled();
   await user.click(within(card()).getByRole('button', { name: 'Retry models' }));
-  await user.click(model());
-  expect(
-    await screen.findByRole('menuitemradio', {
-      name: /gpt-6 Current model is not in the available catalog/,
-    }),
-  ).toHaveAttribute('aria-disabled', 'true');
-  await user.click(screen.getByRole('menuitemradio', { name: 'Available model' }));
-  expect(model()).toHaveTextContent('Available model');
+  const missing = model('gpt-6');
+  expect(missing).toBeDisabled();
+  expect(missing).toHaveAccessibleDescription('Current model is not in the available catalog.');
+  await user.click(model('Available model'));
+  expect(model('Available model')).toBeChecked();
   expect(chip()).toHaveTextContent('Available model High');
 });
 
@@ -256,21 +243,13 @@ it('distinguishes look-alike model labels and applies the selected catalog ID', 
       }),
     ),
   );
-  await expandSettings();
   await openCard(user);
   expect(chip()).toHaveTextContent('GPT-6 (Astra) · gpt-6-astra High');
-  await user.click(model());
-  expect(
-    screen.getByRole('menuitemradio', { name: 'GPT-6 (Astra) · gpt-6-astra' }),
-  ).toHaveAttribute('aria-checked', 'true');
-  expect(
-    screen.getByRole('menuitemradio', { name: 'GPT-6 Astra · gpt-6-astra-preview' }),
-  ).toBeVisible();
-  expect(screen.getByRole('menuitemradio', { name: 'GPT-5.6 Sol · gpt-5.6-sol' })).toBeVisible();
-  expect(screen.getByRole('menuitemradio', { name: 'GPT-6' })).toBeVisible();
-  await user.click(
-    screen.getByRole('menuitemradio', { name: 'GPT-5.6 (Sol) · gpt-5.6-sol-preview' }),
-  );
+  expect(model('GPT-6 (Astra) · gpt-6-astra')).toBeChecked();
+  expect(model('GPT-6 Astra · gpt-6-astra-preview')).toBeVisible();
+  expect(model('GPT-5.6 Sol · gpt-5.6-sol')).toBeVisible();
+  expect(model('GPT-6')).toBeVisible();
+  await user.click(model('GPT-5.6 (Sol) · gpt-5.6-sol-preview'));
   expect(chip()).toHaveTextContent('GPT-5.6 (Sol) · gpt-5.6-sol-preview High');
   await user.click(screen.getByRole('button', { name: 'Apply settings' }));
   await screen.findByText('Settings applied to this Agent.');
@@ -292,17 +271,14 @@ it('keeps retained runtime models disabled while applying reasoning changes to t
       }),
     ),
   );
-  await expandSettings();
   await openCard(user);
   await within(card()).findByText(/Model changes are unavailable for this Agent/);
-  expect(model()).toHaveTextContent('GPT-6');
-  await user.click(model());
-  const unsupported = screen.getByRole('menuitemradio', {
-    name: /GPT-6 Astra This Agent cannot select/,
-  });
-  expect(unsupported).toHaveAttribute('aria-disabled', 'true');
+  expect(model('GPT-6')).toBeChecked();
+  const unsupported = model('GPT-6 Astra');
+  expect(unsupported).toBeDisabled();
+  expect(unsupported).toHaveAccessibleDescription('This Agent cannot select this model yet.');
   await user.click(unsupported);
-  expect(model()).toHaveTextContent('GPT-6');
+  expect(model('GPT-6')).toBeChecked();
   await user.keyboard('{Escape}');
   await chooseEffort(user, 'Medium');
   expect(screen.getByRole('button', { name: 'Permission mode' })).toBeEnabled();
@@ -324,13 +300,12 @@ it('refreshes capability after a turn and preserves reasoning edits when a model
     updateAgentSettings: update,
   });
   const { rerender } = render(draw(client));
-  await expandSettings();
   await openCard(user);
-  await chooseOptionValue(user, model(), 'gpt-6-astra');
+  await user.click(await within(card()).findByRole('radio', { name: 'GPT-6 Astra' }));
   await chooseEffort(user, 'Medium');
   rerender(draw(client, true));
   await within(card()).findByText(/Model changes are unavailable for this Agent/);
-  expect(model()).toHaveTextContent('gpt-6');
+  expect(model('gpt-6')).toBeChecked();
   expect(chip()).toHaveTextContent('gpt-6 Medium');
   rerender(draw(client, false));
   await within(card()).findByText(/Model changes are unavailable for this Agent/);
@@ -351,9 +326,8 @@ it('describes both permission modes before applying the selected wire value', as
       }),
     ),
   );
-  await expandSettings();
   const actor = userEvent.setup();
-  const permission = screen.getByRole('button', { name: 'Permission mode' });
+  const permission = await screen.findByRole('button', { name: 'Permission mode' });
   expect(permission).toHaveAccessibleDescription(/^Current mode.*Autonomous/);
   await actor.click(permission);
   const options = within(screen.getByRole('menu', { name: 'Permission mode' }));
@@ -386,8 +360,7 @@ it('operates the effort slider from the keyboard and announces each stop by name
       }),
     ),
   );
-  await expandSettings();
-  await user.click(chip());
+  await openCard(user);
   // Opening the card puts focus on the slider, which starts at the Agent's effort.
   expect(slider()).toHaveFocus();
   expect(slider()).toHaveAttribute('aria-valuetext', 'High');
@@ -422,8 +395,7 @@ it('snaps a press on the track to the nearest stop', async () => {
       }),
     ),
   );
-  await expandSettings();
-  await user.click(chip());
+  await openCard(user);
   vi.spyOn(slider(), 'getBoundingClientRect').mockReturnValue(
     DOMRect.fromRect({ x: 100, y: 0, width: 200, height: 20 }),
   );
@@ -445,11 +417,10 @@ it('resets model and effort to the confirmed settings, and is unavailable when t
       }),
     ),
   );
-  await expandSettings();
   await openCard(user);
   const reset = within(card()).getByRole('button', { name: 'Reset to current settings' });
   expect(reset).toBeDisabled();
-  await chooseOptionValue(user, model(), 'gpt-6-updated');
+  await user.click(await within(card()).findByRole('radio', { name: 'Updated model' }));
   await chooseEffort(user, 'Low');
   expect(chip()).toHaveTextContent('Updated model Low');
   expect(reset).toBeEnabled();
@@ -459,7 +430,7 @@ it('resets model and effort to the confirmed settings, and is unavailable when t
   expect(screen.queryByRole('button', { name: 'Apply settings' })).not.toBeInTheDocument();
 });
 
-it('closes the card with Escape or an outside press, and Escape in the model list closes only the list', async () => {
+it('closes the dialog with one Escape from a model radio or an outside press', async () => {
   const user = userEvent.setup();
   render(
     <>
@@ -473,14 +444,9 @@ it('closes the card with Escape or an outside press, and Escape in the model lis
       <p>Conversation</p>
     </>,
   );
-  await expandSettings();
   await openCard(user);
   expect(chip()).toHaveAttribute('aria-expanded', 'true');
-  await user.click(model());
-  expect(screen.getByRole('menu', { name: 'Model' })).toBeInTheDocument();
-  await user.keyboard('{Escape}');
-  expect(screen.queryByRole('menu', { name: 'Model' })).not.toBeInTheDocument();
-  expect(card()).toBeInTheDocument();
+  await user.click(model('GPT-6'));
   await user.keyboard('{Escape}');
   expect(
     screen.queryByRole('dialog', { name: 'Model and reasoning effort' }),
