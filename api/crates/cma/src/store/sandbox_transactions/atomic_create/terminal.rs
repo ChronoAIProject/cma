@@ -14,13 +14,14 @@ use crate::store::sandbox_mongo::{
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_am_mongo_primitives::guarded::{
-    check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError, TransitionOutcome,
+    check_fence, lifecycle_admission_filter, transition_with_fence_where, FenceCheck,
+    GuardedWriteError, TransitionOutcome,
 };
 use layer2_core::sandbox::agent_io::{CommandFailure, CommandFailureCode};
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::{
-    AgentOrigin, AgentStatus, Sandbox, SandboxOrigin, SandboxStatus, SandboxStoreError,
-    TypedFailure, WorkspaceStatus, WorktreeStatus,
+    AgentLogEntry, AgentLogKind, AgentOrigin, AgentStatus, Sandbox, SandboxEventKind,
+    SandboxOrigin, SandboxStatus, SandboxStoreError, TypedFailure, WorkspaceStatus, WorktreeStatus,
 };
 use mongodb::{
     bson::{doc, Document},
@@ -249,7 +250,7 @@ impl MongoSandboxStore {
             replay::verify_rollback_home(&persisted, parent, &failed, ctx, detached_home.as_ref())
                 .map_err(ApplyError::Domain)?;
             if let Some(startup) = startup.as_ref() {
-                fail_create_startup(
+                Box::pin(fail_create_startup(
                     self,
                     &mut session,
                     parent,
@@ -257,7 +258,17 @@ impl MongoSandboxStore {
                     startup,
                     &failure,
                     &command_failure,
-                )
+                ))
+                .await?;
+            } else if matches!(parent.origin, SandboxOrigin::Lifecycle { .. }) {
+                Box::pin(fail_cold_reservation(
+                    self,
+                    &mut session,
+                    &persisted,
+                    parent,
+                    &failure,
+                    &command_failure,
+                ))
                 .await?;
             }
             record_create_rollback_debts(
@@ -332,6 +343,10 @@ struct StartupFailureReceipt<'a> {
     failure: &'a CommandFailure,
 }
 
+#[path = "terminal/children.rs"]
+mod children;
+use children::{fail_agent, fail_cold_reservation};
+
 async fn fail_create_startup(
     store: &MongoSandboxStore,
     session: &mut ClientSession,
@@ -345,7 +360,6 @@ async fn fail_create_startup(
     let corrupt = |error: &dyn std::fmt::Display| {
         ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string()))
     };
-    let lease = startup.agent_guard(parent)?;
     let agent = &startup.agent;
     let workspace_row =
         startup_row(&store.workspaces, agent.workspace_id.as_str(), session).await?;
@@ -391,14 +405,6 @@ async fn fail_create_startup(
         .map_err(ApplyError::Domain)?;
     let worktree_fields = crate::store::worktrees::worktree_replacement_fields(&worktree)
         .map_err(ApplyError::Domain)?;
-    let mut agent = agent.clone();
-    agent.work.settle(command_failure.at.clone());
-    agent
-        .transition(AgentStatus::Failed, command_failure.at.clone(), None)
-        .map_err(|error| corrupt(&error))?;
-    agent.failure = Some(failure.clone());
-    let fields =
-        crate::store::agents::agent_replacement_fields(&agent).map_err(ApplyError::Domain)?;
     for (collection, row, fence, lease, status, fields) in [
         (
             &store.workspaces,
@@ -415,14 +421,6 @@ async fn fail_create_startup(
             child_lease,
             "creating",
             worktree_fields,
-        ),
-        (
-            &store.agents,
-            &current,
-            startup.lease.op_fence,
-            &lease,
-            "starting",
-            fields,
         ),
     ] {
         let id = row.get_str("_id").map_err(|error| corrupt(&error))?;
@@ -445,24 +443,7 @@ async fn fail_create_startup(
             return Err(conflict());
         }
     }
-    if let Some(receipt) = startup.receipt.as_ref() {
-        store
-            .settle_startup_failure(
-                session,
-                startup.lease.op_fence,
-                receipt,
-                startup.hold.as_deref(),
-                command_failure,
-            )
-            .await
-            .map_err(|error| match error {
-                crate::store::agent_commands::ApplyError::Driver(error) => {
-                    ApplyError::Driver(error)
-                }
-                crate::store::agent_commands::ApplyError::Domain(_) => conflict(),
-            })?;
-    }
-    Ok(())
+    fail_agent(store, session, parent, startup, failure, command_failure).await
 }
 
 async fn startup_row(
