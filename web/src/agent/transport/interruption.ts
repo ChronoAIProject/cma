@@ -1,4 +1,5 @@
 import { ApiError } from '@cma/client';
+import type { AgentResourceState } from '../controllerTypes';
 import type { ConversationState } from '../model';
 import type { AgentV2Session } from './client';
 import type { InterruptionRecord } from './interruptionJournal';
@@ -11,6 +12,22 @@ export class InterruptionNotSubmittedError extends Error {
     });
     this.name = 'InterruptionNotSubmittedError';
   }
+}
+
+export function confirmOrdinaryInput(
+  original: Extract<AgentResourceState, { status: 'ready' }>,
+  current: AgentResourceState,
+  onOrdinaryInput?: () => void,
+) {
+  if (
+    current.status !== 'ready' ||
+    current.v2 !== original.v2 ||
+    current.conversation.latestTurnId !== original.conversation.activeRunId
+  )
+    throw new InterruptionNotSubmittedError(
+      new Error('The turn changed. Review the conversation before sending your draft.'),
+    );
+  onOrdinaryInput?.();
 }
 
 export async function submitV2Interruption(
