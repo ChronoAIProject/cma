@@ -304,8 +304,24 @@ impl AgentOperationService {
         admitted: Option<&super::agent_io::AdmittedAgentCommand>,
     ) -> Result<AgentOperationReceipt, AgentOperationError> {
         self.require_owner_authority(caller)?;
+        // The first bind validates the issuing snapshot in the transaction.
+        // A conflict must fetch a new snapshot. The writer always reauthorizes.
+        let mut issued = admitted.and_then(|command| {
+            let (agent, parent) = self
+                .execution_authority
+                .as_ref()?
+                .interrupt_readiness_target(&command.receipt.envelope)?;
+            (agent.id == *id
+                && agent.requested_stop_reason.is_none()
+                && command.target_turn.is_some()
+                && command.target_turn == agent.conversation.active_turn)
+                .then_some((agent, parent))
+        });
         for _ in 0..MAX_OPERATION_COMMIT_RETRIES {
-            let (current, parent_snapshot) = self.owned_agent(caller, id).await?;
+            let (current, parent_snapshot) = match issued.take() {
+                Some((agent, parent)) => (agent.clone(), Some(parent.clone())),
+                None => self.owned_agent(caller, id).await?,
+            };
             require_granted(
                 &current,
                 [
