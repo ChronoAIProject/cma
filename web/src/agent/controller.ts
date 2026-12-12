@@ -459,7 +459,14 @@ export function useAgentController(
     progressObservation,
     setupAuthority,
     pending,
-    initialSendPending: pending === 'send' && initialSend,
+    initialSendPending: pending === 'send' && initialSend === 'send',
+    stopRequest:
+      pending === 'send' &&
+      typeof initialSend === 'object' &&
+      initialSend.responseId === responseTarget?.responseId &&
+      initialSend.turnSequence === responseTarget.turnSequence
+        ? 'stopping'
+        : controlStatus.stopRequest,
     actionError: actionError ?? streamError,
     streamError,
     reload,

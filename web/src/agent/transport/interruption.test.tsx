@@ -11,8 +11,8 @@ afterEach(() => {
   vi.restoreAllMocks();
   sessionStorage.clear();
 });
-function activeHarness(storage?: Storage) {
-  const h = harness(storage);
+function activeHarness(storage?: Storage, recovery?: Parameters<typeof harness>[1]) {
+  const h = harness(storage, recovery);
   h.snapshot.mockImplementation(async () =>
     json(page([item(1, { type: 'turn_started', turn_sequence: 1 }, binding)], 1)),
   );
@@ -83,6 +83,54 @@ it('recovers the exact old target and new message after reload while another tur
   second.unmount();
 });
 
+function conflict(code = 'response_control_conflict') {
+  return json(
+    { error: { type: 'invalid_request_error', code, message: 'Conflict', param: null } },
+    409,
+  );
+}
+
+it.each(['lost receipt', 'conflict', 'busy'] as const)(
+  'recovers %s for the exact interruption without sending ordinary input',
+  async (reason) => {
+    const h = activeHarness(sessionStorage, { enabled: true, delay: () => 0 });
+    if (reason === 'lost receipt') h.interrupt.mockRejectedValueOnce(new TypeError('network'));
+    else if (reason === 'conflict') h.interrupt.mockResolvedValueOnce(conflict());
+    else
+      h.interrupt.mockResolvedValueOnce(
+        json(
+          {
+            error: {
+              type: 'server_error',
+              code: 'response_control_busy',
+              message: 'Busy',
+              param: null,
+            },
+          },
+          503,
+        ),
+      );
+    const view = renderHook(() => useAgentController(h.client, 'agt_1'));
+    await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
+    const accepted = vi.fn();
+    await act(() => view.result.current.interruptWithMessage!('Continue', accepted));
+    expect(h.interrupt).toHaveBeenCalledTimes(2);
+    const [target, first] = h.interrupt.mock.calls[0]!;
+    const [again, second] = h.interrupt.mock.calls[1]!;
+    expect(again).toBe(target);
+    expect(second?.body).toEqual(first?.body);
+    const key = (init?: RequestInit) => new Headers(init?.headers).get('idempotency-key');
+    expect(key(first)).toBeTruthy();
+    expect(key(second)).toBe(key(first));
+    expect(accepted).toHaveBeenCalledOnce();
+    expect(h.observe).toHaveBeenCalledOnce();
+    expect(h.post).not.toHaveBeenCalled();
+    expect(view.result.current.pendingControl).toBe(false);
+    expect(view.result.current.actionError).toBeUndefined();
+    view.unmount();
+  },
+);
+
 it.each([
   { code: 'response_control_conflict', status: 409, retained: true },
   { code: 'invalid_interrupt_request', status: 422, retained: false },
@@ -91,6 +139,7 @@ it.each([
   'keeps uncertainty and releases only a definitive no-admission refusal: $code',
   async ({ code, status, retained }) => {
     const h = activeHarness();
+    if (retained) h.interrupt.mockResolvedValueOnce(conflict());
     h.interrupt.mockResolvedValueOnce(
       json(
         {
@@ -113,8 +162,9 @@ it.each([
     expect(result.current.pendingControl).toBe(retained);
     expect(refused).toHaveBeenCalledTimes(retained ? 0 : 1);
     if (retained) {
+      expect(h.interrupt).toHaveBeenCalledTimes(2);
       await act(() => result.current.recoverPending!());
-      expect(h.interrupt.mock.calls[1]![1]!.body).toBe(h.interrupt.mock.calls[0]![1]!.body);
+      expect(h.interrupt.mock.calls[2]![1]!.body).toBe(h.interrupt.mock.calls[0]![1]!.body);
     }
     expect(h.post).not.toHaveBeenCalled();
     unmount();
@@ -243,15 +293,44 @@ it.each(['failed', 'cancelled'] as const)(
   },
 );
 
-it('hides successful interruption delivery without declaring the old turn completed', async () => {
+it('keeps Stop feedback on the initial turn from click until durable cancellation', async () => {
   const h = activeHarness();
+  const observed = deferred<Response>();
+  h.observe.mockReturnValueOnce(observed.promise);
   const { result, unmount } = renderHook(() => useAgentController(h.client, 'agt_1'));
-  await waitFor(() => expect(result.current.inputAvailability.allowed).toBe(true));
-  await act(() => result.current.interruptWithMessage!('New turn'));
+  await waitFor(() => expect(h.streaming).toBe(true));
+  let done!: Promise<void>;
+  act(() => {
+    done = result.current.interruptWithMessage!('New turn');
+  });
+  expect(result.current.stopRequest).toBe('stopping');
+  expect(h.interrupt).not.toHaveBeenCalled();
+  await act(async () => {
+    observed.resolve(json(observation()));
+    await done;
+  });
   await waitFor(() => expect(h.command).toHaveBeenCalledOnce());
+  expect(result.current.stopRequest).toBe('stopping');
   expect(result.current.controlNotice).toBeUndefined();
   expect(result.current.acceptedInterruptionMessage).toBe('New turn');
   expect(result.current.state).toMatchObject({ conversation: { activeRunId: '1' } });
+  await act(async () => {
+    h.durable(2, { type: 'turn_cancelled', turn_sequence: 1 });
+    h.durable(
+      3,
+      { type: 'turn_started', turn_sequence: 3 },
+      {
+        command_id: 'cmd_interrupted_next',
+        response_id: 'resp_interrupted_next',
+        turn_sequence: 3,
+      },
+    );
+  });
+  await waitFor(() =>
+    expect(result.current.state).toMatchObject({ conversation: { activeRunId: '3' } }),
+  );
+  expect(result.current.stopRequest).toBeUndefined();
+  expect(h.control).not.toHaveBeenCalled();
   expect(h.interrupt).toHaveBeenCalledOnce();
   unmount();
 });
@@ -321,12 +400,12 @@ it.each(['none', 'active', 'finished', 'during input authorization'] as const)(
     });
     const inputIdentity = deferred<string>();
     if (successor === 'during input authorization') {
-      h.currentUser.mockResolvedValueOnce('alice').mockReturnValueOnce(inputIdentity.promise);
+      h.currentUser.mockReturnValueOnce(inputIdentity.promise);
       h.currentUser.mockClear();
     }
     await act(async () => status.resolve(json({ ...observation(), target_active: false })));
     if (successor === 'during input authorization') {
-      await waitFor(() => expect(h.currentUser.mock.calls.length).toBeGreaterThanOrEqual(2));
+      await waitFor(() => expect(h.currentUser).toHaveBeenCalled());
       await act(async () => startNext());
       inputIdentity.resolve('alice');
     }

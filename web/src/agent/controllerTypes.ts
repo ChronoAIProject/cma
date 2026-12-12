@@ -46,6 +46,7 @@ export interface AgentController {
   readonly acceptedMessage?: string;
   readonly acceptedSteeringMessage?: string;
   readonly acceptedInterruptionMessage?: string;
+  readonly pendingInterruption?: boolean;
   readonly pendingControl?: boolean;
   readonly controlNotice?: string;
   readonly controlsUnavailable?: boolean;

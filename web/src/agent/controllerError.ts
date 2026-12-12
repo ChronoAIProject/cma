@@ -17,13 +17,18 @@ import {
 export const WORKSPACE_READ_RECONNECTING =
   'Workspace status is temporarily unavailable (HTTP 503). Reconnecting.';
 
+const expiredSignIn = 'Your sign-in has expired. Reload the page to sign in again.';
+const deniedAccess = 'You do not have access to this Agent.';
+
+export function isAgentAccessIssue(message: string | undefined) {
+  return message === expiredSignIn || message === deniedAccess;
+}
+
 function agentDetailReadMessage(error: unknown): string {
-  if (error instanceof ApiError && error.status === 401)
-    return 'Your sign-in has expired. Reload the page to sign in again.';
+  const access = accessIssue(error);
+  if (access) return access;
   if (error instanceof ApiError && error.status === 404)
     return 'This Agent is no longer available. Return to Agents to select another.';
-  if (error instanceof ApiError && error.status === 403)
-    return 'You do not have access to this Agent.';
   if (
     error instanceof WorkspaceReadUnavailable ||
     isIdentityChanged(error) ||
@@ -53,10 +58,32 @@ export function agentHistoryIssue(
   if (state.historyUnavailable) return 'Earlier activity could not be loaded. Retrying…';
 }
 
+function accessIssue(error: unknown): string | undefined {
+  if (!(error instanceof ApiError)) return;
+  if (error.status === 401) return expiredSignIn;
+  if (error.status === 403) return deniedAccess;
+}
+
 export function errorMessage(error: unknown): string {
   const approval = approvalBaselineMessage(error);
   if (approval !== undefined) return approval;
   if (isIdentityChanged(error)) return new IdentityChangedError().message;
+  const access = accessIssue(error);
+  if (access) return access;
+  if (error instanceof ApiError && error.code === 'response_control_conflict')
+    return 'We couldn’t confirm the action. Please try again.';
+  if (error instanceof ApiError && error.code === 'capability_unsupported')
+    return 'This Agent can’t interrupt the current task. You can queue your message instead.';
+  if (
+    error instanceof ApiError &&
+    ['invalid_interrupt_request', 'response_interrupt_not_admitted'].includes(error.code ?? '')
+  )
+    return 'Your message wasn’t sent. Please try again.';
+  if (
+    error instanceof ApiError &&
+    ['invalid_control_request', 'response_control_not_admitted'].includes(error.code ?? '')
+  )
+    return 'The action didn’t go through. Please try again.';
   if (error instanceof WorkspaceReadUnavailable) return `${error.message} Check again shortly.`;
   if (error instanceof ApiError && error.code === 'sandbox_checkpoint_in_progress')
     return 'Progress is being saved. Your input was not accepted. Try again after saving finishes.';

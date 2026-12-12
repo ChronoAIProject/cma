@@ -229,24 +229,24 @@ test('LOCAL: targeted control recovery retains its target and delivery leaves th
   const fixture = new LocalAgentV2();
   fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
   fixture.loseControl = true;
+  const retryStop = page.getByRole('button', { name: 'Try stopping again' });
   try {
     await open(page, fixture, baseURL!);
     await page.getByRole('button', { name: 'Stop response', exact: true }).click();
-    await expect(recover(page)).toBeEnabled();
+    await expect(retryStop).toBeEnabled();
     expect(fixture.writes).toHaveLength(1);
     await page.reload();
-    await expect(recover(page)).toBeEnabled();
+    await expect(retryStop).toBeEnabled();
     fixture.controlConflict = true;
-    await recover(page).click();
-    await expect(
-      page.getByRole('alert').filter({ hasText: 'Fresh observation changed' }),
-    ).toBeVisible();
-    await expect(recover(page)).toBeEnabled();
+    await retryStop.click();
+    await expect(page.getByText('Fresh observation changed')).toHaveCount(0);
+    await expect(page.getByText('The reply is still running.')).toBeVisible();
+    await expect(retryStop).toBeEnabled();
     expect(fixture.writes).toHaveLength(2);
     expect(fixture.writes[1]).toEqual(fixture.writes[0]);
     fixture.controlConflict = false;
-    await recover(page).click();
-    await expect(recover(page)).toHaveCount(0);
+    await retryStop.click();
+    await expect(retryStop).toHaveCount(0);
     await expect.poll(() => fixture.reads).toContain('/api/v2/commands/cmd_control');
     await expect(
       page.getByRole('status').filter({ hasText: 'Your response action was delivered.' }),

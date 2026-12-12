@@ -366,6 +366,6 @@ it('does not retry a control with the wrong target or hide its error', async () 
   const hook = renderHook(() => useControlStatus(h.session, undefined, unchangedIdentity).notice);
   await advance(60000);
   expect(h.command).toHaveBeenCalledTimes(1);
-  expect(hook.result.current).toContain('status is unavailable');
+  expect(hook.result.current).toContain('Reload the conversation');
   hook.unmount();
 });

@@ -11,7 +11,7 @@ import { stopStatusText } from './stopPresentation';
 
 const waiting = 'Stop is waiting to retry…';
 const retrying = 'Retrying Stop…';
-const ended = 'Stop could not be confirmed. Automatic retry has ended.';
+const ended = 'The reply is still running.';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -123,8 +123,10 @@ it('shows each phase of a busy follow-up Stop and offers original-request recove
   expect(status('Working')).toHaveLength(0);
   expect(status('Checking Stop request…')).toHaveLength(0);
   expect(screen.queryByRole('button', { name: 'Check status' })).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Recover pending request' })).toBeEnabled();
-  expect(screen.getByText('Recovery may resend the original Stop request.')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Try stopping again' })).toBeEnabled();
+  expect(
+    screen.queryByText('Recovery may resend the original Stop request.'),
+  ).not.toBeInTheDocument();
   expect(screen.queryByText('We can’t confirm this response action')).not.toBeInTheDocument();
   expect(screen.queryByText(/CMA had a problem/)).not.toBeInTheDocument();
   expect(h.command).not.toHaveBeenCalled();
@@ -146,9 +148,7 @@ it.each([1, 3])(
     expect(status(waiting)).toHaveLength(0);
     expect(status(retrying)).toHaveLength(0);
     expect(status('Stopping…')).toHaveLength(1);
-    expect(
-      screen.queryByRole('button', { name: 'Recover pending request' }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try stopping again' })).not.toBeInTheDocument();
     await act(async () => h.durable(turn + 1, { type: 'turn_cancelled', turn_sequence: turn }));
     expect(
       screen
@@ -173,11 +173,10 @@ it('reports ended when Retry-After exceeds the deadline and restores only uncert
   first.unmount();
   const second = mount();
   await act(async () => {});
-  expect(status(ended)).toHaveLength(0);
-  expect(status('Stop could not be confirmed. The reply is still running.')).toHaveLength(1);
+  expect(status(ended)).toHaveLength(1);
   expect(h.control).toHaveBeenCalledOnce();
   await act(async () =>
-    fireEvent.click(screen.getByRole('button', { name: 'Recover pending request' })),
+    fireEvent.click(screen.getByRole('button', { name: 'Try stopping again' })),
   );
   assertSamePost(h, 'resp_followup', 3);
   expect(status('Stopping…')).toHaveLength(1);
@@ -239,6 +238,6 @@ it('rechecks identity during backoff before attempting the original POST again',
 
 it('qualifies the outcome when the current reply observation cannot be confirmed', () => {
   expect(stopStatusText({ phase: 'needs-recovery', automaticRetryEnded: true }, false)).toBe(
-    'Stop could not be confirmed. Automatic retry has ended. The current reply status is unconfirmed.',
+    'We couldn’t confirm the reply stopped.',
   );
 });

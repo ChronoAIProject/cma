@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { AgentActionOptions } from './actionOptions';
+import type { ConversationState } from './model';
 import { useActionFailureReporter, type InputErrorOwner } from './actionError';
 import type { AgentCommand, ApprovalDecision, MessageAcceptance } from './controllerTypes';
 import { ApiError, type AnswerContext } from '@cma/client';
@@ -45,7 +46,7 @@ export function useAgentActions({
     errorMessage,
     setActionError,
   });
-  const [initialSend, setInitialSend] = useState(false);
+  const [initialSend, setInitialSend] = useState<'send' | ConversationState['responseBinding']>();
   const context = useMemo(
     () => ({
       agentId,
@@ -129,7 +130,13 @@ export function useAgentActions({
       actionAbortRef.current = controller;
       const approving = typeof approval !== 'string';
       actionKindRef.current = approving ? 'approval' : 'send';
-      setInitialSend(!approving && mode === 'send');
+      setInitialSend(
+        approving || mode === 'steer'
+          ? undefined
+          : mode === 'send'
+            ? 'send'
+            : current.conversation.responseBinding,
+      );
       setPending(approving ? 'approval' : 'send');
       setActionError(undefined);
       let accepted = false;
@@ -140,7 +147,7 @@ export function useAgentActions({
         if (session !== undefined) {
           const sendInput = async (text: string, fallbackTurn?: () => number) => {
             recoveringInput = session.journal.read()?.state === 'pending';
-            setInitialSend(!recoveringInput);
+            setInitialSend(recoveringInput ? undefined : 'send');
             const result = await session.send(
               text,
               (receipt) => {
@@ -229,7 +236,7 @@ export function useAgentActions({
           const previous = legacy.journal.legacySuggestion.read();
           const retained = legacy.journal.legacySuggestion.retain(approval, answerContext);
           if (previous?.state === 'pending') {
-            setInitialSend(false);
+            setInitialSend(undefined);
             const runId = await legacy.recoverLegacySuggestion(controller.signal);
             if (!runId) throw new Error('The original suggestion is still awaiting confirmation.');
             if (!controller.signal.aborted && currentContext.current === context)
@@ -331,7 +338,7 @@ export function useAgentActions({
         if (actionAbortRef.current === controller) {
           actionAbortRef.current = undefined;
           actionKindRef.current = undefined;
-          setInitialSend(false);
+          setInitialSend(undefined);
           setPending(undefined);
           setRequestRevision((value) => value + 1);
           if (session === undefined) setReplayRevision((value) => value + 1);
@@ -466,7 +473,7 @@ export function useAgentActions({
     const controller = new AbortController();
     actionAbortRef.current = controller;
     actionKindRef.current = 'send';
-    setInitialSend(false);
+    setInitialSend(undefined);
     setPending('send');
     setActionError(undefined);
     try {
