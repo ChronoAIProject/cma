@@ -267,11 +267,10 @@ fn proxy_router(
     model_proxy: bool,
     model_credit_required: bool,
 ) -> Router {
-    let client = proxy_client(reqwest::Client::builder());
     let state = ProxyState {
         target,
         credential,
-        client,
+        client: proxy_client(reqwest::Client::builder(), model_proxy),
         github_client: (!model_proxy).then(github_write::client),
         allowed_host,
         model_proxy,
@@ -280,8 +279,9 @@ fn proxy_router(
     Router::new().fallback(any(forward)).with_state(state)
 }
 
-fn proxy_client(builder: reqwest::ClientBuilder) -> reqwest::Client {
+fn proxy_client(builder: reqwest::ClientBuilder, model: bool) -> reqwest::Client {
     builder
+        .http2_initial_stream_window_size(model.then_some(crate::tool_proxy::STREAM_WINDOW))
         .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(600))
         .build()

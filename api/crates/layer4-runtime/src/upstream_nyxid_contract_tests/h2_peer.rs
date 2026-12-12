@@ -63,7 +63,7 @@ impl H2Peer {
             target: TargetBase::parse(&format!("{}/api/v1/proxy/s/chrono-llm-public", self.origin))
                 .unwrap(),
             credential,
-            client: proxy_client(builder.http2_prior_knowledge()),
+            client: proxy_client(builder.http2_prior_knowledge(), true),
             github_client: None,
             allowed_host: None,
             model_proxy: true,
