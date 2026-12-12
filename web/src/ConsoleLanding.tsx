@@ -11,7 +11,11 @@ import { TaskHome } from './create/TaskHome';
 import { WelcomeView } from './ConsoleViews';
 import type { TaskHomeOverview } from './create/TaskHomeLayout';
 
-type SupportSource = { readonly client: CmaWebClient };
+type SupportSource = {
+  readonly client: CmaWebClient;
+  readonly authEpoch: number;
+  readonly viewer: string;
+};
 type SupportReceipt = {
   readonly source: SupportSource;
   readonly support: TaskHomeChecks['support'];
@@ -61,7 +65,7 @@ export function useHomeAgentEntry({
   const policy = useTaskExperience(client, checkLanding ? user.id : undefined);
   // Remount only the reader on authority changes and keep the entry's focus.
   const source = useMemo(
-    () => (checkLanding ? { client } : undefined),
+    () => (checkLanding ? { client, authEpoch, viewer: user.id } : undefined),
     [authEpoch, checkLanding, client, user.id],
   );
   const [supportReceipt, setSupportReceipt] = useState<SupportReceipt>();
