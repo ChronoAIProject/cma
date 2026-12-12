@@ -1,5 +1,5 @@
 use super::{
-    AgentSandboxPools, NativePoolBinding, NativePoolClaim, NativePoolClaimRequest,
+    cleanup, AgentSandboxPools, NativePoolBinding, NativePoolClaim, NativePoolClaimRequest,
     NativePoolCleanup, NativePoolSpec, NativePoolStatus, Result,
 };
 use crate::HomeVolumeAttachment;
@@ -61,6 +61,10 @@ pub trait NativePoolControl: Send + Sync {
     async fn adopt_home(&self, original: &NativePoolClaim) -> Result<HomeVolumeAttachment>;
     async fn plan_cleanup(&self, original: &NativePoolCleanup) -> Result<NativePoolCleanup>;
     async fn cleanup(&self, original: &NativePoolCleanup) -> Result<()>;
+    /// Permanent release under the allocation fence, with a durably recorded plan.
+    async fn cleanup_permanent_home(&self, original: &NativePoolCleanup) -> Result<()> {
+        self.cleanup(original).await
+    }
     /// Whether Warm Pool v2 zero-LIST mode disables legacy fleet LIST endpoints.
     fn zero_list_enabled(&self) -> bool {
         false
@@ -150,5 +154,9 @@ impl NativePoolControl for AgentSandboxPools {
     }
     async fn cleanup(&self, original: &NativePoolCleanup) -> Result<()> {
         self.cleanup(original).await
+    }
+    async fn cleanup_permanent_home(&self, original: &NativePoolCleanup) -> Result<()> {
+        self.cleanup_home(original, cleanup::CleanupCause::PermanentRelease)
+            .await
     }
 }
