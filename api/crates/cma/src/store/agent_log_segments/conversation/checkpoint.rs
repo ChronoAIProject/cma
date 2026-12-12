@@ -2,7 +2,7 @@
 use super::*;
 use domain::{
     capacity_prefix,
-    checkpoint::{read, replay, replay_at_anchor, write, write_from_row, Authority},
+    checkpoint::{replay, replay_at_anchor, write, write_from_row, Authority},
 };
 use layer2_core::sandbox::{store::AgentMessageCheckpoint, AgentStatus, AgentUpdateOutcome};
 
@@ -95,13 +95,21 @@ pub(in crate::store) async fn apply(
         Authority::Capacity(proof) => Some(proof.as_ref()),
         _ => None,
     };
-    let row = scope
-        .find_one(&store.agents, doc! { "_id": current.id.as_str() })
-        .await
-        .map_err(ApplyError::Driver)?
-        .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
-    let actual_agent = read_agent(&row).map_err(ApplyError::Domain)?;
-    let actual = read(&row).map_err(ApplyError::Domain)?;
+    let reanchor = mutation.is_none()
+        && previous
+            .and_then(|value| value.reanchored(current))
+            .as_ref()
+            == Some(next);
+    let replay_authority =
+        (matches!(authority, Authority::Live) || capacity.is_some()).then(|| {
+            domain::publication::ReplayAuthority {
+                expected: mutation.map_or(current, |mutation| &mutation.agent),
+                capacity: capacity.is_some(),
+                repair_anchor: reanchor,
+            }
+        });
+    let (row, actual_agent, actual) =
+        super::read_and_fence_checkpoint(store, &current.id, replay_authority, next, scope).await?;
     if let Some(guard) = guard {
         if actual_agent != *current {
             return Err(ApplyError::Domain(SandboxStoreError::Conflict));
@@ -124,12 +132,7 @@ pub(in crate::store) async fn apply(
         Some(guard) => guard.project(agent).map_err(ApplyError::Domain),
         None => Ok(agent.clone()),
     };
-    if mutation.is_none()
-        && previous
-            .and_then(|value| value.reanchored(current))
-            .as_ref()
-            == Some(next)
-    {
+    if reanchor {
         if let Some(outcome) =
             replay_at_anchor(actual.as_ref(), next, true).map_err(ApplyError::Domain)?
         {

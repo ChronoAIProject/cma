@@ -157,12 +157,6 @@ async fn commit_inner(
         Some(mutation) => store.conversation_platform_guard(mutation).await,
         None => None,
     };
-    let reanchor = mutation.is_none()
-        && previous
-            .as_ref()
-            .and_then(|value| value.reanchored(&current))
-            .as_ref()
-            == Some(&next);
     if let Some(mutation) = &mutation {
         ensure_append_batch_size(mutation.agent_logs.len())?;
     }
@@ -206,15 +200,6 @@ async fn commit_inner(
                 return Err(SandboxStoreError::Unavailable(error.to_string()));
             }
         };
-        let capacity = match &authority {
-            Authority::Capacity(proof) => Some(proof),
-            _ => None,
-        };
-        let expected = (matches!(authority, Authority::Live) || capacity.is_some()).then(|| {
-            mutation
-                .as_ref()
-                .map_or(&current, |mutation| &mutation.agent)
-        });
         let previous_revision = mutation
             .as_ref()
             .map(|mutation| mutation.expected_agent_revision);
@@ -229,19 +214,6 @@ async fn commit_inner(
                 Err(error) => return Err(SandboxStoreError::Unavailable(error.to_string())),
             };
             let applied = box_future(|| async {
-                if let Some(expected) = expected {
-                    scoped::fence_checkpoint_replay(
-                        store,
-                        publication::ReplayAuthority {
-                            expected,
-                            capacity: capacity.is_some(),
-                            repair_anchor: reanchor,
-                        },
-                        &next,
-                        &mut scope,
-                    )
-                    .await?;
-                }
                 let result = scoped::checkpoint::apply(
                     store,
                     (&current, adoption.as_ref()),
@@ -328,9 +300,24 @@ async fn commit_inner(
                 let commit_error = error.to_string();
                 let unresolved = commit_error.clone();
                 let store = store.clone();
-                let capacity = capacity.cloned();
+                let capacity = match &authority {
+                    Authority::Capacity(proof) => Some(proof.clone()),
+                    _ => None,
+                };
                 let observed = commit_is_observed();
-                let expected = expected.cloned();
+                let expected =
+                    (matches!(authority, Authority::Live) || capacity.is_some()).then(|| {
+                        mutation
+                            .as_ref()
+                            .map_or(&current, |mutation| &mutation.agent)
+                            .clone()
+                    });
+                let reanchor = mutation.is_none()
+                    && previous
+                        .as_ref()
+                        .and_then(|value| value.reanchored(&current))
+                        .as_ref()
+                        == Some(&next);
                 let (confirmed, confirmed_at) =
                     wait_for_reconciliation("agent message commit", async move {
                         let confirmed = Box::pin(publication::reconcile_checkpoint(

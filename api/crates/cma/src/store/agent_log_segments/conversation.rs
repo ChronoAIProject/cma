@@ -22,7 +22,7 @@ use layer2_core::sandbox::{
     },
     Agent, AgentLogEntry, AgentStatus,
 };
-use mongodb::bson::doc;
+use mongodb::bson::{doc, Document};
 
 pub(in crate::store) mod adoption;
 pub(in crate::store) mod checkpoint;
@@ -53,33 +53,39 @@ pub(in crate::store) async fn fence_checkpoint_writer(
         .await
 }
 
-pub(in crate::store) async fn fence_checkpoint_replay(
+pub(in crate::store) async fn read_and_fence_checkpoint(
     store: &MongoSandboxStore,
-    authority: domain::publication::ReplayAuthority<'_>,
+    id: &layer2_core::AgentId,
+    authority: Option<domain::publication::ReplayAuthority<'_>>,
     next: &AgentMessageCheckpoint,
     scope: &mut TransactionScope<'_>,
-) -> Result<(), ApplyError> {
+) -> Result<(Document, Agent, Option<AgentMessageCheckpoint>), ApplyError> {
     let row = scope
-        .find_one(&store.agents, doc! {"_id": authority.expected.id.as_str()})
+        .find_one(&store.agents, doc! {"_id": id.as_str()})
         .await
         .map_err(ApplyError::Driver)?
         .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
-    let saved = domain::checkpoint::read(&row).map_err(ApplyError::Domain)?;
-    let Some(saved) = saved.filter(|receipt| receipt.update_id == next.update_id) else {
-        return Ok(());
-    };
+    let checkpoint = domain::checkpoint::read(&row).map_err(ApplyError::Domain)?;
     let actual = read_agent(&row).map_err(ApplyError::Domain)?;
-    domain::publication::require_checkpoint_replay(authority, &actual, &row, &saved, next)
-        .map_err(ApplyError::Domain)?;
-    // Write the observed Agent row so preemption and replay cannot both win.
-    domain::checkpoint::write_metadata(
-        store,
-        &actual,
-        &row,
-        doc! {"$inc": {"agent_message_replay_fence": 1_i64}},
-        scope.session(),
-    )
-    .await
+    if let (Some(authority), Some(saved)) = (
+        authority,
+        checkpoint
+            .as_ref()
+            .filter(|receipt| receipt.update_id == next.update_id),
+    ) {
+        domain::publication::require_checkpoint_replay(authority, &actual, &row, saved, next)
+            .map_err(ApplyError::Domain)?;
+        // A write to this Agent serializes a replay acknowledgement with preemption.
+        domain::checkpoint::write_metadata(
+            store,
+            &actual,
+            &row,
+            doc! {"$inc": {"agent_message_replay_fence": 1_i64}},
+            scope.session(),
+        )
+        .await?;
+    }
+    Ok((row, actual, checkpoint))
 }
 
 fn apply_legacy_boxed<'a>(

@@ -28,11 +28,19 @@ async fn checkpoint_publication_and_replay_each_fence_the_owner_once() {
             Some(mutation.clone()),
         )
     };
-    for _ in 0..2 {
+    for replay_fence in [None, Some(mongodb::bson::Bson::Int64(1))] {
         f.arm(0, &[], false);
         let result = authority.run(commit()).await.unwrap();
         let (_, commands) = f.clear().await;
         assert_eq!(result.unwrap(), next.outcome);
+        let row = f
+            .store
+            .agents
+            .find_one(doc! {"_id": agent.id.as_str()})
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.get("agent_message_replay_fence"), replay_fence.as_ref());
         for collection in [
             crate::store::agent_ownership::MEMBERS,
             crate::store::agent_ownership::OWNERS,
