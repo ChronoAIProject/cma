@@ -42,6 +42,7 @@ impl SandboxLifecycleAdmission {
         let command = match lease.op_kind {
             MajorOpKind::PauseSandbox => SandboxControl::Pause,
             MajorOpKind::ReviveSandbox => SandboxControl::Revive,
+            MajorOpKind::RetireSandbox => SandboxControl::Retire,
             _ => return None,
         };
         let SandboxControlStatus::Applied {
