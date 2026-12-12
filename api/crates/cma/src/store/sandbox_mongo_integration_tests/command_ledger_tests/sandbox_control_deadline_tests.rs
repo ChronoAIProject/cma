@@ -301,7 +301,7 @@ async fn queued_owner_control_blocks_inactivity_until_its_receipt_is_settled() {
         SandboxInactivityPauseRequest, SandboxMaintenanceOutcome, SandboxMaintenanceStore,
     };
     let (client, name) = database("sandbox_controls_inactivity").await;
-    let f = Fixture::new(&client, &name).await;
+    let (f, _) = Fixture::retained(&client, &name).await;
     let request = SandboxInactivityPauseRequest {
         sandbox_id: f.parent.id.clone(),
         requested_at: layer2_core::now_rfc3339(),
