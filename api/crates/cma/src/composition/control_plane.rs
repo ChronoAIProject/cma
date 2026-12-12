@@ -424,7 +424,7 @@ impl ControlPlaneComposition {
             browser_connections,
             auth.clone(),
             recorder,
-            (limits, config),
+            (limits, config, &stores.settings),
             (
                 routes::health(&stores, &workers, config).await?,
                 tool_routes,

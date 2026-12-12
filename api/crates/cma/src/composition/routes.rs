@@ -73,7 +73,11 @@ pub(super) fn compose(
     connections: Arc<BrowserConnections>,
     auth: Arc<AuthState>,
     recorder: Arc<ActivityRecorder>,
-    (limits, config): (Arc<RateLimiters>, &crate::config::Config),
+    (limits, config, settings): (
+        Arc<RateLimiters>,
+        &crate::config::Config,
+        &crate::store::MongoPlatformSettingsStore,
+    ),
     (health, tools): (Router, Router),
     relay: Option<&Arc<crate::agent_manager::relay::Relay>>,
 ) -> Router {
@@ -99,7 +103,8 @@ pub(super) fn compose(
         ))
         .layer(axum::middleware::from_fn_with_state(
             crate::expensive_reads::ReadBudget::new(config.features.retain_read_frames)
-                .with_policy(config.runtime_policy()),
+                .with_policy(config.runtime_policy())
+                .with_concurrency(settings.concurrency()),
             crate::expensive_reads::enforce,
         ));
     // Public Stop/Delete charge directly after authentication. Runtime-effect
