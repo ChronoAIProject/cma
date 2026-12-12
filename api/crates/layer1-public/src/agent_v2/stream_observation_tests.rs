@@ -138,6 +138,8 @@ async fn terminal_observation_keeps_distinct_stream_release_attempts() {
     terminal_observation::enable("fixture");
     let logs = Arc::new(Mutex::new(Vec::new()));
     let writer = logs.clone();
+    // Include this subscriber when a parallel test first registers a shared callsite.
+    let _other_dispatch = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     let _subscriber = tracing::subscriber::set_default(
         tracing_subscriber::fmt()
             .with_env_filter("cma::agent_output::terminal=debug")
