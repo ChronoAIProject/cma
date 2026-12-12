@@ -25,6 +25,7 @@ const INLINE_ORIGIN: &str = "inline-create-fixture";
 enum Occupancy {
     Empty,
     SameOrigin,
+    Rollback,
     SameOriginThenRemove,
     InvalidSeed(SeedChange),
     HistoricalSlotZero,
@@ -37,6 +38,16 @@ enum Occupancy {
 async fn cold_phase_c_publishes_the_early_slot_zero_reservation() {
     exercise(Occupancy::SameOrigin).await;
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn cold_rollback_settles_early_agent_and_its_first_command() {
+    exercise(Occupancy::Rollback).await;
+}
+
+#[path = "phase_c_identity/rollback_tests.rs"]
+mod rollback_tests;
+use rollback_tests::assert_early_rollback;
 
 #[derive(Clone, Copy, Debug)]
 enum SeedChange {
@@ -153,7 +164,7 @@ async fn exercise_with_write_conflict(occupancy: Occupancy, fault: Option<WriteC
     let mut early_agent = None;
     let incumbent = match occupancy {
         Occupancy::Empty => None,
-        Occupancy::SameOrigin | Occupancy::SameOriginThenRemove => {
+        Occupancy::SameOrigin | Occupancy::SameOriginThenRemove | Occupancy::Rollback => {
             let service = WorkspaceService::new(Arc::new(store.clone()), profiles);
             let workspace = service
                 .create_profile_workspace(&parent, &reference, 0)
@@ -165,7 +176,7 @@ async fn exercise_with_write_conflict(occupancy: Occupancy, fault: Option<WriteC
                 WorkspaceOrigin::SandboxProfile { index: 0 }
             );
             assert_eq!(workspace.profile, profile);
-            if matches!(occupancy, Occupancy::SameOrigin) {
+            if matches!(occupancy, Occupancy::SameOrigin | Occupancy::Rollback) {
                 let mut agent =
                     crate::store::agent_access_fixtures::admission(&workspace, "phase_c");
                 agent.origin = AgentOrigin::Lifecycle {
@@ -176,11 +187,29 @@ async fn exercise_with_write_conflict(occupancy: Occupancy, fault: Option<WriteC
                     layer2_core::profiles::content_digest(&agent.origin).unwrap()
                 );
                 agent.event_at = layer2_core::now_rfc3339();
+                if matches!(occupancy, Occupancy::Rollback) {
+                    agent.created_by = Some(layer2_core::resource_access::ResourceActor::Human {
+                        subject: agent.owner.clone(),
+                    });
+                    agent.first_message = Some(
+                        layer2_core::sandbox::FirstMessageRecord::new(
+                            agent.creation_key.clone(),
+                            "Synthetic initial input",
+                            agent.event_at.clone(),
+                        )
+                        .unwrap(),
+                    );
+                }
                 let agent_id = agent.agent_id.clone();
                 store.admit_agent(agent).await.unwrap();
                 let agent = store.get_agent(&agent_id).await.unwrap().unwrap();
                 assert_eq!(agent.workspace_id, workspace.id);
                 assert_eq!(agent.status, AgentStatus::Starting);
+                if matches!(occupancy, Occupancy::Rollback) {
+                    assert_early_rollback(&store, &database, &harness, &ctx, agent).await;
+                    database.drop().await.unwrap();
+                    return;
+                }
                 early_agent = Some(agent);
             }
             Some(workspace)
@@ -302,6 +331,7 @@ async fn exercise_with_write_conflict(occupancy: Occupancy, fault: Option<WriteC
         return;
     }
     match occupancy {
+        Occupancy::Rollback => unreachable!(),
         Occupancy::Empty | Occupancy::SameOrigin | Occupancy::SameOriginThenRemove => {
             let incumbent_id = incumbent.as_ref().map(|row| &row.id);
             assert_eq!(

@@ -16,6 +16,51 @@ use mongodb::{
 };
 
 impl MongoSandboxStore {
+    pub(in crate::store) async fn fail_cold_workspace(
+        &self,
+        session: &mut ClientSession,
+        stored: &Document,
+        parent: &layer2_core::sandbox::Sandbox,
+        failure: &layer2_core::sandbox::TypedFailure,
+        at: &str,
+    ) -> Result<Option<layer2_core::WorkspaceId>, ApplyError> {
+        let Some(row) = self.workspaces.find_one(doc! {
+            "sandbox_id": parent.id.as_str(), "origin_type": "sandbox_profile", "origin_index": 0_i64,
+        }).session(&mut *session).await.map_err(ApplyError::Driver)? else {
+            return Ok(None);
+        };
+        let workspace = read_workspace(&row).map_err(ApplyError::Domain)?;
+        require_cold_workspace_pin(stored, &workspace).map_err(ApplyError::Domain)?;
+        if workspace.owner != parent.owner
+            || workspace.sandbox_id != parent.id
+            || workspace.origin != (WorkspaceOrigin::SandboxProfile { index: 0 })
+            || !workspace.origin_matches_sandbox_profile(parent)
+        {
+            return Err(conflict());
+        }
+        let id = workspace.id.clone();
+        self.settle_cold_workspace(session, &row, workspace, at, |reserved| {
+            reserved.transition(
+                WorkspaceStatus::Failed,
+                at.to_owned(),
+                Some(failure.clone()),
+            )
+        })
+        .await?;
+        crate::store::sandbox_events::append_in_transaction(
+            self,
+            session,
+            &parent.id,
+            at.to_owned(),
+            SandboxEventKind::WorkspaceFailed {
+                workspace_id: id.clone(),
+                failure: failure.clone(),
+            },
+        )
+        .await?;
+        Ok(Some(id))
+    }
+
     pub(crate) async fn publish_cold_workspace(
         &self,
         session: &mut ClientSession,
@@ -66,7 +111,7 @@ impl MongoSandboxStore {
         row: &Document,
         published: &Workspace,
     ) -> Result<(), ApplyError> {
-        let mut reserved = read_workspace(row).map_err(ApplyError::Domain)?;
+        let reserved = read_workspace(row).map_err(ApplyError::Domain)?;
         let mut expected_source = published.source.clone();
         match &mut expected_source {
             WorkspaceSource::RepositorySnapshot { source_commit, .. }
@@ -84,12 +129,35 @@ impl MongoSandboxStore {
             || reserved.name != published.name
             || reserved.path != published.path
             || reserved.source != expected_source
-            || !reserved.is_unclaimed_initial_prepare()
-            || reserved.work.prepare_observations.is_some()
             || reserved
                 .work
                 .execution
                 .is_some_and(|execution| Some(execution) != published.work.execution)
+        {
+            return Err(conflict());
+        }
+        let at = published.ready_at.clone().ok_or_else(conflict)?;
+        self.settle_cold_workspace(session, row, reserved, &at, |reserved| {
+            reserved.source.clone_from(&published.source);
+            reserved
+                .resolved_commit
+                .clone_from(&published.resolved_commit);
+            reserved.work.execution = published.work.execution;
+            reserved.transition(WorkspaceStatus::Ready, at.clone(), None)
+        })
+        .await
+    }
+
+    async fn settle_cold_workspace(
+        &self,
+        session: &mut ClientSession,
+        row: &Document,
+        mut reserved: Workspace,
+        at: &str,
+        settle: impl FnOnce(&mut Workspace) -> Result<(), layer2_core::sandbox::SandboxModelError>,
+    ) -> Result<(), ApplyError> {
+        if !reserved.is_unclaimed_initial_prepare()
+            || reserved.work.prepare_observations.is_some()
             || reserved.ready_at.is_some()
             || reserved.failed.is_some()
             || reserved.removed_at.is_some()
@@ -112,15 +180,8 @@ impl MongoSandboxStore {
         // worktree allocator. Keep that aggregate and apply the Bootstrap result.
         let revision = signed(reserved.revision, "Workspace revision")
             .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?;
-        let at = published.ready_at.clone().ok_or_else(conflict)?;
-        reserved.source.clone_from(&published.source);
-        reserved
-            .resolved_commit
-            .clone_from(&published.resolved_commit);
-        reserved.work.execution = published.work.execution;
-        reserved.work.reset_schedule(at.clone());
-        reserved
-            .transition(WorkspaceStatus::Ready, at, None)
+        reserved.work.reset_schedule(at.to_owned());
+        settle(&mut reserved)
             .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
         let fields = workspace_replacement_fields(&reserved).map_err(ApplyError::Domain)?;
         let schema_version = row.get("document_schema_version").ok_or_else(conflict)?;
