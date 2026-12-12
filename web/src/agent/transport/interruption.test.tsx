@@ -335,6 +335,12 @@ it.each([
     expect(view.result.current.actionError).toBeUndefined();
     expect(h.interrupt).toHaveBeenCalledTimes(active ? 2 : 1);
     expect(h.post).toHaveBeenCalledTimes(active ? 0 : 1);
+    if (!active)
+      expect(JSON.parse(String(h.post.mock.lastCall![0]?.body))).toEqual({
+        input: text,
+        stream: true,
+        after_turn_sequence: 1,
+      });
     const last = active ? h.interrupt.mock.lastCall![1] : h.post.mock.lastCall![0];
     expect(new Headers(last?.headers).get('idempotency-key')).not.toBe(firstKey);
     expect(draft.result.current.content).toBe(text);

@@ -139,38 +139,35 @@ export function useAgentActions({
       );
       setPending(approving ? 'approval' : 'send');
       setActionError(undefined);
+      const isCurrentAction = () =>
+        !controller.signal.aborted && currentContext.current === context;
       let accepted = false;
       let recoveringInput = false;
       let legacyKey: string | undefined;
       let retainedInput: InputErrorOwner | undefined;
       try {
         if (session !== undefined) {
-          const sendInput = async (text: string, beforeSubmit?: () => void) => {
+          const sendInput = async (text: string, fallbackTurn?: () => number) => {
             recoveringInput = session.journal.read()?.state === 'pending';
             setInitialSend(recoveringInput ? undefined : 'send');
             const result = await session.send(
               text,
               (receipt) => {
-                if (controller.signal.aborted || currentContext.current !== context) return;
+                if (!isCurrentAction()) return;
                 accepted = true;
                 onAccepted?.(receipt);
               },
               controller.signal,
               (receipt) => {
-                if (!controller.signal.aborted && currentContext.current === context)
-                  onReceiptObserved?.(receipt);
+                if (isCurrentAction()) onReceiptObserved?.(receipt);
               },
               answerContext,
               (key) => {
                 retainedInput = { session, key };
               },
-              beforeSubmit,
+              fallbackTurn,
             );
-            if (
-              result === 'refused' &&
-              !controller.signal.aborted &&
-              currentContext.current === context
-            ) {
+            if (result === 'refused' && isCurrentAction()) {
               onRefused?.();
               setActionError(inputRateLimited(session.journal));
             }
@@ -194,13 +191,13 @@ export function useAgentActions({
               controller.signal,
             );
             if (result === undefined) {
-              if (controller.signal.aborted || currentContext.current !== context) return;
+              if (!isCurrentAction()) return;
               await sendInput(approval, () =>
                 interruption.confirmOrdinaryInput(current, stateRef.current, onOrdinaryInput),
               );
               return;
             }
-            if (!controller.signal.aborted && currentContext.current === context) {
+            if (isCurrentAction()) {
               const receipt = {
                 commandId: result.response.receipt.command_id,
                 responseId: result.response.receipt.response_id!,
@@ -217,7 +214,7 @@ export function useAgentActions({
               runId(),
               controller.signal,
             );
-            if (!controller.signal.aborted && currentContext.current === context) {
+            if (isCurrentAction()) {
               const receipt = {
                 commandId: result.control.receipt.command_id,
                 responseId: result.target.response_id,
@@ -239,8 +236,7 @@ export function useAgentActions({
             setInitialSend(undefined);
             const runId = await legacy.recoverLegacySuggestion(controller.signal);
             if (!runId) throw new Error('The original suggestion is still awaiting confirmation.');
-            if (!controller.signal.aborted && currentContext.current === context)
-              onAccepted?.({ runId });
+            if (isCurrentAction()) onAccepted?.({ runId });
             return;
           }
           legacyKey = retained.key;
@@ -284,8 +280,7 @@ export function useAgentActions({
         );
       } catch (error: unknown) {
         if (
-          !controller.signal.aborted &&
-          currentContext.current === context &&
+          isCurrentAction() &&
           session !== undefined &&
           answerContext &&
           !accepted &&
@@ -300,19 +295,12 @@ export function useAgentActions({
           );
           return;
         }
-        if (
-          !controller.signal.aborted &&
-          currentContext.current === context &&
-          legacyKey &&
-          !accepted &&
-          isLegacySuggestionRefusal(error)
-        ) {
+        if (isCurrentAction() && legacyKey && !accepted && isLegacySuggestionRefusal(error)) {
           legacy?.journal.legacySuggestion.refused(legacyKey);
           onRefused?.(error.status === 409 ? 'answer_changed' : undefined);
         }
         if (
-          !controller.signal.aborted &&
-          currentContext.current === context &&
+          isCurrentAction() &&
           session !== undefined &&
           !approving &&
           !accepted &&
