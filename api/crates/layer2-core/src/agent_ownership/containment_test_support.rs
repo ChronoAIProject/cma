@@ -12,6 +12,7 @@ pub(super) struct Store {
     pub release_calls: AtomicUsize,
     pub owner_calls: AtomicUsize,
     pub release_mode: AtomicUsize,
+    pub renewal: Mutex<Option<Result<Option<OwnershipLease>, OwnershipError>>>,
     pub observation: Mutex<Option<Option<OwnershipLease>>>,
 }
 
@@ -53,6 +54,15 @@ impl OwnershipStore for Store {
     }
     async fn renew(&self, token: &OwnershipToken) -> Result<OwnershipLease, OwnershipError> {
         self.inner.renew(token).await
+    }
+    async fn renew_for_custody(
+        &self,
+        token: &OwnershipToken,
+    ) -> Result<Option<OwnershipLease>, OwnershipError> {
+        if let Some(result) = self.renewal.lock().unwrap().take() {
+            return result;
+        }
+        self.renew(token).await.map(Some)
     }
     async fn release(&self, token: &OwnershipToken) -> Result<(), OwnershipError> {
         self.release_calls.fetch_add(1, Ordering::SeqCst);

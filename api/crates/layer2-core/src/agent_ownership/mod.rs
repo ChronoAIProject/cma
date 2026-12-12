@@ -228,6 +228,14 @@ pub trait OwnershipStore: Send + Sync {
         ))
     }
     async fn renew(&self, token: &OwnershipToken) -> Result<OwnershipLease, OwnershipError>;
+    /// Return None only when local admission failed before any renewal attempt.
+    /// A possibly issued write must still return Unavailable to fence cleanup.
+    async fn renew_for_custody(
+        &self,
+        token: &OwnershipToken,
+    ) -> Result<Option<OwnershipLease>, OwnershipError> {
+        self.renew(token).await.map(Some)
+    }
     fn supports_batch_renewal(&self) -> bool {
         false
     }

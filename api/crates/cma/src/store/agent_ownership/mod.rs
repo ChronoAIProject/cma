@@ -386,6 +386,15 @@ impl OwnershipStore for MongoAgentOwnership {
     }
 
     async fn renew(&self, token: &OwnershipToken) -> Result<OwnershipLease, OwnershipError> {
+        self.renew_owner(token)
+            .await?
+            .ok_or_else(|| unavailable("renewal admission deadline exceeded"))
+    }
+
+    async fn renew_for_custody(
+        &self,
+        token: &OwnershipToken,
+    ) -> Result<Option<OwnershipLease>, OwnershipError> {
         self.renew_owner(token).await
     }
 

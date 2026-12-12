@@ -29,7 +29,7 @@ impl Authority {
         let operation = self.admit_renewal(|| match select() {
             Some(attempt) => {
                 waiter = Some(attempt.waiter);
-                LeaseWrite::renewal_with(attempt.write)
+                LeaseWrite::renewal_with(async move { attempt.write.await.map(Some) })
             }
             None => self.start_store_renewal(),
         })?;

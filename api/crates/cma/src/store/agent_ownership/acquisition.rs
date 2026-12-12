@@ -124,10 +124,9 @@ impl MongoAgentOwnership {
     pub(super) async fn renew_owner(
         &self,
         token: &OwnershipToken,
-    ) -> Result<OwnershipLease, OwnershipError> {
+    ) -> Result<Option<OwnershipLease>, OwnershipError> {
         self.change(Change::Renew(RenewalDiagnostic::new(token)))
-            .await?
-            .ok_or(OwnershipError::Stale)
+            .await
     }
 
     pub(super) async fn release_owner(&self, token: &OwnershipToken) -> Result<(), OwnershipError> {
@@ -154,10 +153,10 @@ impl MongoAgentOwnership {
         if let Some(diagnostic) = change.renewal() {
             let outcome = match &result {
                 Ok(Ok(Some(_))) => None,
-                Ok(Ok(None) | Err(OwnershipError::Stale)) => Some("stale"),
+                Ok(Err(OwnershipError::Stale)) => Some("stale"),
                 Ok(Err(OwnershipError::IncompatibleProtocol)) => Some("incompatible_protocol"),
                 Ok(Err(OwnershipError::Invalid(_))) => Some("invalid_record"),
-                Ok(Err(OwnershipError::Unavailable(_))) => Some("store_unavailable"),
+                Ok(Ok(None) | Err(OwnershipError::Unavailable(_))) => Some("store_unavailable"),
                 Err(_) => Some("transaction_deadline"),
             };
             diagnostic.finish(outcome);
@@ -219,10 +218,18 @@ impl MongoAgentOwnership {
                     .admit_member_writes(&[prior, member], deadline, operation)
                     .await
                     .map_err(unavailable)?,
-                None => self
+                None => match self
                     .admit_member_writes(&[member], deadline, operation)
                     .await
-                    .map_err(unavailable)?,
+                {
+                    Ok(permits) => permits,
+                    // No session was opened. Preserve that proof for retirement
+                    // without misclassifying a timeout after an attempted write.
+                    Err(_) if matches!(change, Change::Renew(_)) && last_conflict.is_none() => {
+                        return Ok(None)
+                    }
+                    Err(error) => return Err(unavailable(error)),
+                },
             };
             change.phase("start_session");
             let mut session = self
@@ -273,7 +280,9 @@ impl MongoAgentOwnership {
                     self.acquire_attempt(t, m, *p, admitted_prior, session)
                         .await
                 }
-                Change::Renew(diagnostic) => self.renew_attempt(diagnostic, session).await,
+                Change::Renew(diagnostic) => {
+                    self.renew_attempt(diagnostic, session).await.map(Some)
+                }
                 Change::Release(token) => self.release_attempt(token, session).await,
             },
             Err(error) => Err(AttemptError::Driver(error)),

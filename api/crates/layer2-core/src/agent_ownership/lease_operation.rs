@@ -92,11 +92,11 @@ impl LeaseWrite {
     }
 
     pub(super) fn renewal(store: Arc<dyn OwnershipStore>, token: OwnershipToken) -> Arc<Self> {
-        Self::renewal_with(async move { store.renew(&token).await })
+        Self::renewal_with(async move { store.renew_for_custody(&token).await })
     }
 
     pub(super) fn renewal_with(
-        write: impl std::future::Future<Output = Result<OwnershipLease, OwnershipError>>
+        write: impl std::future::Future<Output = Result<Option<OwnershipLease>, OwnershipError>>
             + Send
             + 'static,
     ) -> Arc<Self> {
@@ -106,7 +106,10 @@ impl LeaseWrite {
                 return WriteOutcome::NotIssued(unresolved());
             }
             match tokio::time::timeout_at(until, write).await {
-                Ok(Ok(lease)) => WriteOutcome::Renewed(lease),
+                Ok(Ok(Some(lease))) => WriteOutcome::Renewed(lease),
+                Ok(Ok(None)) => WriteOutcome::NotIssued(OwnershipError::Unavailable(
+                    "renewal admission deadline exceeded".into(),
+                )),
                 Ok(Err(error @ OwnershipError::Unavailable(_))) => WriteOutcome::Uncertain(error),
                 Ok(Err(error)) => WriteOutcome::RenewalRefused(error),
                 Err(_) => WriteOutcome::Uncertain(unresolved()),

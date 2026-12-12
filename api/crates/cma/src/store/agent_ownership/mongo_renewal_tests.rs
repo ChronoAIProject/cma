@@ -5,6 +5,48 @@ use std::time::Duration;
 
 #[tokio::test]
 #[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
+async fn failed_first_admission_is_the_only_renewal_without_an_attempt() {
+    use crate::store::agent_ownership::admission::MemberAdmission;
+    use std::sync::Arc;
+    use tokio::time::Instant;
+
+    const MEMBER: &str = "renewal-queue";
+    let mut store = renewal_fixture().await;
+    store.admission = Some(Arc::new(MemberAdmission::new(MEMBER.into())));
+    store.register(member(MEMBER)).await.unwrap();
+    let id = AgentId("renewal-admission".into());
+    let owner = store.acquire(&id, MEMBER).await.unwrap().unwrap();
+    let held = store
+        .admit_member_write(
+            MEMBER,
+            Instant::now() + Duration::from_secs(2),
+            "publish_connection",
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let (tracked, ordinary) = tokio::join!(
+        store.renew_for_custody(&owner.token),
+        store.renew(&owner.token)
+    );
+    assert_eq!(tracked, Ok(None));
+    assert!(matches!(ordinary, Err(OwnershipError::Unavailable(_))));
+    drop(held);
+    assert_eq!(store.owner(&id).await.unwrap().unwrap(), owner);
+    store.release(&owner.token).await.unwrap();
+    let next = store.acquire(&id, MEMBER).await.unwrap().unwrap();
+    assert!(next.token.epoch > owner.token.epoch);
+    assert_eq!(
+        store.renew_for_custody(&owner.token).await,
+        Err(OwnershipError::Stale)
+    );
+    let renewed = store.renew_for_custody(&next.token).await.unwrap().unwrap();
+    assert_eq!(renewed.token, next.token);
+    store.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
 async fn cancelled_admitted_attempt_keeps_its_slot_through_cleanup() {
     use crate::store::transaction_terminal::{with_member_permit, AdmittedTransaction};
     use std::sync::Arc;

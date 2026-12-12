@@ -1,5 +1,5 @@
 use super::*;
-use crate::agent_ownership::containment_test_support::{manager, Receiver};
+use crate::agent_ownership::containment_test_support::{manager, Receiver, Store};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 use tokio::time::Instant;
@@ -107,6 +107,51 @@ async fn abandoned_successor_keeps_old_floor_until_known_fenced_replacement() {
         })
     );
     assert!(Arc::ptr_eq(&coordinator.owned().await[0], &next));
+}
+
+#[tokio::test(start_paused = true)]
+async fn renewal_admission_failure_releases_after_ack_but_an_uncertain_write_stays_fenced() {
+    for attempted in [false, true] {
+        let store = Arc::new(Store::default());
+        let coordinator = manager(store.clone(), false, 1).await;
+        let id = AgentId("admission".into());
+        let old = coordinator.acquire(&id).await.unwrap().unwrap();
+        let receiver = Receiver::install(&old, "receiver", true);
+        let unavailable = OwnershipError::Unavailable("renewal admission deadline exceeded".into());
+        *store.renewal.lock().unwrap() = Some(if attempted {
+            store.inner.renew(&old.token).await.unwrap();
+            Err(unavailable.clone())
+        } else {
+            Ok(None)
+        });
+        assert_eq!(old.renew_store_owned().await, Err(unavailable));
+        assert_eq!(coordinator.retirement_background(&old).await.unwrap(), None);
+        assert_eq!(store.release_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            store.inner.owner(&id).await.unwrap().unwrap().token,
+            old.token
+        );
+
+        receiver.fail.store(false, Ordering::SeqCst);
+        let result = coordinator.retirement_background(&old).await.unwrap();
+        assert_eq!(receiver.calls.load(Ordering::SeqCst), 2);
+        if attempted {
+            assert_eq!(result, None);
+            assert_eq!(store.release_calls.load(Ordering::SeqCst), 0);
+            assert_eq!(
+                store.inner.owner(&id).await.unwrap().unwrap().token,
+                old.token
+            );
+        } else {
+            assert_eq!(result, Some(Settlement::Released));
+            assert_eq!(store.release_calls.load(Ordering::SeqCst), 1);
+            assert!(store.inner.owner(&id).await.unwrap().is_none());
+            let next = coordinator.acquire(&id).await.unwrap().unwrap();
+            assert!(next.token.epoch > old.token.epoch);
+            assert!(next.is_current());
+            assert!(!old.is_current());
+        }
+    }
 }
 
 #[tokio::test(start_paused = true)]
