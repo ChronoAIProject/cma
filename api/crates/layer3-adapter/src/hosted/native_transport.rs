@@ -240,7 +240,12 @@ impl ProviderHostedControlTransport {
         };
         let mut cancelled = slot.cancellation();
         let exchange = async {
-            let mut lease = self.native_checkout(endpoint, slot.clone()).await?;
+            let checkout = self.native_checkout(endpoint, slot.clone());
+            tokio::pin!(checkout);
+            let (mut lease, waited_for_checkout) = match futures_util::poll!(&mut checkout) {
+                std::task::Poll::Ready(result) => (result?, false),
+                std::task::Poll::Pending => (checkout.await?, true),
+            };
             // Acquire the shared request permit only after exclusive checkout so
             // queued slot waiters hold zero permits and cannot starve Ownership.
             let request = match self.runtime_capacity.acquire_request(class).await {
@@ -262,10 +267,10 @@ impl ProviderHostedControlTransport {
                 lease.connection.take();
             }
             if lease.connection.is_some() {
-                // Live keepalive exec/portforward streams are pinned to the container netns/PID
-                // and break immediately on Pod restart/delete; skip per-reuse K8s Pod reads on
-                // Control/Status/CloseAgent lanes and retain the Ownership lane proof.
-                if lane == native_pool::NativeHttpLane::Ownership {
+                // A queued mutation can outlive the Pod's ownership even on a live stream.
+                if lane == native_pool::NativeHttpLane::Ownership
+                    || (waited_for_checkout && endpoint.expects_mutation_response())
+                {
                     let (RuntimeDiscovery::AgentSandbox(client), Some((handle, binding))) =
                         (&self.client, endpoint.native_binding())
                     else {
