@@ -34,8 +34,8 @@ async fn status_accept_extension_keeps_retained_runtime_request_and_response_com
             .collect();
         // Retained supervisors compare these media types literally, in any order.
         for media_type in [
-            crate::wire::AGENT_RESOURCES_STATUS_MEDIA_TYPE,
-            crate::wire::AGENT_PROCESS_RESTART_STATUS_MEDIA_TYPE,
+            "application/vnd.chrono.cma.agent-resources-status+json",
+            "application/vnd.chrono.cma.agent-process-restart-status.v1+json",
             "application/vnd.chrono.cma.agent-computer-status+json",
             "application/vnd.chrono.agent-skill-upgrade-status.v1+json",
             "application/vnd.chrono.cma.github-credential-route-status.v1+json",
