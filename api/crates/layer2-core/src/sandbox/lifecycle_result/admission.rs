@@ -18,11 +18,14 @@ impl SandboxLifecycleAdmission {
     pub fn uses_command_receipt(sandbox: &Sandbox) -> bool {
         matches!(
             sandbox.status,
-            SandboxStatus::Pausing | SandboxStatus::Reviving | SandboxStatus::Failed
+            SandboxStatus::Pausing
+                | SandboxStatus::Reviving
+                | SandboxStatus::Retiring
+                | SandboxStatus::Failed
         ) && sandbox.operation_lease().is_some_and(|lease| {
             matches!(
                 lease.op_kind,
-                MajorOpKind::PauseSandbox | MajorOpKind::ReviveSandbox
+                MajorOpKind::PauseSandbox | MajorOpKind::ReviveSandbox | MajorOpKind::RetireSandbox
             ) && lease.op_id.starts_with("scmd_")
         })
     }
@@ -113,6 +116,7 @@ impl SandboxLifecycleAdmission {
         let expected_kind = match to {
             SandboxStatus::Pausing => MajorOpKind::PauseSandbox,
             SandboxStatus::Reviving => MajorOpKind::ReviveSandbox,
+            SandboxStatus::Retiring => MajorOpKind::RetireSandbox,
             SandboxStatus::Rotating => MajorOpKind::UpdateSandboxImage,
             _ => return None,
         };
@@ -142,6 +146,7 @@ impl SandboxLifecycleAdmission {
         let command = match to {
             SandboxStatus::Pausing => Some(SandboxControl::Pause),
             SandboxStatus::Reviving => Some(SandboxControl::Revive),
+            SandboxStatus::Retiring => Some(SandboxControl::Retire),
             _ => None,
         };
         let mut matching = controls.iter().filter(|record| {
