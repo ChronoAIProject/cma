@@ -622,7 +622,7 @@ async fn routing_fields_scenario() {
     let reviving = reader.get_sandbox(id).await.unwrap().unwrap();
     assert_eq!(reviving.status, SandboxStatus::Reviving);
     assert_eq!(persisted.get_i32("shard_id").unwrap(), i32::from(shard));
-    assert_eq!(persisted.get_i64("owner_epoch").unwrap(), 1);
+    assert_eq!(persisted.get("owner_epoch"), Some(&Bson::Null));
     assert_eq!(persisted.get_i64("op_attempt").unwrap(), 0);
     assert!(persisted.get_document("op_quiescence_target").is_ok());
     assert!(!persisted.contains_key("op_retry_at_ms"));
@@ -642,7 +642,7 @@ async fn routing_fields_scenario() {
         .await
         .unwrap()
         .expect("suspended reopen row must read back as an admitted Revive operation");
-    assert_eq!(ctx.owner_epoch, 1);
+    assert_eq!(ctx.owner_epoch, 0);
     assert_eq!(ctx.attempt, 0);
     assert_eq!(ctx.lease.op_kind, MajorOpKind::ReviveSandbox);
     assert_eq!(ctx.lease.op_id, accepted.operation_id);
@@ -691,8 +691,7 @@ async fn routing_fields_scenario() {
     assert_eq!(due.candidates[0].id, *id);
     assert_eq!(due.candidates[0].shard_id, shard);
 
-    // Expire the admitted lease and prove both incumbent reacquisition at epoch 1
-    // and cross-member takeover at epoch 2 succeed through the numbered worker.
+    // Taking over a lease cannot replace the missing authenticated Home watermark.
     reader
         .sandboxes
         .update_one(
@@ -718,7 +717,7 @@ async fn routing_fields_scenario() {
     else {
         panic!("expired suspended reopen Revive must allow incumbent reacquisition");
     };
-    assert_eq!(reacquired.owner_epoch, 1);
+    assert_eq!(reacquired.owner_epoch, 0);
     assert_eq!(
         reacquired.lease.owner_member,
         expired_ctx.lease.owner_member
@@ -768,11 +767,11 @@ async fn routing_fields_scenario() {
     else {
         panic!("expired suspended reopen Revive must be take-over-able");
     };
-    assert_eq!(successor.owner_epoch, 2);
+    assert_eq!(successor.owner_epoch, 0);
     assert_eq!(successor.lease.owner_member, "fixture-successor");
     assert_eq!(successor.lease.op_fence, expired_again.lease.op_fence + 1);
 
-    // A repeat suspended reopen after a failed revival preserves monotonic owner_epoch and shard_id.
+    // Repeating a failed revival still requires the Home watermark.
     save_failed_revival(&store, id).await;
     let failed_parent = reader.get_sandbox(id).await.unwrap().unwrap();
     let generation = failed_parent.runtime.unwrap().provision_generation.unwrap();
@@ -792,7 +791,7 @@ async fn routing_fields_scenario() {
         .await
         .unwrap()
         .expect("repeat suspended reopen must read back cleanly");
-    assert_eq!(repeat_ctx.owner_epoch, 2);
+    assert_eq!(repeat_ctx.owner_epoch, 0);
     assert_eq!(repeat_ctx.lease.op_id, repeat_accepted.operation_id);
     assert_eq!(repeat_ctx.lease.op_fence, successor.lease.op_fence + 1);
     let repeat_scope = WorkScope {
@@ -874,7 +873,7 @@ async fn suspended_reopen_advances_runtime_generation_for_provider_readback_and_
         .await
         .unwrap()
         .expect("admitted suspended reopen must read back cleanly");
-    assert_eq!(ctx.owner_epoch, 1);
+    assert_eq!(ctx.owner_epoch, 0);
     assert_eq!(ctx.lease.op_id, accepted.operation_id);
 
     let buckets = [shard];
@@ -952,7 +951,7 @@ async fn suspended_reopen_advances_runtime_generation_for_provider_readback_and_
     else {
         panic!("successor takeover must succeed");
     };
-    assert_eq!(successor.owner_epoch, 2);
+    assert_eq!(successor.owner_epoch, 0);
     assert_eq!(successor.runtime_generation, expected_generation);
 
     let after_takeover = reader
