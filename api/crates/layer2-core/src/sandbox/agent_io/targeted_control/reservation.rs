@@ -70,7 +70,7 @@ impl TargetedControlReservation {
             return Err(CommandLedgerError::NotFound);
         }
         if (self.observed_agent_revision != agent.revision
-            && !(self.permits_cancel_output_advance()
+            && !(self.permits_observed_output_advance()
                 && observed_output_advanced
                 && self.observed_agent_revision < agent.revision))
             || self.command.parent != SandboxMutationGuard::capture(parent)
@@ -138,6 +138,14 @@ impl TargetedControlReservation {
     pub fn permits_cancel_output_advance(&self) -> bool {
         self.allow_cancel_output_advance
             && matches!(self.command.envelope.command, AgentCommand::Interrupt)
+    }
+
+    /// A newer observation already rules out fresh strict admission. Pure
+    /// output may still race a fenced refusal or recovery of the original key.
+    pub fn permits_observed_output_advance(&self) -> bool {
+        matches!(self.command.envelope.command, AgentCommand::Interrupt)
+            && (self.allow_cancel_output_advance
+                || self.observed_agent_revision > self.command.expected_agent_revision)
     }
 
     pub fn validate_target(

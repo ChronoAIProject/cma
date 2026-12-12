@@ -1,5 +1,31 @@
 use super::*;
 
+#[tokio::test]
+async fn pure_output_can_refresh_a_stale_observation_without_reopening_admission() {
+    let (store, mut agent, mut request, source) = fixture().await;
+    let parent = store.lock().sandboxes[&agent.sandbox_id].clone();
+    agent.revision += 2;
+    let refused = Err(CommandLedgerError::Conflict);
+    assert_eq!(
+        request.validate_current_with_output_advance(&agent, &parent, true),
+        refused
+    );
+    request.observed_agent_revision += 1;
+    assert_eq!(request.validate_current(&agent, &parent), refused);
+    request
+        .validate_current_with_output_advance(&agent, &parent, true)
+        .unwrap();
+    assert_eq!(
+        request.validate_target_with_output_advance(&agent, &source, true),
+        refused
+    );
+    request.command.parent.expected_revision += 1;
+    assert_eq!(
+        request.validate_current_with_output_advance(&agent, &parent, true),
+        refused
+    );
+}
+
 fn advance(store: &InMemorySandboxStore, agent: &Agent, request: &mut TargetedControlReservation) {
     let mut state = store.lock();
     let current = state.agents.get_mut(&agent.id).unwrap();

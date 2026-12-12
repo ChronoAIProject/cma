@@ -2,7 +2,7 @@ use super::super::work_tests::{claim_request, live_request, message_mutation};
 use super::*;
 use layer2_core::sandbox::{AgentMessageAssembly, AgentUpdateRecorder, DurableAgentUpdateRecorder};
 
-fn pair(control: TargetedControlReservation) -> InterruptingMessageReservation {
+pub(super) fn pair(control: TargetedControlReservation) -> InterruptingMessageReservation {
     let mut message = control.command.clone();
     message.envelope.command_id = AgentCommandId::generate();
     message.response_id = Some(AgentResponseId::generate());

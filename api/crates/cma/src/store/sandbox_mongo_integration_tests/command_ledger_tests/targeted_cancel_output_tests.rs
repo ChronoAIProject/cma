@@ -6,6 +6,99 @@ use layer3_adapter::MessageId;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn interruption_pair_recovery_bridges_only_observed_output_and_never_reopens_admission() {
+    let (client, name) = database("interruption_output").await;
+    let (store, agent, parent) = fixture(&name, &client).await;
+    let (store, agent) =
+        super::super::super::execution_tests::prepare_log_fixture(store, agent, 6).await;
+    let (store, agent, mut request, source) = compose_active(store, agent, parent).await;
+    let store = Arc::new(store);
+    let recorder = DurableAgentUpdateRecorder::with_incremental_output_policy(
+        store.clone(),
+        Arc::default(),
+        None,
+        false,
+        false,
+        None,
+        true,
+    );
+    let mut assembly = AgentMessageAssembly::default();
+    append(&recorder, &agent, &mut assembly, "first").await;
+    let original = store.get_agent(&agent.id).await.unwrap().unwrap();
+    request.command.expected_agent_revision = original.revision;
+    request.observed_agent_revision = original.revision;
+    let mut intent = super::super::interrupting_message::pair(request);
+    let accepted = store
+        .reserve_interrupting_message(intent.clone())
+        .await
+        .unwrap();
+    for _ in 0..12 {
+        append(&recorder, &agent, &mut assembly, "first").await;
+    }
+    let current = store.get_agent(&agent.id).await.unwrap().unwrap();
+    assert_eq!(current.revision, original.revision + 12);
+    intent.control.observed_agent_revision = current.revision;
+    let mut stale = intent.control.clone();
+    stale.command.key_sha256 = command_key_digest("different-interrupt").unwrap();
+    stale.command.envelope.command_id = AgentCommandId::generate();
+    append(&recorder, &agent, &mut assembly, "first").await;
+    let before = snapshot(&store).await;
+    assert_eq!(
+        store.inspect_targeted_control(stale.clone()).await.unwrap(),
+        TargetedControlInspection::NotAdmitted
+    );
+    assert_eq!(
+        store
+            .reserve_interrupting_message(super::super::interrupting_message::pair(stale.clone()))
+            .await
+            .unwrap_err(),
+        CommandLedgerError::Conflict
+    );
+    assert_eq!(
+        store
+            .inspect_targeted_control(intent.control.clone())
+            .await
+            .unwrap(),
+        TargetedControlInspection::Existing(Box::new(accepted.control.clone()))
+    );
+    append(&recorder, &agent, &mut assembly, "first").await;
+    assert_eq!(
+        store
+            .reserve_interrupting_message(intent.clone())
+            .await
+            .unwrap(),
+        accepted
+    );
+    assert_eq!(&snapshot(&store).await[2..], &before[2..]);
+    // A flush between text runs breaks the proof, even on this same turn.
+    append(&recorder, &agent, &mut assembly, "second").await;
+    append(&recorder, &agent, &mut assembly, "second").await;
+    assert_eq!(
+        store.inspect_targeted_control(stale).await.unwrap_err(),
+        CommandLedgerError::Conflict
+    );
+    let next = finish_and_start(&store, &agent, &source).await;
+    assert_ne!(
+        next.conversation.active_turn,
+        Some(intent.control.target.turn_sequence)
+    );
+    assert_eq!(
+        store
+            .reserve_interrupting_message(intent.clone())
+            .await
+            .unwrap_err(),
+        CommandLedgerError::Conflict
+    );
+    intent.control.observed_agent_revision = next.revision;
+    assert_eq!(
+        store.reserve_interrupting_message(intent).await.unwrap(),
+        accepted
+    );
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn public_cancel_bridges_only_consecutive_same_turn_text_commits() {
     for segmented in [false, true] {
         cancel_during_output(segmented).await;

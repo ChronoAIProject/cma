@@ -35,7 +35,7 @@ pub(super) async fn current(
         .ok_or(CommandLedgerError::NotFound)?;
     let agent = read_agent(&agent_row).map_err(|_| CommandLedgerError::Corrupt)?;
     let output_floor = request
-        .permits_cancel_output_advance()
+        .permits_observed_output_advance()
         .then(|| {
             crate::store::cancel_output_revisions::floor(
                 &agent_row,
@@ -71,7 +71,13 @@ pub(super) async fn current(
         .transpose()
         .map_err(|_| CommandLedgerError::Corrupt)?;
     validate_command_reservation_policy(&request.command, &parent, policy.as_ref())?;
-    Ok((agent, parent, output_floor))
+    // Only standalone Cancel can use the proof for new admission. A missing
+    // strict interruption must remain permanently refused across upgrades.
+    Ok((
+        agent,
+        parent,
+        output_floor.filter(|_| request.permits_cancel_output_advance()),
+    ))
 }
 
 pub(super) async fn resources(
