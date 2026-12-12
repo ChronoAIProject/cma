@@ -62,13 +62,20 @@ impl Bridge {
         let mut timing =
             super::startup_timing::StartupTiming::for_agent(self.agent_correlation_digest.clone());
         *phase = "protocol_initialize";
-        let greeting = self
-            .greet(
+        // An active prompt on the same pinned stream already has a configured
+        // session. A full journal cannot append RPC replies until we return
+        // the channel and its recorder acknowledges the outstanding prefix.
+        let pinned_prompt = self.rejoining_pinned_prompt(resume.as_deref()).await;
+        let greeting = if pinned_prompt {
+            Greeting::Existing
+        } else {
+            self.greet(
                 identity::initialization_params(),
                 settings.already_initialized_error.as_ref(),
                 resume.is_some(),
             )
-            .await?;
+            .await?
+        };
         timing.completed("protocol_initialize");
 
         let tool_servers: Vec<_> = settings
@@ -241,8 +248,9 @@ impl Bridge {
         }
 
         timing.completed("protocol_access_setup");
-        let defer_settings =
-            matches!(greeting, Greeting::Existing) && settings.recovered_context_sequence.is_some();
+        let defer_settings = pinned_prompt
+            || (matches!(greeting, Greeting::Existing)
+                && settings.recovered_context_sequence.is_some());
         let session = match (greeting, resume) {
             (Greeting::Fresh(_), Some(conversation)) => {
                 *phase = "session_load";
@@ -308,6 +316,7 @@ impl Bridge {
                     .is_some_and(|binding| binding.rebinds(&conversation))
                 {
                     if settings.own_credential
+                        || pinned_prompt
                         || settings.recovered_prompt.is_some()
                         || (!reopening
                             && (settings.channel_tool.is_some()

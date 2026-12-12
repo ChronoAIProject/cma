@@ -81,6 +81,17 @@ impl PromptRecovery {
 }
 
 impl Bridge {
+    pub(in super::super) async fn rejoining_pinned_prompt(&self, resume: Option<&str>) -> bool {
+        // Ready has already checked the pinned stream and the current owner.
+        self.recovery.lock().await.expected.is_some()
+            && crate::hosted::hosted_control_transport::current_attachment_identity().is_some_and(
+                |identity| {
+                    identity.stream_id.is_some()
+                        && resume == Some(identity.conversation_id.0.as_ref())
+                },
+            )
+    }
+
     pub(in super::super) async fn remember_prompt(&self, prompt_id: PromptIdentity) {
         self.recovery.lock().await.remember(prompt_id);
     }
