@@ -8,17 +8,10 @@ pub(crate) struct ShutdownSignal {
 }
 
 impl ShutdownSignal {
-    pub(crate) fn install() -> Self {
+    pub(crate) fn install() -> std::io::Result<Self> {
         let (tx, rx) = tokio::sync::watch::channel(false);
         #[cfg(unix)]
-        let mut terminate =
-            match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-                Ok(signal) => Some(signal),
-                Err(error) => {
-                    tracing::warn!(%error, "could not install termination signal handler");
-                    None
-                }
-            };
+        let mut terminate = crate::startup_term::listener()?;
         tokio::spawn(async move {
             let interrupt = async {
                 if let Err(error) = tokio::signal::ctrl_c().await {
@@ -27,31 +20,32 @@ impl ShutdownSignal {
                 }
             };
             #[cfg(unix)]
-            let terminate = async move {
-                match terminate.as_mut() {
-                    Some(signal) => {
-                        signal.recv().await;
-                    }
-                    None => std::future::pending::<()>().await,
-                }
+            let terminate = async {
+                use tokio::io::AsyncReadExt as _;
+                // The signal handler closes the peer. Wait for the actual EOF.
+                let _ = terminate.read(&mut [0_u8]).await;
             };
             #[cfg(not(unix))]
             let terminate = std::future::pending::<()>();
             tokio::select! {
                 () = interrupt => {}
-                () = terminate => {}
+                _ = terminate => {}
             }
             let _ = tx.send(true);
         });
-        Self { triggered: rx }
+        Ok(Self { triggered: rx })
     }
 
     pub(crate) fn is_triggered(&self) -> bool {
+        #[cfg(unix)]
+        if crate::startup_term::received() {
+            return true;
+        }
         *self.triggered.borrow()
     }
 
     pub(crate) async fn wait(&mut self) {
-        if *self.triggered.borrow() {
+        if self.is_triggered() {
             return;
         }
         let _ = self.triggered.wait_for(|triggered| *triggered).await;
