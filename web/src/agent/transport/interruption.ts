@@ -1,7 +1,11 @@
 import { ApiError } from '@cma/client';
+import { isModelBudgetRefusal } from '../../vocabulary/limits';
+import type { AgentResourceState } from '../controllerTypes';
 import type { ConversationState } from '../model';
 import type { AgentV2Session } from './client';
+import { observeCancelTarget } from './controls';
 import type { InterruptionRecord } from './interruptionJournal';
+import type { RequestRecovery } from './requestRecovery';
 
 /** Local observation/retention failed before any interruption POST was attempted. */
 export class InterruptionNotSubmittedError extends Error {
@@ -13,6 +17,22 @@ export class InterruptionNotSubmittedError extends Error {
   }
 }
 
+export function confirmOrdinaryInput(
+  original: Extract<AgentResourceState, { status: 'ready' }>,
+  current: AgentResourceState,
+  onOrdinaryInput?: () => void,
+) {
+  if (
+    current.status !== 'ready' ||
+    current.v2 !== original.v2 ||
+    current.conversation.latestTurnId !== original.conversation.activeRunId
+  )
+    throw new InterruptionNotSubmittedError(
+      new Error('The turn changed. Review the conversation before sending your draft.'),
+    );
+  onOrdinaryInput?.();
+}
+
 export async function submitV2Interruption(
   session: AgentV2Session,
   target: ConversationState['responseBinding'],
@@ -20,7 +40,9 @@ export async function submitV2Interruption(
   key: string,
   signal: AbortSignal,
 ) {
-  return submitV2InterruptionAttempt(session, target, text, key, signal, true);
+  return session.withRecovery(signal, (recovery) =>
+    submitV2InterruptionAttempt(session, target, text, key, recovery, true),
+  );
 }
 
 /** Re-observe once when turn progress made the original revision stale. */
@@ -29,19 +51,18 @@ async function submitV2InterruptionAttempt(
   target: ConversationState['responseBinding'],
   text: string,
   key: string,
-  signal: AbortSignal,
+  recovery: RequestRecovery,
   allowRevisionRetry: boolean,
 ) {
-  await session.authorize(signal);
   let intent;
   try {
-    intent = await prepare(session, target, text, key, signal);
+    intent = await recovery.retry(() => prepare(session, target, text, key, recovery));
   } catch (cause) {
     throw new InterruptionNotSubmittedError(cause);
   }
   if (intent === undefined) return undefined;
   try {
-    return await send(session, intent, signal, false);
+    return await send(session, intent, recovery);
   } catch (error) {
     if (
       allowRevisionRetry &&
@@ -50,9 +71,9 @@ async function submitV2InterruptionAttempt(
       error.code === 'response_interrupt_not_admitted'
     ) {
       session.journal.interruption.refused(intent.key);
-      return submitV2InterruptionAttempt(session, target, text, retryKey(), signal, false);
+      return submitV2InterruptionAttempt(session, target, text, retryKey(), recovery, false);
     }
-    if (isDefinitiveRefusal(error)) session.journal.interruption.refused(intent.key);
+    if (isInterruptionRefusal(error)) session.journal.interruption.refused(intent.key);
     throw error;
   }
 }
@@ -62,7 +83,7 @@ async function prepare(
   target: ConversationState['responseBinding'],
   text: string,
   key: string,
-  signal: AbortSignal,
+  recovery: RequestRecovery,
 ) {
   if (
     session.journal.read()?.state === 'pending' ||
@@ -81,12 +102,7 @@ async function prepare(
       throw new Error('Recover your pending interruption before sending another input.');
     intent = previous;
   } else {
-    const observed = await session.responses.observeControls(
-      session.journal.agentId,
-      target.responseId,
-      { signal },
-    );
-    await session.authorize(signal);
+    const observed = await observeCancelTarget(session, target.responseId, recovery);
     if (
       observed.target?.response_id !== target.responseId ||
       observed.target.turn_sequence !== target.turnSequence
@@ -114,9 +130,16 @@ async function prepare(
 }
 
 export async function recoverV2Interruption(session: AgentV2Session, signal: AbortSignal) {
-  await session.authorize(signal);
-  const intent = session.journal.interruption.read();
-  if (intent?.receipt === null) await send(session, intent, signal);
+  await session.withRecovery(signal, async (recovery) => {
+    const intent = session.journal.interruption.read();
+    if (intent?.receipt !== null) return;
+    try {
+      await send(session, intent, recovery);
+    } catch (error) {
+      if (isInterruptionRefusal(error)) session.journal.interruption.refused(intent.key);
+      throw error;
+    }
+  });
 }
 
 function retryKey(): string {
@@ -125,38 +148,54 @@ function retryKey(): string {
     : `interrupt-retry-${String(Date.now())}-${String(Math.random()).slice(2)}`;
 }
 
-function isDefinitiveRefusal(error: unknown): error is ApiError {
+/** Only a definitive refusal of the pair can free the draft and its retained key. */
+export function isInterruptionRefusal(error: unknown): boolean {
   return (
     error instanceof ApiError &&
     ((error.status === 409 && error.code === 'response_interrupt_not_admitted') ||
       (error.status === 422 &&
-        ['invalid_interrupt_request', 'capability_unsupported'].includes(error.code ?? '')))
+        ['invalid_interrupt_request', 'invalid_control_request', 'capability_unsupported'].includes(
+          error.code ?? '',
+        )) ||
+      isModelBudgetRefusal(error))
   );
 }
 
 async function send(
   session: AgentV2Session,
   intent: InterruptionRecord,
-  signal: AbortSignal,
-  clearDefinitiveRefusal = true,
+  recovery: RequestRecovery,
 ) {
-  await session.authorize(signal);
-  let result;
-  try {
-    result = await session.responses.interruptWithInput(
-      session.journal.agentId,
-      intent.responseId,
-      intent.body,
-      { idempotencyKey: intent.key, signal },
-    );
-  } catch (error) {
-    if (clearDefinitiveRefusal && isDefinitiveRefusal(error)) {
-      await session.authorize(signal);
-      session.journal.interruption.refused(intent.key);
-    }
-    throw error;
-  }
-  await session.authorize(signal);
+  const { signal } = recovery;
+  const authorize = async () => {
+    await session.authorizeCancel(signal);
+    recovery.checkDeadline();
+    const saved = session.journal.interruption.read();
+    if (
+      saved?.key !== intent.key ||
+      saved.responseId !== intent.responseId ||
+      JSON.stringify(saved.body) !== JSON.stringify(intent.body)
+    )
+      throw new Error('The pending interruption changed while checking its receipt.');
+  };
+  // A conflict can follow a committed pair. Only replay the original request
+  // until the server confirms that neither command was admitted.
+  const result = await recovery.retry(
+    async () => {
+      await authorize();
+      return session.responses.interruptWithInput(
+        session.journal.agentId,
+        intent.responseId,
+        intent.body,
+        { idempotencyKey: intent.key, signal, timeoutMs: recovery.timeoutMs },
+      );
+    },
+    (error) =>
+      error instanceof ApiError &&
+      error.status === 409 &&
+      error.code === 'response_control_conflict',
+  );
+  await recovery.retry(authorize);
   session.journal.interruption.accepted(intent.key, {
     controlId: result.control.receipt.command_id,
     commandId: result.response.receipt.command_id,

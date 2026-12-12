@@ -6,7 +6,6 @@ import { Presence } from '../ui/Presence';
 import { useThinkingPlacement } from './thinkingPlacement';
 import { useMemo } from 'react';
 import { thinkingProgressKey, recordedTurnActivity, useTurnClock } from './ThinkingProgress';
-import { RESPONSE_STOP_COMMAND_NOTICE } from './stopAgentCopy';
 import { turnShowsStop, turnStatus, type TurnStatus } from './turnPresentation';
 import type { StopDisplay } from './transport/stopPresentation';
 
@@ -34,15 +33,11 @@ export function ActiveThinking({
     const timing = conversation.turnTiming?.[last];
     const duration = toolDuration(timing?.startedAt, timing?.finishedAt);
     return (
-      <div className="workspace-stopped" role="status">
-        <span aria-hidden="true">■</span>
-        <span>
-          {duration === undefined
-            ? 'Response interrupted.'
-            : `Response interrupted after ${elapsedTime(duration)}.`}{' '}
-          {RESPONSE_STOP_COMMAND_NOTICE} Review the conversation before sending another message.
-        </span>
-      </div>
+      <span className="sr-only" role="status">
+        {duration === undefined
+          ? 'Response interrupted.'
+          : `Response interrupted after ${elapsedTime(duration)}.`}
+      </span>
     );
   }
 

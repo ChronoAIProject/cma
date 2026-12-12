@@ -284,10 +284,10 @@ export function registerDesignCorrectionTaskCases() {
               await expect(composer).toBeVisible();
               await expect(
                 page.getByRole('button', { name: 'Context usage', exact: true }),
-              ).toHaveCount(0);
+              ).toHaveAccessibleDescription(/^Context/);
               await expect(
-                page.getByRole('button', { name: /^Agent settings:/ }),
-              ).toHaveAccessibleDescription(/^Context:/);
+                page.getByRole('button', { name: 'Turn token usage', exact: true }),
+              ).toBeVisible();
               await composer.fill('Keep my unsent follow-up');
               const original = await composer.elementHandle();
               const plan = page.getByRole('region', { name: 'Plan', exact: true });

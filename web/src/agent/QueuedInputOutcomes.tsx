@@ -19,21 +19,14 @@ export function QueuedInputOutcomes({
   readonly onRestore?: (text: string) => void;
   readonly restoreDisabled?: boolean;
 }) {
-  const cancelled = items.filter((item) => item.terminal && item.kind === 'cancelled');
-  const shown = items.filter((item) => !item.terminal || item.kind !== 'cancelled');
+  const shown = items.filter((item) =>
+    ['review', 'expired', 'failed', 'uncertain', 'access', 'setup', 'unknown'].includes(item.kind),
+  );
   return (
     <>
-      {items.length ? (
+      {shown.length ? (
         <section className="queued-input-outcomes" aria-label="Message status">
-          {shown.length ? (
-            <OutcomeList items={shown} onRestore={onRestore} restoreDisabled={restoreDisabled} />
-          ) : null}
-          {cancelled.length ? (
-            <details>
-              <summary>Cancelled messages ({cancelled.length})</summary>
-              <OutcomeList items={cancelled} />
-            </details>
-          ) : null}
+          <OutcomeList items={shown} onRestore={onRestore} restoreDisabled={restoreDisabled} />
           {shown.some((item) => !item.terminal) ? (
             <Button size="sm" onClick={onRefresh}>
               Refresh status

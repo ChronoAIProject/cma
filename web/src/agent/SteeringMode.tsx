@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Menu } from '../ui/Menu';
-import { IconChevronDownOutline14, IconQueueOutline14, IconSendOutline14 } from '../ui/icons';
+import { IconChevronUpOutline14, IconQueueOutline14, IconSendOutline14 } from '../ui/icons';
 
 export type SteeringMode = 'interrupt' | 'queue';
 
@@ -54,7 +54,7 @@ export function SteeringModePicker({
         >
           {value === 'queue' ? <IconQueueOutline14 /> : <IconSendOutline14 />}
           <span className="composer-chip__label">{label}</span>
-          <IconChevronDownOutline14 className="composer-chip__caret" />
+          <IconChevronUpOutline14 className="composer-chip__caret" />
         </button>
       }
     />

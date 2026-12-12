@@ -117,8 +117,10 @@ it('retains usage and drafts across lifecycle changes without polling machine re
   expect(readSandbox).toHaveBeenCalledTimes(3);
   expect(readAgentResources).not.toHaveBeenCalled();
   expect(screen.queryByLabelText('Sandbox resources')).not.toBeInTheDocument();
-  const ring = screen.getByRole('button', { name: /^Agent settings:/ });
-  expect(ring).toHaveAccessibleDescription(/Total tokens.*120 input · 60 output/);
+  expect(screen.getByRole('button', { name: 'Context usage' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Turn token usage' })).toHaveAccessibleDescription(
+    /Agent total.*120 input · 60 output/,
+  );
   expect(document.querySelector('.context-ring')).toBeNull();
   const draft = screen.getByRole('textbox', { name: 'Message' });
   fireEvent.change(draft, { target: { value: 'Preserve this draft' } });

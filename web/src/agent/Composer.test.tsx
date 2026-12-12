@@ -239,7 +239,7 @@ it('keeps a failed admission draft byte-for-byte and clears only the accepted dr
   expect(field).toHaveValue('First draft edited');
 });
 
-it('fits new content after each change without accumulating the previous height', () => {
+it('keeps the same fixed editor when a multiline draft is cleared', () => {
   render(
     <Composer
       status="ready"
@@ -251,12 +251,14 @@ it('fits new content after each change without accumulating the previous height'
     />,
   );
   const field = screen.getByRole('textbox', { name: 'Message' });
-  Object.defineProperty(field, 'scrollHeight', { configurable: true, value: 140 });
-  fireEvent.change(field, { target: { value: 'Multiple lines' } });
-  expect(field.style.height).toBe('140px');
-  Object.defineProperty(field, 'scrollHeight', { configurable: true, value: 24 });
+  const send = screen.getByRole('button', { name: 'Send message' });
+  fireEvent.change(field, { target: { value: 'First line\nSecond line\nThird line' } });
+  expect(send).toBeEnabled();
+  expect(field.style.height).toBe('');
   fireEvent.change(field, { target: { value: '' } });
-  expect(field.style.height).toBe('24px');
+  expect(screen.getByRole('textbox', { name: 'Message' })).toBe(field);
+  expect(field.style.height).toBe('');
+  expect(send).toBeDisabled();
 });
 
 it('replaces Send with Stop while an Agent response is running', async () => {

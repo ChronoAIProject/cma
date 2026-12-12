@@ -9,10 +9,7 @@ interface Write {
 }
 
 async function openEditor(page: Page, mode: Mode) {
-  if (mode === 'settings') {
-    await page.getByRole('button', { name: /^Agent settings:/ }).click();
-    return page.getByRole('form', { name: 'Message Agent' });
-  }
+  if (mode === 'settings') return page.getByRole('form', { name: 'Message Agent' });
   await page.getByRole('button', { name: 'More Agent actions' }).click();
   await page
     .getByRole('menuitem', {
@@ -203,8 +200,10 @@ for (const mode of ['settings', 'rename', 'prompt'] as const) {
           await expect(apply).toBeEnabled();
           if (mode === 'settings') {
             await expect(
-              editor.getByRole('button', { name: /Agent settings:.*Low.*Autonomous/ }),
-            ).toBeVisible();
+              editor.getByRole('button', { name: 'Permission mode', exact: true }),
+            ).toHaveAccessibleDescription(
+              'Current mode is Autonomous. Guarded is selected. Use Apply settings to confirm.',
+            );
             await expect(
               editor.getByRole('button', { name: /Model and reasoning effort:.*Low/ }),
             ).toBeVisible();
@@ -291,7 +290,7 @@ for (const mode of ['settings', 'rename', 'prompt'] as const) {
         await expect(editor.getByRole('button', { name: 'Permission mode' })).toHaveText('Guarded');
         if (failure === 'conflict')
           await expect(
-            editor.getByRole('button', { name: /Agent settings:.*Low.*Guarded/ }),
+            editor.getByRole('button', { name: /Model and reasoning effort:.*Low/ }),
           ).toBeVisible();
       } else await expect(field()).toHaveValue(proposal);
       expect(writes).toHaveLength(writeCount);

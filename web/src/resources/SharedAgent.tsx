@@ -15,6 +15,8 @@ import {
 } from './loadSharedAgent';
 import { MessageStream } from '../agent/MessageStream';
 import { Composer } from '../agent/Composer';
+import { ComposerUsage } from '../agent/ComposerUsage';
+import { composerUsage } from '../agent/usage';
 import { conversationFromTranscript, type ConversationState } from '../agent/conversation';
 import { HydrationEvents } from '../agent/mergeHydration';
 import { useAgentProvenance, creationLabel } from '../agent/provenance';
@@ -452,17 +454,20 @@ export function SharedAgent({
         <div className="agent-surface__input">
           <Composer
             settings={
-              can('operate_agent') ? (
-                <SessionSettings
-                  usage={conversation?.usage}
-                  agentId={agentId}
-                  viewerId={viewerId}
-                  active
-                  runtimeReady={agentInitialized(status, detail.ready_at)}
-                  applyBlockedBy={settingsApplyBlock(status, !!conversation?.activeRunId, busy)}
-                  authorizeUpdate={authorizeSettings}
-                />
-              ) : undefined
+              can('operate_agent')
+                ? (statusSlot) => (
+                    <SessionSettings
+                      statusSlot={statusSlot}
+                      usage={composerUsage(conversation)}
+                      agentId={agentId}
+                      viewerId={viewerId}
+                      active
+                      runtimeReady={agentInitialized(status, detail.ready_at)}
+                      applyBlockedBy={settingsApplyBlock(status, !!conversation?.activeRunId, busy)}
+                      authorizeUpdate={authorizeSettings}
+                    />
+                  )
+                : () => <ComposerUsage usage={composerUsage(conversation)} />
             }
             uploadAttachment={uploadAttachment}
             status={status}

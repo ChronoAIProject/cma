@@ -129,10 +129,7 @@ for (const viewportWidth of [390, 1600]) {
         const statuses = page.getByRole('status');
         const waiting = statuses.filter({ hasText: /^Stop is waiting to retry…$/ });
         const retrying = statuses.filter({ hasText: /^Retrying Stop…$/ });
-        const ended = statuses.filter({
-          hasText:
-            /^Stop could not be confirmed\. Automatic retry has ended\. The reply is still running\.$/,
-        });
+        const ended = statuses.filter({ hasText: /^The reply is still running\.$/ });
         await expect(waiting).toHaveCount(1);
         await expect(statuses.filter({ hasText: /^Stopping…$/ })).toHaveCount(0);
         expect(posts).toHaveLength(1);
@@ -158,10 +155,10 @@ for (const viewportWidth of [390, 1600]) {
         await expect(retrying).toHaveCount(0);
         await expect(statuses.filter({ hasText: /Working|Checking Stop request/ })).toHaveCount(0);
         await expect(page.getByText(/CMA had a problem/)).toHaveCount(0);
-        await expect(
-          page.getByText('Recovery may resend the original Stop request.'),
-        ).toBeVisible();
-        const recover = page.getByRole('button', { name: 'Recover pending request', exact: true });
+        await expect(page.getByText('Recovery may resend the original Stop request.')).toHaveCount(
+          0,
+        );
+        const recover = page.getByRole('button', { name: 'Try stopping again', exact: true });
         await expect(recover).toBeInViewport();
         await expect(checkStatus(page)).toHaveCount(0);
         await page.screenshot({ path: info.outputPath('ended.png') });
@@ -171,7 +168,7 @@ for (const viewportWidth of [390, 1600]) {
         await expect(ended).toHaveCount(0);
         await expect(statuses.filter({ hasText: /^Stopping…$/ })).toHaveCount(1);
         fixture.append({ type: 'turn_cancelled', turn_sequence: 3 });
-        await expect(statuses.filter({ hasText: /Response interrupted/ })).toBeVisible();
+        await expect(statuses.filter({ hasText: /Response interrupted/ })).toHaveClass('sr-only');
         await expect(recover).toHaveCount(0);
         expect(posts).toHaveLength(3);
         expect(fixture.writes).toHaveLength(0);
@@ -290,9 +287,9 @@ test('LOCAL a follow-up Stop recovers busy on its original request and both tabs
     await expect(checkStatus(second)).toHaveCount(0);
     fixture.append({ type: 'turn_cancelled', turn_sequence: 3 });
     for (const tab of [page, second]) {
-      await expect(
-        tab.getByRole('status').filter({ hasText: /Response interrupted/ }),
-      ).toBeVisible();
+      await expect(tab.getByRole('status').filter({ hasText: /Response interrupted/ })).toHaveClass(
+        'sr-only',
+      );
       await expect(waitingNotice(tab)).toHaveCount(0);
     }
     expect(posts).toHaveLength(2);
@@ -375,6 +372,13 @@ for (const failed of [false, true]) {
       await expect(feedback).toBeVisible();
       await expect(stopping).toHaveCount(0);
       await expect(checkStatus(page)).toBeEnabled();
+      const composer = page.locator('.agent-composer__box');
+      const box = (await composer.boundingBox())!;
+      for (const item of [feedback, checkStatus(page)]) {
+        await expect(item).toBeInViewport({ ratio: 1 });
+        const bounds = (await item.boundingBox())!;
+        expect(bounds.y + bounds.height).toBeLessThanOrEqual(box.y);
+      }
       if (failed) await expect(stopButton(page)).toBeEnabled();
       else await expect(stopPending).toBeDisabled();
     } finally {
