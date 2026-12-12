@@ -479,8 +479,10 @@ export function useAgentController(
     interruptWithMessage:
       v2 === undefined
         ? undefined
-        : (content, onAccepted, onReceiptObserved, onRefused, onOrdinaryInput) =>
-            run(content, onAccepted, onReceiptObserved, onRefused, 'interrupt', onOrdinaryInput),
+        : async (content, accepted, observed, refused, ordinaryInput) => {
+            if (!sameStopResponse(state, stateRef.current)) return refused?.();
+            await run(content, accepted, observed, refused, 'interrupt', ordinaryInput);
+          },
     approve: (approvalId, decision) => run({ id: approvalId, decision }),
     ...lifecycle,
     interrupt: async () => {

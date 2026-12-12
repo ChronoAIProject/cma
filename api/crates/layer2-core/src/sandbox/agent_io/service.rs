@@ -57,6 +57,9 @@ impl AgentOperationService {
                 }
                 let text = input.into_text()?;
                 match order {
+                    AgentInputOrder::AfterLatestTurn { .. } => Err(super::input::invalid(
+                        "conditional input requires durable admission",
+                    )),
                     AgentInputOrder::Append | AgentInputOrder::InterruptAfterTurn { .. } => {
                         self.execute_message(caller, id, text, metadata, task_acceptance.as_ref())
                             .await

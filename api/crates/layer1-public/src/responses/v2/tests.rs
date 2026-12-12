@@ -349,3 +349,6 @@ fn events(bytes: &[u8]) -> Vec<Value> {
 
 #[path = "indexed_tests.rs"]
 mod indexed_tests;
+
+#[path = "predecessor_tests.rs"]
+mod predecessor_tests;

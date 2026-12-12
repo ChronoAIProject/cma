@@ -199,6 +199,19 @@ impl CommandReservation {
         Ok(())
     }
 
+    pub fn require_queue_capacity(&self, waiting: u64) -> Result<(), CommandLedgerError> {
+        if waiting < u64::from(self.queue_capacity) {
+            return Ok(());
+        }
+        match self.envelope.command {
+            super::AgentCommand::Message {
+                order: super::AgentInputOrder::AfterLatestTurn { .. },
+                ..
+            } => Err(CommandLedgerError::NotAdmissible),
+            _ => Err(CommandLedgerError::QueueFull),
+        }
+    }
+
     pub fn record(
         &self,
         order: u64,
@@ -208,10 +221,14 @@ impl CommandReservation {
         if order == 0 || order > i64::MAX as u64 {
             return Err(CommandLedgerError::Corrupt);
         }
+        let mut envelope = self.envelope.clone();
+        if let super::AgentCommand::Message { order, .. } = &mut envelope.command {
+            *order = order.dispatch_order();
+        }
         Ok(AdmittedAgentCommand {
             queued_input: None,
             receipt: AdmissionReceipt {
-                envelope: self.envelope.clone(),
+                envelope,
                 response_id: self.response_id.clone(),
                 admitted_at: self.admitted_at.clone(),
                 agent_order: order,

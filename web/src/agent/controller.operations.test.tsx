@@ -112,6 +112,32 @@ describe('Agent controller operations', () => {
       unmount();
     },
   );
+  it('keeps an AG-UI Stop for a completed turn from interrupting its successor', async () => {
+    const interruptAgent = vi.fn();
+    let replay!: (event: AgentLiveEvent) => void;
+    const client = readableClient({
+      interruptAgent,
+      replayAgent: async (_id: string, options: { onEvent: typeof replay }) => {
+        replay = options.onEvent;
+      },
+    });
+    const { result } = renderHook(() => useAgentController(client, 'agt_1'));
+    await waitFor(() => expect(replay).toBeDefined());
+    const threadId = 'agt_1';
+    act(() => replay({ type: 'RUN_STARTED', threadId, runId: '5', cursor: 5 }));
+    expect(result.current.state).toMatchObject({ conversation: { activeRunId: '5' } });
+    const originalStop = result.current.interrupt;
+    act(() => {
+      replay({ type: 'RUN_FINISHED', threadId, runId: '5', cursor: 6 });
+      replay({ type: 'RUN_STARTED', threadId, runId: '7', cursor: 7 });
+    });
+    expect(result.current.state).toMatchObject({ conversation: { activeRunId: '7' } });
+    await act(originalStop);
+    expect(interruptAgent).not.toHaveBeenCalled();
+    await act(result.current.interrupt);
+    expect(interruptAgent).toHaveBeenCalledOnce();
+  });
+
   it('reports replay transport loss without inventing a failed Agent run', async () => {
     const replayAgent = vi.fn().mockRejectedValue(new Error('The stream disconnected.'));
     const client = readableClient({ replayAgent });
