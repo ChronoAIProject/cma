@@ -362,7 +362,8 @@ async fn refused_setup_finality_is_joined_against_the_same_record() {
         commands: vec![r#"
 setsid /bin/sh -c 'printf "%s" "$$" > straggler; exec /bin/sleep 4' </dev/null >/dev/null 2>&1 &
 while [ ! -s straggler ]; do /bin/sleep 0.01; done
-"#.into()],
+"#
+        .into()],
         timeout_seconds: 5,
         total_timeout_seconds: 5,
         output_limit_bytes: 1024,

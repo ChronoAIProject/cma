@@ -459,7 +459,13 @@ async fn session_reserve_preserves_same_lane_serialization_and_fresh_identity() 
     let before = fixture.state.requests.lock().unwrap().len();
     fixture.state.restarted.store(true, Ordering::SeqCst);
     assert!(matches!(
-        challenge(&fixture, &endpoint, Ownership, RuntimeWorkloadClass::Control).await,
+        challenge(
+            &fixture,
+            &endpoint,
+            Ownership,
+            RuntimeWorkloadClass::Control
+        )
+        .await,
         Err(AdapterError::Rejected(_))
     ));
     assert_eq!(
