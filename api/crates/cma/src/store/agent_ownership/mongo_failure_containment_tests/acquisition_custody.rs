@@ -157,16 +157,18 @@ async fn lost_acquisition_reply_with_peer_takeover_does_not_hold_capacity() {
     ] {
         let store = Store::new().await;
         let first = manager_with_policy(store.clone(), "first", policy).await;
-        let second = manager_with_policy(store.inner.clone(), "second", policy).await;
-        let membership = store.membership().await.unwrap();
+        // Pick a parent that moves when the peer joins. Filling a member's
+        // capacity does not change shard placement.
+        let mut membership = store.membership().await.unwrap();
+        let mut peer = membership.members[0].clone();
+        peer.instance_id = "second".into();
+        membership.members.push(peer);
         let id = assigned(&membership, "second", "handoff-agent");
         let other = assigned(&membership, "first", "new-agent");
         let busy = assigned(&membership, "second", "busy-agent");
         for agent in [&id, &other, &busy] {
             seed_fixture_agent(&store.inner, agent).await;
         }
-        let occupied = second.acquire(&busy).await.unwrap().unwrap();
-
         // Simulate loss between the durable commit and the local result.
         // Keep the operation in the coordinator until the peer has taken over.
         store.hold_acquire.store(true, Ordering::Release);
@@ -184,6 +186,8 @@ async fn lost_acquisition_reply_with_peer_takeover_does_not_hold_capacity() {
         assert!(caller.await.err().unwrap().is_cancelled());
         assert_eq!(original.token.instance_id, "first");
 
+        let second = manager_with_policy(store.inner.clone(), "second", policy).await;
+        let occupied = second.acquire(&busy).await.unwrap().unwrap();
         store.expired(&original.token).await;
         second
             .handoff(&occupied, occupied.revoke_transports())
