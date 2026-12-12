@@ -264,20 +264,55 @@ async fn title_skips_setup_but_never_replaces_an_ineligible_first_task_turn() {
 #[tokio::test]
 #[ignore = "requires a disposable replica set"]
 async fn issued_transcript_cursor_reads_the_same_page_after_a_committed_append() {
-    let (_, db, store, agent, entries) = fixture(2, true).await;
+    let mut kinds = vec![AgentLogKind::ConversationOpened {
+        conversation_id: "native".into(),
+        runtime_generation: 1,
+    }];
+    kinds.extend((3..=5).map(|_| AgentLogKind::ModeChanged {
+        mode: "ready".into(),
+    }));
+    kinds.extend([
+        AgentLogKind::TurnStarted {
+            turn_sequence: 6,
+            origin_key: None,
+            model: None,
+        },
+        AgentLogKind::OwnerMessage {
+            content: "question".into(),
+        },
+    ]);
+    for seq in 8..=34 {
+        kinds.push(match seq {
+            28 => AgentLogKind::AgentMessage {
+                content: "final answer".into(),
+            },
+            30 => AgentLogKind::TurnCompleted { turn_sequence: 6 },
+            _ => AgentLogKind::ModeChanged {
+                mode: "unchanged".into(),
+            },
+        });
+    }
+    let (db, store, agent, entries) = custom(kinds, 1, None).await;
+    segments::mongo_tests::fixtures::certify_output(&store, &agent, &entries).await;
     let original = store
-        .agent_log_transcript_page(&agent, &first(4))
+        .agent_log_transcript_page(&agent, &first(20))
         .await
         .unwrap()
         .unwrap();
     let cursor = original.next.unwrap();
+    assert_eq!(
+        (cursor.turn, cursor.after, cursor.through, cursor.limit),
+        (Some(6), Some(25), Some(34), 20)
+    );
     let before = store
         .agent_log_transcript_page(&agent, &cursor)
         .await
         .unwrap()
         .unwrap();
-    let kind = AgentLogKind::ModeChanged {
-        mode: "later".into(),
+    let kind = AgentLogKind::OperationDeliveryChanged {
+        operation_sequence: 5,
+        operation: AgentOperationKind::SendMessage,
+        state: AgentOperationDelivery::ExecutionObserved,
     };
     let publication = layer2_core::sandbox::store::AgentLogPublicationIdentity {
         key: "transcript-page-append".into(),
@@ -300,35 +335,31 @@ async fn issued_transcript_cursor_reads_the_same_page_after_a_committed_append()
         .unwrap();
     let current = crate::store::agents::read_agent(&row).unwrap();
     assert_eq!(current.conversation.last_seq, appended.seq);
-    let after = store
-        .agent_log_transcript_page(&current, &cursor)
+    assert_eq!(appended.seq, 35);
+    let peer = MongoSandboxStore::open(&store.client, db.name())
         .await
-        .expect("an issued cursor still reads the original transcript prefix")
         .unwrap();
-    assert_eq!(before, after);
-    let mut next = Some(cursor);
-    let mut recovered = Vec::new();
-    while let Some(cursor) = next {
-        let page = store
-            .agent_log_transcript_page(&current, &cursor)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(page.transcript.through_seq, agent.conversation.last_seq);
-        for turn in page.transcript.turns {
-            recovered.extend(turn.messages);
-        }
-        next = page.next;
-    }
     let expected = expected(&agent, &entries);
-    let messages = expected.turns[0]
+    let messages: Vec<_> = expected.turns[0]
         .messages
         .iter()
-        .filter(|msg| msg.sequence > 6)
+        .filter(|msg| msg.sequence > 25)
         .cloned()
-        .collect::<Vec<_>>();
-    assert_eq!(recovered, messages);
-    assert_eq!(recovered.last().unwrap().content, "last answer");
+        .collect();
+    for reader in [&store, &peer, &peer] {
+        let page = reader
+            .agent_log_transcript_page(&current, &cursor)
+            .await
+            .expect("an issued cursor still reads the original transcript prefix")
+            .unwrap();
+        assert_eq!(page, before);
+        assert_eq!(page.transcript.through_seq, 34);
+        assert!(page.next.is_none());
+        let turn = &page.transcript.turns[0];
+        assert_eq!(turn.messages, messages);
+        assert_eq!(turn.final_answer().unwrap().sequence, 28);
+        assert_eq!(turn.final_answer().unwrap().content, "final answer");
+    }
     db.drop().await.unwrap();
 }
 
