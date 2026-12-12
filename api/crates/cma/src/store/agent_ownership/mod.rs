@@ -250,6 +250,16 @@ impl OwnershipStore for MongoAgentOwnership {
         instance_id: &str,
         until: tokio::time::Instant,
     ) -> Result<Membership, HeartbeatError> {
+        self.heartbeat_sample_until(instance_id, until)
+            .await
+            .map(|(_, membership)| membership)
+    }
+
+    async fn heartbeat_sample_until(
+        &self,
+        instance_id: &str,
+        until: tokio::time::Instant,
+    ) -> Result<(tokio::time::Instant, Membership), HeartbeatError> {
         self.bounded_heartbeat(instance_id, until).await
     }
 

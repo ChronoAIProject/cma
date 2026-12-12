@@ -168,6 +168,17 @@ pub trait OwnershipStore: Send + Sync {
         instance_id: &str,
         until: tokio::time::Instant,
     ) -> Result<Membership, HeartbeatError>;
+    /// Pair the server clock in the returned membership with a conservative
+    /// local start of its read. Stores that read after writing can narrow it.
+    async fn heartbeat_sample_until(
+        &self,
+        instance_id: &str,
+        until: tokio::time::Instant,
+    ) -> Result<(tokio::time::Instant, Membership), HeartbeatError> {
+        let started = tokio::time::Instant::now();
+        let membership = self.heartbeat_until(instance_id, until).await?;
+        Ok((started, membership))
+    }
     async fn membership(&self) -> Result<Membership, OwnershipError>;
     /// Confirm that the exact single-use member ID has expired or is absent.
     async fn member_expiry_confirmed(&self, _instance_id: &str) -> Result<bool, OwnershipError> {

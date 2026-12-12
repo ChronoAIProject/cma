@@ -329,11 +329,11 @@ impl MongoAgentOwnership {
         &self,
         instance_id: &str,
         until: Instant,
-    ) -> Result<Membership, HeartbeatError> {
+    ) -> Result<(Instant, Membership), HeartbeatError> {
         if until <= Instant::now() {
             return Err(HeartbeatError::Deadline);
         }
-        let membership = timeout_at(until, async {
+        let sample = timeout_at(until, async {
             let permit = self
                 .admit_member_write(instance_id, until, "heartbeat")
                 .await
@@ -399,14 +399,18 @@ impl MongoAgentOwnership {
                 self.validate_member_expiry(instance_id).await?;
                 return Err(OwnershipError::Stale.into());
             }
-            self.membership().await.map_err(HeartbeatError::from)
+            let started = Instant::now();
+            self.membership()
+                .await
+                .map(|membership| (started, membership))
+                .map_err(HeartbeatError::from)
         })
         .await
         .map_err(|_| HeartbeatError::Deadline)??;
         if Instant::now() >= until {
             return Err(HeartbeatError::Deadline);
         }
-        Ok(membership)
+        Ok(sample)
     }
 
     async fn validate_member_expiry(&self, instance_id: &str) -> Result<(), OwnershipError> {

@@ -61,9 +61,9 @@ impl OwnershipCoordinator {
         let result = tokio::select! {
             biased;
             _ = lifecycle.wait_for(|state| *state != super::Lifecycle::Serving) => return self.stopped_step(),
-            result = tokio::time::timeout_at(call_until, self.store.heartbeat_until(&self.instance_id, call_until)) => result,
+            result = tokio::time::timeout_at(call_until, self.store.heartbeat_sample_until(&self.instance_id, call_until)) => result,
         };
-        let membership = match result {
+        let (sample_started, membership) = match result {
             Ok(Ok(membership)) => membership,
             Err(_)
             | Ok(Err(
@@ -94,7 +94,7 @@ impl OwnershipCoordinator {
             Ok(Err(HeartbeatError::Store(error))) => return Err(error),
         };
         let proof = episode.proof();
-        let until = self.validate_heartbeat(now, &membership)?;
+        let until = self.validate_heartbeat(sample_started, &membership)?;
         {
             let mut deadline = self.member_deadline.lock().unwrap();
             if *deadline <= Instant::now()
@@ -104,12 +104,12 @@ impl OwnershipCoordinator {
             {
                 return Err(OwnershipError::Stale);
             }
-            self.publish_membership(now, &membership, until)?;
+            self.publish_membership(sample_started, &membership, until)?;
             *deadline = until;
         }
         let owned = self.owned().await;
         let heartbeat = heartbeat::RenewalHeartbeat {
-            started: now,
+            started: sample_started,
             member_deadline: until,
             membership,
         };
