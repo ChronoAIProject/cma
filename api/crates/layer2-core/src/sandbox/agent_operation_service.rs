@@ -301,6 +301,7 @@ impl AgentOperationService {
         &self,
         caller: &Caller,
         id: &AgentId,
+        admitted: Option<&super::agent_io::AdmittedAgentCommand>,
     ) -> Result<AgentOperationReceipt, AgentOperationError> {
         self.require_owner_authority(caller)?;
         for _ in 0..MAX_OPERATION_COMMIT_RETRIES {
@@ -321,7 +322,10 @@ impl AgentOperationService {
             let (parent, _) = self.parent_admission(&current, parent_snapshot).await?;
             match self.fence_interrupt(current, parent).await {
                 Ok(prepared) => return self.dispatch_prepared(prepared).await,
-                Err(AgentOperationError::Conflict) => continue,
+                // A claimed Interrupt cannot bind once its original queue deadline passes.
+                Err(AgentOperationError::Conflict)
+                    if admitted
+                        .is_none_or(|command| !command.queue_expired(&crate::now_rfc3339())) => {}
                 Err(error) => return Err(error),
             }
         }

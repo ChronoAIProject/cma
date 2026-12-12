@@ -49,12 +49,13 @@ impl AgentOperationService {
             runtimes: self.runtimes.clone(),
         };
         service
-            .execute_command(
+            .execute_input(
                 authority.caller(),
                 &command.receipt.envelope.agent_id,
                 command
                     .effective_command()
                     .map_err(|_| AgentOperationError::Conflict)?,
+                Some(command),
             )
             .await
     }
@@ -109,12 +110,13 @@ impl AgentOperationService {
             runtimes: self.runtimes.clone(),
         };
         service
-            .execute_command(
+            .execute_input(
                 caller,
                 &envelope.agent_id,
                 command
                     .effective_command()
                     .map_err(|_| AgentOperationError::Conflict)?,
+                Some(command),
             )
             .await
     }
