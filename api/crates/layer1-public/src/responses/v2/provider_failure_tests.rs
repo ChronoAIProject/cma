@@ -87,7 +87,23 @@ fn provider_failure_projection_preserves_only_exact_adjacent_deferred_proof() {
 
 #[test]
 fn retained_provider_failure_is_safe_in_raw_v2_response_and_stream() {
-    for class in ["agent_turn_failed", "PRIVATE_CLASS_SENTINEL"] {
+    for (class, expected, summary) in [
+        (
+            "agent_turn_failed",
+            "agent_turn_failed",
+            "The Agent run failed.",
+        ),
+        (
+            "PRIVATE_CLASS_SENTINEL",
+            "agent_turn_failed",
+            "The Agent run failed.",
+        ),
+        (
+            "provider_turn_failed",
+            "provider_turn_failed",
+            "The underlying cause is unknown.",
+        ),
+    ] {
         let history = snapshot(vec![start(1, None), AgentLogKind::TurnFailed {
             turn_sequence: 1, failure: TypedFailure {
                 class: class.into(), detail: "unexpected status 503: <html>PRIVATE_BODY_SENTINEL https://failure.invalid X-Private-Header</html>".into(),
@@ -113,8 +129,8 @@ fn retained_provider_failure_is_safe_in_raw_v2_response_and_stream() {
                     "public payload exposed {private}: {wire}"
                 );
             }
-            assert!(wire.contains("agent_turn_failed"));
-            assert!(wire.contains("The Agent run failed."));
+            assert!(wire.contains(expected));
+            assert!(wire.contains(summary));
         }
         assert!(
             matches!(&history.history[1].kind, Some(AgentLogKind::TurnFailed { failure, .. }) if failure.detail.contains("PRIVATE_BODY_SENTINEL"))

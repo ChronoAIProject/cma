@@ -20,6 +20,7 @@ pub fn public_agent_turn_failure(failure: &TypedFailure) -> TypedFailure {
         return policy.failure();
     }
     let (class, detail, continuation) = match failure.class.as_str() {
+        "provider_turn_failed" => ("provider_turn_failed", "The provider reported an error while processing this Turn. The underlying cause is unknown.", true),
         "upstream_timeout" => ("upstream_timeout", "The upstream model service timed out.", true),
         "upstream_unavailable" => ("upstream_unavailable", "The upstream model service is temporarily unavailable.", true),
         "upstream_rate_limited" => ("upstream_rate_limited", "The upstream model service is limiting requests. Wait before sending another message.", true),
