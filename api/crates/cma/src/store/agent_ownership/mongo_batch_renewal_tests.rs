@@ -87,6 +87,13 @@ fn revision(member: &Document) -> i64 {
     member.get_i64("renewal_revision").unwrap()
 }
 
+fn failpoint_count(reply: &Document) -> i64 {
+    reply
+        .get_i64("count")
+        .or_else(|_| reply.get_i32("count").map(i64::from))
+        .unwrap()
+}
+
 #[tokio::test]
 #[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
 async fn batch_renewal_partial_match_preserves_original_records_and_exact_epochs() {
@@ -186,10 +193,7 @@ async fn partial_bulk_match_never_renews_successor_epoch() {
     let configured = admin.run_command(doc! {"configureFailPoint": "failCommand", "mode": {"times": 1_i32}, "data": {
         "appName": app, "failCommands": ["update"], "blockConnection": true, "blockTimeMS": 900_i32,
     }}).await.unwrap();
-    let count = configured
-        .get_i64("count")
-        .or_else(|_| configured.get_i32("count").map(i64::from))
-        .unwrap();
+    let count = failpoint_count(&configured);
     let batch = tokio::spawn({
         let tokens = tokens.clone();
         async move { faulted.renew_batch(&tokens).await }
@@ -474,10 +478,7 @@ async fn batch_commit_timeout_fences_all_owners_and_reacquires_each_exact_epoch(
         .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
         .await
         .unwrap();
-    assert_eq!(
-        disarmed.get_i64("count").unwrap(),
-        armed.get_i64("count").unwrap() + 1
-    );
+    assert_eq!(failpoint_count(&disarmed), failpoint_count(&armed) + 1);
     assert!(matches!(
         maintenance.unwrap(),
         layer2_core::agent_ownership::MaintenanceStep::Confirmed { .. }
