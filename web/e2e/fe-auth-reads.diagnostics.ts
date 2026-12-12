@@ -2,6 +2,7 @@ import { expect, type Page, type Request, type Route } from '@playwright/test';
 
 export const accountPath = '/auth/session';
 export const agentV2Path = '/api/v2/agents/:agent';
+const liveStream = `${agentV2Path}/events`;
 const sandboxAccess = '/api/v1/resource-access/sandbox/:sandbox';
 const agentAccess = '/api/v1/resource-access/agent/:agent';
 const historyExport = '/api/v1/agents/:agent/history';
@@ -21,7 +22,7 @@ const knownRoutes = new Set([
   ...expectedFixtureErrors.keys(),
   ...scenarioErrors.keys(),
   accountPath,
-  `${agentV2Path}/events`,
+  liveStream,
   `${agentV2Path}/events/snapshot`,
   `${agentV2Path}/queued-inputs`,
   '/api/v1/sandboxes',
@@ -53,7 +54,18 @@ function routeTemplate(pathname: string) {
   return '/:route';
 }
 
-type Phase = 'startup' | 'visible' | 'hidden' | 'return';
+type StreamCancellation = 'hidden' | 'sandbox-navigation' | 'closing';
+type Phase = 'startup' | 'visible' | 'return' | 'sign-in-navigation' | StreamCancellation;
+interface RequestObservation {
+  route: string;
+  expectedStatus?: number;
+  cancelIn?: StreamCancellation | 'sign-in-navigation';
+}
+interface FailedRequest {
+  category: 'aborted' | 'connection-reset' | 'transport-failure';
+  phase: Phase;
+  route: string;
+}
 interface EventLocation {
   phase: Phase;
   atMs: number;
@@ -70,9 +82,13 @@ export function recordReadActivity(page: Page, baseURL: string) {
   const starts: { at: number; endpoint: string }[] = [];
   const browserErrors: BrowserError[] = [];
   const failedResponses: (EventLocation & { expected: boolean })[] = [];
-  const requests = new WeakMap<Request, { route: string; expectedStatus?: number }>();
+  const requests = new WeakMap<Request, RequestObservation>();
+  const liveReads = new Set<RequestObservation>();
+  const expectedRequestFailures: FailedRequest[] = [];
+  const unexpectedRequestFailures: FailedRequest[] = [];
   const startedAt = performance.now();
   let phase: Phase = 'startup';
+  let signInReadPending = false;
   let omitted = 0;
   function location(url: string) {
     if (!URL.canParse(url)) return 'unknown';
@@ -95,7 +111,38 @@ export function recordReadActivity(page: Page, baseURL: string) {
     // Save the original route before LocalAgentV2 forwards the v2 request to its HTTP fixture.
     const expectedStatus =
       request.method() === 'GET' ? expectedFixtureErrors.get(route) : undefined;
-    requests.set(request, { route, expectedStatus });
+    const observed: RequestObservation = { route, expectedStatus };
+    requests.set(request, observed);
+    if (request.method() !== 'GET') return;
+    if (route === liveStream) {
+      if (liveReads.size === diagnosticLimit) omitted++;
+      else liveReads.add(observed);
+    }
+    if (route === accountPath && phase === 'sign-in-navigation' && signInReadPending) {
+      observed.cancelIn = phase;
+      signInReadPending = false;
+    }
+  });
+  page.on('requestfinished', (request) => {
+    const observed = requests.get(request);
+    if (observed) liveReads.delete(observed);
+  });
+  page.on('requestfailed', (request) => {
+    const observed = requests.get(request);
+    const error = request.failure()?.errorText;
+    const category =
+      error === 'net::ERR_ABORTED'
+        ? 'aborted'
+        : error === 'net::ERR_CONNECTION_RESET'
+          ? 'connection-reset'
+          : 'transport-failure';
+    const expected = category === 'aborted' && observed?.cancelIn === phase;
+    if (observed) liveReads.delete(observed);
+    append(expected ? expectedRequestFailures : unexpectedRequestFailures, {
+      category,
+      phase,
+      route: observed?.route ?? location(request.url()),
+    });
   });
   page.on('response', (response) => {
     const status = response.status();
@@ -149,6 +196,16 @@ export function recordReadActivity(page: Page, baseURL: string) {
     setPhase(next: Phase) {
       phase = next;
     },
+    expectCancellation(next: StreamCancellation) {
+      // Only GET streams already in flight at this lifecycle boundary may abort.
+      phase = next;
+      for (const read of liveReads) read.cancelIn = next;
+    },
+    expectSignInCancellation() {
+      // The synthetic redirect discards the account read triggered as the old document leaves.
+      phase = 'sign-in-navigation';
+      signInReadPending = true;
+    },
     diagnostics() {
       const remaining = failedResponses.filter(({ expected }) => expected);
       const events = browserErrors.map((error) => {
@@ -166,6 +223,8 @@ export function recordReadActivity(page: Page, baseURL: string) {
       return {
         browserErrors: events,
         unexpectedResponses: failedResponses.filter(({ expected }) => !expected),
+        expectedRequestFailures,
+        unexpectedRequestFailures,
         omitted,
       };
     },
@@ -180,9 +239,11 @@ export function recordReadActivity(page: Page, baseURL: string) {
       return { starts: observed.length, totalByEndpoint, minuteBuckets };
     },
     assertClean() {
-      const { browserErrors, unexpectedResponses, omitted } = this.diagnostics();
+      const { browserErrors, unexpectedResponses, unexpectedRequestFailures, omitted } =
+        this.diagnostics();
       expect(browserErrors.filter(({ expected }) => !expected)).toEqual([]);
       expect(unexpectedResponses).toEqual([]);
+      expect(unexpectedRequestFailures).toEqual([]);
       expect(omitted).toBe(0);
     },
   };

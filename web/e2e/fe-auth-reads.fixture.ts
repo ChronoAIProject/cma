@@ -30,6 +30,7 @@ export async function routeSettledConversation(page: Page, baseURL: string) {
     activity,
     async close() {
       clearInterval(keepalive);
+      activity.expectCancellation('closing');
       await fixture.close(page);
       activity.assertClean();
       expect(fixture.boundary.unexpected.length, 'Unexpected fixture requests').toBe(0);
@@ -210,7 +211,7 @@ export async function checkIdleReadBudget(
     if (visibleWindow) await wait(visibleWindow);
     const idle = activity.between(start, start + visibleWindow);
     await sampleVisibility();
-    activity.setPhase('hidden');
+    activity.expectCancellation('hidden');
     const hiddenStart = performance.now();
     await emulateHidden(page, true);
     await sampleVisibility();

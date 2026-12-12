@@ -1,7 +1,9 @@
+import { EventEmitter } from 'node:events';
 import { setTimeout as wait } from 'node:timers/promises';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+import { recordReadActivity } from './fe-auth-reads.diagnostics';
 import {
   agentPath,
   checkIdleReadBudget,
@@ -18,6 +20,30 @@ const visualViewports = [
   { width: 390, height: 844 },
 ] as const;
 const themes = ['light', 'dark'] as const;
+
+test('fails on an isolated transport error and permits only the hidden stream abort', () => {
+  const origin = 'http://localhost';
+  const page = new EventEmitter();
+  const activity = recordReadActivity(page as unknown as Page, origin);
+  const request = (path: string, errorText: string) => ({
+    url: () => `${origin}${path}`,
+    method: () => 'GET',
+    failure: () => ({ errorText }),
+  });
+  const stream = request('/api/v2/agents/agt_contract/events', 'net::ERR_ABORTED');
+  page.emit('request', stream);
+  activity.expectCancellation('hidden');
+  page.emit('requestfailed', stream);
+  expect(activity.diagnostics().expectedRequestFailures).toEqual([
+    { category: 'aborted', phase: 'hidden', route: '/api/v2/agents/:agent/events' },
+  ]);
+  activity.assertClean();
+
+  const sandbox = request('/api/v1/sandboxes/sbx_route', 'net::ERR_CONNECTION_RESET');
+  page.emit('request', sandbox);
+  page.emit('requestfailed', sandbox);
+  expect(() => activity.assertClean()).toThrow('connection-reset');
+});
 
 test('keeps the visible and hidden idle conversation within the read budget', checkIdleReadBudget);
 
@@ -195,6 +221,7 @@ test.describe('layout and false-status regressions', () => {
     await page.route('**/auth/login?*', async (route) => {
       returnTo = new URL(route.request().url()).searchParams.get('return_to');
       signedInAgain = true;
+      activity.expectSignInCancellation();
       await route.fulfill({ status: 302, headers: { location: sandboxPath } });
     });
     await page.route('**/api/v1/resource-access/sandbox/sbx_route', async (route) => {
@@ -214,6 +241,7 @@ test.describe('layout and false-status regressions', () => {
       await expect(page.getByText('Private upstream details')).toHaveCount(0);
       await page.getByRole('button', { name: 'Sign in', exact: true }).click();
       await expect(heading).toHaveText('Opening Sandbox');
+      activity.setPhase('startup');
       expect(returnTo).toBe(sandboxPath);
       await expect(pause).toHaveCount(0);
       access.release();
@@ -288,7 +316,7 @@ test.describe('layout and false-status regressions', () => {
         const video = page.video();
         await page.addInitScript((next) => localStorage.setItem('cma:appearance', next), theme);
         await recordLayout(page);
-        const { fixture, close } = await routeSettledConversation(page, baseURL!);
+        const { fixture, close, activity } = await routeSettledConversation(page, baseURL!);
         const { ready: scopeReady, release: resumeScope } = heldResponse();
         const { ready: connectionReady, release: resumeConnection } = heldResponse();
         const { ready: accessReady, release: resumeAccess } = heldResponse();
@@ -377,6 +405,7 @@ test.describe('layout and false-status regressions', () => {
           const connection = await layoutResult(page);
           await dialog.getByRole('button', { name: 'Close', exact: true }).click();
           await expect(dialog).toBeHidden();
+          activity.expectCancellation('sandbox-navigation');
           await page.getByRole('link', { name: /^Sandbox(?: ·|$)/ }).click();
           const checking = page.getByRole('heading', { name: 'Opening Sandbox', exact: true });
           await expect(checking).toBeVisible();
@@ -451,11 +480,12 @@ for (const viewport of visualViewports) {
       await page.setViewportSize(viewport);
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
       await page.addInitScript((next) => localStorage.setItem('cma:appearance', next), theme);
-      const { fixture, close } = await routeSettledConversation(page, baseURL!);
+      const { fixture, close, activity } = await routeSettledConversation(page, baseURL!);
       try {
         await page.goto(agentPath);
         await expect(page.getByText(settledReply)).toBeVisible();
         await page.screenshot({ path: info.outputPath(`conversation-${width}-${theme}.png`) });
+        activity.expectCancellation('sandbox-navigation');
         await page.goto(`/sandboxes/${fixture.boundary.sandbox.id}`);
         await expect(
           page.getByRole('heading', { name: fixture.boundary.sandbox.name, exact: true }),
