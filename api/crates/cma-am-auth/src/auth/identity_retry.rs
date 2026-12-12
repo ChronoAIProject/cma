@@ -6,7 +6,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 use tokio::sync::{Semaphore, SemaphorePermit};
-use tokio::time::{timeout, Instant};
+use tokio::time::{timeout_at, Instant};
 
 use super::{
     identity::{self, VerifiedSubject},
@@ -17,7 +17,7 @@ use super::{
 };
 
 pub const DEADLINE: Duration = Duration::from_millis(2500);
-const ATTEMPT: Duration = Duration::from_millis(750);
+const MIN_RETRY_BUDGET: Duration = Duration::from_millis(750);
 const ATTEMPTS: u32 = 3;
 pub(super) const MAX_VERIFICATIONS: usize = 64;
 
@@ -48,7 +48,9 @@ fn retry_delay(last: &Error, attempt: u32, remaining: Duration, sample: u8) -> O
         Error::RateLimited(hint) => (hint.remaining().max(backoff), Duration::from_millis(500)),
         _ => (backoff, Duration::from_millis(30)),
     };
-    let slack = remaining.checked_sub(ATTEMPT)?.checked_sub(minimum)?;
+    let slack = remaining
+        .checked_sub(MIN_RETRY_BUDGET)?
+        .checked_sub(minimum)?;
     if slack.is_zero() {
         return None;
     }
@@ -114,8 +116,12 @@ pub(super) async fn verify_detailed_with_profile(
         );
         VerificationFailure::new(error, VerificationCause::FenceCapacity)
     })?;
-    let stop = Instant::now() + budget.min(DEADLINE);
-    let result = timeout(budget.min(DEADLINE), async {
+    let start = Instant::now();
+    // Let an in-flight exchange use the full provider deadline. A shorter
+    // caller budget still cancels the whole verification and fences evidence.
+    let deadline = start + DEADLINE;
+    let stop = start + budget.min(DEADLINE);
+    let result = timeout_at(stop, async {
         let mut last = Error::Transient("deadline");
         for attempt in 0..ATTEMPTS {
             if attempt > 0 {
@@ -130,7 +136,6 @@ pub(super) async fn verify_detailed_with_profile(
                 tokio::time::sleep(delay).await;
             }
             let started = Instant::now();
-            let deadline = started + ATTEMPT;
             let result = async {
                 let metadata = match metadata {
                     Some(metadata) => Cow::Borrowed(metadata),
@@ -245,15 +250,15 @@ mod tests {
         for sample in 0..100 {
             let delay = retry_delay(&limited, 1, DEADLINE, sample * 2).unwrap();
             assert!(delay >= Duration::from_secs(1));
-            assert!(delay + ATTEMPT < DEADLINE);
+            assert!(delay + MIN_RETRY_BUDGET < DEADLINE);
             buckets.insert(delay.as_millis() / 50);
         }
         assert!(buckets.len() >= 4, "a batch must not retry in lockstep");
 
-        let tight = Duration::from_secs(1) + ATTEMPT;
+        let tight = Duration::from_secs(1) + MIN_RETRY_BUDGET;
         assert_eq!(retry_delay(&limited, 1, tight, 0), None);
         let budget = tight + Duration::from_millis(10);
         let delay = retry_delay(&limited, 1, budget, u8::MAX).unwrap();
-        assert!(delay >= Duration::from_secs(1) && delay + ATTEMPT < budget);
+        assert!(delay >= Duration::from_secs(1) && delay + MIN_RETRY_BUDGET < budget);
     }
 }

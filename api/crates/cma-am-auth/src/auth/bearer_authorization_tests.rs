@@ -223,8 +223,15 @@ impl Drop for Fixture {
     }
 }
 
+async fn delay_response() {
+    // Allow intermediate timers to fire and dispatch any unintended retries.
+    tokio::time::pause();
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    tokio::time::resume();
+}
+
 #[tokio::test]
-async fn overlapping_public_reads_share_verification_and_later_revocation_is_fresh() {
+async fn overlapping_public_reads_share_slow_verification_and_later_revocation_is_fresh() {
     let f = Fixture::new().await;
     let gate = f.block().await;
     let requests: Vec<_> = (0..9)
@@ -237,6 +244,7 @@ async fn overlapping_public_reads_share_verification_and_later_revocation_is_fre
         .collect();
     f.arrived(1).await;
     f.callers("fixture-access", 9).await;
+    delay_response().await;
     gate.release.add_permits(9);
     for request in requests {
         let verified = request.await.unwrap().unwrap().unwrap();
@@ -269,6 +277,23 @@ async fn overlapping_public_reads_share_verification_and_later_revocation_is_fre
 }
 
 #[tokio::test]
+async fn slow_introspection_cannot_publish_evidence_after_revocation() {
+    let f = Fixture::new().await;
+    let gate = f.block().await;
+    let request = f.verify("fixture-access");
+    f.arrived(1).await;
+    delay_response().await;
+    f.auth.identity_store.invalidate_token("fixture-access");
+    gate.release.add_permits(1);
+    assert!(matches!(
+        request.await.unwrap(),
+        Err(ProviderVerificationError::Unavailable(_))
+    ));
+    assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(f.auth.identity_store.active_receipts(), 0);
+}
+
+#[tokio::test]
 async fn different_bearers_never_share_provider_evidence() {
     let f = Fixture::new().await;
     let gate = f.block().await;
@@ -292,6 +317,7 @@ async fn overlapping_failures_share_flight_but_only_throttle_backoff_survives_co
         f.arrived(1).await;
         let second = f.verify("fixture-access");
         f.callers("fixture-access", 2).await;
+        delay_response().await;
         gate.release.add_permits(9);
         for request in [first, second] {
             let result = request.await.unwrap();
