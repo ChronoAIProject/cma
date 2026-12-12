@@ -335,6 +335,7 @@ impl AgentCommandService {
         let result = async {
             for attempt in 0..ADMISSION_ATTEMPTS {
                 let may_refresh = refresh.enabled() && attempt + 1 < ADMISSION_ATTEMPTS;
+                let retained_append = refresh.retained_append(&authorized, &request);
                 let mut result = self
                     .reserve_with_model_credit(
                         &authorized,
@@ -344,6 +345,7 @@ impl AgentCommandService {
                             requires_funding,
                             may_refresh,
                             sandbox_fence,
+                            retained_append,
                         },
                         &mut deferred_refusal,
                     )

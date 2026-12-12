@@ -103,6 +103,16 @@ pub trait AgentCommandStore: Send + Sync {
         request: CommandReservation,
     ) -> Result<CommandReservationResult, CommandLedgerError>;
 
+    /// Unpinned append only. A store may validate same-turn progress against
+    /// this authorized observation inside the transaction or stay strict.
+    async fn reserve_retained_append(
+        &self,
+        request: CommandReservation,
+        _observed: &crate::sandbox::Agent,
+    ) -> Result<CommandReservationResult, CommandLedgerError> {
+        self.reserve_command(request).await
+    }
+
     /// Reserve fresh input only under the captured Sandbox operation fence.
     /// Zero denotes an absent lease. Matching durable receipts still replay.
     async fn reserve_command_at_sandbox_fence(

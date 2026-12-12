@@ -104,6 +104,18 @@ impl RevisionRefresh {
         !matches!(self, Self::Disabled)
     }
 
+    pub(super) fn retained_append<'a>(
+        self,
+        authorized: &'a AuthorizedResource,
+        request: &CommandReservation,
+    ) -> Option<&'a Agent> {
+        let observed = authorized.snapshot.lineage.agent.as_ref()?;
+        (matches!(self, Self::Retained)
+            && observed.conversation.active_turn.is_some()
+            && request.is_ordinary_append())
+        .then_some(observed)
+    }
+
     pub(super) fn code(self) -> &'static str {
         match self {
             Self::Disabled => "revision_refresh_disabled",
@@ -185,6 +197,76 @@ fn retained_target_mismatches(
     if !fields.is_empty() {
         return fields;
     }
+    let comparable_agent = normalize_retained_progress(agent, updated_agent, control);
+    let mut comparable_sandbox = next.sandbox.clone();
+    comparable_sandbox.revision = previous.sandbox.revision;
+    comparable_sandbox
+        .updated_at
+        .clone_from(&previous.sandbox.updated_at);
+    if next.sandbox.status == SandboxStatus::Active {
+        comparable_sandbox
+            .last_activity_at
+            .clone_from(&previous.sandbox.last_activity_at);
+    }
+    if &comparable_agent != agent {
+        record_agent_fields(&mut fields, agent, &comparable_agent);
+        if fields.is_empty() {
+            fields.push("agent.other");
+        }
+    }
+    if comparable_sandbox != previous.sandbox {
+        let before = fields.len();
+        record_sandbox_fields(&mut fields, &previous.sandbox, &comparable_sandbox);
+        if fields.len() == before {
+            fields.push("sandbox.other");
+        }
+    }
+    fields
+}
+
+impl CommandReservation {
+    fn is_ordinary_append(&self) -> bool {
+        self.binding.is_none()
+            && self.envelope.continuation.is_none()
+            && matches!(
+                &self.envelope.command,
+                AgentCommand::Message { order: AgentInputOrder::Append, input, .. }
+                    if input.external_event().is_none()
+            )
+    }
+
+    /// Only an unpinned append can follow output on the same live turn.
+    /// All other observations, including the parent guard, remain exact.
+    pub fn validate_retained_append(
+        &self,
+        observed: &Agent,
+        current: &Agent,
+        parent: &Sandbox,
+    ) -> Result<(), CommandLedgerError> {
+        if self.expected_agent_revision == observed.revision
+            && observed.revision < current.revision
+            && self.is_ordinary_append()
+            && parent.status == SandboxStatus::Active
+            && observed.conversation.conversation_id.is_some()
+            && observed.conversation.runtime_generation.is_some()
+            && observed.conversation.active_turn.is_some()
+            && observed.conversation.active_turn == current.conversation.active_turn
+            && current.conversation.last_seq > observed.conversation.last_seq
+            && normalize_retained_progress(observed, current, None) == *observed
+        {
+            let mut advanced = self.clone();
+            advanced.expected_agent_revision = current.revision;
+            return validate_command_reservation(&advanced, current, parent);
+        }
+        validate_command_reservation(self, current, parent)
+    }
+}
+
+fn normalize_retained_progress(
+    agent: &Agent,
+    updated_agent: &Agent,
+    control: Option<AgentOperationKind>,
+) -> Agent {
     let mut comparable_agent = updated_agent.clone();
     comparable_agent.revision = agent.revision;
     comparable_agent.updated_at.clone_from(&agent.updated_at);
@@ -300,30 +382,7 @@ fn retained_target_mismatches(
                 .clone_from(&conversation.observations.usage);
         }
     }
-    let mut comparable_sandbox = next.sandbox.clone();
-    comparable_sandbox.revision = previous.sandbox.revision;
-    comparable_sandbox
-        .updated_at
-        .clone_from(&previous.sandbox.updated_at);
-    if next.sandbox.status == SandboxStatus::Active {
-        comparable_sandbox
-            .last_activity_at
-            .clone_from(&previous.sandbox.last_activity_at);
-    }
-    if &comparable_agent != agent {
-        record_agent_fields(&mut fields, agent, &comparable_agent);
-        if fields.is_empty() {
-            fields.push("agent.other");
-        }
-    }
-    if comparable_sandbox != previous.sandbox {
-        let before = fields.len();
-        record_sandbox_fields(&mut fields, &previous.sandbox, &comparable_sandbox);
-        if fields.len() == before {
-            fields.push("sandbox.other");
-        }
-    }
-    fields
+    comparable_agent
 }
 
 fn monotonic_usage_totals(previous: &ConversationState, updated: &ConversationState) -> bool {

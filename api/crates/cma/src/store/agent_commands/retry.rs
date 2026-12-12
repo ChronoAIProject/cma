@@ -230,7 +230,7 @@ impl CommandAdmissionRetries {
 pub(super) async fn reserve_command(
     store: &MongoSandboxStore,
     request: &CommandReservation,
-    sandbox_fence: Option<u64>,
+    guard: reserve::ReservationGuard<'_>,
 ) -> Result<CommandReservationResult, CommandLedgerError> {
     let mut retries = CommandAdmissionRetries::new(request.authority_deadline);
     let mut transient_abort = false;
@@ -254,12 +254,7 @@ pub(super) async fn reserve_command(
         // Without a separate barrier command, a cancelled first read can still
         // open the server transaction before the driver marks it started.
         let cleanup = read_first.then(|| KillOnDrop::arm(&session));
-        let reservation = match sandbox_fence {
-            Some(fence) => {
-                reserve::apply_at_sandbox_fence(store, request, fence, &mut session).await
-            }
-            None => reserve::apply(store, request, &mut session).await,
-        };
+        let reservation = reserve::apply_guarded(store, request, guard, &mut session).await;
         let result = match reservation {
             Ok(result) => result,
             Err(ApplyError::Domain(error)) => {

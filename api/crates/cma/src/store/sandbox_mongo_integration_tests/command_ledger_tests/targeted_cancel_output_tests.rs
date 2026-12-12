@@ -6,6 +6,90 @@ use layer3_adapter::MessageId;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn retained_append_bridges_same_turn_output_without_retargeting_or_double_admission() {
+    use super::super::super::work_tests::live_request;
+    let (client, name) = database("retained_append").await;
+    let (store, agent, parent) = fixture(&name, &client).await;
+    let (store, agent) =
+        super::super::super::execution_tests::prepare_log_fixture(store, agent, 6).await;
+    let (store, agent, mut cancel, source) = compose_active(store, agent, parent.clone()).await;
+    let store = Arc::new(store);
+    let recorder = DurableAgentUpdateRecorder::with_incremental_output_policy(
+        store.clone(),
+        Arc::default(),
+        None,
+        false,
+        false,
+        None,
+        true,
+    );
+    let mut assembly = AgentMessageAssembly::default();
+    append(&recorder, &agent, &mut assembly, "first").await;
+    let observed = store.get_agent(&agent.id).await.unwrap().unwrap();
+    cancel.command.expected_agent_revision = observed.revision;
+    cancel.observed_agent_revision = observed.revision;
+    let interrupted = store.reserve_targeted_control(cancel).await.unwrap();
+    let mut request = live_request(&observed, &parent, "followup");
+    request.queue_capacity = 8;
+    for _ in 0..3 {
+        append(&recorder, &agent, &mut assembly, "first").await;
+    }
+    let current = store.get_agent(&agent.id).await.unwrap().unwrap();
+    assert_eq!(current.revision, observed.revision + 3);
+    let before = snapshot(&store).await;
+    assert_eq!(
+        store.reserve_command(request.clone()).await.unwrap_err(),
+        CommandLedgerError::KnownAborted
+    );
+    let mut changed_parent = request.clone();
+    changed_parent.parent.expected_revision += 1;
+    let mut changed_policy = request.clone();
+    changed_policy.policy.policy_revision += 1;
+    for stale in [changed_parent, changed_policy] {
+        assert_eq!(
+            store
+                .reserve_retained_append(stale, &observed)
+                .await
+                .unwrap_err(),
+            CommandLedgerError::KnownAborted
+        );
+    }
+    let mut stale = observed.clone();
+    stale.conversation.runtime_generation = Some(9);
+    assert_eq!(
+        store
+            .reserve_retained_append(request.clone(), &stale)
+            .await
+            .unwrap_err(),
+        CommandLedgerError::KnownAborted
+    );
+    assert_eq!(snapshot(&store).await, before);
+    let CommandReservationResult::Created(created) = store
+        .reserve_retained_append(request.clone(), &observed)
+        .await
+        .unwrap()
+    else {
+        panic!("fresh append must create a receipt")
+    };
+    assert_eq!(created.receipt.response_id, request.response_id);
+    assert_eq!(created.receipt.envelope, request.envelope);
+    assert_ne!(created.receipt.response_id, source.receipt.response_id);
+    assert!(created.receipt.agent_order > interrupted.record.receipt.agent_order);
+    let after = snapshot(&store).await;
+    assert_eq!(after[2].len(), before[2].len() + 1);
+    assert_eq!(
+        store
+            .reserve_retained_append(request, &observed)
+            .await
+            .unwrap(),
+        CommandReservationResult::Existing(created)
+    );
+    assert_eq!(snapshot(&store).await, after);
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn interruption_pair_recovery_bridges_only_observed_output_and_never_reopens_admission() {
     let (client, name) = database("interruption_output").await;
     let (store, agent, parent) = fixture(&name, &client).await;

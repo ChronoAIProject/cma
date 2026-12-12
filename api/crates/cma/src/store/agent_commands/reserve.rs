@@ -4,7 +4,7 @@ use layer2_core::sandbox::agent_io::{
     CommandReservationResult,
 };
 use layer2_core::sandbox::lifecycle::{admit, AdmissionDecision, AdmissionRequest, AdmissionState};
-use layer2_core::sandbox::AgentStatus;
+use layer2_core::sandbox::{Agent, AgentStatus};
 use mongodb::bson::doc;
 use mongodb::ClientSession;
 
@@ -23,6 +23,13 @@ mod direct_snapshot;
 pub(super) mod fences;
 mod snapshot;
 mod snapshot_stages;
+
+#[derive(Clone, Copy)]
+pub(super) enum ReservationGuard<'a> {
+    Exact,
+    Sandbox(u64),
+    RetainedAppend(&'a Agent),
+}
 
 pub(in crate::store) async fn apply(
     store: &MongoSandboxStore,
@@ -44,13 +51,21 @@ pub(in crate::store) async fn apply_with_cause(
     cause: layer2_core::admission::AdmissionCause,
     session: &mut ClientSession,
 ) -> Result<CommandReservationResult, ApplyError> {
-    apply_reservation(store, request, cause, false, None, session).await
+    apply_reservation(
+        store,
+        request,
+        cause,
+        false,
+        ReservationGuard::Exact,
+        session,
+    )
+    .await
 }
 
-pub(super) async fn apply_at_sandbox_fence(
+pub(super) async fn apply_guarded(
     store: &MongoSandboxStore,
     request: &CommandReservation,
-    expected_fence: u64,
+    guard: ReservationGuard<'_>,
     session: &mut ClientSession,
 ) -> Result<CommandReservationResult, ApplyError> {
     apply_reservation(
@@ -58,7 +73,7 @@ pub(super) async fn apply_at_sandbox_fence(
         request,
         layer2_core::admission::AdmissionCause::Fresh,
         false,
-        Some(expected_fence),
+        guard,
         session,
     )
     .await
@@ -76,7 +91,7 @@ impl MongoSandboxStore {
         if !matches!(request.envelope.command, AgentCommand::Message { .. }) {
             return Err(CommandLedgerError::Invalid.into());
         }
-        apply_reservation(self, request, cause, true, None, tx).await
+        apply_reservation(self, request, cause, true, ReservationGuard::Exact, tx).await
     }
 }
 
@@ -85,7 +100,7 @@ async fn apply_reservation(
     request: &CommandReservation,
     cause: layer2_core::admission::AdmissionCause,
     pending_startup: bool,
-    sandbox_fence: Option<u64>,
+    guard: ReservationGuard<'_>,
     session: &mut ClientSession,
 ) -> Result<CommandReservationResult, ApplyError> {
     store
@@ -149,8 +164,17 @@ async fn apply_reservation(
             false,
         ),
     };
+    let sandbox_fence = match guard {
+        ReservationGuard::Sandbox(fence) => Some(fence),
+        _ => None,
+    };
     let parent = read_reservation_parent(&parent_row, sandbox_fence)?;
-    validate_command_reservation(request, &agent, &parent)?;
+    match guard {
+        ReservationGuard::RetainedAppend(observed) => {
+            request.validate_retained_append(observed, &agent, &parent)?;
+        }
+        _ => validate_command_reservation(request, &agent, &parent)?,
+    }
     if matches!(request.envelope.command, AgentCommand::Message { .. })
         && admit(
             AdmissionState::new(parent.status),

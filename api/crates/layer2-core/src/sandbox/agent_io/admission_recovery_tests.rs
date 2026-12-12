@@ -13,6 +13,72 @@ use fixtures::{
 };
 
 #[tokio::test]
+async fn only_unpinned_append_can_follow_output_in_the_same_authorized_turn() {
+    let h = Harness::new("custody-1", None).await;
+    let mut input = submission("followup");
+    let (mut authorized, request) = h
+        .service
+        .prepare(
+            &caller_context("owner", None),
+            "selected-credential",
+            CommandSubmissionSource::Api,
+            input.clone(),
+        )
+        .await
+        .unwrap();
+    let observed = authorized.snapshot.lineage.agent.as_mut().unwrap();
+    observed.status = crate::sandbox::AgentStatus::Working;
+    observed.conversation.active_turn = Some(1);
+    let refresh = RevisionRefresh::capture(&authorized, &input, &request, true);
+    let observed = refresh.retained_append(&authorized, &request).unwrap();
+    let parent = &authorized.snapshot.lineage.sandbox;
+    let mut next = observed.clone();
+    next.revision += 3;
+    next.conversation.last_seq += 3;
+    assert_eq!(
+        validate_command_reservation(&request, &next, parent),
+        Err(CommandLedgerError::Conflict)
+    );
+    request
+        .validate_retained_append(observed, &next, parent)
+        .unwrap();
+    input.expected_agent_revision = Some(observed.revision);
+    assert!(
+        RevisionRefresh::capture(&authorized, &input, &request, true)
+            .retained_append(&authorized, &request)
+            .is_none()
+    );
+    let mut ordered = request.clone();
+    let AgentCommand::Message { order, .. } = &mut ordered.envelope.command else {
+        unreachable!()
+    };
+    *order = AgentInputOrder::AfterLatestTurn { turn_sequence: 1 };
+    assert!(refresh.retained_append(&authorized, &ordered).is_none());
+    assert_eq!(
+        ordered.validate_retained_append(observed, &next, parent),
+        Err(CommandLedgerError::Conflict)
+    );
+    let changes: [fn(&mut crate::sandbox::Agent); 7] = [
+        |agent| agent.conversation.active_turn = Some(2),
+        |agent| agent.conversation.active_turn = None,
+        |agent| agent.conversation.runtime_generation = Some(4),
+        |agent| agent.conversation.conversation_id = Some("replacement".into()),
+        |agent| agent.worktree_id = crate::WorktreeId("replacement".into()),
+        |agent| agent.conversation.last_seq = 1,
+        |agent| agent.work.next_fence += 1,
+    ];
+    for change in changes {
+        let mut changed = next.clone();
+        change(&mut changed);
+        assert_eq!(
+            request.validate_retained_append(observed, &changed, parent),
+            Err(CommandLedgerError::Conflict)
+        );
+    }
+    assert_eq!(h.authority.calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
 async fn known_aborted_refresh_target_mismatch_recovers_terminal_receipt() {
     for mutation in [
         RefreshMutation::StopAgent,

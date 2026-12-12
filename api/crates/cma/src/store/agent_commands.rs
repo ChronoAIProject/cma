@@ -100,10 +100,10 @@ impl MongoSandboxStore {
             .is_none())
     }
 
-    async fn reserve_command_with_sandbox_fence(
+    async fn reserve_guarded_command(
         &self,
         request: CommandReservation,
-        sandbox_fence: Option<u64>,
+        guard: reserve::ReservationGuard<'_>,
     ) -> Result<CommandReservationResult, CommandLedgerError> {
         let mut observation = crate::telemetry::work::Admission::new("reserve_command");
         let result = async {
@@ -119,7 +119,7 @@ impl MongoSandboxStore {
                 }
                 _ => None,
             };
-            retry::reserve_command(self, &request, sandbox_fence).await
+            retry::reserve_command(self, &request, guard).await
         }
         .await;
         observation.reservation(&result);
@@ -355,7 +355,17 @@ impl AgentCommandStore for MongoSandboxStore {
         &self,
         request: CommandReservation,
     ) -> Result<CommandReservationResult, CommandLedgerError> {
-        self.reserve_command_with_sandbox_fence(request, None).await
+        self.reserve_guarded_command(request, reserve::ReservationGuard::Exact)
+            .await
+    }
+
+    async fn reserve_retained_append(
+        &self,
+        request: CommandReservation,
+        observed: &layer2_core::sandbox::Agent,
+    ) -> Result<CommandReservationResult, CommandLedgerError> {
+        self.reserve_guarded_command(request, reserve::ReservationGuard::RetainedAppend(observed))
+            .await
     }
 
     async fn reserve_command_at_sandbox_fence(
@@ -363,7 +373,7 @@ impl AgentCommandStore for MongoSandboxStore {
         request: CommandReservation,
         expected_fence: u64,
     ) -> Result<CommandReservationResult, CommandLedgerError> {
-        self.reserve_command_with_sandbox_fence(request, Some(expected_fence))
+        self.reserve_guarded_command(request, reserve::ReservationGuard::Sandbox(expected_fence))
             .await
     }
 
