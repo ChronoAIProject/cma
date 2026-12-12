@@ -37,7 +37,7 @@ for (const width of [390, 1600]) {
       await page.goto('/agents/agt_contract');
 
       const composer = page.getByRole('form', { name: 'Message Agent' });
-      await composer.getByRole('button', { name: /^Agent settings:/ }).click();
+
       const permission = composer.getByRole('button', { name: 'Permission mode', exact: true });
       await expect(permission).toHaveText('Autonomous');
       await expect(permission).toHaveAccessibleDescription('Current mode is Autonomous.');

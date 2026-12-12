@@ -79,9 +79,9 @@ test('LOCAL composer settings and message feedback remain usable across screen s
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto('/agents/agt_contract');
   const composer = page.getByRole('form', { name: 'Message Agent' });
-  await composer.getByRole('button', { name: /^Agent settings:/ }).click();
-  await expect(composer.getByRole('button', { name: /^Model and reasoning effort/ })).toHaveText(
-    'GPT-6 High',
+
+  await expect(composer.getByRole('button', { name: /^Model and reasoning effort:/ })).toHaveText(
+    'gpt-6 High',
   );
   const reply = page.getByRole('article', { name: 'Chrono Agent' });
   await expect(reply.locator('time')).toHaveAttribute('datetime', '2026-10-20T16:31:00Z');
@@ -187,9 +187,9 @@ test('LOCAL composer settings apply only after a confirmed runtime response and 
   });
   await page.goto('/agents/agt_contract');
   const details = page.getByRole('form', { name: 'Message Agent' });
-  await details.getByRole('button', { name: /^Agent settings:/ }).click();
-  const chip = details.getByRole('button', { name: /^Model and reasoning effort/ });
-  await expect(chip).toHaveText('GPT-6 High');
+
+  const chip = details.getByRole('button', { name: /^Model and reasoning effort:/ });
+  await expect(chip).toHaveText('gpt-6 High');
   await expect(chip).not.toHaveAttribute('aria-controls', /.+/);
   await chip.click();
   const card = page.getByRole('dialog', { name: 'Model and reasoning effort' });
@@ -215,7 +215,9 @@ test('LOCAL composer settings apply only after a confirmed runtime response and 
   await chip.click();
   await expect(card).toHaveAttribute('id', cardId);
   await expect(chip).toHaveAttribute('aria-controls', cardId);
-  await expect(card.getByRole('button', { name: 'Model', exact: true })).toBeDisabled();
+  await expect(
+    card.getByRole('radiogroup', { name: 'Model' }).getByRole('radio', { checked: true }),
+  ).toBeDisabled();
   await expect(effort).toHaveAttribute('aria-disabled', 'true');
   await effort.press('Escape');
   await expect(details.getByText('Settings applied to this Agent.')).toHaveCount(0);
@@ -295,14 +297,16 @@ test('LOCAL composer and Details use model and skill catalogs in responsive cont
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto('/agents/agt_contract');
   const composer = page.getByRole('form', { name: 'Message Agent' });
-  await composer.getByRole('button', { name: /^Agent settings:/ }).click();
-  const chip = composer.getByRole('button', { name: /^Model and reasoning effort/ });
-  await expect(chip).toHaveText('GPT-6 High');
+
+  const chip = composer.getByRole('button', { name: /^Model and reasoning effort:/ });
+  await expect(chip).toHaveText('gpt-6 High');
   await chip.click();
   const card = page.getByRole('dialog', { name: 'Model and reasoning effort' });
-  await card.getByRole('button', { name: 'Model', exact: true }).click();
-  await page.getByRole('menuitemradio', { name: 'Fast model', exact: true }).click();
-  await expect(card.getByRole('button', { name: 'Model', exact: true })).toHaveText('Fast model');
+  const fast = card
+    .getByRole('radiogroup', { name: 'Model' })
+    .getByRole('radio', { name: 'Fast model', exact: true });
+  await fast.check();
+  await expect(fast).toBeChecked();
   await expect(chip).toHaveText('Fast model High');
   await page.keyboard.press('Escape');
   await expect(card).toHaveCount(0);
@@ -313,13 +317,16 @@ test('LOCAL composer and Details use model and skill catalogs in responsive cont
   await page.getByRole('button', { name: 'More Agent actions' }).click();
   await page.getByRole('menuitem', { name: /^Update skills/ }).click();
   const details = page.getByRole('dialog', { name: 'Choose skills' });
-  await expect(details.getByRole('button', { name: 'Model', exact: true })).toHaveCount(0);
-  // The catalogue is management detail behind a closed disclosure.
-  await expect(details.getByRole('button', { name: 'Install Skill 0', exact: true })).toBeHidden();
-  await details.getByText('Add skills', { exact: true }).click();
-  await expect(
-    details.getByRole('list', { name: 'Available Ornn skills' }).getByRole('listitem'),
-  ).toHaveCount(20);
+  await expect(details.getByRole('radiogroup', { name: 'Model', exact: true })).toHaveCount(0);
+  const installSkill = details.getByRole('button', { name: 'Install Skill 0', exact: true });
+  const catalogue = details.getByRole('list', { name: 'Available Ornn skills' });
+  await expect(catalogue.getByRole('listitem')).toHaveCount(20);
+  await expect(installSkill).toBeVisible();
+  const disclosure = details.getByText('Add skills', { exact: true });
+  await disclosure.click();
+  await expect(installSkill).toBeHidden();
+  await disclosure.click();
+  await expect(installSkill).toBeVisible();
   for (const width of [1440, 390, 320]) {
     await page.setViewportSize({ width, height: 1000 });
     await expect(details).toBeVisible();
@@ -327,15 +334,13 @@ test('LOCAL composer and Details use model and skill catalogs in responsive cont
       .getByRole('heading', { name: 'Choose skills', exact: true })
       .scrollIntoViewIfNeeded();
     // The panel is the one scroll region; the catalogue grows inside it.
-    const list = details.getByRole('list', { name: 'Available Ornn skills', exact: true });
     expect(
-      await list.evaluate(
+      await catalogue.evaluate(
         (el) => el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1,
       ),
     ).toBe(true);
-    expect(
-      await details.locator('.modal__body').evaluate((el) => el.scrollHeight > el.clientHeight),
-    ).toBe(true);
+    const scroller = width <= 480 ? details : details.locator('.modal__body');
+    expect(await scroller.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
     expect(await details.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     await page.screenshot({
       path: info.outputPath(`details-catalogs-${width}.png`),
