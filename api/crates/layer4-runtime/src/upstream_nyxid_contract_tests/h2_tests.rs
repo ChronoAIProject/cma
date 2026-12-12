@@ -1,6 +1,44 @@
 use super::{h2_peer::*, *};
 
 #[tokio::test]
+async fn model_stream_bounds_initial_burst_and_delivers_the_full_response() {
+    let mut peer = H2Peer::start().await;
+    let task = send(peer.router(credential().await, reqwest::Client::builder(), false));
+    let mut exchange = peer.next().await;
+    assert_request(&exchange.request);
+    let mut stream = exchange
+        .reply
+        .send_response(
+            axum::http::Response::builder()
+                .header(header::CONTENT_TYPE, "text/event-stream")
+                .body(())
+                .unwrap(),
+            false,
+        )
+        .unwrap();
+    let body = Bytes::from("data: response.output_text.delta\n\n".repeat(4096));
+    stream.reserve_capacity(body.len());
+    let initial = std::future::poll_fn(|cx| stream.poll_capacity(cx))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!((1..=1024).contains(&initial), "initial burst: {initial}");
+    stream.send_data(body.clone(), true).unwrap();
+    let response = finish(task).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let received = tokio::time::timeout(
+        Duration::from_secs(5),
+        to_bytes(response.into_body(), body.len()),
+    )
+    .await
+    .expect("stream updates receive credit")
+    .unwrap();
+    assert_eq!(received, body);
+    assert_eq!(peer.stream_count(), 1);
+    peer.stop().await;
+}
+
+#[tokio::test]
 async fn default_policy_retries_refused_h2_stream_with_frozen_body_and_credential() {
     let mut peer = H2Peer::start().await;
     let credential = credential().await;

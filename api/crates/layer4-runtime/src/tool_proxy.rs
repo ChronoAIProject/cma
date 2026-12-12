@@ -16,6 +16,9 @@ use crate::{
 };
 
 const MAX_REQUEST_BYTES: usize = 128 * 1024;
+// Limit HTTP/2 bursts on virtual networks where larger responses can stall.
+// Model and tool streams replenish credit as they read; bulk transfers keep their defaults.
+pub(crate) const STREAM_WINDOW: u32 = 1024;
 // Full context can occupy 1 MiB before a tool result carries both structured
 // JSON and its escaped text encoding. Retain a finite bound for that envelope.
 const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
@@ -113,6 +116,7 @@ struct ProxyState {
 
 fn router(config: ToolProxyConfig, credential: CredentialHolder) -> Router {
     let client = reqwest::Client::builder()
+        .http2_initial_stream_window_size(STREAM_WINDOW)
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(2))
         .timeout(UPSTREAM_DEADLINE)
