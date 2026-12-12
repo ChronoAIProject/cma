@@ -22,6 +22,39 @@ async fn overdue_heartbeat_cannot_block_a_live_renewal_before_its_timeout_is_pol
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_expired_normal_cannot_block_a_live_normal_or_take_a_fairness_turn() {
+    for operation in ["start_agent", "renew_batch"] {
+        let gate = MemberAdmission::new("member".into());
+        let now = Instant::now();
+        let deadline = now + Duration::from_secs(2);
+        drop(
+            gate.admit_member("member", deadline, "heartbeat")
+                .await
+                .unwrap(),
+        );
+        let held = gate
+            .admit_member("member", deadline, "renew")
+            .await
+            .unwrap();
+        let expired = gate.admit_member("member", now + Duration::from_millis(100), "release");
+        let live = gate.admit_member("member", deadline, operation);
+        tokio::pin!(expired, live);
+        assert!(futures_util::poll!(&mut expired).is_pending());
+        assert!(futures_util::poll!(&mut live).is_pending());
+        tokio::time::advance(Duration::from_millis(100)).await;
+        drop(held);
+        assert!(
+            matches!(
+                futures_util::poll!(&mut live),
+                std::task::Poll::Ready(Ok(_))
+            ),
+            "{operation} waited for an expired release"
+        );
+        assert!(expired.await.is_err());
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn an_unpolled_expiry_cannot_mask_the_next_timeout_wakeup() {
     let gate = Arc::new(MemberAdmission::new("member".into()));
     let now = Instant::now();

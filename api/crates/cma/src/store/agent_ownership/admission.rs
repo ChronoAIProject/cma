@@ -22,20 +22,31 @@ struct State {
     held: bool,
     maintenance: BTreeSet<(Instant, u64)>,
     next_ticket: u64,
-    normal_queue: BTreeSet<u64>,
+    normal_queue: BTreeMap<u64, Instant>,
     consecutive_priority_turns: usize,
 }
 
 impl State {
-    fn next(&self) -> Option<u64> {
-        let normal = self.normal_queue.first().copied();
+    fn next(&mut self, now: Instant) -> Option<u64> {
+        // Expired normal writes cannot consume a fairness turn while their
+        // timeout tasks wait to be scheduled.
+        while self
+            .normal_queue
+            .first_key_value()
+            .is_some_and(|(_, until)| *until <= now)
+        {
+            self.normal_queue.pop_first();
+        }
+        let normal = self
+            .normal_queue
+            .first_key_value()
+            .map(|(&ticket, _)| ticket);
         if normal.is_some() && self.consecutive_priority_turns >= MAX_CONSECUTIVE_PRIORITY_TURNS {
             return normal;
         }
-        // A timer may have expired before its task next runs.
         self.maintenance
             .range((
-                std::ops::Bound::Excluded((Instant::now(), u64::MAX)),
+                std::ops::Bound::Excluded((now, u64::MAX)),
                 std::ops::Bound::Unbounded,
             ))
             .next()
@@ -61,24 +72,22 @@ impl MemberQueue {
         deadline: Instant,
         maintenance: bool,
     ) -> Result<MemberPermit, tokio::time::error::Elapsed> {
-        let waiter = Waiter::new(self, maintenance.then_some(deadline));
+        let waiter = Waiter::new(self, deadline, maintenance);
         let mut changes = self.state.subscribe();
         timeout_at(deadline, async {
             loop {
-                if Instant::now() < deadline
-                    && self.state.send_if_modified(|state| {
-                        if state.held || state.next() != Some(waiter.ticket) {
-                            return false;
-                        }
-                        state.held = true;
-                        state.consecutive_priority_turns = if maintenance {
-                            state.consecutive_priority_turns.saturating_add(1)
-                        } else {
-                            0
-                        };
-                        true
-                    })
-                {
+                if self.state.send_if_modified(|state| {
+                    if state.held || state.next(Instant::now()) != Some(waiter.ticket) {
+                        return false;
+                    }
+                    state.held = true;
+                    state.consecutive_priority_turns = if maintenance {
+                        state.consecutive_priority_turns.saturating_add(1)
+                    } else {
+                        0
+                    };
+                    true
+                }) {
                     return MemberPermit {
                         member: member.to_owned(),
                         queue: self.clone(),
@@ -209,19 +218,20 @@ fn is_priority_operation(operation: &str) -> bool {
 struct Waiter<'a> {
     queue: &'a MemberQueue,
     ticket: u64,
-    deadline: Option<Instant>,
+    deadline: Instant,
+    maintenance: bool,
 }
 
 impl<'a> Waiter<'a> {
-    fn new(queue: &'a MemberQueue, deadline: Option<Instant>) -> Self {
+    fn new(queue: &'a MemberQueue, deadline: Instant, maintenance: bool) -> Self {
         let mut ticket = 0;
         queue.state.send_if_modified(|state| {
             ticket = state.next_ticket;
             state.next_ticket = ticket.wrapping_add(1);
-            if let Some(until) = deadline {
-                state.maintenance.insert((until, ticket));
+            if maintenance {
+                state.maintenance.insert((deadline, ticket));
             } else {
-                state.normal_queue.insert(ticket);
+                state.normal_queue.insert(ticket, deadline);
             }
             // Enqueue cannot make an existing waiter eligible.
             false
@@ -230,6 +240,7 @@ impl<'a> Waiter<'a> {
             queue,
             ticket,
             deadline,
+            maintenance,
         }
     }
 }
@@ -239,11 +250,11 @@ impl Drop for Waiter<'_> {
         self.queue.state.send_if_modified(|state| {
             // next() skips expired tickets, including ones whose timers have
             // not been polled. This timeout may have unblocked a parked waiter.
-            let wake = !state.held
-                && (state.next() == Some(self.ticket)
-                    || self.deadline.is_some_and(|until| until <= Instant::now()));
-            if let Some(until) = self.deadline {
-                state.maintenance.remove(&(until, self.ticket));
+            let now = Instant::now();
+            let wake =
+                !state.held && (self.deadline <= now || state.next(now) == Some(self.ticket));
+            if self.maintenance {
+                state.maintenance.remove(&(self.deadline, self.ticket));
             } else {
                 state.normal_queue.remove(&self.ticket);
             }
