@@ -2,7 +2,7 @@ name: Build manual Agent Manager candidate
 
 on:
   push:
-    branches: [trial/am-candidate-62d06976ad5e]
+    branches: [trial/am-verified-62d06976ad5e]
 
 permissions:
   contents: read
@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 120
     env:
       IMAGE: ghcr.io/chronoaiproject/cma-agent-manager
-      MANUAL_TAG: manual-20261212-62d06976ad5e
+      MANUAL_TAG: git-62d06976ad5e
       PRODUCT_SHA: 62d06976ad5e52c233d3da88cfa326c5da855742
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
@@ -27,6 +27,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$PRODUCT_SHA"
+          test "$MANUAL_TAG" = "git-${PRODUCT_SHA:0:12}"
           test "$(git rev-parse 'HEAD^{tree}')" = a89cd6838c18540863e4d2fabdb43a9edf7f29b3
           sha256sum --check <<< '0cbdf9cfbea529985a4e1627c014633cb0b13b25487782ad8c34013258de5c58  api/crates/cma/Dockerfile'
           jq -e '.runtime_contract == "4" and .bootstrap == "1" and .home_layout == "2"' api/crates/layer3-adapter/runtime-versions.json
