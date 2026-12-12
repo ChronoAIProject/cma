@@ -2,20 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import { Administration } from '../admin/index.js';
 import { ApiError, ProtocolError, ValidationError } from '../errors.js';
-import { now, sandbox, transport } from './resource-fixtures.js';
+import { now, sandbox, settings, transport } from './resource-fixtures.js';
 
-const settings = {
-  defaults: {
-    sandbox_profile: { id: 'sbp_default', revision: 1 },
-    workspace_profile: { id: 'wkp_default', revision: 2 },
-    agent_profile: { id: 'agp_default', revision: 3 },
-  },
-  inactivity: { pause_after_seconds: 900 },
-  retention: { agent_log_days: 7 },
-  limits: { max_sandboxes_per_user: 5, visitor_max_sandboxes: 1, visitor_max_launches_per_day: 10 },
-  triggers: { enabled: true, orchestration_paused: false },
-  marketplace: { enabled: true },
-};
 const summary = {
   id: sandbox.id,
   owner: 'owner-1',

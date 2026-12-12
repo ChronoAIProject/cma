@@ -3,7 +3,7 @@ import { recoverFocus } from '../ui/plate';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { observeRead } from './transport/readObserver';
 import { retrySchedule } from './transport/readRetry';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useCmaClient, useProfileViewsClient } from '../api/context';
 import { useAgentDetailRequest } from '../data/agentDetails/request';
 import type { AgentSkillsView } from '../api/client';
@@ -83,6 +83,7 @@ function SkillsSettingsForm({
     error?: string;
   }>({});
   const { intent, error: installError } = installation;
+  const observingInstall = useEffectEvent(() => saved?.pending || intent !== undefined);
   const mutation = useRef<object | undefined>(undefined);
   useEffect(
     () => () => {
@@ -114,14 +115,24 @@ function SkillsSettingsForm({
         );
         failures = 0;
         if (value.pending) return { next: 1000, cooldown: 1000 };
+        if (!value.can_install) return { cooldown: 1000 };
       } catch (cause) {
-        if (!signal.aborted)
-          setStatusError(
-            cause instanceof Error
-              ? cause.message
-              : 'Skill installation status could not be loaded.',
-          );
-        if (!signal.aborted) return retrySchedule(cause, ++failures);
+        if (signal.aborted) return;
+        setStatusError(
+          cause instanceof Error ? cause.message : 'Skill installation status could not be loaded.',
+        );
+        const schedule = retrySchedule(cause, ++failures);
+        if (
+          failures >= 3 &&
+          cause instanceof AgentSkillsError &&
+          cause.status === 503 &&
+          cause.code === 'agent_owner_unavailable' &&
+          !observingInstall()
+        ) {
+          // An Agent can lack an owner indefinitely. Focus or explicit refresh can retry.
+          return { cooldown: schedule.cooldown, failed: true };
+        }
+        return schedule;
       }
     });
     return () => observer.dispose();
@@ -178,6 +189,7 @@ function SkillsSettingsForm({
       if (mutation.current === operation) mutation.current = undefined;
     }
   };
+  const installUnavailable = saved && !saved.pending && !saved.can_install;
   const cannotInstall =
     !active ||
     statusError !== undefined ||
@@ -374,7 +386,7 @@ function SkillsSettingsForm({
           Waiting for the Agent to confirm installation.
         </AsyncStatus>
       ) : null}
-      {saved && !saved.can_install && !saved.pending && !busy ? (
+      {installUnavailable && !busy ? (
         <p>
           {saved.unavailable_reason ?? 'This Agent runtime does not support installing skills yet.'}
         </p>
@@ -382,9 +394,9 @@ function SkillsSettingsForm({
       {busy ? (
         <p>Skills can be installed when the Agent is ready and its current turn has finished.</p>
       ) : null}
-      {statusError ? (
-        <div className="agent-skills__failure" role="alert">
-          <p>{statusError}</p>
+      {statusError || installUnavailable ? (
+        <div className="agent-skills__failure" role={statusError ? 'alert' : undefined}>
+          {statusError && <p>{statusError}</p>}
           <Button size="sm" disabled={sending} onClick={() => setReload((value) => value + 1)}>
             Refresh skill status
           </Button>

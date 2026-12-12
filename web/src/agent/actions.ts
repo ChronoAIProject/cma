@@ -398,7 +398,9 @@ export function useAgentActions({
       setActionError(undefined);
       try {
         const current = stateRef.current;
-        if (name === 'interrupt' && current.status === 'ready' && current.v2 !== undefined)
+        const turnControl =
+          name === 'interrupt' && current.status === 'ready' && current.v2 !== undefined;
+        if (turnControl)
           await submitV2Control(
             current.v2,
             current.conversation.responseBinding,
@@ -413,7 +415,7 @@ export function useAgentActions({
           await session?.authorize(controller.signal);
         }
         keys.settle(scope);
-        options.onHierarchyChange?.();
+        if (!turnControl) options.onHierarchyChange?.();
         if (name === 'delete') options.onDeleted?.();
         else if (name === 'stop' && v2 !== undefined) refreshDetail();
         else if (name !== 'interrupt' || (v2 === undefined && !requireStop)) reload();

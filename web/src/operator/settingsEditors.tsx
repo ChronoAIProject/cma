@@ -1,6 +1,12 @@
 import type { ReactNode } from 'react';
 import type { PlatformSettings } from '@cma/client';
-import { scalarDefinitions, scalarValue, setScalar, type ScalarDefinition } from './scalarSettings';
+import {
+  scalarDefinitions,
+  scalarValue,
+  setScalar,
+  type ScalarDefinition,
+  type StartupLimits,
+} from './scalarSettings';
 import { IdleThresholdFields, NumberField } from './SettingsFields';
 
 function toggle(
@@ -35,14 +41,16 @@ export function settingEditors(
   fieldError: (path: string) => string | undefined,
   update: (draft: PlatformSettings) => void,
   onCancel: (settingId: string) => void,
-  definitions: readonly ScalarDefinition[] = scalarDefinitions,
+  defaults?: StartupLimits,
 ): Readonly<Record<string, SettingEditor>> {
   const editors: Record<string, SettingEditor> = {};
-  for (const definition of definitions) {
+  for (const definition of scalarDefinitions as readonly ScalarDefinition[]) {
     const value = scalarValue(draft, definition);
+    const concurrency = definition.path[0] === 'concurrency';
+    if (concurrency && value === undefined) continue;
     const label = definition.inputLabel ?? definition.label;
     const error = fieldError(definition.path.join('.'));
-    const change = (next: boolean | number) => update(setScalar(draft, definition, next));
+    const change = (next: boolean | number | null) => update(setScalar(draft, definition, next));
     let editor: ReactNode;
     if (definition.type === 'boolean') {
       editor = toggle(label, value === true, disabled, change);
@@ -59,13 +67,23 @@ export function settingEditors(
       editor = (
         <NumberField
           label={label}
-          value={Number(value)}
+          value={value === null ? (defaults?.[definition.path[1]] ?? Number.NaN) : Number(value)}
           minimum={definition.minimum}
           maximum={definition.maximum}
-          disabled={disabled}
+          disabled={disabled || (concurrency && value === null)}
           error={error}
           onChange={change}
         />
+      );
+    }
+    if (concurrency) {
+      editor = (
+        <>
+          {toggle('Use startup default', value === null, disabled, (inherit) =>
+            change(inherit ? null : (defaults?.[definition.path[1]] ?? Number.NaN)),
+          )}
+          {editor}
+        </>
       );
     }
     editors[definition.id] = { editor, showCancel: true, onCancel: () => onCancel(definition.id) };

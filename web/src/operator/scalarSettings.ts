@@ -1,4 +1,4 @@
-import type { PlatformSettings } from '@cma/client';
+import { CONCURRENCY_LIMITS, type PlatformSettings } from '@cma/client';
 
 export const MAX_SANDBOX_LIMIT = 65_535;
 export const MAX_U32_LIMIT = 4_294_967_295;
@@ -27,6 +27,26 @@ export type ScalarDefinition = ScalarField &
 
 // The scalar fields supported by the existing revisioned settings contract.
 export const scalarDefinitions = [
+  {
+    id: 'ordinary_relay_requests',
+    label: 'Ordinary relay requests per Agent Manager',
+    description: 'Maximum ordinary relay requests an Agent Manager can serve concurrently.',
+    category: 'service-configuration',
+    path: ['concurrency', 'ordinary_relay_requests'],
+    type: 'integer',
+    minimum: 1,
+    maximum: CONCURRENCY_LIMITS.ordinary_relay_requests,
+  },
+  {
+    id: 'file_preview_concurrency',
+    label: 'Small file previews per Agent Manager',
+    description: 'Maximum concurrent file previews of up to 1,024 bytes per Agent Manager.',
+    category: 'service-configuration',
+    path: ['concurrency', 'file_preview_concurrency'],
+    type: 'integer',
+    minimum: 1,
+    maximum: CONCURRENCY_LIMITS.file_preview_concurrency,
+  },
   {
     id: 'auto_pause',
     label: 'Automatic pause',
@@ -127,6 +147,14 @@ function groupValues(settings: PlatformSettings, group: string) {
   return settings[group] as Record<string, unknown> | undefined;
 }
 
+export function supportsSetting(id: string, settings?: PlatformSettings) {
+  const field = scalarDefinitions.find((definition) => definition.id === id);
+  return (
+    field?.path[0] !== 'concurrency' ||
+    (settings !== undefined && scalarValue(settings, field) !== undefined)
+  );
+}
+
 export function scalarValue(settings: PlatformSettings, { path: [group, key] }: ScalarDefinition) {
   return groupValues(settings, group)?.[key];
 }
@@ -134,7 +162,7 @@ export function scalarValue(settings: PlatformSettings, { path: [group, key] }: 
 export function setScalar(
   settings: PlatformSettings,
   { path: [group, key] }: ScalarDefinition,
-  value: number | boolean,
+  value: number | boolean | null,
 ) {
   return { ...settings, [group]: { ...groupValues(settings, group), [key]: value } };
 }
@@ -154,10 +182,19 @@ export function restoreScalar(
   return result;
 }
 
-export function scalarDisplay(settings: PlatformSettings, definition: ScalarDefinition) {
+export type StartupLimits = Readonly<Record<string, number | undefined>>;
+export function scalarDisplay(
+  settings: PlatformSettings,
+  definition: ScalarDefinition,
+  defaults?: StartupLimits,
+) {
   const value = scalarValue(settings, definition);
   if (definition.type === 'boolean')
     return value === true ? (definition.on ?? 'Enabled') : (definition.off ?? 'Disabled');
+  if (value === null && definition.path[0] === 'concurrency') {
+    const inherited = defaults?.[definition.path[1]];
+    return inherited === undefined ? 'Startup default' : inherited + ' (startup default)';
+  }
   if (typeof value !== 'number') return 'Unavailable';
   return definition.unit ? value + ' ' + definition.unit : value;
 }

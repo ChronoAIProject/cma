@@ -1,6 +1,6 @@
 import { object, platformSettings, type PlatformSettings } from '@cma/client';
 import { structuredResolver } from '../ui/forms/structuredResolver';
-import { budgetChanged, reviewSpendBudget } from './spendBudget';
+import { budgetChanged, reviewSpendBudget, spendBudget, spendListConflict } from './spendBudget';
 
 import {
   scalarDefinitions,
@@ -34,6 +34,7 @@ export function validateSettingsNumericFields(
   for (const definition of scalarDefinitions) {
     if (definition.type === 'boolean') continue;
     const value = scalarValue(settings, definition);
+    if (definition.path[0] === 'concurrency' && value == null) continue;
     const path = definition.path.join('.');
     if (definition.id === 'idle_threshold' && settings.inactivity.auto_pause_enabled) {
       const error = validateIdleThreshold(Number(value));
@@ -71,6 +72,35 @@ export function revertSettingDraft(
 ) {
   const definition = scalarDefinitions.find(({ id }) => id === settingId);
   return definition ? restoreScalar(draft, base, definition) : draft;
+}
+
+export function settingsReviewIssues(
+  base: PlatformSettings,
+  draft: PlatformSettings,
+  current?: PlatformSettings,
+): string[] {
+  const issues: string[] = [];
+  if (!current) return issues;
+  if (spendListConflict(base.model_budget, draft.model_budget, current.model_budget))
+    issues.push(
+      'Owner overrides or request models changed both here and on the server. Your draft remains visible. Load current values and reapply those list edits before saving.',
+    );
+  if (budgetChanged(base.model_budget, draft.model_budget) && !spendBudget(current.model_budget))
+    issues.push(
+      'The current server no longer exposes the spend-controls contract. Your draft is retained; load current values before saving other settings.',
+    );
+  if (
+    scalarDefinitions.some(
+      (field) =>
+        field.path[0] === 'concurrency' &&
+        scalarValue(base, field) !== scalarValue(draft, field) &&
+        scalarValue(current, field) === undefined,
+    )
+  )
+    issues.push(
+      'The server no longer offers an edited concurrency limit. Load current values to continue.',
+    );
+  return issues;
 }
 
 // Rebase only fields this editor changed; newer server fields and unedited values win.

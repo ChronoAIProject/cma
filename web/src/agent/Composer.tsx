@@ -133,7 +133,10 @@ export function Composer({
     busy,
     stopping,
     state: responseStopState,
-    onStop,
+    onStop: () => {
+      focusTarget(inputRef.current, { preventScroll: true });
+      return onStop();
+    },
   });
   const noticeId = useId();
   const sendBlocked = busy || requestPending || inputCoolingDown;
