@@ -5,3 +5,8 @@
 .conversationScroll {
   scrollbar-gutter: stable;
 }
+
+.backgroundInputNotice :global(.agent-composer > p.agent-composer__notice[id]) {
+  position: absolute;
+  clip-path: inset(50%);
+}

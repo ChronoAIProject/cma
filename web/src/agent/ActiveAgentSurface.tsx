@@ -45,6 +45,7 @@ import { usePreparedConfiguration } from './preparedConfiguration';
 import { messageSubmission } from './messageSubmission';
 import { useFirstTextSend } from './useFirstTextSend';
 import { composerInputAvailability } from './composerPresentation';
+import { sandboxCheckingNotice } from './sandboxInput';
 import { turnRetryAvailable } from './turnRetryAvailability';
 import { agentHistoryIssue, WORKSPACE_READ_RECONNECTING } from './controllerError';
 import { openSandboxTab, sandboxTabPath } from '../sandbox/sandboxTabRoute';
@@ -156,19 +157,24 @@ export function ActiveAgentSurface({
       />
     );
   const { detail, conversation } = state;
-  const inputAvailability = composerInputAvailability(
+  let inputAvailability = composerInputAvailability(
     controller.inputAvailability,
     readOnly,
     accessUncertain,
     verified !== undefined,
   );
+  if (canUseConnection) inputAvailability = editing.inputAvailability(inputAvailability);
+  const pausedNotice =
+    conversation.livePausedNotice === undefined
+      ? detail.pausedNotice
+      : (conversation.livePausedNotice ?? undefined);
+  const notice = inputAvailability.notice ?? pausedNotice;
   const messageQueue = queuePresentation(
     conversation,
     optimistic.messages,
     controller.queuedInputs,
   );
   const status = detail.status;
-  const title = agentDisplayTitle(detail);
   const { activeRunId, activeRunStartedAt, latestTurnId } = conversation;
   const running = activeRunId !== undefined;
   const stopping = controller.pending === 'interrupt' && !controller.stopRetryElsewhere;
@@ -271,7 +277,7 @@ export function ActiveAgentSurface({
           onFilesOpenChange={accessUncertain ? undefined : onFilesOpenChange}
           onOpenFiles={canReadFiles ? onOpenFiles : undefined}
           onOpenTerminal={showTerminal ? computerObservation?.openOperations : undefined}
-          title={title}
+          title={agentDisplayTitle(detail)}
           status={status}
           activityStatus={state.activityStatus}
           activeRunStartedAt={currentHistory && running ? activeRunStartedAt : undefined}
@@ -390,7 +396,9 @@ export function ActiveAgentSurface({
             />
           </OwnerMessageStream>
         </div>
-        <div className="agent-surface__input">
+        <div
+          className={`agent-surface__input ${!notice || notice === sandboxCheckingNotice ? styles.backgroundInputNotice : ''}`}
+        >
           <AgentInputQueue
             controller={controller}
             queue={messageQueue}
@@ -432,11 +440,7 @@ export function ActiveAgentSurface({
                 : undefined
             }
             status={status}
-            pausedNotice={
-              conversation.livePausedNotice === undefined
-                ? detail.pausedNotice
-                : (conversation.livePausedNotice ?? undefined)
-            }
+            pausedNotice={pausedNotice}
             running={running}
             queueWhileRunning={state.v2 !== undefined}
             queueWhileStarting={state.v2 !== undefined}
@@ -465,9 +469,7 @@ export function ActiveAgentSurface({
             uploadAttachment={uploadAttachment}
             attachmentMedia={conversationMedia(agentId, lifecycleClient?.files, canReadFiles)}
             firstTextSend={firstTextSend}
-            inputAvailability={
-              canUseConnection ? editing.inputAvailability(inputAvailability) : inputAvailability
-            }
+            inputAvailability={inputAvailability}
             busy={
               connections.pending ||
               (controller.pending !== undefined && controller.pending !== 'send')

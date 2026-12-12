@@ -19,6 +19,7 @@ import {
 import { bootstrapInputAllowed, revivalInputAllowed } from './bootstrap';
 
 const timeoutMs = 10_000;
+export const sandboxCheckingNotice = 'Checking Sandbox status.';
 type StaleReason = 'revalidating' | 'unavailable';
 interface SandboxReadValue {
   readonly sandbox: SandboxDetail;
@@ -199,18 +200,18 @@ export function useSandboxInput(
   const value = needsScopedProof ? scoped?.value : ordinary && inputValue(ordinary.value);
   const overdue = !useReadLease(undefined, sample?.expiresAt);
   const stale = overdue || observation.kind === 'error';
-  const staleReason =
-    overdue && focused && observation.kind === 'ready' ? 'revalidating' : 'unavailable';
+  const revalidating = overdue && focused && observation.kind === 'ready';
+  const staleReason = revalidating ? 'revalidating' : stale ? 'unavailable' : undefined;
 
   return {
-    inputAvailability: inputAvailabilityFor(value, stale, staleReason, queueWhileStarting),
-    resourceAvailability: resourceAvailabilityFor(value, stale, staleReason),
+    inputAvailability: inputAvailabilityFor(value, staleReason, queueWhileStarting),
+    resourceAvailability: resourceAvailabilityFor(value, staleReason),
     verifyInput: async (signal) => {
       // The display observation can be a minute old. Admission always needs fresh proof.
       const value = needsScopedProof
         ? (await proof.readFresh(signal)).value
         : inputValue((await parent.readFresh(signal)).value);
-      return inputAvailabilityFor(value, false, undefined, queueWhileStarting);
+      return inputAvailabilityFor(value, undefined, queueWhileStarting);
     },
     progressObservation: value && {
       sandbox: value.sandbox,
@@ -232,12 +233,11 @@ function retainedSample<T>(observation: ReadObservation<T>): ReadResult<T> | und
 
 function resourceAvailabilityFor(
   value: SandboxReadValue | undefined,
-  stale: boolean,
   staleReason: StaleReason | undefined,
 ): SandboxResourceAvailability {
   if (staleReason === 'revalidating')
     return { state: 'checking', notice: 'Checking Sandbox resources.' };
-  if (stale || (value && value.sandbox.lifecycle === undefined))
+  if (staleReason === 'unavailable' || (value && value.sandbox.lifecycle === undefined))
     return {
       state: 'unavailable',
       notice: 'We couldn’t check the Sandbox. Refresh before opening Computer.',
@@ -267,19 +267,13 @@ function resourceAvailabilityFor(
 
 function inputAvailabilityFor(
   value: SandboxReadValue | undefined,
-  stale: boolean,
   staleReason: StaleReason | undefined,
   queueWhileStarting: boolean,
 ): SandboxInputAvailability {
-  if (stale)
-    return {
-      allowed: false,
-      notice:
-        staleReason === 'revalidating'
-          ? 'Checking Sandbox status.'
-          : 'Sandbox status is unavailable. Reconnecting.',
-    };
-  if (!value) return { allowed: false, notice: 'Checking Sandbox status.' };
+  if (staleReason === 'unavailable')
+    return { allowed: false, notice: 'Sandbox status is unavailable. Reconnecting.' };
+  if (!value || staleReason === 'revalidating')
+    return { allowed: false, notice: sandboxCheckingNotice };
   const { sandbox } = value;
   if (sandbox.lifecycle === undefined)
     return { allowed: false, notice: 'Message availability is not reported.' };

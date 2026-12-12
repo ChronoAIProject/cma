@@ -220,6 +220,51 @@ test.describe('layout and false-status regressions', () => {
     }
   });
 
+  test('keeps the mobile conversation fixed when its Sandbox status settles', async ({
+    page,
+    baseURL,
+  }, info) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+    await page.addInitScript(() => localStorage.setItem('cma:appearance', 'dark'));
+    await recordLayout(page);
+    const { close } = await routeSettledConversation(page, baseURL!);
+    const detail = heldResponse();
+    await page.route('**/api/v1/sandboxes/sbx_route', async (route) => {
+      await detail.ready;
+      await route.fallback();
+    });
+    try {
+      await page.goto(agentPath);
+      await expect(page.getByRole('link', { name: 'Sandbox', exact: true })).toBeVisible();
+      await expect(page.getByRole('textbox', { name: 'Message' })).toHaveAccessibleDescription(
+        'Checking Sandbox status.',
+      );
+      await page.getByRole('button', { name: 'Show navigation' }).click();
+      await expect(page.locator('.sidebar__navigation')).toBeVisible();
+      await watchLandmarks(page, ['.agent-toolbar', '.agent-surface__conversation']);
+      // The input exclusion window must elapse before the background response settles.
+      await wait(550);
+      detail.release();
+      await expect(page.locator('a.agent-toolbar__pill')).toHaveText('Sandbox · Running');
+      await page.evaluate(() => new Promise(requestAnimationFrame));
+      await page.evaluate(() => new Promise(requestAnimationFrame));
+      const measured = await layoutResult(page);
+      const measurements = info.outputPath('sandbox-settlement.json');
+      await mkdir(dirname(measurements), { recursive: true });
+      await writeFile(measurements, JSON.stringify(measured, null, 2));
+      await info.attach('mobile-sandbox-settlement', {
+        path: measurements,
+        contentType: 'application/json',
+      });
+      expect(measured.cls).toBeLessThanOrEqual(0.01);
+      expect(Math.max(...Object.values(measured.drift))).toBeLessThanOrEqual(1);
+    } finally {
+      detail.release();
+      await close();
+    }
+  });
+
   for (const viewport of visualViewports) {
     for (const theme of themes) {
       test(`records stable landmarks at ${viewport.width}×${viewport.height} in ${theme}`, async ({
