@@ -14,7 +14,8 @@ use crate::store::sandbox_mongo::{
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_am_mongo_primitives::guarded::{
-    check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError, TransitionOutcome,
+    check_fence, lifecycle_admission_filter, transition_with_fence_where, FenceCheck,
+    GuardedWriteError, TransitionOutcome,
 };
 use layer2_core::sandbox::agent_io::{CommandFailure, CommandFailureCode};
 use layer2_core::sandbox::lifecycle::MajorOpKind;
@@ -248,6 +249,13 @@ impl MongoSandboxStore {
             );
             replay::verify_rollback_home(&persisted, parent, &failed, ctx, detached_home.as_ref())
                 .map_err(ApplyError::Domain)?;
+            let startup = match ctx.lease.op_kind {
+                MajorOpKind::ProvisionSandbox => {
+                    self.cold_rollback_startup(&mut session, &persisted, parent)
+                        .await?
+                }
+                _ => startup,
+            };
             if let Some(startup) = startup.as_ref() {
                 fail_create_startup(
                     self,
@@ -361,6 +369,7 @@ async fn fail_create_startup(
         || worktree.workspace_id != workspace.id
         || worktree.owner != parent.owner
         || worktree.agent_id.as_ref() != Some(&agent.id)
+        || current.get_document("op_lease").ok() != Some(&lease)
         || &crate::store::agents::read_agent(&current).map_err(ApplyError::Domain)? != agent
     {
         return Err(conflict());
@@ -368,15 +377,36 @@ async fn fail_create_startup(
     let child_lease = workspace_row
         .get_document("op_lease")
         .map_err(|error| corrupt(&error))?;
-    if tree_row.get_document("op_lease").ok() != Some(child_lease) {
-        return Err(conflict());
-    }
     let child_authority: layer2_core::sandbox::lifecycle::ActiveOpLease =
         mongodb::bson::deserialize_from_document(child_lease.clone())
             .map_err(|error| corrupt(&error))?;
-    if !matches_prepared_workspace(ctx, &child_authority) {
-        return Err(conflict());
-    }
+    // Prepared adoption fenced the entire reserved set. Ordinary Agent
+    // admission creates its Worktree without a numbered lease.
+    let tree_fence = if ctx.lease.op_kind == MajorOpKind::ProvisionSandbox {
+        let original = crate::store::workspace_admission::commit::initial_workspace_lease(
+            &workspace,
+            &workspace.created_at,
+        )
+        .map_err(|_| conflict())?;
+        if child_authority != original
+            || !workspace.is_unclaimed_initial_prepare()
+            || !matches!(
+                workspace.origin,
+                layer2_core::sandbox::WorkspaceOrigin::SandboxProfile { index: 0 }
+            )
+            || tree_row.contains_key("op_lease")
+        {
+            return Err(conflict());
+        }
+        None
+    } else {
+        if !matches_prepared_workspace(ctx, &child_authority)
+            || tree_row.get_document("op_lease").ok() != Some(child_lease)
+        {
+            return Err(conflict());
+        }
+        Some(child_authority.op_fence)
+    };
     workspace
         .transition(
             WorkspaceStatus::Failed,
@@ -399,49 +429,53 @@ async fn fail_create_startup(
     agent.failure = Some(failure.clone());
     let fields =
         crate::store::agents::agent_replacement_fields(&agent).map_err(ApplyError::Domain)?;
-    for (collection, row, fence, lease, status, fields) in [
+    for (collection, row, fence, status, fields) in [
         (
             &store.workspaces,
             &workspace_row,
-            child_authority.op_fence,
-            child_lease,
+            Some(child_authority.op_fence),
             "preparing",
             workspace_fields,
         ),
         (
             &store.worktrees,
             &tree_row,
-            child_authority.op_fence,
-            child_lease,
+            tree_fence,
             "creating",
             worktree_fields,
         ),
         (
             &store.agents,
             &current,
-            startup.lease.op_fence,
-            &lease,
+            Some(startup.lease.op_fence),
             "starting",
             fields,
         ),
     ] {
         let id = row.get_str("_id").map_err(|error| corrupt(&error))?;
         let revision = row.get_i64("revision").map_err(|error| corrupt(&error))?;
-        let outcome = transition_with_fence_where(
-            collection,
-            session,
-            id,
-            fence,
-            status,
-            doc! {"revision": revision, "op_lease": lease},
-            doc! {"$set": fields},
-        )
-        .await
-        .map_err(|error| match error {
-            GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
-            GuardedWriteError::Invalid(_) => corrupt(&error),
-        })?;
-        if outcome != TransitionOutcome::Applied {
+        let predicate = doc! {"revision": revision, "op_lease": row.get("op_lease").cloned().unwrap_or(mongodb::bson::Bson::Null)};
+        let mutation = doc! {"$set": fields};
+        let matched = if let Some(fence) = fence {
+            transition_with_fence_where(collection, session, id, fence, status, predicate, mutation)
+                .await
+                .map_err(|error| match error {
+                    GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
+                    GuardedWriteError::Invalid(_) => corrupt(&error),
+                })?
+                == TransitionOutcome::Applied
+        } else {
+            let filter = lifecycle_admission_filter(id, None, status, predicate)
+                .map_err(|error| corrupt(&error))?;
+            collection
+                .update_one(filter, mutation)
+                .session(&mut *session)
+                .await
+                .map_err(ApplyError::Driver)?
+                .matched_count
+                == 1
+        };
+        if !matched {
             return Err(conflict());
         }
     }
