@@ -12,7 +12,9 @@ pub(crate) fn restricted() -> FinancialAdmissionError {
         reason: RestrictionReason::BufferExceeded,
         account_ref: "synthetic-account".into(),
         standing_revision: 42,
-        top_up_url: url::Url::parse("https://identity.example/billing/top-up").unwrap(),
+        top_up_url: url::Url::parse("https://identity.example/billing/top-up")
+            .map(Box::new)
+            .unwrap(),
     }
 }
 

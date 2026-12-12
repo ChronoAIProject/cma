@@ -26,7 +26,10 @@ async fn c5_mounted_responses_refuses_before_accepting_a_command() {
         reason: RestrictionReason::BufferExceeded,
         account_ref: "synthetic-account".into(),
         standing_revision: 42,
-        top_up_url: "https://identity.example/billing/top-up".parse().unwrap(),
+        top_up_url: "https://identity.example/billing/top-up"
+            .parse()
+            .map(Box::new)
+            .unwrap(),
     };
     for (error, expected_status, expected_retry, expected_revision) in [
         (restricted, StatusCode::PAYMENT_REQUIRED, None, json!("42")),

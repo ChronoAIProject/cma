@@ -108,7 +108,10 @@ async fn trigger_funding_outage_retains_occurrence_and_restriction_settles_it() 
                 reason: RestrictionReason::BufferExceeded,
                 account_ref: "synthetic-account".into(),
                 standing_revision: 42,
-                top_up_url: "https://identity.example/billing/top-up".parse().unwrap(),
+                top_up_url: "https://identity.example/billing/top-up"
+                    .parse()
+                    .map(Box::new)
+                    .unwrap(),
             }),
             Ok(()),
         ])),

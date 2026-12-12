@@ -94,7 +94,10 @@ async fn c5_mounted_binding_refuses_before_reserving_a_conversation() {
         reason: RestrictionReason::BufferExceeded,
         account_ref: "synthetic-account".into(),
         standing_revision: 42,
-        top_up_url: "https://identity.example/billing/top-up".parse().unwrap(),
+        top_up_url: "https://identity.example/billing/top-up"
+            .parse()
+            .map(Box::new)
+            .unwrap(),
     };
     for (failure, status, retry) in [
         (restricted, StatusCode::PAYMENT_REQUIRED, None),

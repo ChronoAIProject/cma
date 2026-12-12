@@ -61,7 +61,7 @@ pub enum FinancialAdmissionError {
         reason: RestrictionReason,
         account_ref: String,
         standing_revision: u64,
-        top_up_url: url::Url,
+        top_up_url: Box<url::Url>,
     },
     #[error("Sandbox funding is temporarily unavailable")]
     Unavailable,

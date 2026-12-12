@@ -116,7 +116,10 @@ fn restricted() -> FinancialAdmissionError {
         reason: RestrictionReason::BufferExceeded,
         account_ref: "synthetic-account".into(),
         standing_revision: 42,
-        top_up_url: "https://identity.example/billing/top-up".parse().unwrap(),
+        top_up_url: "https://identity.example/billing/top-up"
+            .parse()
+            .map(Box::new)
+            .unwrap(),
     }
 }
 

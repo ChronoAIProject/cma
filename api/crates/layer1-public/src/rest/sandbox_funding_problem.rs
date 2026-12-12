@@ -116,6 +116,7 @@ mod tests {
                     account_ref: "fixture-account".into(),
                     standing_revision: 42,
                     top_up_url: url::Url::parse("https://identity.example/billing?action=topup")
+                        .map(Box::new)
                         .unwrap(),
                 },
                 StatusCode::PAYMENT_REQUIRED,

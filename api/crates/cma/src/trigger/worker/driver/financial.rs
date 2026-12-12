@@ -31,7 +31,9 @@ mod tests {
             reason: RestrictionReason::AccountSuspended,
             account_ref: "fixture-account".into(),
             standing_revision: 42,
-            top_up_url: reqwest::Url::parse("https://identity.example/billing").unwrap(),
+            top_up_url: reqwest::Url::parse("https://identity.example/billing")
+                .map(Box::new)
+                .unwrap(),
         });
         assert_eq!(restricted.code, "sandbox_funding_restricted");
         assert_eq!(restricted.safe_detail, "The funding account is suspended");

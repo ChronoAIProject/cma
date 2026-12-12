@@ -430,6 +430,7 @@ impl FinancialAdmission for FinancialAuthority {
             account_ref: standing.account_ref,
             standing_revision: standing.standing_revision.0,
             top_up_url: reqwest::Url::parse(&standing.top_up_url)
+                .map(Box::new)
                 .map_err(|_| FinancialAdmissionError::Unavailable)?,
         })
     }
