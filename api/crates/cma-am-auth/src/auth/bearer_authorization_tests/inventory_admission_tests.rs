@@ -47,11 +47,28 @@ async fn inventory_burst_shares_queued_verification_with_priority_control() {
 }
 
 #[tokio::test]
+async fn one_hundred_distinct_inventory_subjects_get_one_check_each() {
+    let f = Fixture::new().await;
+    f.control.token_subjects.store(true, Ordering::SeqCst);
+    let requests: Vec<_> = (0..100)
+        .map(|i| request(&f, &format!("fixture-list-{i}"), true))
+        .collect();
+    for (i, req) in requests.into_iter().enumerate() {
+        let owner = req.await.unwrap().unwrap().unwrap();
+        assert_eq!(
+            owner.subject.as_str(),
+            format!("fixture-subject-fixture-list-{i}")
+        );
+    }
+    assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 100);
+}
+
+#[tokio::test]
 async fn cancelling_inventory_waiters_releases_admission_for_fresh_checks() {
     let f = Fixture::new().await;
     let gate = f.block().await;
     let mut requests = Vec::new();
-    for i in 0..64 {
+    for i in 0..crate::auth::inventory_admission::MAX_INVENTORY {
         let token = format!("fixture-list-{i}");
         requests.push(request(&f, &token, true));
         f.callers(&token, 1).await;

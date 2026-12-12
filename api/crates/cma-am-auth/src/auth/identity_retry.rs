@@ -20,24 +20,44 @@ pub const DEADLINE: Duration = Duration::from_millis(2500);
 const MIN_RETRY_BUDGET: Duration = Duration::from_millis(750);
 const ATTEMPTS: u32 = 3;
 pub(super) const MAX_VERIFICATIONS: usize = 64;
+const ADMISSION_WAIT: Duration = Duration::from_millis(250);
 
 pub(super) fn try_verification_slot(
     slots: &Semaphore,
 ) -> Result<SemaphorePermit<'_>, VerificationFailure> {
+    slots.try_acquire().map_err(|_| capacity_failure())
+}
+
+fn capacity_failure() -> VerificationFailure {
     use super::verification_diagnostics::{record, Endpoint, Reason, Stage};
-    slots
-        .try_acquire()
-        .map_err(|_| Error::Unavailable("identity verification capacity exhausted".into()))
-        .inspect_err(|error| {
-            record(
-                Endpoint::Verification,
-                Stage::Admission,
-                Reason::VerificationCapacity,
-                None,
-                error,
-            )
-        })
-        .map_err(|error| VerificationFailure::new(error, VerificationCause::Capacity))
+    let error = Error::Unavailable("identity verification capacity exhausted".into());
+    record(
+        Endpoint::Verification,
+        Stage::Admission,
+        Reason::VerificationCapacity,
+        None,
+        &error,
+    );
+    VerificationFailure::new(error, VerificationCause::Capacity)
+}
+
+async fn verification_slot(
+    auth: &AuthState,
+    stop: Instant,
+) -> Result<SemaphorePermit<'_>, VerificationFailure> {
+    if let Ok(slot) = auth.verification_slots.try_acquire() {
+        return Ok(slot);
+    }
+    // Absorb one more batch without adding provider calls or unbounded waiters.
+    let _waiting = try_verification_slot(&auth.verification_waiters)?;
+    timeout_at(
+        stop.min(Instant::now() + ADMISSION_WAIT),
+        auth.verification_slots.acquire(),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .ok_or_else(capacity_failure)
 }
 
 fn retry_delay(last: &Error, attempt: u32, remaining: Duration, sample: u8) -> Option<Duration> {
@@ -100,10 +120,10 @@ pub(super) async fn verify_detailed_with_profile(
     budget: Duration,
     need_profile: bool,
 ) -> Result<Arc<VerifiedSubject>, VerificationFailure> {
-    // No queue of distinct-token verifications accumulates during an outage.
-    // Local overload is not evidence of provider unavailability and cannot fall back.
     use super::verification_diagnostics::{record, Endpoint, Reason, Stage};
-    let _slot = try_verification_slot(&auth.verification_slots)?;
+    let start = Instant::now();
+    let stop = start + budget.min(DEADLINE);
+    let _slot = verification_slot(auth, stop).await?;
     let live_key = auth.identity_store.key(token);
     let token_epoch = auth.identity_store.token_epoch(&live_key).ok_or_else(|| {
         let error = Error::Unavailable("identity verification fence capacity exhausted".into());
@@ -116,11 +136,9 @@ pub(super) async fn verify_detailed_with_profile(
         );
         VerificationFailure::new(error, VerificationCause::FenceCapacity)
     })?;
-    let start = Instant::now();
     // Let an in-flight exchange use the full provider deadline. A shorter
     // caller budget still cancels the whole verification and fences evidence.
     let deadline = start + DEADLINE;
-    let stop = start + budget.min(DEADLINE);
     let result = timeout_at(stop, async {
         let mut last = Error::Transient("deadline");
         for attempt in 0..ATTEMPTS {

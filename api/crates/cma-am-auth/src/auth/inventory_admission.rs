@@ -14,6 +14,8 @@ const START_MS: u64 = 750;
 const END_MS: u64 = 2500;
 pub(super) const MAX_DELAY: Duration = Duration::from_millis(END_MS);
 const IMMEDIATE: usize = 8;
+// List leaders include both paced callers and the batch doing live checks.
+pub(super) const MAX_INVENTORY: usize = 2 * MAX_VERIFICATIONS;
 
 pub(super) struct InventoryAdmission {
     permits: Semaphore,
@@ -23,7 +25,7 @@ pub(super) struct InventoryAdmission {
 impl Default for InventoryAdmission {
     fn default() -> Self {
         Self {
-            permits: Semaphore::new(MAX_VERIFICATIONS),
+            permits: Semaphore::new(MAX_INVENTORY),
             sequence: AtomicU32::new(0),
         }
     }
@@ -35,7 +37,7 @@ impl InventoryAdmission {
         expedited: &Notify,
     ) -> Result<SemaphorePermit<'_>, VerificationFailure> {
         let permit = try_verification_slot(&self.permits)?;
-        if self.permits.available_permits() < MAX_VERIFICATIONS - IMMEDIATE {
+        if self.permits.available_permits() < MAX_INVENTORY - IMMEDIATE {
             // Bit reversal places successive leaders halfway between earlier slots.
             // Short subsequences cover the window even when replicas receive unequal traffic.
             let position = self.sequence.fetch_add(1, Ordering::Relaxed).reverse_bits();

@@ -79,6 +79,9 @@ impl AuthState {
             verification_slots: tokio::sync::Semaphore::new(
                 super::identity_retry::MAX_VERIFICATIONS,
             ),
+            verification_waiters: tokio::sync::Semaphore::new(
+                super::identity_retry::MAX_VERIFICATIONS,
+            ),
             cookie_verifications: cookie_authorization::VerificationFlights::default(),
             bearer_verifications: bearer_authorization::VerificationFlights::default(),
             signup_options_cache: signup_options::SignupOptionsCache::default(),

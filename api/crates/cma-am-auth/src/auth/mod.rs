@@ -173,6 +173,7 @@ pub struct AuthState {
     identity_cooldowns: identity_cooldown::Cooldowns,
     inventory_admission: inventory_admission::InventoryAdmission,
     verification_slots: tokio::sync::Semaphore,
+    verification_waiters: tokio::sync::Semaphore,
     cookie_verifications: cookie_authorization::VerificationFlights,
     bearer_verifications: bearer_authorization::VerificationFlights,
     pub(in crate::auth) signup_options_cache: signup_options::SignupOptionsCache,
