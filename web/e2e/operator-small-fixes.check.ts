@@ -26,11 +26,6 @@ for (const [theme, width] of [
     ]);
     let settings = recorded<StoredPlatformSettings>('admin.json', 'admin-settings-read');
     let pools = recorded<WarmPoolList>('native-warm-pools.json', 'native-pools-list-operator');
-    pools = {
-      ...pools,
-      default_selectable_pool_id: pools.items[0]!.id,
-      machine_selectable_pool_id: pools.items[1]!.id,
-    };
     const writes: string[] = [];
     await page.route('**/api/v1/admin/settings', async (route) => {
       if (route.request().method() === 'PUT') {
