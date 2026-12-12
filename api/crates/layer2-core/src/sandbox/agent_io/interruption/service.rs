@@ -4,7 +4,7 @@ use crate::sandbox::Agent;
 use super::super::{
     AgentCommand, AgentCommandService, AgentInput, AgentInputOrder, CommandAdmissionError,
     CommandLedgerError, CommandSubmission, CommandSubmissionSource, TargetedControlError,
-    TargetedControlInspection, TargetedControlReservation, TargetedControlSubmission,
+    TargetedControlReservation, TargetedControlSubmission,
 };
 use super::{
     AdmittedInterruptingMessage, InterruptingMessageReservation, InterruptingMessageStatusView,
@@ -135,44 +135,9 @@ impl AgentCommandService {
         request: &InterruptingMessageReservation,
         agent: &Agent,
     ) -> Result<AdmittedInterruptingMessage, TargetedControlError> {
-        if agent.revision != request.control.observed_agent_revision {
-            return Err(CommandLedgerError::Conflict.into());
-        }
-        let inspection = self
-            .store
-            .inspect_targeted_control(request.control.clone())
+        // Even a recovered control must prove both halves of the original pair.
+        self.inspect_response_control(&request.control, agent)
             .await?;
-        match inspection {
-            TargetedControlInspection::NotAdmitted => {
-                return Err(TargetedControlError::NotAdmitted)
-            }
-            TargetedControlInspection::Existing(_) => {}
-            TargetedControlInspection::MissingAfterOutputAdvance
-            | TargetedControlInspection::Missing => {
-                let response = self
-                    .store
-                    .get_response_command(&request.control.target.response_id)
-                    .await?
-                    .ok_or(CommandLedgerError::NotFound)?;
-                request.control.validate_target_with_output_advance(
-                    agent,
-                    &response,
-                    matches!(
-                        inspection,
-                        TargetedControlInspection::MissingAfterOutputAdvance
-                    ),
-                )?;
-                if !agent
-                    .capabilities
-                    .supports(crate::RuntimeCapability::Conversation)
-                    || !agent
-                        .capabilities
-                        .supports(crate::RuntimeCapability::Interrupt)
-                {
-                    return Err(TargetedControlError::CapabilityUnsupported);
-                }
-            }
-        }
         Ok(self
             .store
             .reserve_interrupting_message(request.clone())
