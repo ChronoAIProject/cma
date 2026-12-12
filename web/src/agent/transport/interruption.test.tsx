@@ -134,12 +134,18 @@ it.each(['lost receipt', 'conflict', 'busy'] as const)(
 it.each([
   { code: 'response_control_conflict', status: 409, retained: true },
   { code: 'invalid_interrupt_request', status: 422, retained: false },
+  { code: 'invalid_control_request', status: 422, retained: false },
   { code: 'capability_unsupported', status: 422, retained: false },
+  { code: 'owner_budget_exhausted', status: 402, retained: false },
+  { code: 'turn_budget_exhausted', status: 402, retained: false },
+  { code: 'platform_budget_exhausted', status: 402, retained: false },
+  { code: 'budget_unavailable', status: 402, retained: false },
+  { code: 'model_funding_insufficient', status: 402, retained: true },
 ])(
   'keeps uncertainty and releases only a definitive no-admission refusal: $code',
   async ({ code, status, retained }) => {
     const h = activeHarness();
-    if (retained) h.interrupt.mockResolvedValueOnce(conflict());
+    if (code === 'response_control_conflict') h.interrupt.mockResolvedValueOnce(conflict());
     h.interrupt.mockResolvedValueOnce(
       json(
         {
@@ -160,11 +166,21 @@ it.each([
       result.current.interruptWithMessage!('Keep my input', undefined, undefined, refused),
     );
     expect(result.current.pendingControl).toBe(retained);
+    expect(result.current.pendingInterruption).toBe(retained);
     expect(refused).toHaveBeenCalledTimes(retained ? 0 : 1);
+    if (code === 'owner_budget_exhausted')
+      expect(result.current.actionError).toContain('daily model budget');
     if (retained) {
-      expect(h.interrupt).toHaveBeenCalledTimes(2);
+      const attempts = code === 'response_control_conflict' ? 2 : 1;
+      expect(h.interrupt).toHaveBeenCalledTimes(attempts);
       await act(() => result.current.recoverPending!());
-      expect(h.interrupt.mock.calls[2]![1]!.body).toBe(h.interrupt.mock.calls[0]![1]!.body);
+      expect(h.interrupt).toHaveBeenCalledTimes(attempts + 1);
+      expect(h.interrupt.mock.lastCall![1]!.body).toBe(h.interrupt.mock.calls[0]![1]!.body);
+    } else {
+      expect(h.interrupt).toHaveBeenCalledOnce();
+      const accepted = vi.fn();
+      await act(() => result.current.interruptWithMessage!('Edited message', accepted));
+      expect(accepted).toHaveBeenCalledOnce();
     }
     expect(h.post).not.toHaveBeenCalled();
     unmount();
