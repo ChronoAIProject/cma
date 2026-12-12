@@ -246,7 +246,7 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
         handle: &RuntimeHandle,
         sandbox_id: &str,
         digest: &str,
-        publish: &mut (dyn FnMut() + Send),
+        publish: &mut (dyn FnMut() -> crate::Result<()> + Send),
     ) -> crate::Result<()> {
         self.publish_native_identity(handle, sandbox_id, digest, publish)
             .await
