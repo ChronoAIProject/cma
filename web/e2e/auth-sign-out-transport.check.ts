@@ -370,7 +370,7 @@ for (const width of [390, 1600]) {
         await expect(
           page.getByRole('heading', { name: 'Sign-out did not complete' }),
         ).toBeVisible();
-        await expect(page.getByText(/Your session may still be active/)).toBeVisible();
+        await expect(page.getByText(/Your sign-in may still be active/)).toBeVisible();
         await expect(composer(page)).toHaveCount(0);
         await page.evaluate(() => window.dispatchEvent(new Event('online')));
         await expect(retry).toBeInViewport();
