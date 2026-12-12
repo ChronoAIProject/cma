@@ -372,6 +372,13 @@ for (const failed of [false, true]) {
       await expect(feedback).toBeVisible();
       await expect(stopping).toHaveCount(0);
       await expect(checkStatus(page)).toBeEnabled();
+      const composer = page.locator('.agent-composer__box');
+      const box = (await composer.boundingBox())!;
+      for (const item of [feedback, checkStatus(page)]) {
+        await expect(item).toBeInViewport({ ratio: 1 });
+        const bounds = (await item.boundingBox())!;
+        expect(bounds.y + bounds.height).toBeLessThanOrEqual(box.y);
+      }
       if (failed) await expect(stopButton(page)).toBeEnabled();
       else await expect(stopPending).toBeDisabled();
     } finally {

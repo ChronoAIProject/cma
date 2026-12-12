@@ -83,7 +83,8 @@
 
 @media (max-height: 440px) {
   .agent-composer textarea {
-    height: 48px;
+    height: 44px;
+    padding-block: 10px;
   }
 }
 
@@ -242,6 +243,9 @@
 
 @container agent-conversation (max-width: 19rem) {
   .agent-composer__controls {
+    height: 88px;
+    padding: 0;
+    flex-wrap: wrap;
     overflow-x: auto;
     overscroll-behavior-inline: contain;
   }
@@ -287,7 +291,7 @@
 }
 
 .agent-composer__stop-hint {
-  padding: 4px 8px;
+  padding: 2px 8px;
   overflow-wrap: anywhere;
   color: var(--dsw-alias-workspace-secondary);
   font-size: 12px;
