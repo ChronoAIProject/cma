@@ -1,13 +1,59 @@
-use super::mongo_regressions::provider;
 use super::tests::mongo::{bind_test_address, http, until_ready, Fixture};
 use super::*;
+use axum::{http::Uri, Json};
 use mongodb::{bson::Document, options::ReadConcern};
 use reqwest::StatusCode;
-use tokio::{io::AsyncWriteExt as _, net::TcpStream, task::JoinSet};
+use tokio::{
+    io::AsyncWriteExt as _,
+    net::TcpStream,
+    sync::{mpsc, oneshot},
+    task::JoinSet,
+};
+
+async fn assert_preflight_held(
+    attempts: &mut mpsc::Receiver<oneshot::Sender<()>>,
+    client: &reqwest::Client,
+    origin: &str,
+) {
+    let release = attempts
+        .recv()
+        .await
+        .expect("provider preflight must start");
+    for (path, expected) in [
+        ("/livez", StatusCode::OK),
+        ("/readyz", StatusCode::SERVICE_UNAVAILABLE),
+        ("/ready", StatusCode::SERVICE_UNAVAILABLE),
+        ("/api/v1/sandboxes", StatusCode::SERVICE_UNAVAILABLE),
+    ] {
+        let response = client.get(format!("{origin}{path}")).send().await.unwrap();
+        assert_eq!(
+            response.status(),
+            expected,
+            "{path} during provider preflight"
+        );
+    }
+    release.send(()).unwrap();
+}
 
 pub(super) async fn expired_mongo_membership_recovers_while_pool_work_is_held() {
     let fixture = Fixture::start(0, false).await;
-    let (inventory, server) = provider().await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let inventory = listener.local_addr().unwrap();
+    let (entered, mut attempts) = mpsc::channel(1);
+    let provider = Router::new().fallback(move |uri: Uri| {
+        let entered = entered.clone();
+        async move {
+            // This discovery call occurs once per generation, before the
+            // serving client can send native Sandbox requests.
+            if uri.path() == "/apis/extensions.agents.x-k8s.io/v1beta1" {
+                let (release, held) = oneshot::channel();
+                entered.send(release).await.unwrap();
+                held.await.unwrap();
+            }
+            Json(tests::mongo::inventory_stub::provider_response(uri.path()))
+        }
+    });
+    let server = tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
     let (proxy_addr, online, forwarder) = mongo_proxy(&fixture.uri).await;
     let mut proxy_uri = url::Url::parse(&fixture.uri).unwrap();
     proxy_uri.set_host(Some("127.0.0.1")).unwrap();
@@ -28,11 +74,14 @@ pub(super) async fn expired_mongo_membership_recovers_while_pool_work_is_held() 
         .spawn()
         .unwrap();
     let pid = process.id().unwrap();
-    let (mut held_pool, _) = timeout(Duration::from_secs(10), barrier.accept())
-        .await
-        .unwrap()
-        .unwrap();
     let client = http();
+    let (mut held_pool, _) = timeout(Duration::from_secs(10), async {
+        assert_preflight_held(&mut attempts, &client, &origin).await;
+        barrier.accept().await
+    })
+    .await
+    .unwrap()
+    .unwrap();
     until_ready(&client, &origin, "/readyz", &mut process, started).await;
     let members = fixture
         .db
@@ -107,15 +156,18 @@ pub(super) async fn expired_mongo_membership_recovers_while_pool_work_is_held() 
         StatusCode::SERVICE_UNAVAILABLE
     );
     held_pool.write_all(b"1").await.unwrap();
-    let (mut replacement_pool, _) = timeout(Duration::from_secs(25), barrier.accept())
-        .await
-        .unwrap_or_else(|_| {
-            panic!(
-                "replacement pool barrier timed out (child status: {:?})",
-                process.try_wait().unwrap()
-            )
-        })
-        .unwrap();
+    let (mut replacement_pool, _) = timeout(Duration::from_secs(25), async {
+        assert_preflight_held(&mut attempts, &client, &origin).await;
+        barrier.accept().await
+    })
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "replacement pool barrier timed out (child status: {:?})",
+            process.try_wait().unwrap()
+        )
+    })
+    .unwrap();
     replacement_pool.write_all(b"1").await.unwrap();
     until_ready(&client, &origin, "/readyz", &mut process, Instant::now()).await;
     assert_eq!(process.id(), Some(pid));
