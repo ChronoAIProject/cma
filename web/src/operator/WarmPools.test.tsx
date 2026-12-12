@@ -18,13 +18,13 @@ describe('native warm pool operations', () => {
     );
     expect(await screen.findByRole('row', { name: /Warm pool/ })).toBeInTheDocument();
     expect(screen.getAllByText(warmPool.image).length).toBeGreaterThan(0);
-    expect(screen.getByRole('link', { name: 'Warm pools' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Warm Pools' })).toHaveAttribute(
       'aria-current',
       'page',
     );
     expect(client.admin.listProfiles).not.toHaveBeenCalled();
     rerender(<Operations client={client} capabilities={['read_all_sandboxes']} />);
-    expect(screen.queryByRole('link', { name: 'Warm pools' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Warm Pools' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Disable pool/ })).not.toBeInTheDocument();
     await screen.findByText('Alex Chen', { exact: true });
   });

@@ -62,7 +62,7 @@
 
 .page-header__crumbs a:focus-visible {
   outline: none;
-  box-shadow: var(--focus-ring);
+  box-shadow: var(--dsw-specific-task-focus-ring);
 }
 
 .page-header__crumbs [aria-current='page'] {
@@ -157,7 +157,7 @@
 }
 
 /* A short fact in the code face, such as a Worktree branch or an id. */
-.page-header__chip {
+.page-header [class~='page-header__chip'] {
   max-width: 100%;
   padding: 0 6px;
   overflow: hidden;

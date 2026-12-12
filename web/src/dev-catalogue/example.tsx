@@ -1,3 +1,4 @@
+import styles from './catalogue.module.css';
 import type { ReactNode } from 'react';
 
 export interface Example {
@@ -14,9 +15,9 @@ export function Sample({
   readonly children: ReactNode;
 }) {
   return (
-    <figure className="catalogue-sample" data-state={state}>
+    <figure className={styles['catalogue-sample']} data-state={state}>
       <figcaption>{state}</figcaption>
-      <div className="catalogue-row">{children}</div>
+      <div className={styles['catalogue-row']}>{children}</div>
     </figure>
   );
 }

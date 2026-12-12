@@ -439,7 +439,7 @@ async fn pause_admission_receipt(
     digest.to_owned()
 }
 
-fn pause_context(pausing: &Sandbox, lease: ActiveOpLease) -> OperationContext {
+pub(in crate::store) fn pause_context(pausing: &Sandbox, lease: ActiveOpLease) -> OperationContext {
     let runtime = pausing.runtime.as_ref().unwrap();
     OperationContext {
         resource: OperationResource::Sandbox,
@@ -460,7 +460,7 @@ fn pause_context(pausing: &Sandbox, lease: ActiveOpLease) -> OperationContext {
     }
 }
 
-async fn publish_pause(
+pub(in crate::store) async fn publish_pause(
     store: &MongoSandboxStore,
     ctx: &OperationContext,
     expected: &Sandbox,
@@ -475,8 +475,12 @@ async fn publish_pause(
             );
             let mut next = current.clone();
             next.lifecycle.suspended_runtime = next.runtime.take().map(Box::new);
-            next.transition(SandboxStatus::Paused, MINUTE.into(), None)
-                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+            next.transition(
+                SandboxStatus::Paused,
+                std::cmp::max(MINUTE, expected.updated_at.as_str()).into(),
+                None,
+            )
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
             Ok(next)
         })
         .await

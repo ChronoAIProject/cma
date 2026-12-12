@@ -106,7 +106,12 @@ super::adapter::native_hosted_backend! {
         authority: &dyn crate::RetainedRuntimeAuthority,
         publish: &mut (dyn FnMut() + Send),
     ) -> Result<()> {
-        let proof = self.client.native_runtime_proof(handle, &hydration.request, home).await?;
+        let (proof, policy) = tokio::join!(
+            self.client.native_runtime_proof(handle, &hydration.request, home),
+            self.client.verify_native_runtime_policy(handle, home),
+        );
+        let proof = proof?;
+        self.client.complete_native_runtime_policy(home, proof.member(), policy)?;
         if proof.pod() != &hydration.pod
             || !proof.matches(&hydration.request, home)?
             || !observation(proof.member())?.lifecycle.is_running()
@@ -119,7 +124,13 @@ super::adapter::native_hosted_backend! {
         }
         let identity = crate::hosted::deployment::provider_request_identity(&hydration.request)?;
         let digest = crate::provider_request_digest(&hydration.request)?;
-        self.transport.publish_native_runtime(handle, &identity.sandbox_id, &digest, publish).await
+        self.transport.publish_native_runtime(handle, &identity.sandbox_id, &digest, &mut || {
+            if hydration.boot_verified {
+                self.publish_verified_assignment(handle, hydration, home)?;
+            }
+            publish();
+            Ok(())
+        }).await
     }
 
     async fn read_file_with_binding(

@@ -167,6 +167,7 @@ impl ScheduledWork {
                 TaskKind::Agent(candidate) => {
                     let id = &candidate.id;
                     self.in_flight.remove(id);
+                    let offered_while_busy = self.due_while_in_flight.remove(id);
                     if admitted.is_some()
                         && scope.as_ref().is_some_and(|scope| scope.accepts(candidate))
                     {
@@ -185,7 +186,17 @@ impl ScheduledWork {
                         }
                         Ok((_, Ok(TaskOutput::Agent(ScheduleOutcome::Completed)))) => {
                             self.claim_retries.finish(id);
-                            ("completed", "none", None)
+                            if offered_while_busy {
+                                // A page offered this Agent while its operation held
+                                // the slot and spent that wake. The operation is done,
+                                // so ask for the page again. An attempt that did no
+                                // work asks for nothing: it cannot have made work due.
+                                let (wake, hint_id) =
+                                    self.submit_rediscovery(&task.attempt, admitted);
+                                ("completed", wake, hint_id)
+                            } else {
+                                ("completed", "none", None)
+                            }
                         }
                         Ok((
                             _,
@@ -235,11 +246,17 @@ impl ScheduledWork {
                 if !metadata.as_ref().is_some_and(|task| matches!(task.kind, TaskKind::Due(revision) if revision == scope.placement_revision)) { return; }
                 self.enqueued_at = Instant::now();
                 self.queued_discovery_id = metadata.as_ref().map(|task| task.attempt.id());
-                self.queued = candidates
-                    .into_iter()
-                    .take(usize::from(MAX_PAGE_SIZE))
-                    .filter(|candidate| scope.accepts(candidate) && !self.in_flight.contains(&candidate.id))
-                    .collect();
+                self.queued.clear();
+                for candidate in candidates.into_iter().take(usize::from(MAX_PAGE_SIZE)) {
+                    if !scope.accepts(&candidate) {
+                        continue;
+                    }
+                    if self.in_flight.contains(&candidate.id) {
+                        self.due_while_in_flight.insert(candidate.id);
+                    } else {
+                        self.queued.push_back(candidate);
+                    }
+                }
             }
             Ok((_, Ok(TaskOutput::Completed(completed)))) => {
                 if metadata.as_ref().is_some_and(|task| {

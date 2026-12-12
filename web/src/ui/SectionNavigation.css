@@ -23,3 +23,15 @@
   color: var(--dsw-alias-label-primary);
   font: var(--dsw-font-s-strong-14);
 }
+/* The second level is indented and lighter; its current link keeps the same treatment. */
+.section-navigation ul ul {
+  margin-block-start: var(--space-1);
+  padding-inline-start: var(--space-3);
+}
+.section-navigation ul ul a {
+  color: var(--dsw-alias-label-tertiary);
+  font: var(--dsw-font-xs-13);
+}
+.section-navigation ul ul a[aria-current='page'] {
+  font: var(--dsw-font-xs-strong-13);
+}

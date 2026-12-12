@@ -30,3 +30,59 @@ it('exposes native section links in order with one current page and native modif
   await user.tab();
   expect(links[1]).toHaveFocus();
 });
+
+const tree = [
+  {
+    id: 'pools',
+    label: 'Pools',
+    href: '#pools',
+    children: [{ id: 'size', label: 'Size', href: '#size' }],
+  },
+  {
+    id: 'limits',
+    label: 'Limits',
+    href: '#limits',
+    children: [
+      { id: 'users', label: 'Users', href: '#users' },
+      { id: 'visitors', label: 'Visitors', href: '#visitors' },
+    ],
+  },
+];
+
+it('lists second-level links only under the current section, nested in its list item', () => {
+  render(
+    <SectionNavigation label="Categories" current="limits" items={tree} onNavigate={vi.fn()} />,
+  );
+  const nav = screen.getByRole('navigation', { name: 'Categories' });
+  expect(
+    within(nav)
+      .getAllByRole('link')
+      .map(({ textContent }) => textContent),
+  ).toEqual(['Pools', 'Limits', 'Users', 'Visitors']);
+  const limits = within(nav).getByRole('link', { name: 'Limits' });
+  const nested = within(nav).getByRole('list', { name: 'Limits' });
+  expect(nested.parentElement).toBe(limits.parentElement);
+  expect(within(nav).queryByRole('list', { name: 'Pools' })).toBeNull();
+  expect(within(nav).getAllByRole('link', { current: 'page' })).toEqual([limits]);
+});
+
+it('marks only the selected second-level link current and navigates back to its section', async () => {
+  const navigate = vi.fn();
+  render(
+    <SectionNavigation label="Categories" current="visitors" items={tree} onNavigate={navigate} />,
+  );
+  const nav = screen.getByRole('navigation', { name: 'Categories' });
+  expect(within(nav).getAllByRole('link', { current: 'page' })).toEqual([
+    within(nav).getByRole('link', { name: 'Visitors' }),
+  ]);
+  expect(within(nav).getByRole('link', { name: 'Limits' })).not.toHaveAttribute('aria-current');
+  expect(within(nav).queryByRole('link', { name: 'Size' })).toBeNull();
+  const user = userEvent.setup();
+  await user.click(within(nav).getByRole('link', { name: 'Visitors' }));
+  expect(navigate).not.toHaveBeenCalled();
+  await user.click(within(nav).getByRole('link', { name: 'Users' }));
+  expect(navigate).toHaveBeenLastCalledWith('#users');
+  await user.click(within(nav).getByRole('link', { name: 'Limits' }));
+  expect(navigate).toHaveBeenLastCalledWith('#limits');
+  expect(navigate).toHaveBeenCalledTimes(2);
+});

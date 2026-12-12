@@ -277,7 +277,7 @@ describe('platform settings', () => {
   it('names other sections whose unsaved changes Save also writes', async () => {
     const client = operatorClient();
     const user = userEvent.setup();
-    const notice = 'Unsaved changes in Sandbox limits will also be saved.';
+    const notice = 'Unsaved changes in Sandbox Limits will also be saved.';
     const { rerender } = render(<PlatformSettings client={client} section="sandbox-limits" />);
     await openSettingsEditors();
     fireEvent.change(screen.getByLabelText('Visitor Sandboxes', { selector: 'input' }), {

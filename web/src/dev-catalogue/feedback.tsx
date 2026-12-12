@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import styles from './catalogue.module.css';
+import { useEffect, useState } from 'react';
+import { invalidateToasts, publishToast, setToastScope } from '../state/toasts';
 import { Alert, type AlertTone } from '../ui/Alert';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Badge, StatusBadge } from '../ui/Badge';
@@ -8,6 +10,7 @@ import { Presence } from '../ui/Presence';
 import { ShellLoading, Skeleton, SkeletonRows } from '../ui/Skeleton';
 import { StateDot, type StateDotState } from '../ui/StateDot';
 import { Table, TableActions, TableCell, TableNote } from '../ui/Table';
+import { ToastRegion } from '../ui/ToastRegion';
 import { ServiceBrandIcon } from '../ui/icons/brands/ServiceBrandIcon';
 import { DocumentTitleScope, useDocumentTitle } from '../ui/useDocumentTitle';
 import type { StatusTone } from '../vocabulary/status';
@@ -39,6 +42,35 @@ function AsyncStatusExample() {
       {announcement > 0 && (
         <AsyncStatus kind="empty" message="No sample items" revision={announcement} />
       )}
+    </Sample>
+  );
+}
+
+const toastScope = {
+  viewerId: null,
+  authEpoch: 0,
+  resource: 'catalogue:notification',
+  stateRevision: 'example',
+};
+
+function ToastRegionExample() {
+  useEffect(() => () => invalidateToasts(toastScope), []);
+
+  function showNotification() {
+    invalidateToasts(toastScope);
+    setToastScope(toastScope);
+    publishToast({
+      id: 'catalogue-notification',
+      scope: toastScope,
+      tone: 'success',
+      message: 'Sample saved.',
+    });
+  }
+
+  return (
+    <Sample state="Success notification">
+      <Button onClick={showNotification}>Show sample notification</Button>
+      <ToastRegion />
     </Sample>
   );
 }
@@ -118,6 +150,7 @@ function TitleExample() {
 }
 
 export const feedbackExamples: readonly Example[] = [
+  { name: 'ToastRegion', render: ToastRegionExample },
   {
     name: 'Alert',
     render: () => (
@@ -159,7 +192,7 @@ export const feedbackExamples: readonly Example[] = [
     render: () => (
       <Sample state="Done, neutral, warning, ongoing, and error">
         {dotStates.map((state) => (
-          <span className="catalogue-row" key={state}>
+          <span className={styles['catalogue-row']} key={state}>
             <StateDot state={state} />
             {state}
           </span>
@@ -171,14 +204,14 @@ export const feedbackExamples: readonly Example[] = [
     name: 'ServiceBrandIcon',
     render: () => (
       <Sample state="Known, renamed, and unmapped services">
-        <span className="catalogue-row">
+        <span className={styles['catalogue-row']}>
           <ServiceBrandIcon serviceId="api-github" label="GitHub" /> GitHub
         </span>
-        <span className="catalogue-row">
+        <span className={styles['catalogue-row']}>
           <ServiceBrandIcon serviceId="api-github" label="Engineering repositories" /> Engineering
           repositories
         </span>
-        <span className="catalogue-row">
+        <span className={styles['catalogue-row']}>
           <ServiceBrandIcon serviceId="custom-analytics" label="Acme Insights" /> Acme Insights
         </span>
       </Sample>

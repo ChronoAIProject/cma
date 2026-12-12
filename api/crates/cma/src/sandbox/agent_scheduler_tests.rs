@@ -11,6 +11,8 @@ pub(super) enum Behavior {
     Complete,
     DeferDue(Arc<Notify>),
     Wait(Arc<Notify>),
+    WaitThenDue(Arc<Notify>),
+    WaitThenIdle(Arc<Notify>),
     Fail,
     ClaimExhausted,
     RecoverOnClaimRetry,
@@ -172,6 +174,17 @@ impl AgentScheduleWork for Probe {
         let _active = ActiveCall(self);
         match behavior {
             Behavior::Wait(release) => release.notified().await,
+            Behavior::WaitThenDue(release) => {
+                // The operation ends while a later command for the Agent is due.
+                release.notified().await;
+                self.put(id.as_str(), Behavior::Complete);
+                return Ok(ScheduleOutcome::Completed);
+            }
+            Behavior::WaitThenIdle(release) => {
+                // The attempt ends without doing work and the Agent stays offered.
+                release.notified().await;
+                return Ok(ScheduleOutcome::Idle);
+            }
             Behavior::DeferDue(release) => {
                 release.notified().await;
                 self.put(id.as_str(), Behavior::Complete);

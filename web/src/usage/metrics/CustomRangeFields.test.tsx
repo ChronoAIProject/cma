@@ -119,7 +119,7 @@ describe('Usage custom range sequential entry', () => {
     expect(new URLSearchParams(window.location.search).get('range')).toBe('custom');
   });
 
-  it('preserves From across pending report polling in Operations Sandboxes & usage before entering To and applying', async () => {
+  it('preserves From across pending report polling in Operations Sandboxes & Usage before entering To and applying', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.setSystemTime(new Date('2026-11-30T00:00:00.000Z'));
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });

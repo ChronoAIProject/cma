@@ -7,6 +7,7 @@ import { AgentSurface } from '../AgentSurface';
 import { mergeTranscriptSnapshot } from '../chronology';
 import { useAgentController } from '../controller';
 import { conversationFromTranscript } from '../conversation';
+import { recordedTurnActivity } from '../ThinkingProgress';
 import { v2AgentEventPage } from '../../api-client/agent-events-v2/types';
 import { binding, cursor, harness, incarnation, item, json, page } from './controller.fixture';
 import { foldV2Frame, foldV2Item } from './projection';
@@ -134,11 +135,11 @@ it('keeps the Agent recoverable through SSE reconnect and reload until it receiv
 
   const subscriptions = () =>
     transport.fetch.mock.calls.filter(([url]) => String(url).includes('/events?'));
-  const assertActive = (recovering = false) => {
+  // A live gap keeps the activity row and Stop like any active turn (#6350).
+  const assertActive = () => {
     expect(screen.getByRole('textbox', { name: 'Message' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Stop response' })).toBeEnabled();
-    if (recovering) expect(screen.queryByRole('button', { name: 'View activity' })).toBeNull();
-    else expect(screen.getByRole('button', { name: 'View activity' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'View activity' })).toBeVisible();
     expect(screen.queryByText(reply)).not.toBeInTheDocument();
   };
 
@@ -176,7 +177,7 @@ it('keeps the Agent recoverable through SSE reconnect and reload until it receiv
     .getByText('Visible partial reply')
     .closest('[data-message-key]');
   const assertUnresolved = (sequence: number) => {
-    assertActive(true);
+    assertActive();
     expect(within(gapSlot).getAllByText(recoveryMessage)).toHaveLength(1);
     expect(gapSlot).not.toHaveTextContent('Refreshing live updates…');
     expect(
@@ -194,6 +195,8 @@ it('keeps the Agent recoverable through SSE reconnect and reload until it receiv
     });
     expect(state.conversation.turnOutcomes?.['1']).toBeUndefined();
     expect(state.conversation.messages.some((message) => message.finalAnswer)).toBe(false);
+    // The frozen live reply and reasoning are no phase; the recorded tool has completed.
+    expect(recordedTurnActivity(state.conversation).phase).toBe('Waiting for more activity');
   };
   assertUnresolved(beforeReply);
 

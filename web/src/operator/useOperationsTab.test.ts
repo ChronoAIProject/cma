@@ -28,6 +28,17 @@ it('restores an Operations tab from browser navigation', () => {
   expect(result.current[2]).toBe('warm-pools');
 });
 
+it('reads the selected settings item and clears it when leaving Settings', () => {
+  const path = '/operations?tab=settings&section=sandbox-limits&item=auto_pause';
+  window.history.replaceState(null, '', path);
+  const { result } = renderHook(() => useOperationsTab());
+  expect(result.current[2]).toBe('sandbox-limits');
+  expect(result.current[3]).toBe('auto_pause');
+  act(() => result.current[1]('activity'));
+  expect(window.location.search).toBe('?tab=activity');
+  expect(result.current[3]).toBeUndefined();
+});
+
 it.each(['activity', 'sandboxes'])(
   'clears settings anchors when selecting %s without adding history or losing route state',
   (tab) => {

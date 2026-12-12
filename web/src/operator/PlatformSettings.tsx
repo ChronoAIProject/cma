@@ -3,15 +3,12 @@ import { useContext, useRef, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import {
   ProtocolError,
-  platformSettings,
-  object,
   type PlatformSettings as Settings,
   type StoredPlatformSettings,
   type ReplaceSettingsRequest,
 } from '@cma/client';
 import { useCommand } from '../data/command';
 import { Form } from '../ui/Form';
-import { structuredResolver } from '../ui/forms/structuredResolver';
 import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { Button } from '../ui/Button';
 import { IconCheckOutline16, IconRefreshOutline16 } from '../ui/icons';
@@ -25,6 +22,7 @@ import {
   SETTING_FIELD_PATHS,
   revertSettingDraft,
   reviewSettingsDraft,
+  settingsResolver,
   validateSettingsNumericFields,
 } from './settingsDraft';
 import { spendEditors } from './SpendControls';
@@ -32,7 +30,8 @@ import { SpendStatus } from './SpendStatus';
 import { budgetChanged, spendBudget, spendListConflict } from './spendBudget';
 import { updateSpendErrors, validateSpendBudget, type SpendErrors } from './spendValidation';
 import { SettingCard, SettingsOverview } from './SettingCard';
-import { settingsSections, storedSettingSection, type SettingsSection } from './settingsSections';
+import { isStoredSetting, settingsSections, showsSettingsItem } from './settingsSections';
+import type { SettingsItemId, SettingsSection } from './settingsSections';
 import {
   clearSpendSectionErrors,
   SettingsSectionAlerts,
@@ -44,26 +43,20 @@ import { SettingsDraftGuard } from './SettingsDraftGuard';
 import { AutoPauseControls } from './AutoPauseControls';
 import { spendAvailability, type SpendAvailability } from './spendAvailability';
 
-const settingsResolver = structuredResolver(
-  object({ settings: platformSettings }),
-  ({ settings }: { settings: Settings }) =>
-    Object.entries(validateSettingsNumericFields(settings)).map(([path, message]) => ({
-      path: ['settings', ...path.split('.')],
-      code: 'range',
-      message,
-    })),
-);
-
 export function PlatformSettings({
   client,
   canReadAudit = false,
   section,
+  item,
 }: {
   readonly client: OperatorClient;
   readonly canReadAudit?: boolean;
   readonly section?: SettingsSection;
+  readonly item?: SettingsItemId;
 }) {
-  const title = settingsSections.find((item) => item.id === section)?.label ?? 'Platform settings';
+  const title = settingsSections.find(({ id }) => id === section)?.label ?? 'Platform settings';
+  // The items of other panels hide these settings; they stay mounted to keep the page's draft.
+  const hidden = item !== undefined && item !== 'spend-status' && !isStoredSetting(item);
   const read = usePlatformSettings(client);
   const stored = read.editorBasis;
   const failure = read.isFetching || read.error === null ? undefined : operatorFailure(read.error);
@@ -75,7 +68,13 @@ export function PlatformSettings({
     fallbackRef: heading,
   });
   return (
-    <section ref={rootRef} tabIndex={-1} className="operator-settings" aria-label={title}>
+    <section
+      ref={rootRef}
+      tabIndex={-1}
+      hidden={hidden}
+      className="operator-settings"
+      aria-label={title}
+    >
       <h2 ref={heading} tabIndex={-1}>
         {title}
       </h2>
@@ -103,6 +102,7 @@ export function PlatformSettings({
           initial={stored}
           observation={read}
           section={section}
+          item={item}
           canReadAudit={canReadAudit}
         />
       )}
@@ -116,10 +116,12 @@ function SettingsEditor({
   observation,
   canReadAudit,
   section,
+  item,
 }: {
   readonly client: OperatorClient;
   readonly initial: StoredPlatformSettings;
   readonly section?: SettingsSection;
+  readonly item?: SettingsItemId;
   readonly observation: Pick<
     ReturnType<typeof usePlatformSettings>,
     'data' | 'error' | 'errorUpdateCount' | 'isFetching'
@@ -277,7 +279,9 @@ function SettingsEditor({
     (failure?.field?.replace(/^settings\./, '') === path ? failure.message : undefined);
   const displayed = current ?? { revision, settings: base, setting_changes: changes };
   const inventory = settingsInventory(displayed.settings);
-  const visible = (id: string) => !section || storedSettingSection(id) === section;
+  const visible = (id: string) => !section || showsSettingsItem(section, item, id);
+  // A panel item shows only its panel; the stored setting cards stay mounted and hidden.
+  const panel = item !== undefined && !isStoredSetting(item);
   const acceptCurrent = (latest: StoredPlatformSettings, retainDraft: boolean) => {
     const reviewed = retainDraft ? reviewSettingsDraft(base, draft, latest.settings) : undefined;
     form.reset({ settings: latest.settings });
@@ -333,6 +337,10 @@ function SettingsEditor({
   });
   const hasSpendErrors = Object.keys(spendErrors).length > 0;
   const hasUnconfirmedSave = (busy && !refreshing) || needsReview === 'write';
+  const partialAvailability =
+    !writesAvailable ||
+    availability.model_request_budget_writes_available !== true ||
+    availability.platform_spend_writes_available !== true;
   const editor = (
     <Form
       invalidSubmit={validationAttempt}
@@ -341,21 +349,23 @@ function SettingsEditor({
         void form.handleSubmit(save, () => setValidationAttempt((value) => value + 1))(event);
       }}
     >
-      <p className="operator-notice">Revision {displayed.revision}</p>
-      {section && (
+      {!panel && <p className="operator-notice">Revision {displayed.revision}</p>}
+      {section && !panel && (
         <p className="operator-notice">
           {displayed.revision === 0 ? 'Agent Manager initial settings' : 'Stored platform settings'}
         </p>
       )}
-      <SettingsOverview inventory={inventory.filter((item) => visible(item.id))} />
-      <FailureNotice failure={failure} />
-      {formErrors.root?.validation?.message ? (
+      {item === undefined && (
+        <SettingsOverview inventory={inventory.filter((setting) => visible(setting.id))} />
+      )}
+      {!panel && <FailureNotice failure={failure} />}
+      {!panel && formErrors.root?.validation?.message ? (
         <p role="alert" className="operator-failure">
           {formErrors.root.validation.message}
         </p>
       ) : null}
       <Presence>
-        {reviewRequired ? (
+        {!panel && reviewRequired ? (
           <div className="operator-conflict" role="status">
             <p>
               Your draft is retained.{' '}
@@ -424,9 +434,7 @@ function SettingsEditor({
           );
         })}
       </div>
-      {!writesAvailable ||
-      availability.model_request_budget_writes_available !== true ||
-      availability.platform_spend_writes_available !== true ? (
+      {!panel && partialAvailability ? (
         <div className="operator-actions">
           <Button disabled={busy || reconnectReview} onClick={() => void refresh()}>
             Refresh settings availability
@@ -438,36 +446,39 @@ function SettingsEditor({
           ) : null}
         </div>
       ) : null}
-      {(!section || section === 'service-configuration') && (
-        <SpendStatus client={client} disabled={disabled} />
-      )}
-      {(!section || section === 'sandbox-limits') && (
+      {visible('spend-status') && <SpendStatus client={client} disabled={disabled} />}
+      {visible('auto_pause') && (
         <section className="operator-settings-tools" aria-label="Idle Sandbox operations">
           <h3>Idle Sandbox operations</h3>
           <AutoPauseControls client={client} disabled={disabled} key={revision} />
         </section>
       )}
-      <SettingsSectionAlerts
-        section={section}
-        numericErrors={numericErrors}
-        spendErrors={spendErrors}
-      />
-      <div className="operator-actions">
-        <Button
-          type="submit"
-          variant="primary"
-          disabled={
-            busy || reviewRequired || spendSaveBlocked || hasNumericErrors || hasSpendErrors
-          }
-          icon={<IconCheckOutline16 />}
-        >
-          {refreshing ? 'Refreshing' : busy ? 'Saving' : 'Save settings'}
-        </Button>
-        <UnsavedSectionsNotice section={section} base={base} draft={draft} />
-        <Presence>
-          {saved ? <p role="status">Settings saved at revision {revision}.</p> : null}
-        </Presence>
-      </div>
+      {!panel && (
+        <>
+          <SettingsSectionAlerts
+            section={section}
+            item={item}
+            numericErrors={numericErrors}
+            spendErrors={spendErrors}
+          />
+          <div className="operator-actions">
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={
+                busy || reviewRequired || spendSaveBlocked || hasNumericErrors || hasSpendErrors
+              }
+              icon={<IconCheckOutline16 />}
+            >
+              {refreshing ? 'Refreshing' : busy ? 'Saving' : 'Save settings'}
+            </Button>
+            <UnsavedSectionsNotice section={section} item={item} base={base} draft={draft} />
+            <Presence>
+              {saved ? <p role="status">Settings saved at revision {revision}.</p> : null}
+            </Presence>
+          </div>
+        </>
+      )}
     </Form>
   );
   return (

@@ -360,7 +360,7 @@ test('LOCAL #4930 #4955 #4956 Platform settings Check platform spend and Preview
 
   spendGate.release();
   const expectedSpendCopy =
-    'Platform spend metering is not enabled. Configure Platform period and Cloud metering to enable it.';
+    'Platform spend metering is not enabled. Configure Platform Period and Cloud Metering to enable it.';
   await expect(spendStatusRegion).toHaveText(expectedSpendCopy);
   await expect(checkSpend).toBeFocused();
 

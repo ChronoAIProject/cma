@@ -1,3 +1,4 @@
+import { ApiError } from '@cma/client';
 import { expect, it, vi } from 'vitest';
 import { focusManager } from '@tanstack/react-query';
 import { currentTransportUser, watchCurrentAccount } from '../auth/retryMetadata';
@@ -353,4 +354,53 @@ it('fails closed for protected reads with no authority and admits bootstrap', ()
   controller.abort();
   expect(canRead.canRead()).toBe(false);
   release();
+});
+
+it('drops retained detail when its validity ends during a transient read error', async () => {
+  vi.useFakeTimers();
+  focusManager.setFocused(true);
+  const runtime = createReadRuntime();
+  const validUntil = Date.now() + 1000;
+  const prior = { value: 'prior detail', validUntil };
+  const read = vi
+    .fn<ReadDescriptor<string>['read']>()
+    .mockResolvedValueOnce(prior)
+    .mockRejectedValue(new ApiError(503, 'Try again'));
+  const active = watchRead(
+    runtime,
+    {
+      identity: ['owner', 1, 'manager', 'sandbox', 'fixture', 'detail'],
+      resourceClass: 'operation',
+      activity: 'pending',
+      enabled: true,
+      read,
+    },
+    vi.fn(),
+  );
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    expect(active.getSnapshot()).toMatchObject({ kind: 'ready', result: prior });
+    active.refresh('user');
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(active.getSnapshot()).toMatchObject({
+      kind: 'error',
+      httpStatus: 503,
+      transient: true,
+      retained: prior,
+    });
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(active.getSnapshot()).toMatchObject({
+      kind: 'error',
+      httpStatus: 503,
+      retained: undefined,
+    });
+    expect(read).toHaveBeenCalledTimes(2);
+  } finally {
+    active.dispose();
+    runtime.queryClient.clear();
+    focusManager.setFocused(undefined);
+    vi.useRealTimers();
+  }
 });

@@ -132,3 +132,51 @@ it('uses one region, updates an operation in place and announces only changed me
   expect(live).toBeEmptyDOMElement();
   expect(item).toBeVisible();
 });
+
+it('keeps the announcement and expiry when the same success is published again', async () => {
+  render(<ToastRegion />);
+  act(() => {
+    publishToast(input);
+  });
+  const live = screen.getByRole('status');
+  const announcement = live.firstElementChild;
+  expect(announcement).toHaveTextContent(input.message);
+  await tick(2500);
+
+  act(() => {
+    publishToast(input);
+  });
+  expect.soft(live.firstElementChild).toBe(announcement);
+  await tick(1499);
+  expect(list()).toBeVisible();
+  await tick(1);
+  expect(list()).not.toBeInTheDocument();
+});
+
+it('preserves focus moved to another control before toast cleanup completes', async () => {
+  render(
+    <>
+      <main tabIndex={-1}>
+        <button>Pause</button>
+        <button>Other control</button>
+      </main>
+      <ToastRegion />
+    </>,
+  );
+  const trigger = screen.getByRole('button', { name: 'Pause' });
+  const other = screen.getByRole('button', { name: 'Other control' });
+  act(() => {
+    trigger.focus();
+    publishToast(input);
+  });
+  const dismiss = screen.getByRole('button', { name: 'Dismiss notification' });
+  act(() => dismiss.focus());
+  expect(dismiss).toHaveFocus();
+
+  act(() => invalidateToasts({ resource: scope.resource }));
+  act(() => other.focus());
+  await tick(0);
+
+  expect(list()).not.toBeInTheDocument();
+  expect(other).toHaveFocus();
+});

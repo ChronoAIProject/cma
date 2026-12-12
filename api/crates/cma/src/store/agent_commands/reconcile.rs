@@ -274,12 +274,17 @@ pub(super) async fn apply_observed(
         None
     };
     let revision = command.revision;
-    let written = match evidence.apply_with_continuation_retry(
-        &mut command,
-        &mut lane,
-        &agent,
-        retry_proof.is_some(),
-    ) {
+    let applied = if cancel.is_some() {
+        evidence.apply_pending_interrupt(&mut command, &mut lane, &agent)
+    } else {
+        evidence.apply_with_continuation_retry(
+            &mut command,
+            &mut lane,
+            &agent,
+            retry_proof.is_some(),
+        )
+    };
+    let written = match applied {
         Err(CommandLedgerError::Corrupt) => {
             let reason = if source_deferred {
                 Reason::ContinuationFold
@@ -337,10 +342,6 @@ pub(super) async fn apply_observed(
         if let Some(block) = parked {
             return Ok((records::read(&document)?, Outcome::Blocked(block)));
         }
-    }
-    // A fenced Stop Response completes when its cutoff is published atomically.
-    if cancel.is_some() && command.status == AgentResponseStatus::Completed {
-        return Ok((records::read(&document)?, Outcome::Unchanged));
     }
     if source_deferred {
         if !worker_apply::write_parent_fence(store, &agent, session).await? {

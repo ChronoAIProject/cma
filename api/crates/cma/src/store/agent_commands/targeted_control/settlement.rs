@@ -1,19 +1,19 @@
 use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
 #[cfg(test)]
 use layer2_core::ids::AgentCommandId;
+use layer2_core::sandbox::agent_io::AgentResponseStatus;
 use layer2_core::sandbox::agent_io::{
     AdmittedAgentCommand, CommandLedgerError, TargetedControlBinding,
 };
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 #[cfg(test)]
-use layer2_core::sandbox::{agent_io::AgentResponseStatus, AgentOperationDelivery};
+use layer2_core::sandbox::AgentOperationDelivery;
 use layer2_core::sandbox::{Agent, AgentLogEntry, AgentLogKind, AgentStatus, SandboxStatus};
 use mongodb::{
     bson::{doc, Document},
     ClientSession,
 };
 
-#[cfg(test)]
 use super::super::worker_apply;
 use super::super::{lane_records, records, ApplyError};
 use crate::store::agent_log_integrity::TransactionLogError;
@@ -222,14 +222,13 @@ impl MongoSandboxStore {
         {
             return Err(CommandLedgerError::StaleClaim.into());
         }
-        let proof = doc! {
-            "op_id": cancel.operation_key,
-            "op_fence": signed(publication.agent_fence, "Agent fence").map_err(|_| CommandLedgerError::Invalid)?,
-            "event_cursor": signed(cutoff.seq, "turn cutoff").map_err(|_| CommandLedgerError::Invalid)?,
-            "runtime_generation": signed(cancel.runtime_generation, "cancel generation").map_err(|_| CommandLedgerError::Corrupt)?,
-            "turn_sequence": signed(turn_sequence, "turn sequence").map_err(|_| CommandLedgerError::Invalid)?,
-            "at": &cutoff.appended_at,
-        };
+        let proof = super::publication::cancel_proof(
+            cancel.operation_key,
+            publication.agent_fence,
+            cancel.runtime_generation,
+            turn_sequence,
+            cutoff,
+        )?;
         if let Some(saved) = control_row.get("turn_cancel_outcome") {
             return if control.status == AgentResponseStatus::Completed
                 && saved.as_document() == Some(&proof)
@@ -281,31 +280,49 @@ impl MongoSandboxStore {
         {
             return Err(CommandLedgerError::StaleClaim.into());
         }
+        super::super::super::budget::settle_owner_stop(self, previous, &cutoff.appended_at, tx)
+            .await?;
+        self.write_cancel_outcome(&mut control, &mut response, proof, tx)
+            .await
+    }
+
+    pub(super) async fn write_cancel_outcome(
+        &self,
+        control: &mut AdmittedAgentCommand,
+        response: &mut AdmittedAgentCommand,
+        proof: Document,
+        tx: &mut ClientSession,
+    ) -> Result<(), ApplyError> {
+        let dispatch = control
+            .work
+            .dispatch
+            .as_ref()
+            .ok_or(CommandLedgerError::StaleClaim)?;
+        let id = control.receipt.envelope.agent_id.as_str();
         let lane_row = self
             .agent_command_orders
-            .find_one(doc! {"_id": previous.id.as_str()})
+            .find_one(doc! {"_id": id})
             .session(&mut *tx)
             .await?
             .ok_or(CommandLedgerError::Corrupt)?;
-        let mut lane = lane_records::read(&lane_row, previous.id.as_str())?;
-        if lane.lease.as_ref().is_some_and(|lease| {
-            lease.claim.command_id == selected.command_id
-                || lease.claim.command_id == selected.response_command_id
-        }) {
+        let mut lane = lane_records::read(&lane_row, id)?;
+        if lane
+            .lease
+            .as_ref()
+            .is_some_and(|lease| lease.claim == dispatch.claim)
+        {
             lane.lease = None;
         }
-        records::interrupt(self, &mut response, &proof, tx).await?;
-        super::super::super::budget::settle_owner_stop(self, previous, &cutoff.appended_at, tx)
-            .await?;
+        records::interrupt(self, response, &proof, tx).await?;
         let revision = control.revision;
         control.revision = revision.checked_add(1).ok_or(CommandLedgerError::Corrupt)?;
         control.status = AgentResponseStatus::Completed;
         control.work.lease = None;
-        worker_apply::write(self, &control, revision, &lane, tx).await?;
+        worker_apply::write(self, control, revision, &lane, tx).await?;
         let updated = self
             .agent_commands
             .update_one(
-                doc! {"_id": control_id, "turn_cancel_outcome": {"$exists": false}},
+                doc! {"_id": control.receipt.envelope.command_id.as_str(), "turn_cancel_outcome": {"$exists": false}},
                 doc! {"$set": {"turn_cancel_outcome": proof}},
             )
             .session(tx)

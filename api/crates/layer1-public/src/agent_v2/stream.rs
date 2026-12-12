@@ -260,8 +260,8 @@ impl Following {
     }
 
     pub(super) fn queue_tail(&mut self) {
-        // Complete durable catch-up always precedes live fragments or gaps.
-        if self.pending.is_empty() && self.follow && self.after == self.header.head {
+        // Complete durable catch-up, even one still queued, precedes live data or gaps.
+        if self.follow && self.after == self.header.head {
             if self.initial_gap {
                 self.initial_gap = false;
                 self.queue_gap(None, "reconnected");
@@ -334,10 +334,10 @@ impl Following {
             };
             if current.runtime_generation != self.header.runtime_generation
                 || current.active_turn != self.header.active_turn
-                || current.head != self.header.head
             {
-                // Durable events can race a live batch. Preserve the buffered
-                // source fragments, catch up durably, then recheck their validity.
+                // A runtime or turn change can invalidate buffered fragments; newer
+                // records cannot, as each fragment's predecessor was delivered. Keep
+                // the fragments, catch up durably, then recheck their validity.
                 let pending = std::mem::take(&mut self.pending);
                 self.header = current;
                 self.needs_catchup = self.state.event_wake;

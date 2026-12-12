@@ -5,6 +5,8 @@ import {
   publishToast,
   dismissToast,
   runToastAction,
+  currentSuccessToast,
+  invalidateToastResult,
 } from './toasts';
 const scope = {
   viewerId: 'owner',
@@ -35,4 +37,22 @@ it('withdraws stale action callbacks when an entry is invalidated', () => {
   runToastAction(input.id, 1);
   dismissToast(input.id, 1);
   expect(run).not.toHaveBeenCalled();
+});
+
+it('preserves the newer success when an older result is invalidated', () => {
+  const paused = { ...scope, stateRevision: 'paused' };
+  setToastScope(paused);
+  publishToast({ ...input, scope: paused, tone: 'success', message: 'Sandbox paused.' });
+  const previous = currentSuccessToast(scope.viewerId, scope.authEpoch, scope.resource)!;
+  expect(previous.message).toBe('Sandbox paused.');
+
+  const resumed = { ...scope, stateRevision: 'resumed' };
+  setToastScope(resumed);
+  publishToast({ ...input, scope: resumed, tone: 'success', message: 'Sandbox resumed.' });
+  invalidateToastResult(previous);
+
+  expect(currentSuccessToast(scope.viewerId, scope.authEpoch, scope.resource)).toMatchObject({
+    scope: resumed,
+    message: 'Sandbox resumed.',
+  });
 });

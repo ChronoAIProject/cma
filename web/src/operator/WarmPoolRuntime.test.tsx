@@ -133,7 +133,7 @@ describe('warm pool runtime sections', () => {
     ).toBeVisible();
 
     const expectedRegions = [
-      'Warm pools',
+      'Warm Pools',
       'Standard runtime',
       'Current runtime pools',
       'Standard runtime previous pools',

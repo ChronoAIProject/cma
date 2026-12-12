@@ -4,10 +4,10 @@ import {
   IconCheckOutline14,
   IconChevronDownOutline14,
   IconChevronRightOutline14,
-  IconLoadingOutline16,
   IconQueueOutline14,
   IconQuestionOutline14,
 } from '../ui/icons';
+import { StateDot } from '../ui/StateDot';
 import type { StatusTone } from '../vocabulary/status';
 import type { TaskAcceptance } from '@cma/client';
 import { taskAcceptanceLabel, taskAcceptanceReason } from './taskAcceptance';
@@ -126,7 +126,9 @@ export function PlanCard({
                   {entry.status === 'completed' ? (
                     <IconCheckOutline14 />
                   ) : entry.status === 'in_progress' ? (
-                    <IconLoadingOutline16 />
+                    // The shared live dot, at the 14px footprint of the other
+                    // step glyphs: a still spinner glyph reads as frozen.
+                    <StateDot state="ongoing" size={14} />
                   ) : entry.status === 'pending' ? (
                     <IconQueueOutline14 />
                   ) : (

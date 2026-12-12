@@ -97,7 +97,7 @@ impl SandboxStore for InMemorySandboxStore {
         capacity::read(self, owner)
     }
 
-    async fn failed_lifecycle_admission(
+    async fn lifecycle_result_admission(
         &self,
         sandbox: &Sandbox,
     ) -> Result<Option<crate::sandbox::SandboxLifecycleAdmission>, SandboxStoreError> {

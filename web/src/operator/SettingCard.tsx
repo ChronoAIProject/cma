@@ -3,6 +3,7 @@ import type { StoredPlatformSettings } from '@cma/client';
 import { focusWhenUnclaimed } from '../ui/focusWhenUnclaimed';
 import { Button } from '../ui/Button';
 import { Timestamp } from './records';
+import { settingsLinkTitle } from './settingsSections';
 import type { Setting } from './settingsInventory';
 
 type Change = NonNullable<StoredPlatformSettings['setting_changes']>[string];
@@ -15,7 +16,7 @@ export function SettingsOverview({ inventory }: { readonly inventory: readonly S
         {inventory.map(({ id, title, value }) => (
           <div key={id}>
             <dt>
-              <a href={'#setting-' + id}>{title}</a>
+              <a href={'#setting-' + id}>{settingsLinkTitle(title)}</a>
             </dt>
             <dd>{value}</dd>
           </div>

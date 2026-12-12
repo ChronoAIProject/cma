@@ -84,8 +84,12 @@
 .operator-tabs {
   flex-shrink: 0;
   overflow-x: auto;
-  padding-inline: max(24px, calc((100% - 1184px) / 2));
-  padding-block: 4px;
+  --tab-inset: max(24px, calc((100% - 1184px) / 2));
+  align-self: flex-start;
+  max-width: calc(100% - 2 * var(--tab-inset));
+  margin-inline: var(--tab-inset);
+  padding: 4px;
+  border: 1px solid var(--dsw-alias-border-l2);
 }
 
 .documents-page__tabs,
@@ -119,7 +123,7 @@
 
 @media (max-width: 30rem) {
   .operator-tabs {
-    padding-inline: 16px;
+    --tab-inset: 16px;
   }
   :is(.operator-tabs, .trigger-tabs, .documents-page__tabs) button {
     min-height: 44px;
