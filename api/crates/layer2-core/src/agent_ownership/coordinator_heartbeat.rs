@@ -418,6 +418,74 @@ mod membership_tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn concurrent_short_grants_share_the_newly_confirmed_placement() {
+        let local = member("local", 3600);
+        let store = SampleStore::new(sample(vec![local.clone()]));
+        let coordinator = OwnershipCoordinator::register_with_policy(
+            store.clone(),
+            local.clone(),
+            false,
+            MaintenancePolicy::ContainFailures,
+        )
+        .await
+        .unwrap();
+        tokio::time::advance(Duration::from_millis(1700)).await;
+        let heartbeat = store.enqueue();
+        let mut requests = Vec::new();
+        for _ in 0..100 {
+            let mut grant =
+                Box::pin(coordinator.refresh_placement_for_grant(Duration::from_secs(2)));
+            assert!(futures_util::poll!(&mut grant).is_pending());
+            requests.push(grant);
+        }
+        // One redundant read would outlive every waiting receiver's lease.
+        *store.next_view.lock().unwrap() =
+            Some((Duration::from_millis(1500), sample(vec![local.clone()])));
+        heartbeat.send(sample(vec![local])).unwrap();
+        let leases = tokio::time::timeout(
+            Duration::from_millis(layer3_adapter::owner_protocol::SANDBOX_RECEIVER_LEASE_MS),
+            futures_util::future::try_join_all(requests),
+        )
+        .await
+        .expect("all receivers should observe the completed heartbeat")
+        .unwrap();
+        assert_eq!(leases.len(), 100);
+        assert!(leases
+            .iter()
+            .all(|view| view.sequence == leases[0].sequence));
+        assert_eq!(store.started.available_permits(), 1);
+        assert!(store.next_view.lock().unwrap().is_some());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_queued_grant_must_still_refresh_a_short_peer_view() {
+        let local = member("local", 3600);
+        let store = SampleStore::new(sample(vec![local.clone()]));
+        let coordinator = OwnershipCoordinator::register_with_policy(
+            store.clone(),
+            local.clone(),
+            false,
+            MaintenancePolicy::ContainFailures,
+        )
+        .await
+        .unwrap();
+        tokio::time::advance(Duration::from_millis(1700)).await;
+        let heartbeat = store.enqueue();
+        let mut first = Box::pin(coordinator.refresh_placement_for_grant(Duration::from_secs(2)));
+        let mut next = Box::pin(coordinator.refresh_placement_for_grant(Duration::from_secs(2)));
+        assert!(futures_util::poll!(&mut first).is_pending());
+        assert!(futures_util::poll!(&mut next).is_pending());
+        heartbeat
+            .send(sample(vec![local.clone(), member("peer", 1000)]))
+            .unwrap();
+        let original = first.await.unwrap();
+        let refreshed = next.await.unwrap();
+        assert!(refreshed.valid_until > original.valid_until);
+        assert!(refreshed.sequence > original.sequence);
+        assert_eq!(store.started.available_permits(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn grant_refresh_cannot_invalidate_a_contained_heartbeat() {
         let local = member("local", 3600);
         let store = SampleStore::new(sample(vec![local.clone()]));
