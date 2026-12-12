@@ -90,10 +90,7 @@ impl ProviderHostedControlTransport {
             );
             (id, replaced)
         };
-        if let Some(replaced) = replaced {
-            replaced.stop().await;
-        }
-
+        // Once published, the new reader must own its cleanup before any await.
         let state = Arc::clone(&self.state);
         tokio::spawn(async move {
             let _ = reader.await;
@@ -108,6 +105,17 @@ impl ProviderHostedControlTransport {
                 state.links.remove(&key);
             }
         });
+        if let Some(replaced) = replaced {
+            // A cancelled opener must not interrupt the old socket's shutdown.
+            let _ = tokio::spawn(async move {
+                let _ = tokio::time::timeout(Duration::from_secs(2), replaced.stop()).await;
+            })
+            .await;
+        }
         Ok(channel)
     }
 }
+
+#[cfg(test)]
+#[path = "provider_link_registration_tests.rs"]
+mod tests;
