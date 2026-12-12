@@ -44,6 +44,55 @@ async fn finish(store: &MongoSandboxStore, agent: &Agent, source: &AdmittedAgent
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn interruption_pair_reads_a_legacy_half_once_before_target_validation() {
+    let (client, name) = database("interruption_half_lookup").await;
+    let (store, _, control, _) = composed(&name, &client).await;
+    let mut request = pair(control);
+    store
+        .reserve_command(request.message.clone())
+        .await
+        .unwrap();
+    request.control.target.response_id = AgentResponseId::generate();
+    let before = snapshot(&store).await;
+
+    let reads = Arc::new(AtomicU64::new(0));
+    let counter = Arc::clone(&reads);
+    let mut options = ClientOptions::parse(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+        .await
+        .unwrap();
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        if let CommandEvent::Started(event) = event {
+            if matches!(
+                event.command_name.as_str(),
+                "find" | "aggregate" | "getMore"
+            ) && event.command.contains_key("txnNumber")
+            {
+                counter.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }));
+    let replica = MongoSandboxStore::open(&Client::with_options(options).unwrap(), &name)
+        .await
+        .unwrap();
+    reads.store(0, Ordering::Relaxed);
+    assert_eq!(
+        replica
+            .reserve_interrupting_message(request)
+            .await
+            .unwrap_err(),
+        CommandLedgerError::IdempotencyConflict
+    );
+    assert_eq!(
+        reads.load(Ordering::Relaxed),
+        1,
+        "classify both command scopes before reading the target"
+    );
+    assert_eq!(snapshot(&store).await, before);
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn interruption_pair_replays_across_replicas_after_original_turn_ends() {
     let (client, name) = database("interruption_pair_replay").await;
     let (store, agent, control, source) = composed(&name, &client).await;

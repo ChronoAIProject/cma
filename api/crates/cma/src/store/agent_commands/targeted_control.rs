@@ -15,6 +15,7 @@ use crate::store::sandbox_mongo::{
 };
 
 mod apply;
+pub(super) use apply::binding;
 mod fences;
 mod publication;
 pub(in crate::store) use publication::settle_published_interrupt;
@@ -40,7 +41,7 @@ fn read_turn_cancel<'a>(
             Ok(None)
         };
     }
-    let binding = apply::binding(row)?.ok_or(CommandLedgerError::Corrupt)?;
+    let binding = binding(row)?.ok_or(CommandLedgerError::Corrupt)?;
     let authority = apply::validate_cancel_receipt(row, control, &binding)?
         .ok_or(CommandLedgerError::Corrupt)?;
     Ok(Some((binding, authority)))
@@ -206,7 +207,7 @@ pub(super) async fn read_receipt(
         return Ok(None);
     };
     let record = read_checked_command(store, &document).await?;
-    let binding = apply::binding(&document)?.ok_or(CommandLedgerError::Corrupt)?;
+    let binding = binding(&document)?.ok_or(CommandLedgerError::Corrupt)?;
     binding.validate(&record)?;
     Ok(Some(AdmittedTargetedControl { record, binding }))
 }

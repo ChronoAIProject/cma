@@ -234,7 +234,7 @@ pub(super) async fn apply(
     ))
 }
 
-pub(super) fn binding(
+pub(in crate::store::agent_commands) fn binding(
     document: &Document,
 ) -> Result<Option<TargetedControlBinding>, CommandLedgerError> {
     document
