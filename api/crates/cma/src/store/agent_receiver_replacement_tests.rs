@@ -4,6 +4,85 @@ use crate::store::sandbox_mongo_integration_tests::{native_home_fixture::native_
 use crate::store::sandbox_transactions::atomic_update::ImageUpdateTarget;
 
 #[test]
+fn rolled_back_revive_uses_the_proven_stopped_generation_for_the_same_receiver() {
+    use crate::store::MongoSandboxStore;
+    use layer2_core::sandbox::SandboxHomeRecovery;
+
+    let mut parent = MongoSandboxStore::retained_pause_fixture_sandbox();
+    parent.status = SandboxStatus::Paused;
+    let mut stopped = parent.runtime.take().unwrap();
+    let runtime = RuntimeHandle::new(&stopped.runtime_id);
+    stopped.provision_generation = Some(4);
+    stopped.boot_id = None;
+    let mut row = doc! {
+        "runtime_image": &stopped.runtime_version,
+        "op_committed_phase": "fencing_rollback",
+        "op_rollback_cause": "deadline",
+        "op_revive_rollback_sha256": "d".repeat(64),
+        "op_terminal_result": { "op_fence": 1_i64, "sha256": "e".repeat(64) },
+    };
+    parent.lifecycle.suspended_runtime = Some(Box::new(stopped));
+    parent.lifecycle.runtime_generation_high_water = 4;
+    let volume = parent
+        .lifecycle
+        .home
+        .as_ref()
+        .unwrap()
+        .attachment()
+        .unwrap();
+    parent.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
+        home_identity: volume.identity().unwrap(),
+        source_generation: 4,
+        resume_pause: None,
+    }));
+    let mut lease = ActiveOpLease::successor(
+        None,
+        "revive".into(),
+        MajorOpKind::ReviveSandbox,
+        "test-member".into(),
+        0,
+    )
+    .unwrap();
+    lease.phase = OpExecPhase::FencingRollback;
+    parent.hydrate_operation_lease(Some(lease));
+    assert_eq!(committed_generation(&row, &parent, &runtime), Some(4));
+    let different = RuntimeHandle::new("another-member");
+    assert_eq!(committed_generation(&row, &parent, &different), None);
+    for key in [
+        "runtime_image",
+        "op_committed_phase",
+        "op_rollback_cause",
+        "op_revive_rollback_sha256",
+        "op_terminal_result",
+    ] {
+        let mut missing = row.clone();
+        missing.remove(key);
+        assert_eq!(
+            committed_generation(&missing, &parent, &runtime),
+            None,
+            "{key}"
+        );
+    }
+    parent
+        .lifecycle
+        .home_recovery
+        .as_mut()
+        .unwrap()
+        .source_generation = 3;
+    assert_eq!(committed_generation(&row, &parent, &runtime), None);
+    parent
+        .lifecycle
+        .home_recovery
+        .as_mut()
+        .unwrap()
+        .source_generation = 4;
+    row.get_document_mut("op_terminal_result")
+        .unwrap()
+        .insert("op_fence", 2_i64);
+    assert_eq!(committed_generation(&row, &parent, &runtime), None);
+}
+
+#[test]
 fn image_update_retirement_requires_the_exact_committed_replacement() {
     let mut parent = sandbox("sbx_receiver_replacement");
     parent.status = SandboxStatus::Active;
