@@ -441,7 +441,8 @@ export function useAgentController(
     conversation?.messages,
     responseTarget,
   );
-  const lifecycle = lifecycleCommands(client, command);
+  const { interrupt, ...lifecycle } = lifecycleCommands(client, command);
+  const isCurrentResponse = () => sameStopResponse(state, stateRef.current);
   return {
     retained,
     ...retainedInputs,
@@ -486,17 +487,13 @@ export function useAgentController(
     interruptWithMessage:
       v2 === undefined
         ? undefined
-        : (content, onAccepted, onReceiptObserved, onRefused, onOrdinaryInput) =>
-            run(content, onAccepted, onReceiptObserved, onRefused, 'interrupt', onOrdinaryInput),
+        : async (content, accepted, observed, refused, ordinaryInput) => {
+            if (!isCurrentResponse()) return refused?.();
+            await run(content, accepted, observed, refused, 'interrupt', ordinaryInput);
+          },
     approve: (approvalId, decision) => run({ id: approvalId, decision }),
     ...lifecycle,
-    interrupt: async () => {
-      if (sameStopResponse(state, stateRef.current)) await lifecycle.interrupt();
-    },
-    interruptForControl: async () => {
-      if (!sameStopResponse(state, stateRef.current))
-        throw new Error('This response is no longer active.');
-      await lifecycle.interruptForControl();
-    },
+    interrupt: () => interrupt(false, isCurrentResponse()),
+    interruptForControl: () => interrupt(true, isCurrentResponse()),
   };
 }
