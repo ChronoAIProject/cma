@@ -408,14 +408,13 @@ impl MongoSandboxStore {
         use crate::store::sandbox_maintenance::mongo_integration_tests::ready_agent;
         use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
         use crate::store::sandbox_transactions::ApplyError;
-        use layer2_core::sandbox::store::SandboxStore;
         use layer2_core::sandbox::{AgentStatus, SandboxReviveCause};
 
         let mut paused = paused_retained_sandbox("sbx_reopen_slots");
         if let Some(expires_at) = credential_expires_at {
             paused.credential.current.as_mut().unwrap().expires_at = expires_at.to_owned();
         }
-        self.create_sandbox(paused.clone()).await.unwrap();
+        self.insert_retained_paused_fixture(&paused).await;
         let mut agents = ["agt_reopen_first", "agt_reopen_invalid", "agt_reopen_last"]
             .map(|id| ready_agent(&paused, id));
         for agent in &mut agents {
@@ -507,18 +506,22 @@ impl MongoSandboxStore {
         &self,
         id: &str,
     ) -> layer2_core::sandbox::Sandbox {
-        use layer2_core::sandbox::store::SandboxStore;
         let sandbox = paused_retained_sandbox(id);
+        self.insert_retained_paused_fixture(&sandbox).await;
+        sandbox
+    }
+
+    async fn insert_retained_paused_fixture(&self, sandbox: &layer2_core::sandbox::Sandbox) {
+        use layer2_core::sandbox::store::SandboxStore;
         self.create_sandbox(sandbox.clone()).await.unwrap();
         // Direct dispatch fixtures start with an incumbent retained receiver.
         crate::dependency_test_support::owner_epoch_contract::seed_owner_epoch(
             &self.client,
             &self.sandboxes.namespace().db,
-            &sandbox,
+            sandbox,
             1,
         )
         .await;
-        sandbox
     }
 }
 
@@ -682,14 +685,7 @@ async fn verify_op7_admission_pins_retained_image_and_followup() {
     let expired = std::time::SystemTime::now() - std::time::Duration::from_secs(3_600);
     authority.issued_at = layer2_core::rfc3339_at(expired - std::time::Duration::from_secs(3_600));
     authority.expires_at = layer2_core::rfc3339_at(expired);
-    store.create_sandbox(paused.clone()).await.unwrap();
-    crate::dependency_test_support::owner_epoch_contract::seed_owner_epoch(
-        &client,
-        &database_name,
-        &paused,
-        1,
-    )
-    .await;
+    store.insert_retained_paused_fixture(&paused).await;
     let retained_image = &paused.retained_runtime_binding().unwrap().runtime_version;
     let target = release(1, 'b').agent;
     let at = layer2_core::now_rfc3339();
