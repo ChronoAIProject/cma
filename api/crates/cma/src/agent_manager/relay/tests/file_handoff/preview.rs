@@ -14,11 +14,19 @@ async fn get_file(client: reqwest::Client, url: String, cap: u64) -> (StatusCode
     let body: Value = serde_json::from_slice(&bytes).unwrap();
     if status == StatusCode::OK {
         use base64::Engine as _;
-        assert_eq!(body["sha256"], runtime::digest());
+        assert_eq!(body["path"], FILE_PATH);
         let actual = base64::engine::general_purpose::STANDARD
             .decode(body["content_base64"].as_str().unwrap())
             .unwrap();
-        assert_eq!(actual, FILE_BYTES);
+        assert_eq!(body["size_bytes"], actual.len());
+        if cap == runtime::WEB_PREVIEW_BYTES {
+            assert_eq!(actual.len(), 1_048_576);
+            assert!(actual.iter().all(|&byte| byte == 0xa5));
+            assert_eq!(body["sha256"], runtime::WEB_PREVIEW.sha256);
+        } else {
+            assert_eq!(body["sha256"], runtime::digest());
+            assert_eq!(actual, FILE_BYTES);
+        }
     } else {
         println!("file_preview status={status} code={}", body["code"]);
     }
@@ -69,7 +77,11 @@ async fn relayed_previews_survive_two_held_bulk_reads_and_a_hundred_simultaneous
     .await
     .unwrap();
     let mut total = 0;
-    for (count, cap) in [(2usize, 1024), (100, 1024), (100, 1024 * 1024)] {
+    for (count, cap) in [
+        (2usize, 1024),
+        (100, 1024),
+        (100, runtime::WEB_PREVIEW_BYTES),
+    ] {
         let start = Instant::now();
         let requests = futures_util::future::join_all(
             (0..count).map(|_| get_file(http.clone(), url.clone(), cap)),
