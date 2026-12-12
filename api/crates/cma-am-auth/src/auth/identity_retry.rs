@@ -19,6 +19,21 @@ pub const DEADLINE: Duration = Duration::from_millis(2500);
 const ATTEMPT: Duration = Duration::from_millis(750);
 const ATTEMPTS: u32 = 3;
 
+fn retry_delay(last: &Error, attempt: u32, remaining: Duration, sample: u8) -> Option<Duration> {
+    let backoff = Duration::from_millis(40 << (attempt - 1));
+    let (minimum, spread) = match last {
+        // Spread callers *after* the provider's floor. Taking max(hint, jittered
+        // backoff) sends the whole batch back at the same instant.
+        Error::RateLimited(hint) => (hint.remaining().max(backoff), Duration::from_millis(500)),
+        _ => (backoff, Duration::from_millis(30)),
+    };
+    let slack = remaining.checked_sub(ATTEMPT)?.checked_sub(minimum)?;
+    if slack.is_zero() {
+        return None;
+    }
+    Some(minimum + spread.min(slack / 2) * u32::from(sample) / 255)
+}
+
 #[cfg(any(test, feature = "test-support"))]
 pub async fn verify(
     auth: &AuthState,
@@ -96,18 +111,14 @@ pub(super) async fn verify_detailed_with_profile(
         let mut last = Error::Transient("deadline");
         for attempt in 0..ATTEMPTS {
             if attempt > 0 {
-                let jitter = u64::from(uuid::Uuid::new_v4().as_bytes()[0]) % 31;
-                let backoff = Duration::from_millis(40 * (1 << (attempt - 1)) + jitter);
-                let delay = match &last {
-                    Error::RateLimited(hint) => hint.remaining().max(backoff),
-                    _ => backoff,
-                };
-                // Reserve a complete attempt inside the caller budget. Starting
-                // a partial attempt at its edge can lose the typed throttle to
-                // the outer caller deadline before projecting Retry-After.
-                if delay.saturating_add(ATTEMPT) >= stop.saturating_duration_since(Instant::now()) {
+                let Some(delay) = retry_delay(
+                    &last,
+                    attempt,
+                    stop.saturating_duration_since(Instant::now()),
+                    uuid::Uuid::new_v4().as_bytes()[0],
+                ) else {
                     return Err(last);
-                }
+                };
                 tokio::time::sleep(delay).await;
             }
             let started = Instant::now();
@@ -209,4 +220,32 @@ pub(super) async fn verify_detailed_with_profile(
 
 pub(super) fn unavailable() -> layer2_core::StoreError {
     layer2_core::StoreError::Unavailable("identity_provider_unavailable".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::auth::identity_throttle::RetryAfter;
+    use reqwest::header::{HeaderMap, RETRY_AFTER};
+
+    #[tokio::test(start_paused = true)]
+    async fn simultaneous_throttles_spread_without_shortening_retry_after() {
+        let mut headers = HeaderMap::new();
+        headers.insert(RETRY_AFTER, "1".parse().unwrap());
+        let limited = Error::RateLimited(RetryAfter::from_headers(&headers));
+        let mut buckets = std::collections::BTreeSet::new();
+        for sample in 0..100 {
+            let delay = retry_delay(&limited, 1, DEADLINE, sample * 2).unwrap();
+            assert!(delay >= Duration::from_secs(1));
+            assert!(delay + ATTEMPT < DEADLINE);
+            buckets.insert(delay.as_millis() / 50);
+        }
+        assert!(buckets.len() >= 4, "a batch must not retry in lockstep");
+
+        let tight = Duration::from_secs(1) + ATTEMPT;
+        assert_eq!(retry_delay(&limited, 1, tight, 0), None);
+        let budget = tight + Duration::from_millis(10);
+        let delay = retry_delay(&limited, 1, budget, u8::MAX).unwrap();
+        assert!(delay >= Duration::from_secs(1) && delay + ATTEMPT < budget);
+    }
 }
