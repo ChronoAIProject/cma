@@ -4,6 +4,35 @@ use layer2_core::sandbox::agent_observation::observation_scope;
 use std::sync::Mutex;
 
 #[tokio::test]
+async fn absent_agent_during_event_open_preserves_not_found() {
+    let mut f = fixture(true, true).await;
+    let agent = f
+        .store
+        .get_agent(&AgentId("agt_fixture".into()))
+        .await
+        .unwrap()
+        .unwrap();
+    let (reads, facts) = attach(&f.state.reads, f.store.clone());
+    f.state.reads = reads;
+    facts
+        .missing
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let response = observation_scope(
+        custody(&agent),
+        crate::agent_v2::router(f.state).oneshot(request(
+            Method::GET,
+            &format!("{EVENTS}?follow=false"),
+            "owner-a",
+            None,
+            None,
+        )),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn lost_observer_during_event_open_only_recovers_personal_history_with_capacity() {
     use std::sync::atomic::Ordering;
     let mut f = fixture(true, true).await;
@@ -31,12 +60,6 @@ async fn lost_observer_during_event_open_only_recovers_personal_history_with_cap
             )),
         )
     };
-    facts.missing.store(true, Ordering::SeqCst);
-    assert_eq!(
-        event_read("owner-a", false).await.unwrap().status(),
-        StatusCode::NOT_FOUND
-    );
-    facts.missing.store(false, Ordering::SeqCst);
     facts.unavailable.store(true, Ordering::SeqCst);
     assert_eq!(
         event_read("reader", false).await.unwrap().status(),
