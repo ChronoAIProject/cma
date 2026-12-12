@@ -340,6 +340,13 @@ async fn generic_conversation_writes_carry_partial_content_and_retain_invalidate
         .unwrap();
     assert_eq!(carried.assembly, previous.assembly);
     assert!(carried.matches(&mutation.agent));
+    // An unrelated write in the same live turn preserves idempotent replay.
+    assert_eq!(
+        store
+            .commit_agent_message_update(current.clone(), None, previous.clone(), None)
+            .await,
+        Ok(previous.outcome.clone())
+    );
     let mut close = update(&mutation.agent, "turn closed elsewhere");
     close.agent.conversation.active_turn = None;
     close.agent.status = AgentStatus::Ready;
@@ -355,12 +362,24 @@ async fn generic_conversation_writes_carry_partial_content_and_retain_invalidate
     assert!(invalidated.assembly.is_empty());
     assert!(!invalidated.matches(&close.agent));
     assert_eq!(invalidated.update_id, previous.update_id);
+    // The receipt is retained, but the closed turn has no authority to write.
+    assert_eq!(
+        checkpoint::replay(Some(&invalidated), &previous),
+        Ok(Some(previous.outcome.clone()))
+    );
     assert_eq!(
         store
-            .commit_agent_message_update(current, None, previous.clone(), None)
-            .await
-            .unwrap(),
-        previous.outcome
+            .commit_agent_message_update(current.clone(), None, previous, None)
+            .await,
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(
+        store.get_agent(&current.id).await.unwrap(),
+        Some(close.agent)
+    );
+    assert_eq!(
+        store.agent_message_checkpoint(&current.id).await.unwrap(),
+        Some(invalidated)
     );
     client.database(&name).drop().await.unwrap();
 }

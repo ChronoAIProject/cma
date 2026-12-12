@@ -79,15 +79,15 @@ impl Fixture {
             .unwrap()
             .unwrap()
     }
-    pub async fn arm(&self, failures: usize, labels: &[&str], delay: bool) {
+    pub async fn arm(&self, failures: usize, labels: &[&str], delay_ms: u64) {
         self.commands.lock().unwrap().clear();
         let mut data = doc! {
             "appName": &self.app, "failCommands": ["update"],
             "errorCode": 112_i32, "errorLabels": labels.to_vec(),
         };
-        if delay {
+        if delay_ms > 0 {
             data.insert("blockConnection", true);
-            data.insert("blockTimeMS", 2000_i32);
+            data.insert("blockTimeMS", i32::try_from(delay_ms).unwrap());
         }
         let result = self
             .admin
