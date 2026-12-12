@@ -15,6 +15,7 @@ async fn failed_first_admission_is_the_only_renewal_without_an_attempt() {
     store.admission = Some(Arc::new(MemberAdmission::new(MEMBER.into())));
     store.register(member(MEMBER)).await.unwrap();
     let id = AgentId("renewal-admission".into());
+    seed_fixture_agent(&store, &id).await;
     let owner = store.acquire(&id, MEMBER).await.unwrap().unwrap();
     let held = store
         .admit_member_write(
