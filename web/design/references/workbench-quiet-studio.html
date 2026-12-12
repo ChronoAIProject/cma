@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Workbench · Quiet Studio</title>
+  <link rel="stylesheet" href="../../src/styles/design-platform.css">
+  <!-- Open with ?screen=home or ?screen=first to see the two entry states. Use ?theme=light or ?theme=dark to override system preference. -->
+  <style>
+    .workbench { margin: 0; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); font: 400 14px/1.57 system-ui, sans-serif; color-scheme: light; }
+    .workbench[data-ds-dark-theme] { color-scheme: dark; }
+    .workbench *, .workbench *::before, .workbench *::after { box-sizing: border-box; }
+    .workbench [hidden] { display: none !important; }
+    .workbench :is(button, textarea, input, select) { font: inherit; color: inherit; }
+    .workbench :is(button, input, select, textarea, summary):focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+    .workbench :is(button, summary, select) { cursor: pointer; }
+    .workbench :is(h1, h2, p, ul) { margin: 0; }
+    .workbench h1 { font-size: 20px; line-height: 26px; font-weight: 600; }
+    .workbench h2 { font-size: 15px; line-height: 20px; font-weight: 600; }
+    .workbench :is(code, pre, .mono) { font-family: ui-monospace, monospace; }
+    .workbench .meta { color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 20px; }
+    .workbench .muted { color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
+    .workbench .shell { display: grid; grid-template-columns: 272px minmax(0, 1fr); height: 100dvh; }
+    .workbench .shell.sidebar-hidden { grid-template-columns: minmax(0, 1fr); }
+    .workbench .sidebar { display: flex; flex-direction: column; gap: 8px; min-height: 0; padding: 12px; overflow: auto; scrollbar-gutter: stable; background: var(--dsw-specific-sidebar-fill); border-inline-end: 1px solid var(--dsw-alias-border-l2); }
+    .workbench :is(.brand, .identity, .header-actions, .toolbar, .attachment, .byline, .rail-footer) { display: flex; align-items: center; gap: 8px; }
+    .workbench .brand { justify-content: space-between; min-height: 44px; padding-inline: 4px; }
+    .workbench .brand-name { display: flex; align-items: center; gap: 8px; font-size: 26px; line-height: 32px; font-weight: 750; letter-spacing: -.04em; }
+    .workbench .mascot { flex: none; width: 24px; height: 24px; }
+    .workbench .brand .mascot { width: 32px; height: 32px; }
+    .workbench .control { min-height: 36px; padding: 0 12px; border: 1px solid var(--dsw-alias-border-l3); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); }
+    .workbench .control:hover { background: var(--dsw-alias-bg-layer-2); border-color: var(--dsw-alias-border-l4); }
+    .workbench .square { width: 36px; flex: none; padding: 0; }
+    .workbench .primary { background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-button-primary-foreground); border-color: var(--dsw-alias-brand-primary); font-weight: 650; }
+    .workbench .primary:hover { background: var(--dsw-alias-button-primary-hover); }
+    .workbench .primary:disabled { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary); border-color: var(--dsw-alias-border-l2); cursor: default; }
+    .workbench .new { text-align: start; }
+    .workbench .search { display: flex; align-items: center; gap: 8px; padding-inline: 12px; min-height: 36px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); }
+    .workbench .search input { width: 100%; min-width: 0; border: 0; background: transparent; }
+    .workbench .agents { display: grid; gap: 4px; margin-top: 12px; }
+    .workbench .agents > h2 { padding: 0 8px 4px; }
+    .workbench .agent { display: flex; text-align: start; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 6px 8px; border: 1px solid transparent; border-radius: 10px; background: transparent; }
+    .workbench button.agent:hover { background: var(--dsw-alias-bg-layer-2); }
+    .workbench .agent[aria-current] { background: var(--dsw-alias-bg-layer-1); border-color: var(--dsw-alias-border-l2); box-shadow: inset 3px 0 var(--dsw-alias-brand-primary); }
+    .workbench .agent span > span { display: block; }
+    .workbench .working { color: var(--dsw-alias-brand-primary); }
+    .workbench .attention { color: var(--dsw-alias-state-warn-primary); }
+    .workbench .rail-footer { margin-top: auto; padding: 12px 4px 0; justify-content: space-between; border-top: 1px solid var(--dsw-alias-border-l2); }
+    .workbench .rail-footer span { display: block; }
+    .workbench .stage, .workbench .screen { display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1; }
+    .workbench .frame-header, .workbench .home-header { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 8px 20px 8px 24px; border-bottom: 1px solid var(--dsw-alias-border-l2); }
+    .workbench .identity { min-width: 0; }
+    .workbench .identity div { min-width: 0; }
+    .workbench .identity :is(h1, p) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .workbench .header-actions { margin-inline-start: auto; }
+    .workbench .status { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 0 9px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 999px; background: var(--dsw-alias-bg-layer-1); white-space: nowrap; }
+    .workbench .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dsw-alias-state-success-primary); }
+    .workbench .status[data-idle] .dot { background: var(--dsw-alias-stage-dot); }
+    .workbench .scroller { min-height: 0; flex: 1; overflow: auto; scrollbar-gutter: stable both-edges; }
+    .workbench .column { width: min(100%, 912px); margin-inline: auto; padding-inline: 36px; }
+    .workbench .turns { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; padding-block: 28px 24px; }
+    .workbench .request { display: grid; gap: 6px; justify-items: end; }
+    .workbench .bubble { max-width: min(560px, 92%); padding: 12px 16px; border-radius: 16px 16px 6px; background: var(--dsw-alias-bg-layer-2); font-size: 15px; line-height: 25px; overflow-wrap: anywhere; }
+    .workbench .attachment { width: fit-content; padding: 0 8px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); }
+    .workbench .request .attachment { min-height: 36px; }
+    .workbench .byline { min-height: 24px; margin-bottom: 12px; }
+    .workbench .reply { font-size: 15px; line-height: 26px; }
+    .workbench .reply > * + * { margin-top: 16px; }
+    .workbench .activity > summary { min-height: 36px; }
+    .workbench .steps, .workbench .recent { border: 1px solid var(--dsw-alias-border-l2); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); }
+    .workbench .steps > details + details, .workbench .recent > * + * { border-top: 1px solid var(--dsw-alias-border-l2); }
+    .workbench .steps summary { padding: 8px 12px; min-height: 40px; font-size: 13px; line-height: 22px; }
+    .workbench .steps pre { margin: 0 12px 12px; padding: 10px 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-sunken); overflow: auto; font-size: 13px; line-height: 20px; }
+    .workbench .reply code { padding: 2px 4px; border-radius: 4px; background: var(--dsw-alias-bg-layer-2); }
+    .workbench .composer-wrap { padding-block: 8px 18px; overflow: hidden; scrollbar-gutter: stable both-edges; }
+    .workbench .composer { border: 1px solid var(--dsw-alias-border-l3); border-radius: 16px; background: var(--dsw-alias-bg-layer-1); }
+    .workbench .composer:focus-within { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+    .workbench .composer textarea { display: block; width: 100%; height: 48px; padding: 8px 16px; background: transparent; border: 0; resize: none; font-size: 15px; line-height: 24px; outline: none; }
+    .workbench .composer textarea::placeholder, .workbench input::placeholder { color: var(--dsw-alias-label-tertiary); opacity: 1; }
+    .workbench .auxiliary { display: flex; align-items: center; height: 44px; padding-inline: 8px; }
+    .workbench .auxiliary .attachment { background: var(--dsw-alias-bg-layer-2); }
+    .workbench .auxiliary button { min-height: 36px; border: 0; background: transparent; padding-inline: 8px; }
+    .workbench .toolbar { min-height: 48px; padding: 4px 8px 8px; gap: 6px; }
+    .workbench .toolbar .submit { margin-inline-start: auto; }
+    .workbench .hint { display: flex; justify-content: space-between; margin-top: 8px; }
+    .workbench .home-header { justify-content: space-between; }
+    .workbench .shell.sidebar-hidden .home-header { display: flex; }
+    .workbench .home-content { display: grid; gap: 24px; padding-block: 80px 24px; }
+    .workbench .home-content:has(.welcome-stage:not([hidden])) { padding-top: 56px; }
+    .workbench .welcome-stage { position: relative; display: grid; place-items: center; min-height: 188px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 20px; background: radial-gradient(circle at 1px 1px, var(--dsw-alias-stage-dot) 1px, transparent 1px) 7px 7px / 16px 16px, var(--dsw-alias-bg-layer-2); }
+    .workbench .welcome-stage .status { position: absolute; inset: 12px auto auto 16px; }
+    .workbench .welcome-stage .mascot { width: 96px; height: 96px; filter: drop-shadow(2px 2px 0 var(--dsw-alias-preview-light-label)); }
+    .workbench .home-content h1 { margin-bottom: 6px; }
+    .workbench .home-content .composer textarea { height: 96px; padding-block: 16px; }
+    .workbench .starters { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+    .workbench .starter { min-width: 0; min-height: 112px; display: grid; align-content: start; justify-items: start; text-align: start; padding: 12px; }
+    .workbench .starter > span:first-child { display: grid; width: 28px; height: 28px; place-items: center; margin-bottom: 8px; color: var(--dsw-alias-brand-primary); background: var(--dsw-alias-bg-layer-2); border-radius: 8px; }
+    .workbench .recent { margin-top: 8px; }
+    .workbench .recent .agent { border: 0; border-radius: 0; }
+    .workbench .mobile-only { display: none; }
+    .workbench .mobile-nav { margin: 0; padding: 0; border: 0; border-inline-end: 1px solid var(--dsw-alias-border-l2); inline-size: min(320px, 90vw); max-inline-size: none; block-size: 100dvh; max-block-size: none; background: var(--dsw-specific-sidebar-fill); color: inherit; }
+    .workbench .mobile-nav::backdrop { background: var(--dsw-alias-bg-mask-1); }
+    .workbench .mobile-nav .sidebar { height: 100%; border: 0; }
+    @media (max-width: 860px) {
+      .workbench .shell { grid-template-columns: minmax(0, 1fr); }
+      .workbench .shell > .sidebar, .workbench .desktop-only, .workbench .hint { display: none; }
+      .workbench .mobile-only { display: inline-grid; place-items: center; }
+      .workbench :is(.control, .search, .auxiliary button) { min-height: 44px; }
+      .workbench .square { width: 44px; }
+      .workbench .frame-header { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: 44px 20px 44px; gap: 8px; min-height: 144px; padding: 4px 16px 8px; align-content: start; }
+      .workbench .frame-header :is(.identity, .identity div) { display: contents; }
+      .workbench .frame-header .identity p { grid-column: 1 / -1; grid-row: 2; }
+      .workbench .frame-header .header-actions { margin: 0; grid-column: 1 / -1; }
+      .workbench .home-header { display: flex; min-height: 52px; padding: 4px 16px; }
+      .workbench .column { padding-inline: 16px; }
+      .workbench .turns { padding-block: 18px 16px; gap: 18px; }
+      .workbench .steps summary { min-height: 44px; }
+      .workbench .composer-wrap { padding-block: 6px 10px; }
+      .workbench .composer textarea { height: 66px; }
+      .workbench .home-content .composer textarea { height: 84px; }
+      .workbench .auxiliary { height: 52px; }
+      .workbench .toolbar { min-height: 56px; }
+      .workbench .home-content, .workbench .home-content:has(.welcome-stage:not([hidden])) { padding-block: 20px 24px; }
+      .workbench .welcome-stage { min-height: 168px; }
+      .workbench .starters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .workbench .starter { min-height: 88px; }
+      .workbench .starter:last-child { display: flex; align-items: center; gap: 8px; grid-column: 1 / -1; min-height: 54px; }
+      .workbench .starter:last-child > span:first-child { margin: 0; }
+    }
+  </style>
+</head>
+<body class="workbench">
+  <svg width="0" height="0" aria-hidden="true" style="position:absolute">
+    <symbol id="mascot" viewBox="0 0 16 16">
+      <path fill="var(--dsw-alias-button-primary-fill)" d="M4 2h8v2h2v8h-2v2h-2v-2H6v2H4v-2H2V4h2z" />
+      <path fill="var(--dsw-alias-button-primary-foreground)" d="M5 6h2v3H5zm4 0h2v3H9z" />
+    </symbol>
+  </svg>
+  <div class="shell">
+    <aside class="sidebar" aria-label="Workbench navigation">
+      <div class="brand">
+        <span class="brand-name"><svg class="mascot" aria-hidden="true"><use href="#mascot" /></svg>cma</span>
+        <button class="control square" type="button" data-action="close-nav" aria-label="Close navigation">‹</button>
+      </div>
+      <button class="control new" type="button" data-screen="home">＋ New agent</button>
+      <label class="search"><span aria-hidden="true">⌕</span><input type="search" aria-label="Search agents" placeholder="Search agents"></label>
+      <nav class="agents" aria-label="Agents">
+        <h2 class="meta">Agents</h2>
+        <button class="agent" type="button" data-screen="active" data-agent aria-current="page">
+          <svg class="mascot" aria-hidden="true"><use href="#mascot" /></svg>
+          <span><strong>Delivery retry policy</strong><span class="muted"><span class="working" data-agent-status style="display:inline">Working</span> · 2 min</span></span>
+        </button>
+        <div class="agent" data-agent><svg class="mascot" aria-hidden="true"><use href="#mascot" /></svg><span>Refresh the chart theme<span class="muted">Preparing</span></span></div>
+        <div class="agent" data-agent><svg class="mascot" aria-hidden="true"><use href="#mascot" /></svg><span>Review the weekly report<span class="muted attention">Needs approval</span></span></div>
+        <div class="agent" data-agent><svg class="mascot" aria-hidden="true"><use href="#mascot" /></svg><span>Export sample results<span class="muted">Stopped</span></span></div>
+        <p class="meta" data-empty-search hidden>No matching agents</p>
+      </nav>
+      <div class="rail-footer">
+        <div><strong>Sample workspace</strong><span class="muted">Personal workspace</span></div>
+        <button class="control square" type="button" data-action="theme" aria-label="Use dark theme" title="Use dark theme">◐</button>
+      </div>
+    </aside>
+    <main class="stage">
+      <section class="screen" data-view="active" aria-label="Agent conversation">
+        <header class="frame-header">
+          <button class="control square mobile-only" type="button" data-action="open-nav" aria-label="Open navigation">☰</button>
+          <div class="identity">
+            <svg class="mascot desktop-only" aria-hidden="true"><use href="#mascot" /></svg>
+            <div><h1>Delivery retry policy</h1><p class="meta">Sample project · Delivery worker</p></div>
+          </div>
+          <button class="control square mobile-only" type="button" data-action="theme" aria-label="Use dark theme" title="Use dark theme">◐</button>
+          <div class="header-actions">
+            <span class="status" role="status" data-run-status><span class="dot" aria-hidden="true"></span><span data-status-text>Working</span></span>
+            <span class="status meta">Sandbox running</span>
+          </div>
+        </header>
+        <div class="scroller" data-transcript>
+          <div class="column turns" data-turns>
+            <div class="request" aria-label="Your message">
+              <p class="bubble">Add backoff to the sample delivery worker. Spread retries out with jitter, cap each delay at 30 seconds, and cover the limits with tests.</p>
+              <span class="attachment meta">▤ retry-policy.md <span class="muted">2 KB</span></span>
+            </div>
+            <article class="reply" aria-label="Agent response">
+              <div class="byline"><svg class="mascot" aria-hidden="true"><use href="#mascot" /></svg><strong>Agent</strong><span class="meta">· 14:02</span></div>
+              <p>I’ll check where the worker schedules retries so the same delay applies to every attempt.</p>
+              <details class="activity" open>
+                <summary class="meta">Ran 3 tools · 1.4 s</summary>
+                <div class="steps">
+                  <details><summary>Read <code>retry.ts</code></summary><pre>Read the current retry and delay settings.</pre></details>
+                  <details open><summary>Search for <code>scheduleRetry</code></summary><pre>worker.ts     scheduleRetry(attempt)
+retry.ts      nextDelay(attempt)
+retry.test.ts delay stays within its bounds</pre></details>
+                  <details><summary>Edit <code>retry.ts</code></summary><pre>Added a capped delay and test coverage.</pre></details>
+                </div>
+              </details>
+              <h2>What changed</h2>
+              <p>Delays now double from <strong>500 ms</strong> up to 30 s. Jitter spreads out retries when multiple deliveries fail together.</p>
+            </article>
+          </div>
+        </div>
+        <footer class="composer-wrap"><div class="column">
+          <form class="composer" data-reply>
+            <div class="auxiliary"><span class="attachment meta" data-attachment>▤ retry-bounds.png <span class="muted">84 KB</span><button type="button" data-action="remove" aria-label="Remove retry-bounds.png">×</button></span></div>
+            <textarea name="message" aria-label="Reply to agent">Also check that jitter stays within the configured range.</textarea>
+            <div class="toolbar"><span class="meta" data-draft-status>Queue next</span><button class="control submit" type="button" data-action="stop">Stop</button><button class="control square primary" type="submit" aria-label="Send reply">↑</button></div>
+          </form>
+          <p class="hint muted"><span>Queued messages run after the current step</span><span>Sandbox keeps running when you leave</span></p>
+        </div></footer>
+      </section>
+      <section class="screen" data-view="home" aria-label="New agent home" hidden>
+        <header class="home-header mobile-only"><button class="control square" type="button" data-action="open-nav" aria-label="Open navigation">☰</button><strong>New agent</strong><button class="control square" type="button" data-action="theme" aria-label="Use dark theme" title="Use dark theme">◐</button></header>
+        <div class="scroller">
+          <div class="column home-content">
+            <div class="welcome-stage" hidden>
+              <span class="status muted"><span class="dot" aria-hidden="true"></span>Ready when you are</span>
+              <svg class="mascot" aria-hidden="true"><use href="#mascot" /></svg>
+            </div>
+            <div><h1 data-home-title tabindex="-1">Good afternoon.</h1><p class="meta">What should your agent work on?</p></div>
+            <form class="composer" data-create>
+              <textarea name="task" aria-label="Describe a task" placeholder="Describe a task, such as adding tests for the delivery worker."></textarea>
+              <div class="toolbar"><span class="meta">Sample project</span><button class="control square primary submit" type="submit" aria-label="Start agent" disabled>↑</button></div>
+            </form>
+            <section aria-label="Start from"><h2>Start from</h2>
+              <div class="starters">
+                <button class="control starter" type="button" data-prompt="Compare three approaches and summarize the trade-offs."><span aria-hidden="true">◇</span><strong>Research</strong><span class="muted">Sources and summary</span></button>
+                <button class="control starter" type="button" data-prompt="Summarize trends in the sample table."><span aria-hidden="true">▦</span><strong>Analyze data</strong><span class="muted">CSV or sheet</span></button>
+                <button class="control starter" type="button" data-prompt="Draft a short project brief."><span aria-hidden="true">▤</span><strong>Write a doc</strong><span class="muted">Brief or report</span></button>
+                <button class="control starter" type="button" data-prompt="Build a simple page for a sample project."><span aria-hidden="true">▣</span><strong>Build a site</strong><span class="muted">Preview in a sandbox</span></button>
+                <button class="control starter" type="button" data-prompt="Add tests for the sample delivery worker."><span aria-hidden="true">⌘</span><strong>Code</strong><span class="muted">Project work</span></button>
+              </div>
+            </section>
+            <section data-recent><h2>Pick up where you left off</h2><div class="recent"><button class="agent" type="button" data-screen="active"><svg class="mascot" aria-hidden="true"><use href="#mascot" /></svg><span>Delivery retry policy<span class="muted">Running tests</span></span></button></div></section>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+  <dialog class="mobile-nav" aria-label="Workbench navigation"></dialog>
+  <script>
+    const query = new URLSearchParams(location.search);
+    const shell = document.querySelector('.shell');
+    const sidebar = document.querySelector('.sidebar');
+    const navigation = document.querySelector('.mobile-nav');
+    const mobile = matchMedia('(max-width: 860px)');
+    const openButtons = document.querySelectorAll('[data-action="open-nav"]');
+    const reply = document.querySelector('[data-reply]');
+    const create = document.querySelector('[data-create]');
+    const firstVisit = query.get('screen') === 'first';
+    let dark = query.has('theme') ? query.get('theme') === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+
+    function setTheme() {
+      document.body.toggleAttribute('data-ds-dark-theme', dark);
+      const label = dark ? 'Use light theme' : 'Use dark theme';
+      document.querySelectorAll('[data-action="theme"]').forEach(button => {
+        button.setAttribute('aria-label', label);
+        button.title = label;
+      });
+    }
+
+    function setScreen(screen) {
+      document.querySelectorAll('[data-view]').forEach(view => { view.hidden = view.dataset.view !== screen; });
+      const current = sidebar.querySelector('[data-screen="active"]');
+      if (screen === 'active') current.setAttribute('aria-current', 'page');
+      else current.removeAttribute('aria-current');
+      if (navigation.open) {
+        navigation.close();
+        document.querySelector('[data-view]:not([hidden]) [data-action="open-nav"]').focus();
+      }
+    }
+
+    function setSidebar(visible) {
+      sidebar.hidden = !visible;
+      shell.classList.toggle('sidebar-hidden', !visible);
+      const activeOpen = document.querySelector('.frame-header [data-action="open-nav"]');
+      activeOpen.classList.toggle('mobile-only', visible);
+    }
+
+    function addMessage(text) {
+      const turn = document.createElement('div');
+      turn.className = 'request';
+      turn.setAttribute('aria-label', 'Your message');
+      const message = document.createElement('p');
+      message.className = 'bubble';
+      message.textContent = text;
+      turn.append(message);
+      document.querySelector('[data-turns]').append(turn);
+      const transcript = document.querySelector('[data-transcript]');
+      transcript.scrollTop = transcript.scrollHeight;
+    }
+
+    document.querySelectorAll('[data-screen]').forEach(button => button.addEventListener('click', () => setScreen(button.dataset.screen)));
+    document.querySelectorAll('[data-action="theme"]').forEach(button => button.addEventListener('click', () => { dark = !dark; setTheme(); }));
+    openButtons.forEach(button => button.addEventListener('click', () => {
+      setSidebar(true);
+      if (mobile.matches) { navigation.append(sidebar); navigation.showModal(); }
+      else sidebar.querySelector('[data-action="close-nav"]').focus();
+    }));
+    sidebar.querySelector('[data-action="close-nav"]').addEventListener('click', () => {
+      if (navigation.open) navigation.close();
+      else { setSidebar(false); document.querySelector('[data-view]:not([hidden]) [data-action="open-nav"]').focus(); }
+    });
+    navigation.addEventListener('close', () => shell.prepend(sidebar));
+    mobile.addEventListener('change', () => { if (navigation.open) navigation.close(); setSidebar(true); });
+    sidebar.querySelector('input').addEventListener('input', event => {
+      const term = event.target.value.trim().toLowerCase();
+      const rows = Array.from(sidebar.querySelectorAll('[data-agent]'));
+      rows.forEach(row => { row.hidden = !row.textContent.toLowerCase().includes(term); });
+      sidebar.querySelector('[data-empty-search]').hidden = rows.some(row => !row.hidden);
+    });
+    reply.querySelector('[data-action="remove"]').addEventListener('click', () => {
+      reply.querySelector('[data-attachment]').hidden = true;
+      reply.elements.message.focus();
+    });
+    reply.querySelector('[data-action="stop"]').addEventListener('click', event => {
+      document.querySelector('[data-status-text]').textContent = 'Stopped';
+      document.querySelector('[data-run-status]').setAttribute('data-idle', '');
+      sidebar.querySelector('[data-agent-status]').textContent = 'Stopped';
+      document.querySelector('[data-draft-status]').textContent = 'Reply';
+      event.target.hidden = true;
+      reply.elements.message.focus();
+    });
+    for (const form of [reply, create]) {
+      const field = form.querySelector('textarea');
+      const submit = form.querySelector('[type="submit"]');
+      const refresh = () => { submit.disabled = !field.value.trim(); };
+      field.addEventListener('input', refresh);
+      form.addEventListener('submit', event => {
+        event.preventDefault();
+        if (!field.value.trim()) return;
+        setScreen('active');
+        addMessage(field.value.trim());
+        field.value = '';
+        refresh();
+        reply.elements.message.focus();
+      });
+      refresh();
+    }
+    document.querySelectorAll('[data-prompt]').forEach(button => button.addEventListener('click', () => {
+      const field = create.elements.task;
+      field.value = button.dataset.prompt;
+      field.dispatchEvent(new Event('input'));
+      field.focus();
+    }));
+    document.querySelector('[data-home-title]').textContent = firstVisit ? 'Give it a job.' : 'Good afternoon.';
+    document.querySelector('.welcome-stage').hidden = !firstVisit;
+    document.querySelector('[data-recent]').hidden = firstVisit;
+    setTheme();
+    setScreen(firstVisit || query.get('screen') === 'home' ? 'home' : 'active');
+  </script>
+</body>
+</html>
