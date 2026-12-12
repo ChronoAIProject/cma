@@ -173,7 +173,11 @@ impl layer2_core::account_deletion::AccountStanding for ChangingStanding {
 #[tokio::test]
 async fn release_rechecks_account_capability_incarnation_and_original_source() {
     use crate::rest::shared_source_tests::GatedPolicy;
-    use layer2_core::resource_access::ResourceAccessService;
+    use layer2_core::{
+        resource_access::{ResourceAccessError, ResourceAccessService},
+        sandbox::AgentReadError,
+        RuntimeCapability,
+    };
     use std::sync::{atomic::AtomicUsize, Arc, Mutex};
     for (preview, change) in [false, true]
         .into_iter()
@@ -242,11 +246,88 @@ async fn release_rechecks_account_capability_incarnation_and_original_source() {
         }
         policy.resume();
         let result = task.await.unwrap();
-        assert!(
-            result.is_err(),
-            "{change} must refuse the buffered private body"
-        );
+        let error = result.expect_err("a changed release must refuse the buffered private body");
+        match change {
+            "account" => assert!(matches!(
+                error,
+                AgentReadError::Access(ResourceAccessError::AccountDeletionInProgress)
+            )),
+            "capability" => assert!(matches!(
+                error,
+                AgentReadError::CapabilityUnsupported {
+                    capability: RuntimeCapability::Conversation
+                }
+            )),
+            "incarnation" => assert!(
+                matches!(error, AgentReadError::Unavailable(reason) if reason == "conversation source changed")
+            ),
+            "body" => assert!(
+                matches!(error, AgentReadError::Unavailable(reason) if reason == "original request source changed")
+            ),
+            _ => unreachable!(),
+        }
         assert_eq!(standing.calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+}
+
+#[tokio::test]
+async fn original_request_http_releases_private_text_only_with_current_owner_standing() {
+    use crate::rest::{shared_source_tests::GatedPolicy, shared_stream_tests::ChangingStanding};
+    use layer2_core::resource_access::ResourceAccessService;
+    use std::sync::{Arc, Mutex};
+
+    const TEXT: &str = "synthetic first task";
+    for with_context in [false, true] {
+        for (standing_at_release, expected, problem) in [
+            (
+                "owner-a",
+                StatusCode::FORBIDDEN,
+                Some("account_deletion_in_progress"),
+            ),
+            (
+                "outage",
+                StatusCode::SERVICE_UNAVAILABLE,
+                Some("resource_access_unavailable"),
+            ),
+            ("unrelated", StatusCode::OK, None),
+        ] {
+            let mut fixture = fixture::fixture().await;
+            let mut agent = fixture::seeded_agent(ID, AgentStatus::Ready, 2, None);
+            agent.conversation.first_message =
+                Some(FirstMessageRecord::new("task", TEXT, NOW).unwrap());
+            fixture::insert_agent(&fixture.store, agent, vec![]).await;
+            // The personal read has passed its opening standing check when it asks for this snapshot.
+            let opening = GatedPolicy::before_read(fixture.store.clone(), 1);
+            let standing = Arc::new(ChangingStanding::default());
+            let access = ResourceAccessService::new(
+                opening.clone(),
+                Arc::new(shared_agent_tests::Authority(Mutex::new(
+                    shared_agent_tests::Reply::Missing,
+                ))),
+            )
+            .with_account_standing(standing.clone());
+            fixture.state.reads = fixture.reads().with_resource_access(Arc::new(access));
+            let router = crate::rest::agent_router(fixture.state);
+            let mut request = fixture::request(Method::GET, PATH, "owner-a", None, None);
+            if with_context {
+                request.extensions_mut().insert(context("owner-a"));
+            }
+            let response =
+                tokio::spawn(async move { fixture::json_response(&router, request).await });
+            opening.wait().await;
+            *standing.0.lock().unwrap() = Some(standing_at_release);
+            opening.resume();
+            let (status, body) = response.await.unwrap();
+            assert_eq!(status, expected);
+            if let Some(problem) = problem {
+                assert_eq!(body["code"], problem);
+                assert!(body.get("original_request").is_none());
+                assert!(!body.to_string().contains(TEXT));
+            } else {
+                assert_eq!(body["status"], "ready");
+                assert_eq!(body["original_request"]["text"], TEXT);
+            }
+        }
     }
 }
 
