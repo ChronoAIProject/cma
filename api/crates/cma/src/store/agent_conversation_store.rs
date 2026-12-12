@@ -100,6 +100,15 @@ pub(super) enum ApplyError {
     Driver(mongodb::error::Error),
 }
 
+impl From<super::agent_ownership::FenceError> for ApplyError {
+    fn from(error: super::agent_ownership::FenceError) -> Self {
+        match error {
+            super::agent_ownership::FenceError::Domain(error) => Self::Domain(error),
+            super::agent_ownership::FenceError::Driver(error) => Self::Driver(error),
+        }
+    }
+}
+
 impl From<TransactionLogError> for ApplyError {
     fn from(error: TransactionLogError) -> Self {
         match error {

@@ -9,6 +9,53 @@ enum Root {
     Conversation,
     Checkpoint,
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires disposable failpoint Mongo"]
+async fn checkpoint_publication_and_replay_each_fence_the_owner_once() {
+    use layer2_core::agent_ownership::OwnershipStore;
+
+    let mut f = Fixture::new().await;
+    let agent = working(&f.store, "checkpoint-owner").await;
+    let authority = f.own(&agent.id).await;
+    let mutation = update(&agent, "retained output");
+    let next = boundary(&mutation);
+    let commit = || {
+        f.store.commit_agent_message_update(
+            agent.clone(),
+            None,
+            next.clone(),
+            Some(mutation.clone()),
+        )
+    };
+    for _ in 0..2 {
+        f.arm(0, &[], false);
+        let result = authority.run(commit()).await.unwrap();
+        let (_, commands) = f.clear().await;
+        assert_eq!(result.unwrap(), next.outcome);
+        for collection in [
+            crate::store::agent_ownership::MEMBERS,
+            crate::store::agent_ownership::OWNERS,
+        ] {
+            let writes = commands
+                .iter()
+                .filter(|c| c.get_str("update").ok() == Some(collection))
+                .count();
+            assert_eq!(writes, 1, "unexpected ownership writes for {collection}");
+        }
+    }
+    f.owners.release(&authority.token).await.unwrap();
+    assert!(matches!(
+        authority.run(commit()).await.unwrap(),
+        Err(SandboxStoreError::Conflict)
+    ));
+    assert_eq!(
+        f.store.get_agent(&agent.id).await.unwrap(),
+        Some(mutation.agent)
+    );
+    f.cleanup().await;
+}
+
 async fn apply(
     store: &MongoSandboxStore,
     agent: &Agent,

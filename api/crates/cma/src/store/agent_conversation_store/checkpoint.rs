@@ -228,27 +228,6 @@ async fn commit_inner(
                 }
                 Err(error) => return Err(SandboxStoreError::Unavailable(error.to_string())),
             };
-            if let Err(error) =
-                scoped::fence_checkpoint_writer(store, &current.id, owner.as_ref(), &mut scope)
-                    .await
-            {
-                let _ = scope.release().abort_guarded().await;
-                return match error {
-                    crate::store::agent_ownership::FenceError::Domain(error) => Err(error),
-                    crate::store::agent_ownership::FenceError::Driver(error)
-                        if is_transient(&error) =>
-                    {
-                        commit_retry(Outcome::Conflict);
-                        last_transient = Some("checkpoint ownership fence aborted".into());
-                        Ok(None)
-                    }
-                    crate::store::agent_ownership::FenceError::Driver(_) => {
-                        Err(SandboxStoreError::Unavailable(
-                            "checkpoint ownership fence unavailable".into(),
-                        ))
-                    }
-                };
-            }
             let applied = box_future(|| async {
                 if let Some(expected) = expected {
                     scoped::fence_checkpoint_replay(
@@ -263,7 +242,7 @@ async fn commit_inner(
                     )
                     .await?;
                 }
-                scoped::checkpoint::apply(
+                let result = scoped::checkpoint::apply(
                     store,
                     (&current, adoption.as_ref()),
                     previous.as_ref(),
@@ -272,7 +251,14 @@ async fn commit_inner(
                     &authority,
                     &mut scope,
                 )
-                .await
+                .await?;
+                // A fresh publication fences this owner in publication::before.
+                // Replays (even with a mutation) and quiet checkpoints do not.
+                if result.1.is_none() {
+                    scoped::fence_checkpoint_writer(store, &current.id, owner.as_ref(), &mut scope)
+                        .await?;
+                }
+                Ok(result)
             })
             .await;
             scope.release();
