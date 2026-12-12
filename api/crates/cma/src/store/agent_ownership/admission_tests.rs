@@ -2,6 +2,80 @@ use super::*;
 use std::time::Duration;
 
 #[tokio::test(start_paused = true)]
+async fn overdue_heartbeat_cannot_block_a_live_renewal_before_its_timeout_is_polled() {
+    let gate = MemberAdmission::new("member".into());
+    let now = Instant::now();
+    let deadline = now + Duration::from_secs(2);
+    let held = gate.acquire_for("member", deadline, false).await.unwrap();
+    let heartbeat = gate.admit_member("member", now + Duration::from_millis(100), "heartbeat");
+    let renewal = gate.admit_member("member", deadline, "renew");
+    tokio::pin!(heartbeat, renewal);
+    assert!(futures_util::poll!(&mut heartbeat).is_pending());
+    assert!(futures_util::poll!(&mut renewal).is_pending());
+    tokio::time::advance(Duration::from_millis(100)).await;
+    drop(held);
+    assert!(matches!(
+        futures_util::poll!(&mut renewal),
+        std::task::Poll::Ready(Ok(_))
+    ));
+    assert!(heartbeat.await.is_err());
+}
+
+#[tokio::test(start_paused = true)]
+async fn maintenance_uses_earliest_deadline_then_arrival_while_normals_keep_their_turn() {
+    let gate = MemberAdmission::new("member".into());
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let held = gate
+        .admit_member("member", deadline, "agent_checkpoint")
+        .await
+        .unwrap();
+    let first = gate.admit_member("member", deadline, "renew");
+    let later = gate.admit_member("member", deadline, "renew_batch");
+    let urgent = gate.admit_member(
+        "member",
+        Instant::now() + Duration::from_millis(500),
+        "heartbeat",
+    );
+    let normal = gate.admit_member("member", deadline, "release");
+    tokio::pin!(first, later, urgent, normal);
+    assert!(futures_util::poll!(&mut first).is_pending());
+    assert!(futures_util::poll!(&mut later).is_pending());
+    assert!(futures_util::poll!(&mut urgent).is_pending());
+    assert!(futures_util::poll!(&mut normal).is_pending());
+    drop(held);
+
+    // Poll in the opposite order to prove that executor wake order is immaterial.
+    assert!(futures_util::poll!(&mut later).is_pending());
+    assert!(futures_util::poll!(&mut first).is_pending());
+    drop(urgent.await.unwrap());
+    assert!(futures_util::poll!(&mut later).is_pending());
+    drop(first.await.unwrap());
+    assert!(futures_util::poll!(&mut later).is_pending());
+    drop(normal.await.unwrap());
+    assert!(later.await.is_ok());
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancelling_queued_renewals_preserves_the_next_live_ticket() {
+    let gate = MemberAdmission::new("member".into());
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let held = gate.acquire_for("member", deadline, false).await.unwrap();
+    let mut waiting = Vec::new();
+    for _ in 0..100 {
+        let mut request = Box::pin(gate.admit_member("member", deadline, "renew"));
+        assert!(futures_util::poll!(&mut request).is_pending());
+        waiting.push(request);
+    }
+    let mut last = waiting.pop().unwrap();
+    let next = waiting.pop().unwrap();
+    drop(held);
+    drop(waiting);
+    assert!(futures_util::poll!(&mut last).is_pending());
+    drop(next.await.unwrap());
+    assert!(last.await.is_ok());
+}
+
+#[tokio::test(start_paused = true)]
 async fn maintenance_gets_the_first_turn_and_other_members_progress() {
     let member = Arc::new(MemberAdmission::new("member-a".into()));
     let other = Arc::new(MemberAdmission::new("member-b".into()));

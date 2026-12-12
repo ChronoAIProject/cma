@@ -2,7 +2,7 @@
 
 use super::MongoAgentOwnership;
 use crate::store::member_write_diagnostics::AdmissionTiming;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
 use tokio::time::{timeout_at, Instant};
@@ -20,10 +20,28 @@ const MAX_CACHED_MEMBER_LANES: usize = 64;
 #[derive(Default)]
 struct State {
     held: bool,
-    maintenance_waiting: usize,
+    maintenance: BTreeSet<(Instant, u64)>,
     next_ticket: u64,
-    normal_queue: VecDeque<u64>,
+    normal_queue: BTreeSet<u64>,
     consecutive_priority_turns: usize,
+}
+
+impl State {
+    fn next(&self) -> Option<u64> {
+        let normal = self.normal_queue.first().copied();
+        if normal.is_some() && self.consecutive_priority_turns >= MAX_CONSECUTIVE_PRIORITY_TURNS {
+            return normal;
+        }
+        // A timer may have expired before its task next runs.
+        self.maintenance
+            .range((
+                std::ops::Bound::Excluded((Instant::now(), u64::MAX)),
+                std::ops::Bound::Unbounded,
+            ))
+            .next()
+            .map(|(_, ticket)| *ticket)
+            .or(normal)
+    }
 }
 
 struct MemberQueue {
@@ -43,48 +61,24 @@ impl MemberQueue {
         deadline: Instant,
         maintenance: bool,
     ) -> Result<MemberPermit, tokio::time::error::Elapsed> {
-        let mut normal = (!maintenance).then(|| NormalWaiter::new(self));
-        let _maintenance = maintenance.then(|| MaintenanceWaiter::new(self));
+        let waiter = Waiter::new(self, maintenance.then_some(deadline));
         let mut changes = self.state.subscribe();
         timeout_at(deadline, async {
             loop {
-                let ticket = normal.as_ref().and_then(|waiter| waiter.ticket);
                 if Instant::now() < deadline
                     && self.state.send_if_modified(|state| {
-                        if state.held {
-                            return false;
-                        }
-                        if maintenance {
-                            if !state.normal_queue.is_empty()
-                                && state.consecutive_priority_turns
-                                    >= MAX_CONSECUTIVE_PRIORITY_TURNS
-                            {
-                                return false;
-                            }
-                            state.held = true;
-                            state.consecutive_priority_turns =
-                                state.consecutive_priority_turns.saturating_add(1);
-                            return true;
-                        }
-                        let Some(ticket) = ticket else {
-                            return false;
-                        };
-                        let priority_must_yield =
-                            state.consecutive_priority_turns >= MAX_CONSECUTIVE_PRIORITY_TURNS;
-                        if state.normal_queue.front() != Some(&ticket)
-                            || (state.maintenance_waiting > 0 && !priority_must_yield)
-                        {
+                        if state.held || state.next() != Some(waiter.ticket) {
                             return false;
                         }
                         state.held = true;
-                        state.normal_queue.pop_front();
-                        state.consecutive_priority_turns = 0;
+                        state.consecutive_priority_turns = if maintenance {
+                            state.consecutive_priority_turns.saturating_add(1)
+                        } else {
+                            0
+                        };
                         true
                     })
                 {
-                    if let Some(waiter) = &mut normal {
-                        waiter.ticket = None;
-                    }
                     return MemberPermit {
                         member: member.to_owned(),
                         queue: self.clone(),
@@ -210,54 +204,52 @@ fn is_priority_operation(operation: &str) -> bool {
     )
 }
 
-struct MaintenanceWaiter<'a>(&'a MemberQueue);
-
-impl<'a> MaintenanceWaiter<'a> {
-    fn new(queue: &'a MemberQueue) -> Self {
-        queue
-            .state
-            .send_modify(|state| state.maintenance_waiting += 1);
-        Self(queue)
-    }
-}
-
-impl Drop for MaintenanceWaiter<'_> {
-    fn drop(&mut self) {
-        self.0
-            .state
-            .send_modify(|state| state.maintenance_waiting -= 1);
-    }
-}
-
-struct NormalWaiter<'a> {
+// Normal writes keep FIFO order. Maintenance uses its actual store deadline
+// and an arrival ticket, independent of the order in which tasks wake up.
+struct Waiter<'a> {
     queue: &'a MemberQueue,
-    ticket: Option<u64>,
+    ticket: u64,
+    deadline: Option<Instant>,
 }
 
-impl<'a> NormalWaiter<'a> {
-    fn new(queue: &'a MemberQueue) -> Self {
-        let mut assigned = 0;
-        queue.state.send_modify(|state| {
-            assigned = state.next_ticket;
-            state.next_ticket = state.next_ticket.wrapping_add(1);
-            state.normal_queue.push_back(assigned);
+impl<'a> Waiter<'a> {
+    fn new(queue: &'a MemberQueue, deadline: Option<Instant>) -> Self {
+        let mut ticket = 0;
+        queue.state.send_if_modified(|state| {
+            ticket = state.next_ticket;
+            state.next_ticket = ticket.wrapping_add(1);
+            if let Some(until) = deadline {
+                state.maintenance.insert((until, ticket));
+            } else {
+                state.normal_queue.insert(ticket);
+            }
+            // Enqueue cannot make an existing waiter eligible.
+            false
         });
         Self {
             queue,
-            ticket: Some(assigned),
+            ticket,
+            deadline,
         }
     }
 }
 
-impl Drop for NormalWaiter<'_> {
+impl Drop for Waiter<'_> {
     fn drop(&mut self) {
-        if let Some(ticket) = self.ticket.take() {
-            self.queue.state.send_if_modified(|state| {
-                let before = state.normal_queue.len();
-                state.normal_queue.retain(|queued| *queued != ticket);
-                state.normal_queue.len() != before
-            });
-        }
+        self.queue.state.send_if_modified(|state| {
+            let wake = !state.held
+                && (state.next() == Some(self.ticket)
+                    || state
+                        .maintenance
+                        .first()
+                        .is_some_and(|(_, ticket)| *ticket == self.ticket));
+            if let Some(until) = self.deadline {
+                state.maintenance.remove(&(until, self.ticket));
+            } else {
+                state.normal_queue.remove(&self.ticket);
+            }
+            wake
+        });
     }
 }
 
