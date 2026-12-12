@@ -1,20 +1,22 @@
 import { setTimeout as wait } from 'node:timers/promises';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { expect, type Page, type Request, type TestInfo } from '@playwright/test';
+import { expect, type Page, type TestInfo } from '@playwright/test';
 import { binding, LocalAgentV2 } from './agent-v2.fixture';
+import { accountPath, agentV2Path, recordReadActivity } from './fe-auth-reads.diagnostics';
 
 export const agentPath = '/agents/agt_contract';
 export const settledReply = 'The synthetic conversation is complete.';
 export const recurringBudget: Readonly<Record<string, number>> = {
   '/auth/session': 20,
-  '/api/v1/resource-access/agent/agt_contract': 20,
-  '/api/v1/sandboxes/sbx_route': 10,
-  '/api/agent-manager/v1/agents/agt_contract/access-requests': 10,
+  '/api/v1/resource-access/agent/:agent': 20,
+  '/api/v1/sandboxes/:sandbox': 10,
+  '/api/agent-manager/v1/agents/:agent/access-requests': 10,
 };
 
 export async function routeSettledConversation(page: Page, baseURL: string) {
   const fixture = new LocalAgentV2();
+  const activity = recordReadActivity(page, baseURL);
   fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
   fixture.append({ type: 'message', role: 'user', content: 'Read the synthetic workspace.' });
   fixture.append({ type: 'message', role: 'assistant', content: settledReply });
@@ -25,37 +27,14 @@ export async function routeSettledConversation(page: Page, baseURL: string) {
   }, 1000);
   return {
     fixture,
+    activity,
     async close() {
       clearInterval(keepalive);
       await fixture.close(page);
-    },
-  };
-}
-
-export function recordReadActivity(page: Page) {
-  const starts: { at: number; endpoint: string }[] = [];
-  const browserErrors: string[] = [];
-  const onRequest = (request: Request) => {
-    const { pathname } = new URL(request.url());
-    if (pathname.startsWith('/api/') || pathname.startsWith('/auth/'))
-      starts.push({ at: performance.now(), endpoint: pathname });
-  };
-  page.on('request', onRequest);
-  page.on('pageerror', (error) => browserErrors.push(error.name));
-  page.on('console', (message) => {
-    if (message.type() === 'error') browserErrors.push('console error');
-  });
-  return {
-    browserErrors,
-    between(start: number, end: number) {
-      const observed = starts.filter(({ at }) => at >= start && at < end);
-      const totalByEndpoint: Record<string, number> = {};
-      const minuteBuckets = Array.from({ length: Math.ceil((end - start) / 60_000) }, () => 0);
-      for (const { endpoint, at } of observed) {
-        totalByEndpoint[endpoint] = (totalByEndpoint[endpoint] ?? 0) + 1;
-        minuteBuckets[Math.floor((at - start) / 60_000)]!++;
-      }
-      return { starts: observed.length, totalByEndpoint, minuteBuckets };
+      activity.assertClean();
+      expect(fixture.boundary.unexpected.length, 'Unexpected fixture requests').toBe(0);
+      expect(fixture.boundary.errors.length, 'Startup fixture errors').toBe(0);
+      expect(fixture.errors.length, 'Agent fixture errors').toBe(0);
     },
   };
 }
@@ -182,9 +161,7 @@ export async function layoutResult(page: Page) {
 
 const idleWindowMs = 600_000;
 const hiddenWindowMs = 65_000;
-const agentV2Path = '/api/v2/agents/agt_contract';
 const conversationStream = `${agentV2Path}/events`;
-const accountPath = '/auth/session';
 
 export function heldResponse() {
   let release!: () => void;
@@ -210,8 +187,7 @@ export async function checkIdleReadBudget(
   expect(await build.json()).toMatchObject({ revision: sourceSha });
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
-  const { fixture, close } = await routeSettledConversation(page, baseURL!);
-  const activity = recordReadActivity(page);
+  const { fixture, close, activity } = await routeSettledConversation(page, baseURL!);
   const foregroundAccount = heldResponse();
   const holdAccount = mode === 'candidate' && foreground === 'held';
   const visibility: { at: number; state: string }[] = [];
@@ -228,11 +204,13 @@ export async function checkIdleReadBudget(
     await sampleVisibility();
     expect(visibility[0]?.state).toBe('visible');
     await wait(1500);
+    activity.setPhase('visible');
     const start = performance.now();
     const visibleWindow = foreground === 'prompt' ? idleWindowMs : 0;
     if (visibleWindow) await wait(visibleWindow);
     const idle = activity.between(start, start + visibleWindow);
     await sampleVisibility();
+    activity.setPhase('hidden');
     const hiddenStart = performance.now();
     await emulateHidden(page, true);
     await sampleVisibility();
@@ -246,6 +224,7 @@ export async function checkIdleReadBudget(
         await route.fallback();
       });
     }
+    activity.setPhase('return');
     const returnedAt = performance.now();
     await emulateHidden(page, false);
     await sampleVisibility();
@@ -264,6 +243,7 @@ export async function checkIdleReadBudget(
     const returnActivity = activity.between(returnedAt, performance.now());
     const counts = testInfo.outputPath('read-counts.json');
     await mkdir(dirname(counts), { recursive: true });
+    const diagnostics = activity.diagnostics();
     await writeFile(
       counts,
       JSON.stringify(
@@ -276,15 +256,13 @@ export async function checkIdleReadBudget(
           hiddenStreamCount,
           returnActivity,
           visibility,
-          browserErrors: activity.browserErrors,
+          ...diagnostics,
         },
         null,
         2,
       ) + '\n',
     );
     await testInfo.attach('read-counts', { contentType: 'application/json', path: counts });
-    expect(fixture.boundary.errors).toEqual([]);
-    expect(fixture.errors).toEqual([]);
     if (mode === 'candidate') {
       if (foreground === 'prompt') {
         expect(idle.starts).toBeLessThanOrEqual(60);
@@ -299,7 +277,7 @@ export async function checkIdleReadBudget(
       expect(returnActivity.totalByEndpoint[accountPath]).toBe(1);
       expect(returnActivity.totalByEndpoint[conversationStream]).toBe(1);
       const resumed = fixture.reads
-        .filter((path) => path.startsWith(`${conversationStream}?`))
+        .filter((path) => path.startsWith('/api/v2/agents/agt_contract/events?'))
         .at(-1);
       expect(new URLSearchParams(resumed?.split('?')[1]).get('after_cursor')).toBe(
         fixture.items.at(-1)?.cursor,
@@ -311,15 +289,11 @@ export async function checkIdleReadBudget(
     await testInfo.attach('read-check-diagnostic', {
       contentType: 'application/json',
       body: JSON.stringify({
-        requests: activity.between(0, performance.now()),
-        browserErrors: activity.browserErrors,
-        fixtureErrors: fixture.errors,
-        unsupportedPaths: fixture.boundary.unexpected,
+        requestCount: activity.between(0, performance.now()).starts,
+        ...activity.diagnostics(),
+        fixtureErrorCount: fixture.errors.length + fixture.boundary.errors.length,
+        unexpectedRequestCount: fixture.boundary.unexpected.length,
       }),
-    });
-    await testInfo.attach('conversation-at-failure', {
-      contentType: 'image/png',
-      body: await page.screenshot(),
     });
     throw error;
   } finally {

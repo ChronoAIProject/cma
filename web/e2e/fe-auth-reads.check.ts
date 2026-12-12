@@ -34,10 +34,11 @@ test.describe('layout and false-status regressions', () => {
     baseURL,
   }, info) => {
     await recordLayout(page);
-    const { close } = await routeSettledConversation(page, baseURL!);
+    const { close, activity } = await routeSettledConversation(page, baseURL!);
     const { ready, release } = heldResponse();
     await page.route('**/api/v1/agents/agt_contract/history', async (route) => {
       await ready;
+      activity.expectFailure(route, 503);
       await route.fulfill({
         status: 503,
         json: { code: 'history_export_unavailable', detail: 'Private upstream details' },
@@ -85,10 +86,11 @@ test.describe('layout and false-status regressions', () => {
     baseURL,
   }) => {
     await recordLayout(page);
-    const { close } = await routeSettledConversation(page, baseURL!);
+    const { close, activity } = await routeSettledConversation(page, baseURL!);
     const { ready, release } = heldResponse();
     await page.route('**/api/v1/resource-access/agent/agt_contract', async (route) => {
       await ready;
+      activity.expectFailure(route, 403);
       await route.fulfill({ status: 403, json: { detail: 'Private upstream details' } });
     });
     try {
@@ -118,7 +120,7 @@ test.describe('layout and false-status regressions', () => {
     baseURL,
   }) => {
     await recordLayout(page);
-    const { fixture, close } = await routeSettledConversation(page, baseURL!);
+    const { fixture, close, activity } = await routeSettledConversation(page, baseURL!);
     const initial = heldResponse();
     const detail = heldResponse();
     let accessStatus: 403 | 503 | undefined = 503;
@@ -127,6 +129,7 @@ test.describe('layout and false-status regressions', () => {
       accessReads += 1;
       await initial.ready;
       if (accessStatus === undefined) return route.fallback();
+      activity.expectFailure(route, accessStatus);
       await route.fulfill({ status: accessStatus, json: { detail: 'Private upstream details' } });
     });
     await page.route('**/api/v1/sandboxes/sbx_route', async (route) => {
@@ -184,7 +187,7 @@ test.describe('layout and false-status regressions', () => {
   });
 
   test('returns to the Sandbox through sign-in after a resource 401', async ({ page, baseURL }) => {
-    const { fixture, close } = await routeSettledConversation(page, baseURL!);
+    const { fixture, close, activity } = await routeSettledConversation(page, baseURL!);
     const sandboxPath = '/sandboxes/sbx_route';
     const access = heldResponse();
     let signedInAgain = false;
@@ -195,8 +198,10 @@ test.describe('layout and false-status regressions', () => {
       await route.fulfill({ status: 302, headers: { location: sandboxPath } });
     });
     await page.route('**/api/v1/resource-access/sandbox/sbx_route', async (route) => {
-      if (!signedInAgain)
+      if (!signedInAgain) {
+        activity.expectFailure(route, 401);
         return route.fulfill({ status: 401, json: { detail: 'Private upstream details' } });
+      }
       await access.ready;
       await route.fallback();
     });
@@ -420,15 +425,15 @@ test.describe('layout and false-status regressions', () => {
             expect(measured.falseTerminal, surface).toEqual([]);
           }
           await wait(Math.max(0, 15_000 - (performance.now() - started)));
-        } catch (error) {
-          await page.screenshot({ path: info.outputPath('layout-at-failure.png') });
-          throw error;
         } finally {
           resumeScope();
           resumeAccess();
           resumeConnection();
-          await close();
-          await context.close();
+          try {
+            await close();
+          } finally {
+            await context.close();
+          }
         }
         await info.attach('recording', { path: await video!.path(), contentType: 'video/webm' });
       });

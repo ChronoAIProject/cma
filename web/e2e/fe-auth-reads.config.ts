@@ -24,7 +24,8 @@ export default defineConfig({
     browserName: 'chromium',
     headless: true,
     viewport: { width: 1600, height: 1000 },
-    screenshot: 'only-on-failure',
+    trace: 'off',
+    screenshot: 'off',
     launchOptions: { executablePath: process.env.CMA_E2E_BROWSER_PATH },
   },
 });
