@@ -185,6 +185,14 @@ impl MongoSandboxStore {
         let paused = self
             .seed_retained_paused_sandbox("sbx-b4-paused-intent")
             .await;
+        // This fixture dispatches directly with the incumbent receiver.
+        crate::dependency_test_support::owner_epoch_contract::seed_owner_epoch(
+            &self.client,
+            &self.sandboxes.namespace().db,
+            &paused,
+            1,
+        )
+        .await;
         let admitted_at_ms = self
             .sandbox_phases("paused")
             .server_time_ms()
