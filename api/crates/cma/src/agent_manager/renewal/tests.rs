@@ -442,10 +442,13 @@ async fn receiver_failure_retains_its_phase_and_original_error() {
 
 #[tokio::test(start_paused = true)]
 async fn transient_member_heartbeat_outage_keeps_owners_until_membership_ends() {
-    // Ticks at 3, 6, 9 and 12 s precede the 15 s established membership.
-    // Three skips are survived when the 12 s heartbeat succeeds; after a
-    // fourth, the next tick falls at the lease end and always fails.
-    for unavailable in [3, 4] {
+    use layer2_core::agent_ownership::DEFAULT_LEASE_MS;
+
+    // The memory store uses the owner lease for membership. Let only the
+    // last pre-expiry heartbeat succeed, then refuse that heartbeat too.
+    let ticks = ((DEFAULT_LEASE_MS - 1) / HEARTBEAT_INTERVAL_MS) as usize;
+    let lease = Duration::from_millis(DEFAULT_LEASE_MS);
+    for unavailable in [ticks - 1, ticks] {
         let store = DelayedStore::new(Duration::from_millis(25));
         store
             .unavailable_heartbeats
@@ -458,18 +461,26 @@ async fn transient_member_heartbeat_outage_keeps_owners_until_membership_ends() 
             .unwrap();
         let started = Instant::now();
         let running = tokio::spawn(run(coordinator.clone(), |_| std::future::pending()));
-        if unavailable == 3 {
-            tokio::time::sleep(Duration::from_secs(30)).await;
+        if unavailable < ticks {
+            tokio::time::sleep(lease * 2).await;
             assert!(coordinator.is_ready());
             assert!(!*coordinator.failure_signal().borrow());
             assert!(owner.is_current());
             owner.run(store.check(&owner.token)).await.unwrap().unwrap();
             assert!(!running.is_finished());
             coordinator.stop_admission();
-            running.await.unwrap().unwrap();
+            tokio::time::timeout(lease, running)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
         } else {
-            let failure = running.await.unwrap().unwrap_err();
-            assert_eq!(started.elapsed(), Duration::from_secs(15));
+            let failure = tokio::time::timeout(lease * 2, running)
+                .await
+                .expect("membership expiry must stop the renewal loop")
+                .unwrap()
+                .unwrap_err();
+            assert_eq!(started.elapsed(), lease);
             assert_eq!(failure.phase, "ownership_maintenance");
             assert_eq!(failure.error, OwnershipError::Stale);
             assert!(*coordinator.failure_signal().borrow());
