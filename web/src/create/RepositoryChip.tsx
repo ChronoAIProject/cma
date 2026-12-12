@@ -6,6 +6,7 @@ import {
   IconGithub16,
   IconRepositoryOutline16,
 } from '../ui/icons';
+import styles from './TaskComposer.module.css';
 import { RepositoryDialog } from './RepositoryDialog';
 
 export function RepositoryChip({
@@ -35,8 +36,11 @@ export function RepositoryChip({
   return (
     <>
       {url || reference ? (
-        <div className="task-home__repo" data-retained={Boolean(unavailableReason) || undefined}>
-          <div className="task-home__repo-details">
+        <div
+          className={`task-home__repo ${styles.composerRepo}`}
+          data-retained={Boolean(unavailableReason) || undefined}
+        >
+          <div className={`task-home__repo-details ${styles.composerRepoDetails}`}>
             {unavailableReason ? (
               <span>{name || 'Repository'}</span>
             ) : (
@@ -49,12 +53,18 @@ export function RepositoryChip({
                 <span title={url}>{name || 'Repository'}</span>
               </Button>
             )}
-            <span className="task-home__ref" title={reference || 'default'}>
+            <span
+              className={`task-home__ref ${styles.composerRepoRef}`}
+              title={reference || 'default'}
+            >
               <IconBranchOutline16 />
               {reference || 'default'}
             </span>
             {unavailableReason ? (
-              <p className="task-home__repository-reason" id={reasonId}>
+              <p
+                className={`task-home__repository-reason ${styles.composerRepoReason}`}
+                id={reasonId}
+              >
                 {unavailableReason}
               </p>
             ) : null}
@@ -86,7 +96,12 @@ export function RepositoryChip({
             Add git repo
           </Button>
           {unavailableReason ? (
-            <p className={checking ? 'sr-only' : 'task-home__repository-reason'} id={reasonId}>
+            <p
+              className={
+                checking ? 'sr-only' : `task-home__repository-reason ${styles.composerRepoReason}`
+              }
+              id={reasonId}
+            >
               {unavailableReason}
             </p>
           ) : null}

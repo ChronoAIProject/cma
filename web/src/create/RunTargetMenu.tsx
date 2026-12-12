@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Button } from '../ui/Button';
+import styles from './TaskComposer.module.css';
 import { Menu } from '../ui/Menu';
 import { IconChevronDownOutline14, IconCloudOutline16 } from '../ui/icons';
 
@@ -38,7 +39,7 @@ export function RunTargetMenu({
       ]}
       anchor={
         <Button
-          placement="task-home__tool"
+          placement={styles.composerRunTarget}
           data-compact={compact || undefined}
           aria-label={label}
           title={label}

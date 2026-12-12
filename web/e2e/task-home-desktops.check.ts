@@ -19,7 +19,10 @@ for (const width of [1440, 390]) {
         baseURL,
       }, info) => {
         await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
-        await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+        await page.emulateMedia({
+          colorScheme: theme,
+          reducedMotion: outcome === 'ample' ? 'no-preference' : 'reduce',
+        });
         await page.addInitScript(
           ({ theme, selectors, draft }) => {
             localStorage.setItem('cma:appearance', theme);
@@ -120,11 +123,22 @@ for (const width of [1440, 390]) {
         // Keep capacity pending beyond the first visible frame to expose a late panel insertion.
         await page.waitForTimeout(700);
         const task = page.getByRole('textbox', { name: 'Your task' });
-        await expect
-          .soft(page.getByRole('status').filter({ hasText: 'Loading Home' }))
-          .toHaveCount(1, { timeout: 300 });
+        const loading = page.getByRole('status').filter({ hasText: 'Loading Home' });
+        await expect(loading).toHaveCount(1);
+        await expect(loading).toBeVisible();
+        await expect(loading).toHaveCSS('opacity', '1');
+        await expect(loading.locator('.skeleton')).toBeVisible();
+        if (width === 390) {
+          const masthead = page.locator('.frame__topbar');
+          await expect(masthead).toHaveCSS('height', '80px');
+          await expect(masthead.getByText('Home', { exact: true })).toBeVisible();
+          const entry = await masthead.getByRole('button', { name: 'New agent' }).boundingBox();
+          expect(entry!.x).toBeGreaterThanOrEqual(210);
+        }
         await expect.soft(task).toHaveCount(0, { timeout: 300 });
+        if (outcome === 'ample') await page.screenshot({ path: info.outputPath('loading.png') });
         release();
+        await expect(loading).toHaveCount(0);
         await expect(task).toHaveValue(capacityDraft);
         const panel = page.getByRole('region', { name: 'Sandbox capacity' });
         const start = page.getByRole('button', { name: 'Start task' });
@@ -163,6 +177,9 @@ for (const width of [1440, 390]) {
         expect.soft(measurement.cls).toBeLessThanOrEqual(0.01);
         expect.soft(measurement.drift).toBeLessThanOrEqual(1);
         expect(reads).toBe(1);
+        await page.screenshot({
+          path: info.outputPath(outcome === 'ample' ? 'ready.png' : `${outcome}.png`),
+        });
         if (outcome === 'error' || outcome === 'full') {
           await expect(panel.getByRole('button', { name: 'Environments' })).toBeEnabled();
           await panel

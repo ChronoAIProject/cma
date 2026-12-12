@@ -7,6 +7,7 @@ import { useBrandTheme } from '../brand/AgentMascot';
 import { ThemeButton } from '../theme/ThemeButton';
 import { NewAgentEntry, type NewAgentAction } from './HomeMasthead';
 import './Sidebar.css';
+import styles from './Sidebar.module.css';
 
 /** A service destination in the sidebar footer. */
 export interface SidebarLink {
@@ -124,7 +125,7 @@ export function Sidebar({
             <>
               <button
                 type="button"
-                className={`sidebar__new${newAgent.active ? ' sidebar__new--active' : ''}`}
+                className={`sidebar__new ${newAgent.active ? `sidebar__new--active ${styles.sidebarLegacyButtonActive}` : ''}`}
                 aria-label={newAgent.label ?? 'New agent'}
                 title={collapsed ? (newAgent.label ?? 'New agent') : undefined}
                 aria-disabled={newAgent.unavailableReason === undefined ? undefined : true}

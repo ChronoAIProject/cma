@@ -1,0 +1,21 @@
+.sidebarEntryButton {
+  justify-content: flex-start;
+  width: 100%;
+}
+
+.sidebarEntryButtonCollapsed {
+  justify-content: center;
+}
+
+.sidebarEntryReason {
+  min-height: 24px;
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xs-13);
+  overflow-wrap: anywhere;
+}
+
+.sidebarLegacyButtonActive {
+  border-color: var(--dsw-alias-border-l2);
+  border-inline-start-color: var(--dsw-alias-button-primary-fill);
+}

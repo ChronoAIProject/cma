@@ -1,6 +1,24 @@
 import { useId, type ReactNode, type RefObject } from 'react';
 import { Button } from '../ui/Button';
 import { IconArrowUpOutline16 } from '../ui/icons';
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { Skeleton } from '../ui/Skeleton';
+import styles from './TaskComposer.module.css';
+
+export function TaskComposerLoading() {
+  return (
+    <AsyncStatus
+      as="section"
+      live="polite"
+      className={`task-home ${styles.composerLoading}`}
+      data-task-home
+      data-overview
+    >
+      <p>Loading Home</p>
+      <Skeleton height={146} radius={18} />
+    </AsyncStatus>
+  );
+}
 
 export function TaskComposer({
   text,
@@ -65,18 +83,20 @@ export function TaskComposer({
         )}
         {capacity}
         <div
-          className="task-home__footer"
+          className={`task-home__footer ${styles.composerFooter}`}
           data-repository-controls={repositoryControls || undefined}
         >
           {children}
-          <span className="task-home__model">Default model</span>
+          <span className={`task-home__model ${styles.composerModel}`}>Default model</span>
           {template && onClearTemplate ? (
             <Button variant="ghost" placement="task-home__write" onClick={onClearTemplate}>
               Write a task without a template
             </Button>
           ) : null}
           {!template || canSubmit ? (
-            <span className="task-home__shortcut">{modifier} ↵ to run</span>
+            <span className={`task-home__shortcut ${styles.composerShortcut}`}>
+              {modifier} ↵ to run
+            </span>
           ) : null}
           <Button
             type="submit"

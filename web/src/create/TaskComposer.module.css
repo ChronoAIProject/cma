@@ -1,0 +1,77 @@
+.composerLoading p {
+  margin: 0;
+  font: var(--dsw-font-base-strong-16);
+  color: var(--dsw-alias-label-primary);
+}
+
+.composerModel,
+.composerShortcut,
+.composerRepoRef,
+.composerRepoReason {
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xs-13);
+}
+
+.composerFooter,
+.composerRepo,
+.composerRepoDetails {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.composerFooter {
+  flex-wrap: wrap;
+  min-height: 40px;
+}
+
+.composerRunTarget {
+  composes: task-home__tool from global;
+}
+
+.composerFooter > .composerRunTarget:first-child {
+  padding-inline-start: 0;
+}
+
+.composerRepo[data-retained] {
+  display: contents;
+}
+
+.composerRepo[data-retained] > .composerRepoDetails {
+  display: block;
+  order: -1;
+  flex: 0 0 100%;
+  overflow-wrap: anywhere;
+  font: var(--dsw-font-xs-13);
+}
+
+.composerRepo[data-retained] .composerRepoRef {
+  display: block;
+  max-width: none;
+  white-space: normal;
+}
+
+@media (max-width: 600px) {
+  .composerRunTarget[data-compact] > :not(:first-child) {
+    display: none;
+  }
+  .composerFooter[data-repository-controls] .composerRepo {
+    display: contents;
+  }
+  .composerFooter[data-repository-controls] .composerRepoDetails {
+    order: -1;
+    flex: 0 0 100%;
+  }
+}
+
+@media (max-width: 340px) {
+  .composerFooter:not([data-repository-controls]) {
+    column-gap: var(--space-1);
+  }
+  .composerFooter:not([data-repository-controls]) .composerRunTarget {
+    padding-inline-end: 0;
+  }
+  .composerFooter:not([data-repository-controls]) .composerRunTarget > svg {
+    display: none;
+  }
+}

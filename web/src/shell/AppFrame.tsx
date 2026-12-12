@@ -21,6 +21,7 @@ import { IconPanelLeftOutline16 } from '../ui/icons';
 import './AppFrame.css';
 import { usePlateFocus } from '../ui/plate';
 import { HomeMasthead, type NewAgentAction } from './HomeMasthead';
+import masthead from './HomeMasthead.module.css';
 
 /**
  * The page — the shared style contracts
@@ -269,6 +270,9 @@ export function AppFrame({
     }
   };
   const sidebarOwnsToggle = typeof sidebar === 'function';
+  const homeHeader = homeMasthead
+    ? `${masthead.mastheadHeader} ${homeAction ? masthead.mastheadHasAction : ''}`
+    : '';
   const renderedSidebar = sidebarOwnsToggle
     ? sidebar({
         collapsed: effectiveSidebarCollapsed,
@@ -390,12 +394,12 @@ export function AppFrame({
       </div>
       <div className="frame__center" inert={sidebarOverlay || detailsModal || undefined}>
         {phone && sidebarOwnsToggle ? (
-          <header className="frame__topbar">
+          <header className={`frame__topbar ${homeHeader}`}>
             {sidebarLocked ? null : (
               <button
                 ref={sidebarOpener}
                 type="button"
-                className="frame__menu"
+                className={`frame__menu ${homeMasthead ? masthead.mastheadMenu : ''}`}
                 aria-label="Show navigation"
                 aria-expanded={!effectiveSidebarCollapsed}
                 onClick={toggleSidebar}

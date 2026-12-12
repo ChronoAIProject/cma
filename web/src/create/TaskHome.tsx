@@ -4,7 +4,6 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { TaskHomeChecks, TaskHomeProps, TaskHomeWithCapacity } from './TaskHome.types';
 export type { TaskHomeProps } from './TaskHome.types';
 import { resourceScopeId } from '../data/sourceIdentity';
-import { RouteLoading } from '../routing/RouteBoundary';
 import { Button } from '../ui/Button';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { taskSubmission, submitTaskOnShortcut, taskTemplateForSubmission } from './taskSubmission';
@@ -18,7 +17,7 @@ import { useLifecycleTransport } from './lifecycleTransport';
 import { TaskCreationFailure, TaskCreationStatus, TaskQuotaNotice } from './TaskCreationStatus';
 import { TaskHomeLayout } from './TaskHomeLayout';
 import { TaskTemplatePanel } from './TaskTemplatePanel';
-import { TaskComposer } from './TaskComposer';
+import { TaskComposer, TaskComposerLoading } from './TaskComposer';
 import { RunTargetMenu } from './RunTargetMenu';
 import { RepositoryChip } from './RepositoryChip';
 import { RepositoryPreparationHelp } from './RepositoryPreparationHelp';
@@ -38,6 +37,7 @@ import './AgentLifecycleCard.css';
 import './TaskHome.css';
 import './TaskStartLayout.css';
 import './TaskFeedback.css';
+import styles from './TaskHome.module.css';
 const recoverTask = { label: 'Recover original task', kind: 'recover' } as const;
 const continueTask = { label: 'Continue original task', kind: 'recover' } as const;
 const retryTaskStatus = { label: 'Retry task status', kind: 'status' } as const;
@@ -53,7 +53,7 @@ function TaskHomeScope(props: TaskHomeProps) {
     (props.initialReadsPending || (!capacity.value && !capacity.error));
   const [visible, setVisible] = useState(!pending);
   if (!visible && !pending) setVisible(true);
-  if (!visible) return <RouteLoading label="Loading Home" />;
+  if (!visible) return <TaskComposerLoading />;
   return props.checks ? (
     <TaskHomeContent {...props} checks={props.checks} capacity={capacity} />
   ) : (
@@ -251,6 +251,7 @@ function TaskHomeContent({
       {templateDraft.feedback}
       {!intent ? (
         <form
+          className={styles.form}
           ref={form}
           noValidate
           onKeyDown={submitTaskOnShortcut}
