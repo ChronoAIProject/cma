@@ -1,6 +1,27 @@
 {
   "entries": [
     {
+      "id": "release:CMA_RELEASE_APP_ID",
+      "key": "CMA_RELEASE_APP_ID",
+      "service": "release",
+      "kind": "policy",
+      "default": {"dependent_rule": "workflow_expression"},
+      "definition": {"path": ".github/workflows/staging-cd.yml", "symbol": "allocate"},
+      "read_sites": [{"path": ".github/workflows/staging-cd.yml", "symbol": "allocate"}, {"path": ".github/workflows/staging-release.yml", "symbol": "finalize"}, {"path": ".github/workflows/verify-release-tag-credential.yml", "symbol": "probe"}],
+      "owner_role": "release",
+      "lifecycle": "release",
+      "supported_environments": ["staging"],
+      "restart": "none",
+      "allowed_values": null,
+      "dependencies": [],
+      "rollback_class": "restore_input",
+      "issues": [],
+      "expiry_policy": "not_supported",
+      "exposure": "protected",
+      "read_contract": {"origin": "workflow", "default_sources": [], "boundary": "release"},
+      "status": "active"
+    },
+    {
       "id": "release:CMA_RUNTIME_POINTER_STAGING_QUALIFICATION",
       "key": "CMA_RUNTIME_POINTER_STAGING_QUALIFICATION",
       "service": "release",
