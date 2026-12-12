@@ -39,7 +39,12 @@ impl ResourceCommandExecution {
             ))?;
             authority = authority.with_source_guard(source);
         }
-        self.inspect_target(&authority, command).await?;
+        if authority
+            .interrupt_readiness_target(&command.receipt.envelope)
+            .is_none_or(|(agent, parent)| inspect_lineage_target(agent, parent, command).is_err())
+        {
+            self.inspect_target(&authority, command).await?;
+        }
         Ok(authority)
     }
 

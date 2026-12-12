@@ -340,3 +340,60 @@ async fn control_observation_is_safe_current_history_and_not_operation_authority
         Err(CommandAdmissionError::Ledger(CommandLedgerError::NotFound))
     ));
 }
+
+#[tokio::test]
+async fn interrupt_readiness_is_scoped_to_the_selected_command_before_claim() {
+    let (store, service, authority, target) = fixture().await;
+    let caller = context("owner");
+    let accepted = service
+        .interrupt_with_message(
+            &caller,
+            "selected-credential",
+            CommandSubmissionSource::Api,
+            InterruptingMessageSubmission {
+                agent_id: target.agent_id.clone(),
+                target: target.target.clone(),
+                expected_agent_revision: target.expected_agent_revision,
+                text: "replacement".into(),
+                idempotency_key: "readiness".into(),
+            },
+        )
+        .await
+        .unwrap();
+    let control = store
+        .get_command(&accepted.control.receipt.command_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let replacement = store
+        .get_command(&accepted.response.receipt.command_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let access = ResourceAccessService::new(store.clone(), authority);
+    let proof = access
+        .authorize_personal_command_execution(&caller.caller, &control.receipt.envelope)
+        .await
+        .unwrap();
+    let (agent, parent) = proof
+        .interrupt_readiness_target(&control.receipt.envelope)
+        .expect("the issued authorization already observed the selected Agent");
+    assert_eq!(agent.id, target.agent_id);
+    assert_eq!(
+        agent.conversation.active_turn,
+        Some(target.target.turn_sequence)
+    );
+    assert_eq!(agent.sandbox_id, parent.id);
+    let mut other = control.receipt.envelope.clone();
+    other.command_id = crate::ids::AgentCommandId::generate();
+    assert!(proof.interrupt_readiness_target(&other).is_none());
+    assert!(access
+        .authorize_personal_command_execution(&caller.caller, &replacement.receipt.envelope)
+        .await
+        .unwrap()
+        .interrupt_readiness_target(&replacement.receipt.envelope)
+        .is_none());
+
+    share(&store, None).await;
+    assert!(proof.current_snapshot().await.is_err());
+}

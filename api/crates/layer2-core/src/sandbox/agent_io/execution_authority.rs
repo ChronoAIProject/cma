@@ -170,6 +170,23 @@ impl CommandExecutionAuthorization {
         self.fence.clone()
     }
 
+    /// The issuing read can establish provisional Interrupt readiness. Claiming,
+    /// binding and writing still check their own current authority and target.
+    pub fn interrupt_readiness_target(
+        &self,
+        envelope: &AgentCommandEnvelope,
+    ) -> Option<(&crate::sandbox::Agent, &crate::sandbox::Sandbox)> {
+        if !matches!(envelope.command, super::AgentCommand::Interrupt)
+            || envelope.continuation.is_some()
+            || self.source_guard.is_some()
+            || self.fence.require_envelope(envelope).is_err()
+        {
+            return None;
+        }
+        let lineage = &self.fence.authorized.snapshot.lineage;
+        Some((lineage.agent.as_ref()?, &lineage.sandbox))
+    }
+
     pub async fn current_snapshot(&self) -> Result<ResourceAccessSnapshot, ResourceAccessError> {
         self.fence.require_current()?;
         self.require_source_guard()?;
