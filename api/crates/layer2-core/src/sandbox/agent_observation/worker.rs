@@ -165,6 +165,14 @@ async fn release(service: &AgentObservationService, cohort: Vec<Fence>) {
                         .and_then(|id| lane.subscribers.get_mut(&id))
                 })
             {
+                // A release recheck must not turn a prior denial into loss of
+                // shared custody merely because this subscriber has ended.
+                if subscriber.terminal {
+                    if let Some(Err(first)) = subscriber.notice.borrow().as_ref() {
+                        let _ = request.reply.send(Err(first.clone()));
+                        continue;
+                    }
+                }
                 subscriber.terminal = true;
                 subscriber.notice.send_replace(Some(Err(error.clone())));
             }
