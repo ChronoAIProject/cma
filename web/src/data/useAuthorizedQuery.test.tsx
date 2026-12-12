@@ -45,6 +45,40 @@ it.each([false, true])(
   },
 );
 
+it('keeps a confirmed refusal in both subscribers while a shared retry is pending', async () => {
+  let grantRetry!: (result: { value: string }) => void;
+  const read = vi
+    .fn<(signal: AbortSignal) => Promise<{ value: string }>>()
+    .mockRejectedValueOnce(new ApiError(403, 'Access refused'))
+    .mockImplementationOnce(() => new Promise((resolve) => (grantRetry = resolve)));
+  const client = new QueryClient();
+  const wrapper = provider(client);
+  const mount = () => renderHook(() => useAuthorizedQuery({ identity, key, read }), { wrapper });
+  const first = mount();
+  const second = mount();
+  const refusal = { status: 'error', httpStatus: 403 };
+  try {
+    await act(async () => {});
+    expect(read).toHaveBeenCalledOnce();
+    expect(first.result.current.state).toMatchObject(refusal);
+    expect(second.result.current.state).toMatchObject(refusal);
+    await act(async () => first.result.current.reload());
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(first.result.current.state).toMatchObject(refusal);
+    expect(second.result.current.state).toMatchObject(refusal);
+    expect(first.result.current.retrying).toBe(true);
+    expect(second.result.current.retrying).toBe(true);
+    await act(async () => grantRetry({ value: 'verified' }));
+    expect(first.result.current.state).toEqual({ status: 'ready', value: 'verified' });
+    expect(second.result.current.state).toEqual({ status: 'ready', value: 'verified' });
+    expect(read).toHaveBeenCalledTimes(2);
+  } finally {
+    first.unmount();
+    second.unmount();
+    client.clear();
+  }
+});
+
 it('withdraws a cached page immediately and discards a predecessor after a confirmed refusal', async () => {
   const read = vi
     .fn<(signal: AbortSignal) => Promise<{ value: string }>>()

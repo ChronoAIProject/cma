@@ -78,9 +78,7 @@ export interface ReadSubscription<T> {
   dispose(): void;
 }
 
-export function useReadRuntime() {
-  return queryReadRuntime(useResourceQueryClient()!);
-}
+export const useReadRuntime = () => queryReadRuntime(useResourceQueryClient()!);
 
 interface RecoveryPlan {
   readonly next?: number;
@@ -154,6 +152,7 @@ function ready<T>(sample: Sample<T>, refreshing = false): ReadObservation<T> {
 }
 
 const expired = <T>(result: ReadResult<T>) => (result.validUntil ?? Infinity) <= Date.now();
+const retryRefusalsByQuery = new WeakMap<object, ApiError>();
 
 function describeError<T>(
   state: QueryState<Sample<T>, Error> | undefined,
@@ -287,7 +286,8 @@ export function watchRead<T>(
   const snapshot = (): ReadObservation<T> => {
     if (!descriptor.enabled || !authority.canRead()) return { kind: 'pending' };
     const current = observer.getCurrentResult();
-    if (current.isFetching && rechecking) return { kind: 'pending', rechecking };
+    const refusal = current.isFetching && retryRefusalsByQuery.get(observer.getCurrentQuery());
+    if (refusal) return { kind: 'pending', rechecking: refusal };
     const error = failure();
     if (error) return error;
     return current.data && !expired(current.data.result)
@@ -308,14 +308,13 @@ export function watchRead<T>(
       pending = undefined;
       return;
     }
+    const query = observer.getCurrentQuery();
+    const { data, dataUpdatedAt } = query.state;
     const result = recovery();
     let hintAt = pending === 'event' && result?.kind === 'pending' ? result.hintAt : undefined;
-    if (pending === 'event' && descriptor.resourceClass === 'accessRequests') {
-      const current = observer.getCurrentResult();
-      if (current.data) {
-        const interval = readInterval(descriptor, ready(current.data), current.data.unchanged);
-        if (interval !== false) hintAt = current.dataUpdatedAt + interval;
-      }
+    if (pending === 'event' && descriptor.resourceClass === 'accessRequests' && data) {
+      const interval = readInterval(descriptor, ready(data), data.unchanged);
+      if (interval !== false) hintAt = dataUpdatedAt + interval;
     }
     const due = Math.max(hintAt ?? 0, floor());
     if (due > Date.now()) {
@@ -324,8 +323,12 @@ export function watchRead<T>(
     }
     rechecking = pending === 'user' ? denied() : undefined;
     pending = undefined;
-    if (permitted())
-      void observer.refetch({ cancelRefetch: false }).finally(() => (rechecking = undefined));
+    if (!permitted()) return;
+    if (rechecking) retryRefusalsByQuery.set(query, rechecking);
+    void observer.refetch({ cancelRefetch: false }).finally(() => {
+      retryRefusalsByQuery.delete(query);
+      rechecking = undefined;
+    });
   };
   const wake = () => {
     const plan = recovery();
@@ -381,16 +384,13 @@ export function watchRead<T>(
       disposed = true;
       clearTimeout(timer);
       unsubscribe();
+      const { forgetOnDispose } = descriptor;
+      const query = observer.getCurrentQuery();
       if (
-        (typeof descriptor.forgetOnDispose === 'function'
-          ? descriptor.forgetOnDispose()
-          : descriptor.forgetOnDispose) &&
-        runtime.queryClient
-          .getQueryCache()
-          .find({ queryKey: options.queryKey, exact: true })
-          ?.getObserversCount() === 0
+        (typeof forgetOnDispose === 'function' ? forgetOnDispose() : forgetOnDispose) &&
+        query.getObserversCount() === 0
       )
-        runtime.queryClient.removeQueries({ queryKey: options.queryKey, exact: true });
+        runtime.queryClient.getQueryCache().remove(query);
       release();
     },
   };
