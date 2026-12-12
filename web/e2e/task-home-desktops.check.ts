@@ -84,16 +84,17 @@ for (const width of [1440, 320]) {
     await expect(browser).toHaveCount(0);
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Start task', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Recover original task' })).toBeEnabled();
+    const recover = page.getByRole('button', { name: 'Recover original task' });
+    await expect(recover).toBeEnabled();
     await page.reload();
-    await page.getByRole('button', { name: /^Cloud computer/ }).click();
-    await expect(machine).toBeChecked();
-    await expect(machine).toBeDisabled();
+    await page.getByText('Setup details', { exact: true }).click();
+    const environment = page.getByLabel('Requested environment');
+    await expect(environment.getByText('Shared desktop', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Cloud computer/ })).toHaveCount(0);
+    await expect(machine).toHaveCount(0);
     await expect(browser).toHaveCount(0);
-
     expect(writes).toHaveLength(1);
-    await page.keyboard.press('Escape');
-    await page.getByRole('button', { name: 'Recover original task' }).click();
+    await recover.click();
     await expect.poll(() => writes.length).toBe(2);
     expect(writes[1]).toEqual(writes[0]);
     expect(writes[0]).toEqual({
