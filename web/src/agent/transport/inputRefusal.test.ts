@@ -124,16 +124,14 @@ it('preserves legacy custody with input refusal recovery switched off', async ()
 });
 
 it.each(['rate_limited', 'agent_command_queue_full'])(
-  'retries the original guarded message only on an explicit action after %s',
+  'retries the original message only on an explicit action after %s',
   async (code) => {
     feature.enabled = false;
     const h = await setup();
     const onAccepted = vi.fn();
     h.post.mockResolvedValueOnce(refusal(code)).mockResolvedValueOnce(accepted());
     h.inputReceipt.mockImplementation(async () => json(null));
-    await expect(
-      h.session.send('draft', onAccepted, undefined, undefined, undefined, undefined, () => 3),
-    ).rejects.toThrow();
+    await expect(h.session.send('draft', onAccepted)).rejects.toThrow();
     const reopened = await h.open();
     const deadline = reopened.pending().inputRetryAt!;
     expect(deadline).toBeGreaterThan(Date.now());
@@ -149,7 +147,7 @@ it.each(['rate_limited', 'agent_command_queue_full'])(
       const retry = h.post.mock.calls[1]![0];
       expect(key(retry)).toBe(key(first));
       expect(retry?.body).toBe(first?.body);
-      expect(JSON.parse(String(retry?.body)).after_turn_sequence).toBe(3);
+      expect(JSON.parse(String(retry?.body))).toEqual({ input: 'draft', stream: true });
       expect(onAccepted).toHaveBeenCalledOnce();
     } finally {
       now.mockRestore();

@@ -1,4 +1,5 @@
 import { ApiError } from '@cma/client';
+import { isModelBudgetRefusal } from '../../vocabulary/limits';
 import type { AgentResourceState } from '../controllerTypes';
 import type { ConversationState } from '../model';
 import type { AgentV2Session } from './client';
@@ -72,7 +73,7 @@ async function submitV2InterruptionAttempt(
       session.journal.interruption.refused(intent.key);
       return submitV2InterruptionAttempt(session, target, text, retryKey(), recovery, false);
     }
-    if (isDefinitiveRefusal(error)) session.journal.interruption.refused(intent.key);
+    if (isInterruptionRefusal(error)) session.journal.interruption.refused(intent.key);
     throw error;
   }
 }
@@ -135,7 +136,7 @@ export async function recoverV2Interruption(session: AgentV2Session, signal: Abo
     try {
       await send(session, intent, recovery);
     } catch (error) {
-      if (isDefinitiveRefusal(error)) session.journal.interruption.refused(intent.key);
+      if (isInterruptionRefusal(error)) session.journal.interruption.refused(intent.key);
       throw error;
     }
   });
@@ -147,12 +148,16 @@ function retryKey(): string {
     : `interrupt-retry-${String(Date.now())}-${String(Math.random()).slice(2)}`;
 }
 
-function isDefinitiveRefusal(error: unknown): error is ApiError {
+/** Only a definitive refusal of the pair can free the draft and its retained key. */
+export function isInterruptionRefusal(error: unknown): boolean {
   return (
     error instanceof ApiError &&
     ((error.status === 409 && error.code === 'response_interrupt_not_admitted') ||
       (error.status === 422 &&
-        ['invalid_interrupt_request', 'capability_unsupported'].includes(error.code ?? '')))
+        ['invalid_interrupt_request', 'invalid_control_request', 'capability_unsupported'].includes(
+          error.code ?? '',
+        )) ||
+      isModelBudgetRefusal(error))
   );
 }
 

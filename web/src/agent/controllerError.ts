@@ -2,6 +2,7 @@ import type { AgentResourceState } from './controllerTypes';
 import { transientReadFailure } from './loadAgent';
 import { ApiError } from '@cma/client';
 import { IdentityChangedError, isIdentityChanged } from './transport/identity';
+import { isInterruptionRefusal } from './transport/interruption';
 import { approvalBaselineMessage } from './transport/approvalBaseline';
 import { isModelBudgetRefusal, limitMessage } from '../vocabulary/limits';
 import { readableError } from '../vocabulary/errors';
@@ -101,22 +102,17 @@ export function isLegacySuggestionRefusal(error: unknown): error is ApiError {
 }
 
 export function isV2InputRefusal(error: unknown, interrupting: boolean): boolean {
+  if (interrupting && isInterruptionRefusal(error)) return true;
   return (
     error instanceof ApiError &&
     ((error.status === 422 &&
-      ([
-        'invalid_response_input',
-        'invalid_answer_context',
-        'invalid_control_request',
-        'invalid_interrupt_request',
-      ].includes(error.code ?? '') ||
-        (interrupting && error.code === 'capability_unsupported'))) ||
+      ['invalid_response_input', 'invalid_answer_context', 'invalid_control_request'].includes(
+        error.code ?? '',
+      )) ||
       (error.status === 409 &&
-        [
-          'response_control_not_admitted',
-          'response_interrupt_not_admitted',
-          'agent_command_not_admissible',
-        ].includes(error.code ?? '')) ||
+        ['response_control_not_admitted', 'agent_command_not_admissible'].includes(
+          error.code ?? '',
+        )) ||
       isModelBudgetRefusal(error))
   );
 }
