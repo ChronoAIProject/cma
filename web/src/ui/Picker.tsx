@@ -19,13 +19,12 @@ import {
   type Ref,
 } from 'react';
 import { AsyncStatus } from './AsyncStatus';
-import type { ButtonSize } from './Button';
+import { buttonClassName, type ButtonSize } from './Button';
 import { IconCheckOutline16, IconChevronDownOutline14 } from './icons';
 import { PickerPopup } from './PickerPopup';
 import { usePresenceExiting } from './Presence';
 import { focusElement } from './focus/focusElement';
 import type { FieldBinding } from './forms/FormField';
-import './Button.css';
 import './Input.css';
 import './OverlayMotion.css';
 import './Picker.css';
@@ -179,7 +178,7 @@ export function Picker<Value extends string>({
             title={`${label}: ${visibleValue ?? value}`}
           />
         )}
-        className={`button button--outline button--${size ?? 'md'} picker__anchor`}
+        className={buttonClassName('outline', size ?? 'md', false, 'picker__anchor')}
       >
         <Value className="picker__value">{visibleValue ?? ''}</Value>
         <IconChevronDownOutline14 className="picker__caret" />

@@ -2,7 +2,7 @@ import { useContext, useEffect, useState, type Ref } from 'react';
 import { signInPath } from '../../auth/nyxid';
 import { classifyReturnTarget } from '../../auth/returnTarget';
 import { Alert } from '../../ui/Alert';
-import { Button } from '../../ui/Button';
+import { Button, buttonClassName } from '../../ui/Button';
 import type { MetricsFailure } from './failure';
 import { UsageReportOwnerContext } from './reportOwner';
 import { retainUsageSelectionForSignIn } from '../../state/usageSelection';
@@ -38,7 +38,7 @@ export function MetricsNotice({
         <p>{failure.message}</p>
         <a
           ref={signInLinkRef}
-          className="button button--outline button--sm"
+          className={buttonClassName('outline', 'sm')}
           href={signInPath(destination.kind === 'reject' ? undefined : destination.target)}
           onClick={() => retainUsageSelectionForSignIn(principal)}
         >

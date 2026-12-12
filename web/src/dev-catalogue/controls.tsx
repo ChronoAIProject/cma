@@ -1,6 +1,8 @@
+import styles from './catalogue.module.css';
 import { useId, useState } from 'react';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button, type ButtonVariant } from '../ui/Button';
+import { Checkbox } from '../ui/Checkbox';
 import { Form } from '../ui/Form';
 import { Input } from '../ui/Input';
 import { Picker } from '../ui/Picker';
@@ -11,6 +13,22 @@ import { fieldState } from '../ui/forms/fieldBinding';
 import { IconPlusOutline16, IconSearchOutline16 } from '../ui/icons';
 import { Sample, type Example } from './example';
 import { ActionExamples, RecipientExamples } from './asyncExamples';
+
+function CheckboxExample() {
+  const [checked, setChecked] = useState(false);
+  return (
+    <div>
+      <Checkbox
+        label="Enable updates"
+        checked={checked}
+        onChange={setChecked}
+        aria-invalid={!checked || undefined}
+        aria-describedby={checked ? undefined : 'sample-checkbox-error'}
+      />
+      {checked ? null : <p id="sample-checkbox-error">Confirm to continue</p>}
+    </div>
+  );
+}
 
 const buttonVariants: readonly ButtonVariant[] = ['ghost', 'outline', 'danger'];
 const options = [
@@ -143,7 +161,7 @@ export const controlExamples: readonly Example[] = [
           ))}
         </Sample>
         <Sample state="Toolbar">
-          <div className="catalogue-toolbar">
+          <div className={styles['catalogue-toolbar']}>
             <Button variant="toolbar">toolbar</Button>
           </div>
         </Sample>
@@ -152,6 +170,20 @@ export const controlExamples: readonly Example[] = [
             Add item
           </Button>
           <Button size="sm" variant="outline" icon={<IconPlusOutline16 />} aria-label="Add" />
+        </Sample>
+        <Sample state="Responsive size">
+          <Button size="responsive" variant="primary">
+            Continue
+          </Button>
+          <Button
+            size="responsive"
+            variant="outline"
+            icon={<IconPlusOutline16 />}
+            aria-label="Add item"
+          />
+          <Button size="responsive" disabled>
+            Unavailable
+          </Button>
         </Sample>
         <Sample state="Disabled and loading">
           <Button variant="primary" disabled>
@@ -194,19 +226,7 @@ export const controlExamples: readonly Example[] = [
             defaultValue="Sample name"
           />
         </FieldFrame>
-        <FieldFrame
-          id="sample-checkbox"
-          label="Enable updates"
-          layout="checkbox"
-          error="Confirm to continue"
-        >
-          <input
-            id="sample-checkbox"
-            type="checkbox"
-            aria-invalid
-            aria-describedby="sample-checkbox-error"
-          />
-        </FieldFrame>
+        <CheckboxExample />
       </Sample>
     ),
   },

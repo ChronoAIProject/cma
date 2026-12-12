@@ -1,5 +1,9 @@
 import type { MouseEvent, ReactNode, Ref } from 'react';
-import './PageHeader.css';
+import styles from './PageHeader.module.css';
+
+function headerClass(name: string) {
+  return `${name} ${styles[name]}`;
+}
 
 /** One step of the breadcrumb. Without an href it is plain text. */
 export interface Crumb {
@@ -55,11 +59,11 @@ export function PageHeader({
 }) {
   return (
     <header
-      className={['page-header', placement ?? ''].filter(Boolean).join(' ')}
+      className={[headerClass('page-header'), placement ?? ''].filter(Boolean).join(' ')}
       data-wrap-identity={wrapIdentity || undefined}
     >
       {breadcrumb.length === 0 ? null : (
-        <nav className="page-header__crumbs" aria-label="Breadcrumb">
+        <nav className={headerClass('page-header__crumbs')} aria-label="Breadcrumb">
           <ol>
             {breadcrumb.map((crumb, index) => {
               const last = index === breadcrumb.length - 1;
@@ -88,21 +92,30 @@ export function PageHeader({
           </ol>
         </nav>
       )}
-      <div className="page-header__row">
-        <div className="page-header__heading">
-          <div className="page-header__titleline">
-            <h1 className="page-header__title" ref={headingRef} id={headingId} tabIndex={-1}>
+      <div className={headerClass('page-header__row')}>
+        <div className={headerClass('page-header__heading')}>
+          <div className={headerClass('page-header__titleline')}>
+            <h1
+              className={headerClass('page-header__title')}
+              ref={headingRef}
+              id={headingId}
+              tabIndex={-1}
+            >
               {title}
             </h1>
-            {badge === undefined ? null : <span className="page-header__badge">{badge}</span>}
-            {meta === undefined ? null : <span className="page-header__meta">{meta}</span>}
+            {badge === undefined ? null : (
+              <span className={headerClass('page-header__badge')}>{badge}</span>
+            )}
+            {meta === undefined ? null : (
+              <span className={headerClass('page-header__meta')}>{meta}</span>
+            )}
           </div>
           {description === undefined || description === null ? null : (
-            <div className="page-header__description">{description}</div>
+            <div className={headerClass('page-header__description')}>{description}</div>
           )}
         </div>
         {actions === undefined || actions === null ? null : (
-          <div className="page-header__actions">{actions}</div>
+          <div className={headerClass('page-header__actions')}>{actions}</div>
         )}
       </div>
       {children}

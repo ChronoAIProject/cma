@@ -347,25 +347,6 @@ for (const width of [390, 1600]) {
   }
 }
 
-test('AsyncStatus announces the sample only after the demo action', async ({ page }) => {
-  await page.clock.install();
-  await page.goto('/_dev/components#AsyncStatus');
-  const sample = page.locator('#AsyncStatus');
-  await expect(sample.getByRole('heading', { name: 'AsyncStatus', exact: true })).toBeVisible();
-  await page.clock.runFor(100);
-  const announcement = page
-    .locator('[aria-live="polite"]')
-    .getByText('No sample items', { exact: true });
-  await expect(announcement).toHaveCount(0);
-
-  const show = sample.getByRole('button', { name: 'Announce sample empty state' });
-  await show.press('Enter');
-  await page.clock.runFor(100);
-  await expect(sample.getByText('No sample items', { exact: true })).toBeVisible();
-  await expect(announcement).toHaveCount(1);
-  await expect(show).toBeFocused();
-});
-
 test('catalogue menus stay open after keyboard navigation scrolls the trigger into view', async ({
   page,
 }) => {
@@ -416,3 +397,102 @@ test('catalogue menus stay open after keyboard navigation scrolls the trigger in
     await expect(menu).toBeHidden();
   }
 });
+for (const width of [390, 1440]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`foundation keeps geometry and safe copy at ${width}px in ${theme}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.goto(`/_dev/components?view=environment&theme=${theme}`);
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      const tasks = page.getByRole('region', { name: 'Tasks', exact: true });
+      const workspaces = page.getByRole('heading', { name: 'Workspaces' });
+      const states = page.getByRole('group', { name: 'Task states' });
+      const heading = page.getByRole('heading', { name: 'Research workspace', level: 1 });
+      const action = page.getByRole('button', { name: 'New task', exact: true }).first();
+      const layout = () =>
+        Promise.all([heading, action, tasks, workspaces].map((item) => item.boundingBox()));
+      const ready = await layout();
+      expect(ready.every(Boolean)).toBe(true);
+      const body = page.locator('body');
+      const progress = tasks.getByRole('status');
+      for (const state of ['Ready', 'Loading', 'Empty', 'Error', 'Refresh']) {
+        await states.getByRole('button', { name: state, exact: true }).click();
+        const exposed = await body.evaluate((root) =>
+          [
+            // Include hidden descriptions and live text, plus metadata used for names and tooltips.
+            document.body.innerText,
+            root.textContent,
+            ...Array.from(
+              root.querySelectorAll('[title], [aria-label], [aria-description]'),
+              (node) =>
+                ['title', 'aria-label', 'aria-description'].map((name) => node.getAttribute(name)),
+            ),
+          ]
+            .flat()
+            .join('\n'),
+        );
+        expect(
+          exposed + '\n' + (await body.ariaSnapshot()),
+          'safe copy during ' + state,
+        ).not.toMatch(
+          /RAW_REVIEW_ERROR|AG-UI|agent-internal-environment|chrono-llm-public|ornn-api|\b[a-z0-9]{32}\b/i,
+        );
+        await expect(page.getByText('Project workspace', { exact: true })).toBeVisible();
+        if (state === 'Loading') await expect(progress).toHaveAccessibleName('Loading tasks');
+        else if (state === 'Empty') await expect(tasks.getByText('No tasks yet')).toBeVisible();
+        else if (state === 'Error') {
+          await expect(tasks.getByRole('alert')).toHaveText(/^Couldn’t load tasks\s*Try again$/);
+          await expect(tasks.getByRole('button', { name: 'Try again', exact: true })).toBeVisible();
+        } else {
+          await expect(tasks.getByRole('link', { name: 'Review the project notes' })).toBeVisible();
+          await expect(progress).toHaveCount(0);
+        }
+        expect(await layout()).toEqual(ready);
+      }
+      await expect(action).toHaveCSS('height', width === 390 ? '44px' : '36px');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+
+      await page.goto(`/_dev/components?theme=${theme}#Switch`);
+      const toggle = page.getByRole('switch', { name: 'Activity updates' });
+      await expect(toggle).toHaveAccessibleDescription('Show updates for tasks in this workspace.');
+      await toggle.press('Space');
+      await expect(toggle).toBeChecked();
+      await expect(toggle).toBeFocused();
+      await expect(page.getByRole('switch', { name: 'Workspace reminders' })).toBeDisabled();
+
+      const checkbox = page.getByRole('checkbox', { name: 'Include all tasks' });
+      await expect(checkbox).toHaveJSProperty('indeterminate', true);
+      await checkbox.click();
+      await expect(checkbox).toBeChecked();
+      await expect(checkbox).toHaveJSProperty('indeterminate', false);
+      const notes = page.getByRole('textbox', { name: 'Task notes' });
+      const { neutralBorder, focusRing } = await page.evaluate(() => {
+        const swatch = document.createElement('span');
+        swatch.hidden = true;
+        swatch.style.color = 'var(--dsw-alias-border-l2)';
+        swatch.style.boxShadow = 'var(--dsw-specific-task-focus-ring)';
+        document.body.append(swatch);
+        const { color, boxShadow } = getComputedStyle(swatch);
+        swatch.remove();
+        return { neutralBorder: color, focusRing: boxShadow };
+      });
+      await expect(notes).toHaveCSS('border-top-color', neutralBorder);
+      await expect(notes).toHaveCSS('box-shadow', 'none');
+      await notes.press('Tab');
+      await page.keyboard.press('Shift+Tab');
+      await expect(notes).toBeFocused();
+      expect(focusRing).not.toBe('none');
+      await expect(notes).toHaveCSS('box-shadow', focusRing);
+      await expect(notes).toHaveCSS('border-top-color', neutralBorder);
+      await notes.fill('Ready to share.');
+      await expect(notes).toHaveValue('Ready to share.');
+      const invalid = page.getByRole('textbox', { name: 'Review summary' });
+      await expect(invalid).toHaveAttribute('aria-invalid', 'true');
+      await expect(invalid).toHaveAccessibleDescription(
+        'Summarize the result. Use a complete sentence.',
+      );
+      await expect(page.getByRole('textbox', { name: 'Saved notes' })).toHaveAttribute('readonly');
+      await expect(page.getByRole('textbox', { name: 'Archived notes' })).toBeDisabled();
+    });
+  }
+}

@@ -1,3 +1,4 @@
+import { buttonClassName } from './Button';
 import { useEffect, useRef, useState } from 'react';
 import { createRequestCancellation } from '@cma/client';
 import { AsyncStatus } from './AsyncStatus';
@@ -79,7 +80,7 @@ export function ShareRecipientSearch<Person extends Identity>({
                 {identity(person)}
                 <div
                   aria-disabled={selected || undefined}
-                  className="button button--ghost button--sm"
+                  className={buttonClassName('ghost', 'sm')}
                   style={
                     focused ? { background: 'var(--dsw-alias-interactive-bg-hover)' } : undefined
                   }

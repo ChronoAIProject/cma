@@ -19,20 +19,10 @@ import { Picker } from './Picker';
 const SRC = resolve(process.cwd(), 'src');
 
 describe('the control heights', () => {
-  it('gives the button two heights and no third', () => {
-    /*
-     * §12 gives the control 40px and 32px. A third height added here is a
-     * third height everything can then reach for, which is how a row ends up
-     * with three controls on two baselines — and it is invisible in a diff
-     * that only adds a modifier.
-     *
-     * Checked on Button.css alone, deliberately. A surface that genuinely
-     * needs its own proportions declares them in its own sheet, where the
-     * decision is local and visible, rather than by widening the shared set.
-     */
-    const css = readFileSync(join(SRC, 'ui', 'Button.css'), 'utf8');
+  it('keeps the legacy button sizes and adds a shared responsive size', () => {
+    const css = readFileSync(join(SRC, 'ui', 'Button.module.css'), 'utf8');
     const heights = [...css.matchAll(/^\s*height:\s*(.+);/gm)].map((match) => match[1]);
-    expect(new Set(heights)).toEqual(new Set(['40px', '32px', '16px']));
+    expect(new Set(heights)).toEqual(new Set(['40px', '32px', '16px', '36px', '44px']));
     expect(css).toMatch(/\.button\s*\{[^}]*border-radius: 10px/);
     expect(css).toMatch(/\.button--sm\s*\{[^}]*border-radius: 6px/);
     expect(css).toMatch(/\.button--md\.button--icon-only\s*\{[^}]*width: 40px/);
@@ -58,7 +48,7 @@ describe('the button', () => {
     const { container } = render(<Button variant="danger">Remove</Button>);
     expect(container.firstElementChild).toHaveClass('button', 'button--danger');
 
-    const css = readFileSync(join(SRC, 'ui', 'Button.css'), 'utf8');
+    const css = readFileSync(join(SRC, 'ui', 'Button.module.css'), 'utf8');
     const dangerRules = [...css.matchAll(/\.button--danger[^{]*\{[^}]*\}/g)]
       .map((match) => match[0])
       .join('\n');
@@ -92,7 +82,7 @@ describe('the button', () => {
   });
 
   it('takes interaction values from the named component tokens', () => {
-    const css = readFileSync(join(SRC, 'ui', 'Button.css'), 'utf8');
+    const css = readFileSync(join(SRC, 'ui', 'Button.module.css'), 'utf8');
     expect(css).toMatch(
       /\.button--primary:hover:not\(:disabled, \[aria-disabled='true'\]\)\s*\{[^}]*box-shadow: var\(--dsw-shadow-accent-hover\)/,
     );
@@ -121,7 +111,7 @@ describe('the button', () => {
 
     // Dimmed rather than recoloured, so a primary button that cannot be
     // pressed is still recognisably the one somebody is looking for.
-    const buttonCss = readFileSync(join(SRC, 'ui', 'Button.css'), 'utf8');
+    const buttonCss = readFileSync(join(SRC, 'ui', 'Button.module.css'), 'utf8');
     expect(buttonCss).toMatch(
       /\.button\[aria-disabled='true'\],\s*\.button:disabled\s*\{[^}]*opacity: 0\.4/,
     );
@@ -160,7 +150,7 @@ describe('the button', () => {
     const iconOnly = screen.getByRole('button');
     expect(iconOnly).toHaveClass('button--icon-only', 'button--md');
 
-    const css = readFileSync(join(SRC, 'ui', 'Button.css'), 'utf8');
+    const css = readFileSync(join(SRC, 'ui', 'Button.module.css'), 'utf8');
     expect(css).not.toContain(':has(> .button__icon:only-child)');
   });
 });
@@ -189,7 +179,7 @@ describe('the shared component vocabulary', () => {
   });
 
   it('settles a pressed button to 96% and keeps it still under reduced motion', () => {
-    const css = readFileSync(join(SRC, 'ui', 'Button.css'), 'utf8');
+    const css = readFileSync(join(SRC, 'ui', 'Button.module.css'), 'utf8');
     expect(css).toMatch(
       /\.button:active:not\(:disabled, \[aria-disabled='true'\]\) \{\s*scale: 0\.96;/,
     );

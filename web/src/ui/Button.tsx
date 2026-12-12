@@ -1,5 +1,5 @@
 import type { ComponentPropsWithRef, ReactNode } from 'react';
-import './Button.css';
+import styles from './Button.module.css';
 
 /**
  * The one button — the shared style contracts
@@ -20,8 +20,8 @@ import './Button.css';
 /** The fill family, each backed by its own token set. */
 export type ButtonVariant = 'primary' | 'ghost' | 'outline' | 'toolbar' | 'danger';
 
-/** `md` is the 40px control; `sm` the 32px one for dense rows. */
-export type ButtonSize = 'md' | 'sm';
+/** The responsive size is for rebuilt surfaces. Existing rows retain their sizes. */
+export type ButtonSize = 'md' | 'sm' | 'responsive';
 
 interface ButtonProps extends Omit<ComponentPropsWithRef<'button'>, 'className'> {
   readonly children?: ReactNode;
@@ -53,24 +53,27 @@ export function Button({
    * each one — which made every disabled control taller than its neighbour.
    */
   const iconOnly = icon != null && children == null;
-  const classes = [
-    'button',
-    `button--${variant}`,
-    `button--${size}`,
-    iconOnly ? 'button--icon-only' : '',
-    placement ?? '',
-  ]
-    .filter(Boolean)
-    .join(' ');
 
   return (
-    <button type={type} className={classes} {...rest}>
+    <button type={type} className={buttonClassName(variant, size, iconOnly, placement)} {...rest}>
       {icon == null ? null : (
-        <span className="button__icon" aria-hidden="true">
+        <span className={`button__icon ${styles['button__icon']}`} aria-hidden="true">
           {icon}
         </span>
       )}
       {children}
     </button>
   );
+}
+
+/** Shares the Button treatment with a link or a library-owned control. */
+export function buttonClassName(
+  variant: ButtonVariant,
+  size: ButtonSize,
+  iconOnly = false,
+  placement?: string,
+) {
+  const hooks = ['button', `button--${variant}`, `button--${size}`];
+  if (iconOnly) hooks.push('button--icon-only');
+  return [...hooks, ...hooks.map((hook) => styles[hook]), placement].filter(Boolean).join(' ');
 }
