@@ -39,7 +39,9 @@ impl super::SandboxService {
         if sandbox.owner != caller.subject {
             return Ok(None);
         }
-        let retirement = if sandbox.status == SandboxStatus::Retiring {
+        let retirement = if sandbox.status == SandboxStatus::Retiring
+            && !SandboxLifecycleAdmission::uses_command_receipt(sandbox)
+        {
             self.store
                 .retirement_admitted_at(&sandbox.id)
                 .await
@@ -133,7 +135,7 @@ impl SandboxLifecycleResult {
             let exhausted = sandbox.retirement_retry_exhausted();
             let lease = sandbox.in_flight_operation();
             let observation = if let Some(lease) = lease {
-                Self::from_lease(lease, now, exhausted)
+                Self::from_lease(lease, admission, now, exhausted)
             } else {
                 retirement_admitted_at.and_then(|at| {
                     Self::from_admission(format!("{}:retire:{at}", sandbox.id), at, now, exhausted)
@@ -165,14 +167,9 @@ impl SandboxLifecycleResult {
         } else {
             let parked = runtime_update_parked(sandbox);
             let mut result = if let Some(lease) = sandbox.in_flight_operation() {
-                match admission.filter(|proof| proof.operation_id == lease.op_id) {
-                    Some(proof) => {
-                        Self::from_admission(lease.op_id.clone(), &proof.requested_at, now, false)
-                    }
-                    None => Self::from_lease(lease, now, false),
-                }
+                Self::from_lease(lease, admission, now, false)
             } else if parked {
-                Self::from_lease(sandbox.operation_lease()?, now, true)
+                Self::from_lease(sandbox.operation_lease()?, None, now, true)
             } else if sandbox.status == SandboxStatus::Provisioning {
                 Self::from_admission(
                     format!("{}:create:{}", sandbox.id, sandbox.created_at),
@@ -269,7 +266,15 @@ impl SandboxLifecycleResult {
         })
     }
 
-    fn from_lease(lease: &ActiveOpLease, now: SystemTime, failed: bool) -> Option<Self> {
+    fn from_lease(
+        lease: &ActiveOpLease,
+        admission: Option<&SandboxLifecycleAdmission>,
+        now: SystemTime,
+        failed: bool,
+    ) -> Option<Self> {
+        if let Some(proof) = admission.filter(|proof| proof.operation_id == lease.op_id) {
+            return Self::from_admission(lease.op_id.clone(), &proof.requested_at, now, failed);
+        }
         // Takeover preserves the original hard deadline. Lease expiry only
         // measures how long the current worker holds custody.
         let started_at = crate::rfc3339_at(UNIX_EPOCH.checked_add(lease_started_at(lease)?)?);

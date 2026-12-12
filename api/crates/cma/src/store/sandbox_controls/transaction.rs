@@ -61,7 +61,7 @@ pub(super) async fn apply(
 
 async fn stage_control(
     store: &MongoSandboxStore,
-    scope: TransactionScope<'_>,
+    mut scope: TransactionScope<'_>,
     record: &SandboxControlRecord,
     proof: &SandboxControlAuthorization,
     current: &Sandbox,
@@ -101,19 +101,37 @@ async fn stage_control(
             };
             (outcome.sandbox.revision, disposition)
         }
-        SandboxControl::Retire => {
-            // A fresh retirement needs the numbered retirement seal and its child effects.
-            // Preserve the existing refusal of an unfenced retirement.
-            if !matches!(
+        SandboxControl::Retire
+            if matches!(
                 current.status,
                 SandboxStatus::Retiring | SandboxStatus::Retired
-            ) {
-                return Err(SandboxControlError::Conflict.into());
-            }
+            ) =>
+        {
             (
                 current.revision,
                 SandboxControlDisposition::AlreadySatisfied,
             )
+        }
+        SandboxControl::Retire => {
+            let request = crate::sandbox::native_retire::RetireRequest {
+                sandbox_id: &current.id,
+                owner: &current.owner,
+                op_id: record.envelope.command_id.as_str(),
+                member: store
+                    .agent_manager_instance()
+                    .ok_or(SandboxControlError::Unavailable)?,
+                now_ms: bson::DateTime::parse_rfc3339_str(at)
+                    .map_err(|_| SandboxControlError::Corrupt)?
+                    .timestamp_millis(),
+            };
+            let (_, retiring) = Box::pin(
+                crate::store::sandbox_transactions::atomic_retire::seal_in_transaction_with_sandbox(
+                    store, &mut scope, &request, true,
+                ),
+            )
+            .await
+            .map_err(lifecycle_error)?;
+            (retiring.revision, SandboxControlDisposition::Scheduled)
         }
     };
     let mut next = record.clone();
