@@ -749,3 +749,6 @@ async fn mongo_agent_tools_standing_gate_denies_owner_capability_and_discovery()
 
 #[path = "numbered_open_tests.rs"]
 mod numbered_open;
+
+#[path = "reopened_tests.rs"]
+mod reopened;

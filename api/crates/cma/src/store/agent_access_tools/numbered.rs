@@ -121,6 +121,7 @@ impl MongoAgentAccessToolSource {
         snapshot: &AgentProvenanceSnapshot,
         request: &AgentOpenRequest,
         fence: u64,
+        previous: Option<&OpenRecord>,
         session: &mut ClientSession,
     ) -> Result<bool> {
         if !Self::is_restart_attachment(request) {
@@ -134,11 +135,21 @@ impl MongoAgentAccessToolSource {
         {
             return Ok(false);
         }
-        if lineage.agent.as_ref().is_some_and(|agent| {
+        // A busy conversation can reattach its confirmed binding, but only
+        // an idle Agent may establish a binding on the reopened runtime.
+        let confirmed = previous.is_some_and(|record| {
+            record.numbered.is_none()
+                && record.fence == fence
+                && record.request == *request
+                && record.conversation == request.resume_conversation
+        });
+        let idle = lineage.agent.as_ref().is_some_and(|agent| {
             agent.status == AgentStatus::Ready && agent.conversation.active_turn.is_none()
-        }) && self
-            .reopened_attachment_in(lineage, request, fence, session)
-            .await?
+        });
+        if (idle || confirmed)
+            && self
+                .reopened_attachment_in(lineage, request, fence, session)
+                .await?
         {
             self.require_owner_available(&lineage.sandbox.owner).await?;
             return Ok(true);

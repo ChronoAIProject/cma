@@ -110,7 +110,7 @@ impl MongoAgentAccessToolSource {
             false
         } else {
             let reopened = self
-                .verify_open_in(&snapshot, request, fence, session)
+                .verify_open_in(&snapshot, request, fence, previous.as_ref(), session)
                 .await?;
             if reopened
                 && previous
@@ -229,7 +229,7 @@ impl MongoAgentAccessToolSource {
             }
             false
         } else {
-            self.verify_open_in(&snapshot, &record.request, fence, session)
+            self.verify_open_in(&snapshot, &record.request, fence, Some(&record), session)
                 .await?
         };
         let binding_request = record
