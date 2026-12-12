@@ -86,7 +86,39 @@ done
             .post(OPEN_AGENT_NOTICE_PATH, &read(1, &op_key), Some(&confirmed))
             .await;
         assert_eq!(stale.status(), StatusCode::CONFLICT);
+        // The challenge keeps session/new open on this exact owner and fence.
+        let marker = "visible.txt";
+        std::fs::write(fixture.runtime_config().home.join(marker), b"visible").unwrap();
+        let control = |operation, path| {
+            json!({
+                "t": operation, "owner_access": true, "protected_paths": [],
+                "sandbox_id": fixture.runtime.sandbox_id, "runtime_generation": fixture.runtime.generation,
+                "boot_id": fixture.runtime.boot_id, "path": path
+            })
+        };
+        let list = control("list_agent_files", "");
+        let mut file = control("read_agent_file", marker);
+        file["home_identity"] = json!(fixture.runtime.home_identity);
+        file["max_bytes"] = json!(7);
+        let read_files = async {
+            let list: layer3_adapter::wire::ResponseFrame = fixture
+                .receipt("/runtime/control", &list, Some(&confirmed))
+                .await;
+            assert!(
+                matches!(list, layer3_adapter::wire::ResponseFrame::ListAgentFiles(r)
+                if r.entries.iter().any(|entry| entry.name == marker))
+            );
+            let read: layer3_adapter::wire::ResponseFrame = fixture
+                .receipt("/runtime/control", &file, Some(&confirmed))
+                .await;
+            assert!(
+                matches!(read, layer3_adapter::wire::ResponseFrame::ReadAgentFile(r)
+                if r.content().unwrap() == b"visible")
+            );
+        };
+        let progress = tokio::time::timeout(Duration::from_secs(2), read_files).await;
         std::fs::write(&release, []).unwrap();
+        progress.expect("bound Files reads must complete while session/new is held");
     };
     let (ready, ()) = tokio::time::timeout(Duration::from_secs(10), async {
         tokio::join!(drive, observe)

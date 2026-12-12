@@ -1,7 +1,7 @@
 use super::*;
-use crate::writer_process::{verify_fallback_absence, ProcessRecord};
+use crate::writer_process::{verify_absence_since, ProcessRecord};
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 type Hook = Box<dyn FnOnce()>;
@@ -148,10 +148,9 @@ fn connected_ocf_discovery_and_session_finality() {
 
     let mut table = BTreeMap::from([(1, record(1, 1)), (436, record(436, 4242))]);
     let mut procs = BTreeMap::from([(436, relay_proc)]);
-    assert_eq!(
-        verify_fallback_absence(&table, 1, &[], |pid| inspect(&procs[&pid], &proc_host)),
-        Ok(())
-    );
+    let none = BTreeSet::new();
+    let relay = |pid: i32| inspect(&procs[&pid], &proc_host);
+    assert_eq!(verify_absence_since(&table, 1, &[], &none, relay), Ok(()));
 
     // An unrelated live process behind the same discovered OCF translator blocks finality.
     let writer = ocf_relay(
@@ -160,9 +159,8 @@ fn connected_ocf_discovery_and_session_finality() {
     );
     table.insert(437, record(437, 4245));
     procs.insert(437, writer);
-    assert!(
-        verify_fallback_absence(&table, 1, &[], |pid| inspect(&procs[&pid], &proc_host)).is_err()
-    );
+    let relay = |pid: i32| inspect(&procs[&pid], &proc_host);
+    assert!(verify_absence_since(&table, 1, &[], &none, relay).is_err());
 }
 
 #[test]

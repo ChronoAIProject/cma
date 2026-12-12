@@ -317,17 +317,7 @@ impl Supervisor {
                 Err(error) => error.response(operation),
             };
         }
-        let _operation = self.operation_gate.write().await;
-        if let Err(error) = self.mutations.require_serving().await {
-            return error.response(operation);
-        }
-        if let Err(error) = crate::persistent_home::verify(&self.config) {
-            return error.response(operation);
-        }
-        if let Err(error) = self.recover_journals_locked().await {
-            return error.response(operation);
-        }
-        match self.execute(request).await {
+        match self.execute_on_serving_home(request).await {
             Ok(response) => response,
             Err(error) => error.response(operation),
         }

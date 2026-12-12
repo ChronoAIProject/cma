@@ -347,7 +347,7 @@ pub(super) async fn slot_branch_absent(
     Ok(!observed.stdout.lines().any(|line| line == reference))
 }
 
-fn collect_unbound_conflict_evidence(
+pub(in crate::supervisor) fn collect_unbound_conflict_evidence(
     config: &RuntimeConfig,
 ) -> Result<Vec<(AgentSlot, WorktreeConflictCleanupEvidence)>> {
     let root = config.home.join(".cma/agents");

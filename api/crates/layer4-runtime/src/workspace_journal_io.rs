@@ -180,6 +180,11 @@ pub(super) struct JournalFile {
     kind: FileKind,
 }
 
+pub(crate) fn is_absent(state_root: &Path) -> bool {
+    std::fs::symlink_metadata(journal_directory(state_root))
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+}
+
 pub(super) fn scan(state_root: &Path) -> Result<Vec<JournalFile>> {
     let directory = journal_directory(state_root);
     match std::fs::symlink_metadata(&directory) {
