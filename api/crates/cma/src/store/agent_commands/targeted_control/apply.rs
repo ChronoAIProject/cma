@@ -23,9 +23,10 @@ pub(super) async fn apply(
     mode: Mode,
     session: &mut ClientSession,
 ) -> Result<(TargetedControlInspection, u64), ApplyError> {
-    let (agent, parent, output_floor, has_presentation) = fences::current(store, request, session)
-        .await
-        .map_err(|error| trace_rejection(request, "current", error))?;
+    let (agent, agent_row, parent, output_floor, has_presentation) =
+        fences::current(store, request, session)
+            .await
+            .map_err(|error| trace_rejection(request, "current", error))?;
     let existing = store
         .agent_commands
         .find_one(doc! {
@@ -50,7 +51,7 @@ pub(super) async fn apply(
         existing
             .binding
             .validate_response(&existing.record, &response)?;
-        fences::resources(store, request, &agent, &parent, false, session).await?;
+        fences::resources(store, request, &agent, &agent_row, &parent, false, session).await?;
         return Ok((
             TargetedControlInspection::Existing(Box::new(existing)),
             agent.revision,
@@ -67,6 +68,7 @@ pub(super) async fn apply(
             store,
             request,
             &agent,
+            &agent_row,
             &parent,
             mode == Mode::Inspect
                 && has_presentation
@@ -96,7 +98,7 @@ pub(super) async fn apply(
         // This successful outcome is returned only after commit. Writing the
         // current resources conflicts with any in-flight older admission;
         // the monotonically newer Agent revision then rules out later admission.
-        fences::resources(store, request, &agent, &parent, false, session).await?;
+        fences::resources(store, request, &agent, &agent_row, &parent, false, session).await?;
         return Ok((TargetedControlInspection::NotAdmitted, agent.revision));
     }
     request

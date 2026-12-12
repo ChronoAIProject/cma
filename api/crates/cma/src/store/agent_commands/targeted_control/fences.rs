@@ -10,8 +10,7 @@ use mongodb::{
 
 use super::super::ApplyError;
 use super::trace_rejection;
-use crate::store::agent_capacity_recovery::source::fence_filter;
-use crate::store::agent_log_integrity::TransactionLogError;
+use crate::store::agent_capacity_recovery::source::envelope_filter;
 use crate::store::agents::read_agent;
 use crate::store::sandbox_mongo::{
     record_bson, signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
@@ -22,7 +21,7 @@ pub(super) async fn current(
     store: &MongoSandboxStore,
     request: &TargetedControlReservation,
     session: &mut ClientSession,
-) -> Result<(Agent, Sandbox, Option<u64>, bool), ApplyError> {
+) -> Result<(Agent, Document, Sandbox, Option<u64>, bool), ApplyError> {
     store
         .bindings
         .conversation_authority(request.command.binding.as_ref(), session)
@@ -89,25 +88,29 @@ pub(super) async fn current(
         ControlRevisionPolicy::PairedInterrupt => presentation,
         ControlRevisionPolicy::Exact => None,
     };
-    Ok((agent, parent, fresh_floor, presentation.is_some()))
+    Ok((
+        agent,
+        agent_row,
+        parent,
+        fresh_floor,
+        presentation.is_some(),
+    ))
 }
 
 pub(super) async fn resources(
     store: &MongoSandboxStore,
     request: &TargetedControlReservation,
     agent: &Agent,
+    agent_row: &Document,
     parent: &Sandbox,
     preserve_presentation: bool,
     session: &mut ClientSession,
 ) -> Result<(), ApplyError> {
-    let mut agent_filter = fence_filter(store, agent, session).await.map_err(|error| {
+    let mut agent_filter = envelope_filter(agent, agent_row).map_err(|_| {
         trace_rejection(
             request,
             "resources_agent",
-            match error {
-                TransactionLogError::Domain(_) => ApplyError::Domain(CommandLedgerError::Corrupt),
-                TransactionLogError::Driver(error) => ApplyError::Driver(error),
-            },
+            CommandLedgerError::Corrupt.into(),
         )
     })?;
     agent_filter.insert("record.created_at", &agent.created_at);

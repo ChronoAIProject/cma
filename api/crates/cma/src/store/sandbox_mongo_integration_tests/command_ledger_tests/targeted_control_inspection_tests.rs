@@ -6,17 +6,35 @@ use layer2_core::sandbox::agent_io::TargetedControlInspection;
 async fn targeted_inspection_proves_stale_absence_and_recovers_existing_receipts_across_replicas() {
     let (client, name) = database("targeted_inspection").await;
     let (one, agent, mut request, source) = composed(&name, &client).await;
-    let two = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let agent_reads = Arc::new(AtomicU64::new(0));
+    let observed = agent_reads.clone();
+    let mut options = ClientOptions::parse(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+        .await
+        .unwrap();
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        if let CommandEvent::Started(event) = event {
+            if event.command.get_bool("startTransaction").unwrap_or(false) {
+                observed.store(0, Ordering::Relaxed);
+            }
+            if event.command.get_str("find").ok() == Some(AGENTS) {
+                observed.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }));
+    let reader = Client::with_options(options).unwrap();
+    let two = MongoSandboxStore::open(&reader, &name).await.unwrap();
     assert_eq!(
         two.inspect_targeted_control(request.clone()).await.unwrap(),
         TargetedControlInspection::Missing
     );
+    assert_eq!(agent_reads.load(Ordering::Relaxed), 1, "fresh inspection");
     let mut future = request.clone();
     future.command.expected_agent_revision += 1;
     assert_eq!(
         two.inspect_targeted_control(future).await.unwrap(),
         TargetedControlInspection::Missing
     );
+    assert_eq!(agent_reads.load(Ordering::Relaxed), 1, "future revision");
     let admitted = one.reserve_targeted_control(request.clone()).await.unwrap();
     let current = finish_and_start(&one, &agent, &source).await;
     request.observed_agent_revision = current.revision;
@@ -24,6 +42,7 @@ async fn targeted_inspection_proves_stale_absence_and_recovers_existing_receipts
         two.inspect_targeted_control(request.clone()).await.unwrap(),
         TargetedControlInspection::Existing(Box::new(admitted))
     );
+    assert_eq!(agent_reads.load(Ordering::Relaxed), 1, "receipt replay");
     request.command.key_sha256 = command_key_digest("absent-original").unwrap();
     request.command.envelope.command_id = AgentCommandId::generate();
     let before = snapshot(&one).await;
@@ -31,6 +50,7 @@ async fn targeted_inspection_proves_stale_absence_and_recovers_existing_receipts
         two.inspect_targeted_control(request.clone()).await.unwrap(),
         TargetedControlInspection::NotAdmitted
     );
+    assert_eq!(agent_reads.load(Ordering::Relaxed), 1, "stale refusal");
     let after = snapshot(&one).await;
     assert_eq!(
         &before[2..],
