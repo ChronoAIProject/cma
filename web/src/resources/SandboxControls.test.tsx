@@ -2,6 +2,8 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { createClient } from '@cma/client';
+import { AuthContextProvider } from '../auth/context';
+import { createMockAuthProvider } from '../auth/mock';
 import { SandboxAccessPage } from './SandboxAccessPage';
 
 const at = '2026-09-15T00:00:00Z';
@@ -10,7 +12,7 @@ function fixture() {
     capabilities: ['view_details', 'manage_sandbox'],
     revision: 7 as number | undefined,
     status: 'active',
-    revoked: false,
+    refusal: undefined as 401 | 404 | undefined,
     loseResponse: false,
     outcome: 'queued',
     changedPreflight: false,
@@ -37,10 +39,13 @@ function fixture() {
   });
   const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const path = new URL(String(input)).pathname;
-    if (state.revoked)
+    if (state.refusal)
       return Response.json(
-        { code: 'resource_not_found', detail: 'Sandbox access was removed.' },
-        { status: 404 },
+        {
+          code: state.refusal === 404 ? 'resource_not_found' : undefined,
+          detail: 'Sandbox access was removed.',
+        },
+        { status: state.refusal },
       );
     if (path.includes('/resource-access/')) {
       state.reads++;
@@ -110,6 +115,19 @@ function fixture() {
     signal: () => receiptSignal,
   };
 }
+
+it('signs in after a Sandbox refusal with the Sandbox as the return destination', async () => {
+  const f = fixture();
+  f.state.refusal = 401;
+  const provider = createMockAuthProvider({ initiallyAuthenticated: true });
+  const signIn = vi.spyOn(provider, 'signIn');
+  render(<AuthContextProvider provider={provider}>{f.page()}</AuthContextProvider>);
+  expect(await screen.findByRole('heading', { name: 'Sign in required' })).toBeVisible();
+  expect(screen.queryByRole('textbox', { name: 'Personal draft' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Return to Agent Manager' })).not.toBeInTheDocument();
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Sign in' }));
+  expect(signIn).toHaveBeenCalledWith('/sandboxes/sbx_shared', undefined);
+});
 
 it.each([
   { capabilities: ['view_details'], revision: 7, status: 'active', button: undefined },
@@ -182,9 +200,10 @@ it('checks authority again at the click boundary and suppresses commands after a
     expect(screen.getByRole('button', { name: 'Retry Sandbox request' })).toBeDisabled(),
   );
   expect(f.posts).toHaveLength(0);
-  f.state.revoked = true;
+  f.state.refusal = 404;
   await user.click(screen.getByRole('button', { name: 'Refresh Sandbox access' }));
   await screen.findByRole('heading', { name: 'Sandbox unavailable' });
+  expect(screen.getByRole('alert')).toHaveTextContent('return to Agent Manager');
   expect(screen.queryByRole('button', { name: 'Retry Sandbox request' })).not.toBeInTheDocument();
   expect(f.posts).toHaveLength(0);
 });
@@ -214,7 +233,7 @@ it('aborts pending receipt reads and ignores late success when shared access is 
   render(f.page());
   await user.click(await screen.findByRole('button', { name: 'Pause Sandbox' }));
   await waitFor(() => expect(f.state.receiptReads).toBe(1), { timeout: 4000 });
-  f.state.revoked = true;
+  f.state.refusal = 404;
   await user.click(screen.getByRole('button', { name: 'Refresh Sandbox access' }));
   await screen.findByRole('heading', { name: 'Sandbox unavailable' });
   expect(f.signal()?.aborted).toBe(true);
