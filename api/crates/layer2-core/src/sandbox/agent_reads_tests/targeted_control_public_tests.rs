@@ -1,6 +1,85 @@
 use super::*;
 
 #[tokio::test]
+async fn interruption_recovers_the_exact_pair_or_proves_refusal_after_authorization_races() {
+    for accepted in [false, true] {
+        for advance_at in [1, 2] {
+            let (store, service, authority, target) = Box::pin(fixture()).await;
+            let submission = InterruptingMessageSubmission {
+                agent_id: target.agent_id.clone(),
+                target: target.target,
+                expected_agent_revision: target.expected_agent_revision,
+                text: "Replacement".into(),
+                idempotency_key: "paired-interruption".into(),
+            };
+            let caller = context("owner");
+            let submit = |service: Arc<AgentCommandService>| {
+                let submission = submission.clone();
+                let caller = &caller;
+                Box::pin(async move {
+                    service
+                        .interrupt_with_message(
+                            caller,
+                            "selected-credential",
+                            CommandSubmissionSource::Api,
+                            submission,
+                        )
+                        .await
+                })
+            };
+            let original = if accepted {
+                Some(submit(service).await.unwrap())
+            } else {
+                None
+            };
+            let access = Arc::new(ResourceAccessService::new(store.clone(), authority));
+            let entered = Arc::new(Notify::new());
+            let release = Arc::new(Notify::new());
+            let gated = Arc::new(Authority {
+                gate: Some((entered.clone(), release.clone())),
+                ..Authority::new()
+            });
+            let mut pending = submit(AgentCommandService::new(store.clone(), access, gated));
+            let mut calls = 0;
+            let result = loop {
+                tokio::select! {
+                    result = &mut pending => break result,
+                    _ = entered.notified() => {
+                        calls += 1;
+                        assert!(calls <= 4);
+                        if calls == advance_at {
+                            let mut agent = store.get_agent(&target.agent_id).await.unwrap().unwrap();
+                            let previous = agent.revision;
+                            agent.revision += 1;
+                            store.save_agent(previous, agent).await.unwrap();
+                        }
+                        release.notify_one();
+                    }
+                }
+            };
+            assert!(calls >= advance_at);
+            if let Some(original) = original {
+                assert_eq!(result.unwrap(), original);
+            } else {
+                assert!(
+                    matches!(result, Err(TargetedControlError::NotAdmitted)),
+                    "{result:?}"
+                );
+            }
+            assert_eq!(
+                store
+                    .command_work_page(&PageRequest::default())
+                    .await
+                    .unwrap()
+                    .items
+                    .len(),
+                if accepted { 3 } else { 1 }
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn public_control_capability_refusal_is_distinct_and_replay_precedes_it() {
     let (store, service, _, mut request) = fixture().await;
     let accepted = service
