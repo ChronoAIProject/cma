@@ -34,6 +34,8 @@ interface Props {
   readonly onNavigate: (route: AppRoute) => void;
 }
 
+const loadingLabel = 'Loading Agents';
+
 const categories: readonly { value: Category; label: string }[] = [
   { value: 'all', label: 'Created any way' },
   ...Object.entries(creationLabels).map(([value, label]) => ({
@@ -115,6 +117,7 @@ function Inventory({
     scopes.push({ value: scopeValue(organization), label: 'Selected organization (Organization)' });
   const page = inventory.state.status === 'ready' ? inventory.state.value : undefined;
   const emptyPage = page?.items.length === 0;
+  const reading = inventory.refreshing || inventory.retrying;
   let resultStatus = '';
   if (page !== undefined) {
     if (emptyPage) {
@@ -219,13 +222,21 @@ function Inventory({
         >
           {resultStatus}
         </AsyncStatus>
+        <AsyncStatus
+          as="p"
+          live="polite"
+          className="sr-only"
+          aria-label={reading ? loadingLabel : undefined}
+        >
+          {reading ? loadingLabel : ''}
+        </AsyncStatus>
         {inventory.state.status === 'loading' ? (
-          <SkeletonRows rows={5} label="Loading Agents" />
+          <SkeletonRows rows={5} label={loadingLabel} />
         ) : null}
         {inventory.state.status === 'error' ? (
           <div role="alert">
             <p>{inventory.state.message}</p>
-            <Button ref={itemRef('retry')} onClick={refresh}>
+            <Button ref={itemRef('retry')} onClick={refresh} disabled={inventory.retrying}>
               Try again
             </Button>
           </div>
