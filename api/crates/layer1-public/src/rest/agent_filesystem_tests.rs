@@ -152,6 +152,7 @@ async fn only_admitted_content_previews_skip_a_second_permit() {
         .route("/api/v1/agents/{id}/files/download", get(check));
     for (method, route, cap, prepared, expected) in [
         (Method::GET, "content", 1024, true, StatusCode::OK),
+        (Method::GET, "content", 1_048_576, true, StatusCode::OK),
         (Method::HEAD, "content", 1, true, StatusCode::OK),
         (
             Method::GET,
@@ -163,7 +164,7 @@ async fn only_admitted_content_previews_skip_a_second_permit() {
         (
             Method::GET,
             "content",
-            1025,
+            1_048_577,
             true,
             StatusCode::TOO_MANY_REQUESTS,
         ),

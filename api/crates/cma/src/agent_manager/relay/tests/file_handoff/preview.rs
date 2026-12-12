@@ -59,8 +59,8 @@ async fn relayed_previews_survive_two_held_bulk_reads_and_a_hundred_simultaneous
         peer.instance.address, agent.id
     );
     let http = client();
-    let first = tokio::spawn(get_file(http.clone(), url.clone(), 4096));
-    let second = tokio::spawn(get_file(http.clone(), url.clone(), 4096));
+    let first = tokio::spawn(get_file(http.clone(), url.clone(), 32 * 1024 * 1024));
+    let second = tokio::spawn(get_file(http.clone(), url.clone(), 32 * 1024 * 1024));
     tokio::time::timeout(Duration::from_secs(2), async {
         while owner.runtime.reads.load(SeqCst) != 2 {
             tokio::time::sleep(Duration::from_millis(1)).await;
@@ -69,10 +69,10 @@ async fn relayed_previews_survive_two_held_bulk_reads_and_a_hundred_simultaneous
     .await
     .unwrap();
     let mut total = 0;
-    for count in [2usize, 100] {
+    for (count, cap) in [(2usize, 1024), (100, 1024), (100, 1024 * 1024)] {
         let start = Instant::now();
         let requests = futures_util::future::join_all(
-            (0..count).map(|_| get_file(http.clone(), url.clone(), 1024)),
+            (0..count).map(|_| get_file(http.clone(), url.clone(), cap)),
         );
         let results = tokio::select! {
             results = requests => results,
@@ -93,7 +93,7 @@ async fn relayed_previews_survive_two_held_bulk_reads_and_a_hundred_simultaneous
             .count();
         total += ok;
         println!(
-            "file_preview wave={count} ok={ok} p50_ms={} p95_ms={} max_ms={} wall_ms={}",
+            "file_preview wave={count} cap={cap} ok={ok} p50_ms={} p95_ms={} max_ms={} wall_ms={}",
             elapsed[(count - 1) / 2],
             elapsed[(count * 95).div_ceil(100) - 1],
             elapsed[count - 1],
@@ -103,8 +103,8 @@ async fn relayed_previews_survive_two_held_bulk_reads_and_a_hundred_simultaneous
     gate.add_permits(2);
     let bulk = [first.await.unwrap(), second.await.unwrap()];
     db.drop().await.unwrap();
-    assert_eq!(total, 102);
-    assert_eq!(owner.runtime.reads.load(SeqCst), 104);
+    assert_eq!(total, 202);
+    assert_eq!(owner.runtime.reads.load(SeqCst), 204);
     assert_eq!(peer.runtime.reads.load(SeqCst), 0);
     assert!(bulk.iter().all(|(status, _)| *status == StatusCode::OK));
 }

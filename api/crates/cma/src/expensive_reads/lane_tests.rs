@@ -192,6 +192,13 @@ async fn small_lane_body_deadline_and_retained_frames_keep_independent_ownership
 
 const FILE_CONTENT: &str = "/api/v1/agents/{id}/files/content";
 const SMALL_FILE: &str = "/api/v1/agents/a/files/content?path=notes%2Fone.txt&max_bytes=1024";
+const WEB_FILE: &str = "/api/v1/agents/a/files/content?path=notes%2Fone.txt&max_bytes=1048576";
+
+fn preview_limit(uri: &str) -> usize {
+    crate::expensive_reads::lanes::small_file_read(&uri.parse().unwrap())
+        .unwrap()
+        .1
+}
 
 #[test]
 fn charged_preview_bytes_cover_maximum_escaped_file_and_content() {
@@ -200,13 +207,54 @@ fn charged_preview_bytes_cover_maximum_escaped_file_and_content() {
     let path = format!("{part}/{part}/{part}/{part}/{}", "\u{1}".repeat(4));
     assert_eq!(path.len(), 1024);
     assert!(layer3_adapter::valid_agent_file_path(&path));
-    let body = serde_json::json!({
-        "path": path,
-        "size_bytes": u64::MAX,
-        "sha256": "f".repeat(64),
-        "content_base64": base64::engine::general_purpose::STANDARD.encode([255u8; 1024]),
-    });
-    assert!(serde_json::to_vec(&body).unwrap().len() <= PREVIEW_BYTES);
+    for (uri, size) in [(SMALL_FILE, 1024), (WEB_FILE, 1024 * 1024)] {
+        let body = serde_json::json!({
+            "path": path,
+            "size_bytes": u64::MAX,
+            "sha256": "f".repeat(64),
+            "content_base64": base64::engine::general_purpose::STANDARD.encode(vec![255u8; size]),
+        });
+        assert!(serde_json::to_vec(&body).unwrap().len() <= preview_limit(uri));
+    }
+    assert!(preview_limit(SMALL_FILE) <= 8192);
+    assert!(preview_limit(WEB_FILE) * OBSERVATION_WEIGHT <= 11 * 1024 * 1024);
+}
+
+#[tokio::test(start_paused = true)]
+async fn web_preview_caps_chunked_responses_and_returns_failed_permits() {
+    let budget = ReadBudget::new(true);
+    let _bulk = budget.slots.clone().try_acquire_many_owned(2).unwrap();
+    let limit = preview_limit(WEB_FILE);
+    for extra in [1, 0] {
+        let router = protected(
+            Router::new().route(
+                FILE_CONTENT,
+                get(move || async move {
+                    Body::from_stream(stream::iter([
+                        Ok::<_, Infallible>(vec![0; limit]),
+                        Ok(vec![1; extra]),
+                    ]))
+                }),
+            ),
+            budget.clone(),
+        );
+        let response = request(&router, Method::GET, WEB_FILE).await;
+        if extra == 0 {
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(
+                to_bytes(response.into_body(), limit).await.unwrap().len(),
+                limit
+            );
+        } else {
+            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+            let bytes = to_bytes(response.into_body(), 2048).await.unwrap();
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["code"],
+                "request_budget_unavailable"
+            );
+        }
+        assert_eq!(budget.observations.available_permits(), OBSERVATION_WEIGHT);
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -223,7 +271,7 @@ async fn preview_limit_changes_wake_waiters_without_revoking_retained_bytes() {
             .route(USAGE, get(|| async { "usage" })),
         budget.clone(),
     );
-    let read = || request(&router, Method::GET, SMALL_FILE);
+    let read = || request(&router, Method::GET, WEB_FILE);
     let mut held = Vec::new();
     for _ in 0..3 {
         held.push(to_bytes(read().await.into_body(), 4).await.unwrap());
@@ -289,7 +337,7 @@ async fn a_hundred_previews_share_one_lightweight_payload_budget() {
         budget.clone(),
     );
     let previews = futures_util::future::join_all((0..100).map(|_| async {
-        let response = request(&router, Method::GET, SMALL_FILE).await;
+        let response = request(&router, Method::GET, WEB_FILE).await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(to_bytes(response.into_body(), 7).await.unwrap(), "preview");
     }));
@@ -380,7 +428,7 @@ async fn only_explicit_bounded_preview_queries_use_small_reads_and_always_cap_th
                 FILE_CONTENT,
                 get(|| async {
                     Body::from_stream(stream::iter([
-                        Ok::<_, Infallible>(vec![0; PREVIEW_BYTES]),
+                        Ok::<_, Infallible>(vec![0; preview_limit(SMALL_FILE)]),
                         Ok(vec![1]),
                     ]))
                 }),
@@ -397,7 +445,7 @@ async fn only_explicit_bounded_preview_queries_use_small_reads_and_always_cap_th
         "path=file",
         "max_bytes=1",
         "path=file&max_bytes=0",
-        "path=file&max_bytes=1025",
+        "path=file&max_bytes=1048577",
         "path=file&max_bytes=x",
         "path=%2Fabsolute&max_bytes=1",
         "path=../escape&max_bytes=1",
@@ -447,7 +495,7 @@ async fn cancelling_a_small_file_body_returns_its_permit_and_preserves_denials()
         budget.clone(),
     );
     let _bulk = budget.slots.clone().try_acquire_many_owned(2).unwrap();
-    let mut pending = Box::pin(request(&router, Method::GET, SMALL_FILE));
+    let mut pending = Box::pin(request(&router, Method::GET, WEB_FILE));
     assert!(futures_util::poll!(&mut pending).is_pending());
     assert_eq!(
         budget.observations.available_permits(),
@@ -464,7 +512,7 @@ async fn cancelling_a_small_file_body_returns_its_permit_and_preserves_denials()
         ),
         budget,
     );
-    let response = request(&denied, Method::GET, SMALL_FILE).await;
+    let response = request(&denied, Method::GET, WEB_FILE).await;
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     assert_eq!(to_bytes(response.into_body(), 6).await.unwrap(), "denied");
 }

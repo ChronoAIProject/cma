@@ -9,7 +9,7 @@ pub(crate) struct ConcurrencyBody {
     #[serde(deserialize_with = "Option::deserialize")]
     #[schema(required = true, minimum = 1, maximum = 4096)]
     pub(super) ordinary_relay_requests: Option<u16>,
-    /// Concurrent file previews of up to 1024 bytes per Agent Manager.
+    /// Concurrent file previews of up to 1 MiB per Agent Manager.
     #[serde(deserialize_with = "Option::deserialize")]
     #[schema(required = true, minimum = 1, maximum = 8)]
     pub(super) file_preview_concurrency: Option<u16>,

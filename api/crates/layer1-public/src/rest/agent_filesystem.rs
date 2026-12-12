@@ -40,7 +40,8 @@ pub struct FileQuery {
 
 impl FileQuery {
     pub fn is_preview(&self) -> bool {
-        matches!(self.max_bytes, Some(1..=1024)) && !self.path.is_empty()
+        const MAX_PREVIEW_BYTES: u64 = 1024 * 1024;
+        matches!(self.max_bytes, Some(1..=MAX_PREVIEW_BYTES)) && !self.path.is_empty()
     }
 }
 #[derive(Deserialize, ToSchema)]

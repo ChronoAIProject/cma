@@ -101,7 +101,7 @@ impl SandboxAdapter for Files {
         assert!(request.max_bytes >= FILE_BYTES.len() as u64);
         let held = self.held_bulk.lock().unwrap().clone();
         if let Some(gate) = held {
-            if request.max_bytes > 1024 {
+            if request.max_bytes > 1024 * 1024 {
                 gate.acquire().await.unwrap().forget();
             } else {
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;

@@ -22,13 +22,12 @@ use lanes::Lane;
 // Match the existing native-history byte ceiling. Two concurrent responses
 // bound bulk payloads to 128 MiB per process. Independent two-slot fixed-shape
 // Agent observations (64 KiB) and report descriptors (1 MiB) add 2.125 MiB.
-// One observation stays reserved. The other 64 KiB can serve one observation
-// or eight previews, including worst-case escaped paths and Base64 overhead.
+// One observation stays reserved. The other slot can serve one observation
+// or eight previews, capped together at 10.72 MiB of encoded responses.
 // The optional frame policy keeps admission charged after body EOF while bytes remain retained.
 // Store/provider working memory and total RSS require separate qualification.
 const CONCURRENT_READS: usize = 2;
-const PREVIEW_BYTES: usize = 8 * 1024;
-const OBSERVATION_WEIGHT: usize = (64 * 1024) / PREVIEW_BYTES;
+const OBSERVATION_WEIGHT: usize = 8;
 const BULK_ADMISSION_WAIT: Duration = Duration::from_secs(2);
 const RESPONSE_BYTES: usize = 64 * 1024 * 1024;
 const METADATA_BYTES: usize = 256 * 1024;
@@ -200,9 +199,9 @@ pub(crate) async fn enforce(
         path,
         Some("/api/v1/agents/{id}/artifacts" | "/api/v1/agents/{id}/artifacts/{artifact_id}")
     );
-    let byte_limit = if let Some(preview) = preview {
+    let byte_limit = if let Some((preview, limit)) = preview {
         request.extensions_mut().insert(preview);
-        budget.response_bytes.min(PREVIEW_BYTES)
+        budget.response_bytes.min(limit)
     } else if metadata {
         budget.response_bytes.min(METADATA_BYTES)
     } else {

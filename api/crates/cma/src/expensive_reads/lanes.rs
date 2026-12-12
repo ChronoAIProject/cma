@@ -8,9 +8,15 @@ use layer1_public::rest::AgentFileQuery;
 
 pub(super) const FILE_CONTENT: &str = "/api/v1/agents/{id}/files/content";
 
-pub(super) fn small_file_read(uri: &Uri) -> Option<AgentFileQuery> {
+pub(super) fn small_file_read(uri: &Uri) -> Option<(AgentFileQuery, usize)> {
     let Query(query) = Query::<AgentFileQuery>::try_from_uri(uri).ok()?;
-    (query.is_preview() && layer3_adapter::valid_agent_file_path(&query.path)).then_some(query)
+    if !query.is_preview() || !layer3_adapter::valid_agent_file_path(&query.path) {
+        return None;
+    }
+    // JSON may escape every path byte as six characters. The fixed fields,
+    // digest and size fit in 512 bytes. Charge Base64 only up to the request.
+    let limit = 6 * 1024 + 512 + (query.max_bytes? as usize).div_ceil(3) * 4;
+    Some((query, limit))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
