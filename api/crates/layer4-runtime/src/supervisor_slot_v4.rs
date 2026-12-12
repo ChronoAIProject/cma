@@ -13,7 +13,9 @@ use crate::failure::{Result, RuntimeError};
 use crate::mutation_ledger::{Fenced, MutationPermit, MutationScope};
 use crate::supervisor::{agent_process::SlotSpawnMode, agent_resources::slot_workspace};
 #[cfg(target_os = "linux")]
-use crate::writer_process::slot_process_group::{SlotCgroup, SlotProcessGroup};
+use crate::writer_process::slot_process_group::{
+    close_slot, SlotCgroup, SlotCloseError, SlotProcessGroup,
+};
 
 #[path = "supervisor_slot_open_notice.rs"]
 mod open_notice;
@@ -23,8 +25,6 @@ pub(in crate::supervisor) use reopen::{ConfirmedDormantBatchReopen, PublishedBat
 
 pub(in crate::supervisor) const OPEN_TIMEOUT: Duration = Duration::from_secs(55);
 const REOPEN_TIMEOUT: Duration = Duration::from_secs(40);
-#[cfg(target_os = "linux")]
-const REAP_TIMEOUT: Duration = Duration::from_millis(800);
 
 pub(in crate::supervisor) struct SlotProcess {
     pub launch: AgentLaunch,
@@ -86,17 +86,18 @@ impl SlotProcess {
         Ok(())
     }
 
-    /// Seal an unconfirmed slot and issue an immediate non-blocking SIGKILL
-    /// without waiting for grace periods, `/proc` scans, or ledger writes.
+    /// Seal an unconfirmed slot and request an immediate kill without waiting
+    /// for a grace period, a reap, or ledger writes.
     pub(in crate::supervisor) fn seal_and_kill_nonblocking(&self) {
         self.sealed.store(true, Ordering::Release);
         #[cfg(target_os = "linux")]
-        match &self.custody {
-            SlotCustody::Verified(group) => group.kill_nonblocking(),
-            SlotCustody::Unconfirmed(Some(cgroup)) => {
+        match self.cgroup() {
+            Some(cgroup) => {
                 let _ = cgroup.kill();
             }
-            SlotCustody::Unconfirmed(None) => {}
+            None => {
+                self.bridge.close_custodian(true);
+            }
         }
     }
 
@@ -137,16 +138,11 @@ impl SlotProcess {
     }
 
     #[cfg(target_os = "linux")]
-    fn uses_cgroup_containment(&self) -> bool {
+    fn cgroup(&self) -> Option<&SlotCgroup> {
         match &self.custody {
-            SlotCustody::Verified(group) => group.has_cgroup(),
-            SlotCustody::Unconfirmed(cgroup) => cgroup.is_some(),
+            SlotCustody::Verified(group) => group.cgroup(),
+            SlotCustody::Unconfirmed(cgroup) => cgroup.as_deref(),
         }
-    }
-
-    #[cfg(not(target_os = "linux"))]
-    fn uses_cgroup_containment(&self) -> bool {
-        false
     }
 
     pub(in crate::supervisor) fn set_opening(&self, permit: &MutationPermit) {
@@ -163,10 +159,21 @@ impl SlotProcess {
                 "slot leader custody could not be established at spawn",
             ));
         }
-        self.bridge
-            .verify_initialize(deadline)
-            .await
-            .map_err(|error| RuntimeError::rejected("agent_startup_failed", error.to_string()))
+        let error = match self.bridge.verify_initialize(deadline).await {
+            Ok(initialized) => return Ok(initialized),
+            Err(error) => error,
+        };
+        // A program the custodian could not start failed as a spawn does.
+        #[cfg(target_os = "linux")]
+        if error.kind() == std::io::ErrorKind::BrokenPipe {
+            if let Some(detail) = self.bridge.program_not_started().await {
+                return Err(RuntimeError::unavailable("agent_spawn_failed", detail));
+            }
+        }
+        Err(RuntimeError::rejected(
+            "agent_startup_failed",
+            error.to_string(),
+        ))
     }
 
     pub(in crate::supervisor) async fn confirm_session(
@@ -206,34 +213,25 @@ impl SlotProcess {
             .await
     }
 
+    /// The custodian pinned at spawn closes the slot's tree. Its exit status,
+    /// or an emptied cgroup, is the proof; the namespace is never scanned.
     #[cfg(target_os = "linux")]
-    pub async fn quiesce(&self, siblings: &[(i32, u64)]) -> Result<()> {
+    pub async fn quiesce(&self) -> Result<()> {
         self.sealed.store(true, Ordering::Release);
         let (home, id) = (&self.launch.home, self.confirmed.get());
         crate::conversation::wait_before_quiesce(&self.bridge, home, id).await;
         self.bridge.seal_slot_ingress().await;
-        match &self.custody {
-            SlotCustody::Verified(group) => group.quiesce(siblings).await.map_err(finality)?,
-            SlotCustody::Unconfirmed(Some(cgroup)) => {
-                cgroup.kill_and_wait_empty().await.map_err(finality)?
-            }
-            // Numeric PID lacks spawn-time identity; reaper and namespace scan clear it.
-            SlotCustody::Unconfirmed(None) => {}
-        }
-        tokio::time::timeout(REAP_TIMEOUT, self.bridge.wait_reaped())
+        close_slot(&self.bridge, self.cgroup())
             .await
-            .map_err(|_| finality("slot leader was not reaped before the deadline"))?
-            .map_err(finality)?;
-        if matches!(&self.custody, SlotCustody::Unconfirmed(None)) {
-            crate::writer_process::verify_slot_namespace_absence(siblings)
-                .await
-                .map_err(finality)?;
-        }
-        Ok(())
+            .map_err(|error| match error {
+                SlotCloseError::Unconfirmed(detail) => finality(detail),
+                SlotCloseError::CustodyLost(detail) => custody_lost(detail),
+                SlotCloseError::NotEmptied => not_emptied(),
+            })
     }
 
     #[cfg(not(target_os = "linux"))]
-    pub async fn quiesce(&self, _siblings: &[(i32, u64)]) -> Result<()> {
+    pub async fn quiesce(&self) -> Result<()> {
         Err(finality(
             "strict slot finality requires Linux process evidence",
         ))
@@ -286,29 +284,7 @@ impl Supervisor {
                     "live bridge disagrees with the recorded slot writer",
                 ));
             }
-            // Hold worktree_gate -> spawn_slot_gate only for fallback /proc scans;
-            // delegated cgroups quiesce their own subtree directly.
-            let (_worktree, _spawn, siblings) = if process.uses_cgroup_containment() {
-                (None, None, Vec::new())
-            } else {
-                let worktree = self.worktree_gate.lock().await;
-                let spawn = self.spawn_slot_gate.lock().await;
-                let mut siblings = Vec::new();
-                siblings.extend(self.agents.read().await.values().filter_map(|entry| {
-                    let sibling = entry.slot.as_ref()?;
-                    (!Arc::ptr_eq(&process, sibling))
-                        .then_some(sibling)?
-                        .verified_writer_identity()
-                }));
-                #[cfg(target_os = "linux")]
-                siblings.extend(
-                    self.desktop_process
-                        .as_ref()
-                        .and_then(|desktop| desktop.live_process_identity()),
-                );
-                (Some(worktree), Some(spawn), siblings)
-            };
-            process.quiesce(&siblings).await?;
+            process.quiesce().await?;
             if let Some(binding) = binding.take() {
                 if let Err(refusal) = self.clear_slot_writer(permit, binding).await? {
                     return Ok(Err(refusal));
@@ -458,4 +434,19 @@ fn elapsed_ms(since: Instant) -> u64 {
 
 pub(in crate::supervisor) fn finality(error: impl ToString) -> RuntimeError {
     RuntimeError::unavailable("agent_process_finality_unconfirmed", error.to_string())
+}
+
+/// The custodian can no longer prove what remains of its tree, and a retry
+/// would observe the same final status.
+#[cfg(target_os = "linux")]
+fn custody_lost(error: impl ToString) -> RuntimeError {
+    RuntimeError::rejected("agent_process_custody_lost", error.to_string())
+}
+
+#[cfg(target_os = "linux")]
+fn not_emptied() -> RuntimeError {
+    RuntimeError::rejected(
+        "agent_process_tree_not_emptied",
+        "agent slot custodian reached its close bound with processes remaining",
+    )
 }

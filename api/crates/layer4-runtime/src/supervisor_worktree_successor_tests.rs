@@ -58,7 +58,7 @@ pub(super) async fn serve_slot_fixture(
     }
 }
 
-async fn advance_slot_generation(
+pub(super) async fn advance_slot_generation(
     mut fixture: SlotFixture,
     start: impl std::ops::AsyncFn(RuntimeConfig) -> crate::failure::Result<Arc<Supervisor>>,
 ) -> SlotFixture {
@@ -181,11 +181,71 @@ async fn v4_slot_successor_generation_reopens_only_under_its_own_provenance() {
     fixture.stop(3).await;
 }
 
+fn reopen_batch(
+    fixture: &SlotFixture,
+    fence: u64,
+    opened: &OpenAgentCompleteReceipt,
+    pending_dir_tombstones: Vec<RetainedDirectoryTombstone>,
+) -> FencedRequest<RestoreAndReopenBatchPayload> {
+    FencedRequest::new_v4(
+        fence,
+        RestoreAndReopenBatchPayload {
+            rt_op_id: "c".repeat(64),
+            credential: CredentialPlan {
+                value: layer3_adapter::RuntimeCredential::new("fixture"),
+                custody_generation: Some(1),
+                github_route: None,
+            },
+            pending_dir_tombstones,
+            agents: vec![ReopenAgent {
+                agent_id: opened.resources.agent_id.clone(),
+                conversation_id: opened.conversation_id.clone(),
+                cwd: opened.resources.worktree_path.clone(),
+                home: opened.resources.home.clone(),
+                launch: SlotFixture::launch("1"),
+            }],
+        },
+        MutationProvenance {
+            workspace_id: None,
+            ..fixture.provenance(fence)
+        },
+    )
+}
+
+async fn expect_batch_reopen(
+    fixture: &SlotFixture,
+    batch: &FencedRequest<RestoreAndReopenBatchPayload>,
+    opened: &OpenAgentCompleteReceipt,
+) {
+    use crate::supervisor::agent::receipts::SlotBinding;
+
+    let reply = fixture.post(RESTORE_AND_REOPEN_BATCH_PATH, batch).await;
+    let status = reply.status();
+    let body = reply.bytes().await.unwrap();
+    assert_eq!(
+        status,
+        reqwest::StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    let reply: RestoreAndReopenBatchResponse = serde_json::from_slice(&body).unwrap();
+    let [AgentReopenOutcome::Reopened(reopened)] = reply.receipt.agents.as_slice() else {
+        panic!("expected the original Agent to reopen");
+    };
+    assert_eq!(reopened.agent_id, opened.resources.agent_id);
+    assert_eq!(reopened.conversation_id, opened.conversation_id);
+    let current = SlotBinding::read(&fixture.config, &opened.resources.agent_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(current.writer.unwrap().boot, fixture.supervisor.boot_id());
+}
+
+/// As PID 1 the supervisor began its PID namespace, so reopening a prior
+/// boot's writer needs no namespace scan. An untracked process beside the
+/// tracked replacement desktop neither refuses the reopen nor is touched.
 #[tokio::test]
 #[ignore = "run the test binary as PID 1 in a fresh Linux PID namespace with private procfs"]
-async fn v4_reopen_accepts_only_the_tracked_replacement_desktop() {
-    use std::time::Duration;
-
+async fn v4_pid_one_reopen_needs_no_scan_beside_an_untracked_process() {
     use crate::desktop_process::{
         legacy::LegacyDesktop, tests::child_with_open_output, DesktopSession,
     };
@@ -212,6 +272,7 @@ async fn v4_reopen_accepts_only_the_tracked_replacement_desktop() {
         .unwrap();
 
     let boundary = SupervisorBoundary::install().unwrap();
+    assert!(boundary.began_pid_namespace());
     boundary.require_no_writers().unwrap();
     let fixture = advance_slot_generation(fixture, async |config| {
         let mut supervisor = Supervisor::prepare_supervisor(config, boundary).await?;
@@ -225,84 +286,75 @@ async fn v4_reopen_accepts_only_the_tracked_replacement_desktop() {
     .await;
     let desktop = fixture.supervisor.desktop_process.as_ref().unwrap();
     let tracked = desktop.live_process_identity().unwrap();
-    assert!(process_table()
-        .unwrap()
-        .values()
-        .any(|row| row.parent == tracked.0));
     assert_ne!(
         fixture.supervisor.boot_id(),
         prior.writer.as_ref().unwrap().boot
     );
 
-    let batch = FencedRequest::new_v4(
-        3,
-        RestoreAndReopenBatchPayload {
-            rt_op_id: "c".repeat(64),
-            credential: CredentialPlan {
-                value: layer3_adapter::RuntimeCredential::new("fixture"),
-                custody_generation: Some(1),
-                github_route: None,
-            },
-            pending_dir_tombstones: Vec::new(),
-            agents: vec![ReopenAgent {
-                agent_id: slot.clone(),
-                conversation_id: opened.conversation_id.clone(),
-                cwd: opened.resources.worktree_path,
-                home: opened.resources.home,
-                launch: SlotFixture::launch("1"),
-            }],
-        },
-        MutationProvenance {
-            workspace_id: None,
-            ..fixture.provenance(3)
-        },
-    );
-
     let (unknown, _output) = child_with_open_output().await;
     let unknown = DesktopSession::Legacy(Box::new(LegacyDesktop::new(unknown)));
     let (unknown_pid, _) = unknown.live_process_identity().unwrap();
-    let refused = fixture.post(RESTORE_AND_REOPEN_BATCH_PATH, &batch).await;
-    assert_eq!(refused.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
-    let failure: serde_json::Value = refused.json().await.unwrap();
-    assert_eq!(failure["code"], "agent_process_finality_unconfirmed");
-    assert_eq!(failure["retryable"], true);
-    let still_retained = SlotBinding::read(&fixture.config, &slot).unwrap().unwrap();
-    assert!(still_retained.same_writer_lineage(&prior));
-    assert!(fixture.supervisor.bridge(SLOT).await.is_none());
-
-    unknown.shutdown().await;
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while process_table()
-            .unwrap()
-            .values()
-            .any(|row| row.session == unknown_pid && !matches!(row.state, 'Z' | 'X'))
-        {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("untracked desktop tree exits");
-
-    let reply = fixture.post(RESTORE_AND_REOPEN_BATCH_PATH, &batch).await;
-    let status = reply.status();
-    let body = reply.bytes().await.unwrap();
-    assert_eq!(
-        status,
-        reqwest::StatusCode::OK,
-        "{}",
-        String::from_utf8_lossy(&body)
-    );
-    let reply: RestoreAndReopenBatchResponse = serde_json::from_slice(&body).unwrap();
-    let [AgentReopenOutcome::Reopened(reopened)] = reply.receipt.agents.as_slice() else {
-        panic!("expected the original Agent to reopen");
-    };
-    assert_eq!(reopened.agent_id, slot);
-    assert_eq!(reopened.conversation_id, opened.conversation_id);
-    let current = SlotBinding::read(&fixture.config, &slot).unwrap().unwrap();
-    assert_eq!(current.writer.unwrap().boot, fixture.supervisor.boot_id());
+    let batch = reopen_batch(&fixture, 3, &opened, Vec::new());
+    expect_batch_reopen(&fixture, &batch, &opened).await;
+    assert!(process_table()
+        .unwrap()
+        .values()
+        .any(|row| row.session == unknown_pid && !matches!(row.state, 'Z' | 'X')));
     assert_eq!(desktop.live_process_identity(), Some(tracked));
+    unknown.shutdown().await;
     fixture.stop(4).await;
     desktop.shutdown().await;
+}
+
+/// A boundary recording a PID 1 supervisor stands in for one, so this runs
+/// without its own PID namespace. Mutation: drop the `began_pid_namespace`
+/// condition at the claim site (no tombstones) or the clearing site
+/// (tombstones). The scan then runs in a process that is not PID 1 and
+/// refuses the reopen as `agent_process_finality_unconfirmed`.
+#[cfg(target_os = "linux")]
+async fn reopen_prior_writer_as_namespace_root(tombstone: bool) {
+    let fixture = SlotFixture::new().await;
+    fixture.bootstrap().await;
+    let opened = fixture.open_at(2).await.receipt;
+    fixture
+        .supervisor
+        .bridge(SLOT)
+        .await
+        .unwrap()
+        .terminate()
+        .await
+        .unwrap();
+    let fixture = advance_slot_generation(fixture, async |config| {
+        Supervisor::start(config, SupervisorBoundary::pid_namespace_root()).await
+    })
+    .await;
+    // An absent retired workspace: the tombstone selects the clearing site
+    // and settles without moving anything.
+    let retired = fixture.config.home.join("retired");
+    let tombstones = if tombstone {
+        vec![RetainedDirectoryTombstone {
+            home_identity: HOME_IDENTITY.into(),
+            incarnation_id: "retired-workspace".into(),
+            path: retired.to_str().unwrap().into(),
+        }]
+    } else {
+        Vec::new()
+    };
+    let batch = reopen_batch(&fixture, 3, &opened, tombstones);
+    expect_batch_reopen(&fixture, &batch, &opened).await;
+    fixture.stop(4).await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn v4_namespace_root_claims_a_prior_writer_without_a_scan() {
+    reopen_prior_writer_as_namespace_root(false).await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn v4_namespace_root_clears_a_prior_writer_without_a_scan() {
+    reopen_prior_writer_as_namespace_root(true).await;
 }
 
 #[tokio::test]
