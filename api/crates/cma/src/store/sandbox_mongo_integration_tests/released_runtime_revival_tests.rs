@@ -510,6 +510,14 @@ impl MongoSandboxStore {
         use layer2_core::sandbox::store::SandboxStore;
         let sandbox = paused_retained_sandbox(id);
         self.create_sandbox(sandbox.clone()).await.unwrap();
+        // Direct dispatch fixtures start with an incumbent retained receiver.
+        crate::dependency_test_support::owner_epoch_contract::seed_owner_epoch(
+            &self.client,
+            &self.sandboxes.namespace().db,
+            &sandbox,
+            1,
+        )
+        .await;
         sandbox
     }
 }
@@ -675,6 +683,13 @@ async fn verify_op7_admission_pins_retained_image_and_followup() {
     authority.issued_at = layer2_core::rfc3339_at(expired - std::time::Duration::from_secs(3_600));
     authority.expires_at = layer2_core::rfc3339_at(expired);
     store.create_sandbox(paused.clone()).await.unwrap();
+    crate::dependency_test_support::owner_epoch_contract::seed_owner_epoch(
+        &client,
+        &database_name,
+        &paused,
+        1,
+    )
+    .await;
     let retained_image = &paused.retained_runtime_binding().unwrap().runtime_version;
     let target = release(1, 'b').agent;
     let at = layer2_core::now_rfc3339();
