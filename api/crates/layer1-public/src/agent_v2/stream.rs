@@ -50,29 +50,47 @@ pub(super) async fn read(
     Path(id): Path<String>,
     RawQuery(raw): RawQuery,
     headers: HeaderMap,
+    authorized: Option<axum::Extension<AgentEventStreamAuthorization>>,
 ) -> Response {
-    match open(state, auth, AgentId(id), raw, headers).await {
+    let authorized = authorized.map(|axum::Extension(value)| value);
+    match open_request(state, auth, AgentId(id), raw, headers, authorized).await {
         Ok(open) => response(open),
         Err(error) => error.response(),
     }
 }
 
+#[cfg(test)]
 async fn open(
-    mut state: AgentV2State,
+    state: AgentV2State,
     auth: AuthenticatedResourceCaller,
     id: AgentId,
     raw: Option<String>,
     headers: HeaderMap,
 ) -> Result<Following, Error> {
+    open_request(state, auth, id, raw, headers, None).await
+}
+
+async fn open_request(
+    mut state: AgentV2State,
+    auth: AuthenticatedResourceCaller,
+    id: AgentId,
+    raw: Option<String>,
+    headers: HeaderMap,
+    authorized: Option<AgentEventStreamAuthorization>,
+) -> Result<Following, Error> {
     let (after, follow) = parse::tail(raw, &headers)?;
     let message_bindings = projection::message_bindings(&headers);
-    let mut authorization = snapshot::authorize(&state, &auth, &id).await?;
+    let mut authorization = match authorized.filter(|held| held.matches_request(&auth.context, &id))
+    {
+        Some(held) => held,
+        None => snapshot::authorize(&state, &auth, &id).await?,
+    };
     let external = super::external_approval::Preference::new(
         projection::preference(&headers, super::external_approval::PREFERENCE),
         &state.external_review_origin,
         &authorization,
     );
-    let observation = state.reads.observe_event_stream(&mut authorization)?;
+    let mut observation = state.reads.observe_event_stream(&mut authorization)?;
     state.event_wake |= observation.is_some();
     // Subscription precedes the initial head observation, including its IO.
     let watching = if follow {
@@ -95,7 +113,32 @@ async fn open(
     let initial_owner = watching
         .as_ref()
         .and_then(AgentLiveSubscription::attached_owner);
-    let header = state.reads.event_stream_header(&authorization).await?;
+    let mut durable_recovery = None;
+    // Only the cursor is checked against this head. The first page and
+    // every released frame have their own fresh authorization fence.
+    let header = match state
+        .reads
+        .current_event_stream_header(&authorization)
+        .await
+    {
+        Ok(header) => header,
+        Err(error) => {
+            let Some(permit) = crate::responses::v2::acquire_durable_recovery(
+                &state.durable_recovery_slots,
+                &mut authorization,
+                observation.as_ref(),
+                &error,
+            ) else {
+                return Err(error.into());
+            };
+            durable_recovery = Some(permit);
+            observation = None;
+            state
+                .reads
+                .current_event_stream_header(&authorization)
+                .await?
+        }
+    };
     let drained_attachment = initial_owner.and_then(|owner| {
         let lane = watching.as_ref()?;
         (lane.is_empty() && lane.attached_owner().as_ref() == Some(&owner))
@@ -111,6 +154,7 @@ async fn open(
         state,
         authorization,
         observation,
+        durable_recovery,
         through: (!follow).then_some(header.head),
         header,
         identity,
@@ -140,7 +184,7 @@ async fn open(
         release_attempt: None,
         ended: false,
     };
-    open.fill().await?;
+    Box::pin(open.fill()).await?;
     Ok(open)
 }
 
@@ -156,6 +200,7 @@ pub(super) struct Following {
     pub(super) authorization: AgentEventStreamAuthorization,
     pub(super) observation:
         Option<layer2_core::sandbox::agent_observation::AgentObservationSubscription>,
+    durable_recovery: Option<tokio::sync::OwnedSemaphorePermit>,
     pub header: AgentEventStreamHeader,
     pub identity: String,
     pub after: u64,
@@ -195,8 +240,12 @@ impl Following {
             self.through,
             200,
             self.message_bindings,
-        )
-        .await?;
+        );
+        let window = if self.durable_recovery.is_some() {
+            layer2_core::sandbox::agent_observation::durable_read_scope(window).await?
+        } else {
+            window.await?
+        };
         if cursor::incarnation(&window.header) != self.identity {
             return Err(Error::Incarnation);
         }

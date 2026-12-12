@@ -21,7 +21,7 @@ pub(super) fn acquire_durable_permit(
     authorization.use_personal_durable_reads().then_some(permit)
 }
 
-pub(super) fn acquire_durable_recovery(
+pub(crate) fn acquire_durable_recovery(
     slots: &Arc<Semaphore>,
     authorization: &mut AgentEventStreamAuthorization,
     observation: Option<&AgentObservationSubscription>,

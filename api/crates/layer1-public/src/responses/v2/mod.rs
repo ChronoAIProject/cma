@@ -42,6 +42,7 @@ mod routing;
 mod routing_tests;
 pub use routing::{BindingEventRouter, BindingRouteError};
 mod read_cycle;
+pub(crate) use read_cycle::acquire_durable_recovery;
 mod read_query;
 pub use read_query::validate_response_read_query;
 mod sender_context;

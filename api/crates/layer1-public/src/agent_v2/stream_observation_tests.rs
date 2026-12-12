@@ -3,6 +3,99 @@ use crate::observation_test_support::{attach, custody};
 use layer2_core::sandbox::agent_observation::observation_scope;
 use std::sync::Mutex;
 
+#[tokio::test]
+async fn lost_observer_during_event_open_only_recovers_personal_history_with_capacity() {
+    use std::sync::atomic::Ordering;
+    let mut f = fixture(true, true).await;
+    let _share = share(&f).await;
+    let agent = f
+        .store
+        .get_agent(&AgentId("agt_fixture".into()))
+        .await
+        .unwrap()
+        .unwrap();
+    let (reads, facts) = attach(&f.state.reads, f.store.clone());
+    f.state.reads = reads;
+    let slots = f.state.durable_recovery_slots.clone();
+    let available = slots.available_permits();
+    let app = crate::agent_v2::router(f.state);
+    let event_read = |subject: &str, follow| {
+        observation_scope(
+            custody(&agent),
+            app.clone().oneshot(request(
+                Method::GET,
+                &format!("{EVENTS}?follow={follow}"),
+                subject,
+                None,
+                None,
+            )),
+        )
+    };
+    facts.missing.store(true, Ordering::SeqCst);
+    assert_eq!(
+        event_read("owner-a", false).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    facts.missing.store(false, Ordering::SeqCst);
+    facts.unavailable.store(true, Ordering::SeqCst);
+    assert_eq!(
+        event_read("reader", false).await.unwrap().status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(
+        event_read("other", false).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    let full = slots.try_acquire_many(available as u32).unwrap();
+    assert_eq!(
+        event_read("owner-a", true).await.unwrap().status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    drop(full);
+    for follow in [false, true] {
+        let response = event_read("owner-a", follow).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(slots.available_permits(), available - 1);
+        let mut body = response.into_body().into_data_stream();
+        let first = body.next().await.unwrap().unwrap();
+        assert!(std::str::from_utf8(&first)
+            .unwrap()
+            .contains("cma.agent.event"));
+        drop(body);
+        assert_eq!(slots.available_permits(), available);
+    }
+}
+
+#[tokio::test]
+async fn relay_authorization_only_applies_to_its_caller_and_agent() {
+    let f = fixture(true, true).await;
+    let held = f
+        .reads()
+        .authorize_event_stream(&context("owner-a"), None, &AgentId("agt_fixture".into()))
+        .await
+        .unwrap();
+    for (path, caller, status) in [
+        (EVENTS, "owner-a", StatusCode::OK),
+        (EVENTS, "other", StatusCode::NOT_FOUND),
+        (
+            "/api/v2/agents/agt_missing/events",
+            "owner-a",
+            StatusCode::NOT_FOUND,
+        ),
+    ] {
+        let mut req = request(
+            Method::GET,
+            &format!("{path}?follow=false"),
+            caller,
+            None,
+            None,
+        );
+        req.extensions_mut().insert(held.clone());
+        let response = f.router.clone().oneshot(req).await.unwrap();
+        assert_eq!(response.status(), status);
+    }
+}
+
 #[derive(Clone)]
 struct LogWriter(Arc<Mutex<Vec<u8>>>);
 

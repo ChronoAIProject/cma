@@ -357,7 +357,7 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
         // Only a verified peer may request the internal admission envelope.
         let envelope = peer.is_some() && admission::requested(ingress::headers(&request));
         request.headers_mut().remove(admission::HEADER);
-        if request.method() == Method::GET && request.uri().path() == "/api/v1/agui/events" {
+        if request.method() == Method::GET && request.uri().path().ends_with("/events") {
             request.extensions_mut().insert(authorized);
         }
         let response = async move {
