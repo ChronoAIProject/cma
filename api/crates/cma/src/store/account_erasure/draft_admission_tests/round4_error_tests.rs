@@ -232,10 +232,12 @@ impl PlatformSettingsStore for CorruptBeforeReplace {
         self.store.read().await
     }
 
-    async fn replace(
+    async fn replace_audited(
         &self,
         expected: u64,
         settings: &PlatformSettings,
+        changes: &layer2_core::PlatformSettingChanges,
+        audit: &layer2_core::ActivityRecord,
     ) -> Result<StoredPlatformSettings, StoreError> {
         if self.armed.swap(false, Ordering::SeqCst) {
             assert_eq!(
@@ -251,7 +253,9 @@ impl PlatformSettingsStore for CorruptBeforeReplace {
                 1
             );
         }
-        self.store.replace(expected, settings).await
+        self.store
+            .replace_audited(expected, settings, changes, audit)
+            .await
     }
 }
 

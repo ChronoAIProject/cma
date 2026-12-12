@@ -117,10 +117,12 @@ impl PlatformSettingsStore for UnusedStores {
     async fn read(&self) -> Result<StoredPlatformSettings, StoreError> {
         panic!("inventory does not read settings")
     }
-    async fn replace(
+    async fn replace_audited(
         &self,
         _: u64,
         _: &PlatformSettings,
+        _: &layer2_core::PlatformSettingChanges,
+        _: &layer2_core::ActivityRecord,
     ) -> Result<StoredPlatformSettings, StoreError> {
         panic!("inventory cannot write settings")
     }
