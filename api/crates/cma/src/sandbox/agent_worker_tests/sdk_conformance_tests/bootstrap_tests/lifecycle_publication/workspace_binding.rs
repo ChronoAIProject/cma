@@ -402,6 +402,60 @@ async fn wait_binding_preserves_claim_when_workspace_cleanup_owns_the_parent() {
     fixture.cleanup().await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing to a disposable replica set"]
+async fn cold_parent_wait_does_not_consume_the_first_startup_budget() {
+    let fixture = Fixture::new().await;
+    let waiting = fixture.bootstrap.admit(None).await;
+    let rows = fixture
+        .admin
+        .database(&fixture.database)
+        .collection::<Document>("agents");
+    let id = doc! {"_id": waiting.id.as_str()};
+    // Move the reservation back past its initial budget while the parent is blocked.
+    let aged = rows
+        .update_one(
+            id.clone(),
+            doc! {"$inc": {"op_lease.deadline_at_ms": -100_000_i64, "op_lease.lease_until_ms": -100_000_i64}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(aged.modified_count, 1);
+    let claim = || async {
+        fixture
+            .claim_startup(&waiting, None)
+            .await
+            .map_err(|error| error.store_error)
+            .unwrap()
+    };
+    assert!(claim().await.is_none());
+    fixture.bootstrap.ready().await;
+    let first = claim().await.unwrap().lease;
+    let duration = MajorOpKind::StartAgent.hard_deadline();
+    let custody = layer2_core::sandbox::lifecycle::ActiveOpLease::LEASE_DURATION;
+    assert_eq!(
+        first.deadline_at_ms - first.lease_until_ms,
+        i64::try_from((duration - custody).as_millis()).unwrap(),
+    );
+    assert_eq!(
+        fixture
+            .bootstrap
+            .harness
+            .stored(&waiting.id)
+            .await
+            .operation_lease(),
+        Some(&first)
+    );
+    rows.update_one(id, doc! {"$set": {"op_lease.lease_until_ms": 0_i64}})
+        .await
+        .unwrap();
+    let next = claim().await.unwrap().lease;
+    assert_eq!(next.op_fence, first.op_fence + 1);
+    assert_eq!(next.op_id, first.op_id);
+    assert_eq!(next.deadline_at_ms, first.deadline_at_ms);
+    fixture.cleanup().await;
+}
+
 async fn assert_bound(
     fixture: &Fixture,
     claimed: &Agent,

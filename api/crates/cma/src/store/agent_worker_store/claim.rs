@@ -131,18 +131,20 @@ impl MongoSandboxStore {
                 return Ok(None);
             }
         }
-        if let Some(first) = observed.get() {
-            if first != &original || now_ms >= first.deadline_at_ms {
-                return Ok(None);
-            }
-        } else {
-            observed.get_or_init(|| original.clone());
-        }
         let Some(hierarchy) =
             agent_worker_transaction::startup_hierarchy(self, &agent, session).await?
         else {
             return Ok(None);
         };
+        let unclaimed = original.owner_member == agents::STARTUP_UNCLAIMED;
+        let waited_for_parent = unclaimed && hierarchy.worktree.base_commit.is_empty();
+        if let Some(first) = observed.get() {
+            if first != &original || (!waited_for_parent && now_ms >= first.deadline_at_ms) {
+                return Ok(None);
+            }
+        } else {
+            observed.get_or_init(|| original.clone());
+        }
         if retry_revision.is_some()
             && (!agent.has_no_runtime_effects() || !hierarchy.worktree.base_commit.is_empty())
         {
@@ -190,9 +192,18 @@ impl MongoSandboxStore {
             return Ok(None);
         }
         let epoch = crate::store::sandbox_mongo::record_bson(&receiver_epoch).map_err(invalid)?;
-        let unclaimed = original.owner_member == agents::STARTUP_UNCLAIMED;
         let lease = if unclaimed {
-            assign_startup_member(original, scope.member_instance_id, now_ms)?
+            let mut assigned = assign_startup_member(original, scope.member_instance_id, now_ms)?;
+            // Admission leaves the base empty only when the parent is still preparing.
+            // Start the child's own budget once, under the pinned Ready hierarchy.
+            if waited_for_parent {
+                let budget =
+                    i64::try_from(assigned.op_kind.hard_deadline().as_millis()).map_err(invalid)?;
+                assigned.deadline_at_ms = now_ms
+                    .checked_add(budget)
+                    .ok_or_else(|| invalid("invalid startup deadline"))?;
+            }
+            assigned
         } else if original.owner_member == scope.member_instance_id {
             original
                 .reacquire_expired(now_ms)
@@ -235,6 +246,7 @@ impl MongoSandboxStore {
         if unclaimed {
             fields.insert("op_lease.owner_member", &lease.owner_member);
             fields.insert("op_lease.lease_until_ms", lease.lease_until_ms);
+            fields.insert("op_lease.deadline_at_ms", lease.deadline_at_ms);
             let updated = guarded_update!(
                 &self.agents,
                 session,
