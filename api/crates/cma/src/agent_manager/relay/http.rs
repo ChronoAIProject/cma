@@ -289,6 +289,12 @@ async fn route_request_inner(
                 .insert(queued_cancellation::Charged);
         }
         (destination, reports_handoff)
+    } else if request.method() == axum::http::Method::GET
+        && public_operation(request.uri().path()) == Some("environment")
+    {
+        // The descriptor reads the authorized Sandbox. A signed hop above still
+        // has to match its addressed owner during a mixed-version rollout.
+        return retain(next.run(request).await, slot);
     } else {
         match relay.destination(&id).await {
             Ok(value) => (value, false),
@@ -392,14 +398,16 @@ pub(super) fn agent_path(path: &str, private: bool) -> Option<AgentId> {
     Some(AgentId(id.into()))
 }
 
+fn public_operation(path: &str) -> Option<&str> {
+    let (_, operation) = path.strip_prefix("/api/v1/agents/")?.split_once('/')?;
+    Some(operation)
+}
+
 fn needs_owner(path: &str, method: &axum::http::Method) -> bool {
     if method == axum::http::Method::OPTIONS {
         return false;
     }
-    let Some((_, suffix)) = path
-        .strip_prefix("/api/v1/agents/")
-        .and_then(|path| path.split_once('/'))
-    else {
+    let Some(suffix) = public_operation(path) else {
         return false;
     };
     matches!(
@@ -422,10 +430,8 @@ fn serves_without_owner(path: &str, reason: Refusal) -> bool {
     matches!(
         reason,
         Refusal::OwnerMissing | Refusal::OwnerMemberUnavailable
-    ) && path
-        .strip_prefix("/api/v1/agents/")
-        .and_then(|path| path.split_once('/'))
-        .is_some_and(|(_, suffix)| suffix == "files" || suffix.starts_with("files/"))
+    ) && public_operation(path)
+        .is_some_and(|suffix| suffix == "files" || suffix.starts_with("files/"))
 }
 
 fn settings_patch(path: &str, method: &axum::http::Method) -> bool {

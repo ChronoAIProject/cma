@@ -5,6 +5,9 @@ use layer2_core::resource_access::*;
 use std::sync::atomic::Ordering;
 use tower::ServiceExt;
 
+#[path = "../tests/file_read_retry/home.rs"]
+mod home;
+
 async fn call(
     router: &axum::Router,
     context: CallerContext,
@@ -26,6 +29,76 @@ async fn call(
         .insert(context.caller.authorization.clone());
     request.extensions_mut().insert(context);
     router.clone().oneshot(request).await.unwrap().status()
+}
+
+#[tokio::test]
+async fn failed_agent_environment_reads_its_retained_capabilities_without_an_execution_owner() {
+    use layer2_core::sandbox::{
+        agent_filesystem::AgentFileService,
+        store::{AgentStore, SandboxStore},
+        AgentStatus, RuntimeBinding,
+    };
+
+    let f = fixture(auth("owner"), "agt-public", "owner").await;
+    let id = AgentId("agt-public".into());
+    let mut agent = f.store.get_agent(&id).await.unwrap().unwrap();
+    let mut sandbox = f
+        .store
+        .get_sandbox(&agent.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let revision = sandbox.revision;
+    sandbox.runtime = Some(RuntimeBinding {
+        runtime_id: "runtime-public".into(),
+        runtime_version: "fixture-image".into(),
+        provision_generation: Some(1),
+        boot_id: Some("a".repeat(32)),
+        bound_at: sandbox.created_at.clone(),
+    });
+    sandbox.lifecycle.runtime_generation_high_water = 1;
+    sandbox.lifecycle.home = Some(Box::new(home::native_home(&sandbox.id)));
+    sandbox.revision += 1;
+    f.store.save_sandbox(revision, sandbox).await.unwrap();
+
+    let revision = agent.revision;
+    agent.status = AgentStatus::Failed;
+    agent.revision += 1;
+    f.store.save_agent(revision, agent).await.unwrap();
+
+    let (adapter, _) = layer3_adapter::codex::CodexAdapter::in_memory(Default::default());
+    let service = AgentFileService::new(f.access.clone(), Arc::new(adapter)).with_file_rename(true);
+    let (relay, ownership) = relay_with_policy(&f, f.policy.clone()).await;
+    let router = relay.routes(layer1_public::rest::agent_filesystem_router(service));
+    let owner = context("owner");
+    let request = Request::builder()
+        .uri(format!("/api/v1/agents/{id}/environment"))
+        .extension(layer1_public::AuthenticatedSubject(
+            owner.caller.subject.clone(),
+        ))
+        .extension(owner.caller.authorization.clone())
+        .extension(owner)
+        .body(Body::empty())
+        .unwrap();
+    let response = router.clone().oneshot(request).await.unwrap();
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "retained capability discovery"
+    );
+    let bytes = axum::body::to_bytes(response.into_body(), 8192)
+        .await
+        .unwrap();
+    let descriptor: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(descriptor["agent_id"], id.as_str());
+    assert_eq!(descriptor["files"]["scope"], "mounted_home");
+    assert_eq!(descriptor["files"]["state"], "available");
+    assert_eq!(descriptor["files"]["writable"], true);
+    assert_eq!(descriptor["file_rename"], true);
+    assert!(call(&router, context("foreign"), "GET", "environment")
+        .await
+        .is_client_error());
+    assert_eq!(ownership.calls.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]

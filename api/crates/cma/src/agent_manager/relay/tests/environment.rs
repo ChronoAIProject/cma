@@ -5,7 +5,7 @@ use std::{io::Write, sync::Mutex};
 use tokio::sync::Notify;
 use tracing::instrument::WithSubscriber;
 
-const DIAGNOSTIC_TARGET: &str = "cma::agent_manager::environment_relay";
+const DIAGNOSTIC_TARGET: &str = "cma::agent_manager::skills_relay";
 
 #[derive(Clone, Default)]
 struct RelayLog(Arc<Mutex<Vec<u8>>>);
@@ -76,8 +76,8 @@ async fn probe_ready_fixture(instance: &Instance, id: &AgentId) -> reqwest::Resp
         assert_eq!(body["completed_turn"], true);
     }
     client
-        .get(format!("{base}/environment"))
-        .header("x-request-id", "synthetic-environment-request")
+        .get(format!("{base}/skills"))
+        .header("x-request-id", "synthetic-skills-request")
         .bearer_auth("synthetic-authorized")
         .send()
         .await
@@ -93,7 +93,7 @@ async fn fixture_owner_unavailable(response: reqwest::Response) -> serde_json::V
 }
 
 #[tokio::test]
-async fn environment_read_refusals_keep_the_public_contract_and_recover_after_handoff() {
+async fn skills_read_refusals_keep_the_public_contract_and_recover_after_handoff() {
     let log = RelayLog::default();
     let output = log.clone();
     let tracing = tracing::Dispatch::new(
@@ -209,7 +209,7 @@ async fn environment_read_refusals_keep_the_public_contract_and_recover_after_ha
     assert_eq!(body["epoch"], second.token.epoch);
     let unauthenticated = client()
         .get(format!(
-            "{}/api/v1/agents/{id}/environment",
+            "{}/api/v1/agents/{id}/skills",
             instances[peer].address
         ))
         .send()
@@ -238,11 +238,82 @@ async fn environment_read_refusals_keep_the_public_contract_and_recover_after_ha
     assert_eq!(records[1]["request_hash"].as_str().unwrap().len(), 64);
     let recorded = serde_json::to_string(&records).unwrap();
     for secret in [
-        "synthetic-environment-request",
+        "synthetic-skills-request",
         "synthetic-authorized",
         id.as_str(),
         "instance-",
     ] {
         assert!(!recorded.contains(secret));
     }
+}
+
+#[tokio::test]
+async fn public_environment_reads_survive_handoff_and_signed_reads_require_the_current_owner() {
+    let (store, instances) = cluster(2).await;
+    let id = AgentId("agt-environment".into());
+    let (owner, first) = acquire(&store, &instances, &id).await;
+    let peer = &instances[1 - owner];
+    let uri: Uri = format!("/api/v1/agents/{id}/environment").parse().unwrap();
+    let signed = || {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "authorization",
+            "Bearer synthetic-authorized".parse().unwrap(),
+        );
+        headers.insert("x-request-id", SAME_REQUEST.parse().unwrap());
+        let headers = peer
+            .relay
+            .authentication
+            .signed_headers(
+                &peer.coordinator.instance_id,
+                &first.token,
+                &Method::GET,
+                &uri,
+                headers,
+                &[],
+            )
+            .unwrap();
+        client()
+            .get(format!("{}{uri}", instances[owner].address))
+            .headers(headers)
+    };
+
+    let live = signed().send().await.unwrap();
+    assert_eq!(live.status(), StatusCode::OK);
+    assert_eq!(
+        live.json::<Value>().await.unwrap()["epoch"],
+        first.token.epoch
+    );
+    let stale = signed();
+    instances[owner]
+        .coordinator
+        .handoff(&first, first.revoke_transports())
+        .await
+        .unwrap();
+    assert!(store.owner(&id).await.unwrap().is_none());
+    for instance in &instances {
+        let (status, body) = owner_routed(instance, Method::GET, &id, "environment").await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "retained descriptor must survive owner loss"
+        );
+        assert_eq!(body["epoch"], Value::Null);
+        assert_eq!(
+            client()
+                .get(format!("{}{uri}", instance.address))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    fixture_owner_unavailable(signed().send().await.unwrap()).await;
+    let (_, second) = acquire(&store, &instances, &id).await;
+    assert!(second.token.epoch > first.token.epoch);
+    fixture_owner_unavailable(stale.send().await.unwrap()).await;
+    let (status, body) = owner_routed(peer, Method::GET, &id, "environment").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["instance"], Value::Null);
 }
