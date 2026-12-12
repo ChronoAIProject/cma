@@ -222,7 +222,10 @@ impl super::AgentWorker {
             )
             .await
             .map_err(|error| {
-                if matches!(error, AdapterError::Unavailable(_)) {
+                if matches!(
+                    error,
+                    AdapterError::Unavailable(_) | AdapterError::Rejected(_)
+                ) {
                     AttachmentFailure::RetryAttachment(attachment_refusal(error))
                 } else {
                     AttachmentFailure::Store(attachment_refusal(error))
