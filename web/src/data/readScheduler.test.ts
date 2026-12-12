@@ -131,3 +131,38 @@ it('pauses in hidden tabs, respects Retry-After and stops after refusal', async 
   active.dispose();
   runtime.queryClient.clear();
 });
+
+it('drops retained detail when its validity ends during a transient read error', async () => {
+  const runtime = createReadRuntime();
+  const validUntil = Date.now() + 1000;
+  const prior = { value: 'prior detail', validUntil };
+  const read = vi
+    .fn<ReadDescriptor<string>['read']>()
+    .mockResolvedValueOnce(prior)
+    .mockRejectedValue(new ApiError(503, 'Try again'));
+  const active = watchRead(runtime, descriptor(read), vi.fn());
+  try {
+    await tick();
+    expect(active.getSnapshot()).toMatchObject({ kind: 'ready', result: prior });
+    active.refresh('user');
+    await tick();
+    await tick(999);
+    expect(active.getSnapshot()).toMatchObject({
+      kind: 'error',
+      httpStatus: 503,
+      transient: true,
+      retained: prior,
+    });
+
+    await tick(1);
+    expect(active.getSnapshot()).toMatchObject({
+      kind: 'error',
+      httpStatus: 503,
+      retained: undefined,
+    });
+    expect(read).toHaveBeenCalledTimes(2);
+  } finally {
+    active.dispose();
+    runtime.queryClient.clear();
+  }
+});
