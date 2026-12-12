@@ -1,6 +1,6 @@
 import { createServer, get } from 'node:http';
 import { readFileSync } from 'node:fs';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Request } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
 
 const noticeKey = 'cma.auth.sign-out';
@@ -405,7 +405,7 @@ test('LOCAL storage failure still signs out live tabs and masks restored tabs un
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
   let holdSession = false;
-  let identityStarted = false;
+  let heldIdentity!: Request;
   let readStarted = false;
   let restoreCheckStarted = false;
   let releaseRestore!: () => void;
@@ -434,7 +434,7 @@ test('LOCAL storage failure still signs out live tabs and masks restored tabs un
     await sibling.route(`${server.origin}/auth/session`, async (route) => {
       if (!holdSession) return route.continue();
       holdSession = false;
-      identityStarted = true;
+      heldIdentity = route.request();
       await held;
       return route.fulfill({ json: signedIn });
     });
@@ -464,17 +464,25 @@ test('LOCAL storage failure still signs out live tabs and masks restored tabs un
     });
     holdSession = true;
     await sibling.evaluate(() => window.dispatchEvent(new Event('online')));
-    await expect.poll(() => identityStarted).toBe(true);
-    const lateIdentity = sibling.waitForEvent('requestfinished', {
-      predicate: (request) => new URL(request.url()).pathname === '/auth/session',
-    });
+    await expect.poll(() => heldIdentity !== undefined).toBe(true);
+    const lateIdentity = Promise.race([
+      sibling.waitForEvent('requestfailed', (request) => request === heldIdentity),
+      sibling.waitForEvent('requestfinished', (request) => request === heldIdentity),
+    ]);
     await signOut(page);
     await expect(composer(sibling)).toHaveCount(0);
     await expect(reader.getByRole('button', { name: 'Get Started', exact: true })).toBeVisible();
     await readCancelled;
     expect(await sibling.evaluate((key) => localStorage.getItem(key), noticeKey)).toBeNull();
     release();
-    await lateIdentity;
+    const settledIdentity = await lateIdentity;
+    const failure = settledIdentity.failure();
+    if (failure) {
+      expect(failure.errorText).toBe('net::ERR_ABORTED');
+    } else {
+      expect((await settledIdentity.response())?.status()).toBe(200);
+    }
+    await expect(sibling.getByRole('button', { name: 'Get Started', exact: true })).toBeVisible();
     await expect(composer(sibling)).toHaveCount(0);
     await expect(composer(restored)).toBeVisible();
 

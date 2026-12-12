@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Request } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
 
 const signedIn = {
@@ -9,9 +9,9 @@ const signedIn = {
 };
 const revoked = { authenticated: false, silent_sign_in: false };
 
-function latch() {
-  let open!: () => void;
-  const ready = new Promise<void>((resolve) => {
+function latch<T>() {
+  let open!: (value: T) => void;
+  const ready = new Promise<T>((resolve) => {
     open = resolve;
   });
   return { ready, open };
@@ -35,22 +35,22 @@ for (const width of [390, 1600]) {
         const logoutUrl = new URL('/auth/logout', baseURL).href;
         let session = signedIn;
         let active = true;
-        let held: { started: () => void; released: Promise<void> } | undefined;
+        let held: { started: (request: Request) => void; released: Promise<void> } | undefined;
 
         await page.route(sessionUrl, async (route) => {
           const snapshot = active ? session : revoked;
           if (held) {
             const current = held;
             held = undefined;
-            current.started();
+            current.started(route.request());
             await current.released;
           }
           await route.fulfill({ status: snapshot.authenticated ? 200 : 401, json: snapshot });
         });
         const requestCheck = () => page.evaluate(() => window.dispatchEvent(new Event('online')));
         const holdNextCheck = () => {
-          const started = latch();
-          const released = latch();
+          const started = latch<Request>();
+          const released = latch<void>();
           held = { started: started.open, released: released.ready };
           return { started: started.ready, release: released.open };
         };
@@ -122,17 +122,24 @@ for (const width of [390, 1600]) {
           const late = holdNextCheck();
           try {
             await requestCheck();
-            await late.started;
+            const heldRequest = await late.started;
+            const lateIdentity = Promise.race([
+              page.waitForEvent('requestfailed', (request) => request === heldRequest),
+              page.waitForEvent('requestfinished', (request) => request === heldRequest),
+            ]);
             await sender.getByRole('menuitem', { name: 'Sign out', exact: true }).click();
             await expect(
               sender.getByRole('button', { name: 'Get Started', exact: true }),
             ).toBeVisible();
             await expect(signIn).toBeVisible();
-            const lateResponse = page.waitForResponse(
-              (response) => response.url() === sessionUrl && response.status() === 200,
-            );
             late.release();
-            expect(await (await lateResponse).finished()).toBeNull();
+            const settledIdentity = await lateIdentity;
+            const failure = settledIdentity.failure();
+            if (failure) {
+              expect(failure.errorText).toBe('net::ERR_ABORTED');
+            } else {
+              expect((await settledIdentity.response())?.status()).toBe(200);
+            }
           } finally {
             late.release();
           }
