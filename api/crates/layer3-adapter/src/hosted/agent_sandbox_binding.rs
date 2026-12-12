@@ -25,7 +25,10 @@ impl PartialEq for Assignment {
 impl Eq for Assignment {}
 
 impl Assignment {
-    fn for_request(pod: &PodBinding, request: &ProviderSandboxRequest) -> Result<Option<Self>> {
+    pub(super) fn for_request(
+        pod: &PodBinding,
+        request: &ProviderSandboxRequest,
+    ) -> Result<Option<Self>> {
         if pod
             .runtime_container_id
             .as_deref()

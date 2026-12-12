@@ -470,3 +470,6 @@ impl FailedProjection {
         Ok(legacy.as_ref() == Some(&self.log))
     }
 }
+
+#[cfg(test)]
+mod tests;

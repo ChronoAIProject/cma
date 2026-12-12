@@ -246,7 +246,6 @@ pub(super) async fn exercise_failed_startup(
         MongoAgentStartupCustody,
     };
     use crate::store::transaction_terminal::GuardedTerminal as _;
-    use crate::store::MongoSandboxStore;
     use cma_am_mongo_primitives::guarded::{transition_with_fence_where, TransitionOutcome};
     use layer2_core::agent_ownership::{ScopedCandidate, WorkScope, PROTOCOL_VERSION};
     use layer2_core::sandbox::lifecycle::OpExecPhase;
@@ -262,11 +261,7 @@ pub(super) async fn exercise_failed_startup(
         std::env::var("CHRONO_TEST_MONGODB_URI")
             .expect("C3 MongoDB replica set fixture is required")
     };
-    let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
-    let fixture = Fixture::new(client.clone()).await;
-    let database = fixture.database.name();
-    configure_funding(&fixture.database, &fixture.harness.workspace.owner).await;
-    let agent = admit_rollback_agent(&fixture, &client, prompt).await;
+    let observer = mongodb::Client::with_uri_str(&uri).await.unwrap();
     let app = format!("c3-w18-{}", uuid::Uuid::new_v4().simple());
     let mut options = mongodb::options::ClientOptions::parse(&uri).await.unwrap();
     options.app_name = Some(app.clone());
@@ -279,15 +274,12 @@ pub(super) async fn exercise_failed_startup(
             traced.fetch_add(1, Ordering::Relaxed);
         }
     }));
-    let writer_client = mongodb::Client::with_options(options).unwrap();
-    let store = Arc::new(
-        MongoSandboxStore::open(&writer_client, database)
-            .await
-            .unwrap()
-            .enable_agent_ownership("fixture-member".into())
-            .await
-            .unwrap(),
-    );
+    let client = mongodb::Client::with_options(options).unwrap();
+    let fixture = Fixture::new(client.clone()).await;
+    let database = fixture.database.name();
+    configure_funding(&fixture.database, &fixture.harness.workspace.owner).await;
+    let agent = admit_rollback_agent(&fixture, &client, prompt).await;
+    let store = &fixture.harness.store;
     let custody = MongoAgentStartupCustody::new(store.clone());
     let authority = fixture.authority(&agent).await;
     let shard = layer2_core::sandbox_shard_id(agent.sandbox_id.as_str());
@@ -303,7 +295,7 @@ pub(super) async fn exercise_failed_startup(
         buckets: &[shard],
         placement_revision: 1,
     };
-    let admin = client.database("admin");
+    let admin = observer.database("admin");
 
     authority
         .run(async {
@@ -436,12 +428,18 @@ pub(super) async fn exercise_failed_startup(
                     "{ambiguous:?}"
                 );
                 assert_eq!(transactions.load(Ordering::Relaxed) - before, 2);
-                assert_publication(&client, database, &claim, true).await;
+                // The injected acknowledgement skips the majority wait. Order the
+                // independent majority reader after the server's commit.
+                fixture.database.collection::<Document>("fixture_majority_barrier")
+                    .insert_one(doc! { "_id": "after_ambiguous_commit" })
+                    .write_concern(mongodb::options::WriteConcern::majority())
+                    .await.unwrap();
+                assert_publication(&observer, database, &claim, true).await;
             } else {
                 let id = doc! {"_id": agent.id.as_str()};
                 agents.update_one(id.clone(), doc! {"$set": {"startup_open_provenance.runtime.boot_id": "different-after-purge"}}).await.unwrap();
                 assert!(matches!(custody.publish_failed_startup(&claim, &context, &proof, cause, &current).await, Err(SandboxStoreError::Corrupt(_))));
-                assert_publication(&client, database, &claim, false).await;
+                assert_publication(&observer, database, &claim, false).await;
                 agents.update_one(id, doc! {"$set": {"startup_open_provenance": &provenance}}).await.unwrap();
                 if prompt != StartupPrompt::None {
                     check_omitted_command(&client, database, &claim, async |bad| {
@@ -486,7 +484,7 @@ pub(super) async fn exercise_failed_startup(
                     .unwrap(),
                 Confirmed::Replayed(())
             );
-            assert_publication(&client, database, &claim, true).await;
+            assert_publication(&observer, database, &claim, true).await;
         })
         .await
         .unwrap();

@@ -11,7 +11,7 @@ impl SandboxStore for MongoSandboxStore {
         super::capacity::read(self, owner).await
     }
 
-    async fn failed_lifecycle_admission(
+    async fn lifecycle_result_admission(
         &self,
         sandbox: &Sandbox,
     ) -> Result<Option<layer2_core::sandbox::SandboxLifecycleAdmission>, SandboxStoreError> {
