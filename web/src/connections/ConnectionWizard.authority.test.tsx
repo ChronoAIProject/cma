@@ -65,7 +65,8 @@ it('only opens a passive wizard once verification confirms a connection is neede
   fireEvent.click(retry);
   await waitFor(() => expect(check).toHaveBeenCalledTimes(4));
   expect(screen.getByRole('dialog')).toBeInTheDocument();
-  view.rerender(wizard({ ...client, check: vi.fn(() => new Promise(() => {})) }));
+  const nextCheck = vi.fn<ConnectionClient['check']>(() => new Promise(() => {}));
+  view.rerender(wizard({ ...client, check: nextCheck }));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 });
 
