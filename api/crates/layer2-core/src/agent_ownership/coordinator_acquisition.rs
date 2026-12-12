@@ -400,7 +400,7 @@ impl OwnershipCoordinator {
         drop(member_until);
         drop(owned);
         if published.is_some() {
-            self.notify_acquired(id);
+            self.notify_ownership_change(id);
         }
         Ok(published)
     }

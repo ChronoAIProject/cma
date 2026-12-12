@@ -155,8 +155,8 @@ impl OwnershipCoordinator {
         self.failed.subscribe()
     }
 
-    /// Install a non-blocking wake invoked whenever this replica publishes new
-    /// ownership authority for an Agent (after coordinator locks are released).
+    /// Notify local work after acquisition or confirmed release of a cancelled
+    /// receiver. This is a scheduling hint and never grants authority.
     pub fn install_acquired_wake(&self, wake: AcquiredWake) {
         let _ = self.acquired_wake.set(wake);
     }
@@ -169,7 +169,7 @@ impl OwnershipCoordinator {
         self.pause_lookup.get().map(Arc::as_ref)
     }
 
-    pub(super) fn notify_acquired(&self, id: &AgentId) {
+    pub(super) fn notify_ownership_change(&self, id: &AgentId) {
         if let Some(wake) = self.acquired_wake.get() {
             wake(id);
         }
