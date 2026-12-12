@@ -16,6 +16,7 @@ struct Fixture {
     store: MongoAgentOwnership,
     app: String,
     commands: Arc<Mutex<Vec<(String, Document)>>>,
+    heartbeat_commands: Arc<Mutex<(Option<Instant>, Option<Instant>)>>,
 }
 
 impl Fixture {
@@ -28,8 +29,18 @@ impl Fixture {
         let mut options = ClientOptions::parse(&uri).await.unwrap();
         options.app_name = Some(app.clone());
         let seen = commands.clone();
+        let heartbeat_commands = Arc::new(Mutex::new((None, None)));
+        let observed = heartbeat_commands.clone();
         options.command_event_handler = Some(EventHandler::callback(move |event| {
+            if let CommandEvent::Succeeded(reply) = &event {
+                if reply.command_name == WRITE {
+                    observed.lock().unwrap().0 = Some(Instant::now());
+                }
+            }
             if let CommandEvent::Started(event) = event {
+                if event.command_name == "find" {
+                    observed.lock().unwrap().1 = Some(Instant::now());
+                }
                 seen.lock()
                     .unwrap()
                     .push((event.command_name, event.command));
@@ -56,6 +67,7 @@ impl Fixture {
             store,
             app,
             commands,
+            heartbeat_commands,
         }
     }
 
@@ -142,6 +154,37 @@ async fn a_live_heartbeat_reads_the_clock_with_its_majority_membership_view() {
             .get_str("level")
             .unwrap(),
         "majority"
+    );
+    // The projected expiry uses the clock returned by the majority read.
+    // Bound that sample between acknowledgement of the write and dispatch of the read.
+    use layer2_core::agent_ownership::{
+        MaintenancePolicy, MaintenanceStep, MembershipUpdate, OwnershipCoordinator,
+    };
+    let mut member = view.members[0].clone();
+    member.instance_id = "readback-clock".into();
+    let manager = OwnershipCoordinator::register_with_policy(
+        Arc::new(fixture.store.clone()),
+        member,
+        false,
+        MaintenancePolicy::ContainFailures,
+    )
+    .await
+    .unwrap();
+    *fixture.heartbeat_commands.lock().unwrap() = (None, None);
+    assert!(matches!(
+        manager.maintain_step().await.unwrap(),
+        MaintenanceStep::Confirmed { .. }
+    ));
+    let MembershipUpdate::Confirmed(confirmed) = manager.subscribe_membership().borrow().clone()
+    else {
+        panic!("a live heartbeat must publish confirmed membership");
+    };
+    let (Some(acknowledged), Some(dispatched)) = *fixture.heartbeat_commands.lock().unwrap() else {
+        panic!("expected an acknowledged heartbeat and a membership query");
+    };
+    assert!(
+        (acknowledged..=dispatched).contains(&confirmed.sample_started_at),
+        "membership sample must start between write acknowledgement and majority read dispatch"
     );
     fixture.store.members.delete_many(doc! {}).await.unwrap();
     let empty = fixture.store.membership().await.unwrap();
