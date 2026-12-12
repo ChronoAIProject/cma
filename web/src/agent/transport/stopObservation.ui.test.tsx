@@ -178,14 +178,20 @@ it('offers a read-only check after delivery failure and drops it when the sign-i
   );
   const check = view.result.current.stopPresentation!.onCheckStatus;
   const snapshots = h.snapshot.mock.calls.length;
+  const commandReads = h.command.mock.calls.length;
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+  expect(view.result.current.stopPresentation?.phase).toBe('delivery-failed');
   h.currentUser.mockResolvedValue('someone-else');
-  await act(async () => {
-    window.dispatchEvent(new Event('focus'));
-  });
+  hidden.mockReturnValue(false);
+  visibility.mockReturnValue('visible');
+  await act(async () => document.dispatchEvent(new Event('visibilitychange')));
   await waitFor(() => expect(view.result.current.state.status).toBe('error'));
   expect(view.result.current.stopPresentation).toBeUndefined();
   act(check);
   expect(h.snapshot).toHaveBeenCalledTimes(snapshots);
+  expect(h.command).toHaveBeenCalledTimes(commandReads);
   expect(h.control).toHaveBeenCalledOnce();
   view.unmount();
 });
