@@ -138,7 +138,7 @@ export function useAgentActions({
       let retainedInput: InputErrorOwner | undefined;
       try {
         if (session !== undefined) {
-          const sendInput = async (text: string, beforeSubmit?: () => void) => {
+          const sendInput = async (text: string, fallbackTurn?: () => number) => {
             recoveringInput = session.journal.read()?.state === 'pending';
             setInitialSend(!recoveringInput);
             const result = await session.send(
@@ -157,7 +157,7 @@ export function useAgentActions({
               (key) => {
                 retainedInput = { session, key };
               },
-              beforeSubmit,
+              fallbackTurn,
             );
             if (
               result === 'refused' &&
