@@ -5,7 +5,7 @@ use std::fmt::Debug;
 use std::pin::Pin;
 use std::time::Duration;
 
-use futures_util::{Stream, StreamExt};
+use futures_util::{stream, Stream, StreamExt, TryStreamExt};
 use k8s_openapi::api::core::v1::Pod;
 use kube::api::{DynamicObject, WatchEvent, WatchParams};
 use kube::{Api, ResourceExt};
@@ -18,7 +18,7 @@ use super::{
 };
 use crate::{AdapterError, Result, RuntimeHandle};
 
-type BoxWatchStream<K> = Pin<Box<dyn Stream<Item = kube::Result<WatchEvent<K>>> + Send>>;
+type BoxWatchStream<'a, K> = Pin<Box<dyn Stream<Item = kube::Result<WatchEvent<K>>> + Send + 'a>>;
 
 fn validate_field_selector_name(name: &str) -> kube::Result<()> {
     if name.is_empty()
@@ -46,7 +46,7 @@ fn is_initial_events_end(bm: &kube::core::watch::Bookmark) -> bool {
 enum WatchStep {
     Changed,
     Unchanged,
-    Backoff,
+    Disconnected,
 }
 
 struct SingleObjectWatch<'a, K> {
@@ -54,12 +54,12 @@ struct SingleObjectWatch<'a, K> {
     name: &'a str,
     field_selector: String,
     timeout_secs: u32,
-    stream: Option<BoxWatchStream<K>>,
+    stream: Option<BoxWatchStream<'a, K>>,
     current: Option<K>,
     synced: bool,
     last_rv: String,
     waiting_initial: bool,
-    saw_in_initial: bool,
+    retry_at: Option<Instant>,
     attempts: u32,
     first_seen: Option<Instant>,
     last_change: Option<Instant>,
@@ -80,52 +80,43 @@ where
             synced: false,
             last_rv: String::new(),
             waiting_initial: false,
-            saw_in_initial: false,
+            retry_at: None,
             attempts: 0,
             first_seen: None,
             last_change: None,
         }
     }
 
-    async fn ensure_connected(&mut self) -> Result<WatchStep> {
-        if self.stream.is_some() {
-            return Ok(WatchStep::Unchanged);
+    async fn recv(&mut self) -> Option<kube::Result<WatchEvent<K>>> {
+        if let Some(retry_at) = self.retry_at {
+            tokio::time::sleep_until(retry_at).await;
+            self.retry_at = None;
         }
-        let wp = if self.last_rv.is_empty() {
+        let stream = self.stream.get_or_insert_with(|| {
+            self.attempts = self.attempts.saturating_add(1);
             self.waiting_initial = true;
-            self.saw_in_initial = false;
-            WatchParams::streaming_lists()
+            // Revalidate the named object on the same watch, even if the sibling changes
+            // while this request is opening. A quiet object may have no further events.
+            let params = WatchParams::streaming_lists()
                 .fields(&self.field_selector)
-                .timeout(self.timeout_secs)
-        } else {
-            self.waiting_initial = false;
-            WatchParams::default()
-                .fields(&self.field_selector)
-                .timeout(self.timeout_secs)
-        };
-        self.attempts = self.attempts.saturating_add(1);
-        match self.api.watch(&wp, &self.last_rv).await {
-            Ok(stream) => {
-                self.stream = Some(Box::pin(stream));
-                Ok(WatchStep::Unchanged)
-            }
-            Err(kube::Error::Api(status)) if status.code == 410 => {
-                self.last_rv.clear();
-                Ok(WatchStep::Unchanged)
-            }
-            Err(error) => match api_error(error) {
-                AdapterError::Unavailable(_) => Ok(WatchStep::Backoff),
-                permanent => Err(permanent),
-            },
-        }
+                .timeout(self.timeout_secs);
+            let api = self.api;
+            let rv = self.last_rv.clone();
+            // Keep the open future as well as the decoder across sibling selections.
+            Box::pin(stream::once(async move { api.watch(&params, &rv).await }).try_flatten())
+        });
+        stream.next().await
     }
 
-    async fn recv(&mut self) -> Option<kube::Result<WatchEvent<K>>> {
-        self.stream
-            .as_mut()
-            .expect("watch stream connected before select")
-            .next()
-            .await
+    fn disconnect(&mut self, expired: bool, backoff: bool) -> WatchStep {
+        self.stream = None;
+        self.current = None;
+        self.synced = false;
+        if expired || self.waiting_initial {
+            self.last_rv.clear();
+        }
+        self.retry_at = backoff.then(|| Instant::now() + Duration::from_millis(50));
+        WatchStep::Disconnected
     }
 
     fn handle_item(&mut self, item: Option<kube::Result<WatchEvent<K>>>) -> Result<WatchStep> {
@@ -136,9 +127,6 @@ where
                 }
                 if let Some(rv) = obj.resource_version().filter(|v| !v.is_empty()) {
                     self.last_rv = rv;
-                }
-                if self.waiting_initial {
-                    self.saw_in_initial = true;
                 }
                 let now = Instant::now();
                 if self.current.as_ref().is_none_or(|previous| {
@@ -174,45 +162,27 @@ where
                 }
                 if self.waiting_initial && is_initial_events_end(&bm) {
                     self.waiting_initial = false;
-                    let cleared = if !self.saw_in_initial {
-                        self.current.take().is_some()
-                    } else {
-                        false
-                    };
-                    let became_synced = !self.synced;
-                    self.synced = true;
-                    if cleared || became_synced {
+                    if !self.synced {
+                        self.synced = true;
                         return Ok(WatchStep::Changed);
                     }
                 }
                 Ok(WatchStep::Unchanged)
             }
-            Some(Ok(WatchEvent::Error(status))) => {
-                self.stream = None;
+            Some(Ok(WatchEvent::Error(status))) | Some(Err(kube::Error::Api(status))) => {
                 if status.code == 410 {
-                    self.last_rv.clear();
-                    return Ok(WatchStep::Unchanged);
+                    return Ok(self.disconnect(true, false));
                 }
-                match api_error(kube::Error::Api(status)) {
-                    AdapterError::Unavailable(_) => Ok(WatchStep::Backoff),
-                    permanent => Err(permanent),
-                }
+                self.watch_error(kube::Error::Api(status))
             }
-            Some(Err(error)) => {
-                self.stream = None;
-                match api_error(error) {
-                    AdapterError::Unavailable(_) => Ok(WatchStep::Backoff),
-                    permanent => Err(permanent),
-                }
-            }
-            None => {
-                self.stream = None;
-                if self.waiting_initial {
-                    self.last_rv.clear();
-                    return Ok(WatchStep::Backoff);
-                }
-                Ok(WatchStep::Unchanged)
-            }
+            Some(Err(error)) => self.watch_error(error),
+            None => Ok(self.disconnect(false, self.waiting_initial)),
+        }
+    }
+    fn watch_error(&mut self, error: kube::Error) -> Result<WatchStep> {
+        match api_error(error) {
+            AdapterError::Unavailable(_) => Ok(self.disconnect(false, true)),
+            permanent => Err(permanent),
         }
     }
 }
@@ -243,25 +213,14 @@ async fn watch_sandbox_and_pod<T>(
     } = watches;
     validate_field_selector_name(sbx_watch.name).map_err(api_error)?;
     loop {
-        let (sbx_conn, pod_conn) =
-            tokio::try_join!(sbx_watch.ensure_connected(), pod_watch.ensure_connected())?;
-        if matches!(sbx_conn, WatchStep::Backoff) || matches!(pod_conn, WatchStep::Backoff) {
-            on_backoff();
-            tokio::time::sleep(Duration::from_millis(50)).await;
-            continue;
-        }
-        if sbx_watch.stream.is_none() || pod_watch.stream.is_none() {
-            continue;
-        }
         let step = tokio::select! {
             item = sbx_watch.recv() => sbx_watch.handle_item(item)?,
             item = pod_watch.recv() => pod_watch.handle_item(item)?,
         };
         match step {
             WatchStep::Unchanged => continue,
-            WatchStep::Backoff => {
+            WatchStep::Disconnected => {
                 on_backoff();
-                tokio::time::sleep(Duration::from_millis(50)).await;
                 continue;
             }
             WatchStep::Changed => {}

@@ -140,6 +140,10 @@ fn client(member: Value, pod: Value, delivery_ms: u64, reconnect: bool) -> Agent
         .chain(stream::pending());
         async move { Ok::<_, Infallible>(Response::new(StreamBody::new(events))) }
     });
+    reflected_client(Client::new(service, "test"))
+}
+
+fn reflected_client(client: Client) -> AgentSandboxClient {
     let config = AgentSandboxConfig {
         namespace: "test".into(),
         deployment: "test".into(),
@@ -153,7 +157,7 @@ fn client(member: Value, pod: Value, delivery_ms: u64, reconnect: bool) -> Agent
         runtime_startup_breaker_enabled: false,
         control_key: "fixture".repeat(8),
     };
-    AgentSandboxClient::new(Client::new(service, "test"), config, "fixture")
+    AgentSandboxClient::new(client, config, "fixture")
         .unwrap()
         .with_warm_pool_v2_reflector(Arc::new(PoolReflectorCache::from_projection(
             PoolProjection::default(),
@@ -286,3 +290,6 @@ async fn pending_and_foreign_pods_report_only_attributable_evidence() {
         assert!(!line.contains("runtime_started_ms="));
     }
 }
+
+#[path = "provider_wait/reconnect.rs"]
+mod reconnect;
