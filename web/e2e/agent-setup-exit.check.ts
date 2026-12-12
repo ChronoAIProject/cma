@@ -406,7 +406,9 @@ for (const scenario of [
         'not been confirmed',
       );
       await expect(
-        page.getByRole('alert').filter({ hasText: 'Delete response unavailable' }),
+        page.getByRole('alert').filter({
+          hasText: 'The request could not be confirmed. Check its current status.',
+        }),
       ).toBeVisible();
       expect(deletes).toHaveLength(1);
       await page.reload();
