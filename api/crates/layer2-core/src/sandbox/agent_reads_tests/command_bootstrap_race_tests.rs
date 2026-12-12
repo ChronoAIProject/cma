@@ -19,6 +19,7 @@ enum Progress {
     Parent,
     Agent,
     ConversationOutput,
+    ApprovalRequested,
     ConversationUsage,
     ConversationDelivery,
     ReplacedDelivery,
@@ -72,6 +73,7 @@ impl AgentCommandAdmissionAuthority for ProgressingAuthority {
             match self.progress {
                 Progress::Agent
                 | Progress::ConversationOutput
+                | Progress::ApprovalRequested
                 | Progress::TwoAgentRevisions
                 | Progress::PreparedReady
                 | Progress::ChangedCreation
@@ -84,6 +86,22 @@ impl AgentCommandAdmissionAuthority for ProgressingAuthority {
                         .unwrap();
                     let revision = agent.revision;
                     agent.revision += 1;
+                    if matches!(self.progress, Progress::ApprovalRequested) {
+                        let entry = self
+                            .store
+                            .append_agent_log(
+                                &agent.id,
+                                NOW.into(),
+                                AgentLogKind::StatusChanged {
+                                    from: agent.status,
+                                    to: AgentStatus::WaitingApproval,
+                                },
+                            )
+                            .await
+                            .unwrap();
+                        agent.status = AgentStatus::WaitingApproval;
+                        agent.conversation.last_seq = entry.seq;
+                    }
                     if matches!(self.progress, Progress::ConversationOutput) {
                         let appended = self
                             .store
@@ -186,6 +204,78 @@ impl AgentCommandAdmissionAuthority for ProgressingAuthority {
         self.inner
             .command_admission_authority(context, credential, owner)
             .await
+    }
+}
+
+#[tokio::test]
+async fn queued_message_refreshes_after_same_turn_requests_approval() {
+    assert_message_refreshes_after_observation(Progress::ApprovalRequested, Some(1)).await;
+}
+
+#[tokio::test]
+async fn guarded_message_rechecks_predecessor_after_known_abort() {
+    for predecessor in [2, 3] {
+        let (store, authority, mut agent) = retry_results::ordinary_fixture().await;
+        let rev = agent.revision;
+        for kind in [
+            AgentLogKind::ConversationOpened {
+                conversation_id: agent.conversation.conversation_id.clone().unwrap(),
+                runtime_generation: 3,
+            },
+            AgentLogKind::TurnStarted {
+                model: None,
+                turn_sequence: 3,
+                origin_key: Some("manual".into()),
+            },
+            AgentLogKind::OwnerMessage {
+                content: "Original".into(),
+            },
+            AgentLogKind::TurnInterrupted { turn_sequence: 3 },
+        ] {
+            agent.conversation.last_seq = store
+                .append_agent_log(&agent.id, NOW.into(), kind)
+                .await
+                .unwrap()
+                .seq;
+        }
+        agent.revision += 1;
+        store.save_agent(rev, agent).await.unwrap();
+        let (service, progressing) = service(&store, authority, Progress::Agent);
+        let mut request = submission("guarded-after-abort");
+        let AgentCommand::Message { order, .. } = &mut request.command else {
+            unreachable!()
+        };
+        *order = AgentInputOrder::AfterLatestTurn {
+            turn_sequence: predecessor,
+        };
+        let result = service
+            .admit(
+                &context("owner"),
+                "selected-credential",
+                CommandSubmissionSource::Api,
+                request,
+            )
+            .await;
+        assert_eq!(progressing.calls.load(Ordering::SeqCst), 2);
+        let work = store
+            .command_work_page(&PageRequest::default())
+            .await
+            .unwrap();
+        if predecessor == 3 {
+            assert_eq!(result.unwrap().status, AgentResponseStatus::Queued);
+            assert_eq!(work.items.len(), 1);
+        } else {
+            assert!(
+                matches!(
+                    result,
+                    Err(CommandAdmissionError::Ledger(
+                        CommandLedgerError::NotAdmissible
+                    ))
+                ),
+                "{result:?}"
+            );
+            assert!(work.items.is_empty());
+        }
     }
 }
 

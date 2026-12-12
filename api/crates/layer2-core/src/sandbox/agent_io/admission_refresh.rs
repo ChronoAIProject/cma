@@ -63,7 +63,7 @@ impl RevisionRefresh {
         match &request.envelope.command {
             AgentCommand::Message {
                 input,
-                order: AgentInputOrder::Append,
+                order: AgentInputOrder::Append | AgentInputOrder::AfterLatestTurn { .. },
                 ..
             } if input.external_event().is_none()
                 && matches!(
@@ -243,7 +243,11 @@ fn retained_target_mismatches(
                 .first_message
                 .clone_from(&conversation.first_message);
         }
-        if control == Some(AgentOperationKind::Interrupt)
+        // Queued input stays on this turn while its approval state advances.
+        if (control == Some(AgentOperationKind::Interrupt)
+            || (control.is_none()
+                && conversation.active_turn.is_some()
+                && updated.last_seq > conversation.last_seq))
             && matches!(
                 agent.status,
                 AgentStatus::Working | AgentStatus::WaitingApproval
