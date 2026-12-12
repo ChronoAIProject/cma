@@ -12,18 +12,10 @@ import { stopPresentation, useStopDeadline, type StopDelivery } from './stopPres
 export type StopRequestState = 'stopping' | 'checking-request';
 
 function notice(command: V2CommandStatus, interruption: boolean): string | undefined {
-  // Successful delivery is reflected by the conversation; keep only actionable status.
-  if (command.status === 'completed') return undefined;
-  if (interruption) {
-    return command.status === 'failed' || command.status === 'cancelled'
-      ? 'The current turn could not be stopped. Your new message is saved; check the conversation before retrying.'
-      : 'Stopping the current turn…';
-  }
-  if (command.status === 'failed' || command.status === 'cancelled')
-    return 'Your response action could not be delivered. Review the conversation before requesting another action.';
-  return command.status === 'queued'
-    ? 'Your response action is queued.'
-    : 'Your response action is being delivered.';
+  if (command.status !== 'failed' && command.status !== 'cancelled') return undefined;
+  return interruption
+    ? 'The current task could not be stopped. Your new message is saved.'
+    : 'The Agent couldn’t complete this action. Please try again.';
 }
 
 function retainedAction(session: AgentV2Session | undefined) {
@@ -84,9 +76,20 @@ export function useControlStatus(
     const action = retainedAction(session);
     commandId = action?.commandId;
     actionKey = action?.key;
-    if (stop && action?.cancel) {
+    if (stop && (action?.cancel || action?.interruption)) {
       noticeMatchesView =
         binding?.responseId === action.responseId && binding.turnSequence === action.turnSequence;
+      if (
+        action.interruption &&
+        noticeMatchesView &&
+        !(
+          result?.session === session &&
+          result?.id === commandId &&
+          result?.key === actionKey &&
+          result?.failed
+        )
+      )
+        stopRequest = 'stopping';
     }
     const control = session?.journal.readControl();
     if (
@@ -232,14 +235,17 @@ export function useControlStatus(
         } catch (error) {
           fastUntil = undefined;
           if (signal.aborted || onIdentityChange(error)) return;
+          const transient = transientReadFailure(error);
           setResult({
             session,
             id: commandId,
             key,
             unavailable: true,
-            text: 'Your response action status is unavailable. Its original receipt is retained.',
+            text: transient
+              ? undefined
+              : 'We couldn’t check this action. Reload the conversation to try again.',
           });
-          if (!transientReadFailure(error)) return;
+          if (!transient) return;
           previous = undefined;
           retry = Math.min(retry * 2, 10000);
           const next = rateLimitDelay(error, retry, ++failures);

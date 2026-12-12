@@ -132,6 +132,7 @@ export class AgentV2Session {
     readonly accepted?: string;
     readonly acceptedSteering?: string;
     readonly acceptedInterruption?: string;
+    readonly interrupting?: boolean;
     readonly control?: boolean;
     readonly inputRetryAt?: number;
   } {
@@ -147,6 +148,7 @@ export class AgentV2Session {
             : undefined,
         input: input?.state === 'pending' ? input.input : undefined,
         acceptedInterruption: interruption?.receipt != null ? interruption.body.text : undefined,
+        interrupting: interruption?.receipt === null,
         inputRetryAt: inputRetryAt(this.journal),
         control: control?.commandId === null || interruption?.receipt === null,
       };

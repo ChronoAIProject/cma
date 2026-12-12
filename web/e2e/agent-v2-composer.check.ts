@@ -42,6 +42,13 @@ for (const theme of ['light', 'dark']) {
           await Promise.all(frame.getAnimations().map((animation) => animation.finished));
         });
         await expect(field).toHaveAttribute('placeholder', /follow-up.*queued/);
+        await field.focus();
+        await page.getByRole('button', { name: 'Steering mode: Queue' }).click();
+        await page.getByRole('menuitemradio', { name: /Interrupt/ }).click();
+        await expect(field).toHaveAttribute('placeholder', 'Interrupt with a new message');
+        await page.getByRole('button', { name: 'Steering mode: Interrupt' }).click();
+        await page.getByRole('menuitemradio', { name: /Queue/ }).click();
+        await expect(field).toHaveAttribute('placeholder', /follow-up.*queued/);
         await page.screenshot({
           path: info.outputPath(`follow-up-placeholder-${theme}-${width}.png`),
           animations: 'disabled',
@@ -549,11 +556,12 @@ for (const action of ['button', 'Escape'] as const) {
       });
       expect(fixture.writes[0]!.key).toBeTruthy();
       const terminal = page.getByRole('status').filter({
-        hasText: /Response interrupted.*Running Sandbox commands may continue/,
+        hasText: /^Response interrupted/,
       });
       await expect(terminal).toHaveCount(0);
       fixture.append({ type: 'turn_cancelled', turn_sequence: 1 });
-      await expect(terminal).toBeVisible();
+      await expect(terminal).toHaveClass('sr-only');
+      await expect(page.getByText(/Review the conversation before sending/)).toHaveCount(0);
       await expect(page.getByRole('button', { name: /Stop.*response/ })).toHaveCount(0);
       await page.reload();
       await expect(field).toBeVisible();

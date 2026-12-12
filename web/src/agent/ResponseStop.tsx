@@ -115,7 +115,7 @@ export function ResponseStop({
         {hint ? (
           <span
             id={id}
-            className={hiddenHint ? 'sr-only' : 'agent-composer__stop-hint'}
+            className={hiddenHint || !control.notice ? 'sr-only' : 'agent-composer__stop-hint'}
             role={control.notice && !hiddenHint ? 'status' : undefined}
           >
             {hint}

@@ -79,6 +79,7 @@ export function usePresentedRetainedInputs(
       retained?.accepted ?? (legacyInput?.state === 'accepted' ? legacyInput.input : undefined),
     acceptedSteeringMessage: retained?.acceptedSteering,
     acceptedInterruptionMessage: retained?.acceptedInterruption,
+    pendingInterruption: retained?.interrupting,
     pendingControl: retained?.control,
     checkingInputReceipt,
     inputCoolingDown,
