@@ -121,3 +121,37 @@ pub(in crate::store::sandbox_reconciliation) async fn apply_scoped(
     }
     Ok(result)
 }
+
+pub(in crate::store::sandbox_reconciliation) async fn confirm_loss_member(
+    store: &MongoSandboxStore,
+    scope: &layer2_core::agent_ownership::WorkScope<'_>,
+    id: &layer2_core::SandboxId,
+    session: &mut ClientSession,
+) -> Result<(), ApplyError> {
+    let (_, _, members) = store.reconciliation_collections();
+    let member = members
+        .update_one(
+            crate::store::agent_ownership::active_member(scope),
+            doc! {"$inc": {"effect_revision": 1_i64}},
+        )
+        .session(session)
+        .await
+        .map_err(ApplyError::Driver)?;
+    let placed = store
+        .sandbox_admission_routing()
+        .and_then(|routing| routing.snapshot(tokio::time::Instant::now()))
+        .is_some_and(|view| {
+            view.placement_revision() == scope.placement_revision
+                && view.work_scope().is_some_and(|current| {
+                    current.member_instance_id == scope.member_instance_id
+                        && current
+                            .buckets
+                            .binary_search(&layer2_core::sandbox_shard_id(id.as_str()))
+                            .is_ok()
+                })
+        });
+    if member.matched_count != 1 || !placed {
+        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+    }
+    Ok(())
+}

@@ -1,7 +1,5 @@
 //! Retryable startup failures defer one binding while its authority stays fenced.
 use super::super::binding_holds::BindingAttempt;
-#[cfg(test)]
-use super::super::corrupt;
 use super::super::{diagnostics, provider_error, transient, SandboxReconciler};
 use super::{bound_store_step, BindingObservation, Publication, ScopedBindingStore, STORE_STEP};
 #[cfg(test)]
@@ -11,14 +9,10 @@ use layer2_core::agent_ownership::WorkScope;
 use layer2_core::sandbox::store::ReconciliationSandbox;
 use layer2_core::sandbox::{Sandbox, SandboxStatus, SandboxStoreError};
 use layer3_adapter::binding_diagnostics::{measure, Stage};
-#[cfg(test)]
-use layer3_adapter::RuntimeObservation;
 use layer3_adapter::{RuntimeAdoptionRequest, RuntimeHandle, RuntimeInspection};
 use sha2::{Digest, Sha256};
 use std::time::{Duration, SystemTime};
 
-#[cfg(test)]
-const ATTEMPTS: usize = 3;
 const OBSERVATION_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub(super) enum BindingStep {
@@ -49,11 +43,6 @@ fn conflict_step(current: &(impl Fn() -> bool + Sync), from_publication: bool) -
 }
 
 impl SandboxReconciler {
-    pub(crate) fn with_startup_native_home_hold(mut self, enabled: bool) -> Self {
-        self.startup_native_home_hold_enabled = enabled;
-        self
-    }
-
     pub(super) async fn recover_binding_attempt<'a>(
         &'a self,
         scope: &WorkScope<'_>,
@@ -66,9 +55,7 @@ impl SandboxReconciler {
             return Ok(BindingStep::AuthorityLost);
         }
         if sandbox.status == SandboxStatus::Reviving && sandbox.runtime.is_none() {
-            let ok = self
-                .reconcile_dispatched_revive(scope, sandbox, current)
-                .await?;
+            let ok = Box::pin(self.reconcile_dispatched_revive(scope, sandbox, current)).await?;
             return Ok(if ok {
                 settle_hold(&self.binding_holds, Some(sandbox), hold)
             } else {
@@ -174,19 +161,30 @@ impl SandboxReconciler {
         if !current() {
             return Ok(BindingStep::AuthorityLost);
         }
-        let publication = match publisher
-            .publish_binding(
-                scope,
-                BindingObservation {
-                    sandbox,
-                    lease: lease.as_ref(),
-                    generation,
-                    status,
-                    observed_at,
-                },
-            )
-            .await
+        let observation = BindingObservation {
+            sandbox,
+            lease: lease.as_ref(),
+            generation,
+            status,
+            observed_at,
+        };
+        if sandbox.status == SandboxStatus::Active
+            && matches!(sandbox.runtime_process_matches(status), Ok(false))
         {
+            if lease.as_ref() != sandbox.operation_lease() {
+                return Ok(conflict_step(current, false));
+            }
+            // A healthy binding does not carry the runtime-loss transaction on its worker stack.
+            return Box::pin(self.recover_replaced_process(
+                scope,
+                publisher,
+                observation,
+                current,
+                hold,
+            ))
+            .await;
+        }
+        let publication = match publisher.publish_binding(scope, observation).await {
             Ok(publication) => publication,
             Err(SandboxStoreError::Conflict) => return Ok(conflict_step(current, true)),
             Err(error) => return Err(error),
@@ -202,6 +200,49 @@ impl SandboxReconciler {
             Publication::AlreadyObserved => Ok(settle_hold(&self.binding_holds, None, hold)),
             Publication::StaleFence | Publication::Superseded => Ok(conflict_step(current, true)),
         }
+    }
+
+    /// Record the different boot through the retained-home loss transaction.
+    async fn recover_replaced_process<'a>(
+        &'a self,
+        scope: &WorkScope<'_>,
+        publisher: &dyn ScopedBindingStore,
+        observation: BindingObservation<'_>,
+        current: &(impl Fn() -> bool + Sync),
+        hold: &mut Option<BindingAttempt<'a>>,
+    ) -> Result<BindingStep, SandboxStoreError> {
+        let BindingObservation {
+            sandbox, status, ..
+        } = observation;
+        if !current() {
+            return Ok(BindingStep::AuthorityLost);
+        }
+        match bound_store_step(
+            STORE_STEP,
+            "startup replaced runtime recovery",
+            self.recover_missing(observation, scope),
+        )
+        .await
+        {
+            Ok(true) if current() => {}
+            Ok(true) => return Ok(BindingStep::AuthorityLost),
+            Ok(false) | Err(SandboxStoreError::Conflict | SandboxStoreError::SequenceConflict) => {
+                return Ok(conflict_step(current, true));
+            }
+            Err(error) => return Err(error),
+        }
+        tracing::warn!(
+            sandbox_id = %sandbox.id,
+            recorded_boot_id = sandbox
+                .runtime
+                .as_ref()
+                .and_then(|runtime| runtime.boot_id.as_deref())
+                .unwrap_or_default(),
+            observed_boot_id = %status.boot_id,
+            "bound runtime process was replaced; runtime loss recovery scheduled"
+        );
+        publisher.wake_sandbox(&sandbox.id);
+        Ok(settle_hold(&self.binding_holds, None, hold))
     }
 
     /// Inspect the exact retained binding. Placement and a provider observation
@@ -251,134 +292,6 @@ impl SandboxReconciler {
             return Err(SandboxStoreError::Conflict);
         }
         Ok(Some(inspection))
-    }
-
-    #[cfg(test)]
-    pub(in crate::sandbox::reconciliation) async fn reconcile_startup_binding(
-        &self,
-        sandbox: &Sandbox,
-        inventory: &[RuntimeObservation],
-        floor: SystemTime,
-    ) -> Result<bool, SandboxStoreError> {
-        let Some(hold) = self.binding_holds.begin(sandbox, inventory) else {
-            return Ok(false);
-        };
-        for attempt in 1..=ATTEMPTS {
-            let (result, failure) = transient::classify(async {
-                let fresh;
-                let (current, now) = if attempt == 1 {
-                    // Inventory and authority reads may outlive the startup
-                    // timestamp while another writer advances this parent.
-                    (sandbox, SystemTime::now().max(floor))
-                } else {
-                    let ReconciliationSandbox::Present(current) =
-                        self.store.reconciliation_sandbox(&sandbox.id).await?
-                    else {
-                        return Ok(true);
-                    };
-                    hold.observe(&current, inventory);
-                    current
-                        .validate()
-                        .map_err(|error| corrupt(&error.to_string()))?;
-                    // Parallel admission proved disjoint targets only for the
-                    // original snapshot. Keep changed aliases protected for
-                    // the background sweep, after this batch has drained.
-                    if current.runtime != sandbox.runtime
-                        || current.lifecycle.suspended_runtime
-                            != sandbox.lifecycle.suspended_runtime
-                        || current.lifecycle.home != sandbox.lifecycle.home
-                    {
-                        return Ok(false);
-                    }
-                    fresh = *current;
-                    // A concurrent writer may have advanced updated_at since
-                    // startup began. Keep an explicit future floor intact; do
-                    // not move any provider-observation boundary forward.
-                    (&fresh, SystemTime::now().max(floor))
-                };
-                self.reconcile_binding(current, inventory, now, true).await
-            })
-            .await;
-            match result {
-                Ok(true) => {
-                    hold.complete();
-                    return Ok(true);
-                }
-                Ok(false) => break,
-                Err(SandboxStoreError::Conflict) => {
-                    tracing::warn!(target: "cma_startup", parent: None,
-                        attempt, attempt_limit = ATTEMPTS,
-                        retry = attempt < ATTEMPTS,
-                        "Sandbox revision conflict during startup binding reconciliation");
-                }
-                Err(SandboxStoreError::Unavailable(_))
-                    if failure == Some(transient::StartupFailure::Unavailable) =>
-                {
-                    // One unreachable runtime must not stop the process. The
-                    // hold keeps its runtime, Claim and home protected, and a
-                    // deferred binding already skips every startup cleanup.
-                    // Hashed like other lifecycle diagnostics, so an operator can
-                    // find a wedged runtime without logging its identifier.
-                    let sandbox_hash =
-                        format!("{:x}", Sha256::digest(sandbox.id.as_str().as_bytes()));
-                    tracing::warn!(target: "cma_startup", parent: None, attempt, sandbox_hash,
-                        "Sandbox runtime unavailable during startup binding; deferred to background reconciliation");
-                    hold.unavailable();
-                    return Ok(false);
-                }
-                Err(SandboxStoreError::Unavailable(_))
-                    if matches!(
-                        failure,
-                        Some(
-                            transient::StartupFailure::NativePoolConfigurationDrift
-                                | transient::StartupFailure::AdmittedSandboxSpecDrift
-                        )
-                    ) || (failure
-                        == Some(transient::StartupFailure::NativePoolDefinitionAbsent)
-                        && sandbox.runtime.is_some()
-                        && sandbox
-                            .lifecycle
-                            .home
-                            .as_ref()
-                            .is_some_and(|home| home.retained_native_claim().is_some()))
-                        || (self.startup_native_home_hold_enabled
-                            && failure == Some(transient::StartupFailure::NativeHomeIdentity)) =>
-                {
-                    let sandbox_hash =
-                        format!("{:x}", Sha256::digest(sandbox.id.as_str().as_bytes()));
-                    let reason = match failure {
-                        Some(transient::StartupFailure::NativePoolConfigurationDrift) => {
-                            "native_pool_configuration_drift"
-                        }
-                        Some(transient::StartupFailure::AdmittedSandboxSpecDrift) => {
-                            "admitted_sandbox_spec_drift"
-                        }
-                        Some(transient::StartupFailure::NativePoolDefinitionAbsent) => {
-                            "native_pool_definition_absent"
-                        }
-                        _ => "native_home_identity_refused",
-                    };
-                    tracing::warn!(target: "cma_startup", parent: None, attempt, sandbox_hash, reason,
-                        "Sandbox native binding deferred to background reconciliation");
-                    hold.refused();
-                    return Ok(false);
-                }
-                Err(error) => {
-                    if matches!(error, SandboxStoreError::Corrupt(_))
-                        && matches!(
-                            self.store.reconciliation_sandbox(&sandbox.id).await?,
-                            ReconciliationSandbox::Quarantined
-                        )
-                    {
-                        hold.complete();
-                        return Ok(true);
-                    }
-                    return Err(error);
-                }
-            }
-        }
-        hold.raced();
-        Ok(false)
     }
 
     pub(in crate::sandbox::reconciliation) async fn binding_result<T>(

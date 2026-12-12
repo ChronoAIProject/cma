@@ -156,6 +156,7 @@ async fn older_recovery_without_retained_binding_fails_without_reclaiming_origin
     let request = SandboxRuntimeLossRequest {
         sandbox_id: active.id.clone(),
         expected_revision: active.revision,
+        expected_lease: active.operation_lease().cloned(),
         expected_runtime: active.runtime.clone(),
         native_retirement_finality: false,
         retain_runtime: false,
@@ -207,6 +208,7 @@ async fn stale_loss_observation_and_worker_cannot_suspend_a_newer_recovery() {
     let stale_loss = SandboxRuntimeLossRequest {
         sandbox_id: active.id.clone(),
         expected_revision: active.revision,
+        expected_lease: active.operation_lease().cloned(),
         expected_runtime: active.runtime.clone(),
         native_retirement_finality: false,
         retain_runtime: true,

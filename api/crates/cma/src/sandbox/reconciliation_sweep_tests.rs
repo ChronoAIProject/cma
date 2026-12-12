@@ -60,12 +60,9 @@ async fn slow_sweep_refreshes_bindings_without_replaying_maintenance_candidates(
         .collect::<Vec<_>>();
     let authority_passes = store.keys("authority").len() / 4;
     assert!(authority_passes >= 2);
-    // Initial/refresh passes and runtime-update reads each visit every row.
+    // Unbound provisioning rows require only the runtime-update read.
     for id in &expected {
-        assert_eq!(
-            store.keys("get").iter().filter(|key| *key == id).count(),
-            authority_passes + 1
-        );
+        assert_eq!(store.keys("get").iter().filter(|key| *key == id).count(), 1);
     }
     assert_eq!(store.keys("pause"), expected);
     for cursor in ["start", "sbx_001", "sbx_003", "sbx_005"] {
@@ -93,7 +90,6 @@ async fn slow_sweep_refreshes_bindings_without_replaying_maintenance_candidates(
     // manual update phase replaced the daily runtime update phase.
     for phase in [
         "authority",
-        "bindings",
         "runtime_cleanup",
         "home_inventory",
         "profiles",
@@ -380,9 +376,6 @@ mod binding_observation;
 
 #[path = "reconciliation_schedule_tests.rs"]
 pub(super) mod schedule_tests;
-
-#[path = "reconciliation_opportunity_tests.rs"]
-mod opportunity_tests;
 
 #[path = "reconciliation_diagnostics_tests.rs"]
 mod diagnostics_tests;
