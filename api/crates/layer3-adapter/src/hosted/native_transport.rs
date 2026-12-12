@@ -122,6 +122,17 @@ impl NativeHttpResponse {
     }
 }
 
+// A warm stream can outlive Pod ownership while any admission step waits.
+async fn track_wait<F: std::future::Future>(future: F, queued: &mut bool) -> F::Output {
+    tokio::pin!(future);
+    std::future::poll_fn(|cx| {
+        let result = future.as_mut().poll(cx);
+        *queued |= result.is_pending();
+        result
+    })
+    .await
+}
+
 impl ProviderHostedControlTransport {
     pub(super) async fn native_stream(
         &self,
@@ -227,37 +238,37 @@ impl ProviderHostedControlTransport {
     ) -> crate::Result<(NativeLease, crate::agent_sandbox::RuntimePermit)> {
         let (lane, class) = policy;
         let class = class.effective();
+        let mut queued = false;
         let (_wake, slot) = {
-            let slot = self
-                .native_slot_for_class(endpoint, lane, class)
-                .await
-                .inspect_err(|error| {
-                    if matches!(error, AdapterError::RuntimeCapacity(_)) {
-                        NativeHttpObservation::record_origin(SettlementFailure::Unavailable);
-                    }
-                })?;
+            let slot = track_wait(
+                self.native_slot_for_class(endpoint, lane, class),
+                &mut queued,
+            )
+            .await
+            .inspect_err(|error| {
+                if matches!(error, AdapterError::RuntimeCapacity(_)) {
+                    NativeHttpObservation::record_origin(SettlementFailure::Unavailable);
+                }
+            })?;
             (native_pool::session::NotifyOnDrop(slot.wake_handle()), slot)
         };
         let mut cancelled = slot.cancellation();
         let exchange = async {
-            let checkout = self.native_checkout(endpoint, slot.clone());
-            tokio::pin!(checkout);
-            let (mut lease, waited_for_checkout) = match futures_util::poll!(&mut checkout) {
-                std::task::Poll::Ready(result) => (result?, false),
-                std::task::Poll::Pending => (checkout.await?, true),
-            };
+            let mut lease =
+                track_wait(self.native_checkout(endpoint, slot.clone()), &mut queued).await?;
             // Acquire the shared request permit only after exclusive checkout so
             // queued slot waiters hold zero permits and cannot starve Ownership.
-            let request = match self.runtime_capacity.acquire_request(class).await {
-                Ok(request) => request,
-                Err(error) => {
-                    NativeHttpObservation::record_origin(SettlementFailure::Unavailable);
-                    if lease.connection.is_some() {
-                        let _ = lease.recycle().await;
+            let request =
+                match track_wait(self.runtime_capacity.acquire_request(class), &mut queued).await {
+                    Ok(request) => request,
+                    Err(error) => {
+                        NativeHttpObservation::record_origin(SettlementFailure::Unavailable);
+                        if lease.connection.is_some() {
+                            let _ = lease.recycle().await;
+                        }
+                        return Err(error.into());
                     }
-                    return Err(error.into());
-                }
-            };
+                };
             if fresh
                 || match lease.connection.as_mut() {
                     Some(connection) => connection.sender.ready().await.is_err(),
@@ -267,9 +278,8 @@ impl ProviderHostedControlTransport {
                 lease.connection.take();
             }
             if lease.connection.is_some() {
-                // A queued mutation can outlive the Pod's ownership even on a live stream.
                 if lane == native_pool::NativeHttpLane::Ownership
-                    || (waited_for_checkout && endpoint.expects_mutation_response())
+                    || (queued && endpoint.expects_mutation_response())
                 {
                     let (RuntimeDiscovery::AgentSandbox(client), Some((handle, binding))) =
                         (&self.client, endpoint.native_binding())
