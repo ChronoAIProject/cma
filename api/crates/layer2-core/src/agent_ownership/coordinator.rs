@@ -137,6 +137,15 @@ impl OwnershipCoordinator {
             && Instant::now() < *self.member_deadline.lock().unwrap()
     }
 
+    fn planned_legacy_stop(&self) -> bool {
+        self.is_draining() && !self.contains_failures() && !*self.failed.borrow()
+    }
+
+    fn unexpired_planned_stop(&self) -> bool {
+        let member = self.member_deadline.lock().unwrap();
+        self.planned_legacy_stop() && Instant::now() < *member
+    }
+
     /// Expiry applies only to a previously confirmed membership.
     pub fn membership_expired(&self) -> bool {
         self.is_registered() && Instant::now() >= *self.member_deadline.lock().unwrap()
@@ -281,7 +290,7 @@ impl OwnershipCoordinator {
     }
 
     async fn maintain_inner(&self) -> Result<Option<Vec<Arc<Authority>>>, OwnershipError> {
-        let Some(heartbeat) = self.refresh_membership().await? else {
+        let Some(heartbeat) = self.refresh_membership(|_| Ok(())).await? else {
             return Ok(None);
         };
         let heartbeat::RenewalHeartbeat {
@@ -316,6 +325,9 @@ impl OwnershipCoordinator {
             }
         }
         if !self.is_ready() {
+            if self.unexpired_planned_stop() {
+                return Ok(None);
+            }
             return Err(self.maintenance_error("member_completion", None, OwnershipError::Stale));
         }
         let mut handoffs = Vec::new();
@@ -337,6 +349,9 @@ impl OwnershipCoordinator {
             }
         }
         if !self.is_ready() {
+            if self.unexpired_planned_stop() {
+                return Ok(None);
+            }
             return Err(self.maintenance_error(
                 "member_return_deadline",
                 None,

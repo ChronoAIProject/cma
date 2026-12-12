@@ -163,7 +163,7 @@ impl OwnershipCoordinator {
             "Agent ownership renewal batch completed"
         );
 
-        if !self.is_ready() {
+        if !self.is_ready() && !self.unexpired_planned_stop() {
             return Err(self.maintenance_error(
                 "member_batch_deadline",
                 None,
@@ -174,6 +174,9 @@ impl OwnershipCoordinator {
             Ok(Ok(RenewalBatch::Committed(leases))) => {
                 self.apply_batch(owners, &leases, heartbeat)?;
                 Ok(BatchOutcome::Settled)
+            }
+            Ok(Ok(RenewalBatch::PartialMatchAborted)) if !self.is_ready() => {
+                Err(self.maintenance_error("member_batch_deadline", None, OwnershipError::Stale))
             }
             Ok(Ok(RenewalBatch::PartialMatchAborted)) => Ok(BatchOutcome::PartialMatchAborted),
             Ok(Err(error)) if !matches!(error, OwnershipError::Unavailable(_)) => {

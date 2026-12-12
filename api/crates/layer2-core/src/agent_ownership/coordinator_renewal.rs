@@ -106,12 +106,9 @@ impl OwnershipCoordinator {
                 if self.contains_failures() && !authority.is_current() && normalize() {
                     return Ok(());
                 }
-                if self
-                    .live_renewal_deadline(authority, "owner_result_deadline")?
-                    .is_none()
-                {
+                let Some(_member) = self.member_for_owner_publication(authority)? else {
                     return Ok(());
-                }
+                };
                 return match authority.renew_until(until) {
                     Ok(()) => Ok(()),
                     Err(_) if renewal_obsolete(authority) => Ok(()),
@@ -166,23 +163,41 @@ impl OwnershipCoordinator {
             .map_err(|error| fatal("owner_same_token", error))?;
         let until = deadline(started, now_ms, lease.expires_at_ms)
             .map_err(|error| fatal("owner_store_deadline", error))?;
-        if self
-            .live_renewal_deadline(authority, "owner_result_deadline")?
-            .is_none()
-        {
+        let Some(member) = self.member_for_owner_publication(authority)? else {
             return Ok(());
-        }
+        };
         match authority.renew_until(until) {
             Ok(()) => Ok(()),
-            Err(_) if self.is_ready() && renewal_obsolete(authority) => Ok(()),
+            Err(_) if Instant::now() < *member && renewal_obsolete(authority) => Ok(()),
             Err(error) => Err(fatal("owner_local_renew", error)),
         }
+    }
+
+    // Keep stop_admission serialized with the final validity check and lease extension.
+    fn member_for_owner_publication(
+        &self,
+        authority: &Authority,
+    ) -> Result<Option<std::sync::MutexGuard<'_, Instant>>, OwnershipError> {
+        let member = self.member_deadline.lock().unwrap();
+        let deadline =
+            self.owner_deadline_under_member_lock(authority, "owner_result_deadline", *member)?;
+        Ok(deadline.map(|_| member))
     }
 
     pub(super) fn live_renewal_deadline(
         &self,
         authority: &Authority,
         stage: &'static str,
+    ) -> Result<Option<Instant>, OwnershipError> {
+        let member = self.member_deadline.lock().unwrap();
+        self.owner_deadline_under_member_lock(authority, stage, *member)
+    }
+
+    fn owner_deadline_under_member_lock(
+        &self,
+        authority: &Authority,
+        stage: &'static str,
+        member: Instant,
     ) -> Result<Option<Instant>, OwnershipError> {
         if renewal_obsolete(authority) {
             return Ok(None);
@@ -193,7 +208,13 @@ impl OwnershipCoordinator {
             .established_deadline()
             .filter(|until| *until > Instant::now());
         let stale = || self.maintenance_error(stage, Some(authority), OwnershipError::Stale);
-        if !self.is_ready() {
+        if *self.failed.borrow() || Instant::now() >= member {
+            return Err(stale());
+        }
+        if self.is_draining() {
+            if self.planned_legacy_stop() && (deadline.is_some() || renewal_obsolete(authority)) {
+                return Ok(None);
+            }
             return Err(stale());
         }
         if renewal_obsolete(authority) {
@@ -257,7 +278,9 @@ impl OwnershipCoordinator {
                 current.saturating_duration_since(Instant::now()) <= min_remaining
             };
             if still_limited {
-                if self.refresh_membership().await?.is_none() {
+                let on_drain =
+                    |stage| Err(self.maintenance_error(stage, None, OwnershipError::Stale));
+                if self.refresh_membership(on_drain).await?.is_none() {
                     return Err(OwnershipError::Unavailable(
                         "member lease renewal skipped during placement refresh".into(),
                     ));
