@@ -159,6 +159,7 @@ async fn start_servers(
             &updates,
             ring::hmac::Key::new(ring::hmac::HMAC_SHA256, b"synthetic-observation-fixture"),
             capacity,
+            None,
         )
         .unwrap();
         updates.install_live_source(relay.live_source());

@@ -43,6 +43,7 @@ pub trait PlatformSettingsStore: Send + Sync {
 pub struct PlatformSettingsService {
     store: Arc<dyn PlatformSettingsStore>,
     activity: Arc<ActivityService>,
+    ordinary_relay_default: u16,
     model_budget_writes_enabled: bool,
     model_request_budget_writes_enabled: bool,
     platform_spend_writes_enabled: bool,
@@ -54,11 +55,21 @@ impl PlatformSettingsService {
         Self {
             store,
             activity,
+            ordinary_relay_default: crate::platform::DEFAULT_ORDINARY_RELAY_REQUESTS,
             model_budget_writes_enabled: false,
             model_request_budget_writes_enabled: false,
             platform_spend_writes_enabled: false,
             owner_day_timezone_catalog_enabled: false,
         }
+    }
+
+    pub fn with_ordinary_relay_default(mut self, limit: u16) -> Self {
+        self.ordinary_relay_default = limit;
+        self
+    }
+
+    pub fn ordinary_relay_default(&self) -> u16 {
+        self.ordinary_relay_default
     }
 
     /// Enable only after compatible serving and rollback readers are established.

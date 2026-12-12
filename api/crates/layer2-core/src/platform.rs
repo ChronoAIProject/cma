@@ -10,6 +10,18 @@ pub const DEFAULT_SANDBOX_PROFILE_ID: &str = "sbp_default_v2";
 pub const DEFAULT_WORKSPACE_PROFILE_ID: &str = "wkp_default_v2";
 pub const DEFAULT_AGENT_PROFILE_ID: &str = "agp_default_v2";
 pub const DEFAULT_PROFILE_REVISION: u32 = 1;
+pub const DEFAULT_FILE_PREVIEW_CONCURRENCY: u16 = 8;
+pub const DEFAULT_ORDINARY_RELAY_REQUESTS: u16 = 256;
+pub const MAX_ORDINARY_RELAY_REQUESTS: u16 = 4096;
+
+/// Per-process overrides. An absent limit inherits the deployment's startup value.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConcurrencySettings {
+    pub ordinary_relay_requests: Option<u16>,
+    pub file_preview_concurrency: Option<u16>,
+}
+
 pub const MIN_PAUSE_AFTER_SECONDS: u64 = 60;
 pub const MAX_PAUSE_AFTER_SECONDS: u64 = 86_400;
 pub const MAX_SANDBOX_LIMIT: u32 = u16::MAX as u32;
@@ -149,6 +161,9 @@ impl UsageReportingSettings {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlatformSettings {
+    // Stored alongside the strict predecessor aggregate in the same revisioned document.
+    #[serde(skip)]
+    pub concurrency: ConcurrencySettings,
     #[serde(
         default,
         skip_serializing_if = "crate::budget::BudgetSettings::is_empty_disabled"
@@ -169,6 +184,24 @@ pub struct PlatformSettings {
 
 impl PlatformSettings {
     pub fn validate(&self) -> Result<(), CoreError> {
+        for (field, limit, maximum) in [
+            (
+                "ordinary_relay_requests",
+                self.concurrency.ordinary_relay_requests,
+                MAX_ORDINARY_RELAY_REQUESTS,
+            ),
+            (
+                "file_preview_concurrency",
+                self.concurrency.file_preview_concurrency,
+                DEFAULT_FILE_PREVIEW_CONCURRENCY,
+            ),
+        ] {
+            if limit.is_some_and(|limit| !(1..=maximum).contains(&limit)) {
+                return Err(CoreError::InvalidRequest(format!(
+                    "concurrency.{field} must be between 1 and {maximum}"
+                )));
+            }
+        }
         self.model_budget
             .validate()
             .map_err(|_| CoreError::InvalidRequest("model_budget policy is invalid".into()))?;

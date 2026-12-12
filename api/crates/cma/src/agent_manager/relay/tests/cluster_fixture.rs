@@ -75,6 +75,7 @@ async fn spawn_cluster(
             &updates,
             ring::hmac::Key::new(ring::hmac::HMAC_SHA256, b"synthetic-test-deployment-key"),
             capacity,
+            None,
         )
         .unwrap();
         install_fixture_policy(&relay, layer2_core::SubjectId::new("synthetic-caller"));

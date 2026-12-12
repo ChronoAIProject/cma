@@ -158,7 +158,7 @@ impl ControlPlaneComposition {
             config,
             &agent_manager,
             &sandbox_lifecycle,
-            stores.sandbox_model.clone(),
+            &stores,
             adapters.owner_controls,
             (
                 auth.clone(),
@@ -436,6 +436,7 @@ impl ControlPlaneComposition {
             provider_verification: verification,
             creation_outcomes,
             activity_worker,
+            concurrency_settings: stores.settings.clone(),
             runtime_switch_refresh,
             workers,
             document_reclaimer,

@@ -19,6 +19,7 @@ pub(crate) struct SettingChangeView {
 pub(crate) struct SettingsView {
     revision: u64,
     settings: PlatformSettingsBody,
+    concurrency_defaults: super::ConcurrencyBody,
     model_budget_writes_available: bool,
     model_request_budget_writes_available: bool,
     platform_spend_writes_available: bool,
@@ -38,6 +39,12 @@ impl SettingsView {
         Self {
             revision: value.revision,
             settings: value.settings.into(),
+            concurrency_defaults: super::ConcurrencyBody {
+                ordinary_relay_requests: Some(service.ordinary_relay_default()),
+                file_preview_concurrency: Some(
+                    layer2_core::platform::DEFAULT_FILE_PREVIEW_CONCURRENCY,
+                ),
+            },
             model_budget_writes_available: service.model_budget_writes_enabled(),
             model_request_budget_writes_available: service.model_request_budget_writes_enabled(),
             platform_spend_writes_available: service.platform_spend_writes_enabled(),

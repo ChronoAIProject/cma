@@ -15,6 +15,8 @@ use layer2_core::{
 };
 
 mod budget;
+mod concurrency;
+pub(crate) use concurrency::ConcurrencyBody;
 
 use crate::AuthenticatedCaller;
 
@@ -187,15 +189,21 @@ pub(crate) async fn replace(
     SettingsJson(body): SettingsJson<ReplaceRequest>,
 ) -> Result<Json<SettingsView>, Failure> {
     caller.require(Capability::ConfigurePlatform)?;
+    let has_concurrency = body.settings.has_concurrency();
     let has_budget = body.settings.has_model_budget();
     let mut settings: PlatformSettings = body.settings.into();
-    if !has_budget {
-        // A predecessor client editing another section must not disable caps.
+    if !has_budget || !has_concurrency {
+        // Retain sections that predecessor clients cannot send.
         let current = service.current().await?;
         if current.revision != body.expected_revision {
             return Err(Failure::Conflict);
         }
-        settings.model_budget = current.settings.model_budget;
+        if !has_budget {
+            settings.model_budget = current.settings.model_budget;
+        }
+        if !has_concurrency {
+            settings.concurrency = current.settings.concurrency;
+        }
     }
     Ok(Json(
         view(

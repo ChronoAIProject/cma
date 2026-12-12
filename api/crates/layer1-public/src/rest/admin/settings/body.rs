@@ -87,6 +87,8 @@ impl From<UsageReportingSettingsBody> for UsageReportingSettings {
 #[serde(deny_unknown_fields)]
 pub(crate) struct PlatformSettingsBody {
     #[serde(default, deserialize_with = "super::budget::present")]
+    concurrency: Option<super::ConcurrencyBody>,
+    #[serde(default, deserialize_with = "super::budget::present")]
     model_budget: Option<BudgetSettingsBody>,
     #[serde(default)]
     usage_reporting: UsageReportingSettingsBody,
@@ -101,6 +103,7 @@ pub(crate) struct PlatformSettingsBody {
 impl From<PlatformSettingsBody> for PlatformSettings {
     fn from(value: PlatformSettingsBody) -> Self {
         Self {
+            concurrency: value.concurrency.map(Into::into).unwrap_or_default(),
             model_budget: value.model_budget.map(Into::into).unwrap_or_default(),
             usage_reporting: value.usage_reporting.into(),
             defaults: value.defaults.into(),
@@ -115,6 +118,10 @@ impl From<PlatformSettingsBody> for PlatformSettings {
 }
 
 impl PlatformSettingsBody {
+    pub(super) fn has_concurrency(&self) -> bool {
+        self.concurrency.is_some()
+    }
+
     pub(super) fn has_model_budget(&self) -> bool {
         self.model_budget.is_some()
     }
@@ -123,6 +130,7 @@ impl PlatformSettingsBody {
 impl From<PlatformSettings> for PlatformSettingsBody {
     fn from(value: PlatformSettings) -> Self {
         Self {
+            concurrency: Some(value.concurrency.into()),
             model_budget: Some(value.model_budget.into()),
             usage_reporting: UsageReportingSettingsBody {
                 measured_visible: value.usage_reporting.measured_visible,
@@ -258,6 +266,9 @@ pub(crate) struct ReplaceRequest {
 #[serde(deny_unknown_fields)]
 pub(crate) struct PatchRequest {
     #[serde(default)]
+    #[schema(required = false, value_type = super::ConcurrencyBody)]
+    concurrency: PatchField<super::ConcurrencyBody>,
+    #[serde(default)]
     #[schema(required = false, value_type = BudgetSettingsBody)]
     model_budget: PatchField<BudgetSettingsBody>,
     #[serde(default)]
@@ -289,7 +300,7 @@ impl PatchRequest {
         self,
         mut settings: PlatformSettings,
     ) -> Result<(u64, PlatformSettings), Failure> {
-        let mut changed = false;
+        let mut changed = apply(self.concurrency, &mut settings.concurrency, "concurrency")?;
         changed |= apply(
             self.model_budget,
             &mut settings.model_budget,
@@ -367,6 +378,13 @@ const MODEL_BUDGET: &[FieldSpec] = &[
     leaf("default_policy"),
 ];
 const PLATFORM: &[FieldSpec] = &[
+    branch(
+        "concurrency",
+        &[
+            leaf("ordinary_relay_requests"),
+            leaf("file_preview_concurrency"),
+        ],
+    ),
     branch("model_budget", MODEL_BUDGET),
     branch("usage_reporting", USAGE_REPORTING),
     branch("defaults", DEFAULTS),
@@ -378,6 +396,13 @@ const PLATFORM: &[FieldSpec] = &[
 ];
 const REPLACE: &[FieldSpec] = &[leaf("expected_revision"), branch("settings", PLATFORM)];
 const PATCH: &[FieldSpec] = &[
+    branch(
+        "concurrency",
+        &[
+            leaf("ordinary_relay_requests"),
+            leaf("file_preview_concurrency"),
+        ],
+    ),
     branch("model_budget", MODEL_BUDGET),
     branch("usage_reporting", USAGE_REPORTING),
     leaf("expected_revision"),

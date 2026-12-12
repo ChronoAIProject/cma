@@ -36,6 +36,15 @@ pub(super) fn changes(
     let spend = &before.model_budget;
     let next_spend = &next.model_budget;
     let changed = [
+        (
+            "ordinary_relay_requests",
+            before.concurrency.ordinary_relay_requests != next.concurrency.ordinary_relay_requests,
+        ),
+        (
+            "file_preview_concurrency",
+            before.concurrency.file_preview_concurrency
+                != next.concurrency.file_preview_concurrency,
+        ),
         ("spend_controls", spend.enabled != next_spend.enabled),
         (
             "platform_period",

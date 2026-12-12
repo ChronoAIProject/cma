@@ -97,13 +97,16 @@ impl Relay {
         updates: &Arc<DurableAgentUpdateRecorder>,
         key: ring::hmac::Key,
     ) -> Result<Arc<Self>, String> {
-        Self::with_capacity(coordinator, updates, key, Default::default())
+        Self::with_capacity(coordinator, updates, key, Default::default(), None)
     }
     pub(crate) fn with_capacity(
         coordinator: Arc<OwnershipCoordinator>,
         updates: &Arc<DurableAgentUpdateRecorder>,
         key: ring::hmac::Key,
         capacity: crate::config::RelayCapacityConfig,
+        concurrency: Option<
+            tokio::sync::watch::Receiver<(u64, layer2_core::platform::ConcurrencySettings)>,
+        >,
     ) -> Result<Arc<Self>, String> {
         Ok(Arc::new(Self {
             coordinator,
@@ -119,7 +122,7 @@ impl Relay {
                 .read_timeout(Duration::from_secs(10))
                 .build()
                 .map_err(|_| "peer relay client is unavailable")?,
-            pools: capacity::Pools::new(capacity),
+            pools: capacity::Pools::new(capacity, concurrency),
             poke_wake: std::sync::OnceLock::new(),
             generation_tasks: crate::agent_lifecycle::LifecycleDrain::new(capacity.observer_limit),
             body_budget: Arc::new(Semaphore::new(MAX_BUFFERED_BODY_BYTES)),

@@ -172,3 +172,101 @@ fn settings_openapi_documents_u16_bounds_for_sandbox_quotas() {
         "daily launches remain u32"
     );
 }
+
+#[tokio::test]
+async fn operator_changes_ordinary_relay_concurrency_without_losing_legacy_puts() {
+    let fixture = fixture(false);
+    let initial = response_json(send(&fixture.app, Method::GET, PATH, None, ADMIN).await).await;
+    assert_eq!(
+        initial["concurrency_defaults"]["ordinary_relay_requests"], 256,
+        "report the AM startup limit"
+    );
+    assert_eq!(
+        initial["settings"]["concurrency"]["ordinary_relay_requests"],
+        Value::Null
+    );
+    assert_eq!(
+        initial["concurrency_defaults"]["file_preview_concurrency"],
+        8
+    );
+    let mut old_client = initial["settings"].clone();
+    old_client.as_object_mut().unwrap().remove("concurrency");
+
+    let mut settings = initial["settings"].clone();
+    settings["concurrency"]["ordinary_relay_requests"] = 4096.into();
+    settings["concurrency"]["file_preview_concurrency"] = 3.into();
+    let put = json!({"expected_revision":0,"settings":settings});
+    assert_eq!(
+        send(&fixture.app, Method::PUT, PATH, Some(put.clone()), [])
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    let saved = send(&fixture.app, Method::PUT, PATH, Some(put), ADMIN).await;
+    assert_eq!(saved.status(), StatusCode::OK);
+    let saved = response_json(saved).await;
+    assert_eq!(
+        saved["settings"]["concurrency"]["ordinary_relay_requests"],
+        4096
+    );
+    let legacy_put = json!({"expected_revision":1,"settings":old_client});
+    let preserved = send(
+        &fixture.app,
+        Method::PUT,
+        PATH,
+        Some(legacy_put.clone()),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(preserved.status(), StatusCode::OK);
+    assert_eq!(
+        response_json(preserved).await["settings"]["concurrency"]["ordinary_relay_requests"],
+        4096
+    );
+    assert_eq!(
+        send(&fixture.app, Method::PUT, PATH, Some(legacy_put), ADMIN)
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+
+    for invalid in [json!(0), json!(4097), json!(-1), json!(1.5), json!("1")] {
+        for method in [Method::PATCH, Method::PUT] {
+            let mut replacement = saved["settings"].clone();
+            replacement["concurrency"]["ordinary_relay_requests"] = invalid.clone();
+            let body = if method == Method::PUT {
+                json!({"expected_revision":2, "settings":replacement})
+            } else {
+                json!({"expected_revision":2, "concurrency":replacement["concurrency"]})
+            };
+            assert_eq!(
+                send(&fixture.app, method, PATH, Some(body), ADMIN)
+                    .await
+                    .status(),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "{invalid}"
+            );
+        }
+    }
+
+    for invalid in [json!(0), json!(9)] {
+        let mut replacement = saved["settings"].clone();
+        replacement["concurrency"]["file_preview_concurrency"] = invalid;
+        let body = json!({"expected_revision":2,"settings":replacement});
+        assert_eq!(
+            send(&fixture.app, Method::PUT, PATH, Some(body), ADMIN)
+                .await
+                .status(),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
+    for (revision, limit) in [(2, json!(1)), (3, Value::Null)] {
+        let body = json!({"expected_revision":revision, "concurrency":{"ordinary_relay_requests":limit,"file_preview_concurrency":null}});
+        let result = send(&fixture.app, Method::PATCH, PATH, Some(body), ADMIN).await;
+        assert_eq!(result.status(), StatusCode::OK);
+        assert_eq!(
+            response_json(result).await["settings"]["concurrency"]["ordinary_relay_requests"],
+            limit
+        );
+    }
+}

@@ -173,6 +173,12 @@ fn serving_entry(startup_started: Instant) {
 
 fn start_workers(mut composition: ControlPlaneComposition, shutdown: &mut ShutdownCoordinator) {
     composition.start_lifecycle_generation(shutdown);
+    shutdown.push(
+        "concurrency_settings",
+        composition
+            .concurrency_settings
+            .refresh_concurrency(shutdown.subscribe()),
+    );
     composition::activity::spawn(composition.activity_worker, shutdown);
     if let Some(refresh) = composition.runtime_switch_refresh {
         refresh.spawn(shutdown, &composition.workers);
