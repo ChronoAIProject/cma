@@ -137,25 +137,15 @@ for (const width of [1440, 390]) {
         }),
       );
     });
-    const supportReads: (() => Promise<void>)[] = [];
-    await page.route('**/openapi.json', (route) => {
-      supportReads.push(() =>
-        route.fulfill({
-          json: {
-            openapi: '3.1.0',
-            info: { title: 'CMA', version: '1' },
-            paths: {},
-            'x-cma-task-repository': true,
-            components: {
-              schemas: {
-                AgentLifecycleCreateRequest: {
-                  properties: { initial_message: { type: 'string' } },
-                },
-              },
-            },
-          },
-        }),
-      );
+    let releaseSupport!: () => void;
+    const supportBarrier = new Promise<void>((resolve) => {
+      releaseSupport = resolve;
+    });
+    let supportRequested = false;
+    await page.route('**/openapi.json', async (route) => {
+      supportRequested = true;
+      await supportBarrier;
+      await route.fallback();
     });
     await page.setViewportSize({ width, height: 900 });
     await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -172,8 +162,8 @@ for (const width of [1440, 390]) {
       )
       .toBe(width);
     await expect.poll(() => policyReads.length).toBeGreaterThan(0);
-    await expect.poll(() => supportReads.length).toBeGreaterThan(0);
-    await Promise.all(supportReads.map((resolve) => resolve()));
+    await expect.poll(() => supportRequested).toBe(true);
+    releaseSupport();
     await home.getByLabel('Your task').fill('A stable landing');
     await expect(fallback).toHaveCount(0);
     await expect(entry).toHaveCount(1);
