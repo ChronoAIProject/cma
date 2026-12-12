@@ -40,6 +40,7 @@ function Indicator({
         className="composer-usage__tooltip"
         placement="top end"
         offset={6}
+        hoverable
         pressToToggle
         trigger={
           <Button
@@ -81,17 +82,19 @@ export function ComposerUsage({ usage }: { readonly usage?: AgentUsage }) {
           <span>
             {cached === undefined
               ? 'Cache split unknown'
-              : `${cached.toLocaleString('en')} cached input`}
+              : `${(turn.inputTokens - cached).toLocaleString('en')} uncached input · ${cached.toLocaleString('en')} cached input`}
           </span>{' '}
         </>
       ) : (
         <span>Not reported</span>
       )}
+      <span>{usageDefinitions.turn}</span>
       <strong>Agent total</strong>{' '}
       <span>
         {summary.total}
         {summary.split && ` tokens · ${summary.split}`}
       </span>{' '}
+      <span>{usageDefinitions.total}</span>
       <span>{usageDefinitions.billing}</span>
     </>
   );

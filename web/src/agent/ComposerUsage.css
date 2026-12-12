@@ -72,6 +72,9 @@
   gap: 2px;
   width: max-content;
   max-width: min(280px, calc(100vw - 24px));
+  max-height: calc(100dvh - 90px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 10px 12px;
   color: var(--dsw-alias-label-primary-inverted);
   background: var(--dsw-alias-tooltip-bg);
