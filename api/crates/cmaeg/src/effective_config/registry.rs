@@ -96,21 +96,29 @@ cma_effective_config::settings! {
 }
 
 pub(super) fn registry() -> Registry {
+    Registry::new(Service::EventGateway, descriptors())
+}
+
+pub(crate) fn setting_name(word: &str) -> Option<&'static str> {
+    descriptors()
+        .iter()
+        .map(|setting| setting.name())
+        .find(|name| *name == word)
+}
+
+fn descriptors() -> &'static [&'static Descriptor] {
     static DESCRIPTORS: OnceLock<Vec<&'static Descriptor>> = OnceLock::new();
-    Registry::new(
-        Service::EventGateway,
-        DESCRIPTORS.get_or_init(|| {
-            [
-                CORE,
-                flags::FLAGS,
-                DURATIONS,
-                SERVICE_SETTINGS,
-                MEDIA,
-                CONSOLE,
-                MISC,
-                EFFECTS,
-            ]
-            .concat()
-        }),
-    )
+    DESCRIPTORS.get_or_init(|| {
+        [
+            CORE,
+            flags::FLAGS,
+            DURATIONS,
+            SERVICE_SETTINGS,
+            MEDIA,
+            CONSOLE,
+            MISC,
+            EFFECTS,
+        ]
+        .concat()
+    })
 }

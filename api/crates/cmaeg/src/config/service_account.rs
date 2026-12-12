@@ -10,14 +10,15 @@ pub struct ServiceAccountConfig {
     pub client_secret: Secret,
 }
 
+pub(crate) const INVALID_CREDENTIALS: &str =
+    "CMA service-account client ID and secret must both be printable, nonempty environment values";
+
 impl ServiceAccountConfig {
     pub(super) fn from_env() -> Result<Option<Self>, ConfigError> {
         let id = native(&registry::CMAEG_CMA_CLIENT_ID);
         let secret = native(&registry::CMAEG_CMA_CLIENT_SECRET);
-        let invalid = || {
-            ConfigError::InvalidManagement {
-            detail: "CMA service-account client ID and secret must both be printable, nonempty environment values".into(),
-        }
+        let invalid = || ConfigError::InvalidManagement {
+            detail: INVALID_CREDENTIALS.into(),
         };
         let (id, secret) = match (id, secret) {
             (None, None) => {

@@ -25,7 +25,7 @@ pub mod owner_keys;
 mod routing;
 pub(crate) mod secrets;
 mod service;
-mod service_account;
+pub(crate) mod service_account;
 pub use service::*;
 mod stt;
 pub mod transformer;
