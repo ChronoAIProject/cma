@@ -34,6 +34,8 @@ async fn definite_acquisition_refusal_frees_capacity_and_allows_retry_after_repa
         let coordinator = manager_with_policy(store.clone(), "first", policy).await;
         let bad = AgentId("incompatible-agent".into());
         let other = AgentId("healthy-agent".into());
+        seed_fixture_agent(&store.inner, &bad).await;
+        seed_fixture_agent(&store.inner, &other).await;
         let owner_filter = doc! {"_id": bad.as_str()};
         store
             .inner
@@ -112,6 +114,8 @@ async fn lost_acquisition_reply_releases_exact_expired_token_and_restores_capaci
         let coordinator = manager_with_policy(store.clone(), "first", policy).await;
         let id = AgentId("first-agent".into());
         let other = AgentId("second-agent".into());
+        seed_fixture_agent(&store.inner, &id).await;
+        seed_fixture_agent(&store.inner, &other).await;
         store.lose_acquire.store(true, Ordering::Release);
         assert!(coordinator.acquire(&id).await.unwrap().is_none());
         let original = store.inner.owner(&id).await.unwrap().unwrap();
@@ -158,6 +162,9 @@ async fn lost_acquisition_reply_with_peer_takeover_does_not_hold_capacity() {
         let id = assigned(&membership, "second", "handoff-agent");
         let other = assigned(&membership, "first", "new-agent");
         let busy = assigned(&membership, "second", "busy-agent");
+        for agent in [&id, &other, &busy] {
+            seed_fixture_agent(&store.inner, agent).await;
+        }
         let occupied = second.acquire(&busy).await.unwrap().unwrap();
 
         // Simulate loss between the durable commit and the local result.
@@ -202,6 +209,7 @@ async fn legacy_drain_joins_an_acquisition_after_the_caller_disappears() {
     let store = Store::new().await;
     let coordinator = manager_with_policy(store.clone(), "first", MaintenancePolicy::Legacy).await;
     let id = AgentId("draining-agent".into());
+    seed_fixture_agent(&store.inner, &id).await;
     store.hold_acquire.store(true, Ordering::Release);
     let caller = tokio::spawn({
         let coordinator = coordinator.clone();

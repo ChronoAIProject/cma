@@ -1,3 +1,4 @@
+use super::mongo_tests::seed_fixture_agent;
 use super::*;
 use layer2_core::agent_ownership::{
     Authority, MaintenancePolicy, OwnershipCoordinator, Settlement,
@@ -22,6 +23,7 @@ async fn committed_acquisition_withheld_from_cancelled_caller_remains_in_drain_c
         let b = manager(store.inner.clone(), "member-b", pacing, 2).await;
         let membership = store.membership().await.unwrap();
         let id = assigned(&membership, "member-a", "held-acquisition");
+        seed_fixture_agent(&store.inner, &id).await;
         store.hold_acquire.store(true, Ordering::Release);
         let caller = tokio::spawn({
             let a = a.clone();
@@ -71,10 +73,13 @@ async fn same_member_recovers_at_capacity_without_old_ack_and_old_renewal_cannot
         let b = manager(store.inner.clone(), "member-b", pacing, 1).await;
         let membership = store.membership().await.unwrap();
         let id = assigned(&membership, "member-a", "recovering");
+        seed_fixture_agent(&store.inner, &id).await;
         let old = a.acquire(&id).await.unwrap().unwrap();
         let healthy_id = assigned(&membership, "member-a", "healthy-local");
+        seed_fixture_agent(&store.inner, &healthy_id).await;
         let healthy = a.acquire(&healthy_id).await.unwrap().unwrap();
         let peer_id = assigned(&membership, "member-b", "healthy-peer");
+        seed_fixture_agent(&store.inner, &peer_id).await;
         let peer = b.acquire(&peer_id).await.unwrap().unwrap();
         let receiver = Receiver::install(&old);
         store.hold_renew.store(true, Ordering::Release);
@@ -139,16 +144,12 @@ async fn lost_committed_release_reply_retains_responsibility_and_exact_retry_rec
     for pacing in [false, true] {
         let store = Store::new().await;
         let a = manager(store.clone(), "member-a", pacing, 2).await;
-        let old = a
-            .acquire(&AgentId("lost-release".into()))
-            .await
-            .unwrap()
-            .unwrap();
-        let healthy = a
-            .acquire(&AgentId("healthy".into()))
-            .await
-            .unwrap()
-            .unwrap();
+        let old_id = AgentId("lost-release".into());
+        let healthy_id = AgentId("healthy".into());
+        seed_fixture_agent(&store.inner, &old_id).await;
+        seed_fixture_agent(&store.inner, &healthy_id).await;
+        let old = a.acquire(&old_id).await.unwrap().unwrap();
+        let healthy = a.acquire(&healthy_id).await.unwrap().unwrap();
         let receiver = Receiver::install(&old);
         receiver.acknowledges.store(true, Ordering::Release);
         store.lose_release.store(true, Ordering::Release);

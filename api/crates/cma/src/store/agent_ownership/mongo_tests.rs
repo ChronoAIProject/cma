@@ -167,7 +167,10 @@ impl crate::store::MongoSandboxStore {
     }
 }
 
-async fn seed_fixture_agent(store: &MongoAgentOwnership, id: &AgentId) -> AgentPlacementTarget {
+pub(super) async fn seed_fixture_agent(
+    store: &MongoAgentOwnership,
+    id: &AgentId,
+) -> AgentPlacementTarget {
     let sandbox = fixture_parent(id);
     store
         .database
