@@ -1,5 +1,6 @@
 //! Authenticated peer relay. Public credentials and durable command IDs survive a hop.
 mod authentication;
+mod body_intake;
 mod control;
 #[cfg(test)]
 pub(crate) use control::signed_drain_headers;

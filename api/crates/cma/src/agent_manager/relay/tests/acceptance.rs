@@ -298,7 +298,21 @@ async fn audited_cancel_handoff_preserves_ordinary_and_control_capacity() {
         .bearer_auth("synthetic-authorized")
         .body("{}")
     };
+    // Both hops have room for precisely this request. The signed receiver
+    // must reuse the verified reservation, not charge the same body twice.
+    let pressure: Vec<_> = instances
+        .iter()
+        .map(|instance| {
+            instance
+                .relay
+                .control_body_budget
+                .clone()
+                .try_acquire_many_owned((MAX_BUFFERED_BODY_BYTES - 2) as u32)
+                .unwrap()
+        })
+        .collect();
     let mut response = request().send().await.unwrap();
+    drop(pressure);
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         response.chunk().await.unwrap().unwrap().as_ref(),

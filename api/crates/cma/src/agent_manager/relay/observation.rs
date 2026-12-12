@@ -193,17 +193,12 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
     } else {
         crate::REQUEST_BODY_LIMIT_BYTES
     };
-    let Ok(_budget) = relay
-        .body_budget
-        .clone()
-        .try_acquire_many_owned(limit as u32)
-    else {
+    let Ok(budget) = body_intake::reserve(&relay.body_budget, request.body(), limit) else {
         return trace::refuse(trace.as_ref(), Decision::BodyBudget, None, None);
     };
     let (parts, body) = request.into_parts();
-    let bytes = match tokio::time::timeout(Duration::from_secs(5), to_bytes(body, limit)).await {
-        Ok(Ok(bytes)) => bytes,
-        _ => return StatusCode::PAYLOAD_TOO_LARGE.into_response(),
+    let Ok((bytes, _budget)) = body_intake::collect(body, budget).await else {
+        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
     };
     let mut request = Request::from_parts(parts, Body::from(bytes.clone()));
     let snapshot_fallback = public_response_snapshot(&request);

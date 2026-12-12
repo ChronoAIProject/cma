@@ -1,7 +1,7 @@
 //! Preserve signed wire credentials across authentication that consumes them.
-use super::{capacity, observation};
+use super::{body_intake, capacity, observation};
 use axum::{
-    body::{to_bytes, Body},
+    body::Body,
     extract::Request,
     http::{HeaderMap, StatusCode},
     middleware::Next,
@@ -84,8 +84,13 @@ impl super::Relay {
         let control = capacity::class(path, method) == capacity::Class::Control;
         let body_limit = super::http::body_limit(path);
         let intake = self.body_intake(path, method);
-        let Ok(mut budget) = intake.clone().try_acquire_many_owned(body_limit as u32) else {
-            let observation = self.observation.get().is_some() && observation::eligible(&request);
+        let observation = self.observation.get().is_some() && observation::eligible(&request);
+        let budget = if observation || control {
+            body_intake::reserve(intake, request.body(), body_limit)
+        } else {
+            intake.clone().try_acquire_many_owned(body_limit as u32)
+        };
+        let Ok(budget) = budget else {
             if !mixed && !observation && !control {
                 return Err(StatusCode::SERVICE_UNAVAILABLE);
             }
@@ -96,22 +101,13 @@ impl super::Relay {
             return Ok((request, false));
         };
         let (mut parts, body) = request.into_parts();
-        let bytes = tokio::time::timeout(
-            std::time::Duration::from_secs(5),
-            to_bytes(body, body_limit),
-        )
-        .await
-        .map_err(|_| StatusCode::REQUEST_TIMEOUT)?
-        .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
+        let (bytes, buffered) = body_intake::collect(body, budget).await?;
         let signed = proof.to_str().is_ok_and(|proof| {
             self.authentication
                 .verify_signature(proof, &parts.method, &parts.uri, &parts.headers, &bytes)
                 .is_ok()
         });
         if signed && (mixed || control) {
-            let buffered = budget
-                .split(bytes.len())
-                .expect("body is bounded by the permit");
             parts
                 .extensions
                 .insert(VerifiedBodyBudget(Arc::new(buffered)));
