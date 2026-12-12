@@ -31,6 +31,60 @@ impl AgentCommandExecution for UnavailableOnce {
 }
 
 #[tokio::test(start_paused = true)]
+async fn interrupt_rechecks_transient_readiness_before_expiry_and_dispatches_once() {
+    use super::super::ledger_tests::{record, reservation};
+    let (store, ready, parent) = fixture(AgentStatus::Ready).await;
+    let (sender, inputs) = recording_sender(Ok(()));
+    let operations = AgentOperationService::new(
+        store.clone(),
+        TestRuntimeRegistry::new(full_capabilities(), sender),
+    );
+    operations
+        .send_message(&owner(), &ready.id, "original".into())
+        .await
+        .unwrap();
+    let agent = store.get_agent(&ready.id).await.unwrap().unwrap();
+    let mut stop = reservation(&agent, &parent, "stop");
+    stop.envelope.command = AgentCommand::Interrupt;
+    stop.envelope.request_fingerprint = stop.envelope.command.fingerprint().unwrap();
+    stop.response_id = None;
+    let now = std::time::SystemTime::now();
+    stop.admitted_at = crate::rfc3339_at(now);
+    stop.queue_deadline = crate::rfc3339_at(now + Duration::from_secs(5));
+    let command = record(store.reserve_command(stop).await.unwrap());
+    let id = &command.receipt.envelope.command_id;
+    let execution = Execution::new(store.clone(), operations, Behavior::Execute);
+    let workers = ["one", "two", "three", "four"].map(|holder| {
+        let transient = Arc::new(UnavailableOnce {
+            inner: execution.clone(),
+            checks: AtomicUsize::new(0),
+            entered: Notify::new(),
+        });
+        AgentCommandWorker::new(store.clone(), transient, holder.into()).unwrap()
+    });
+    let scan = || futures_util::future::join_all(workers.iter().map(|w| w.run_scheduled(id)));
+    let delay = Duration::from_millis(500);
+    assert_eq!(scan().await, vec![Ok(delay); workers.len()]);
+    assert_eq!(store.get_command(id).await.unwrap().unwrap(), command);
+    tokio::time::advance(delay).await;
+    for result in scan().await {
+        result.unwrap();
+    }
+    let bound = store.get_command(id).await.unwrap().unwrap();
+    assert_eq!(bound.receipt, command.receipt);
+    assert_eq!(bound.queue_deadline, command.queue_deadline);
+    assert_eq!(
+        bound.work.dispatch.unwrap().turn_sequence,
+        agent.conversation.active_turn.unwrap()
+    );
+    assert_eq!(execution.attempts.load(Ordering::SeqCst), 1);
+    assert!(matches!(
+        &inputs.lock().unwrap()[..],
+        [_, layer3_adapter::ConversationInput::Cancel]
+    ));
+}
+
+#[tokio::test(start_paused = true)]
 async fn scheduled_retries_release_the_slot_without_caching_authority_or_claims() {
     for status in [AgentStatus::Ready, AgentStatus::Paused] {
         let (store, agent, parent) = fixture(status).await;
