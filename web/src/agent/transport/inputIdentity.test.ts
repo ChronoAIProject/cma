@@ -63,6 +63,28 @@ it('bounds 200 Send sessions to one input lane while background and Cancel remai
   expect(active).toBe(0);
 });
 
+it('closes the admitted response stream while its receipt still awaits identity', async () => {
+  const h = harness();
+  const session = (await h.client.agentTransport!.open('agt_1'))!;
+  const identity = deferred();
+  h.currentUser.mockClear().mockResolvedValueOnce('alice').mockReturnValueOnce(identity.promise);
+  const onAccepted = vi.fn();
+  const send = session.send('original input', onAccepted);
+  try {
+    await vi.waitFor(() => expect(h.currentUser).toHaveBeenCalledTimes(2));
+    expect(h.post.mock.lastCall![0]!.signal!.aborted).toBe(true);
+    expect(session.journal.read()?.state).toBe('pending');
+    expect(onAccepted).not.toHaveBeenCalled();
+  } finally {
+    identity.resolve('alice');
+    await send;
+  }
+  expect(session.journal.read()?.state).toBe('accepted');
+  expect(onAccepted).toHaveBeenCalledExactlyOnceWith({ responseId: 'resp_1', commandId: 'cmd_1' });
+  expect(h.post).toHaveBeenCalledOnce();
+  expect(h.inputReceipt).not.toHaveBeenCalled();
+});
+
 it('an abort-resistant background read cannot hold Send or its receipt check', async () => {
   const h = harness();
   const session = (await h.client.agentTransport!.open('agt_1'))!;

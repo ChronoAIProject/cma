@@ -67,7 +67,7 @@ for (const width of [390, 1600]) {
         const progress = setup.getByRole('region', { name: 'Recorded setup progress' });
         await expect(
           progress.getByRole('listitem').filter({ hasText: 'Creating worktree' }),
-        ).toContainText("Didn't work");
+        ).toContainText('Needs attention');
         await expect(setup.getByText(/Review the selected profile/)).toBeVisible();
         await field.fill('Retain this draft after setup stops');
         await field.press('Control+Enter');
