@@ -31,6 +31,8 @@ async fn capture<F: std::future::Future>(future: F) -> (F::Output, Vec<Value>) {
         request_hash: "synthetic-capacity-request".into(),
         ..DiagnosticContext::default()
     };
+    // Include this subscriber when a parallel test first registers a shared callsite.
+    let _other_dispatch = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     let result = context.scope(future).with_subscriber(subscriber).await;
     let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
     let events = text
