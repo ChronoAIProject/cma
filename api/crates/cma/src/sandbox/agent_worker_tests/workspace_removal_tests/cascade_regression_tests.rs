@@ -97,6 +97,7 @@ async fn active_workspace_removal_stops_and_deletes_a_paused_agent() {
 async fn paused_workspace_removal_refuses_a_parent_without_pause_custody() {
     let harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
     let child = harness.admit("unproved-offline-removal", Vec::new()).await;
+    let child = harness.stored(&child.id).await;
     let store = &harness.store;
     let workspace = store
         .get_workspace(&harness.workspace.id)
@@ -211,6 +212,7 @@ async fn paused_workspace_removal_requires_original_worktree_materialization() {
         .await
         .unwrap();
     let fresh = harness.admit("never-dispatched", Vec::new()).await;
+    let fresh = harness.stored(&fresh.id).await;
     let mut materialized_tree = store
         .get_worktree(&materialized.worktree_id)
         .await

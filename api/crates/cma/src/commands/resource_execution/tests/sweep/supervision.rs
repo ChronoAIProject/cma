@@ -136,7 +136,7 @@ fn supervised_drain_reports_aborted_operations_as_unknown() {
                     .contains("cma_worker_local_active{worker=\"resource_revocations\"} 4"));
                 let start = Instant::now();
                 supervisor.await.unwrap();
-                assert_eq!(start.elapsed(), Duration::from_secs(25));
+                assert_eq!(start.elapsed(), Duration::from_secs(3));
                 let state = work.state.lock().unwrap();
                 assert_eq!(state.starts.len(), 4);
                 assert_eq!(state.cancelled.len(), 4);
@@ -194,7 +194,7 @@ async fn supervised_discovery_observation_ends_with_its_owned_query() {
     stop.send(true).unwrap();
     let start = Instant::now();
     supervisor.await.unwrap();
-    assert_eq!(start.elapsed(), Duration::from_secs(5));
+    assert_eq!(start.elapsed(), Duration::from_secs(3));
     assert!(snapshot(&activity)["discovery_age_ms"].is_null());
     assert!(work.state.lock().unwrap().starts.is_empty());
     assert_eq!(work.state.lock().unwrap().scans, [None]);

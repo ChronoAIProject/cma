@@ -14,7 +14,9 @@ use tokio::time::Instant;
 
 #[path = "acquisition_backoff_fixture.rs"]
 mod scoped_fixture;
-pub(in crate::sandbox::agent_worker_tests) use scoped_fixture::memory_startup_persistence;
+pub(in crate::sandbox::agent_worker_tests) use scoped_fixture::{
+    memory_startup_persistence, REFUSED_SKILL,
+};
 
 struct AcquisitionFault {
     inner: MemoryOwnershipStore,

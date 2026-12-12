@@ -38,7 +38,11 @@ async fn local_capacity_survives_cookie_and_bearer_public_projection(cookie: boo
     let (result, failure) = capture(request(&f, &state, cookie)).await;
     assert!(result.unwrap().is_some());
     assert_eq!(failure, None);
-    assert_eq!(f.control.requests.load(Ordering::SeqCst), before + 2);
+    let calls_per_verification = 1 + usize::from(cookie);
+    assert_eq!(
+        f.control.requests.load(Ordering::SeqCst),
+        before + calls_per_verification
+    );
     f.assert_unchanged(&state).await;
 }
 
@@ -146,13 +150,20 @@ async fn shared_failure_is_retained_in_each_callers_own_context(cookie: bool, ma
             ))
         );
     }
-    assert_eq!(f.control.requests.load(Ordering::SeqCst), before + 2);
+    let calls_per_verification = 1 + usize::from(cookie);
+    assert_eq!(
+        f.control.requests.load(Ordering::SeqCst),
+        before + calls_per_verification
+    );
     f.control.introspection.write().await.gate = None;
     f.control.introspection.write().await.body = normal_body;
     let (result, failure) = capture(request(&f, &state, cookie)).await;
     assert!(result.unwrap().is_some());
     assert_eq!(failure, None);
-    assert_eq!(f.control.requests.load(Ordering::SeqCst), before + 4);
+    assert_eq!(
+        f.control.requests.load(Ordering::SeqCst),
+        before + 2 * calls_per_verification
+    );
 }
 
 #[tokio::test]

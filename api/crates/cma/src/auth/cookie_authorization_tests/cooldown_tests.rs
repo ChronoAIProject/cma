@@ -79,10 +79,14 @@ async fn cookie_and_bearer_bursts_across_completed_flights_share_only_negative_b
     while let Some(result) = tasks.join_next().await {
         assert_throttled(result.unwrap());
     }
+    // The cold burst can overlap a cookie profile flight and a bearer-only
+    // flight before either records its introspection throttle.
+    let after_burst = fixture.control.requests.load(Ordering::SeqCst);
+    assert!((2..=3).contains(&(after_burst - before)));
     for index in 0..24 {
         assert_throttled(read(&app, &login, index % 2 == 0, "/auth/session").await);
     }
-    assert_eq!(fixture.control.requests.load(Ordering::SeqCst) - before, 2);
+    assert_eq!(fixture.control.requests.load(Ordering::SeqCst), after_burst);
     assert_eq!(
         fixture
             .auth

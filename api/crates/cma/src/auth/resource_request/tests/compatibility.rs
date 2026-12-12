@@ -141,14 +141,14 @@ async fn legacy_identity_header_preserves_independently_verified_bearers_and_key
             .iter()
             .all(|form| form["token_type_hint"] == "resource_request"));
     }
-    assert_eq!(userinfo_calls.load(Ordering::SeqCst), 2);
-    for hint in ["access_token", "api_key"] {
+    assert_eq!(userinfo_calls.load(Ordering::SeqCst), 0);
+    for (hint, credential) in [("access_token", &bearer), ("api_key", &key)] {
         assert_eq!(
             forms
                 .read()
                 .await
                 .iter()
-                .filter(|form| form["token_type_hint"] == hint)
+                .filter(|form| form["token_type_hint"] == hint && &form["token"] == credential)
                 .count(),
             2
         );

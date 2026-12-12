@@ -363,15 +363,14 @@ async fn claim_cadence_counts_response_time_without_delaying_first_observation()
 #[tokio::test(start_paused = true)]
 async fn claim_cadence_cancels_an_inflight_read_without_detached_observation() {
     let h = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-    let created = h.create().await;
+    let mut created = h.create().await;
     let pools = pools(&h, &[]);
     pools.pending_claim.store(true, Ordering::SeqCst);
     pools.observation.set_delay(Duration::from_millis(400));
-    let worker = worker(&h, pools.clone());
-    let id = created.id.clone();
-    let now = start_time(&created);
-    let job = tokio::spawn(async move { worker.run_one(&id, now).await });
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    let (adapter, claimed) = assignment::pending_home(&h, &mut created, pools.clone()).await;
+    let job =
+        tokio::spawn(async move { crate::sandbox::home_native::next(&adapter, &claimed).await });
+    pools.observation.wait_until_started(1).await;
     assert_eq!(pools.observation.active.load(Ordering::SeqCst), 1);
     let original = h.stored(&created.id).await.lifecycle.home;
     job.abort();

@@ -145,6 +145,12 @@ impl ScopedAgentConnections for FixtureEffects {
     }
 }
 
+tokio::task_local! {
+    pub(in crate::sandbox::agent_worker_tests) static REFUSED_SKILL: std::cell::RefCell<
+        Option<(AgentId, crate::store::startup_open::StartupSkillFailure)>
+    >;
+}
+
 struct MemoryStartup(Arc<InMemorySandboxStore>);
 
 impl AgentStartupPersistence for MemoryStartup {
@@ -172,8 +178,17 @@ impl TimeoutPersistence for MemoryAttempt<'_> {
     async fn mark_fencing_rollback(
         &self,
         _: &OperationContext,
-        _: Option<RollbackCause>,
+        cause: Option<RollbackCause>,
     ) -> Result<Confirmed<RollbackCause>, SandboxStoreError> {
+        if REFUSED_SKILL
+            .try_with(|observed| {
+                assert_eq!(observed.borrow().as_ref().unwrap().0, self.claim.agent.id);
+                assert_eq!(cause, Some(RollbackCause::EffectRefused));
+            })
+            .is_ok()
+        {
+            return Ok(Confirmed::Superseded);
+        }
         panic!("the healthy Agent must complete startup without rollback")
     }
 
@@ -188,8 +203,15 @@ impl TimeoutPersistence for MemoryAttempt<'_> {
 
 #[async_trait::async_trait]
 impl StartupAttemptPersistence for MemoryAttempt<'_> {
-    fn observe_startup_skill_failure(&self, _: crate::store::startup_open::StartupSkillFailure) {
-        // This fixture only exercises the numbered Open acquisition path.
+    fn observe_startup_skill_failure(
+        &self,
+        failure: crate::store::startup_open::StartupSkillFailure,
+    ) {
+        let _ = REFUSED_SKILL.try_with(|observed| {
+            assert!(observed
+                .replace(Some((self.claim.agent.id.clone(), failure)))
+                .is_none());
+        });
     }
 
     async fn server_time_ms(&self) -> Result<Option<i64>, SandboxStoreError> {

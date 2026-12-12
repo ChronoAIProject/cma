@@ -23,7 +23,7 @@ async fn verify(
         adapter(harness, pools.clone()).as_ref(),
         "test",
         record,
-        &home_tests::home_policy(),
+        &prepared_home_policy(),
     )
     .await
 }

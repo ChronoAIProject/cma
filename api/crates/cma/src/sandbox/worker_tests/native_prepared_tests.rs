@@ -25,6 +25,16 @@ mod native_prepared_guidance_tests;
 #[path = "native_prepared_health_tests.rs"]
 mod native_prepared_health_tests;
 
+fn prepared_home_policy() -> layer3_adapter::HomeVolumePolicy {
+    layer3_adapter::HomeVolumePolicy {
+        mode: layer3_adapter::HomeVolumeMode::NativeVctFullHomeV2,
+        storage_class: "storage".into(),
+        capacity_gib: 64,
+        template_name: String::new(),
+        template_generation: String::new(),
+    }
+}
+
 fn rotate_request(
     id: &SandboxId,
     binding: &RuntimeBinding,
@@ -140,7 +150,7 @@ async fn advance(
         adapter(harness, pools.clone()).as_ref(),
         "test",
         record,
-        &home_tests::home_policy(),
+        &prepared_home_policy(),
     )
     .await?;
     Ok(persist(harness, next).await)
@@ -187,7 +197,17 @@ async fn native_prepared_restarts_keep_exact_hierarchy_without_key_or_prompt() {
     assert!(prepared.workspaces[0].agents[0].conversation_id.is_some());
     assert!(harness.actions.snapshot().is_empty());
     let home = prepared.home.as_ref().unwrap();
-    assert_eq!(home.request.policy.template_name, "remote-seed");
+    assert_eq!(home.request.policy, prepared_home_policy());
+    assert_eq!(
+        home.request.scope,
+        Some(
+            layer3_adapter::HomeVolumeScope::from_authority(
+                "kubernetes-pvc-v1",
+                &["remote", "runtime", "deployment"],
+            )
+            .unwrap()
+        )
+    );
     assert_eq!(
         home.native_pool
             .as_ref()
@@ -218,7 +238,7 @@ async fn native_workspace_proof_captures_real_receipts_across_preparation_restar
             adapter(&harness, pools.clone()).as_ref(),
             "test",
             &record,
-            &home_tests::home_policy(),
+            &prepared_home_policy(),
             proof,
         )
         .await
@@ -248,7 +268,7 @@ async fn native_workspace_proof_captures_real_receipts_across_preparation_restar
         adapter(&harness, pools.clone()).as_ref(),
         "test",
         &record,
-        &home_tests::home_policy(),
+        &prepared_home_policy(),
         Some(proof.clone()),
     )
     .await
@@ -260,7 +280,7 @@ async fn native_workspace_proof_captures_real_receipts_across_preparation_restar
         adapter(&harness, pools).as_ref(),
         "test",
         &record,
-        &home_tests::home_policy(),
+        &prepared_home_policy(),
         None,
     )
     .await
@@ -276,8 +296,11 @@ async fn native_prepared_invalid_install_receipt_never_publishes_ready() {
     while record.state == WarmSandboxState::Preparing {
         record = advance(&harness, &pools, &record).await.unwrap();
     }
-    harness.backend.corrupt_next_install_receipt();
-    assert!(advance(&harness, &pools, &record).await.is_err());
+    pools.fail_next("invalid-prepared-install-receipt");
+    assert!(matches!(
+        advance(&harness, &pools, &record).await,
+        Err(AdapterError::Rejected(_))
+    ));
     assert!(record.installed_request_sha256.is_none());
     assert!(record.workspaces[0].resolved_commit.is_none());
     assert!(harness.actions.snapshot().is_empty());
@@ -307,14 +330,9 @@ async fn native_prepared_owner_credential_contamination_retires_exact_runtime() 
     let pools = pools(&harness, &[]);
     let prepared = ready(&harness, &pools, reservation(&harness).await).await;
     let adapter = adapter(&harness, pools.clone());
-    prepare_step(
-        adapter.as_ref(),
-        "test",
-        &prepared,
-        &home_tests::home_policy(),
-    )
-    .await
-    .unwrap();
+    prepare_step(adapter.as_ref(), "test", &prepared, &prepared_home_policy())
+        .await
+        .unwrap();
     let binding = prepared.runtime.as_ref().unwrap();
     let home = prepared.home.as_ref().unwrap().attachment().unwrap();
     let handle = RuntimeHandle::new(&binding.runtime_id);

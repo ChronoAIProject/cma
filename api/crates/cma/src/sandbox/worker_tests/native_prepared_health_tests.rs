@@ -1,3 +1,4 @@
+use super::prepared_home_policy as policy;
 use super::*;
 use layer3_adapter::hosted::{HostedAgentOpenSettings, HostedMutation, HostedMutationReceipt};
 use layer3_adapter::provider::ProviderSandboxRequest;
@@ -210,16 +211,6 @@ async fn check(
     prepared: &WarmSandbox,
 ) -> layer3_adapter::Result<WarmSandbox> {
     prepare_step(adapter, "test", prepared, &policy()).await
-}
-
-fn policy() -> layer3_adapter::HomeVolumePolicy {
-    layer3_adapter::HomeVolumePolicy {
-        mode: layer3_adapter::HomeVolumeMode::NativeVctFullHomeV2,
-        storage_class: "storage".into(),
-        capacity_gib: 64,
-        template_name: String::new(),
-        template_generation: String::new(),
-    }
 }
 
 async fn advance(

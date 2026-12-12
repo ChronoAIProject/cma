@@ -197,166 +197,151 @@ impl Fixture {
 #[path = "native_suspension_tests/fenced_pause_revive.rs"]
 mod fenced_pause_revive;
 
-#[tokio::test]
-async fn deleting_a_paused_native_sandbox_removes_its_crd_before_releasing_the_home() {
-    let mut fixture = Fixture::new().await;
-    let created = fixture.harness.create().await;
-    let mut now = start_time(&created);
-    let active = fixture
-        .drive(
-            &created.id,
-            &mut now,
-            SandboxStatus::Active,
-            &runtime_image(),
-        )
-        .await;
-    fixture.harness.adapter = fixture.adapter(&runtime_image());
-    crate::sandbox::runtime_attachment::adopt_bound_runtime(
-        fixture.harness.adapter.as_ref(),
-        &active,
-        "test",
-    )
-    .await
-    .unwrap();
-    let agent = lifecycle_recovery_tests::prepare_agent(&fixture.harness, &active, now, 1).await;
-    fixture
-        .harness
-        .store
-        .create_workspace(lifecycle_recovery_tests::workspace_for(&agent, now))
-        .await
-        .unwrap();
-    let paused = fixture.pause(&active, &mut now).await;
-    use layer2_core::sandbox::store::SandboxTransactionStore;
-    let retiring = fixture
-        .harness
-        .store
-        .admit_operator_retirement(&paused, &rfc3339_at(now))
-        .await
-        .unwrap();
-    assert_eq!(
-        retiring.in_flight_operation().unwrap().op_kind,
-        MajorOpKind::RetireSandbox
+async fn retire_suspended_member(lost_suspend_response: bool) {
+    use crate::sandbox::native_retire::terminal_agent;
+    use crate::sandbox::runtime_attachment::retained_runtime_request;
+    use crate::store::MongoSandboxStore;
+    use layer2_core::sandbox::store::{SandboxStore, SandboxTransactionStore};
+    use layer3_adapter::RuntimeTransitionAction;
+
+    let mut parent = MongoSandboxStore::retained_pause_fixture_sandbox();
+    let native = fixture::NativeFixture::new(&mut parent).await;
+    native.transport.allow_suspend_detach();
+    let source = parent.runtime.as_ref().unwrap().clone();
+    let home = parent.lifecycle.home.as_ref().unwrap().clone();
+    let attachment = home.attachment().unwrap();
+    let at = layer2_core::now_rfc3339();
+    let mut agent = lifecycle_queue_tests::ready_agent(&parent, SystemTime::now());
+    agent.conversation.runtime_generation = source.provision_generation;
+    let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
+    let pause = retirement_tests::retirement_fixture_lease(
+        &parent,
+        MajorOpKind::PauseSandbox,
+        "fixture-member",
+        now_ms,
     );
-    let retired = fixture
-        .drive(
-            &paused.id,
-            &mut now,
-            SandboxStatus::Retired,
-            &runtime_image(),
-        )
-        .await;
-    assert!(retired.runtime.is_none());
-    assert!(retired.lifecycle.suspended_runtime.is_none());
-    assert!(retired.lifecycle.home.as_ref().unwrap().released);
-    let stopped = fixture
-        .harness
-        .store
-        .get_agent(&agent.id)
+    parent.begin_pause(at.clone(), None, pause.clone()).unwrap();
+    let request = retained_runtime_request(&parent, &source, "test").unwrap();
+    let effect = pause
+        .effect_keys(parent.id.as_str())
+        .supervisor_operation_key("pause.suspend");
+    let permit = native
+        .adapter
+        .prepare_runtime_transition(&request, effect.as_str(), RuntimeTransitionAction::Suspend)
         .await
+        .unwrap();
+    {
+        // The provider can acknowledge the mode patch while the old Pod exists.
+        // A worker can publish Paused only after its separate readback completes.
+        let send = async {
+            native
+                .adapter
+                .suspend_runtime_with_permit(&request, &permit)
+                .await?;
+            native.adapter.verify_suspended_runtime(&request).await
+        };
+        tokio::pin!(send);
+        tokio::select! {
+            applied = tokio::time::timeout(Duration::from_secs(10), fenced_retained_retirement::wait_for_suspend(&native)) => {
+                applied.expect("provider must apply Suspend while the original Pod is held");
+            },
+            result = &mut send => panic!("Suspend finished before original Pod removal: {result:?}"),
+        }
+        assert!(native
+            .api
+            .state
+            .lock()
+            .unwrap()
+            .rows
+            .remove(api::POD)
+            .is_some());
+        if !lost_suspend_response {
+            send.await.unwrap();
+            parent
+                .complete_lifecycle_runtime_suspension(
+                    &pause.owner_member,
+                    pause.op_fence,
+                    at.clone(),
+                )
+                .unwrap();
+        }
+    }
+    if lost_suspend_response {
+        assert_eq!(parent.status, SandboxStatus::Pausing);
+        assert_eq!(parent.runtime.as_ref(), Some(&source));
+    } else {
+        assert_eq!(parent.status, SandboxStatus::Paused);
+        assert_eq!(parent.retained_runtime_binding(), Some(&source));
+    }
+
+    let store = Arc::new(InMemorySandboxStore::default());
+    parent.revision = 1;
+    store.create_sandbox(parent.clone()).await.unwrap();
+    let retiring = store.admit_operator_retirement(&parent, &at).await.unwrap();
+    let seal = retiring.in_flight_operation().unwrap();
+    assert_eq!(seal.op_kind, MajorOpKind::RetireSandbox);
+    assert!(seal.op_fence > pause.op_fence);
+    assert_eq!(retiring.lifecycle.home, Some(home));
+    let start = {
+        let mut state = native.api.state.lock().unwrap();
+        let id = parent.id.clone();
+        state.before_delete = Some(Box::new(move || {
+            let store = store.clone();
+            let id = id.clone();
+            Box::pin(async move {
+                let current = store.get_sandbox(&id).await.unwrap().unwrap();
+                assert_eq!(current.status, SandboxStatus::Retiring);
+                assert!(!current.lifecycle.home.unwrap().released);
+            })
+        }));
+        state.calls.len()
+    };
+    let original = crate::sandbox::home::native_retirement_cleanup(&attachment).unwrap();
+    let pools = native
+        .adapter
+        .native_pools_for_home(&original.request.home)
         .unwrap()
         .unwrap();
-    assert_eq!(stopped.status, AgentStatus::Stopped);
+    let plan = pools.plan_cleanup(&original).await.unwrap();
+    pools.cleanup(&plan).await.unwrap();
+    native
+        .adapter
+        .home_volumes()
+        .unwrap()
+        .confirm_allocation_absent(&attachment)
+        .await
+        .unwrap();
+    {
+        let state = native.api.state.lock().unwrap();
+        let deleted: Vec<_> = state.calls[start..]
+            .iter()
+            .filter(|(method, _)| method == "DELETE")
+            .map(|(_, path)| path.as_str())
+            .collect();
+        assert_eq!(deleted, [native.claim_path.as_str(), api::MEMBER]);
+        for path in [api::MEMBER, api::POD, api::VOLUME] {
+            assert!(!state.rows.contains_key(path));
+        }
+    }
+    let (terminal, logs) = terminal_agent(&agent, &at).unwrap();
+    assert_eq!(terminal.status, AgentStatus::Deleted);
     assert_eq!(
-        stopped.conversation.conversation_id,
+        terminal.conversation.conversation_id,
         agent.conversation.conversation_id
     );
-    assert_eq!(stopped.work.receipts, agent.work.receipts);
-    assert!(fixture
-        .backend
-        .calls
-        .snapshot()
-        .contains(&"delete-retained".into()));
+    assert_eq!(terminal.work.receipts, agent.work.receipts);
+    assert!(matches!(
+        logs.last().unwrap().kind,
+        layer2_core::sandbox::AgentLogKind::Deleted
+    ));
+}
+
+#[tokio::test]
+async fn deleting_a_paused_native_sandbox_removes_its_crd_before_releasing_the_home() {
+    retire_suspended_member(false).await;
 }
 
 #[tokio::test]
 async fn retirement_after_lost_suspend_response_deletes_the_stopped_crd_and_settles_agents() {
-    let mut fixture = Fixture::new().await;
-    let created = fixture.harness.create().await;
-    let mut now = start_time(&created);
-    let active = fixture
-        .drive(
-            &created.id,
-            &mut now,
-            SandboxStatus::Active,
-            &runtime_image(),
-        )
-        .await;
-    fixture.harness.adapter = fixture.adapter(&runtime_image());
-    crate::sandbox::runtime_attachment::adopt_bound_runtime(
-        fixture.harness.adapter.as_ref(),
-        &active,
-        "test",
-    )
-    .await
-    .unwrap();
-    let agent = lifecycle_recovery_tests::prepare_agent(&fixture.harness, &active, now, 1).await;
-    fixture
-        .harness
-        .store
-        .create_workspace(lifecycle_recovery_tests::workspace_for(&agent, now))
-        .await
-        .unwrap();
-    fixture.backend.lose_suspend.store(true, Ordering::SeqCst);
-    fixture
-        .harness
-        .store
-        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
-            active.id.clone(),
-            active.owner.clone(),
-            rfc3339_at(now),
-            None,
-        ))
-        .await
-        .unwrap();
-    for _ in 0..4 {
-        if fixture.backend.calls.snapshot().contains(&"suspend".into()) {
-            break;
-        }
-        now += Duration::from_secs(6);
-        fixture.step(&active.id, now, &runtime_image()).await;
-    }
-    assert!(fixture.backend.calls.snapshot().contains(&"suspend".into()));
-    let pending = fixture.harness.stored(&active.id).await;
-    assert_eq!(pending.runtime, active.runtime);
-    assert!(pending.lifecycle.suspended_runtime.is_none());
-    fixture.backend.lose_delete.store(true, Ordering::SeqCst);
-    use layer2_core::sandbox::store::SandboxTransactionStore;
-    let retiring = fixture
-        .harness
-        .store
-        .admit_operator_retirement(&pending, &rfc3339_at(now))
-        .await
-        .unwrap();
-    assert_eq!(
-        retiring.in_flight_operation().unwrap().op_kind,
-        MajorOpKind::RetireSandbox
-    );
-    assert!(
-        retiring.operation_lease().unwrap().op_fence > pending.operation_lease().unwrap().op_fence
-    );
-    let retired = fixture
-        .drive(
-            &active.id,
-            &mut now,
-            SandboxStatus::Retired,
-            &runtime_image(),
-        )
-        .await;
-    assert!(retired.lifecycle.home.as_ref().unwrap().released);
-    assert_eq!(
-        fixture
-            .harness
-            .store
-            .get_agent(&agent.id)
-            .await
-            .unwrap()
-            .unwrap()
-            .status,
-        AgentStatus::Stopped
-    );
-    assert!(fixture
-        .backend
-        .calls
-        .snapshot()
-        .contains(&"delete-retained".into()));
+    retire_suspended_member(true).await;
 }

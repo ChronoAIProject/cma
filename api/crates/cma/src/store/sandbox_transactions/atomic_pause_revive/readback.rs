@@ -358,6 +358,16 @@ fn verified_revive_source<'a>(
         .ok_or(SandboxStoreError::RetainedRuntimeUnverified)
 }
 
+#[cfg(test)]
+impl MongoSandboxStore {
+    pub(crate) fn fixture_verified_revive_source<'a>(
+        sandbox: &'a Sandbox,
+        row: &Document,
+    ) -> Result<&'a RuntimeBinding, SandboxStoreError> {
+        verified_revive_source(sandbox, row)
+    }
+}
+
 pub(super) fn read_revive_authority(
     row: &Document,
     generation: u64,

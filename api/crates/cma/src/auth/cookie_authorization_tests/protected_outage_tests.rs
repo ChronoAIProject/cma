@@ -130,9 +130,14 @@ async fn protected_reads_preserve_classified_timeouts_and_upstream_outages_then_
             let credentials = credentials(&fixture, cookie).await;
             let calls = Arc::new(AtomicUsize::new(0));
             let app = application(fixture.auth.clone(), calls.clone());
-            let original = fixture.control.userinfo.read().await.clone();
+            let endpoint = if cookie {
+                &fixture.control.userinfo
+            } else {
+                &fixture.control.introspection
+            };
+            let original = endpoint.read().await.clone();
             {
-                let mut reply = fixture.control.userinfo.write().await;
+                let mut reply = endpoint.write().await;
                 match fault {
                     "headers_timeout" => reply.delay = Duration::from_secs(1),
                     "http_502" => reply.status = StatusCode::BAD_GATEWAY,
@@ -149,14 +154,17 @@ async fn protected_reads_preserve_classified_timeouts_and_upstream_outages_then_
                 );
                 assert_eq!(calls.load(Ordering::SeqCst), 0, "{fault} {path}");
             }
-            *fixture.control.userinfo.write().await = original;
+            *endpoint.write().await = original;
             for path in READS {
                 let before = fixture.control.requests.load(Ordering::SeqCst);
                 assert_eq!(
                     request(&app, &credentials, Method::GET, path).await.0,
                     StatusCode::OK
                 );
-                assert_eq!(fixture.control.requests.load(Ordering::SeqCst) - before, 2);
+                assert_eq!(
+                    fixture.control.requests.load(Ordering::SeqCst) - before,
+                    1 + usize::from(cookie || path == "/auth/session")
+                );
             }
             assert_eq!(calls.load(Ordering::SeqCst), READS.len());
             fixture.assert_unchanged(&retained).await;
@@ -311,7 +319,12 @@ async fn two_replicas_reject_outages_and_revocation_without_reusing_prior_succes
             );
         }
         calls.store(0, Ordering::SeqCst);
-        fixture.control.userinfo.write().await.status = StatusCode::SERVICE_UNAVAILABLE;
+        let endpoint = if cookie {
+            &fixture.control.userinfo
+        } else {
+            &fixture.control.introspection
+        };
+        endpoint.write().await.status = StatusCode::SERVICE_UNAVAILABLE;
         for app in &apps {
             assert_transient(request(app, &credentials, Method::GET, WORKSPACE).await, 3);
             for method in [Method::POST, Method::PATCH, Method::DELETE] {
@@ -320,7 +333,7 @@ async fn two_replicas_reject_outages_and_revocation_without_reusing_prior_succes
         }
         assert_eq!(calls.load(Ordering::SeqCst), 0);
         for status in [StatusCode::UNAUTHORIZED, StatusCode::FORBIDDEN] {
-            fixture.control.userinfo.write().await.status = status;
+            endpoint.write().await.status = status;
             for app in &apps {
                 assert_eq!(
                     request(app, &credentials, Method::GET, WORKSPACE).await.0,
@@ -328,7 +341,7 @@ async fn two_replicas_reject_outages_and_revocation_without_reusing_prior_succes
                 );
             }
         }
-        fixture.control.userinfo.write().await.status = StatusCode::OK;
+        endpoint.write().await.status = StatusCode::OK;
         *fixture.control.introspection.write().await =
             Reply::json(json!({"active": true, "sub": "owner", "permissions": []}));
         for app in &apps {

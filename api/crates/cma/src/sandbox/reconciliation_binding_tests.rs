@@ -21,7 +21,7 @@ async fn local_hold_metric_reports_failure_backoff_and_clear_only_when_enabled()
             .any(|line| line == "cma_sandbox_binding_holds_local 1"));
         tokio::time::advance(Duration::from_secs(29)).await;
         complete(&reconciler).await;
-        assert_eq!(store.keys("get"), ["sbx_000"]);
+        assert_eq!(store.keys("direct_get"), ["sbx_000"]);
         assert!(handle
             .render()
             .lines()
@@ -73,7 +73,7 @@ async fn binding_failures_back_off_across_sweeps_and_success_resets_attempts() {
         assert!(reconciler.binding_holds.contains("sbx_000"));
         assert_eq!(
             store
-                .keys("get")
+                .keys("direct_get")
                 .iter()
                 .filter(|id| *id == "sbx_000")
                 .count(),
@@ -85,7 +85,7 @@ async fn binding_failures_back_off_across_sweeps_and_success_resets_attempts() {
         complete(&reconciler).await;
         assert_eq!(
             store
-                .keys("get")
+                .keys("direct_get")
                 .iter()
                 .filter(|id| *id == "sbx_000")
                 .count(),
@@ -134,9 +134,8 @@ async fn timeout_and_cancellation_hold_the_row_but_release_the_cursor() {
             assert_eq!(started.elapsed(), OPERATION);
         }
         assert!(reconciler.binding_holds.contains("sbx_000"));
-        // One binding read each, then one manual-update reread of the
-        // candidate that is not held. The held row is never revisited.
-        assert_eq!(store.keys("get"), ["sbx_000", "sbx_001", "sbx_001"]);
+        // The manual-update phase also checks candidates with their own local hold.
+        assert_eq!(store.keys("get"), ["sbx_000", "sbx_001", "sbx_000", "sbx_001"]);
         assert_eq!(store.keys("pause"), ["sbx_001"]);
         // The interval begins at completion, not at the start of slow I/O.
         tokio::time::advance(Duration::from_secs(29)).await;
@@ -299,7 +298,7 @@ async fn retired_sandbox_with_hold_or_live_runtime_rereads_and_clears_hold() {
         .unwrap()
         .iter()
         .all(|observed| observed.handle != orphan));
-    let gets_after_sweep2 = store.keys("get");
+    let gets_after_sweep2 = store.keys("direct_get");
     assert_eq!(
         gets_after_sweep2
             .iter()

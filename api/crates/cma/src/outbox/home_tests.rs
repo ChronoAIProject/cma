@@ -41,7 +41,7 @@ enum Hold {
     OwnedPod,
     ReplacementPvc,
     Timeout,
-    PartialList,
+    PodReadError,
 }
 
 #[derive(Default)]
@@ -239,8 +239,12 @@ async fn response(
         .unwrap()
         .push((req.method().clone(), path.into()));
     let resource = path.rsplit('/').next().unwrap();
-    if resource == "pods" && matches!(hold, Hold::Timeout) {
-        return std::future::pending().await;
+    if resource == ALLOCATION && path.contains("/pods/") {
+        match hold {
+            Hold::Timeout => return std::future::pending().await,
+            Hold::PodReadError => return status(StatusCode::INTERNAL_SERVER_ERROR, "InternalError"),
+            _ => {}
+        }
     }
     if resource.starts_with("cma-claim-") && matches!(hold, Hold::Claim) {
         return status(StatusCode::CONFLICT, "Conflict");
@@ -278,16 +282,11 @@ async fn response(
     } else {
         Vec::new()
     };
-    let continuation = if resource == "pods" && matches!(hold, Hold::PartialList) {
-        "incomplete"
-    } else {
-        ""
-    };
     (
         StatusCode::OK,
         Json(json!({
             "apiVersion":api,"kind":kind,
-            "metadata":{"resourceVersion":"9","continue":continuation},
+            "metadata":{"resourceVersion":"9"},
             "items":pods
         })),
     )
@@ -330,16 +329,19 @@ async fn d4_outbox_pvc_404_requires_fresh_exact_absence_proof() {
     fixture.record.calls.lock().unwrap().clear();
     fixture.verify().await.unwrap();
     let calls = fixture.calls();
+    let pvc_path = format!("/persistentvolumeclaims/home-{ALLOCATION}");
+    let pod_path = format!("/pods/{ALLOCATION}");
+    let member_path = format!("/sandboxes/{ALLOCATION}");
     let volume = calls
         .iter()
-        .rposition(|(_, path)| path.ends_with("/persistentvolumeclaims"))
+        .rposition(|(_, path)| path.ends_with(&pvc_path))
         .unwrap();
     assert!(calls[..volume]
         .iter()
-        .any(|(_, path)| path.ends_with("/pods")));
+        .any(|(_, path)| path.ends_with(&pod_path)));
     assert!(calls[..volume]
         .iter()
-        .any(|(_, path)| path.ends_with("/sandboxes")));
+        .any(|(_, path)| path.ends_with(&member_path)));
     assert!(calls[..volume]
         .iter()
         .any(|(_, path)| path.contains("/sandboxclaims/cma-claim-")));
@@ -351,15 +353,19 @@ async fn d4_outbox_pvc_404_requires_fresh_exact_absence_proof() {
 }
 
 #[tokio::test]
-async fn d4_outbox_mismatched_uid_timeout_and_partial_list_preserve_home() {
-    for hold in [Hold::ReplacementPvc, Hold::Timeout, Hold::PartialList] {
+async fn d4_outbox_mismatched_uid_timeout_and_failed_pod_read_preserve_home() {
+    for hold in [Hold::ReplacementPvc, Hold::Timeout, Hold::PodReadError] {
         let fixture = Fixture::new(hold).await;
         let result = fixture.verify().await;
         assert!(result.is_err(), "{hold:?}");
-        assert!(fixture.calls().iter().all(|(method, path)| {
-            (!path.contains("persistentvolumeclaims") || *method == Method::GET)
-                && !path.ends_with("/persistentvolumeclaims")
+        let calls = fixture.calls();
+        assert!(calls.iter().all(|(method, path)| {
+            *method == Method::GET && !path.ends_with("/persistentvolumeclaims")
         }));
+        if matches!(hold, Hold::Timeout | Hold::PodReadError) {
+            let pod_path = format!("/pods/{ALLOCATION}");
+            assert!(calls.iter().any(|(_, path)| path.ends_with(&pod_path)));
+        }
     }
 }
 
