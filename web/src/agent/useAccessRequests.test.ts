@@ -15,6 +15,77 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it.each(['pending', 'connecting', 'applying'] as const)(
+  'polls unchanged %s access requests every two seconds until the server settles them',
+  async (status) => {
+    vi.useFakeTimers();
+    const pending = { ...request, status };
+    const list = vi.spyOn(accessRequests, 'list').mockResolvedValue([pending]);
+    const { result } = renderHook(() => useAccessRequests('agt_one', 'owner', true, false, 0));
+    const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+    await act(async () => {});
+    expect(list).toHaveBeenCalledOnce();
+    expect(result.current.requests).toEqual([pending]);
+    for (let count = 1; count <= 3; count++) {
+      await advance(1_999);
+      expect(list).toHaveBeenCalledTimes(count);
+      await advance(1);
+      expect(list).toHaveBeenCalledTimes(count + 1);
+    }
+
+    const settled = { ...pending, status: 'succeeded' as const };
+    list.mockResolvedValue([settled]);
+    await advance(1_999);
+    expect(list).toHaveBeenCalledTimes(4);
+    await advance(1);
+    expect(list).toHaveBeenCalledTimes(5);
+    expect(result.current.requests).toEqual([settled]);
+
+    await advance(59_999);
+    expect(list).toHaveBeenCalledTimes(5);
+    await advance(1);
+    expect(list).toHaveBeenCalledTimes(6);
+  },
+);
+
+it('publishes recovered and subsequent pending access requests for the same owner', async () => {
+  vi.useFakeTimers();
+  const recovered = { ...request, reason: 'Recovered request' };
+  const following = { ...recovered, reason: 'Next observation' };
+  const list = vi
+    .spyOn(accessRequests, 'list')
+    .mockResolvedValueOnce([request])
+    .mockRejectedValueOnce(new AgentAccessError(503, 'First transient failure', 3_000))
+    .mockRejectedValueOnce(new AgentAccessError(503, 'Second transient failure', 4_000))
+    .mockResolvedValueOnce([recovered])
+    .mockResolvedValueOnce([following]);
+  const { result } = renderHook(() => useAccessRequests('agt_one', 'owner', true, false, 0));
+  const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+  await act(async () => {});
+  expect(result.current.requests).toEqual([request]);
+  await advance(2_000);
+  expect(result.current).toMatchObject({ requests: [request], error: 'First transient failure' });
+  await advance(2_999);
+  expect(list).toHaveBeenCalledTimes(2);
+  await advance(1);
+  expect(result.current).toMatchObject({ requests: [request], error: 'Second transient failure' });
+  await advance(3_999);
+  expect(list).toHaveBeenCalledTimes(3);
+  await advance(1);
+  expect(list).toHaveBeenCalledTimes(4);
+  expect(result.current.requests).toEqual([recovered]);
+  expect(result.current.error).toBeUndefined();
+
+  await advance(1_999);
+  expect(list).toHaveBeenCalledTimes(4);
+  await advance(1);
+  expect(list).toHaveBeenCalledTimes(5);
+  expect(result.current.requests).toEqual([following]);
+  expect(result.current.error).toBeUndefined();
+});
+
 it('refreshes on turn start and keeps conversation updates within the polling cadence', async () => {
   vi.useFakeTimers();
   const list = vi.spyOn(accessRequests, 'list').mockResolvedValue([]);

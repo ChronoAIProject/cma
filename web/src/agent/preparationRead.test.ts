@@ -214,3 +214,43 @@ it('bounds the scheduler preparation backoff to 5.5 seconds', () => {
   vi.mocked(Math.random).mockReturnValue(1);
   expect(preparationBackoff(50)).toBe(5500);
 });
+
+it('advances a five-second preparation wait to one second despite repeated hints', async () => {
+  vi.useFakeTimers();
+  const runtime = createReadRuntime();
+  const followup = deferred<undefined>();
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce({ next: 5_000, cooldown: 1_000 })
+    .mockReturnValueOnce(followup.promise);
+  const watcher = watchRecovery(
+    runtime,
+    { identity: [null, 0, 'manager', 'agent', 'agt_1', 'preparation'] },
+    read,
+  );
+  const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+
+  try {
+    await advance(0);
+    expect(read).toHaveBeenCalledOnce();
+    for (let index = 0; index < 9; index++) {
+      watcher.refresh('event');
+      await advance(100);
+    }
+    watcher.refresh('event');
+    await advance(99);
+    expect(read).toHaveBeenCalledOnce();
+    await advance(1);
+    expect(read).toHaveBeenCalledTimes(2);
+
+    watcher.refresh('event');
+    await advance(4_000);
+    expect(read).toHaveBeenCalledTimes(2);
+    followup.resolve(undefined);
+    await advance(5_000);
+    expect(read).toHaveBeenCalledTimes(2);
+  } finally {
+    watcher.dispose();
+    runtime.queryClient.clear();
+  }
+});
