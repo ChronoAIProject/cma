@@ -300,7 +300,7 @@ impl TransportState {
                     self.advance_slot_epoch(key);
                 }
             } else if entry.advance(operation, order, fence) {
-                if needs_proof || entry.pending(operation.domain.other()).is_some() {
+                if needs_proof {
                     // A terminal receipt can be replayed on a different manager.
                     // Only the receiver can retire an independently owned live slot.
                     return None;
@@ -318,7 +318,11 @@ impl TransportState {
                         .expect("reserved invalidation order")
                         .invalidates_link = true;
                 }
-                self.advance_slot_epoch(key);
+                // A foreign candidate in flight still has its own pin and receiver proof.
+                // Removing this receipt withdraws opens pinned to this exact incumbent.
+                if entry.pending(operation.domain.other()).is_none() {
+                    self.advance_slot_epoch(key);
+                }
                 return self.take_covered_invalidated_link(key, operation, fence);
             }
         }

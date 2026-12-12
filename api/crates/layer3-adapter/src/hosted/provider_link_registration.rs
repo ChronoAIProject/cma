@@ -1,6 +1,53 @@
 //! Publish the confirmed receipt and replace the exact live link under the same lock.
 use super::*;
 
+pub(super) struct VerifiedAttachment {
+    pub(super) receipt: AttachmentReceipt,
+    // Unseen durable operations have no local pin. Fence changes during their dial.
+    pub(super) unseen_at: Option<[(u64, u64); 2]>,
+}
+
+impl TransportState {
+    fn publish_verified(
+        &mut self,
+        key: &(RuntimeHandle, AgentSlot),
+        verified: VerifiedAttachment,
+    ) -> Result<Option<AttachmentDomain>, ()> {
+        let proof = verified.receipt;
+        let order = self.attachment_order.get_mut(key);
+        if let Some(observed) = verified.unseen_at {
+            if order
+                .as_deref()
+                .map(AttachmentOrder::latest_orders)
+                .unwrap_or_default()
+                != observed
+            {
+                return Err(());
+            }
+            if let Some(order) = order {
+                order.accepted = None;
+                order.selected_domain = None;
+            }
+            self.attachment_receipts.insert(key.clone(), proof);
+            return Ok(None);
+        }
+        if let Some((domain, receipt)) = order.and_then(|entry| entry.confirm(&proof)) {
+            self.attachment_receipts.insert(key.clone(), receipt);
+            return Ok(Some(domain));
+        }
+        let current = self.attachment_receipts.get(key).ok_or(())?;
+        if !Arc::ptr_eq(&current.stream, &proof.stream)
+            || proof.identity.authority_fence < current.identity.authority_fence
+        {
+            return Err(());
+        }
+        Ok(self
+            .attachment_order
+            .get(key)
+            .and_then(|entry| entry.selected_domain))
+    }
+}
+
 impl ProviderHostedControlTransport {
     pub(super) async fn register_link_with_fence(
         &self,
@@ -9,7 +56,7 @@ impl ProviderHostedControlTransport {
         opened: OpenedBridge,
         ownership: Option<Arc<ownership::ReceiverLease>>,
         mut authority: Option<LinkAuthority>,
-        verified: Option<AttachmentReceipt>,
+        verified: Option<VerifiedAttachment>,
     ) -> crate::Result<ConversationChannel> {
         let OpenedBridge {
             channel,
@@ -25,25 +72,12 @@ impl ProviderHostedControlTransport {
                 state.runtime_epochs.get(&key.0).copied().unwrap_or(0),
                 state.slot_epochs.get(&key).copied().unwrap_or(0),
             );
-            let superseded = verified.as_ref().is_some_and(|proof| {
-                let stream = &proof.stream;
-                let known = state.attachment_receipts.contains_key(&key)
-                    || state
-                        .attachment_order
-                        .get(&key)
-                        .is_some_and(|order| order.accepted.is_some());
-                known
-                    && !state
-                        .attachment_receipts
-                        .get(&key)
-                        .is_some_and(|receipt| Arc::ptr_eq(&receipt.stream, stream))
-                    && state
-                        .attachment_order
-                        .get(&key)
-                        .and_then(|entry| entry.open_candidate(stream))
-                        .is_none()
-            });
-            if current != epochs || superseded {
+            let published = match verified {
+                _ if current != epochs => Err(()),
+                Some(proof) => state.publish_verified(&key, proof),
+                None => Ok(authority.and_then(|link| link.receipt_domain)),
+            };
+            let Ok(domain) = published else {
                 drop(state);
                 bridge.retire().await;
                 reader_abort.abort();
@@ -51,24 +85,9 @@ impl ProviderHostedControlTransport {
                 return Err(AdapterError::Unavailable(
                     "agent link was closed or retired while opening".into(),
                 ));
-            }
-            if let Some(proof) = verified {
-                if let Some((domain, receipt)) = state
-                    .attachment_order
-                    .get_mut(&key)
-                    .and_then(|entry| entry.confirm(&proof.stream))
-                {
-                    if let Some(authority) = &mut authority {
-                        authority.receipt_domain = Some(domain);
-                    }
-                    state.attachment_receipts.insert(key.clone(), receipt);
-                } else {
-                    // A fresh manager can attach from durable identity before it sees any mutation.
-                    state
-                        .attachment_receipts
-                        .entry(key.clone())
-                        .or_insert(proof);
-                }
+            };
+            if let Some(authority) = &mut authority {
+                authority.receipt_domain = domain;
             }
             // A slower Ready obtained before this registration cannot replace it.
             state.advance_slot_epoch(&key);

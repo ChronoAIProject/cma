@@ -350,7 +350,7 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
         use super::super::hosted_control_transport::observe_attachment_stream;
 
         let key = (handle.clone(), slot.clone());
-        let (epochs, receipt_domain, (_opening_guard, mut retired)) = {
+        let (epochs, orders, (_opening_guard, mut retired)) = {
             let mut state = self.state.lock().await;
             let epochs = (
                 state.runtime_epochs.get(&key.0).copied().unwrap_or(0),
@@ -361,7 +361,8 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
                 state
                     .attachment_order
                     .get(&key)
-                    .and_then(|order| order.selected_domain),
+                    .map(AttachmentOrder::latest_orders)
+                    .unwrap_or_default(),
                 native_transport::ephemeral::register_opening_attachment(&mut state, handle),
             )
         };
@@ -422,15 +423,24 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
                     updates,
                 ),
             );
-            let opened =
-                if let (Some(identity), Some(stream)) = (identity.clone(), pinned_stream.clone()) {
-                    observe_attachment_stream(identity, stream, opening).await?
-                } else {
-                    opening.await?
-                };
-            let verified = identity
-                .zip(pinned_stream)
-                .map(|(identity, stream)| AttachmentReceipt { identity, stream });
+            let (opened, verified) = if let Some(identity) = identity.as_ref() {
+                let unseen_at = pinned_stream.is_none().then_some(orders);
+                let stream = pinned_stream.unwrap_or_default();
+                let opened =
+                    observe_attachment_stream(identity.clone(), stream.clone(), opening).await?;
+                (
+                    opened,
+                    Some(VerifiedAttachment {
+                        receipt: AttachmentReceipt {
+                            identity: identity.clone(),
+                            stream,
+                        },
+                        unseen_at,
+                    }),
+                )
+            } else {
+                (opening.await?, None)
+            };
             Ok::<_, AdapterError>((endpoint, ownership, opened, verified))
         };
         let retired_error =
@@ -476,7 +486,7 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
             ownership.map(ownership::AcquiredLease::into_arc),
             Some(LinkAuthority {
                 fence: authority_fence,
-                receipt_domain,
+                receipt_domain: None,
             }),
             verified_stream,
         )

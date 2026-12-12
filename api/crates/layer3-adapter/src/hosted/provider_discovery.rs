@@ -220,11 +220,10 @@ impl ProviderHostedControlTransport {
                 state.attachment_receipts.get(&key)
             };
             if let Some(previous) = previous.filter(|previous| {
-                (pending || current.is_some())
-                    && previous.identity.boot_id == provenance.runtime.boot_id
+                previous.identity.boot_id == provenance.runtime.boot_id
                     && previous.identity.rt_op_id == operation
             }) {
-                if !pending && current != Some(order) {
+                if !pending && current.is_some() && current != Some(order) {
                     if order < entry.latest(domain) {
                         return Ok(());
                     }
@@ -262,8 +261,8 @@ impl ProviderHostedControlTransport {
                             .unwrap()
                             .identity
                             .authority_fence = fence;
+                        state.advance_slot_epoch(&key);
                     }
-                    state.advance_slot_epoch(&key);
                 }
                 if !pending {
                     closed_links.extend(state.take_covered_invalidated_link(
@@ -401,58 +400,56 @@ impl ProviderHostedControlTransport {
             let order = state.attachment_order.get(key);
             // A caller carrying its durable identity selects that exact candidate.
             // Legacy unqualified reconnect can try a successor in the selected domain.
-            let candidate = match supplied_identity.as_ref() {
-                Some(supplied) => [AttachmentDomain::Sandbox, AttachmentDomain::Agent]
-                    .into_iter()
-                    .filter_map(|domain| order?.pending(domain))
-                    .find(|pending| {
-                        pending.identity.boot_id == supplied.boot_id
-                            && pending.identity.rt_op_id == supplied.rt_op_id
-                    }),
-                None => order
-                    .and_then(|entry| entry.pending(entry.selected_domain?))
-                    .filter(|pending| {
-                        pending.identity.conversation_id.0.as_ref() == conversation_id
-                            && pending.identity.authority_fence <= authority_fence
-                    }),
-            };
-            let cached = candidate.or_else(|| state.attachment_receipts.get(key));
-            let accepted = order.and_then(|slot| slot.accepted);
-            match cached {
-                Some(cached)
-                    if cached.identity.conversation_id.0.as_ref() == conversation_id
-                        && supplied_identity.as_ref().is_none_or(|supplied| {
-                            supplied.boot_id == cached.identity.boot_id
-                                && supplied.rt_op_id == cached.identity.rt_op_id
-                        }) =>
-                {
-                    let mut selected = cached.identity.clone();
-                    if let Some(supplied) = supplied_identity {
-                        if supplied.runtime != key.0
-                            || supplied.slot != key.1
-                            || supplied.conversation_id != selected.conversation_id
+            let cached = state.attachment_receipts.get(key);
+            match supplied_identity {
+                Some(mut supplied) => {
+                    let local = cached
+                        .into_iter()
+                        .chain(
+                            [AttachmentDomain::Sandbox, AttachmentDomain::Agent]
+                                .into_iter()
+                                .filter_map(|domain| order?.pending(domain)),
+                        )
+                        .find(|entry| {
+                            entry.identity.boot_id == supplied.boot_id
+                                && entry.identity.rt_op_id == supplied.rt_op_id
+                        });
+                    if let Some(entry) = local {
+                        if supplied.conversation_id != entry.identity.conversation_id
                             || supplied.authority_fence == 0
                         {
                             return Err(AdapterError::Rejected(
                                 "attachment differs from the accepted runtime receipt".into(),
                             ));
                         }
-                        selected.authority_fence =
-                            selected.authority_fence.max(supplied.authority_fence);
-                        selected.stream_id = supplied.stream_id;
+                        supplied.authority_fence =
+                            supplied.authority_fence.max(entry.identity.authority_fence);
+                    } else if order.is_some_and(|slot| slot.settled(&supplied)) {
+                        return Err(AdapterError::Rejected(
+                            "attachment receipt was superseded or purged".into(),
+                        ));
                     }
-                    (Some(selected), Some(Arc::clone(&cached.stream)))
+                    (Some(supplied), local.map(|entry| Arc::clone(&entry.stream)))
                 }
-                None if accepted.is_none() => {
-                    let stream = supplied_identity
-                        .as_ref()
-                        .map(|_| Arc::new(std::sync::OnceLock::new()));
-                    (supplied_identity, stream)
-                }
-                _ => {
-                    return Err(AdapterError::Rejected(
-                        "attachment receipt was superseded or purged".into(),
-                    ))
+                None => {
+                    let candidate = order
+                        .and_then(|slot| slot.pending(slot.selected_domain?))
+                        .filter(|pending| {
+                            pending.identity.conversation_id.0.as_ref() == conversation_id
+                                && pending.identity.authority_fence <= authority_fence
+                        });
+                    match candidate.or(cached) {
+                        Some(entry) => (
+                            Some(entry.identity.clone()),
+                            Some(Arc::clone(&entry.stream)),
+                        ),
+                        None if order.and_then(|slot| slot.accepted).is_none() => (None, None),
+                        None => {
+                            return Err(AdapterError::Rejected(
+                                "attachment receipt was superseded or purged".into(),
+                            ))
+                        }
+                    }
                 }
             }
         };

@@ -104,6 +104,7 @@ struct AttachmentReceipt {
 
 #[path = "provider_link_registration.rs"]
 mod link_registration;
+use link_registration::VerifiedAttachment;
 
 #[path = "provider_attachment_order.rs"]
 mod attachment_order;

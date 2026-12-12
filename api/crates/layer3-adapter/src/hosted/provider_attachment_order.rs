@@ -136,12 +136,6 @@ impl AttachmentOrder {
         scope.pending = None;
         scope.latest = order;
         scope.authority = fence;
-        self.issued.retain(|key, issued| {
-            key.domain != operation.domain
-                || key.origin >= order.0
-                || issued.invalidates_link
-                || self.accepted == Some((key.origin, issued.sequence))
-        });
         true
     }
 
@@ -176,7 +170,19 @@ impl AttachmentOrder {
         self.domains[domain as usize].latest
     }
 
-    pub(super) fn open_candidate(
+    pub(super) fn settled(&self, identity: &crate::hosted::HostedAttachmentIdentity) -> bool {
+        self.issued.iter().any(|(operation, issued)| {
+            operation.boot == identity.boot_id
+                && operation.operation == identity.rt_op_id
+                && (operation.origin, issued.sequence) <= self.latest(operation.domain)
+        })
+    }
+
+    pub(super) fn latest_orders(&self) -> [(u64, u64); 2] {
+        self.domains.each_ref().map(|scope| scope.latest)
+    }
+
+    fn open_candidate(
         &self,
         stream: &Arc<std::sync::OnceLock<uuid::Uuid>>,
     ) -> Option<AttachmentDomain> {
@@ -190,9 +196,12 @@ impl AttachmentOrder {
 
     pub(super) fn confirm(
         &mut self,
-        stream: &Arc<std::sync::OnceLock<uuid::Uuid>>,
+        proof: &AttachmentReceipt,
     ) -> Option<(AttachmentDomain, AttachmentReceipt)> {
-        let domain = self.open_candidate(stream)?;
+        let domain = self.open_candidate(&proof.stream)?;
+        if self.pending(domain)?.identity.authority_fence > proof.identity.authority_fence {
+            return None;
+        }
         let receipt = self.domains[domain as usize].pending.take()?;
         self.select(domain);
         Some((domain, receipt))
@@ -207,11 +216,9 @@ impl AttachmentOrder {
 
     pub(super) fn clear_invalidated_link(&mut self) {
         if self.invalidated_link.take().is_some() {
-            self.issued.retain(|key, issued| {
+            for issued in self.issued.values_mut() {
                 issued.invalidates_link = false;
-                key.origin >= self.domains[key.domain as usize].latest.0
-                    || self.accepted == Some((key.origin, issued.sequence))
-            });
+            }
         }
     }
 }
