@@ -89,6 +89,11 @@ impl Store {
             None => self.inner.heartbeat(id, draining).await?,
         };
         match self.heartbeat_mode.load(Ordering::SeqCst) {
+            17 => {
+                membership.members[0].expires_at_ms =
+                    membership.now_ms + crate::agent_ownership::MEMBER_LEASE_MS as i64;
+                tokio::time::sleep(Duration::from_millis(1800)).await;
+            }
             12 => {
                 self.entered.notify_one();
                 self.resume.notified().await;
@@ -273,26 +278,30 @@ impl Fixture {
     }
 
     pub(super) async fn with_batch(count: usize, supported: bool, enabled: bool) -> Self {
+        Self::with_batch_policy(count, supported, enabled, MaintenancePolicy::Legacy).await
+    }
+
+    pub(super) async fn with_batch_policy(
+        count: usize,
+        supported: bool,
+        enabled: bool,
+        policy: MaintenancePolicy,
+    ) -> Self {
         let store = Self::store(supported);
         let manager = if enabled {
             let manager = OwnershipCoordinator::prepare_with_policy_options(
                 store.clone(),
                 Self::member(),
                 false,
-                MaintenancePolicy::Legacy,
+                policy,
                 true,
             );
             manager.activate().await.unwrap();
             manager
         } else {
-            OwnershipCoordinator::register_with_policy(
-                store.clone(),
-                Self::member(),
-                false,
-                MaintenancePolicy::Legacy,
-            )
-            .await
-            .unwrap()
+            OwnershipCoordinator::register_with_policy(store.clone(), Self::member(), false, policy)
+                .await
+                .unwrap()
         };
         let mut owners = Vec::new();
         for index in 0..count {

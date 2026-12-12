@@ -1,4 +1,7 @@
-use super::super::{heartbeat_retry::TransientEpisode, RenewalBatch};
+use super::super::{
+    heartbeat_retry::{TransientEpisode, FINAL_HEARTBEAT_WINDOW},
+    RenewalBatch,
+};
 use super::heartbeat::RenewalHeartbeat;
 use super::renewal::renewal_obsolete;
 use super::*;
@@ -17,9 +20,14 @@ impl OwnershipCoordinator {
         episode: Option<TransientEpisode>,
     ) -> Result<(), OwnershipError> {
         let mut owners = Vec::with_capacity(owned.len());
-        let mut until = heartbeat
-            .member_deadline
-            .min(Instant::now() + Duration::from_millis(STORE_DEADLINE_MS));
+        // Owner renewal shares the member heartbeat lane. Contain a slow batch
+        // while the member is still live and its next heartbeat can run.
+        let member_until = if self.contains_failures() {
+            heartbeat.member_deadline - FINAL_HEARTBEAT_WINDOW
+        } else {
+            heartbeat.member_deadline
+        };
+        let mut until = member_until.min(Instant::now() + Duration::from_millis(STORE_DEADLINE_MS));
         for owner in owned {
             if self.contains_failures() {
                 if let Some(error) = owner

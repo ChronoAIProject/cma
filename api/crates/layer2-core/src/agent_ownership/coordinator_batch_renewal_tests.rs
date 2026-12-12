@@ -4,6 +4,37 @@ use super::*;
 use std::cell::Cell;
 
 #[tokio::test(start_paused = true)]
+async fn a_slow_batch_leaves_time_to_confirm_the_next_member_heartbeat() {
+    let fixture =
+        Fixture::with_batch_policy(2, true, true, MaintenancePolicy::ContainFailures).await;
+    fixture.store.heartbeat_mode.store(17, Ordering::SeqCst);
+    *fixture.store.batch_delay.lock().unwrap() = Duration::from_secs(3);
+    fixture
+        .manager
+        .maintain_step()
+        .await
+        .expect("a slow owner batch must not expire the member");
+    fixture.store.heartbeat_mode.store(0, Ordering::SeqCst);
+    assert!(fixture.manager.is_ready());
+    assert!(fixture.owners.iter().all(|owner| !owner.is_current()));
+    fixture.manager.maintain_step().await.unwrap();
+    assert_eq!(fixture.store.heartbeat_starts.lock().unwrap().len(), 2);
+    assert!(fixture.manager.is_ready());
+    assert!(fixture.owners.iter().all(|owner| !owner.is_current()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_confirmed_batch_before_the_heartbeat_window_keeps_its_owners() {
+    let fixture =
+        Fixture::with_batch_policy(2, true, true, MaintenancePolicy::ContainFailures).await;
+    fixture.store.heartbeat_mode.store(17, Ordering::SeqCst);
+    *fixture.store.batch_delay.lock().unwrap() = Duration::from_millis(1200);
+    fixture.manager.maintain_step().await.unwrap();
+    assert!(fixture.manager.is_ready());
+    assert!(fixture.owners.iter().all(|owner| owner.is_current()));
+}
+
+#[tokio::test(start_paused = true)]
 async fn batch_renewal_submits_every_exact_token_once() {
     let fixture = Fixture::with_batch(17, true, true).await;
     let now = Instant::now();

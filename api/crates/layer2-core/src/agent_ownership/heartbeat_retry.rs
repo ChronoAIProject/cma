@@ -3,7 +3,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 // Reserve time for both the MongoDB command and its response margin.
-const FINAL_HEARTBEAT_WINDOW: Duration = Duration::from_millis(500);
+pub(super) const FINAL_HEARTBEAT_WINDOW: Duration = Duration::from_millis(500);
 
 pub(super) struct RetryState {
     generation: u64,
