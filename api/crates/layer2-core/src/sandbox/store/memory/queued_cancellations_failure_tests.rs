@@ -1,6 +1,68 @@
 use super::*;
 
 #[tokio::test]
+async fn queued_cancellation_refuses_changed_owner_or_parent_after_revision_churn() {
+    for owner_changed in [false, true] {
+        let (store, mut agent, request, source) = queued().await;
+        {
+            let mut state = store.lock();
+            let parent = state.sandboxes.get_mut(&agent.sandbox_id).unwrap();
+            if owner_changed {
+                agent.owner = crate::ids::SubjectId::new("different-owner");
+                parent.owner = agent.owner.clone();
+            } else {
+                parent.revision += 1;
+            }
+            agent.revision += 32;
+            state.agents.insert(agent.id.clone(), agent);
+        }
+        let expected = if owner_changed {
+            CommandLedgerError::NotFound
+        } else {
+            CommandLedgerError::Conflict
+        };
+        assert_eq!(
+            store.cancel_queued_response(request).await.unwrap_err(),
+            expected
+        );
+        let state = store.lock();
+        assert_eq!(
+            state.agent_commands[&source.receipt.envelope.command_id],
+            source
+        );
+        assert!(state.queued_cancellations.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn queued_cancellation_refuses_a_source_owned_by_another_tenant() {
+    let (store, mut agent, request, mut source) = queued().await;
+    let subject = crate::ids::SubjectId::new("other-tenant");
+    source.receipt.envelope.owner = AgentOwner::Person {
+        subject: subject.clone(),
+    };
+    source.receipt.envelope.actor = AgentActor::Human { subject };
+    source.validate().unwrap();
+    let command_id = source.receipt.envelope.command_id.clone();
+    agent.revision += 32;
+    {
+        let mut state = store.lock();
+        state.agents.insert(agent.id.clone(), agent);
+        state
+            .agent_commands
+            .insert(command_id.clone(), source.clone());
+    }
+
+    assert_eq!(
+        store.cancel_queued_response(request).await.unwrap_err(),
+        CommandLedgerError::NotFound
+    );
+    let state = store.lock();
+    assert_eq!(state.agent_commands[&command_id], source);
+    assert!(state.queued_cancellations.is_empty());
+}
+
+#[tokio::test]
 async fn queued_cancellation_never_changes_dispatched_or_unknown_runtime_work() {
     for delivery in [
         crate::sandbox::AgentOperationDelivery::DispatchFenced,
