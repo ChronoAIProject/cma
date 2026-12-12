@@ -110,7 +110,7 @@ pub(in crate::store) async fn read_response_head(
         .ok_or(SandboxStoreError::NotFound)
 }
 
-async fn read_head(
+pub(in crate::store) async fn read_head(
     store: &MongoSandboxStore,
     agent_id: &AgentId,
     session: &mut ClientSession,
