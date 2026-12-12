@@ -453,6 +453,7 @@ impl Bridge {
             armed: true,
         };
 
+        bridge.check_owner().await?;
         bridge
             .handshake(
                 resume_conversation,

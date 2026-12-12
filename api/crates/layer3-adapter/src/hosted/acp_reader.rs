@@ -20,6 +20,25 @@ pub(super) fn spawn(
         let mut ack_state = reader.output_ack_state().await;
         let mut output_activation = reader.output_activation().await;
         let mut output_drained = output_activation.is_none();
+        // A rejected or lost native login must retire this connection so the
+        // next receiver can replay uncommitted output and reauthenticate.
+        let login_failed = async {
+            if let Some(ready) = reader
+                .subscription
+                .as_ref()
+                .and_then(|s| s.input_readiness())
+            {
+                if !matches!(
+                    tokio::time::timeout(super::RETAINED_HISTORY_IDLE_DEADLINE, ready.check())
+                        .await,
+                    Ok(Ok(()))
+                ) {
+                    return;
+                }
+            }
+            std::future::pending::<()>().await
+        };
+        tokio::pin!(login_failed);
         let mut acknowledged = Some(acknowledged);
         // JoinSet aborts its child if the reader is cancelled during delivery.
         // The ACK writer must progress independently even when dispatch owns the
@@ -41,6 +60,7 @@ pub(super) fn spawn(
             let step = tokio::select! {
                 biased;
                 _ = reader.owner_revoked() => break,
+                _ = &mut login_failed, if output_drained => break,
                 _ = reader_updates.closed(), if reader_updates.bounded() => break,
                 _ = ack_tasks.join_next(), if reader_updates.bounded() => break,
                 activated = output_activated(&mut output_activation), if !output_drained => {

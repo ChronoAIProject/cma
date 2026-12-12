@@ -234,9 +234,8 @@ impl Bridge {
             }
         }
         *phase = "authentication";
-        if settings.own_credential && self.subscription.is_some() {
-            self.call("cma/codex/authenticate", serde_json::json!({}))
-                .await?;
+        if let (true, Some(subscription)) = (settings.own_credential, &self.subscription) {
+            subscription.authenticate(self, pinned_prompt).await?;
         } else if settings.own_credential
             && resume.is_none()
             && matches!(greeting, Greeting::Fresh(_))

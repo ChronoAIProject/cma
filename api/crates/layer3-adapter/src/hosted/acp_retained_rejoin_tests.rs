@@ -2,6 +2,9 @@ use super::*;
 use crate::hosted::{with_hosted_attachment_identity, HostedAttachmentIdentity};
 use crate::owner_protocol::{scope, test_support::TestAuthority, TransportAuthority};
 
+#[path = "acp_retained_subscription_tests.rs"]
+mod subscription_tests;
+
 #[tokio::test]
 async fn busy_pinned_rejoin_drains_a_full_journal_before_the_next_native_reply() {
     for terminal_in_prefix in [false, true] {
@@ -21,7 +24,7 @@ fn identity() -> HostedAttachmentIdentity {
     }
 }
 
-async fn replay_ready(server: &mut ServerSocket, authority: &TestAuthority) {
+async fn replay_ready(server: &mut ServerSocket, authority: &TestAuthority, through: u64) {
     server
         .send(Message::Text(
             serde_json::json!({
@@ -31,7 +34,7 @@ async fn replay_ready(server: &mut ServerSocket, authority: &TestAuthority) {
                 "reattachedOutput":{
                     "boundary":{
                         "stream_id":stream_id(), "acknowledged_through":40,
-                        "first_retained":41, "observed_through":341,
+                        "first_retained":41, "observed_through":through,
                     },
                     "acknowledgedPayloadSha256":"c".repeat(64),
                 }
@@ -45,7 +48,7 @@ async fn replay_ready(server: &mut ServerSocket, authority: &TestAuthority) {
 async fn pinned_rejoin(terminal_in_prefix: bool) {
     let (client, mut server) = socket_pair().await;
     let authority = TestAuthority::new(7);
-    replay_ready(&mut server, &authority).await;
+    replay_ready(&mut server, &authority, 341).await;
     let prompt = crate::PromptIdentity::new("retained", 19, 158);
     // All native replies share stdout. A full journal cannot append any more
     // until at least one receipt in this prefix is durably acknowledged.
@@ -124,7 +127,7 @@ async fn busy_pinned_rejoin_rejects_wrong_stream_revocation_and_unconfirmed_tool
     for case in ["stream", "revoked", "tool", "rebind"] {
         let (client, mut server) = socket_pair().await;
         let authority = TestAuthority::new(7);
-        replay_ready(&mut server, &authority).await;
+        replay_ready(&mut server, &authority, 341).await;
         let mut identity = identity();
         let mut configured = settings(Some("read-only"), false);
         match case {

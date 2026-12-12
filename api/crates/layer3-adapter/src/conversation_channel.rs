@@ -50,6 +50,12 @@ pub trait ConversationInputGuard: Send + Sync {
 /// settings operation without interrupting their current conversation.
 #[async_trait::async_trait]
 pub trait ConversationSettingsSupport: Send + Sync {
+    /// Read-only readiness of a recovered input path. Wait before queueing so
+    /// cancellation and timeout cannot leave a delayed write behind.
+    fn input_readiness(&self) -> Option<&dyn ConversationInputGuard> {
+        None
+    }
+
     /// Keep admitted watch storage through the complete delivery wait.
     async fn delivery_observation(&self) -> DeliveryObservation {
         DeliveryObservation::legacy(
@@ -292,6 +298,25 @@ impl ConversationInputSender {
     ) -> ConversationSendOutcome {
         let started = tokio::time::Instant::now();
         let refreshing = matches!(input, ConversationInput::RefreshContext { .. });
+        if !matches!(input, ConversationInput::Cancel) {
+            if let Some(ready) = self
+                .settings_support
+                .as_ref()
+                .and_then(|s| s.input_readiness())
+            {
+                match tokio::time::timeout_at(started + deadline, ready.check()).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => return ConversationSendOutcome::PreWriteFailure(error),
+                    Err(_) => {
+                        return ConversationSendOutcome::PreWriteFailure(
+                            AdapterError::InputAuthorityUnavailable(
+                                "conversation authorization is pending".into(),
+                            ),
+                        )
+                    }
+                }
+            }
+        }
         let observation = async {
             if matches!(input, ConversationInput::Configure { .. }) || refreshing {
                 match &self.settings_support {
