@@ -273,8 +273,9 @@ pub(super) async fn serve(
             && !gate.stopping()
             && !dependency.has_failed()
             && !probe.topology.has_failed()
+            // A healthy store can outlive one member's heartbeat. The supervisor
+            // join and majority expiry check below still fence its replacement.
             && manager.coordinator.membership_expired()
-            && dependency.lost_since().is_some()
     });
     if let Some(manager) = recovering {
         manager.stop_admission();
