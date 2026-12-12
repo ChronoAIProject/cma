@@ -162,7 +162,8 @@ for (const width of [1440, 390]) {
     const home = page.locator('[data-task-home]');
     const fallback = home.getByText('Task creation is unavailable.', { exact: false });
     const entry = page.getByRole('button', { name: 'New agent', exact: true });
-    await expect(home.getByLabel('Your task')).toBeVisible();
+    await expect(page.getByText('Loading Home', { exact: true })).toBeVisible();
+    await expect(home.getByLabel('Your task')).toHaveCount(0);
     await page.evaluate(() => document.fonts.ready);
     await expect
       .poll(() =>
@@ -171,6 +172,7 @@ for (const width of [1440, 390]) {
       .toBe(width);
     await expect.poll(() => policyReads.length).toBeGreaterThan(0);
     await expect.poll(() => supportReads.length).toBeGreaterThan(0);
+    await Promise.all(supportReads.map((resolve) => resolve()));
     await home.getByLabel('Your task').fill('A stable landing');
     await expect(fallback).toHaveCount(0);
     await expect(entry).toHaveCount(1);
@@ -184,8 +186,6 @@ for (const width of [1440, 390]) {
     const before = await composer.boundingBox();
     const entryBefore = await entry.boundingBox();
     await Promise.all(policyReads.map((resolve) => resolve(true)));
-    await expect(home.getByRole('button', { name: 'Start task' })).toBeDisabled();
-    await Promise.all(supportReads.map((resolve) => resolve()));
     await expect(home.getByRole('button', { name: 'Start task' })).toBeEnabled();
     await expect(fallback).toHaveCount(0);
     await expect(entry).toHaveCount(1);

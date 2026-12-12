@@ -7,6 +7,7 @@ import type { CmaWebClient } from './api/client';
 import { resourceScopeId } from './data/sourceIdentity';
 import type { User } from './auth/types';
 import type { AppRoute } from './routing/routes';
+import { RouteLoading } from './routing/RouteBoundary';
 import { TaskHome } from './create/TaskHome';
 import { WelcomeView } from './ConsoleViews';
 import type { TaskHomeOverview } from './create/TaskHomeLayout';
@@ -143,6 +144,18 @@ export function useHomeAgentEntry({
   };
 }
 
+function InitialHome({
+  pending,
+  children,
+}: {
+  readonly pending: boolean;
+  readonly children: ReactNode;
+}) {
+  const [visible, setVisible] = useState(!pending);
+  if (!visible && !pending) setVisible(true);
+  return visible ? children : <RouteLoading label="Loading Home" />;
+}
+
 export function ConsoleLanding({
   client,
   user,
@@ -165,18 +178,27 @@ export function ConsoleLanding({
   readonly home?: TaskHomeOverview;
 }) {
   const isHome = route.kind === 'home' || route.kind === 'agent_manager';
+  const pending =
+    home?.navigation?.status === 'loading' ||
+    (checks !== undefined &&
+      (checks.support.supported === undefined || checks.support.repositorySupported === undefined));
   return isHome && canCreate ? (
     <>
       {supportReader}
-      <TaskHome
-        client={client}
-        viewerId={user.id}
-        canCreateSandbox={user.capabilities.includes('create_sandbox')}
-        onCreated={onCreated}
-        home={home}
-        checks={checks}
-        onCloseManual={onCloseManual}
-      />
+      <InitialHome
+        key={JSON.stringify([resourceScopeId(client), user.id, home?.authEpoch, home?.scope])}
+        pending={pending}
+      >
+        <TaskHome
+          client={client}
+          viewerId={user.id}
+          canCreateSandbox={user.capabilities.includes('create_sandbox')}
+          onCreated={onCreated}
+          home={home}
+          checks={checks}
+          onCloseManual={onCloseManual}
+        />
+      </InitialHome>
     </>
   ) : (
     <WelcomeView heading={isHome ? 'Welcome to CMA' : route.kind.replaceAll('_', ' ')} />
