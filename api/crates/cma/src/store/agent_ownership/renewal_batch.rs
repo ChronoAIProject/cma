@@ -101,11 +101,15 @@ impl MongoAgentOwnership {
     pub(super) async fn renew_owner_batch(
         &self,
         tokens: &[OwnershipToken],
+        until: Option<Instant>,
     ) -> Result<RenewalBatch, OwnershipError> {
         let set = RenewalSet::new(tokens)?;
         let mut diagnostic = RenewalDiagnostic::for_batch(set.tokens);
         let started = Instant::now();
-        let deadline = started + Duration::from_millis(STORE_DEADLINE_MS);
+        // Admission must order a shortened batch by its real cutoff, including
+        // a retry after a confirmed partial abort.
+        let limit = started + Duration::from_millis(STORE_DEADLINE_MS);
+        let deadline = until.map_or(limit, |until| until.min(limit));
         if self.uses_member_admission(set.instance) {
             diagnostic.observe_admission(started, deadline);
         }

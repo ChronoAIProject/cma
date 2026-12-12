@@ -136,7 +136,7 @@ impl OwnershipCoordinator {
             return Ok(BatchOutcome::Settled);
         }
         let tokens: Vec<_> = owners.iter().map(|owner| owner.token.clone()).collect();
-        let call = tokio::time::timeout_at(until, self.store.renew_batch(&tokens));
+        let call = tokio::time::timeout_at(until, self.store.renew_batch_until(&tokens, until));
         tokio::pin!(call);
         let mut revocations: FuturesUnordered<_> = owners
             .iter()

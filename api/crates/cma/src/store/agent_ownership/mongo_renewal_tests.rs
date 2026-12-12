@@ -48,6 +48,44 @@ async fn failed_first_admission_is_the_only_renewal_without_an_attempt() {
 
 #[tokio::test]
 #[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
+async fn batch_admission_uses_the_coordinators_shorter_cutoff() {
+    use crate::store::agent_ownership::admission::MemberAdmission;
+    use layer2_core::agent_ownership::RenewalBatch;
+    use std::sync::Arc;
+    use tokio::time::Instant;
+
+    const MEMBER: &str = "batch-cutoff";
+    let mut store = renewal_fixture().await;
+    store.admission = Some(Arc::new(MemberAdmission::new(MEMBER.into())));
+    store.register(member(MEMBER)).await.unwrap();
+    let id = AgentId("batch-cutoff-owner".into());
+    seed_fixture_agent(&store, &id).await;
+    let owner = store.acquire(&id, MEMBER).await.unwrap().unwrap();
+
+    let now = Instant::now();
+    let later = now + Duration::from_millis(1800);
+    let held = store
+        .admit_member_write(MEMBER, later, "publish_connection")
+        .await
+        .unwrap()
+        .unwrap();
+    let prior = store.admit_member_write(MEMBER, later, "renew");
+    let tokens = [owner.token.clone()];
+    let batch = store.renew_batch_until(&tokens, now + Duration::from_millis(1300));
+    tokio::pin!(prior, batch);
+    assert!(futures_util::poll!(&mut prior).is_pending());
+    assert!(futures_util::poll!(&mut batch).is_pending());
+    drop(held);
+    assert!(futures_util::poll!(&mut prior).is_pending());
+    assert!(
+        matches!(batch.await, Ok(RenewalBatch::Committed(leases)) if leases[0].token == owner.token)
+    );
+    drop(prior.await.unwrap().unwrap());
+    store.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
 async fn cancelled_admitted_attempt_keeps_its_slot_through_cleanup() {
     use crate::store::transaction_terminal::{with_member_permit, AdmittedTransaction};
     use std::sync::Arc;

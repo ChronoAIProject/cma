@@ -42,6 +42,7 @@ pub(super) struct Store {
     batch_supported: AtomicBool,
     pub(super) batch_reply: StdMutex<BatchReply>,
     pub(super) batch_delay: StdMutex<Duration>,
+    pub(super) batch_deadlines: StdMutex<Vec<Instant>>,
     pub(super) batch_events: StdMutex<Vec<RenewalEvent>>,
     active: AtomicUsize,
     pub(super) maximum: AtomicUsize,
@@ -228,6 +229,15 @@ impl OwnershipStore for Store {
         Ok(leases)
     }
 
+    async fn renew_batch_until(
+        &self,
+        tokens: &[OwnershipToken],
+        until: Instant,
+    ) -> Result<RenewalBatch, OwnershipError> {
+        self.batch_deadlines.lock().unwrap().push(until);
+        self.renew_batch(tokens).await
+    }
+
     async fn renew_batch(&self, tokens: &[OwnershipToken]) -> Result<RenewalBatch, OwnershipError> {
         assert!(self.batch_supported.load(Ordering::SeqCst));
         self.batch_events.lock().unwrap().push(RenewalEvent::Batch(
@@ -374,6 +384,7 @@ impl Fixture {
             batch_supported: AtomicBool::new(batch_supported),
             batch_reply: StdMutex::new(BatchReply::Renew),
             batch_delay: StdMutex::new(Duration::ZERO),
+            batch_deadlines: StdMutex::default(),
             batch_events: StdMutex::default(),
             active: AtomicUsize::new(0),
             maximum: AtomicUsize::new(0),

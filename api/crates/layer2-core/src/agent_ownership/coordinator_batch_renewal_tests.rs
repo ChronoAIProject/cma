@@ -4,6 +4,24 @@ use super::*;
 use std::cell::Cell;
 
 #[tokio::test(start_paused = true)]
+async fn slow_heartbeat_and_partial_retry_share_one_admission_deadline() {
+    let fixture =
+        Fixture::with_batch_policy(2, true, true, MaintenancePolicy::ContainFailures).await;
+    fixture.store.heartbeat_mode.store(17, Ordering::SeqCst);
+    *fixture.store.batch_reply.lock().unwrap() = BatchReply::PartialOnce;
+    *fixture.store.batch_delay.lock().unwrap() = Duration::from_millis(300);
+    let started = Instant::now();
+    fixture.manager.maintain_step().await.unwrap();
+    let cutoff = started + Duration::from_millis(crate::agent_ownership::MEMBER_LEASE_MS)
+        - crate::agent_ownership::heartbeat_retry::FINAL_HEARTBEAT_WINDOW;
+    assert_eq!(
+        *fixture.store.batch_deadlines.lock().unwrap(),
+        [cutoff, cutoff]
+    );
+    assert!(fixture.owners.iter().all(|owner| owner.is_current()));
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_slow_batch_leaves_time_to_confirm_the_next_member_heartbeat() {
     let fixture =
         Fixture::with_batch_policy(2, true, true, MaintenancePolicy::ContainFailures).await;

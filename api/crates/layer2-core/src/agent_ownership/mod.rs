@@ -247,6 +247,14 @@ pub trait OwnershipStore: Send + Sync {
             "batch renewal is unsupported".into(),
         ))
     }
+    /// Pass the coordinator's absolute cutoff to stores that schedule admission.
+    async fn renew_batch_until(
+        &self,
+        tokens: &[OwnershipToken],
+        _until: tokio::time::Instant,
+    ) -> Result<RenewalBatch, OwnershipError> {
+        self.renew_batch(tokens).await
+    }
     /// Observe the surviving exact tokens after a positively aborted renewal.
     async fn observe_renewal_batch(
         &self,

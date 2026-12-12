@@ -406,7 +406,15 @@ impl OwnershipStore for MongoAgentOwnership {
         &self,
         tokens: &[OwnershipToken],
     ) -> Result<layer2_core::agent_ownership::RenewalBatch, OwnershipError> {
-        self.renew_owner_batch(tokens).await
+        self.renew_owner_batch(tokens, None).await
+    }
+
+    async fn renew_batch_until(
+        &self,
+        tokens: &[OwnershipToken],
+        until: tokio::time::Instant,
+    ) -> Result<layer2_core::agent_ownership::RenewalBatch, OwnershipError> {
+        self.renew_owner_batch(tokens, Some(until)).await
     }
 
     async fn observe_renewal_batch(
