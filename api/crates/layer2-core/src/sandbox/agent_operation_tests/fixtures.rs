@@ -346,6 +346,7 @@ impl AgentRuntimeRegistry for TestRuntimeRegistry {
 #[derive(Default)]
 pub(super) struct RejectingConversationStore {
     pub(super) inner: InMemorySandboxStore,
+    pub(super) parent_reads: AtomicUsize,
     pub(super) reject_commits: AtomicBool,
     pub(super) conflict_commits: AtomicBool,
     pub(super) commit_attempts: AtomicUsize,
@@ -408,6 +409,7 @@ impl SandboxStore for RejectingConversationStore {
     }
 
     async fn get_sandbox(&self, id: &SandboxId) -> Result<Option<Sandbox>, SandboxStoreError> {
+        self.parent_reads.fetch_add(1, Ordering::SeqCst);
         self.inner.get_sandbox(id).await
     }
 

@@ -134,7 +134,7 @@ impl AgentOperationService {
             .validate()
             .map_err(|error| AgentOperationError::InvalidRequest(error.to_string()))?;
         for _ in 0..MAX_OPERATION_COMMIT_RETRIES {
-            let current = self.owned_agent(caller, id).await?;
+            let (current, parent_snapshot) = self.owned_agent(caller, id).await?;
             let mut settings = settings.clone();
             if settings.system_prompt.is_none() {
                 settings.system_prompt = current.settings().system_prompt;
@@ -167,7 +167,7 @@ impl AgentOperationService {
             if current.settings() == settings {
                 return Ok(current);
             }
-            let (parent, queues) = self.parent_admission(&current).await?;
+            let (parent, queues) = self.parent_admission(&current, parent_snapshot).await?;
             if queues {
                 return Err(AgentOperationError::StatusConflict {
                     status: current.status,

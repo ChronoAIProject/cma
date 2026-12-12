@@ -91,7 +91,7 @@ impl AgentOperationService {
             if settings.validate().is_err() {
                 return Ok(false);
             }
-            let (parent, queues) = self.parent_admission(&current).await?;
+            let (parent, queues) = self.parent_admission(&current, None).await?;
             if queues {
                 return Ok(false);
             }
