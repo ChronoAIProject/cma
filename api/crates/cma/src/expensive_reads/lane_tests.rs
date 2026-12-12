@@ -197,7 +197,16 @@ async fn bounded_file_read_can_finish_with_both_bulk_frames_held() {
     let router = protected(
         Router::new()
             .route(HISTORY, get(|| async { "download" }))
-            .route(FILE_CONTENT, get(|| async { "file" }))
+            .route(
+                FILE_CONTENT,
+                get(|request: Request| async move {
+                    assert!(request
+                        .extensions()
+                        .get::<layer1_public::rest::BorrowedFileReadSlot>()
+                        .is_some());
+                    "file"
+                }),
+            )
             .route(USAGE, get(|| async { "usage" })),
         budget.clone(),
     );

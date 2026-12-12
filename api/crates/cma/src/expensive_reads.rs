@@ -118,7 +118,7 @@ impl ReadBudget {
 
 pub(crate) async fn enforce(
     State(budget): State<Arc<ReadBudget>>,
-    request: Request,
+    mut request: Request,
     next: Next,
 ) -> Response {
     let Some(lane) = lanes::classify(&request) else {
@@ -163,6 +163,11 @@ pub(crate) async fn enforce(
         path,
         Some("/api/v1/agents/{id}/artifacts" | "/api/v1/agents/{id}/artifacts/{artifact_id}")
     );
+    if file_uri.is_some() && admitted_lane == Lane::Observation {
+        request
+            .extensions_mut()
+            .insert(layer1_public::rest::BorrowedFileReadSlot);
+    }
     let byte_limit = if metadata {
         budget.response_bytes.min(METADATA_BYTES)
     } else {

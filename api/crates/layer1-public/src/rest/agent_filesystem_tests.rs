@@ -115,3 +115,20 @@ async fn filesystem_write_classifies_overlong_names_as_permanent_input_errors() 
             .contains("255 UTF-8 bytes"));
     }
 }
+
+#[test]
+fn only_a_borrowed_file_read_slot_can_enter_when_file_handlers_are_busy() {
+    let slots = tokio::sync::Semaphore::new(2);
+    let mut preview = Request::builder()
+        .uri("/api/v1/agents/a/files/content?path=notes&max_bytes=1024")
+        .body(Body::empty())
+        .unwrap();
+    let first = file_permit(&slots, &preview).unwrap().unwrap();
+    let second = file_permit(&slots, &preview).unwrap().unwrap();
+    assert!(file_permit(&slots, &preview).is_err());
+    preview.extensions_mut().insert(BorrowedFileReadSlot);
+    assert!(file_permit(&slots, &preview).unwrap().is_none());
+    drop((first, second));
+    assert!(file_permit(&slots, &preview).unwrap().is_none());
+    assert_eq!(slots.available_permits(), 2);
+}

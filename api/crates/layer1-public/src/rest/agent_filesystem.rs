@@ -87,6 +87,10 @@ pub(crate) struct FileMutationView {
     deleted: Option<bool>,
 }
 
+/// The buffered-read budget already holds its reserved slot for this small preview.
+#[derive(Clone, Copy)]
+pub struct BorrowedFileReadSlot;
+
 pub fn agent_filesystem_router(service: Arc<AgentFileService>) -> Router {
     Router::new()
         .route("/api/v1/agents/{id}/environment", get(environment::read))
@@ -132,10 +136,8 @@ async fn bounded_request(
     next: axum::middleware::Next,
 ) -> Response {
     static CAPACITY: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
-    let Ok(_permit) = CAPACITY
-        .get_or_init(|| tokio::sync::Semaphore::new(2))
-        .try_acquire()
-    else {
+    let slots = CAPACITY.get_or_init(|| tokio::sync::Semaphore::new(2));
+    let Ok(_permit) = file_permit(slots, &request) else {
         return super::problem_response(
             StatusCode::TOO_MANY_REQUESTS,
             super::problem_document(
@@ -159,6 +161,17 @@ async fn bounded_request(
         ),
     }
 }
+fn file_permit<'a>(
+    slots: &'a tokio::sync::Semaphore,
+    request: &axum::extract::Request,
+) -> Result<Option<tokio::sync::SemaphorePermit<'a>>, tokio::sync::TryAcquireError> {
+    if request.extensions().get::<BorrowedFileReadSlot>().is_some() {
+        Ok(None)
+    } else {
+        slots.try_acquire().map(Some)
+    }
+}
+
 async fn private_headers(
     request: axum::extract::Request,
     next: axum::middleware::Next,

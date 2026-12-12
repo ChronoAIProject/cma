@@ -41,7 +41,9 @@ mod agent_attachments;
 pub use agent_attachments::agent_attachments_router;
 mod agent_filesystem;
 pub mod binding_media;
-pub use agent_filesystem::{agent_filesystem_router, FileQuery as AgentFileQuery};
+pub use agent_filesystem::{
+    agent_filesystem_router, BorrowedFileReadSlot, FileQuery as AgentFileQuery,
+};
 mod agent_list_shapes;
 mod agent_observation_shapes;
 mod agent_openapi_shapes;
