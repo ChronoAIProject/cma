@@ -148,6 +148,7 @@ struct ReceiverState {
     claim: Value,
     volume: Value,
     pods: Value,
+    boot_id: std::sync::Mutex<&'static str>,
     ready_probes: AtomicUsize,
     assignments: AtomicUsize,
     assigned: std::sync::OnceLock<layer3_adapter::runtime_bootstrap::RuntimeBootstrapReceipt>,
@@ -233,6 +234,7 @@ impl NativeReceiver {
                             "state":{"running":{"startedAt":"2026-01-01T00:00:00Z"}}}]}
                 }]
             }),
+            boot_id: std::sync::Mutex::new(BOOT),
             ready_probes: AtomicUsize::new(0),
             assignments: AtomicUsize::new(0),
             assigned: Default::default(),
@@ -384,9 +386,10 @@ async fn ready_response(mut socket: WebSocket, state: Arc<ReceiverState>) {
             break (head, &request[end + 4..]);
         }
     };
+    let boot_id = *state.boot_id.lock().unwrap();
     let body = if head.starts_with("GET /readyz ") {
         state.ready_probes.fetch_add(1, Ordering::SeqCst);
-        json!({"status":"ready", "desktop":"ready", "boot_id":BOOT}).to_string()
+        json!({"status":"ready", "desktop":"ready", "boot_id":boot_id}).to_string()
     } else {
         assert!(head.starts_with("POST /runtime/control "));
         use layer3_adapter::wire::{RequestFrame, ResponseFrame};
@@ -403,7 +406,7 @@ async fn ready_response(mut socket: WebSocket, state: Arc<ReceiverState>) {
                 assert_eq!(status.generation, 1);
                 let reply = serde_json::from_value(json!({
             "sandbox_id":status.sandbox_id, "generation":status.generation, "home_identity":status.home_identity,
-            "boot_id":BOOT, "agent_filesystem":true, "installation_ready":true, "credential_ready":true,
+            "boot_id":boot_id, "agent_filesystem":true, "installation_ready":true, "credential_ready":true,
             "restore_pending":false, "agent_processes":1
         })).unwrap();
                 ResponseFrame::RuntimeStatus(reply)

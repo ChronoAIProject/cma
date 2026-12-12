@@ -205,16 +205,20 @@ async fn list_from_peer(adopter: usize, replay: bool) {
         list(&routers[1 - adopter], &stranger, agent).await.0,
         StatusCode::NOT_FOUND | StatusCode::FORBIDDEN
     ));
-    // The same handle and home no longer name the boot in the durable binding.
-    let revision = sandbox.revision;
-    sandbox.revision += 1;
-    sandbox.runtime.as_mut().unwrap().boot_id = Some("c".repeat(32));
-    stores[adopter]
-        .save_sandbox(revision, sandbox)
-        .await
-        .unwrap();
-    for router in &routers {
-        assert!(!list(router, &services.caller, agent).await.0.is_success());
+    // The stored assignment still names the admitted boot when the receiver restarts.
+    *native.state.boot_id.lock().unwrap() = "cccccccccccccccccccccccccccccccc";
+    let dispatched = native.state.file_lists.load(Ordering::SeqCst);
+    for (n, router) in routers.iter().enumerate() {
+        let (status, _) = list(router, &services.caller, agent).await;
+        assert!(
+            !status.is_success(),
+            "replica {n} served Files on the wrong boot"
+        );
+        assert_eq!(
+            native.state.file_lists.load(Ordering::SeqCst),
+            dispatched,
+            "replica {n} dispatched Files to the wrong boot"
+        );
     }
     assert_eq!(
         native.state.file_lists.load(Ordering::SeqCst),
