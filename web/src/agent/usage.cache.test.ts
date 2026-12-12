@@ -4,6 +4,7 @@ import { agentEventKind } from '../api-client/agents/events';
 import { v2AgentEventKind } from '../api-client/agent-events-v2/kinds';
 import { conversationFromTranscript, foldAgentEvent, foldLiveEvent } from './conversation';
 import { usageSummary } from './usageDescription';
+import { composerUsage } from './usage';
 
 const agentId = 'agent';
 const snapshot = {
@@ -23,6 +24,80 @@ const event = (seq: number, kind: AgentEvent['kind']): AgentEvent => ({
   kind,
 });
 const initial = () => conversationFromTranscript({ agentId, throughSeq: 0, turns: [] });
+
+it('keeps context and totals while the successor has not reported any usage', () => {
+  const first = foldAgentEvent(initial(), event(1, { type: 'turn_started', turn_sequence: 1 }));
+  const observed = foldAgentEvent(first, event(2, { ...withCache, context_window: 1_000 }));
+  const stopped = foldAgentEvent(
+    observed,
+    event(3, { type: 'turn_interrupted', turn_sequence: 1 }),
+  );
+  expect(composerUsage(stopped)?.currentTurn?.inputTokens).toBe(500);
+  const next = foldAgentEvent(stopped, event(4, { type: 'turn_started', turn_sequence: 4 }));
+  expect(composerUsage(next)).toEqual({ ...observed.usage, currentTurn: undefined });
+  expect(next.usage).toBe(observed.usage);
+  const ended = foldAgentEvent(next, event(5, { type: 'turn_completed', turn_sequence: 4 }));
+  expect(composerUsage(ended)?.currentTurn).toBeUndefined();
+  expect(composerUsage(ended)?.contextWindow).toBe(1_000);
+});
+
+it('matches the live run to its own reported zero counts through delayed usage hydration', () => {
+  const previous = foldAgentEvent(initial(), event(1, withCache));
+  expect(composerUsage(previous)).toBe(previous.usage);
+  const active = foldLiveEvent(
+    previous,
+    { type: 'RUN_STARTED', threadId: agentId, runId: '4' },
+    agentId,
+  );
+  expect(composerUsage(active)?.currentTurn).toBeUndefined();
+  const reported = foldAgentEvent(
+    active,
+    event(5, {
+      ...snapshot,
+      turn_sequence: 4,
+      turn_input_tokens: 0,
+      turn_output_tokens: 0,
+    }),
+  );
+  const zero = { turnSequence: 4, inputTokens: 0, outputTokens: 0 };
+  expect(composerUsage(reported)?.currentTurn).toEqual(zero);
+  expect(composerUsage({ ...reported, usage: previous.usage })?.currentTurn).toEqual(zero);
+});
+
+it.each(['inputTokens', 'outputTokens'])(
+  'does not substitute zero for unreported live %s',
+  (missing) => {
+    const observed = foldLiveEvent(
+      initial(),
+      {
+        type: 'STATE_DELTA',
+        threadId: agentId,
+        runId: '1',
+        delta: [
+          {
+            op: 'replace',
+            path: '/usage',
+            value: {
+              inputTokens: 1_000,
+              outputTokens: 20,
+              contextUsed: 310,
+              currentTurn: {
+                turnSequence: 1,
+                inputTokens: 500,
+                outputTokens: 15,
+                [missing]: undefined,
+              },
+            },
+          },
+        ],
+      },
+      agentId,
+    );
+    expect(composerUsage(observed)?.contextUsed).toBe(310);
+    expect(composerUsage(observed)?.currentTurn).toBeUndefined();
+    expect(observed.turnUsage).toBeUndefined();
+  },
+);
 
 it.each([agentEventKind, v2AgentEventKind])(
   'preserves a cumulative cache subset through event decoding and replay',
