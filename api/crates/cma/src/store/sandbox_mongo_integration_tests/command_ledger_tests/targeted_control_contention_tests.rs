@@ -9,6 +9,7 @@ enum Case {
     Expired,
     AgentChanged,
     ParentChanged,
+    PairParentChanged,
 }
 
 async fn contended(case: Case, inspect: bool) {
@@ -57,13 +58,14 @@ async fn contended(case: Case, inspect: bool) {
     start_transaction(&mut holder).await.unwrap();
     // A real competing transaction locks the same resource row without changing
     // its logical revision, as admission fences and quiet message checkpoints do.
-    let (collection, id) = if case == Case::ParentChanged {
+    let parent_changed = matches!(case, Case::ParentChanged | Case::PairParentChanged);
+    let (collection, id) = if parent_changed {
         (&store.sandboxes, agent.sandbox_id.as_str())
     } else {
         (&store.agents, agent.id.as_str())
     };
     let mut increments = doc! { "agent_command_admission_fence": 1_i64 };
-    if matches!(case, Case::AgentChanged | Case::ParentChanged) {
+    if case == Case::AgentChanged || parent_changed {
         increments.insert("revision", 1_i64);
         increments.insert("record.revision", 1_i64);
     }
@@ -79,7 +81,12 @@ async fn contended(case: Case, inspect: bool) {
     let retry = request.clone();
     let started = tokio::time::Instant::now();
     let task = tokio::spawn(async move {
-        if inspect {
+        if case == Case::PairParentChanged {
+            contender
+                .reserve_interrupting_message(super::interrupting_message::pair(request))
+                .await
+                .map(|pair| Some(pair.control))
+        } else if inspect {
             match contender.inspect_targeted_control(request).await? {
                 TargetedControlInspection::Missing => Ok(None),
                 _ => panic!("unsubmitted current intent must remain missing"),
@@ -215,6 +222,37 @@ async fn response_control_contention_never_extends_authority_or_retargets_change
     for case in [Case::Expired, Case::AgentChanged, Case::ParentChanged] {
         contended(case, false).await;
     }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn interruption_pair_rolls_back_when_the_parent_revision_changes() {
+    contended(Case::PairParentChanged, false).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn ordinary_append_does_not_wait_on_an_active_parent_write_fence() {
+    let (client, name) = database("ordinary_parent_write").await;
+    let (store, agent, _, _) = composed(&name, &client).await;
+    let parent = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
+    let request = super::super::work_tests::live_request(&agent, &parent, "ordinary-append");
+    let mut holder = client.start_session().await.unwrap();
+    start_transaction(&mut holder).await.unwrap();
+    store
+        .sandboxes
+        .update_one(
+            doc! { "_id": parent.id.as_str() },
+            doc! { "$inc": { "agent_command_admission_fence": 1_i64 } },
+        )
+        .session(&mut holder)
+        .await
+        .unwrap();
+    let accepted =
+        tokio::time::timeout(Duration::from_secs(2), store.reserve_command(request)).await;
+    holder.commit_transaction().await.unwrap();
+    assert_eq!(record(accepted.unwrap().unwrap()).receipt.agent_order, 2);
+    client.database(&name).drop().await.unwrap();
 }
 
 #[tokio::test]
