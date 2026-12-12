@@ -2,7 +2,7 @@ use super::*;
 use axum::{
     body::{to_bytes, Body, HttpBody as _},
     extract::{Request, State},
-    http::{header, StatusCode},
+    http::{header, Method, StatusCode},
     middleware::Next,
     response::{IntoResponse, Response},
 };
@@ -298,10 +298,16 @@ async fn route_request_inner(
     } else {
         match relay.destination(&id).await {
             Ok(value) => (value, false),
-            Err(reason) if serves_without_owner(request.uri().path(), reason) => {
-                // A stopped Agent holds no owner, and a draining owner cannot
-                // accept new work. Runtime file operations do not depend on
-                // owner authority, so serve the authorized request here.
+            Err(reason @ (Refusal::OwnerMissing | Refusal::OwnerMemberUnavailable)) => {
+                match (request.method(), public_operation(request.uri().path())) {
+                    (&Method::GET | &Method::HEAD, Some("skills")) => {
+                        request
+                            .extensions_mut()
+                            .insert(layer1_public::rest::RetainedSkillStatus);
+                    }
+                    (_, Some(op)) if op == "files" || op.starts_with("files/") => {}
+                    _ => return unavailable_with(diagnostic.as_ref(), reason),
+                }
                 return retain(next.run(request).await, slot);
             }
             Err(reason) => return unavailable_with(diagnostic.as_ref(), reason),
@@ -422,16 +428,6 @@ fn needs_owner(path: &str, method: &axum::http::Method) -> bool {
     ) || (method == axum::http::Method::PATCH && suffix == "preferences")
         || suffix.starts_with("files/")
         || suffix == "browser/control"
-}
-
-/// File requests need no execution owner. Only an absent or no longer live
-/// owner falls back locally; store and authority failures still refuse.
-fn serves_without_owner(path: &str, reason: Refusal) -> bool {
-    matches!(
-        reason,
-        Refusal::OwnerMissing | Refusal::OwnerMemberUnavailable
-    ) && public_operation(path)
-        .is_some_and(|suffix| suffix == "files" || suffix.starts_with("files/"))
 }
 
 fn settings_patch(path: &str, method: &axum::http::Method) -> bool {

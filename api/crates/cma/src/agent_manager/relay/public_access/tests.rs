@@ -108,6 +108,8 @@ async fn foreign_and_wrong_operation_callers_never_touch_ownership_or_effects() 
     for (method, suffix) in [
         ("GET", "environment"),
         ("GET", "models"),
+        ("GET", "skills"),
+        ("HEAD", "skills"),
         ("POST", "skills"),
         ("POST", "files"),
         ("POST", "attachments"),

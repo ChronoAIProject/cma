@@ -147,14 +147,23 @@ impl From<Agent> for AgentSkillsView {
         }
     }
 }
+/// The authorized reader can show durable installation records while no
+/// execution owner can confirm support or accept an installation.
+#[derive(Clone, Copy)]
+pub struct RetainedSkillStatus;
+
 #[utoipa::path(get, operation_id = "read_agent_skills", path = "/api/v1/agents/{id}/skills", tag = "agents",
     params(("id" = String, Path)), responses((status = 200, body = AgentSkillsView), (status = 404, body = crate::rest::ProblemDocument)))]
 pub(crate) async fn read(
     State(state): State<AgentRoutesState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path(id): Path<String>,
+    retained: Option<axum::Extension<RetainedSkillStatus>>,
 ) -> Result<Json<AgentSkillsView>, InstanceProblem> {
     let lineage = state.reads.lineage(&caller, &AgentId(id)).await?;
+    if retained.is_some() {
+        return Ok(Json(AgentSkillsView::from(lineage.agent)));
+    }
     Ok(Json(
         view(
             lineage.agent,

@@ -72,7 +72,7 @@ mod owner_agent_restart;
 mod suggestion_shapes;
 mod suggestions;
 pub use agent_channel_usage::agent_channel_usage_router;
-pub use agent_skills::AgentSkillRuntimeSupport;
+pub use agent_skills::{AgentSkillRuntimeSupport, RetainedSkillStatus};
 #[cfg(test)]
 mod agent_channel_usage_tests;
 mod agent_provenance;

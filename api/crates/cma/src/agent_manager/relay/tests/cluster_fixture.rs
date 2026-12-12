@@ -1,4 +1,5 @@
 use super::*;
+use layer1_public::rest::RetainedSkillStatus;
 
 pub(crate) struct Instance {
     pub(crate) coordinator: Arc<OwnershipCoordinator>,
@@ -87,7 +88,7 @@ async fn spawn_cluster(
                 )
                 .route(
                     "/api/v1/agents/{agent}/{*operation}",
-                    axum::routing::any(|headers: HeaderMap, body: axum::body::Bytes| async move {
+                    axum::routing::any(|headers: HeaderMap, retained: Option<axum::Extension<RetainedSkillStatus>>, body: axum::body::Bytes| async move {
                         if headers
                             .get("authorization")
                             .and_then(|value| value.to_str().ok())
@@ -95,10 +96,10 @@ async fn spawn_cluster(
                         {
                             return StatusCode::UNAUTHORIZED.into_response();
                         }
-                        // File requests may run locally without an owner.
                         let owner = layer2_core::agent_ownership::execution_owner();
                         axum::Json(
                             serde_json::json!({"instance": owner.as_ref().map(|owner| owner.instance_id.clone()),
+                "retained_skills": retained.is_some(),
                 "epoch": owner.as_ref().map(|owner| owner.epoch), "bytes": body.len(),
                 "idempotency": headers.get("idempotency-key").and_then(|value| value.to_str().ok()),
                 "request": headers.get("x-request-id").and_then(|value| value.to_str().ok()) }),
