@@ -252,17 +252,23 @@ impl OwnershipCoordinator {
         };
         if local_limited {
             let _maintenance = self.maintenance.lock().await;
+            // Contained heartbeats own the deadline through reply validation
+            // and across retries. Refresh placement without racing that writer.
+            let retry = self.retry.try_lock().ok();
+            let can_renew = !self.contains_failures()
+                || retry.as_ref().is_some_and(|state| state.episode.is_none());
             let still_limited = {
                 let current = *self.member_deadline.lock().unwrap();
                 current.saturating_duration_since(Instant::now()) <= min_remaining
             };
-            if still_limited {
+            if still_limited && can_renew {
                 if self.refresh_membership().await?.is_none() {
                     return Err(OwnershipError::Unavailable(
                         "member lease renewal skipped during placement refresh".into(),
                     ));
                 }
             } else {
+                drop(retry);
                 self.refresh_membership_view().await?;
             }
         } else {

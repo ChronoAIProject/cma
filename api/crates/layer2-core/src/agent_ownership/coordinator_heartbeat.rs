@@ -418,6 +418,77 @@ mod membership_tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn grant_refresh_cannot_invalidate_a_contained_heartbeat() {
+        let local = member("local", 3600);
+        let store = SampleStore::new(sample(vec![local.clone()]));
+        let coordinator = OwnershipCoordinator::register_with_policy(
+            store.clone(),
+            local.clone(),
+            false,
+            MaintenancePolicy::ContainFailures,
+        )
+        .await
+        .unwrap();
+        let original = *coordinator.member_deadline.lock().unwrap();
+        let renewal = store.enqueue();
+        let grant = store.enqueue();
+        tokio::time::advance(Duration::from_millis(1700)).await;
+        let mut step = Box::pin(coordinator.maintain_step());
+        assert!(futures_util::poll!(&mut step).is_pending());
+        store.started.acquire().await.unwrap().forget();
+
+        // A placement request arrives between heartbeat dispatch and confirmation.
+        tokio::time::advance(Duration::from_millis(20)).await;
+        grant.send(sample(vec![local.clone()])).unwrap();
+        let view = coordinator
+            .refresh_placement_for_grant(Duration::from_secs(2))
+            .await
+            .unwrap();
+        renewal.send(sample(vec![local.clone()])).unwrap();
+        step.await.unwrap();
+        assert!(coordinator.is_ready());
+        assert_eq!(view.valid_until, original);
+        assert_eq!(store.started.available_permits(), 0);
+
+        // After the step settles, an otherwise idle writer can renew a short grant.
+        tokio::time::advance(Duration::from_millis(1700)).await;
+        let renewed = coordinator
+            .refresh_placement_for_grant(Duration::from_secs(2))
+            .await
+            .unwrap();
+        assert!(renewed.valid_until > original + Duration::from_millis(1700));
+        assert_eq!(store.started.available_permits(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn grant_refresh_cannot_bypass_a_cancelled_heartbeat_episode() {
+        let local = member("local", 3600);
+        let store = SampleStore::new(sample(vec![local.clone()]));
+        let coordinator = OwnershipCoordinator::register_with_policy(
+            store.clone(),
+            local.clone(),
+            false,
+            MaintenancePolicy::ContainFailures,
+        )
+        .await
+        .unwrap();
+        let original = *coordinator.member_deadline.lock().unwrap();
+        let _held = store.enqueue();
+        tokio::time::advance(Duration::from_millis(1700)).await;
+        let mut step = Box::pin(coordinator.maintain_step());
+        assert!(futures_util::poll!(&mut step).is_pending());
+        drop(step);
+        store.enqueue().send(sample(vec![local])).unwrap();
+        let view = coordinator
+            .refresh_placement_for_grant(Duration::from_secs(2))
+            .await
+            .unwrap();
+        assert_eq!(view.valid_until, original);
+        assert_eq!(store.started.available_permits(), 1);
+        assert_eq!(coordinator.skipped_heartbeats.load(Ordering::Acquire), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_late_placement_sample_withdraws_the_view_without_renewing_the_member() {
         let local = member("local", 3600);
         let store = SampleStore::new(sample(vec![local.clone()]));
