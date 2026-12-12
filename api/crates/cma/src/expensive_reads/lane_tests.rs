@@ -210,6 +210,58 @@ fn charged_preview_bytes_cover_maximum_escaped_file_and_content() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn preview_limit_changes_wake_waiters_without_revoking_retained_bytes() {
+    let limit = |max| ConcurrencySettings {
+        file_preview_concurrency: max,
+        ..Default::default()
+    };
+    let (settings, receiver) = tokio::sync::watch::channel((1, limit(Some(3))));
+    let budget = ReadBudget::new(true).with_concurrency(receiver);
+    let router = protected(
+        Router::new()
+            .route(FILE_CONTENT, get(|| async { "file" }))
+            .route(USAGE, get(|| async { "usage" })),
+        budget.clone(),
+    );
+    let read = || request(&router, Method::GET, SMALL_FILE);
+    let mut held = Vec::new();
+    for _ in 0..3 {
+        held.push(to_bytes(read().await.into_body(), 4).await.unwrap());
+    }
+    let mut pending = Box::pin(read());
+    assert!(futures_util::poll!(&mut pending).is_pending());
+    settings.send_replace((2, limit(Some(1))));
+    held.truncate(1);
+    assert!(futures_util::poll!(&mut pending).is_pending());
+    assert_eq!(held[0], "file");
+    assert_eq!(
+        request(&router, Method::GET, "/api/v1/agents/a/usage")
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    settings.send_replace((3, limit(Some(2))));
+    let second = pending.await;
+    assert_eq!(second.status(), StatusCode::OK);
+    assert_eq!(read().await.status(), StatusCode::TOO_MANY_REQUESTS);
+    settings.send_replace((4, limit(None)));
+    assert_eq!(
+        usize::from(DEFAULT_FILE_PREVIEW_CONCURRENCY),
+        OBSERVATION_WEIGHT
+    );
+    for _ in 2..OBSERVATION_WEIGHT {
+        held.push(to_bytes(read().await.into_body(), 4).await.unwrap());
+    }
+    assert_eq!(budget.observations.available_permits(), 0);
+    drop((held, second));
+    assert_eq!(budget.observations.available_permits(), OBSERVATION_WEIGHT);
+    settings.send_replace((5, limit(Some(1))));
+    drop(settings);
+    let _held = read().await;
+    assert_eq!(read().await.status(), StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_hundred_previews_share_one_lightweight_payload_budget() {
     let budget = ReadBudget::new(true);
     let _bulk = budget.slots.clone().try_acquire_many_owned(2).unwrap();

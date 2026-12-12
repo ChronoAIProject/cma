@@ -15,6 +15,7 @@ const URL: &str = "/api/v1/agents/a/history";
 
 fn budget(slots: usize, bytes: usize) -> Arc<ReadBudget> {
     Arc::new(ReadBudget {
+        concurrency: None,
         policy: None,
         bulk_waiters: Semaphore::new(CONCURRENT_READS),
         observations: Arc::new(Semaphore::new(OBSERVATION_WEIGHT)),

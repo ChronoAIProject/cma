@@ -9,6 +9,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use layer1_public::rest::HttpProblem;
+use layer2_core::platform::{ConcurrencySettings, DEFAULT_FILE_PREVIEW_CONCURRENCY};
 use tokio::{
     sync::{OwnedSemaphorePermit, Semaphore},
     time::Instant,
@@ -34,6 +35,7 @@ const METADATA_BYTES: usize = 256 * 1024;
 const READ_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub(crate) struct ReadBudget {
+    concurrency: Option<tokio::sync::watch::Receiver<(u64, ConcurrencySettings)>>,
     retain_frames: bool,
     policy: Option<Arc<cma_runtime_policy::SnapshotCell>>,
     slots: Arc<Semaphore>,
@@ -48,6 +50,7 @@ pub(crate) struct ReadBudget {
 impl ReadBudget {
     pub(crate) fn new(retain_frames: bool) -> Arc<Self> {
         Arc::new(Self {
+            concurrency: None,
             retain_frames,
             policy: None,
             slots: Arc::new(Semaphore::new(CONCURRENT_READS)),
@@ -70,6 +73,39 @@ impl ReadBudget {
         self
     }
 
+    pub(crate) fn with_concurrency(
+        mut self: Arc<Self>,
+        settings: tokio::sync::watch::Receiver<(u64, ConcurrencySettings)>,
+    ) -> Arc<Self> {
+        Arc::get_mut(&mut self)
+            .expect("configure before sharing")
+            .concurrency = Some(settings);
+        self
+    }
+
+    async fn preview_permit(&self) -> Option<OwnedSemaphorePermit> {
+        let Some(mut settings) = self.concurrency.clone() else {
+            return self.observations.clone().acquire_owned().await.ok();
+        };
+        loop {
+            let limit = settings
+                .borrow_and_update()
+                .1
+                .file_preview_concurrency
+                .unwrap_or(DEFAULT_FILE_PREVIEW_CONCURRENCY);
+            // Acquire the unused headroom together with one preview, then keep
+            // only the preview. A lower limit never revokes existing reads.
+            let required = 1 + OBSERVATION_WEIGHT - usize::from(limit).clamp(1, OBSERVATION_WEIGHT);
+            tokio::select! {
+                biased;
+                Ok(()) = settings.changed() => continue,
+                permit = self.observations.clone().acquire_many_owned(required as u32) => {
+                    return permit.ok()?.split(1);
+                }
+            }
+        }
+    }
+
     async fn acquire(
         &self,
         lane: Lane,
@@ -80,10 +116,9 @@ impl ReadBudget {
         if preview {
             // The relay bounds outstanding file calls. No response memory,
             // downstream operation or rate-limit charge is held while queued.
-            return tokio::time::timeout_at(wait_until, self.observations.clone().acquire_owned())
+            return tokio::time::timeout_at(wait_until, self.preview_permit())
                 .await
-                .ok()?
-                .ok();
+                .ok()?;
         }
         let slots = match lane {
             Lane::Observation => {
