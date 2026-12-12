@@ -320,7 +320,8 @@ impl TransportState {
                 }
                 // A foreign candidate in flight still has its own pin and receiver proof.
                 // Removing this receipt withdraws opens pinned to this exact incumbent.
-                if entry.pending(operation.domain.other()).is_none() {
+                if self.links.contains_key(key) || entry.pending(operation.domain.other()).is_none()
+                {
                     self.advance_slot_epoch(key);
                 }
                 return self.take_covered_invalidated_link(key, operation, fence);

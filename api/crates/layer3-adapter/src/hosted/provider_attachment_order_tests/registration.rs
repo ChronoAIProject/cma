@@ -163,6 +163,7 @@ async fn rejected_restore_cannot_shield_the_agent_link_from_its_purge() {
         .await
         .0
         .is_err());
+    let before_purge = f.transport.open_epochs(&key).await;
     let purge = f.purge(6, 6, &"c".repeat(64));
     let (late, late_socket) =
         attach_during(&f, &provider, &runtime, f.identity(&agent), true, async {
@@ -174,6 +175,11 @@ async fn rejected_restore_cannot_shield_the_agent_link_from_its_purge() {
         f.select(&agent).await.is_err(),
         "A6 must tombstone A5 despite a rejected S7"
     );
+    assert_ne!(
+        before_purge,
+        f.transport.open_epochs(&key).await,
+        "retiring a registered A5 must fence every opening captured on that link"
+    );
     assert!(late.is_err(), "late A5 Ready must not register after A6");
     assert!(!f.transport.state.lock().await.links.contains_key(&key));
     assert!(attach(&f, &provider, &runtime, &historical, false)
@@ -181,8 +187,10 @@ async fn rejected_restore_cannot_shield_the_agent_link_from_its_purge() {
         .0
         .is_err());
     assert!(!f.transport.state.lock().await.links.contains_key(&key));
+    let (restored, restored_socket) = attach(&f, &provider, &runtime, &historical, true).await;
+    let restored = restored.expect("S7 can register only on independent receiver confirmation");
     f.transport.retire(&key.0).await.unwrap();
-    drop((channel, socket, late_socket));
+    drop((channel, socket, late_socket, restored, restored_socket));
 }
 
 #[tokio::test]
