@@ -19,7 +19,7 @@ pub(super) async fn fixture() -> (Client, String, MongoSandboxStore) {
     (client, database, store)
 }
 
-pub(super) fn binding() -> ProviderBinding {
+pub(in crate::store) fn binding() -> ProviderBinding {
     let value = json!({
         "schema_version":1,
         "metadata":{"name":"stored-binding", "owner":{"kind":"human", "subject":"owner"}, "provider":"registered"},
