@@ -134,9 +134,13 @@
   opacity: 1;
 }
 
-@media (prefers-reduced-motion: no-preference) {
+.button--quiet[aria-busy='true'] .button__icon > svg {
+  animation: quiet-button-spin 800ms linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
   .button--quiet[aria-busy='true'] .button__icon > svg {
-    animation: quiet-button-spin 800ms linear infinite;
+    animation: none;
   }
 }
 
