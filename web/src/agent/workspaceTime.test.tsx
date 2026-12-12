@@ -55,9 +55,8 @@ it('renders compact hours in Thinking and days in the interrupted response statu
       })}
     />,
   );
-  expect(screen.getByRole('status')).toHaveTextContent(
-    'Response interrupted after 2d 3h. Running Sandbox commands may continue.',
-  );
+  expect(screen.getByRole('status')).toHaveClass('sr-only');
+  expect(screen.getByRole('status')).toHaveTextContent(/^Response interrupted after 2d 3h\.$/);
 });
 
 it.each([

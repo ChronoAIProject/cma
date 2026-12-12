@@ -104,15 +104,8 @@ for (const outcome of ['delivered', 'cancelled'] as const) {
       if (outcome === 'delivered') {
         await expect(page.getByText(input, { exact: true })).toHaveCount(1);
       } else {
-        const cancelled = page.getByText('Cancelled messages (1)', { exact: true });
-        await expect(cancelled).toBeVisible();
-        const visibleInput = page.getByText(input, { exact: true }).filter({ visible: true });
-        await expect(visibleInput).toHaveCount(0);
-        await cancelled.click();
-        await expect(page.getByText('Message was cancelled.', { exact: true })).toBeVisible();
-        await expect(visibleInput).toHaveCount(1);
-        await cancelled.click();
-        await expect(visibleInput).toHaveCount(0);
+        await expect(page.getByText(/Cancelled messages|Message was cancelled/)).toHaveCount(0);
+        await expect(page.getByText(input, { exact: true })).toHaveCount(0);
       }
       expect(fixture.writes.filter(({ path }) => path.endsWith('/responses'))).toHaveLength(1);
       expect(

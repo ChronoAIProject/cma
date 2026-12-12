@@ -2,7 +2,7 @@ import { ApiError, type Cma, type V2ResponseReceipt, type AnswerContext } from '
 import { isModelBudgetRefusal, rateLimitMessage } from '../../vocabulary/limits';
 import type { AgentTransportJournal } from './journal';
 import type { InputRecord } from './journalRecord';
-import { responseBody, sameInput } from './inputRefusal';
+import { responseBody, sameInput, unsupportedTurnCondition } from './inputRefusal';
 import { inputRefusalRecoveryEnabled } from './recoveryConfig';
 import { transientRequestFailure, type RequestRecovery } from './requestRecovery';
 
@@ -12,6 +12,7 @@ export function inputRateLimited(journal: AgentTransportJournal): string {
 
 interface SubmissionOptions {
   readonly answerContext?: AnswerContext;
+  readonly afterTurnSequence?: number;
   readonly signal?: AbortSignal;
   readonly authorize?: () => Promise<void>;
   readonly recovery?: RequestRecovery;
@@ -31,7 +32,7 @@ export function submitAgentInput(
   options.signal?.throwIfAborted();
   const recovering = journal.read()?.state === 'pending';
   if (!recovering && inputRetryAt(journal) !== undefined) return Promise.resolve('refused');
-  const retained = journal.retain(input, options.answerContext);
+  const retained = journal.retain(input, options.answerContext, options.afterTurnSequence);
   options.onRetained?.(retained.key);
   if (recovering) {
     return recoverAgentInput(sdk, journal, options, false).then((confirmed) => {
@@ -74,7 +75,7 @@ export async function recoverAgentInput(
 }
 
 export function inputRetryAt(journal: AgentTransportJournal): number | undefined {
-  return inputRefusalRecoveryEnabled ? journal.inputRefusal.retryAt() : undefined;
+  return journal.inputRefusal.retryAt();
 }
 
 function requireRetained(journal: AgentTransportJournal, input: InputRecord) {
@@ -102,7 +103,8 @@ async function reconcileInput(
   explicit = false,
 ): Promise<boolean | 'refused'> {
   const canRelease = inputRefusalRecoveryEnabled && journal.inputRefusal.matches(input);
-  const canRetry = explicit && journal.inputRefusal.canRetryAborted(input);
+  const canRetry =
+    explicit && journal.inputRefusal.canRetryAborted(input) && inputRetryAt(journal) === undefined;
   const receipt = await findReceipt(
     sdk,
     journal,
@@ -138,12 +140,19 @@ async function findReceipt(
   requireJson?: boolean,
 ) {
   requireRetained(journal, input);
-  const status = await sdk.responsesV2.findAgentInputReceipt(journal.agentId, responseBody(input), {
-    idempotencyKey: input.key,
-    signal,
-    timeoutMs: timeoutMs ?? 5000,
-    ...(requireJson ? { requireJson } : {}),
-  });
+  const status = await sdk.responsesV2
+    .findAgentInputReceipt(journal.agentId, responseBody(input), {
+      idempotencyKey: input.key,
+      signal,
+      timeoutMs: timeoutMs ?? 5000,
+      ...(requireJson ? { requireJson } : {}),
+    })
+    .catch((error: unknown) => {
+      // An older replica cannot establish whether another replica accepted this input.
+      if (input.afterTurnSequence !== undefined && unsupportedTurnCondition(error))
+        throw unconfirmedInput();
+      throw error;
+    });
   if (status === null) return null;
   const receipt = status?.receipt;
   return receipt?.response_id
@@ -235,14 +244,18 @@ async function submit(
           journal.inputRefusal.rememberAborted(input);
         }
         if (
-          inputRefusalRecoveryEnabled &&
           !receiptObserved &&
           error instanceof ApiError &&
           error.status === 429 &&
-          error.code === 'rate_limited'
+          (error.code === 'rate_limited' || error.code === 'agent_command_queue_full')
         ) {
           request.signal.throwIfAborted();
-          if (journal.inputRefusal.remember(input, error.retryAfterMs)) return lookup();
+          if (inputRefusalRecoveryEnabled && error.code === 'rate_limited') {
+            if (journal.inputRefusal.remember(input, error.retryAfterMs)) return lookup();
+          } else {
+            // Never release the draft automatically. Allow explicit, same-key retry after lookup.
+            journal.inputRefusal.rememberAborted(input, error.retryAfterMs);
+          }
         }
         throw error;
       }
@@ -258,7 +271,8 @@ async function submit(
         error instanceof ApiError &&
         ((error.status === 422 &&
           (['invalid_response_input', 'invalid_answer_context'].includes(error.code ?? '') ||
-            (input.answerContext !== undefined && error.code === 'responses_field_unsupported'))) ||
+            ((input.answerContext !== undefined || input.afterTurnSequence !== undefined) &&
+              error.code === 'responses_field_unsupported'))) ||
           (error.status === 409 && error.code === 'agent_command_not_admissible') ||
           isModelBudgetRefusal(error))
       )

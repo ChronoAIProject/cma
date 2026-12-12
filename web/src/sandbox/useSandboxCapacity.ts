@@ -122,12 +122,12 @@ export function refreshSandboxCapacity(client: CmaWebClient, owner: string) {
   return sourceFor(client, owner).refresh();
 }
 
-export function useSandboxCapacity(client: CmaWebClient, owner?: string) {
+export function useSandboxCapacity(client: CmaWebClient, owner?: string, enabled = true) {
   const sessionSignal = useSessionReadSignal();
   const source = useMemo(() => sourceFor(client, owner), [client, owner]);
   const subscribe = useCallback(
-    (listener: () => void) => source.subscribe(listener, sessionSignal),
-    [source, sessionSignal],
+    (listener: () => void) => (enabled ? source.subscribe(listener, sessionSignal) : () => {}),
+    [source, sessionSignal, enabled],
   );
   const refresh = useCallback(() => source.refresh(sessionSignal), [source, sessionSignal]);
   const ensureFresh = useCallback(() => source.ensureFresh(sessionSignal), [source, sessionSignal]);

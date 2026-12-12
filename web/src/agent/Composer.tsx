@@ -228,7 +228,10 @@ export function Composer({
   }, [usable]);
 
   const queue = !preparing && running && queueWhileRunning ? !inputBlocked : undefined;
-  const inputPlaceholder = placeholder(status, onRestart !== undefined, queue);
+  const inputPlaceholder =
+    queue && steeringMode === 'interrupt'
+      ? 'Interrupt with a new message'
+      : placeholder(status, onRestart !== undefined, queue);
   useComposerResize(inputRef, visibleContent || inputPlaceholder);
   const submit = (quickMessage?: string) => {
     const message = quickMessage ?? messageContent;
