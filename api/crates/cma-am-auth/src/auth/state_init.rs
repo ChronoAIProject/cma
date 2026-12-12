@@ -76,7 +76,9 @@ impl AuthState {
             identity_store: Arc::new(identity_flight::MemoryIdentityStore::default()),
             identity_cooldowns: identity_cooldown::Cooldowns::default(),
             inventory_admission: Default::default(),
-            verification_slots: tokio::sync::Semaphore::new(super::identity_retry::MAX_VERIFICATIONS),
+            verification_slots: tokio::sync::Semaphore::new(
+                super::identity_retry::MAX_VERIFICATIONS,
+            ),
             cookie_verifications: cookie_authorization::VerificationFlights::default(),
             bearer_verifications: bearer_authorization::VerificationFlights::default(),
             signup_options_cache: signup_options::SignupOptionsCache::default(),
