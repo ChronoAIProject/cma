@@ -159,6 +159,16 @@ async fn exercise_retirement(lose_ack: bool) {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn durable_retire_expiry_before_receipt_commit_rolls_back_seal_children_and_slot() {
+    exercise_retirement_expiry(false).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+async fn durable_retire_expiry_during_child_writes_rolls_back_seal_children_and_slot() {
+    exercise_retirement_expiry(true).await;
+}
+
+async fn exercise_retirement_expiry(during_child_writes: bool) {
     let (admin, client, name, app) = failpoint_client().await;
     let (store, parent, _) = fixture(&client, &name).await;
     let (service, worker) = controls(&store);
@@ -177,11 +187,21 @@ async fn durable_retire_expiry_before_receipt_commit_rolls_back_seal_children_an
         doc! {"$set": {"queue_deadline": &record.queue_deadline, "record.queue_deadline": &record.queue_deadline}})
         .await.unwrap();
     let before = documents(&admin, &name).await;
-    let configured = admin.database("admin").run_command(doc! {
-        "configureFailPoint": "failCommand", "mode": {"times": 1},
-        "data": {"failCommands": ["update"], "appName": &app,
-            "namespace": format!("{name}.sandbox_controls"), "blockConnection": true, "blockTimeMS": 4000}
-    }).await.unwrap();
+    let mut delay = doc! {"appName": &app, "blockConnection": true, "blockTimeMS": 4000};
+    if during_child_writes {
+        delay.insert("failCommands", vec!["bulkWrite"]);
+    } else {
+        delay.insert("failCommands", vec!["update"]);
+        delay.insert("namespace", format!("{name}.sandbox_controls"));
+    }
+    let configured = admin
+        .database("admin")
+        .run_command(doc! {
+            "configureFailPoint": "failCommand", "mode": {"times": 1},
+            "data": delay
+        })
+        .await
+        .unwrap();
     let result = worker.run_one(id).await;
     let stopped = admin
         .database("admin")
@@ -192,7 +212,7 @@ async fn durable_retire_expiry_before_receipt_commit_rolls_back_seal_children_an
         .unwrap();
     assert!(
         stopped.get("count") != configured.get("count"),
-        "receipt replacement must reach the delay"
+        "retirement must reach the selected write delay (child batch = {during_child_writes})"
     );
     assert_eq!(result, Err(SandboxControlError::Conflict));
     assert_eq!(

@@ -51,7 +51,17 @@ pub(super) async fn active_home_with_worktrees(
     store: &MongoSandboxStore,
     suffix: &str,
 ) -> (Sandbox, Vec<Agent>) {
+    use crate::store::sandbox_mongo_integration_tests::transaction_reconciliation_tests::command_fence::fixture::member;
+    use layer2_core::agent_ownership::{OwnershipCoordinator, OwnershipStore};
+
     let (parent, agents) = active_pause_fixture(store, suffix).await;
+    store
+        .seed_b5_retirement_issuance(
+            &parent,
+            "mint_00000000-0000-4000-8000-000000000001",
+            &"a".repeat(64),
+        )
+        .await;
     let mut workspace = ready_workspace(&parent, agents[0].workspace_id.as_str(), "project");
     for agent in &agents {
         let mut admission = agent_admission(&workspace, &agent.creation_key, agent.id.as_str());
@@ -63,6 +73,18 @@ pub(super) async fn active_home_with_worktrees(
         workspace.next_worktree_number += 1;
     }
     store.create_workspace(workspace).await.unwrap();
+    let owners = store.agent_ownership.as_ref().unwrap();
+    let coordinator = OwnershipCoordinator::register(
+        owners.clone(),
+        member(store.agent_manager_instance().unwrap()),
+    )
+    .await
+    .unwrap();
+    for child in &agents {
+        let authority = coordinator.acquire(&child.id).await.unwrap().unwrap();
+        let observed = owners.owner(&child.id).await.unwrap().unwrap();
+        assert_eq!(observed.token, authority.token);
+    }
     (parent, agents)
 }
 

@@ -274,7 +274,7 @@ async fn active_pause_fixture_with(
     let pool = home.native_pool.as_ref().unwrap();
     parent.runtime = Some(RuntimeBinding {
         boot_id: Some("a".repeat(32)),
-        runtime_id: "agent-sandbox:member:controller-fixture".into(),
+        runtime_id: crate::sandbox::native_retire::original_native_runtime_id(&home).unwrap(),
         runtime_version: pool.request.pool.spec.image.uri.clone(),
         provision_generation: Some(1),
         bound_at: NOW.into(),
