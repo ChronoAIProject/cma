@@ -85,7 +85,7 @@ it.each([
       ? 'Deleting 1 environment · 1 deletion needs attention'
       : '1 deletion needs attention',
   );
-  await actor.click(within(notice).getByRole('button', { name: 'View deletion status' }));
+  await actor.click(within(notice).getByRole('button', { name: 'Deletion status' }));
   const reopened = screen.getByRole('dialog', { name: 'Deletion progress' });
   const row = within(reopened).getByText('Sandbox deletion stopped.').closest('li')!;
   expect(row).toHaveTextContent('Sandbox deletion stopped.');

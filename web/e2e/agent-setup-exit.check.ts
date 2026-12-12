@@ -432,7 +432,7 @@ for (const scenario of [
     await page.reload();
     await page
       .getByRole('list', { name: 'Current notifications' })
-      .getByRole('button', { name: 'View deletion status', exact: true })
+      .getByRole('button', { name: 'Deletion status', exact: true })
       .click();
     const reopen = page.getByRole('button', { name: /View deletion status for Sandbox/ });
     await expect(reopen).toBeEnabled();

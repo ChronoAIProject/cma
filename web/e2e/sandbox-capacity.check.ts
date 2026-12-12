@@ -268,7 +268,7 @@ test('LOCAL Agent deletion retains quota until separately confirmed Sandbox reti
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page
     .getByRole('list', { name: 'Current notifications' })
-    .getByRole('button', { name: 'View deletion status', exact: true })
+    .getByRole('button', { name: 'Deletion status', exact: true })
     .click();
   const progress = page.getByRole('dialog', { name: 'Deletion progress', exact: true });
   await expect(progress.getByRole('listitem')).toHaveCount(1);

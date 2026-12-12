@@ -90,7 +90,7 @@ test('LOCAL the Environments deletion notice keeps whole words and reachable act
     .click();
   const notice = page.getByRole('list', { name: 'Current notifications', exact: true });
   const status = notice.getByText('Deleting 6 environments', { exact: true });
-  const view = notice.getByRole('button', { name: 'View deletion status', exact: true });
+  const view = notice.getByRole('button', { name: 'Deletion status', exact: true });
   const dismiss = notice.getByRole('button', { name: 'Dismiss notification', exact: true });
   await expect(status).toHaveText('Deleting 6 environments');
   await page.evaluate(() => document.fonts.ready);
@@ -195,7 +195,7 @@ for (const [width, theme] of [
         await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
       ).toBe(true);
       await page.screenshot({ path: info.outputPath(`aggregate-${width}-${theme}.png`) });
-      const open = notice.getByRole('button', { name: 'View deletion status', exact: true });
+      const open = notice.getByRole('button', { name: 'Deletion status', exact: true });
       await open.click();
       const list = page.getByRole('dialog', { name: 'Deletion progress', exact: true });
       await expect(list.getByRole('listitem')).toHaveCount(5);
@@ -312,7 +312,7 @@ for (const restored of [false, true]) {
     expect(acceptance.status()).toBe(202);
     const reopen = page
       .getByRole('list', { name: 'Current notifications', exact: true })
-      .getByRole('button', { name: 'View deletion status', exact: true });
+      .getByRole('button', { name: 'Deletion status', exact: true });
     await expect(reopen).toBeEnabled();
     const original = (await receipts()).find(
       (request) => request.action.agentId === boundary.agent.id,

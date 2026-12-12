@@ -220,7 +220,7 @@ operationsAccessibilityTest(
     await page.goto('/agent-manager');
     const trigger = page
       .getByRole('list', { name: 'Current notifications' })
-      .getByRole('button', { name: 'View deletion status', exact: true });
+      .getByRole('button', { name: 'Deletion status', exact: true });
     const recovery = page.getByRole('button', { name: 'View deletion receipts', exact: true });
     const focusTarget = page.viewportSize()?.width === 390 ? trigger : recovery;
     const progress = page.getByRole('dialog', { name: 'Deletion progress', exact: true });

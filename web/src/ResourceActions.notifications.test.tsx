@@ -239,11 +239,11 @@ it('resets the open aggregate when the viewer changes without reading or submitt
     );
   }
   const view = render(<Notice viewer="first-owner" />);
-  fireEvent.click(screen.getByRole('button', { name: 'View deletion status' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Deletion status' }));
   expect(screen.getByRole('dialog')).toHaveTextContent('Your deletion request was accepted.');
   view.rerender(<Notice viewer="second-owner" />);
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'View deletion status' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Deletion status' }));
   expect(screen.getByRole('dialog')).toHaveTextContent(
     'We couldn’t confirm the deletion request. Select View deletion status to check what happened.',
   );
@@ -268,11 +268,11 @@ it('withdraws the aggregate status list while current access is uncertain', () =
     );
   }
   const view = render(<Notice enabled />);
-  fireEvent.click(screen.getByRole('button', { name: 'View deletion status' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Deletion status' }));
   expect(screen.getByRole('dialog', { name: 'Deletion progress' })).toBeVisible();
   view.rerender(<Notice enabled={false} />);
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'View deletion status' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Deletion status' })).not.toBeInTheDocument();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(source.readAgent).not.toHaveBeenCalled();
   expect(source.deleteAgent).not.toHaveBeenCalled();

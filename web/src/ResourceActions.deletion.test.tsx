@@ -205,9 +205,7 @@ function animatePresence() {
 const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 const click = async (name: string) => {
   if (name.startsWith('View '))
-    await act(async () =>
-      fireEvent.click(screen.getByRole('button', { name: 'View deletion status' })),
-    );
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Deletion status' })));
   await act(async () => fireEvent.click(screen.getByRole('button', { name })));
 };
 const retained = (id = 'first') => ({

@@ -138,7 +138,7 @@ for (const width of [390, 1600]) {
       const confirm = page.getByRole('dialog', { name: 'Delete Sandbox', exact: true });
       await confirm.getByRole('checkbox').check();
       await confirm.getByRole('button', { name: 'Request deletion', exact: true }).click();
-      await page.getByRole('button', { name: 'View deletion status', exact: true }).click();
+      await page.getByRole('button', { name: 'Deletion status', exact: true }).click();
       await page
         .getByRole('button', { name: 'View deletion status for Sandbox 1', exact: true })
         .click();
@@ -341,7 +341,7 @@ for (const width of [1440, 390]) {
       await navigation(page, false);
       await page
         .getByRole('list', { name: 'Current notifications', exact: true })
-        .getByRole('button', { name: 'View deletion status', exact: true })
+        .getByRole('button', { name: 'Deletion status', exact: true })
         .click();
       await page
         .getByRole('button', { name: `View deletion status for ${kind} 1`, exact: true })
@@ -370,7 +370,7 @@ for (const width of [1440, 390]) {
       await navigation(page, false);
       await page
         .getByRole('list', { name: 'Current notifications' })
-        .getByRole('button', { name: 'View deletion status', exact: true })
+        .getByRole('button', { name: 'Deletion status', exact: true })
         .click();
       await page
         .getByRole('button', { name: `View deletion status for ${kind} 1`, exact: true })
@@ -448,7 +448,7 @@ for (const width of [390, 1600]) {
       await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
       const launcher = page
         .getByRole('list', { name: 'Current notifications' })
-        .getByRole('button', { name: 'View deletion status', exact: true });
+        .getByRole('button', { name: 'Deletion status', exact: true });
       await launcher.focus();
       for (const attempt of [1, 2, 3]) {
         await page.keyboard.press('Enter');

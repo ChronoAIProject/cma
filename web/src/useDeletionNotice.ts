@@ -161,7 +161,7 @@ export function useDeletionToast({
       message,
       action: disabled
         ? undefined
-        : { label: 'View deletion status', run: () => callbacks.current.onOpen() },
+        : { label: 'Deletion status', run: () => callbacks.current.onOpen() },
     });
   }, [authorized, eligible, disabled, scope, message, stopped, unknown, viewerId, authEpoch]);
 }

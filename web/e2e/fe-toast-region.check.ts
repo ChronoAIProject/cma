@@ -336,7 +336,7 @@ for (const width of [1440, 390]) {
       await navigation(page, true);
       await expect(page.locator('.deletion-progress__name')).toHaveCount(1);
       const toasts = page.getByRole('region', { name: 'Notifications' });
-      const action = toasts.getByRole('button', { name: 'View deletion status', exact: true });
+      const action = toasts.getByRole('button', { name: 'Deletion status', exact: true });
       const dismiss = toasts.getByRole('button', { name: 'Dismiss notification' });
       await page.evaluate(() => document.fonts.ready);
       const start = await startCapture(page);

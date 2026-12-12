@@ -85,7 +85,7 @@ for (const uncertain of [false, true]) {
     await page.reload();
     await page
       .getByRole('list', { name: 'Current notifications', exact: true })
-      .getByRole('button', { name: 'View deletion status', exact: true })
+      .getByRole('button', { name: 'Deletion status', exact: true })
       .click();
     await page.getByRole('button', { name: /View deletion status for Sandbox/ }).click();
     const progress = page.getByRole('dialog', { name: 'Deleting Sandbox', exact: true });
