@@ -1,6 +1,8 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useAgentController } from '../controller';
+import { useAgentDraft } from '../draft';
+import { readAgentDraft } from '../draftStorage';
 import { binding, harness, item, json, page } from './controller.fixture';
 import { deferred } from './load.test.fixture';
 import { agentTransportJournal } from './journal';
@@ -252,6 +254,69 @@ it('does not submit an interruption if the exact intent cannot be retained', asy
   expect(result.current.actionError).toContain('Storage unavailable');
   unmount();
 });
+
+it.each([
+  { active: true, edited: false },
+  { active: false, edited: false },
+  { active: true, edited: true },
+  { active: false, edited: true },
+])(
+  'tracks the submitted draft after an Agent switch and retry with active=$active, edited=$edited',
+  async ({ active, edited }) => {
+    const h = activeHarness();
+    const text = 'Continue after a stale revision';
+    const refreshed = deferred<Response>();
+    h.observe.mockResolvedValueOnce(json(observation())).mockReturnValueOnce(refreshed.promise);
+    h.interrupt.mockResolvedValueOnce(
+      json(
+        {
+          error: {
+            type: 'invalid_request_error',
+            code: 'response_interrupt_not_admitted',
+            message: 'The observed Agent revision is stale.',
+            param: null,
+          },
+        },
+        409,
+      ),
+    );
+    const view = renderHook(() => useAgentController(h.client, 'agt_1'));
+    await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
+    const draft = renderHook((agent) => useAgentDraft(h.client, 'alice', agent), {
+      initialProps: 'agt_1',
+    });
+    act(() => draft.result.current.setContent(text));
+    const submission = draft.result.current.beginSubmission!(text);
+    let done!: Promise<void>;
+    act(() => {
+      done = view.result.current.interruptWithMessage!(text);
+    });
+    await waitFor(() => expect(h.observe).toHaveBeenCalledTimes(2));
+    const firstKey = new Headers(h.interrupt.mock.calls[0]![1]?.headers).get('idempotency-key');
+    expect(readAgentDraft('alice', 'agt_1').commandKey).toBe(firstKey);
+    // A later draft can have the same text and still be a different submission.
+    if (edited) act(() => draft.result.current.setContent(text));
+    draft.rerender('agt_2');
+    act(() => draft.result.current.setContent(text));
+    await act(async () => {
+      refreshed.resolve(json({ ...observation('resp_1', 1, 12), target_active: active }));
+      await done;
+    });
+    submission.settled();
+    expect(view.result.current.actionError).toBeUndefined();
+    expect(h.interrupt).toHaveBeenCalledTimes(active ? 2 : 1);
+    expect(h.post).toHaveBeenCalledTimes(active ? 0 : 1);
+    const last = active ? h.interrupt.mock.lastCall![1] : h.post.mock.lastCall![0];
+    expect(new Headers(last?.headers).get('idempotency-key')).not.toBe(firstKey);
+    expect(draft.result.current.content).toBe(text);
+    draft.rerender('agt_1');
+    expect(draft.result.current.content).toBe(edited ? text : '');
+    expect(readAgentDraft('alice', 'agt_1').content).toBe(edited ? text : '');
+    expect(readAgentDraft('alice', 'agt_2').content).toBe(text);
+    draft.unmount();
+    view.unmount();
+  },
+);
 
 it('recovers the same admitted pair if retaining its receipt fails', async () => {
   let fail = true;
