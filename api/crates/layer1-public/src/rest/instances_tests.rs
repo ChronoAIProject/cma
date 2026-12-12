@@ -728,6 +728,21 @@ async fn sandbox_lifecycle_commands_are_bodyless_accepted_and_exactly_replayed()
     let revived_view: Value = serde_json::from_slice(&revived_response.2).unwrap();
     assert_eq!(revived_view["id"], "sbx_revive");
     assert_eq!(revived_view["status"], "reviving");
+    for (path, original) in [
+        ("/api/v1/sandboxes/sbx_pause/pause", &paused_view),
+        ("/api/v1/sandboxes/sbx_revive/revive", &revived_view),
+    ] {
+        let (status, joined) = json_response(
+            &fixture.router,
+            authenticated(Method::POST, path, None, Some("fresh-owner-key")),
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED);
+        assert_eq!(
+            &joined, original,
+            "direct-origin operations retain their original response"
+        );
+    }
     let stored = fixture
         .store
         .get_sandbox(&paused.id)
