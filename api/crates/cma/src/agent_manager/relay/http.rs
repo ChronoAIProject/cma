@@ -1,6 +1,6 @@
 use super::*;
 use axum::{
-    body::{to_bytes, Body, HttpBody as _},
+    body::Body,
     extract::{Request, State},
     http::{header, Method, StatusCode},
     middleware::Next,
@@ -114,15 +114,9 @@ async fn route_request_inner(
     if !relay.coordinator.is_ready() && !draining_file_peer {
         return unavailable_with(diagnostic.as_ref(), Refusal::CoordinatorNotReady);
     }
-    let mut body_limit = body_limit(request.uri().path());
-    if write_handoff_route {
-        // Reserve the same bound that the collector enforces. A small framed
-        // edit need not reserve the maximum upload size for the entire hop.
-        if let Some(exact) = request.body().size_hint().exact() {
-            body_limit = exact.min(body_limit as u64) as usize;
-        }
-    }
-    let Ok(_body_budget) = ingress::take_body_budget(&relay, &mut request, body_limit) else {
+    let body_limit = body_limit(request.uri().path());
+    let pool = relay.body_intake(request.uri().path(), request.method());
+    let Ok(budget) = body_intake::take(pool, &mut request, body_limit) else {
         metrics::counter!("cma_relay_refusals_total", "class" => class.label(), "reason" => "body_budget").increment(1);
         return peer_live_refusal(
             diagnostic.as_ref(),
@@ -131,16 +125,12 @@ async fn route_request_inner(
         );
     };
     let (parts, body) = request.into_parts();
-    let bytes = match tokio::time::timeout(Duration::from_secs(5), to_bytes(body, body_limit)).await
-    {
-        Ok(Ok(bytes)) => bytes,
-        _ => {
-            return peer_live_refusal(
-                diagnostic.as_ref(),
-                Refusal::BodyTooLarge,
-                StatusCode::PAYLOAD_TOO_LARGE.into_response(),
-            )
-        }
+    let Ok((bytes, _body_budget)) = body_intake::collect(body, budget).await else {
+        return peer_live_refusal(
+            diagnostic.as_ref(),
+            Refusal::BodyTooLarge,
+            StatusCode::PAYLOAD_TOO_LARGE.into_response(),
+        );
     };
     let mut request = Request::from_parts(parts, Body::from(bytes.clone()));
     // One public ingress can consume its own proof. A peer or handoff must independently verify.

@@ -8,31 +8,12 @@ use axum::{
     response::Response,
 };
 use std::sync::Arc;
-use tokio::sync::{OwnedSemaphorePermit, TryAcquireError};
 
 #[derive(Clone)]
 struct WireHeaders(HeaderMap);
 
 #[derive(Clone)]
 pub(super) struct RefusedBody(pub(super) bool);
-
-#[derive(Clone)]
-struct VerifiedBodyBudget(Arc<OwnedSemaphorePermit>);
-
-pub(super) fn take_body_budget(
-    relay: &super::Relay,
-    request: &mut Request,
-    limit: usize,
-) -> Result<Arc<OwnedSemaphorePermit>, TryAcquireError> {
-    if let Some(VerifiedBodyBudget(permit)) = request.extensions_mut().remove() {
-        return Ok(permit);
-    }
-    relay
-        .body_intake(request.uri().path(), request.method())
-        .clone()
-        .try_acquire_many_owned(limit as u32)
-        .map(Arc::new)
-}
 
 pub(super) async fn file_preview_identity(mut request: Request, next: Next) -> Response {
     if !request.headers().contains_key(super::PROOF) {
@@ -81,19 +62,10 @@ impl super::Relay {
         let path = request.uri().path();
         let method = request.method();
         let mixed = capacity::mixed_run(path, method);
-        let control = capacity::class(path, method) == capacity::Class::Control;
         let body_limit = super::http::body_limit(path);
         let intake = self.body_intake(path, method);
         let observation = self.observation.get().is_some() && observation::eligible(&request);
-        let budget = if observation || control {
-            body_intake::reserve(intake, request.body(), body_limit)
-        } else {
-            intake.clone().try_acquire_many_owned(body_limit as u32)
-        };
-        let Ok(budget) = budget else {
-            if !mixed && !observation && !control {
-                return Err(StatusCode::SERVICE_UNAVAILABLE);
-            }
+        let Ok(budget) = body_intake::reserve(intake, request.body(), body_limit) else {
             // No signature has been verified. Keep auditing this as a public
             // arrival and have relay routing return the typed capacity response.
             let observer = observation && !mixed;
@@ -107,10 +79,10 @@ impl super::Relay {
                 .verify_signature(proof, &parts.method, &parts.uri, &parts.headers, &bytes)
                 .is_ok()
         });
-        if signed && (mixed || control) {
+        if signed && (mixed || !observation) {
             parts
                 .extensions
-                .insert(VerifiedBodyBudget(Arc::new(buffered)));
+                .insert(body_intake::VerifiedBodyBudget(Arc::new(buffered)));
         }
         Ok((Request::from_parts(parts, Body::from(bytes)), signed))
     }

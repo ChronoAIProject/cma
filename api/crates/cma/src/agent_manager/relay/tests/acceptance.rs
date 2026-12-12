@@ -265,6 +265,51 @@ async fn receiver_rejects_tampered_and_replayed_peer_proofs() {
 }
 
 #[tokio::test]
+async fn audited_reads_reserve_exactly_the_body_once_on_each_hop() {
+    let (store, instances) = cluster_fixture::audited_cluster(2, Default::default()).await;
+    let id = AgentId("agt-file-read-pressure".into());
+    let (owner, _authority) = acquire(&store, &instances, &id).await;
+    let peer = &instances[1 - owner];
+    let url = format!(
+        "{}/api/v1/agents/{id}/files/content?path=a&max_bytes=1",
+        peer.address
+    );
+    let api = client();
+    let read = || api.get(&url).bearer_auth("synthetic-authorized");
+    let pressure: Vec<_> = instances
+        .iter()
+        .map(|instance| {
+            instance
+                .relay
+                .body_budget
+                .clone()
+                .try_acquire_many_owned((MAX_BUFFERED_BODY_BYTES - 2) as u32)
+                .unwrap()
+        })
+        .collect();
+    let response = read().body("{}").send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let reply = response.json::<Value>().await.unwrap();
+    assert_eq!(reply["bytes"], 2);
+    assert_eq!(reply["instance"], instances[owner].coordinator.instance_id);
+    let refused = read().body("abc").send().await.unwrap();
+    assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS);
+    let replies = futures_util::future::join_all((0..2).map(|_| read().send())).await;
+    for response in replies {
+        let response = response.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.json::<Value>().await.unwrap()["bytes"], 0);
+    }
+    drop(pressure);
+    for instance in &instances {
+        assert_eq!(
+            instance.relay.body_budget.available_permits(),
+            MAX_BUFFERED_BODY_BYTES
+        );
+    }
+}
+
+#[tokio::test]
 async fn audited_cancel_handoff_preserves_ordinary_and_control_capacity() {
     let config = crate::config::RelayCapacityConfig {
         ordinary_limit: 1,

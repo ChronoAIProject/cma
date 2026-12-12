@@ -4,6 +4,54 @@ use crate::REQUEST_BODY_LIMIT_BYTES;
 use futures_util::stream;
 
 #[tokio::test]
+async fn ordinary_gets_do_not_precharge_the_full_route_or_trust_length_headers() {
+    let pool = Arc::new(Semaphore::new(100));
+    let mut held = Vec::new();
+    for _ in 0..100 {
+        let mut get = axum::http::Request::builder()
+            .uri("/api/v1/agents/a/files/content")
+            .header("content-length", "0")
+            .body(Body::from("x"))
+            .unwrap();
+        let permit = take(&pool, &mut get, REQUEST_BODY_LIMIT_BYTES).unwrap();
+        held.push(collect(get.into_body(), permit).await.unwrap());
+    }
+    assert_eq!(pool.available_permits(), 0);
+    let mut empty = axum::extract::Request::new(Body::empty());
+    assert_eq!(
+        take(&pool, &mut empty, REQUEST_BODY_LIMIT_BYTES)
+            .unwrap()
+            .num_permits(),
+        0
+    );
+    drop(held);
+    let mut unknown = axum::http::Request::builder()
+        .header("content-length", "1")
+        .body(Body::from_stream(stream::iter([Ok::<_, std::io::Error>(
+            "abc",
+        )])))
+        .unwrap();
+    assert!(take(&pool, &mut unknown, REQUEST_BODY_LIMIT_BYTES).is_err());
+    assert_eq!(pool.available_permits(), 100);
+}
+
+#[tokio::test]
+async fn audited_bytes_are_charged_once_and_bound_the_second_collection() {
+    let pool = Arc::new(Semaphore::new(2));
+    for (body, valid) in [("ab", true), ("abc", false)] {
+        let mut request = axum::extract::Request::new(Body::from(body));
+        let signed = pool.clone().try_acquire_many_owned(2).unwrap();
+        request
+            .extensions_mut()
+            .insert(VerifiedBodyBudget(Arc::new(signed)));
+        let permit = take(&pool, &mut request, REQUEST_BODY_LIMIT_BYTES).unwrap();
+        assert_eq!(permit.num_permits(), 2);
+        assert_eq!(collect(request.into_body(), permit).await.is_ok(), valid);
+        assert_eq!(pool.available_permits(), 2);
+    }
+}
+
+#[tokio::test]
 async fn a_hundred_small_interactions_fit_without_changing_the_byte_budget() {
     let pool = Arc::new(Semaphore::new(MAX_BUFFERED_BODY_BYTES));
     let mut requests = Vec::new();

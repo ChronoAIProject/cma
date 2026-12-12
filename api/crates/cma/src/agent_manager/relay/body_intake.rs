@@ -6,6 +6,27 @@ use axum::{
 use std::{sync::Arc, time::Duration};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, TryAcquireError};
 
+#[derive(Clone)]
+pub(super) struct VerifiedBodyBudget(pub(super) Arc<OwnedSemaphorePermit>);
+
+pub(super) fn take(
+    pool: &Arc<Semaphore>,
+    request: &mut axum::extract::Request,
+    maximum: usize,
+) -> Result<OwnedSemaphorePermit, TryAcquireError> {
+    // A signed peer was already charged by the ingress audit. A cloned request
+    // must acquire its own reservation before buffering another copy.
+    if let Some(permit) = request
+        .extensions_mut()
+        .remove::<VerifiedBodyBudget>()
+        .and_then(|budget| Arc::try_unwrap(budget.0).ok())
+        .filter(|permit| permit.num_permits() <= maximum)
+    {
+        return Ok(permit);
+    }
+    reserve(pool, request.body(), maximum)
+}
+
 pub(super) fn reserve(
     pool: &Arc<Semaphore>,
     body: &Body,
