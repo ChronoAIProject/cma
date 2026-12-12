@@ -164,9 +164,11 @@ export class AgentV2Session {
     onReceiptObserved?: (receipt: V2ResponseReceipt) => void,
     answerContext?: AnswerContext,
     onRetained?: (key: string) => void,
+    beforeSubmit?: () => void,
   ) {
     return this.withRecovery(signal, async (recovery) => {
       await recovery.retry(() => this.checkIdentity(this.inputUser, recovery.signal));
+      beforeSubmit?.();
       return submitAgentInput(this.sdk, this.journal, input, {
         onAccepted: (receipt) => {
           this.recordAcceptedInput(receipt, input);
