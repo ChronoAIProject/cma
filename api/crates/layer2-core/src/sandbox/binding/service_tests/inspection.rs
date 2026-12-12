@@ -36,11 +36,17 @@ async fn inspection_reports_the_retained_mapping_and_agent_lifecycle_without_reb
             Some(AgentStopReason::Owner),
         )
         .unwrap();
-    fixture
+    fixture.store.save_agent(revision, agent).await.unwrap();
+    // The first read projected the staged StartAgent lease. The store strips that
+    // projection on save and no longer projects it once the Agent has stopped, so
+    // the next ordinary save starts from a fresh read.
+    let mut agent = fixture
         .store
-        .save_agent(revision, agent.clone())
+        .get_agent(&conversation.agent_id)
         .await
+        .unwrap()
         .unwrap();
+    assert_eq!(agent.status, AgentStatus::Stopped);
     let revision = agent.revision;
     agent
         .transition(AgentStatus::Deleted, crate::now_rfc3339(), None)
