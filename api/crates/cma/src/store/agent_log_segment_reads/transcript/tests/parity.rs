@@ -426,3 +426,68 @@ async fn delayed_page_keeps_active_outcome_and_excludes_later_metadata_and_answe
     before_db.drop().await.unwrap();
     db.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires a disposable replica set"]
+async fn complete_transcript_preserves_the_authorized_prefix_during_a_turn() {
+    let mut kinds = vec![
+        AgentLogKind::ConversationOpened {
+            conversation_id: "native".into(),
+            runtime_generation: 1,
+        },
+        AgentLogKind::TurnStarted {
+            turn_sequence: 3,
+            model: None,
+            origin_key: None,
+        },
+        AgentLogKind::OwnerMessage {
+            content: "question".into(),
+        },
+        AgentLogKind::AgentMessage {
+            content: "initial output".into(),
+        },
+    ];
+    let (prior_db, _, prior, entries) = custom(kinds.clone(), 1, Some(3)).await;
+    let original = expected(&prior, &entries);
+    kinds.extend([
+        AgentLogKind::TurnMetadataSet {
+            turn_sequence: 3,
+            metadata: [("phase".into(), "later".into())].into(),
+        },
+        AgentLogKind::AgentMessage {
+            content: "final output".into(),
+        },
+        AgentLogKind::TurnCompleted { turn_sequence: 3 },
+        AgentLogKind::TurnStarted {
+            turn_sequence: 9,
+            model: None,
+            origin_key: None,
+        },
+        AgentLogKind::OwnerMessage {
+            content: "next question".into(),
+        },
+    ]);
+    let (db, store, current, entries) = custom(kinds, 1, Some(9)).await;
+    let full = store
+        .agent_log_transcript_projection(&prior)
+        .await
+        .expect("a delayed complete read returns its original active turn")
+        .unwrap();
+    assert_eq!(full, original);
+    assert_eq!(
+        store
+            .agent_log_transcript_projection(&current)
+            .await
+            .unwrap()
+            .unwrap(),
+        expected(&current, &entries)
+    );
+    let mut foreign = prior;
+    foreign.creation_key.push_str("-other");
+    assert_eq!(
+        store.agent_log_transcript_projection(&foreign).await,
+        Err(SandboxStoreError::SequenceConflict)
+    );
+    prior_db.drop().await.unwrap();
+    db.drop().await.unwrap();
+}

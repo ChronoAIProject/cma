@@ -19,28 +19,33 @@ pub(super) async fn complete(
     agent: &Agent,
     session: &mut ClientSession,
 ) -> Result<Option<AgentTranscript>, SandboxStoreError> {
-    if !is_segmented(store, agent, session).await? {
+    let (current, segmented) = super::transcript_format(store, agent, session).await?;
+    if !segmented {
         return Ok(None);
     }
-    let source = capture::capture(store, agent, session, capture::CaptureMode::Snapshot)
+    let watermark = agent.conversation.last_seq;
+    let source = capture::capture(store, &current, session, capture::CaptureMode::Snapshot)
         .await
         .map_err(segment_error)?;
     let mut result = AgentTranscript {
         agent_id: agent.id.clone(),
-        through_seq: source.through(),
+        through_seq: watermark,
         turns: vec![],
     };
     let mut turn = next_turn(store, &source, session, 0).await?;
     let mut rows = 0;
     let mut bytes = serde_json::to_vec(&result).map_err(|_| corrupt())?.len();
-    while let Some(facts) = turn {
-        let end = facts.end_sequence.unwrap_or(source.through());
+    while let Some(facts) = turn.filter(|facts| facts.turn_sequence <= watermark) {
+        if facts.owner_sequence.is_some_and(|seq| seq > watermark) {
+            return Err(corrupt());
+        }
+        let end = facts.end_sequence.unwrap_or(watermark).min(watermark);
         rows += end - facts.turn_sequence + 1;
         if rows > MAX_COMPATIBILITY_ROWS {
             return Err(SandboxStoreError::InvalidPage);
         }
         let mut after = facts.turn_sequence - 1;
-        let mut value = materialize::header(store, &source, session, &facts).await?;
+        let mut value = materialize::header(store, &source, session, &facts, watermark).await?;
         let separator = usize::from(!result.turns.is_empty());
         let available = MAX_BYTES
             .checked_sub(bytes + separator)
@@ -138,15 +143,7 @@ pub(super) async fn page_with_capture(
         return Err(SandboxStoreError::InvalidPage);
     }
     let through = end.min(after + u64::from(request.limit));
-    let mut value = materialize::header(store, &source, session, &facts).await?;
-    if facts.metadata_sequence.is_some_and(|seq| seq > watermark) {
-        value.metadata = Default::default();
-    }
-    if facts.end_sequence.is_some_and(|seq| seq > watermark) {
-        value.outcome = layer2_core::sandbox::AgentTurnOutcome::Active;
-        value.retained_output =
-            layer2_core::sandbox::AgentRetainedOutputAvailability::from_outcome(&value.outcome);
-    }
+    let mut value = materialize::header(store, &source, session, &facts, watermark).await?;
     if after != facts.turn_sequence - 1 {
         value.messages.clear();
     }

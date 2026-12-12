@@ -40,6 +40,17 @@ impl Agent {
                 && after.validate_conversation().is_ok())
     }
 
+    /// A transcript can render the authorized prefix from a later committed
+    /// snapshot of the same conversation. Log-only appends can keep the
+    /// aggregate revision unchanged.
+    pub fn can_read_transcript_prefix(&self, current: &Agent) -> bool {
+        self.has_same_output_head(current)
+            || (current.conversation.last_seq > self.conversation.last_seq
+                && current.revision >= self.revision
+                && same_incarnation_lineage(self, current)
+                && current.validate_conversation().is_ok())
+    }
+
     /// Bounded pre-check before reading the newly committed durable log rows
     /// that explain an output capture advance.
     pub fn may_have_output_advance(&self, after: &Agent, turn: Option<u64>) -> bool {

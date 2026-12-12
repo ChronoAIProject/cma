@@ -31,6 +31,18 @@ pub(super) async fn is_segmented(
     Ok(segmented)
 }
 
+pub(super) async fn transcript_format(
+    store: &MongoSandboxStore,
+    expected: &Agent,
+    session: &mut ClientSession,
+) -> Result<(Agent, bool), SandboxStoreError> {
+    let (current, segmented) = snapshot_format(store, expected, session).await?;
+    if !expected.can_read_transcript_prefix(&current) {
+        return Err(SandboxStoreError::SequenceConflict);
+    }
+    Ok((current, segmented))
+}
+
 async fn snapshot_format(
     store: &MongoSandboxStore,
     expected: &Agent,
