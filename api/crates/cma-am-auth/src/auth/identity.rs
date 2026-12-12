@@ -2,6 +2,7 @@
 
 use layer2_core::StoreError;
 
+use super::bearer_authorization::BearerUse;
 use super::verification_diagnostics::{claims, configuration, Endpoint};
 use super::verification_error::ProviderVerificationError;
 use super::{permissions, profile::Profile, AuthState, ProviderMetadata, RequestAuth};
@@ -29,19 +30,15 @@ pub async fn request_for_bearer(
     auth: &AuthState,
     token: String,
 ) -> Result<Option<RequestAuth>, StoreError> {
-    request_for_bearer_with_profile(auth, token, false).await
+    request_for_bearer_use(auth, token, BearerUse::Request).await
 }
 
-pub(super) async fn request_for_bearer_with_profile(
+pub(super) async fn request_for_bearer_use(
     auth: &AuthState,
     token: String,
-    need_profile: bool,
+    usage: BearerUse,
 ) -> Result<Option<RequestAuth>, StoreError> {
-    let verification = if need_profile {
-        super::bearer_authorization::verify_request_with_profile(auth, &token).await
-    } else {
-        super::bearer_authorization::verify_request(auth, &token).await
-    };
+    let verification = super::bearer_authorization::verify_request(auth, &token, usage).await;
     match verification {
         Ok(verified) => match &verified.permissions {
             permissions::PermissionEvidence::Active(permission_names) => Ok(Some(RequestAuth {

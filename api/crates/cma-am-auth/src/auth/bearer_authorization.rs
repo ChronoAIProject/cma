@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use tokio::sync::OnceCell;
+use tokio::sync::{Notify, OnceCell};
 
 use super::{
     identity::VerifiedSubject,
@@ -15,7 +15,19 @@ use super::{
 
 const PROVIDER_VERIFICATION_TIMEOUT: Duration = super::identity_retry::DEADLINE;
 const MAX_VERIFICATION_FLIGHTS: usize = 256;
-type VerificationFlight = OnceCell<Result<Arc<VerifiedSubject>, VerificationFailure>>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum BearerUse {
+    Request,
+    Inventory,
+    Profile,
+}
+
+#[derive(Default)]
+struct VerificationFlight {
+    result: OnceCell<Result<Arc<VerifiedSubject>, VerificationFailure>>,
+    expedited: Notify,
+}
 
 #[derive(Default)]
 pub(super) struct VerificationFlights {
@@ -30,14 +42,14 @@ fn acquire_flight(
     key: &SecretDigest,
 ) -> Arc<VerificationFlight> {
     if let Some(flight) = entries.get(key).and_then(Weak::upgrade) {
-        if !flight.initialized() {
+        if !flight.result.initialized() {
             return flight;
         }
     }
     if entries.len() >= MAX_VERIFICATION_FLIGHTS {
         entries.retain(|_, flight| flight.strong_count() > 0);
     }
-    let flight = Arc::new(OnceCell::new());
+    let flight = Arc::new(VerificationFlight::default());
     if entries.len() < MAX_VERIFICATION_FLIGHTS || entries.contains_key(key) {
         entries.insert(key.clone(), Arc::downgrade(&flight));
     }
@@ -100,9 +112,15 @@ async fn verify_with_timeout(
     credential: &str,
     timeout: Duration,
 ) -> Result<Arc<VerifiedSubject>, ProviderVerificationError> {
-    verify_optional_metadata(auth, Some(metadata), credential, timeout, false)
-        .await
-        .map_err(|failure| failure.error)
+    verify_optional_metadata(
+        auth,
+        Some(metadata),
+        credential,
+        timeout,
+        BearerUse::Request,
+    )
+    .await
+    .map_err(|failure| failure.error)
 }
 
 pub(super) async fn verify_subject_detailed(
@@ -115,7 +133,7 @@ pub(super) async fn verify_subject_detailed(
         Some(metadata),
         credential,
         PROVIDER_VERIFICATION_TIMEOUT,
-        false,
+        BearerUse::Request,
     )
     .await
 }
@@ -123,18 +141,9 @@ pub(super) async fn verify_subject_detailed(
 pub(super) async fn verify_request(
     auth: &AuthState,
     credential: &str,
+    usage: BearerUse,
 ) -> Result<Arc<VerifiedSubject>, ProviderVerificationError> {
-    verify_optional_metadata(auth, None, credential, PROVIDER_VERIFICATION_TIMEOUT, false)
-        .await
-        .inspect_err(VerificationFailure::record_local_cause)
-        .map_err(|failure| failure.error)
-}
-
-pub(super) async fn verify_request_with_profile(
-    auth: &AuthState,
-    credential: &str,
-) -> Result<Arc<VerifiedSubject>, ProviderVerificationError> {
-    verify_optional_metadata(auth, None, credential, PROVIDER_VERIFICATION_TIMEOUT, true)
+    verify_optional_metadata(auth, None, credential, PROVIDER_VERIFICATION_TIMEOUT, usage)
         .await
         .inspect_err(VerificationFailure::record_local_cause)
         .map_err(|failure| failure.error)
@@ -145,9 +154,9 @@ async fn verify_optional_metadata(
     metadata: Option<&ProviderMetadata>,
     credential: &str,
     timeout: Duration,
-    need_profile: bool,
+    usage: BearerUse,
 ) -> Result<Arc<VerifiedSubject>, VerificationFailure> {
-    let domain = if need_profile {
+    let domain = if usage == BearerUse::Profile {
         "independent-bearer-profile-verification"
     } else {
         "independent-bearer-verification"
@@ -157,11 +166,26 @@ async fn verify_optional_metadata(
     let flight = auth.bearer_verifications.acquire(&key);
     #[cfg(test)]
     let flight = auth.bearer_verifications.acquire(&key).await;
+    if usage != BearerUse::Inventory {
+        // A control sharing the bearer can start a queued list leader immediately.
+        flight.expedited.notify_one();
+    }
+    // Queuing inventory must preserve the budget for a fresh provider verification.
+    let caller_budget = if usage == BearerUse::Inventory {
+        timeout + super::inventory_admission::MAX_DELAY
+    } else {
+        timeout
+    };
     let led = std::sync::atomic::AtomicBool::new(false);
     let verified = match tokio::time::timeout(
-        timeout,
-        flight.get_or_init(|| {
+        caller_budget,
+        flight.result.get_or_init(|| async {
             led.store(true, std::sync::atomic::Ordering::Relaxed);
+            let _inventory_permit = if usage == BearerUse::Inventory {
+                Some(auth.inventory_admission.admit(&flight.expedited).await?)
+            } else {
+                None
+            };
             super::identity_retry::verify_detailed_with_profile(
                 auth,
                 metadata,
@@ -169,8 +193,9 @@ async fn verify_optional_metadata(
                 None,
                 None,
                 timeout,
-                need_profile,
+                usage == BearerUse::Profile,
             )
+            .await
         }),
     )
     .await
@@ -198,7 +223,7 @@ async fn verify_optional_metadata(
     } else {
         "shared"
     });
-    if flight.initialized() {
+    if flight.result.initialized() {
         #[cfg(not(test))]
         auth.bearer_verifications.release(&key, &flight);
         #[cfg(test)]

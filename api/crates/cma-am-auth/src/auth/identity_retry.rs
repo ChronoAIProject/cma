@@ -5,6 +5,7 @@ use std::{
     sync::Arc,
     time::{Duration, SystemTime},
 };
+use tokio::sync::{Semaphore, SemaphorePermit};
 use tokio::time::{timeout, Instant};
 
 use super::{
@@ -18,6 +19,26 @@ use super::{
 pub const DEADLINE: Duration = Duration::from_millis(2500);
 const ATTEMPT: Duration = Duration::from_millis(750);
 const ATTEMPTS: u32 = 3;
+pub(super) const MAX_VERIFICATIONS: usize = 64;
+
+pub(super) fn try_verification_slot(
+    slots: &Semaphore,
+) -> Result<SemaphorePermit<'_>, VerificationFailure> {
+    use super::verification_diagnostics::{record, Endpoint, Reason, Stage};
+    slots
+        .try_acquire()
+        .map_err(|_| Error::Unavailable("identity verification capacity exhausted".into()))
+        .inspect_err(|error| {
+            record(
+                Endpoint::Verification,
+                Stage::Admission,
+                Reason::VerificationCapacity,
+                None,
+                error,
+            )
+        })
+        .map_err(|error| VerificationFailure::new(error, VerificationCause::Capacity))
+}
 
 fn retry_delay(last: &Error, attempt: u32, remaining: Duration, sample: u8) -> Option<Duration> {
     let backoff = Duration::from_millis(40 << (attempt - 1));
@@ -80,20 +101,7 @@ pub(super) async fn verify_detailed_with_profile(
     // No queue of distinct-token verifications accumulates during an outage.
     // Local overload is not evidence of provider unavailability and cannot fall back.
     use super::verification_diagnostics::{record, Endpoint, Reason, Stage};
-    let _slot = auth
-        .verification_slots
-        .try_acquire()
-        .map_err(|_| Error::Unavailable("identity verification capacity exhausted".into()))
-        .inspect_err(|error| {
-            record(
-                Endpoint::Verification,
-                Stage::Admission,
-                Reason::VerificationCapacity,
-                None,
-                error,
-            )
-        })
-        .map_err(|error| VerificationFailure::new(error, VerificationCause::Capacity))?;
+    let _slot = try_verification_slot(&auth.verification_slots)?;
     let live_key = auth.identity_store.key(token);
     let token_epoch = auth.identity_store.token_epoch(&live_key).ok_or_else(|| {
         let error = Error::Unavailable("identity verification fence capacity exhausted".into());

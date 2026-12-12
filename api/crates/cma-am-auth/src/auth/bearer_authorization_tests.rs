@@ -22,6 +22,8 @@ mod budget_tests;
 mod capacity_diagnostic_tests;
 #[path = "bearer_authorization_tests/epoch_tests.rs"]
 mod epoch_tests;
+#[path = "bearer_authorization_tests/inventory_admission_tests.rs"]
+mod inventory_admission_tests;
 
 struct Gate {
     release: Semaphore,
@@ -391,6 +393,7 @@ async fn capacity_is_bounded_and_completed_flight_cannot_replace_new_pending_wor
     assert_eq!(flights.entries.lock().await.len(), MAX_VERIFICATION_FLIGHTS);
     let key = SecretDigest::identify("fixture", "0");
     assert!(retained[0]
+        .result
         .set(Err(ProviderVerificationError::Rejected(
             "fixture refusal".into(),
         )

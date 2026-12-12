@@ -31,6 +31,7 @@ mod identity_evidence;
 mod identity_flight;
 pub use crate::provider::identity_http;
 mod identity_lifetime;
+mod inventory_admission;
 use crate::provider::identity_observations;
 pub mod identity_retry;
 use crate::provider::identity_throttle;
@@ -170,6 +171,7 @@ pub struct AuthState {
     pub(super) metadata: RwLock<Option<ProviderMetadata>>,
     identity_store: Arc<dyn identity_flight::IdentityStore>,
     identity_cooldowns: identity_cooldown::Cooldowns,
+    inventory_admission: inventory_admission::InventoryAdmission,
     verification_slots: tokio::sync::Semaphore,
     cookie_verifications: cookie_authorization::VerificationFlights,
     bearer_verifications: bearer_authorization::VerificationFlights,
@@ -335,7 +337,14 @@ impl AuthState {
                 let Some(token) = bearer else {
                     return Ok(None);
                 };
-                identity::request_for_bearer_with_profile(self, token, need_profile).await
+                let usage = if need_profile {
+                    bearer_authorization::BearerUse::Profile
+                } else if personal_inventory {
+                    bearer_authorization::BearerUse::Inventory
+                } else {
+                    bearer_authorization::BearerUse::Request
+                };
+                identity::request_for_bearer_use(self, token, usage).await
             }
         }
     }

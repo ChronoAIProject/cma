@@ -12,13 +12,13 @@ async fn equivalent_live_success_preserves_receipt_before_bearer_consumption() {
     let flight = entries.get(&key).unwrap().upgrade().unwrap();
     gate.release.add_permits(1);
     tokio::time::timeout(Duration::from_secs(2), async {
-        while !flight.initialized() {
+        while !flight.result.initialized() {
             tokio::task::yield_now().await;
         }
     })
     .await
     .unwrap();
-    let receipt = flight.get().unwrap().as_ref().unwrap().clone();
+    let receipt = flight.result.get().unwrap().as_ref().unwrap().clone();
     *f.control.gate.write().await = None;
     // Start an independent live verification while A waits to release its
     // completed flight. No completed result is borrowed by this caller.
