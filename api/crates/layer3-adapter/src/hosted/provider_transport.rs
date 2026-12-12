@@ -98,25 +98,31 @@ struct BoundRuntime {
 }
 
 struct AttachmentReceipt {
-    domain: AttachmentDomain,
     identity: super::HostedAttachmentIdentity,
     stream: Arc<std::sync::OnceLock<uuid::Uuid>>,
 }
 
-#[path = "provider_attachment_order.rs"]
-mod attachment_order;
-use attachment_order::{AttachmentDomain, AttachmentOperation, AttachmentOrder};
+#[derive(Default)]
+struct AttachmentOrder {
+    // Retained through Purge so a delayed reply cannot republish that slot.
+    accepted: Option<(u64, u64)>,
+    accepted_fence: u64,
+    invalidated_link: Option<u64>,
+    issued: BTreeMap<(u64, String, String), IssuedAttachmentOrder>,
+    forgotten_through: Option<u64>,
+}
 
-#[derive(Clone, Copy)]
-struct LinkAuthority {
-    fence: u64,
-    receipt_domain: Option<AttachmentDomain>,
+struct IssuedAttachmentOrder {
+    sequence: u64,
+    retried: bool,
+    active: std::sync::Weak<()>,
+    invalidates_link: bool,
 }
 
 #[derive(Clone)]
 struct ActiveLink {
     id: u64,
-    authority: Option<LinkAuthority>,
+    authority_fence: Option<u64>,
     bridge: Arc<Bridge>,
     reader: tokio::task::AbortHandle,
     relay: tokio::task::AbortHandle,
@@ -258,7 +264,7 @@ impl ProviderHostedControlTransport {
         epochs: (u64, u64),
         opened: OpenedBridge,
         ownership: Option<Arc<ownership::ReceiverLease>>,
-        authority: Option<LinkAuthority>,
+        authority_fence: Option<u64>,
     ) -> crate::Result<ConversationChannel> {
         let OpenedBridge {
             channel,
@@ -292,7 +298,7 @@ impl ProviderHostedControlTransport {
                 key.clone(),
                 ActiveLink {
                     id,
-                    authority,
+                    authority_fence,
                     bridge: Arc::clone(&bridge),
                     reader: reader_abort,
                     relay: relay_abort,
@@ -328,13 +334,10 @@ impl ProviderHostedControlTransport {
         originating_fence: u64,
     ) -> Option<LinkStamp> {
         let state = self.state.lock().await;
-        let authority = state.links.get(key)?.authority?;
-        if authority.receipt_domain == Some(AttachmentDomain::Sandbox) {
-            return None;
-        }
+        let fence = state.links.get(key)?.authority_fence?;
         // Only a strictly older link is a proven target. A receipt replay
         // carries renewed authority and cannot identify a same-fence link.
-        (authority.fence < originating_fence).then(|| state.link_stamp(key))
+        (fence < originating_fence).then(|| state.link_stamp(key))
     }
 
     async fn close_link_at(&self, key: (RuntimeHandle, AgentSlot), stamp: LinkStamp) {

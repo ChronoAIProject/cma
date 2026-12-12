@@ -14,8 +14,6 @@ use crate::{AgentSlot, ResourceReading};
 
 #[path = "provider_transport_agent_sandbox_tests.rs"]
 mod agent_sandbox;
-#[path = "provider_attachment_order_tests.rs"]
-mod attachment_order;
 #[path = "provider_transport_history_tests.rs"]
 mod history;
 #[path = "provider_transport_observability_tests.rs"]

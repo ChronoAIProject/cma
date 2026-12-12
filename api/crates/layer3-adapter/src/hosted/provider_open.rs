@@ -49,7 +49,13 @@ impl ProviderHostedControlTransport {
                 if !dispatch_started.load(Ordering::Relaxed)
                     || matches!(error, AdapterError::StaleFence { current_fence } if current_fence > fence)
                 {
-                    self.forget_unadmitted_attachment(handle, &attachment).await;
+                    self.forget_unadmitted_attachment(
+                        handle,
+                        provenance,
+                        operation_id,
+                        &attachment,
+                    )
+                    .await;
                 }
                 return Err(error);
             }

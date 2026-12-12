@@ -194,10 +194,7 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
             epochs,
             opened,
             ownership.map(ownership::AcquiredLease::into_arc),
-            Some(LinkAuthority {
-                fence: request.writer_fence,
-                receipt_domain: None,
-            }),
+            Some(request.writer_fence),
         )
         .await
         .map_err(|_| crate::agent_capacity_recovery::CapacityRecoveryError::Unavailable)
@@ -349,7 +346,7 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
         use super::super::hosted_control_transport::observe_attachment_stream;
 
         let key = (handle.clone(), slot.clone());
-        let (epochs, receipt_domain, (_opening_guard, mut retired)) = {
+        let (epochs, (_opening_guard, mut retired)) = {
             let mut state = self.state.lock().await;
             let epochs = (
                 state.runtime_epochs.get(&key.0).copied().unwrap_or(0),
@@ -357,10 +354,6 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
             );
             (
                 epochs,
-                state
-                    .attachment_receipts
-                    .get(&key)
-                    .map(|receipt| receipt.domain),
                 native_transport::ephemeral::register_opening_attachment(&mut state, handle),
             )
         };
@@ -469,10 +462,7 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
             epochs,
             opened,
             ownership.map(ownership::AcquiredLease::into_arc),
-            Some(LinkAuthority {
-                fence: authority_fence,
-                receipt_domain,
-            }),
+            Some(authority_fence),
         )
         .await
     }

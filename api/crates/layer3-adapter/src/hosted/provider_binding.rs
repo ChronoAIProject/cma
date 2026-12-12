@@ -284,22 +284,128 @@ impl ProviderHostedControlTransport {
 
 pub(super) const ATTACHMENT_OPERATION_HISTORY: usize = 128;
 
+impl AttachmentOrder {
+    pub(super) fn can_issue(&self, key: &(u64, String, String)) -> bool {
+        let origin = key.0;
+        self.accepted.is_some_and(|accepted| origin < accepted.0)
+            || self.issued.contains_key(key)
+            || (self
+                .forgotten_through
+                .is_none_or(|evicted| origin > evicted)
+                && (self.issued.len() < ATTACHMENT_OPERATION_HISTORY
+                    || self.eviction_candidate(origin).is_some()))
+    }
+
+    fn eviction_candidate(&self, origin: u64) -> Option<&(u64, String, String)> {
+        self.issued
+            .iter()
+            .filter(|(key, issued)| {
+                key.0 < origin
+                    && self.accepted != Some((key.0, issued.sequence))
+                    && issued.active.strong_count() == 0
+                    && !issued.invalidates_link
+            })
+            .min_by_key(|(key, issued)| (key.0, issued.sequence))
+            .map(|(key, _)| key)
+    }
+
+    pub(super) fn issue(
+        &mut self,
+        key: (u64, String, String),
+        sequence: u64,
+    ) -> Option<(u64, Arc<()>)> {
+        let origin = key.0;
+        if self.accepted.is_some_and(|accepted| origin < accepted.0) {
+            // The accepted origin already orders this historical operation.
+            return None;
+        }
+        if let Some(issued) = self.issued.get_mut(&key) {
+            issued.retried = true;
+            let active = issued.active.upgrade().unwrap_or_else(|| Arc::new(()));
+            issued.active = Arc::downgrade(&active);
+            return Some((issued.sequence, active));
+        }
+        if self.issued.len() == ATTACHMENT_OPERATION_HISTORY {
+            let oldest = self
+                .eviction_candidate(origin)
+                .expect("admitted history has room");
+            let oldest = oldest.clone();
+            self.forgotten_through = Some(
+                self.forgotten_through
+                    .map_or(oldest.0, |previous| previous.max(oldest.0)),
+            );
+            self.issued.remove(&oldest);
+        }
+        let active = Arc::new(());
+        self.issued.insert(
+            key,
+            IssuedAttachmentOrder {
+                sequence,
+                retried: false,
+                active: Arc::downgrade(&active),
+                invalidates_link: false,
+            },
+        );
+        Some((sequence, active))
+    }
+
+    pub(super) fn clear_invalidated_link(&mut self) {
+        if self.invalidated_link.take().is_some() {
+            self.issued.retain(|(origin, _, _), issued| {
+                issued.invalidates_link = false;
+                self.accepted.is_none_or(|accepted| *origin >= accepted.0)
+            });
+        }
+    }
+}
+
 impl TransportState {
+    pub(super) fn accept_attachment_order(
+        &mut self,
+        key: &(RuntimeHandle, AgentSlot),
+        order: (u64, u64),
+        fence: u64,
+    ) -> bool {
+        let entry = self.attachment_order.entry(key.clone()).or_default();
+        if entry.accepted.is_some_and(|accepted| accepted >= order) || fence < entry.accepted_fence
+        {
+            return false;
+        }
+        entry.accepted = Some(order);
+        entry.accepted_fence = fence;
+        entry
+            .issued
+            .retain(|(origin, _, _), issued| *origin >= order.0 || issued.invalidates_link);
+        true
+    }
+
     pub(super) fn invalidate_attachment(
         &mut self,
         key: &(RuntimeHandle, AgentSlot),
         order: Option<(u64, u64)>,
-        operation: &AttachmentOperation,
+        operation: &(u64, String, String),
         fence: u64,
     ) -> Option<ActiveLink> {
-        if let Some(order) = order {
+        let current = if let Some(order) = order {
             let entry = self.attachment_order.get_mut(key).expect("issued order");
             if entry.accepted == Some(order) {
-                if entry.renew(operation.domain, fence) {
+                if fence > entry.accepted_fence {
+                    entry.accepted_fence = fence;
                     self.advance_slot_epoch(key);
                 }
-            } else if entry.accept(operation, order, fence) {
+                true
+            } else if self.accept_attachment_order(key, order, fence) {
                 self.attachment_receipts.remove(key);
+                self.advance_slot_epoch(key);
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if let Some(entry) = self.attachment_order.get_mut(key) {
+            if current {
                 if let Some(link) = self.links.get(key) {
                     if entry.invalidated_link != Some(link.id) {
                         entry.clear_invalidated_link();
@@ -311,36 +417,33 @@ impl TransportState {
                         .expect("reserved invalidation order")
                         .invalidates_link = true;
                 }
-                self.advance_slot_epoch(key);
-                return self.take_covered_invalidated_link(key, operation, fence, true);
             }
         }
-        // A replay may finish closing only the link this operation captured.
-        self.take_covered_invalidated_link(key, operation, fence, false)
+        self.take_covered_invalidated_link(key, fence, (!current).then_some(operation))
     }
 
     pub(super) fn take_covered_invalidated_link(
         &mut self,
         key: &(RuntimeHandle, AgentSlot),
-        operation: &AttachmentOperation,
         fence: u64,
-        fresh_invalidation: bool,
+        operation: Option<&(u64, String, String)>,
     ) -> Option<ActiveLink> {
         let entry = self.attachment_order.get_mut(key)?;
         let target = entry.invalidated_link?;
-        let issued = entry.issued.get(operation)?;
-        if !issued.invalidates_link && entry.accepted != Some((operation.origin, issued.sequence)) {
+        if operation.is_some_and(|operation| {
+            !entry
+                .issued
+                .get(operation)
+                .is_some_and(|issued| issued.invalidates_link)
+        }) {
             return None;
         }
         let link = self.links.get(key).filter(|link| link.id == target);
-        if let Some(authority) = link.and_then(|link| link.authority) {
-            let covered = match authority.receipt_domain {
-                Some(domain) if domain != operation.domain => fresh_invalidation,
-                _ => authority.fence <= fence,
-            };
-            if !covered {
-                return None;
-            }
+        if link.is_some_and(|link| {
+            link.authority_fence
+                .is_some_and(|authority| authority > fence)
+        }) {
+            return None;
         }
         entry.clear_invalidated_link();
         link?;
