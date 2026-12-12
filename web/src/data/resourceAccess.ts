@@ -54,9 +54,19 @@ export function useResourceShares(
   });
 }
 
-function reportDenial(error: unknown, signal: AbortSignal, onAccessChanged?: () => void) {
-  if (!signal.aborted && error instanceof ApiError && [401, 403, 404, 409].includes(error.status))
-    onAccessChanged?.();
+function reportHierarchyDenial<Value>(
+  read: (signal: AbortSignal) => Promise<Value>,
+  onAccessChanged?: () => void,
+) {
+  return async (signal: AbortSignal) => {
+    try {
+      return await read(signal);
+    } catch (error) {
+      if (!signal.aborted && error instanceof ApiError && [401, 403, 404, 409].includes(error.status))
+        onAccessChanged?.();
+      throw error;
+    }
+  };
 }
 
 export function useSandboxHierarchy(
@@ -69,14 +79,7 @@ export function useSandboxHierarchy(
     resourceClass: 'hierarchy',
     key: ['sandbox-hierarchy', id],
     read: enabled
-      ? async (signal) => {
-          try {
-            return await loadSandbox(client, id, signal);
-          } catch (error) {
-            reportDenial(error, signal, onAccessChanged);
-            throw error;
-          }
-        }
+      ? reportHierarchyDenial((signal) => loadSandbox(client, id, signal), onAccessChanged)
       : undefined,
   });
 }
@@ -92,14 +95,7 @@ export function useWorkspaceHierarchy(
     resourceClass: 'hierarchy',
     key: ['workspace-hierarchy', id, sandboxId ?? null],
     read: enabled
-      ? async (signal) => {
-          try {
-            return await loadWorkspace(client, id, signal, sandboxId);
-          } catch (error) {
-            reportDenial(error, signal, onAccessChanged);
-            throw error;
-          }
-        }
+      ? reportHierarchyDenial((signal) => loadWorkspace(client, id, signal, sandboxId), onAccessChanged)
       : undefined,
   });
 }
