@@ -62,6 +62,9 @@ impl Fixture {
     async fn fault(&self, command: &str, mut effect: Document) {
         effect.insert("appName", self.app.as_str());
         effect.insert("failCommands", vec![command]);
+        // A retryable insert can read the server's own transaction table.
+        // Only delay the application-level membership command.
+        effect.insert("namespace", self.store.members.namespace().to_string());
         self.admin
             .database("admin")
             .run_command(doc! {
@@ -111,6 +114,40 @@ impl Fixture {
         })
         .await
     }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI"]
+async fn a_live_heartbeat_reads_the_clock_with_its_majority_membership_view() {
+    let fixture = Fixture::new().await;
+    let view = fixture.heartbeat(1200).await.unwrap();
+    let commands = fixture.take_commands();
+    assert_eq!(view.members.len(), 1);
+    assert!(view.members[0].expires_at_ms > view.now_ms);
+    assert_eq!(commands.iter().filter(|(name, _)| name == WRITE).count(), 1);
+    assert!(commands.iter().all(|(name, _)| name != "hello"));
+    let reads: Vec<_> = commands.iter().filter(|(name, _)| name == "find").collect();
+    assert_eq!(reads.len(), 1);
+    let find = &reads[0].1;
+    assert_eq!(
+        find.get_document("projection")
+            .unwrap()
+            .get_str("server_now")
+            .unwrap(),
+        "$$NOW"
+    );
+    assert_eq!(
+        find.get_document("readConcern")
+            .unwrap()
+            .get_str("level")
+            .unwrap(),
+        "majority"
+    );
+    fixture.store.members.delete_many(doc! {}).await.unwrap();
+    let empty = fixture.store.membership().await.unwrap();
+    assert!(empty.members.is_empty());
+    assert!(empty.now_ms >= view.now_ms);
+    fixture.finish().await;
 }
 
 #[tokio::test]
