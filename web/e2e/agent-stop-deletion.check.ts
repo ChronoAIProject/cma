@@ -1,7 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
 import { navigation, noEffects, resourceRow } from './resource-lifecycle.fixture';
-
 for (const source of ['header', 'task row'] as const) {
   test(`LOCAL paused task deletion opens its Sandbox from the ${source} without writing`, async ({
     page,
@@ -149,7 +148,9 @@ test('LOCAL owner Resume checks the paused Sandbox before one keyed request', as
   await expect(resume).toBeDisabled();
   expect(reviveKeys).toEqual([]);
   release();
-  await expect(page.getByText('Sandbox resumed.')).toBeVisible();
+  await expect(
+    page.getByRole('list', { name: 'Current notifications' }).getByText('Sandbox resumed.'),
+  ).toBeVisible();
   expect(reviveKeys).toHaveLength(1);
   await expect(page.getByRole('button', { name: 'Pause', exact: true })).toBeEnabled();
 
@@ -198,14 +199,13 @@ for (const { combined, uncertain, sharedDesktop } of [
       branch: 'shared-desktop-sibling',
     };
     const siblingWorktree = { ...boundary.workspace.worktrees[0]!, ...siblingAgentWorktree };
-    if (sharedDesktop) {
+    if (sharedDesktop)
       boundary.workspace = {
         ...boundary.workspace,
         agent_count: 2,
         worktree_count: 2,
         worktrees: [...boundary.workspace.worktrees, siblingWorktree],
       };
-    }
     const siblingPath = `/api/v1/agents/${sibling.id}`;
     const siblingReads = {
       [`/api/v1/resource-access/workspace/${boundary.workspace.id}`]: {
@@ -332,7 +332,8 @@ for (const { combined, uncertain, sharedDesktop } of [
     });
     await expect(progress).toBeVisible();
     if (uncertain) {
-      await expect(progress.getByRole('alert')).toContainText('Stop response unavailable');
+      const message = combined ? 'The request could not be confirmed' : 'Stop response unavailable';
+      await expect(progress.getByRole('alert')).toContainText(message);
       expect(stops).toHaveLength(1);
       await progress.getByRole('button', { name: 'Retry stop request' }).click();
     }
@@ -365,7 +366,7 @@ for (const { combined, uncertain, sharedDesktop } of [
       await deletion.getByRole('checkbox').check();
       await deletion.getByRole('button', { name: 'Delete Agent', exact: true }).click();
     } else if (uncertain) {
-      await expect(progress.getByRole('alert')).toContainText('Delete response unavailable');
+      await expect(progress.getByRole('alert')).toContainText('The request could not be confirmed');
       expect(deletes).toHaveLength(1);
       await page.reload();
       await expect(progress).toBeVisible();
@@ -375,17 +376,14 @@ for (const { combined, uncertain, sharedDesktop } of [
       expect(deletes[1]).toBe(deletes[0]);
     }
     if (combined && uncertain) await expect(progress).toHaveCount(0);
-    const agentDeletion = page.getByRole('region', { name: 'Agent deletion', exact: true });
-    await expect(agentDeletion.getByRole('status')).toHaveText('Deleting Agent');
+    const agentDeletion = page.getByRole('list', { name: 'Current notifications', exact: true });
+    await expect(agentDeletion).toContainText('Deleting 1 Agent');
     await expect(
       agentDeletion.getByRole('button', { name: 'View status', exact: true }),
     ).toBeEnabled();
     if (sharedDesktop) {
-      const elapsed = agentDeletion.getByText(/^Elapsed /);
-      const before = await elapsed.textContent();
       await page.clock.runFor(6_000);
-      await expect(elapsed).not.toHaveText(before!);
-      await expect(agentDeletion.getByRole('status')).toHaveText('Deleting Agent');
+      await expect(agentDeletion).toContainText('Deleting 1 Agent');
       await page.screenshot({ path: info.outputPath('shared-desktop-deletion-pending.png') });
     }
     expect(deletes).toHaveLength(combined && uncertain ? 2 : 1);
@@ -396,7 +394,10 @@ for (const { combined, uncertain, sharedDesktop } of [
     // before the reopened status dialog observes cleanup.
     await page.goto('/agent-manager');
     await page.reload();
-    await page.getByRole('button', { name: 'View deletion status', exact: true }).click();
+    await page
+      .getByRole('list', { name: 'Current notifications' })
+      .getByRole('button', { name: 'View status', exact: true })
+      .click();
     const reopen = page
       .getByRole('dialog', { name: 'Deletion progress', exact: true })
       .getByRole('button', { name: 'View Agent deletion status (1)', exact: true });

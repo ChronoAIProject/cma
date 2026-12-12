@@ -269,6 +269,8 @@ it.each(['denied', 'missing'] as const)(
             },
     });
     render(<DeletionStatusPanel request={request} observation={observation} sending={false} />);
+    expect(screen.getByText(request.key)).not.toBeVisible();
+    fireEvent.click(screen.getByText('Technical details'));
     fireEvent.click(screen.getByRole('button', { name: 'Copy reference' }));
     expect(await screen.findByText(/Copy unavailable/)).toBeVisible();
     expect(screen.getByText(request.key)).toBeVisible();
@@ -279,6 +281,7 @@ it('copies the original reference and does not issue a command', async () => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
   render(<DeletionStatusPanel request={request} observation={observation} sending={false} />);
+  fireEvent.click(screen.getByText('Technical details'));
   fireEvent.click(screen.getByRole('button', { name: 'Copy reference' }));
   expect(await screen.findByText('Reference copied.')).toBeVisible();
   expect(writeText).toHaveBeenCalledExactlyOnceWith(request.key);

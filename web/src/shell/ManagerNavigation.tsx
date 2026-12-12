@@ -13,6 +13,7 @@ import {
 import { RetiredAgentRow } from './PersonalAgentTree';
 import { Tree as NavigationTree } from '../ui/Tree';
 import { DeletionProgressList } from './DeletionProgressList';
+import deletionStyles from '../DeletionProgress.module.css';
 import { runtimeAttention, type RuntimeAttention } from './runtimeAttention';
 import { SkeletonRows } from '../ui/Skeleton';
 import type { AgentDetail, SandboxSummary } from '../api/types';
@@ -107,6 +108,7 @@ function ViewerNavigation({
   settledDeletions,
   onScope,
   onViewDeletion,
+  onViewAllDeletions,
   deletionNotice,
   onNavigate,
   onRestoreTaskRoute = onNavigate,
@@ -138,6 +140,7 @@ function ViewerNavigation({
   readonly settledDeletions?: readonly DeletionRequest[];
   readonly onScope: (scope: string) => void;
   readonly onViewDeletion: (id: string) => void;
+  readonly onViewAllDeletions?: () => void;
   readonly deletionNotice?: ReactNode;
   readonly onNavigate: (route: AppRoute) => void;
   readonly onRestoreTaskRoute?: (route: AppRoute) => void;
@@ -463,6 +466,17 @@ function ViewerNavigation({
           ) : null}
         </TreeCreationScope>
       </div>
+      {onViewAllDeletions && !sidebar?.collapsed ? (
+        <Button
+          variant="ghost"
+          size="sm"
+          placement={deletionStyles.control}
+          data-deletion-recovery
+          onClick={onViewAllDeletions}
+        >
+          View deletion receipts
+        </Button>
+      ) : null}
       <DeletionProgressList
         footer
         sandboxes={[...deletions.values()]}
