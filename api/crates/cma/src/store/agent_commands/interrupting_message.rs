@@ -117,14 +117,21 @@ async fn apply(
     };
     // Replay still writes current resource fences and verifies its original
     // response binding. Fresh creation also fences the still-active source.
-    let control = targeted_control::reserve_in_session(store, &request.control, session).await?;
+    let (control, revision) =
+        targeted_control::reserve_in_session(store, &request.control, session).await?;
     // The control consumes the preceding admission position and capacity slot
     // in this same transaction. A full queue or failed message write rolls back
     // the control, its sidecar, both audits and every admission fence.
     // Historical replay also checks the replacement's live binding authority.
+    let mut replacement = request.message.clone();
+    if !existing {
+        // The control just proved the original revision and bound the exact target
+        // in this transaction. Both inserts use the same snapshot and commit.
+        replacement.expected_agent_revision = revision;
+    }
     let message = match (
         existing,
-        reserve::apply(store, &request.message, session).await?,
+        reserve::apply(store, &replacement, session).await?,
     ) {
         (false, CommandReservationResult::Created(message))
         | (true, CommandReservationResult::Existing(message)) => message,

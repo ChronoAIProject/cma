@@ -33,6 +33,7 @@ impl AgentCommandService {
                 },
             )
             .await?;
+        control.revision_policy = super::super::ControlRevisionPolicy::PairedInterrupt;
         control.retry_deadline =
             Some(tokio::time::Instant::now() + std::time::Duration::from_secs(5));
         let (message_authority, message) = self
@@ -137,25 +138,30 @@ impl AgentCommandService {
         if agent.revision != request.control.observed_agent_revision {
             return Err(CommandLedgerError::Conflict.into());
         }
-        match self
+        let inspection = self
             .store
             .inspect_targeted_control(request.control.clone())
-            .await?
-        {
+            .await?;
+        match inspection {
             TargetedControlInspection::NotAdmitted => {
                 return Err(TargetedControlError::NotAdmitted)
             }
             TargetedControlInspection::Existing(_) => {}
-            TargetedControlInspection::MissingAfterOutputAdvance => {
-                return Err(CommandLedgerError::Corrupt.into())
-            }
-            TargetedControlInspection::Missing => {
+            TargetedControlInspection::MissingAfterOutputAdvance
+            | TargetedControlInspection::Missing => {
                 let response = self
                     .store
                     .get_response_command(&request.control.target.response_id)
                     .await?
                     .ok_or(CommandLedgerError::NotFound)?;
-                request.control.validate_target(agent, &response)?;
+                request.control.validate_target_with_output_advance(
+                    agent,
+                    &response,
+                    matches!(
+                        inspection,
+                        TargetedControlInspection::MissingAfterOutputAdvance
+                    ),
+                )?;
                 if !agent
                     .capabilities
                     .supports(crate::RuntimeCapability::Conversation)

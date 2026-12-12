@@ -76,6 +76,12 @@ async fn selected(
         return Ok(None);
     }
     let current = read_agent(&row).map_err(ApplyError::Domain)?;
+    let sequenced = if checkpoint.is_none() {
+        crate::store::cancel_output_revisions::sequence_interrupt(&row, &current, mutation)
+    } else {
+        None
+    };
+    let mutation = sequenced.as_deref().unwrap_or(mutation);
     let selected = gate.policy.selects(
         current.id.as_str(),
         current.owner.as_str(),

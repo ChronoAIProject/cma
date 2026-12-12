@@ -122,6 +122,12 @@ pub(in crate::store) async fn apply(
         .map_err(ApplyError::Driver)?
         .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
     let current = read_agent(&row).map_err(ApplyError::Domain)?;
+    let sequenced = if matches!(source, PublicationSource::Conversation) {
+        crate::store::cancel_output_revisions::sequence_interrupt(&row, &current, mutation)
+    } else {
+        None
+    };
+    let mutation = sequenced.as_deref().unwrap_or(mutation);
     if !matches!(source, PublicationSource::Checkpoint) && current.status == AgentStatus::Restarting
     {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));

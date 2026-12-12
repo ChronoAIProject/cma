@@ -41,7 +41,12 @@ pub(in crate::store) async fn apply(
             Ok::<_, CommandLedgerError>((record, binding))
         })
         .transpose()?;
-    let (agent, parent) = fences::current(store, request, session).await?;
+    let (agent, parent) =
+        fences::current_with_observation(store, request, session, |agent, parent| {
+            request.withdrawal_observation_matches(agent, parent)
+        })
+        .await?
+        .ok_or(CommandLedgerError::Conflict)?;
     if let Some((record, binding)) = retained {
         let response = store
             .agent_commands

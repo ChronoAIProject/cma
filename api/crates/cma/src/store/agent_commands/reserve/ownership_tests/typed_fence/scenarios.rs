@@ -67,8 +67,7 @@ impl Request {
                 source_command_id: original.receipt.envelope.command_id,
                 expected_command_revision: original.revision,
             },
-            observed_agent_revision: agent.revision,
-            agent_created_at: agent.created_at,
+            observed_agent: agent.clone().into(),
         };
         (
             agent.id,

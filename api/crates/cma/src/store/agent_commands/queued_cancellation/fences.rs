@@ -12,20 +12,11 @@ use super::super::ApplyError;
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
 use crate::store::{agents::read_agent, sandboxes::read_sandbox};
 
-pub(in crate::store::agent_commands) async fn current(
-    store: &MongoSandboxStore,
-    request: &QueuedCancellationReservation,
-    session: &mut ClientSession,
-) -> Result<(Agent, Sandbox), ApplyError> {
-    current_with_observation(store, request, session)
-        .await?
-        .ok_or_else(|| CommandLedgerError::Conflict.into())
-}
-
 pub(in crate::store::agent_commands) async fn current_with_observation(
     store: &MongoSandboxStore,
     request: &QueuedCancellationReservation,
     session: &mut ClientSession,
+    matches: impl FnOnce(&Agent, &Sandbox) -> bool,
 ) -> Result<Option<(Agent, Sandbox)>, ApplyError> {
     store
         .bindings
@@ -52,7 +43,7 @@ pub(in crate::store::agent_commands) async fn current_with_observation(
         .map_err(|_| CommandLedgerError::Corrupt)?
         .ok_or(CommandLedgerError::NotFound)?;
     request.validate_current_identity(&agent, &parent)?;
-    if !request.current_observation_matches(&agent, &parent) {
+    if !matches(&agent, &parent) {
         return Ok(None);
     }
     let policy = store

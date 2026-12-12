@@ -113,10 +113,10 @@ pub use response_read::{AgentResponseReading, CommandOutputBinding, ObservedResp
 pub use revival_authority::CommandRevivalAuthorization;
 pub use status::{CommandProjectionView, CommandReceiptView, CommandStatusView};
 pub use targeted_control::{
-    AdmittedTargetedControl, ResponseControlObservation, ResponseControlRuntimeSupport,
-    TargetedControlBinding, TargetedControlError, TargetedControlInspection,
-    TargetedControlReservation, TargetedControlStatusView, TargetedControlSubmission,
-    TargetedResponse,
+    AdmittedTargetedControl, ControlRevisionPolicy, ResponseControlObservation,
+    ResponseControlRuntimeSupport, TargetedControlBinding, TargetedControlError,
+    TargetedControlInspection, TargetedControlReservation, TargetedControlStatusView,
+    TargetedControlSubmission, TargetedResponse,
 };
 pub use trigger::{
     is_bound_trigger_first, TriggerExecutionAuthorization, TriggerExecutionFence,

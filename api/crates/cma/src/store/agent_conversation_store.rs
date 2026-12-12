@@ -120,7 +120,6 @@ async fn commit_conversation_inner(
     store: &MongoSandboxStore,
     mutation: AgentConversationMutation,
 ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
-    let previous_revision = mutation.expected_agent_revision;
     let conversation = &mutation.agent.conversation;
     let writer = if mutation
         .trigger_execution_fence
@@ -251,7 +250,7 @@ async fn commit_conversation_inner(
             Some(Ok(receipt)) => {
                 crate::telemetry::work::admission_writer_committed(
                     &receipt.agent,
-                    previous_revision,
+                    receipt.agent.revision - 1,
                     &receipt.logs,
                     writer,
                     "committed",
@@ -268,7 +267,6 @@ async fn commit_conversation_inner(
                 return publication::reconcile_unknown_commit_boxed(
                     store.clone(),
                     receipt,
-                    previous_revision,
                     writer,
                     snapshot_time,
                     error,

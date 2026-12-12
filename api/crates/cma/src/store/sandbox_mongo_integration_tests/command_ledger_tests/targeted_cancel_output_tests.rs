@@ -6,6 +6,90 @@ use layer3_adapter::MessageId;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn queued_withdrawal_fences_the_command_while_foreground_output_advances() {
+    use super::super::super::work_tests::live_request;
+
+    let (client, name) = database("queued_withdrawal_output").await;
+    let (store, agent, parent) = fixture(&name, &client).await;
+    let (store, agent) =
+        super::super::super::execution_tests::prepare_log_fixture(store, agent, 6).await;
+    let (store, agent, control, _) = compose_active(store, agent, parent.clone()).await;
+    let queued = record(
+        store
+            .reserve_command(live_request(&agent, &parent, "queued"))
+            .await
+            .unwrap(),
+    );
+    let request = QueuedCancellationReservation {
+        command: control.command,
+        target: QueuedCancellationTarget {
+            response_id: queued.receipt.response_id.clone().unwrap(),
+            source_command_id: queued.receipt.envelope.command_id.clone(),
+            expected_command_revision: queued.revision,
+        },
+        observed_agent: agent.clone().into(),
+    };
+    let store = Arc::new(store);
+    let recorder = DurableAgentUpdateRecorder::with_incremental_output_policy(
+        store.clone(),
+        Arc::default(),
+        None,
+        false,
+        false,
+        None,
+        true,
+    );
+    let mut assembly = AgentMessageAssembly::default();
+    for _ in 0..3 {
+        append(&recorder, &agent, &mut assembly, "foreground").await;
+    }
+
+    let current = store.get_agent(&agent.id).await.unwrap().unwrap();
+    assert!(current.revision > agent.revision);
+    assert_eq!(
+        current.conversation.active_turn,
+        agent.conversation.active_turn
+    );
+    let mut stale = request.clone();
+    Arc::make_mut(&mut stale.observed_agent)
+        .conversation
+        .runtime_generation = Some(9);
+    assert_eq!(
+        store.cancel_queued_response(stale).await.unwrap_err(),
+        CommandLedgerError::Conflict
+    );
+    assert_eq!(
+        store
+            .edit_queued_input(QueuedInputReservation {
+                cancellation: request.clone(),
+                text: "changed".into(),
+            })
+            .await
+            .unwrap(),
+        QueuedInputOutcome::StaleObservation
+    );
+    assert_eq!(
+        store
+            .get_command(&request.target.source_command_id)
+            .await
+            .unwrap(),
+        Some(queued)
+    );
+
+    let result = store.cancel_queued_response(request.clone()).await.unwrap();
+    let QueuedCancellationOutcome::Applied(receipt) = &result else {
+        panic!("expected cancellation")
+    };
+    assert_eq!(receipt.response.status, AgentResponseStatus::Cancelled);
+    assert!(receipt.response.work.dispatch.is_none());
+    assert_eq!(receipt.response.target_turn, None);
+    assert_eq!(store.cancel_queued_response(request).await.unwrap(), result);
+    assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(current));
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn retained_append_bridges_same_turn_output_without_retargeting_or_double_admission() {
     use super::super::super::work_tests::live_request;
     let (client, name) = database("retained_append").await;
@@ -224,7 +308,7 @@ async fn cancel_during_output(segmented: bool) {
         original.conversation.active_turn,
         Some(request.target.turn_sequence)
     );
-    request.allow_cancel_output_advance = true;
+    request.revision_policy = layer2_core::sandbox::agent_io::ControlRevisionPolicy::PublicCancel;
     request.command.expected_agent_revision = original.revision;
     for _ in 0..12 {
         append(&recorder, &agent, &mut assembly, "first").await;
@@ -396,3 +480,178 @@ async fn append(
         .await
         .unwrap();
 }
+
+async fn publish_event(store: &MongoSandboxStore, agent: &Agent, event: AgentLogKind) -> Agent {
+    use layer2_core::sandbox::store::AgentConversationMutation;
+    let mut next = agent.clone();
+    next.revision += 1;
+    next.conversation.last_seq += 1;
+    let now = layer2_core::now_rfc3339();
+    next.updated_at.clone_from(&now);
+    store
+        .commit_agent_conversation(AgentConversationMutation {
+            settings_fence: None,
+            command_claim: None,
+            execution_fence: None,
+            trigger_execution_fence: None,
+            admission_guard: None,
+            expected_agent_revision: agent.revision,
+            expected_last_seq: agent.conversation.last_seq,
+            runtime_generation: agent.conversation.runtime_generation.unwrap(),
+            agent: next.clone(),
+            appended_at: now,
+            agent_logs: vec![event],
+        })
+        .await
+        .unwrap();
+    next
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn public_stop_and_pair_accept_only_same_target_presentation() {
+    for paired in [false, true] {
+        let (client, name) = database("control_presentation").await;
+        let (store, agent, mut request, _) = composed(&name, &client).await;
+        let store = Arc::new(store);
+        let (service, context) = public_service(&store, &agent).await;
+        let mode = AgentLogKind::ModeChanged {
+            mode: "fixture".into(),
+        };
+        let observed = publish_event(&store, &agent, mode.clone()).await;
+        use layer2_core::sandbox::agent_io::ControlRevisionPolicy;
+        request.revision_policy = if paired {
+            ControlRevisionPolicy::PairedInterrupt
+        } else {
+            ControlRevisionPolicy::PublicCancel
+        };
+        request.command.expected_agent_revision = observed.revision;
+        request.observed_agent_revision = observed.revision;
+        // The first half of admission can see the exact head before output
+        // commits. Its own provisional fence must allow the subsequent proof.
+        assert_eq!(
+            store
+                .inspect_targeted_control(request.clone())
+                .await
+                .unwrap(),
+            TargetedControlInspection::Missing
+        );
+        let progressed = publish_event(
+            &store,
+            &observed,
+            AgentLogKind::ToolExitCodeReported {
+                call_id: "tool".into(),
+                exit_code: 0,
+            },
+        )
+        .await;
+        publish_event(&store, &progressed, mode).await;
+        if paired {
+            let submit = || {
+                service.interrupt_with_message(
+                    &context,
+                    "fixture",
+                    CommandSubmissionSource::Api,
+                    InterruptingMessageSubmission {
+                        agent_id: agent.id.clone(),
+                        target: request.target.clone(),
+                        expected_agent_revision: observed.revision,
+                        text: "next".into(),
+                        idempotency_key: "presentation-pair".into(),
+                    },
+                )
+            };
+            let accepted = submit()
+                .await
+                .expect("same-target presentation must admit the original pair");
+            assert_eq!(accepted.expected_agent_revision, observed.revision);
+            assert_eq!(accepted.target, request.target);
+            assert_eq!(submit().await.unwrap(), accepted);
+        } else {
+            let submit = || {
+                service.admit_response_control(
+                    &context,
+                    "fixture",
+                    CommandSubmissionSource::Api,
+                    TargetedControlSubmission {
+                        agent_id: agent.id.clone(),
+                        target: request.target.clone(),
+                        expected_agent_revision: observed.revision,
+                        command: AgentCommand::Interrupt,
+                        idempotency_key: "presentation-stop".into(),
+                    },
+                )
+            };
+            let accepted = submit()
+                .await
+                .expect("same-target presentation must admit the original Stop");
+            assert_eq!(accepted.expected_agent_revision, observed.revision);
+            assert_eq!(accepted.target, request.target);
+            assert_eq!(submit().await.unwrap(), accepted);
+        }
+        client.database(&name).drop().await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn old_definitive_refusal_and_user_writes_break_presentation_authority() {
+    use layer2_core::sandbox::agent_io::ControlRevisionPolicy;
+    let (client, name) = database("presentation_refusal").await;
+    let (store, agent, mut request, _) = composed(&name, &client).await;
+    let mode = AgentLogKind::ModeChanged {
+        mode: "fixture".into(),
+    };
+    let observed = publish_event(&store, &agent, mode.clone()).await;
+    let advanced = publish_event(&store, &observed, mode.clone()).await;
+    request.command.expected_agent_revision = observed.revision;
+    request.observed_agent_revision = advanced.revision;
+    // The strict legacy paired reader commits absence and writes the ordinary fence.
+    assert_eq!(
+        store
+            .inspect_targeted_control(request.clone())
+            .await
+            .unwrap(),
+        TargetedControlInspection::NotAdmitted
+    );
+    request.revision_policy = ControlRevisionPolicy::PairedInterrupt;
+    let next = publish_event(&store, &advanced, mode.clone()).await;
+    request.observed_agent_revision = next.revision;
+    assert_eq!(
+        store
+            .inspect_targeted_control(request.clone())
+            .await
+            .unwrap(),
+        TargetedControlInspection::NotAdmitted
+    );
+    let before = snapshot(&store).await;
+    assert!(store
+        .reserve_interrupting_message(super::super::interrupting_message::pair(request.clone()))
+        .await
+        .is_err());
+    assert_eq!(&snapshot(&store).await[2..], &before[2..]);
+
+    // A different user input can be admitted without changing the aggregate revision.
+    // Publication after that input may not extend an observation from before it.
+    let start = publish_event(&store, &next, mode.clone()).await;
+    let parent = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
+    store
+        .reserve_command(super::super::super::work_tests::live_request(
+            &start,
+            &parent,
+            "other-input",
+        ))
+        .await
+        .unwrap();
+    let end = publish_event(&store, &start, mode).await;
+    request.command.expected_agent_revision = start.revision;
+    request.observed_agent_revision = end.revision;
+    assert_eq!(
+        store.inspect_targeted_control(request).await.unwrap(),
+        TargetedControlInspection::NotAdmitted
+    );
+    client.database(&name).drop().await.unwrap();
+}
+
+#[path = "claimed_interrupt_output_tests.rs"]
+mod dispatch;

@@ -18,7 +18,6 @@ pub(super) async fn apply_mutation(
 pub(super) fn reconcile_unknown_commit_boxed(
     store: MongoSandboxStore,
     receipt: ConversationReceipt,
-    previous_revision: u64,
     writer: &'static str,
     snapshot_time: Timestamp,
     error: mongodb::error::Error,
@@ -30,7 +29,7 @@ pub(super) fn reconcile_unknown_commit_boxed(
             if reconcile_conversation_after_commit(&store, &receipt, snapshot_time).await? {
                 crate::telemetry::work::admission_writer_committed(
                     &receipt.agent,
-                    previous_revision,
+                    receipt.agent.revision - 1,
                     &receipt.logs,
                     writer,
                     "reconciled",

@@ -286,11 +286,17 @@ impl AgentOperationService {
                 to: AgentStatus::Working,
             });
         }
-        self.commit_admission(&current, next, logs, at, parent)
+        let (_, committed) = self
+            .commit_admission(&current, next, logs, at, parent)
             .await?;
         Ok(PreparedAgentOperation {
             target,
-            operation_sequence,
+            operation_sequence: committed
+                .first()
+                .ok_or_else(|| {
+                    AgentOperationError::Corrupt("interrupt fence receipt is empty".into())
+                })?
+                .seq,
             turn_sequence,
             required,
             input: ConversationInput::Cancel,
@@ -407,7 +413,7 @@ impl AgentOperationService {
                     self.runtimes.recover_missing_attachment(target).await;
                     return Err(AgentOperationError::RuntimeAttachmentUnavailable(error));
                 }
-                return Err(runtime_error(error));
+                return Err(AgentOperationError::RuntimeUnavailable(error.to_string()));
             }
         };
         connection
@@ -490,8 +496,4 @@ fn runtime_decision(decision: super::AgentApprovalDecision) -> PermissionDecisio
         super::AgentApprovalDecision::Deny => PermissionDecision::Deny,
         super::AgentApprovalDecision::Abort => PermissionDecision::Abort,
     }
-}
-
-fn runtime_error(error: super::AgentRuntimeError) -> AgentOperationError {
-    AgentOperationError::RuntimeUnavailable(error.to_string())
 }

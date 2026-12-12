@@ -3,14 +3,21 @@ use crate::sandbox::{store::SandboxMutationGuard, Agent, AgentLogEntry, AgentLog
 use super::super::{AdmittedAgentCommand, AgentCommand, CommandLedgerError, CommandReservation};
 use super::{AdmittedTargetedControl, TargetedControlBinding, TargetedResponse};
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ControlRevisionPolicy {
+    #[default]
+    Exact,
+    PublicCancel,
+    PairedInterrupt,
+}
+
 #[derive(Debug, Clone)]
 pub struct TargetedControlReservation {
     pub command: CommandReservation,
     pub target: TargetedResponse,
     /// Fresh internal authorization observation, independent of original intent.
     pub observed_agent_revision: u64,
-    /// Only the Responses v2 Cancel admission may bridge pure output revisions.
-    pub allow_cancel_output_advance: bool,
+    pub revision_policy: ControlRevisionPolicy,
     pub agent_created_at: String,
     /// Request-local retry scheduling budget shared by inspection and admission.
     /// This does not alter credential authority, fingerprints or persisted receipts.
@@ -136,7 +143,7 @@ impl TargetedControlReservation {
     }
 
     pub fn permits_cancel_output_advance(&self) -> bool {
-        self.allow_cancel_output_advance
+        self.revision_policy != ControlRevisionPolicy::Exact
             && matches!(self.command.envelope.command, AgentCommand::Interrupt)
     }
 
@@ -144,7 +151,7 @@ impl TargetedControlReservation {
     /// output may still race a fenced refusal or recovery of the original key.
     pub fn permits_observed_output_advance(&self) -> bool {
         matches!(self.command.envelope.command, AgentCommand::Interrupt)
-            && (self.allow_cancel_output_advance
+            && (self.revision_policy != ControlRevisionPolicy::Exact
                 || self.observed_agent_revision > self.command.expected_agent_revision)
     }
 

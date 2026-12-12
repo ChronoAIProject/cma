@@ -94,8 +94,8 @@ async fn queued_input_mongo_replicas_recover_one_revision_and_dispatch_only_revi
         .unwrap()
         .is_empty());
     let mut current_request = request.clone();
-    current_request.cancellation.observed_agent_revision =
-        store.get_agent(&agent.id).await.unwrap().unwrap().revision;
+    current_request.cancellation.observed_agent =
+        store.get_agent(&agent.id).await.unwrap().unwrap().into();
     let recovered = applied(store.edit_queued_input(current_request).await.unwrap());
     assert_eq!(recovered.binding, original.binding);
     assert_eq!(recovered.response.status, AgentResponseStatus::InProgress);
@@ -145,7 +145,7 @@ async fn queued_input_stale_observation_aborts_without_changing_source_or_receip
     );
 
     request.cancellation.command.expected_agent_revision = agent.revision;
-    request.cancellation.observed_agent_revision = agent.revision;
+    request.cancellation.observed_agent = agent.into();
     let applied = applied(store.edit_queued_input(request.clone()).await.unwrap());
     assert_eq!(applied.response.revision, source.revision + 1);
     assert_eq!(applied.response.queued_input.unwrap().text, request.text);

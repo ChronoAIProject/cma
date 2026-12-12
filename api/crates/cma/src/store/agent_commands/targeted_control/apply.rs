@@ -22,8 +22,8 @@ pub(super) async fn apply(
     request: &TargetedControlReservation,
     mode: Mode,
     session: &mut ClientSession,
-) -> Result<TargetedControlInspection, ApplyError> {
-    let (agent, parent, output_floor) = fences::current(store, request, session)
+) -> Result<(TargetedControlInspection, u64), ApplyError> {
+    let (agent, parent, output_floor, has_presentation) = fences::current(store, request, session)
         .await
         .map_err(|error| trace_rejection(request, "current", error))?;
     let existing = store
@@ -50,20 +50,38 @@ pub(super) async fn apply(
         existing
             .binding
             .validate_response(&existing.record, &response)?;
-        fences::resources(store, request, &agent, &parent, session).await?;
-        return Ok(TargetedControlInspection::Existing(Box::new(existing)));
+        fences::resources(store, request, &agent, &parent, false, session).await?;
+        return Ok((
+            TargetedControlInspection::Existing(Box::new(existing)),
+            agent.revision,
+        ));
     }
     let expected = request.command.expected_agent_revision;
     let output_advanced =
         output_floor.is_some_and(|floor| (floor..agent.revision).contains(&expected));
     let permanently_stale = expected < agent.revision && !output_advanced;
     if mode == Mode::Lookup || (mode == Mode::Inspect && !permanently_stale) {
-        fences::resources(store, request, &agent, &parent, session).await?;
-        return Ok(if mode == Mode::Inspect && output_advanced {
-            TargetedControlInspection::MissingAfterOutputAdvance
-        } else {
-            TargetedControlInspection::Missing
-        });
+        // Inspection is a provisional affirmative observation. Preserve its own
+        // presentation interval across this fence increment; reserve proves it again.
+        fences::resources(
+            store,
+            request,
+            &agent,
+            &parent,
+            mode == Mode::Inspect
+                && has_presentation
+                && (output_advanced || expected == agent.revision),
+            session,
+        )
+        .await?;
+        return Ok((
+            if mode == Mode::Inspect && output_advanced {
+                TargetedControlInspection::MissingAfterOutputAdvance
+            } else {
+                TargetedControlInspection::Missing
+            },
+            agent.revision,
+        ));
     }
     let response_row = store
         .agent_commands
@@ -78,8 +96,8 @@ pub(super) async fn apply(
         // This successful outcome is returned only after commit. Writing the
         // current resources conflicts with any in-flight older admission;
         // the monotonically newer Agent revision then rules out later admission.
-        fences::resources(store, request, &agent, &parent, session).await?;
-        return Ok(TargetedControlInspection::NotAdmitted);
+        fences::resources(store, request, &agent, &parent, false, session).await?;
+        return Ok((TargetedControlInspection::NotAdmitted, agent.revision));
     }
     request
         .validate_target_with_output_advance(&agent, &response, output_advanced)
@@ -208,7 +226,10 @@ pub(super) async fn apply(
             CommandLedgerError::Conflict.into(),
         ));
     }
-    Ok(TargetedControlInspection::Existing(Box::new(result)))
+    Ok((
+        TargetedControlInspection::Existing(Box::new(result)),
+        agent.revision,
+    ))
 }
 
 pub(super) fn binding(

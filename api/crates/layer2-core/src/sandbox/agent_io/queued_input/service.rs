@@ -57,8 +57,7 @@ impl AgentCommandService {
                 text: submission.text.clone(),
                 cancellation: QueuedCancellationReservation {
                     target: submission.target.clone(),
-                    observed_agent_revision: agent.revision,
-                    agent_created_at: agent.created_at.clone(),
+                    observed_agent: agent.clone().into(),
                     command: command.clone(),
                 },
             };

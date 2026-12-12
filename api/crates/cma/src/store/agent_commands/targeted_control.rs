@@ -224,9 +224,9 @@ pub(super) async fn reserve_in_session(
     store: &MongoSandboxStore,
     request: &TargetedControlReservation,
     session: &mut mongodb::ClientSession,
-) -> Result<AdmittedTargetedControl, ApplyError> {
+) -> Result<(AdmittedTargetedControl, u64), ApplyError> {
     match apply::apply(store, request, Mode::Reserve, session).await? {
-        TargetedControlInspection::Existing(value) => Ok(*value),
+        (TargetedControlInspection::Existing(value), revision) => Ok((*value, revision)),
         _ => Err(CommandLedgerError::Corrupt.into()),
     }
 }
@@ -291,7 +291,7 @@ async fn execute(
             .await
             .map_err(|_| CommandLedgerError::Unavailable)?;
         let result = match apply::apply(store, &request, mode, &mut session).await {
-            Ok(result) => result,
+            Ok((result, _)) => result,
             Err(ApplyError::Domain(error)) => {
                 let _ = session.abort_guarded().await;
                 record_outcome("other_refused", attempt);

@@ -7,7 +7,7 @@ async fn queued_cancellation_never_changes_dispatched_or_unknown_runtime_work() 
         crate::sandbox::AgentOperationDelivery::RecoveryRequired,
         crate::sandbox::AgentOperationDelivery::PreWriteFailed,
     ] {
-        let (store, _, control, mut source) = fixtures::fixture().await;
+        let (store, agent, control, mut source) = fixtures::fixture().await;
         source.work.dispatch.as_mut().unwrap().delivery = delivery;
         store
             .lock()
@@ -20,8 +20,7 @@ async fn queued_cancellation_never_changes_dispatched_or_unknown_runtime_work() 
                 source_command_id: source.receipt.envelope.command_id.clone(),
                 expected_command_revision: source.revision,
             },
-            observed_agent_revision: control.observed_agent_revision,
-            agent_created_at: control.agent_created_at,
+            observed_agent: agent.into(),
         };
         assert!(!queued_cancellation_eligible(&source));
         assert_eq!(
@@ -78,7 +77,7 @@ async fn queued_cancellation_refusal_proof_requires_current_authority_and_exact_
             .unwrap_err(),
         CommandLedgerError::NotFound
     );
-    request.agent_created_at = recreated.created_at;
+    request.observed_agent = recreated.into();
     assert_eq!(
         store.cancel_queued_response(request).await.unwrap_err(),
         CommandLedgerError::NotFound

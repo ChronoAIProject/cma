@@ -25,8 +25,7 @@ pub(super) async fn queued() -> (
             source_command_id: source.receipt.envelope.command_id.clone(),
             expected_command_revision: source.revision,
         },
-        observed_agent_revision: agent.revision,
-        agent_created_at: agent.created_at.clone(),
+        observed_agent: agent.clone().into(),
     };
     {
         let mut state = store.lock();

@@ -132,7 +132,7 @@ async fn queued_input_rejects_started_dispatch_unknown_delivery_and_stale_revisi
         crate::sandbox::AgentOperationDelivery::RecoveryRequired,
         crate::sandbox::AgentOperationDelivery::PreWriteFailed,
     ] {
-        let (store, _, control, mut source) =
+        let (store, agent, control, mut source) =
             super::targeted_controls_tests::fixtures::fixture().await;
         source.work.dispatch.as_mut().unwrap().delivery = delivery;
         store
@@ -148,8 +148,7 @@ async fn queued_input_rejects_started_dispatch_unknown_delivery_and_stale_revisi
                     source_command_id: source.receipt.envelope.command_id.clone(),
                     expected_command_revision: source.revision,
                 },
-                observed_agent_revision: control.observed_agent_revision,
-                agent_created_at: control.agent_created_at,
+                observed_agent: agent.into(),
             },
         };
         assert_eq!(

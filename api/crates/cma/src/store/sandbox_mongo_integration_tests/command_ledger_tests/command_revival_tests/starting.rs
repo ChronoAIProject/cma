@@ -224,8 +224,7 @@ async fn cancel_trigger(
             source_command_id: parked.receipt.envelope.command_id.clone(),
             expected_command_revision: parked.revision,
         },
-        observed_agent_revision: starting.revision,
-        agent_created_at: starting.created_at.clone(),
+        observed_agent: starting.clone().into(),
     };
     let QueuedCancellationOutcome::Applied(result) =
         store.cancel_queued_response(request).await.unwrap()

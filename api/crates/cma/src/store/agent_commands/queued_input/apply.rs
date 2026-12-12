@@ -36,7 +36,12 @@ pub(super) async fn apply(
         })
         .transpose()?;
     let Some((agent, parent)) =
-        fences::current_with_observation(store, &request.cancellation, session).await?
+        fences::current_with_observation(store, &request.cancellation, session, |agent, parent| {
+            request
+                .cancellation
+                .current_observation_matches(agent, parent)
+        })
+        .await?
     else {
         return Ok(QueuedInputOutcome::StaleObservation);
     };

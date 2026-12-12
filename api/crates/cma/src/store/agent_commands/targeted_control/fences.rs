@@ -22,7 +22,7 @@ pub(super) async fn current(
     store: &MongoSandboxStore,
     request: &TargetedControlReservation,
     session: &mut ClientSession,
-) -> Result<(Agent, Sandbox, Option<u64>), ApplyError> {
+) -> Result<(Agent, Sandbox, Option<u64>, bool), ApplyError> {
     store
         .bindings
         .conversation_authority(request.command.binding.as_ref(), session)
@@ -34,7 +34,7 @@ pub(super) async fn current(
         .await?
         .ok_or(CommandLedgerError::NotFound)?;
     let agent = read_agent(&agent_row).map_err(|_| CommandLedgerError::Corrupt)?;
-    let output_floor = request
+    let text_floor = request
         .permits_observed_output_advance()
         .then(|| {
             crate::store::cancel_output_revisions::floor(
@@ -44,6 +44,19 @@ pub(super) async fn current(
             )
         })
         .flatten();
+    use layer2_core::sandbox::agent_io::ControlRevisionPolicy;
+    let presentation = request
+        .permits_cancel_output_advance()
+        .then(|| {
+            crate::store::cancel_output_revisions::presentation_floor(
+                &agent_row,
+                &agent,
+                request.target.turn_sequence,
+            )
+        })
+        .flatten();
+    let earliest = |a: Option<u64>, b: Option<u64>| a.into_iter().chain(b).min();
+    let observed_floor = earliest(text_floor, presentation);
     let parent = store
         .sandboxes
         .find_one(doc! { "_id": agent.sandbox_id.as_str() })
@@ -57,7 +70,7 @@ pub(super) async fn current(
     request.validate_current_with_output_advance(
         &agent,
         &parent,
-        output_floor.is_some_and(|floor| {
+        observed_floor.is_some_and(|floor| {
             (floor..agent.revision).contains(&request.observed_agent_revision)
         }),
     )?;
@@ -71,13 +84,12 @@ pub(super) async fn current(
         .transpose()
         .map_err(|_| CommandLedgerError::Corrupt)?;
     validate_command_reservation_policy(&request.command, &parent, policy.as_ref())?;
-    // Only standalone Cancel can use the proof for new admission. A missing
-    // strict interruption must remain permanently refused across upgrades.
-    Ok((
-        agent,
-        parent,
-        output_floor.filter(|_| request.permits_cancel_output_advance()),
-    ))
+    let fresh_floor = match request.revision_policy {
+        ControlRevisionPolicy::PublicCancel => earliest(text_floor, presentation),
+        ControlRevisionPolicy::PairedInterrupt => presentation,
+        ControlRevisionPolicy::Exact => None,
+    };
+    Ok((agent, parent, fresh_floor, presentation.is_some()))
 }
 
 pub(super) async fn resources(
@@ -85,6 +97,7 @@ pub(super) async fn resources(
     request: &TargetedControlReservation,
     agent: &Agent,
     parent: &Sandbox,
+    preserve_presentation: bool,
     session: &mut ClientSession,
 ) -> Result<(), ApplyError> {
     let mut agent_filter = fence_filter(store, agent, session).await.map_err(|error| {
@@ -98,12 +111,16 @@ pub(super) async fn resources(
         )
     })?;
     agent_filter.insert("record.created_at", &agent.created_at);
+    let mut increments = doc! { "agent_command_admission_fence": 1_i64 };
+    if preserve_presentation {
+        increments.insert(
+            crate::store::cancel_output_revisions::PRESENTATION_FENCE,
+            1_i64,
+        );
+    }
     let result = store
         .agents
-        .update_one(
-            agent_filter,
-            doc! { "$inc": { "agent_command_admission_fence": 1_i64 } },
-        )
+        .update_one(agent_filter, doc! { "$inc": increments })
         .session(&mut *session)
         .await
         .map_err(|error| trace_rejection(request, "resources_agent", error.into()))?;

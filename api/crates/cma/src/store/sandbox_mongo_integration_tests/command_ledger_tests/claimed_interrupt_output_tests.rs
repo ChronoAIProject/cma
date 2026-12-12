@@ -1,0 +1,177 @@
+use super::*;
+use layer2_core::sandbox::{
+    AgentOperationService, AgentRuntimeConnection, AgentRuntimeError, AgentRuntimeRegistry,
+    AgentRuntimeTarget,
+};
+use layer3_adapter::{ConversationInput, ConversationInputSender, PromptResponse, TurnStopReason};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+struct OutputBeforeFence {
+    writer: Arc<MongoSandboxStore>,
+    recorder: Arc<DurableAgentUpdateRecorder>,
+    agent: Agent,
+    command_id: AgentCommandId,
+    input: ConversationInputSender,
+    checkpoints: AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl AgentRuntimeRegistry for OutputBeforeFence {
+    async fn resolve(
+        &self,
+        target: &AgentRuntimeTarget,
+    ) -> Result<AgentRuntimeConnection, AgentRuntimeError> {
+        assert_eq!(target.agent_id, self.agent.id);
+        let command = self
+            .writer
+            .get_command(&self.command_id)
+            .await
+            .unwrap()
+            .unwrap();
+        if command.work.dispatch.is_none() {
+            // The operation service has already read the Agent. Complete one
+            // checkpoint on a second store before returning its runtime handle.
+            append(
+                &self.recorder,
+                &self.agent,
+                &mut AgentMessageAssembly::default(),
+                "answer",
+            )
+            .await;
+            self.checkpoints.fetch_add(1, Ordering::SeqCst);
+        }
+        Ok(AgentRuntimeConnection {
+            capabilities: self.agent.capabilities.clone(),
+            input: self.input.clone(),
+        })
+    }
+
+    async fn fence(&self, _: &layer2_core::AgentId, _: u64) -> Result<(), AgentRuntimeError> {
+        panic!("a Stop cannot retire a runtime")
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn claimed_interrupt_dispatches_once_across_a_same_turn_output_checkpoint() {
+    for segmented in [false, true] {
+        let (client, name) = database("claimed_interrupt_output").await;
+        let (store, agent, parent) = fixture(&name, &client).await;
+        let (store, agent) =
+            super::super::super::super::execution_tests::prepare_log_fixture(store, agent, 6).await;
+        let (store, agent, mut request, _) = compose_active(store, agent, parent).await;
+        if segmented {
+            super::super::super::super::execution_tests::adopt_log_fixture(
+                &store,
+                &agent,
+                AgentLogKind::ModeChanged {
+                    mode: "fixture".into(),
+                },
+            )
+            .await;
+        }
+        let store = Arc::new(store);
+        let _ = public_service(&store, &agent).await;
+        let writer = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
+        let recorder = DurableAgentUpdateRecorder::with_incremental_output_policy(
+            writer.clone(),
+            Arc::default(),
+            None,
+            false,
+            false,
+            None,
+            true,
+        );
+        append(
+            &recorder,
+            &agent,
+            &mut AgentMessageAssembly::default(),
+            "answer",
+        )
+        .await;
+        let current = store.get_agent(&agent.id).await.unwrap().unwrap();
+        request.command.expected_agent_revision = current.revision;
+        request.observed_agent_revision = current.revision;
+        request.command.admitted_at = layer2_core::now_rfc3339();
+        let deadline = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+        request.command.queue_deadline = layer2_core::rfc3339_at(deadline);
+        let admitted = store.reserve_targeted_control(request).await.unwrap();
+        let id = admitted.record.receipt.envelope.command_id;
+        let writes = Arc::new(AtomicUsize::new(0));
+        let count = writes.clone();
+        let terminal = recorder.clone();
+        let target = agent.id.clone();
+        let input = ConversationInputSender::spawn(1, move |input| {
+            assert!(matches!(input, ConversationInput::Cancel));
+            count.fetch_add(1, Ordering::SeqCst);
+            let recorder = terminal.clone();
+            let target = target.clone();
+            async move {
+                recorder
+                    .record_update(
+                        &target,
+                        1,
+                        &mut AgentMessageAssembly::default(),
+                        &ConversationUpdate::TurnEnded(PromptResponse::new(
+                            TurnStopReason::Cancelled,
+                        )),
+                        layer2_core::now_rfc3339(),
+                    )
+                    .await
+                    .unwrap();
+                Ok(())
+            }
+        });
+        let runtime = Arc::new(OutputBeforeFence {
+            writer,
+            recorder,
+            agent: agent.clone(),
+            command_id: id.clone(),
+            input,
+            checkpoints: AtomicUsize::new(0),
+        });
+        let (mut execution, _) =
+            super::super::super::super::execution_tests::fixture_command_execution(&store, &agent);
+        Arc::get_mut(&mut execution).unwrap().operations =
+            AgentOperationService::new(store.clone(), runtime.clone());
+        let worker = AgentCommandWorker::new(store.clone(), execution, "worker".into()).unwrap();
+        worker.run_scheduled(&id).await.unwrap();
+        let first = store.get_command(&id).await.unwrap().unwrap();
+        if first.work.dispatch.is_none() {
+            tokio::time::sleep(
+                deadline
+                    .duration_since(std::time::SystemTime::now())
+                    .unwrap_or_default(),
+            )
+            .await;
+            worker.run_scheduled(&id).await.unwrap();
+        }
+        let settled = store.get_command(&id).await.unwrap().unwrap();
+        assert_eq!(
+            writes.load(Ordering::SeqCst),
+            1,
+            "checkpoints={} status={:?} failure={:?} bound={}",
+            runtime.checkpoints.load(Ordering::SeqCst),
+            settled.status,
+            settled.work.failure.map(|f| f.code),
+            settled.work.dispatch.is_some()
+        );
+        assert_eq!(runtime.checkpoints.load(Ordering::SeqCst), 1);
+        let bound = store.get_command(&id).await.unwrap().unwrap();
+        let dispatch = bound.work.dispatch.unwrap();
+        assert_eq!(dispatch.turn_sequence, admitted.binding.turn_sequence);
+        let logs = store
+            .agent_log(&agent.id, current.conversation.last_seq, 20)
+            .await
+            .unwrap();
+        assert!(matches!(
+            logs[0].kind,
+            AgentLogKind::AgentMessageDelta { .. }
+        ));
+        assert_eq!(logs[1].seq, dispatch.operation_sequence);
+        assert!(logs.iter().any(|e| matches!(e.kind, AgentLogKind::TurnInterrupted { turn_sequence } if turn_sequence == dispatch.turn_sequence)));
+        worker.run_scheduled(&id).await.unwrap();
+        assert_eq!(writes.load(Ordering::SeqCst), 1);
+        client.database(&name).drop().await.unwrap();
+    }
+}

@@ -42,8 +42,7 @@ async fn request(a: &Accepted) -> QueuedCancellationReservation {
             source_command_id: a.command.receipt.envelope.command_id.clone(),
             expected_command_revision: a.command.revision,
         },
-        observed_agent_revision: a.agent.revision,
-        agent_created_at: a.agent.created_at.clone(),
+        observed_agent: a.agent.clone().into(),
     }
 }
 

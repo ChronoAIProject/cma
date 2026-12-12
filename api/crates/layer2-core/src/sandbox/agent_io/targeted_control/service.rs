@@ -102,7 +102,7 @@ impl AgentCommandService {
             command,
             target: submission.target,
             observed_agent_revision: agent.revision,
-            allow_cancel_output_advance: false,
+            revision_policy: Default::default(),
             agent_created_at: agent.created_at.clone(),
             retry_deadline: None,
         };
