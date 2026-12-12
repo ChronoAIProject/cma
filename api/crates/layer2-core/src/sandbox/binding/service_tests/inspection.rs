@@ -41,6 +41,8 @@ async fn inspection_reports_the_retained_mapping_and_agent_lifecycle_without_reb
         .save_agent(revision, agent.clone())
         .await
         .unwrap();
+    let mut agent = fixture.store.get_agent(&agent.id).await.unwrap().unwrap();
+    assert_eq!(agent.status, AgentStatus::Stopped);
     let revision = agent.revision;
     agent
         .transition(AgentStatus::Deleted, crate::now_rfc3339(), None)
