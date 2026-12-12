@@ -150,10 +150,15 @@ async fn legacy_projection_dispatch_keeps_existing_fallback() {
         expected_usage
     );
     let request = first(4);
-    let expected_page =
-        crate::store::agent_opening_reads::transcript::page(&store, &agent, &mut session, &request)
-            .await
-            .unwrap();
+    let expected_page = crate::store::agent_opening_reads::transcript::page(
+        &store,
+        &agent,
+        &mut session,
+        &request,
+        agent.conversation.last_seq,
+    )
+    .await
+    .unwrap();
     assert_eq!(
         page(&store, &agent, &mut session, &request).await.unwrap(),
         expected_page

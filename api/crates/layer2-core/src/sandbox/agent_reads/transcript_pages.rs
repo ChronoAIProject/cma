@@ -183,7 +183,7 @@ impl AgentReadService {
     ) -> Result<AgentTranscriptPage, AgentReadError> {
         if request
             .through
-            .is_some_and(|seq| seq != agent.conversation.last_seq)
+            .is_some_and(|seq| seq > agent.conversation.last_seq)
         {
             return Err(AgentReadError::Unavailable(
                 "transcript source changed".into(),
@@ -197,7 +197,12 @@ impl AgentReadService {
         {
             return Ok(page);
         }
-        let transcript = self.read_transcript(agent).await?;
+        let transcript = match request.through {
+            Some(through) if through < agent.conversation.last_seq => {
+                self.read_legacy_transcript(agent, through).await?
+            }
+            _ => self.read_transcript(agent).await?,
+        };
         transcript.into_page(request)
     }
 }

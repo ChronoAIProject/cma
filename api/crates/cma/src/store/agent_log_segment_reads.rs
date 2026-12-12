@@ -24,6 +24,18 @@ pub(super) async fn is_segmented(
     expected: &Agent,
     session: &mut ClientSession,
 ) -> Result<bool, SandboxStoreError> {
+    let (agent, segmented) = snapshot_format(store, expected, session).await?;
+    if agent != *expected {
+        return Err(SandboxStoreError::SequenceConflict);
+    }
+    Ok(segmented)
+}
+
+async fn snapshot_format(
+    store: &MongoSandboxStore,
+    expected: &Agent,
+    session: &mut ClientSession,
+) -> Result<(Agent, bool), SandboxStoreError> {
     let Some(row) = store
         .agents
         .find_one(doc! {"_id": expected.id.as_str()})
@@ -35,10 +47,7 @@ pub(super) async fn is_segmented(
         return Err(SandboxStoreError::NotFound);
     };
     let agent = crate::store::agents::read_agent(&row)?;
-    if agent != *expected {
-        return Err(SandboxStoreError::SequenceConflict);
-    }
-    Ok(crate::store::agent_log_segments::read_format(&row)?.is_some())
+    Ok((agent, segments::read_format(&row)?.is_some()))
 }
 
 pub(super) async fn projected_usage(

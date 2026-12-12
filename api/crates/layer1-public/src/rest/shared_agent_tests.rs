@@ -444,6 +444,24 @@ async fn transcript_route_validates_queries_and_returns_source_continuations() {
     assert_eq!(page["next"]["turn"], 3);
     assert_eq!(page["next"]["after"], 4);
     assert_eq!(page["next"]["through"], page["through_seq"]);
+    use layer2_core::sandbox::store::{AgentLogStore, AgentStore};
+    let id = AgentId("agt_shared_read".into());
+    let mut agent = fixture.store.get_agent(&id).await.unwrap().unwrap();
+    fixture
+        .store
+        .append_agent_log(
+            &id,
+            "2026-09-05T00:00:01Z".into(),
+            AgentLogKind::ModeChanged {
+                mode: "later".into(),
+            },
+        )
+        .await
+        .unwrap();
+    let revision = agent.revision;
+    agent.revision += 1;
+    agent.conversation.last_seq += 1;
+    fixture.store.save_agent(revision, agent).await.unwrap();
     let (status, continuation) = json_response(
         &fixture.router,
         request(
@@ -455,7 +473,16 @@ async fn transcript_route_validates_queries_and_returns_source_continuations() {
         ),
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "an issued shared cursor survives an append"
+    );
+    assert_eq!(continuation["through_seq"], page["through_seq"]);
+    assert_eq!(
+        continuation["turns"][0]["messages"][1]["content"],
+        "Review complete"
+    );
     assert_eq!(
         continuation["turns"][0]["messages"]
             .as_array()

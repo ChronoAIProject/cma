@@ -153,18 +153,37 @@ impl AgentReadService {
         {
             return Ok(transcript);
         }
+        self.read_legacy_transcript(agent, agent.conversation.last_seq)
+            .await
+    }
+
+    pub(super) async fn read_legacy_transcript(
+        &self,
+        agent: &Agent,
+        through: u64,
+    ) -> Result<AgentTranscript, AgentReadError> {
         let (entries, bounded) = match self.store.agent_log_transcript(agent).await {
             Ok(Some(entries)) => (entries, true),
             Ok(None) => (self.complete_log(agent).await?, false),
             Err(error) => return Err(super::store_error(error)),
         };
-        match fold_agent_log(agent, &entries) {
-            Ok(projection) => Ok(projection.transcript),
-            Err(_error) if bounded => {
-                let complete = self.complete_log(agent).await?;
-                fold_agent_log(agent, &complete)
-                    .map(|projection| projection.transcript)
-                    .map_err(AgentReadError::Corrupt)
+        let project = |entries: &[AgentLogEntry]| -> Result<AgentTranscript, String> {
+            let verified = fold_agent_log(agent, entries)?;
+            if through == agent.conversation.last_seq {
+                return Ok(verified.transcript);
+            }
+            // The aggregate describes the current head. Validate it above before
+            // materializing the immutable prefix named by the earlier page.
+            let mut fold = crate::sandbox::AgentTranscriptFold::default();
+            for entry in entries.iter().take_while(|row| row.seq <= through) {
+                fold.push(agent, entry.clone())?;
+            }
+            fold.finish_prefix(agent, through)
+        };
+        match project(&entries) {
+            Ok(transcript) => Ok(transcript),
+            Err(_) if bounded => {
+                project(&self.complete_log(agent).await?).map_err(AgentReadError::Corrupt)
             }
             Err(error) => Err(AgentReadError::Corrupt(error)),
         }

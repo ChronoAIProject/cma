@@ -133,19 +133,7 @@ pub(in crate::store) async fn read_head(
     };
     let agent = crate::store::agents::read_agent(&row)?;
     if let Some(expected) = expected {
-        // A later committed append is valid; a reused ID or moved lineage
-        // cannot supply proof for the previously authorized projection.
-        if agent.id != expected.id
-            || agent.owner != expected.owner
-            || agent.sandbox_id != expected.sandbox_id
-            || agent.workspace_id != expected.workspace_id
-            || agent.worktree_id != expected.worktree_id
-            || agent.created_at != expected.created_at
-            || agent.creation_worktree_id() != expected.creation_worktree_id()
-            || agent.conversation.last_seq < expected.conversation.last_seq
-        {
-            return Err(SandboxStoreError::SequenceConflict);
-        }
+        validate_prefix(&agent, expected)?;
     }
     if crate::store::agent_log_segments::read_format(&row)?.is_some() {
         let segmented = crate::store::agent_log_segments::read_head(store, &row, session, true)
@@ -160,6 +148,26 @@ pub(in crate::store) async fn read_head(
     let trusted =
         super::super::agent_log_integrity::read::legacy_proof(store, &agent, &row, session).await?;
     Ok(Some((ReadHead::from_agent(&agent, trusted), agent)))
+}
+
+pub(in crate::store) fn validate_prefix(
+    agent: &Agent,
+    expected: &Agent,
+) -> Result<(), SandboxStoreError> {
+    // A later committed append is valid; a reused ID or moved lineage
+    // cannot supply proof for the previously authorized projection.
+    if agent.id != expected.id
+        || agent.owner != expected.owner
+        || agent.sandbox_id != expected.sandbox_id
+        || agent.workspace_id != expected.workspace_id
+        || agent.worktree_id != expected.worktree_id
+        || agent.created_at != expected.created_at
+        || agent.creation_worktree_id() != expected.creation_worktree_id()
+        || agent.conversation.last_seq < expected.conversation.last_seq
+    {
+        return Err(SandboxStoreError::SequenceConflict);
+    }
+    Ok(())
 }
 
 /// Baseline for paired fixtures; production always validates shared metadata.

@@ -260,3 +260,138 @@ async fn title_skips_setup_but_never_replaces_an_ineligible_first_task_turn() {
         db.drop().await.unwrap();
     }
 }
+
+#[tokio::test]
+#[ignore = "requires a disposable replica set"]
+async fn issued_transcript_cursor_reads_the_same_page_after_a_committed_append() {
+    let (_, db, store, agent, entries) = fixture(2, true).await;
+    let original = store
+        .agent_log_transcript_page(&agent, &first(4))
+        .await
+        .unwrap()
+        .unwrap();
+    let cursor = original.next.unwrap();
+    let before = store
+        .agent_log_transcript_page(&agent, &cursor)
+        .await
+        .unwrap()
+        .unwrap();
+    let kind = AgentLogKind::ModeChanged {
+        mode: "later".into(),
+    };
+    let publication = layer2_core::sandbox::store::AgentLogPublicationIdentity {
+        key: "transcript-page-append".into(),
+        fingerprint: segments::publication::request_digest(&kind)
+            .unwrap()
+            .bytes
+            .try_into()
+            .unwrap(),
+        appended_at: NOW.into(),
+    };
+    let appended = store
+        .append_agent_log_keyed(&agent.id, &publication, kind)
+        .await
+        .unwrap();
+    let row = store
+        .agents
+        .find_one(doc! {"_id":agent.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    let current = crate::store::agents::read_agent(&row).unwrap();
+    assert_eq!(current.conversation.last_seq, appended.seq);
+    let after = store
+        .agent_log_transcript_page(&current, &cursor)
+        .await
+        .expect("an issued cursor still reads the original transcript prefix")
+        .unwrap();
+    assert_eq!(before, after);
+    let mut next = Some(cursor);
+    let mut recovered = Vec::new();
+    while let Some(cursor) = next {
+        let page = store
+            .agent_log_transcript_page(&current, &cursor)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(page.transcript.through_seq, agent.conversation.last_seq);
+        for turn in page.transcript.turns {
+            recovered.extend(turn.messages);
+        }
+        next = page.next;
+    }
+    let expected = expected(&agent, &entries);
+    let messages = expected.turns[0]
+        .messages
+        .iter()
+        .filter(|msg| msg.sequence > 6)
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(recovered, messages);
+    assert_eq!(recovered.last().unwrap().content, "last answer");
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable replica set"]
+async fn delayed_page_keeps_active_outcome_and_excludes_later_metadata_and_answer() {
+    let mut kinds = vec![
+        AgentLogKind::ConversationOpened {
+            conversation_id: "native".into(),
+            runtime_generation: 1,
+        },
+        AgentLogKind::TurnStarted {
+            turn_sequence: 3,
+            origin_key: None,
+            model: None,
+        },
+        AgentLogKind::OwnerMessage {
+            content: "question".into(),
+        },
+        AgentLogKind::AgentMessage {
+            content: "retained".into(),
+        },
+    ];
+    let (before_db, before_store, active, _) = custom(kinds.clone(), 1, Some(3)).await;
+    let cursor = before_store
+        .agent_log_transcript_page(&active, &first(2))
+        .await
+        .unwrap()
+        .unwrap()
+        .next
+        .unwrap();
+    let expected = before_store
+        .agent_log_transcript_page(&active, &cursor)
+        .await
+        .unwrap()
+        .unwrap();
+    kinds.extend([
+        AgentLogKind::TurnMetadataSet {
+            turn_sequence: 3,
+            metadata: [("phase".into(), "later".into())].into(),
+        },
+        AgentLogKind::AgentMessage {
+            content: "final answer".into(),
+        },
+        AgentLogKind::TurnCompleted { turn_sequence: 3 },
+    ]);
+    let (db, store, completed, _) = custom(kinds, 1, None).await;
+    let page = store
+        .agent_log_transcript_page(&completed, &cursor)
+        .await
+        .expect("later completion preserves an issued active page")
+        .unwrap();
+    assert_eq!(page, expected);
+    let turn = &page.transcript.turns[0];
+    assert_eq!(turn.outcome, layer2_core::sandbox::AgentTurnOutcome::Active);
+    assert!(turn.metadata.is_empty());
+    assert_eq!(turn.agent_messages, ["retained"]);
+    assert!(page.next.is_none());
+    let latest = collect(&store, &completed, 2).await;
+    assert_eq!(
+        latest.turns[0].final_answer().unwrap().content,
+        "final answer"
+    );
+    before_db.drop().await.unwrap();
+    db.drop().await.unwrap();
+}

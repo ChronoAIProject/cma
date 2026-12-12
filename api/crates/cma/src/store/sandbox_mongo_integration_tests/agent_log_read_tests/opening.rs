@@ -342,3 +342,34 @@ async fn opening_excluded_cohort_adds_no_optional_log_or_index_reads() {
         .all(|row| row.get_str("find").ok() == Some(AGENTS)));
     fixture.cleanup().await;
 }
+
+#[tokio::test]
+#[ignore = "requires a disposable MongoDB replica set"]
+async fn indexed_transcript_cursor_excludes_a_later_queued_turn() {
+    let mut f = Fixture::new(8, 0, false).await;
+    let page = f
+        .store
+        .agent_log_transcript_page(&f.agent, &first(4))
+        .await
+        .unwrap()
+        .unwrap();
+    let mut messages = page.transcript.turns[0].messages.clone();
+    let mut next = page.next;
+    let original = f.expected();
+    f.append_turn(true).await;
+    while let Some(cursor) = next {
+        let page = f
+            .store
+            .agent_log_transcript_page(&f.agent, &cursor)
+            .await
+            .expect("an indexed continuation survives a new turn")
+            .unwrap();
+        assert_eq!(page.transcript.through_seq, original.through_seq);
+        assert_eq!(page.transcript.turns.len(), 1);
+        assert_eq!(page.transcript.turns[0].turn_sequence, 3);
+        messages.extend(page.transcript.turns.into_iter().next().unwrap().messages);
+        next = page.next;
+    }
+    assert_eq!(messages, original.turns[0].messages);
+    f.cleanup().await;
+}

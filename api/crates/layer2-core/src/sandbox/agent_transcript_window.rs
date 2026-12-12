@@ -13,6 +13,13 @@ pub struct AgentTranscriptWindow {
 
 impl AgentTranscriptWindow {
     pub fn header(&self, agent: &Agent) -> Result<AgentTranscriptTurn, String> {
+        self.header_at(agent, agent.conversation.last_seq)
+    }
+
+    pub fn header_at(&self, agent: &Agent, through: u64) -> Result<AgentTranscriptTurn, String> {
+        if through > agent.conversation.last_seq {
+            return Err("transcript window exceeds its verified source".into());
+        }
         let AgentLogKind::TurnStarted {
             turn_sequence,
             origin_key,
@@ -37,7 +44,7 @@ impl AgentTranscriptWindow {
         {
             if row.agent_id != agent.id
                 || row.seq == 0
-                || row.seq > agent.conversation.last_seq
+                || row.seq > through
                 || crate::seconds_from_rfc3339(&row.appended_at).is_none()
             {
                 return Err("transcript window source identity is invalid".into());
@@ -63,7 +70,7 @@ impl AgentTranscriptWindow {
         let end = self
             .terminal
             .as_ref()
-            .map_or(agent.conversation.last_seq.saturating_add(1), |row| row.seq);
+            .map_or(through.saturating_add(1), |row| row.seq);
         if end <= turn || self.owner.seq >= end {
             return Err("transcript window terminal sequence is invalid".into());
         }
@@ -131,7 +138,9 @@ impl AgentTranscriptWindow {
             }
             fold.finish(turn, outcome)?;
         } else {
-            if agent.conversation.active_turn != Some(turn) {
+            if through == agent.conversation.last_seq
+                && agent.conversation.active_turn != Some(turn)
+            {
                 return Err("transcript window active turn disagrees with Agent".into());
             }
             fold.finish_active()?;

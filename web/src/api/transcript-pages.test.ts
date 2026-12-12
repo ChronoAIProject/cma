@@ -1,6 +1,7 @@
 /** @vitest-environment node */
 import { expect, it } from 'vitest';
 import { ApiError } from '@cma/client';
+import { conversationFromTranscript } from '../agent/transcript';
 import { NOW, restTransport } from '../test/rest';
 import { createRestWebClient } from './rest';
 
@@ -32,6 +33,25 @@ it('hydrates the browser transcript through bounded pages inside a long turn', a
   expect(result.turns).toHaveLength(1);
   expect(result.turns[0]?.messages.map((m) => m.sequence)).toEqual([4, 35]);
   expect(result.turns[0]?.agentMessages).toEqual(['answer']);
+  const url = new URL(String(test.fetch.mock.calls[2]?.[0]), 'https://example.test');
+  expect(Object.fromEntries(url.searchParams)).toEqual({
+    turn: '3',
+    after: '34',
+    through: '40',
+    limit: '32',
+  });
+  const conversation = conversationFromTranscript(result);
+  expect(conversation.cursor).toBe(40);
+  expect(
+    conversation.messages.map(({ sequence, content, finalAnswer }) => [
+      sequence,
+      content,
+      finalAnswer,
+    ]),
+  ).toEqual([
+    [4, 'owner', undefined],
+    [35, 'answer', true],
+  ]);
   expect(test.fetch).toHaveBeenCalledTimes(3);
 });
 

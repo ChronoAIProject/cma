@@ -82,7 +82,7 @@ async fn legacy_transcript_pages_preserve_exact_serialization_and_shared_redacti
 }
 
 #[tokio::test]
-async fn transcript_pages_preserve_owner_capability_denial_and_reject_stale_continuations() {
+async fn transcript_pages_preserve_owner_capability_denial_and_reject_future_continuations() {
     let (store, _, _, _) = setup(Reply::Role(OrganizationRole::Viewer)).await;
     let agent = history(&store).await;
     let reads = service(store.clone());
@@ -97,7 +97,7 @@ async fn transcript_pages_preserve_owner_capability_denial_and_reject_stale_cont
     let mut stale = first(4);
     stale.turn = Some(3);
     stale.after = Some(4);
-    stale.through = Some(agent.conversation.last_seq - 1);
+    stale.through = Some(agent.conversation.last_seq + 1);
     assert!(reads
         .transcript_page(&context("owner").caller, &agent.id, &stale)
         .await
@@ -186,4 +186,40 @@ async fn certified_usage_serializes_identically_to_the_legacy_fold_across_genera
             serde_json::to_vec(&legacy).unwrap()
         );
     }
+}
+
+#[tokio::test]
+async fn delayed_owner_cursor_recovers_the_original_messages_after_the_history_advances() {
+    let (store, _, access, _) = setup(Reply::Role(OrganizationRole::Viewer)).await;
+    let agent = history(&store).await;
+    let reads = service(store.clone()).with_resource_access(Arc::new(access));
+    let owner = context("owner");
+    let first = reads
+        .transcript_page_authorized(&owner, None, &agent.id, &first(2))
+        .await
+        .unwrap();
+    let cursor = first.next.unwrap();
+    let original = reads
+        .transcript_page_authorized(&owner, None, &agent.id, &cursor)
+        .await
+        .unwrap();
+    store
+        .append_agent_log(
+            &agent.id,
+            NOW.into(),
+            AgentLogKind::ModeChanged {
+                mode: "updated".into(),
+            },
+        )
+        .await
+        .unwrap();
+    let mut advanced = agent.clone();
+    advanced.revision += 1;
+    advanced.conversation.last_seq += 1;
+    store.save_agent(agent.revision, advanced).await.unwrap();
+    let delayed = reads
+        .transcript_page_authorized(&owner, None, &agent.id, &cursor)
+        .await
+        .expect("a delayed reader can finish the original transcript");
+    assert_eq!(delayed, original);
 }

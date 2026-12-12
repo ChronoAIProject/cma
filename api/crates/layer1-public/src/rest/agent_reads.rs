@@ -126,7 +126,7 @@ pub(crate) async fn events(
         ("limit" = Option<u16>, Query, description = "Source rows per page (1..32). Omit all query parameters for complete legacy-compatible output."),
         ("turn" = Option<u64>, Query, description = "Continuation turn from next."),
         ("after" = Option<u64>, Query, description = "Continuation source sequence from next."),
-        ("through" = Option<u64>, Query, description = "Fixed source high-water mark from next. Changed histories require a fresh first page.")
+        ("through" = Option<u64>, Query, description = "Fixed source high-water mark from next. Later appends are visible on a fresh first page.")
     ),
     responses((status = 200, body = AgentTranscriptView),
         (status = 409, description = "The personal Agent's Sandbox is missing", body = crate::rest::ProblemDocument, content_type = "application/problem+json"))

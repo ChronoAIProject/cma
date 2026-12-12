@@ -90,3 +90,60 @@ async fn cursor_pages_keep_semantics_and_idle_authority_has_no_history_growth() 
         f.client.database(&f.name).drop().await.unwrap();
     }
 }
+
+#[tokio::test]
+#[ignore = "requires a disposable replica set"]
+async fn unprepared_owner_reads_the_whole_retained_transcript_after_an_append() {
+    use layer2_core::sandbox::store::AgentLogStore;
+    let f = Fixture::semantic_messages(40).await;
+    let owner = context(f.agent.owner.clone());
+    let reads = f.reads(false);
+    let first = AgentTranscriptPageRequest {
+        turn: None,
+        after: None,
+        through: None,
+        limit: 32,
+    };
+    let original = reads
+        .transcript_authorized(&owner, None, &f.agent.id)
+        .await
+        .unwrap();
+    let page = reads
+        .transcript_page_authorized(&owner, None, &f.agent.id, &first)
+        .await
+        .unwrap();
+    let cursor = page.next.unwrap();
+    let mut messages = page.transcript.turns[0].messages.clone();
+    f.store
+        .append_agent_log(
+            &f.agent.id,
+            NOW.into(),
+            AgentLogKind::AgentMessage {
+                content: "later output".into(),
+            },
+        )
+        .await
+        .unwrap();
+    let page = reads
+        .transcript_page_authorized(&owner, None, &f.agent.id, &cursor)
+        .await
+        .expect("the authorized legacy reader returns the missing history");
+    messages.extend(page.transcript.turns[0].messages.iter().cloned());
+    assert_eq!(page.transcript.through_seq, 40);
+    assert!(page.next.is_none());
+    assert_eq!(messages, original.turns[0].messages);
+    assert_eq!(messages.last().unwrap().sequence, 40);
+    assert_eq!(
+        reads
+            .transcript_authorized(&owner, None, &f.agent.id)
+            .await
+            .unwrap()
+            .turns[0]
+            .messages
+            .last()
+            .unwrap()
+            .content,
+        "later output"
+    );
+    f.close().await;
+}
