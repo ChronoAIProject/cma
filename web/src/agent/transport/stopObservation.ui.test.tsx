@@ -3,10 +3,13 @@ import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-li
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
 import { AgentSurface } from '../AgentSurface';
+import { useAgentDraft } from '../draft';
+import { connectionClient } from '../../connections/client';
+import { deferred } from './load.test.fixture';
 import { useAgentController } from '../controller';
 import { CmaClientProvider } from '../../api/context';
 import { binding, harness, item, json, page } from './controller.fixture';
-import { commandStatus, observation } from './controls.fixture';
+import { commandStatus, controlReceipt, observation } from './controls.fixture';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -270,3 +273,91 @@ it('honors Retry-After when an explicit Stop history check is throttled', async 
   expect(h.control).toHaveBeenCalledOnce();
   view.unmount();
 });
+
+it.each(['live replay', 'Check status'] as const)(
+  'keeps a pending Stop and the next draft until delayed terminal history arrives via %s',
+  async (path) => {
+    sessionStorage.clear();
+    vi.mocked(connectionClient.check).mockResolvedValue({
+      owner: 'alice',
+      ready: true,
+      checked_at: '2026-09-16T00:00:00Z',
+      services: [],
+    });
+    const h = harness();
+    function View() {
+      const controller = useAgentController(h.client, 'agt_1', { viewerId: 'alice' });
+      const draft = useAgentDraft(h.client, 'alice', 'agt_1');
+      return (
+        <CmaClientProvider client={h.client}>
+          <AgentSurface
+            agentId="agt_1"
+            viewerId="alice"
+            controller={controller}
+            draft={draft}
+            accessAuthorized
+            lifecycleClient={h.client}
+            onNavigate={vi.fn()}
+          />
+        </CmaClientProvider>
+      );
+    }
+    const view = render(<View />);
+    await waitFor(() => expect(h.streaming).toBe(true));
+    const field = screen.getByRole('textbox', { name: 'Message' });
+    vi.useFakeTimers();
+    const started = item(1, { type: 'turn_started', turn_sequence: 1 }, binding);
+    h.snapshot.mockImplementation(async () => json(page([started], 1)));
+    h.control.mockImplementation(async (responseId, init) =>
+      json(
+        {
+          ...controlReceipt(responseId, JSON.parse(String(init?.body))),
+          control: commandStatus(null),
+        },
+        202,
+      ),
+    );
+    h.command.mockReturnValue(deferred<Response>().promise);
+    await act(async () => h.durable(1, started.kind, binding));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Stop response' })));
+    const draft = 'Send once after the current turn ends';
+    fireEvent.change(field, { target: { value: draft } });
+    const snapshots = h.snapshot.mock.calls.length;
+    const streams = () =>
+      h.fetch.mock.calls.filter(([url]) => String(url).includes('/events?')).length;
+    const check = async () =>
+      act(async () => fireEvent.click(screen.getByRole('button', { name: 'Check status' })));
+    const send = () => screen.queryByRole('button', { name: 'Send message' });
+
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(send()).toBeNull();
+    expect(streams()).toBe(1);
+    expect(h.snapshot).toHaveBeenCalledTimes(snapshots);
+    if (path === 'Check status') {
+      await check();
+      expect(send()).toBeNull();
+      expect(h.snapshot).toHaveBeenCalledTimes(snapshots + 1);
+    }
+    await act(() => vi.advanceTimersByTimeAsync(78_000));
+    expect(send()).toBeNull();
+    expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue(draft);
+    const terminal = { type: 'turn_cancelled', turn_sequence: 1 } as const;
+    if (path === 'Check status') {
+      h.snapshot.mockImplementation(async () => json(page([started, item(2, terminal)], 2)));
+      await check();
+      expect(h.snapshot).toHaveBeenCalledTimes(snapshots + 2);
+    } else {
+      await act(async () => h.durable(2, terminal));
+      expect(streams()).toBe(1);
+      expect(h.snapshot).toHaveBeenCalledTimes(snapshots);
+    }
+    expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue(draft);
+    expect(send()).toBeEnabled();
+    expect(h.post).not.toHaveBeenCalled();
+    await act(async () => fireEvent.click(send()!));
+    expect(h.post).toHaveBeenCalledOnce();
+    expect(JSON.parse(String(h.post.mock.calls[0]![0]?.body)).input).toBe(draft);
+    expect(h.control).toHaveBeenCalledOnce();
+    view.unmount();
+  },
+);
