@@ -85,7 +85,7 @@ fn attachment_refusal(error: AdapterError) -> SandboxStoreError {
 
 pub(super) enum AttachmentFailure {
     Store(SandboxStoreError),
-    InspectionUnavailable(SandboxStoreError),
+    RetryAttachment(SandboxStoreError),
 }
 
 impl From<SandboxStoreError> for AttachmentFailure {
@@ -97,9 +97,7 @@ impl From<SandboxStoreError> for AttachmentFailure {
 impl From<AttachmentFailure> for SandboxStoreError {
     fn from(error: AttachmentFailure) -> Self {
         match error {
-            AttachmentFailure::Store(error) | AttachmentFailure::InspectionUnavailable(error) => {
-                error
-            }
+            AttachmentFailure::Store(error) | AttachmentFailure::RetryAttachment(error) => error,
         }
     }
 }
@@ -225,7 +223,7 @@ impl super::AgentWorker {
             .await
             .map_err(|error| {
                 if matches!(error, AdapterError::Unavailable(_)) {
-                    AttachmentFailure::InspectionUnavailable(attachment_refusal(error))
+                    AttachmentFailure::RetryAttachment(attachment_refusal(error))
                 } else {
                     AttachmentFailure::Store(attachment_refusal(error))
                 }
@@ -276,7 +274,14 @@ impl super::AgentWorker {
             .map_err(|_| {
                 SandboxStoreError::Unavailable("Startup conversation reattachment timed out".into())
             })?
-            .map_err(|error| attachment_refusal(error).into())
+            .map_err(|error| match error {
+                // A refusal belongs to this retained conversation. Preserve the
+                // sweep's shared backoff for store and dependency failures.
+                AdapterError::Rejected(_) => {
+                    AttachmentFailure::RetryAttachment(attachment_refusal(error))
+                }
+                _ => attachment_refusal(error).into(),
+            })
     }
 }
 
