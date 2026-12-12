@@ -1,4 +1,8 @@
 use super::*;
+use futures_util::{
+    future::{BoxFuture, Shared},
+    poll, FutureExt,
+};
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 use tokio::sync::{Notify, Semaphore};
 
@@ -37,6 +41,94 @@ fn counting_sender(writes: &Arc<AtomicUsize>) -> ConversationInputSender {
         writes.fetch_add(1, Ordering::AcqRel);
         async { Ok(()) }
     })
+}
+
+struct Login(Shared<BoxFuture<'static, ()>>);
+
+#[async_trait::async_trait]
+impl ConversationInputGuard for Login {
+    async fn check(&self) -> crate::Result<()> {
+        self.0.clone().await;
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl ConversationSettingsSupport for Login {
+    fn input_readiness(&self) -> Option<&dyn ConversationInputGuard> {
+        Some(self)
+    }
+
+    async fn system_prompt_supported(&self) -> bool {
+        false
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn login_deadline_holds_when_another_reader_completes_login_before_sender_resumes() {
+    for elapsed in [1999, 2000, 2100] {
+        for busy in [false, true] {
+            tokio::spawn(async move {
+                let (login, reply) = oneshot::channel::<()>();
+                let ready = Arc::new(Login(async move { reply.await.unwrap() }.boxed().shared()));
+                let writes = Arc::new(AtomicUsize::new(0));
+                let sender = counting_sender(&writes).with_settings_support(ready.clone());
+                let mut send = Box::pin(sender.send_classified(ConversationInput::Prompt(vec![])));
+                assert!(poll!(&mut send).is_pending());
+                sender.send(ConversationInput::Cancel).await.unwrap();
+                tokio::time::advance(Duration::from_millis(elapsed)).await;
+                login.send(()).unwrap();
+                ready.check().await.unwrap();
+                if busy {
+                    // Force a yield before the sender can poll its receipt timer.
+                    while poll!(Box::pin(tokio::task::consume_budget())).is_ready() {}
+                }
+                let outcome = send.await;
+                if elapsed < 2000 {
+                    assert!(matches!(outcome, ConversationSendOutcome::WriteConfirmed));
+                    assert_eq!(writes.load(Ordering::Acquire), 2);
+                } else {
+                    assert!(matches!(
+                        outcome,
+                        ConversationSendOutcome::PreWriteFailure(
+                            AdapterError::InputAuthorityUnavailable(_)
+                        )
+                    ));
+                    assert_eq!(writes.load(Ordering::Acquire), 1);
+                    sender
+                        .send(ConversationInput::Prompt(vec![]))
+                        .await
+                        .unwrap();
+                    assert_eq!(writes.load(Ordering::Acquire), 2);
+                }
+            })
+            .await
+            .unwrap();
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn guard_deadline_unblocks_stop_even_if_sender_has_not_resumed() {
+    for release in [true, false] {
+        let guard = Guard::new(true, 0);
+        let writes = Arc::new(AtomicUsize::new(0));
+        let sender = counting_sender(&writes);
+        let mut send =
+            Box::pin(sender.send_guarded(ConversationInput::Prompt(vec![]), guard.clone()));
+        assert!(poll!(&mut send).is_pending());
+        guard.entered.notified().await;
+        tokio::time::advance(Duration::from_millis(2100)).await;
+        if release {
+            guard.release.add_permits(1);
+        }
+        sender.send(ConversationInput::Cancel).await.unwrap();
+        assert_eq!(writes.load(Ordering::Acquire), 1);
+        assert!(matches!(
+            send.await,
+            ConversationSendOutcome::PreWriteFailure(_)
+        ));
+    }
 }
 
 #[tokio::test]

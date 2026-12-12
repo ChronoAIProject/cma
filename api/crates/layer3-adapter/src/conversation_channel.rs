@@ -6,6 +6,7 @@ use std::sync::{
 use std::time::Duration;
 
 use tokio::sync::{mpsc, oneshot, watch};
+use tokio::time::Instant;
 
 use crate::ingress_budget::{observation::DeliveryWatchReceiver, DeliveryObservation};
 use crate::{AdapterError, ConversationInput};
@@ -20,6 +21,7 @@ const CONTEXT_DELIVERY_LIMIT: Duration = Duration::from_secs(120);
 struct PendingInput {
     input: ConversationInput,
     guard: Option<Arc<dyn ConversationInputGuard>>,
+    expires_at: Instant,
     state: Arc<AtomicU8>,
     delivered: oneshot::Sender<ConversationSendOutcome>,
 }
@@ -27,6 +29,43 @@ struct PendingInput {
 const PENDING: u8 = 0;
 const WRITING: u8 = 1;
 const CANCELLED: u8 = 2;
+const DELIVERY_EXPIRED: &str = "the conversation input task did not deliver the operation";
+
+fn delivery_deadline(input: &ConversationInput) -> Duration {
+    use ConversationInput::{Configure, RefreshContext, Steer};
+    match input {
+        Configure { .. } | RefreshContext { .. } | Steer(_) => Duration::from_secs(15),
+        _ => DELIVERY_DEADLINE,
+    }
+}
+
+// A sender may be suspended past its deadline. The ordered writer must release
+// a waiting guard independently and check the time again just before writing.
+async fn begin_write<T, E>(
+    delivered: &mut oneshot::Sender<T>,
+    state: &AtomicU8,
+    expires_at: Instant,
+    check: Option<impl Future<Output = Result<(), E>>>,
+    expired: impl FnOnce() -> E,
+) -> Result<bool, E> {
+    if delivered.is_closed() || state.load(Ordering::Acquire) == CANCELLED {
+        return Ok(false);
+    }
+    if let Some(check) = check {
+        tokio::select! {
+            biased;
+            _ = delivered.closed() => return Ok(false),
+            _ = tokio::time::sleep_until(expires_at) => return Err(expired()),
+            checked = check => checked?,
+        }
+    }
+    if Instant::now() >= expires_at {
+        return Err(expired());
+    }
+    Ok(state
+        .compare_exchange(PENDING, WRITING, Ordering::AcqRel, Ordering::Acquire)
+        .is_ok())
+}
 
 /// Recheck held authority after queueing, immediately before the ordered writer
 /// invokes its runtime handler. Implementations must not renew expired evidence
@@ -137,48 +176,33 @@ impl ConversationInputSender {
         F: FnMut(ConversationInput) -> Fut + Send + 'static,
         Fut: Future<Output = crate::Result<()>> + Send + 'static,
     {
+        use ConversationInput::{Configure, Prompt, RecoverablePrompt, RefreshContext, Steer};
         let (inner, mut pending) = mpsc::channel::<PendingInput>(capacity);
         let task = tokio::spawn(async move {
-            while let Some(PendingInput {
-                input,
-                guard,
-                state,
-                mut delivered,
-            }) = pending.recv().await
-            {
-                if delivered.is_closed() || state.load(Ordering::Acquire) == CANCELLED {
-                    continue;
-                }
-                if let Some(guard) = guard {
-                    let checked = tokio::select! {
-                        biased;
-                        _ = delivered.closed() => continue,
-                        checked = guard.check() => checked,
-                    };
-                    if let Err(error) = checked {
-                        let _ = delivered.send(ConversationSendOutcome::PreWriteFailure(error));
+            while let Some(mut request) = pending.recv().await {
+                match begin_write(
+                    &mut request.delivered,
+                    &request.state,
+                    request.expires_at,
+                    request.guard.as_ref().map(|guard| guard.check()),
+                    || AdapterError::Unavailable(DELIVERY_EXPIRED.into()),
+                )
+                .await
+                {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(error) => {
+                        let _ = request
+                            .delivered
+                            .send(ConversationSendOutcome::PreWriteFailure(error));
                         continue;
                     }
                 }
-                // Cancellation wins only while no handler can have run. This
-                // CAS makes a timeout/refusal safe even after queue admission.
-                if state
-                    .compare_exchange(PENDING, WRITING, Ordering::AcqRel, Ordering::Acquire)
-                    .is_err()
-                {
-                    continue;
-                }
-                let configuring = matches!(
-                    input,
-                    ConversationInput::Configure { .. }
-                        | ConversationInput::RefreshContext { .. }
-                        | ConversationInput::Steer(_)
-                );
-                let refreshing = matches!(input, ConversationInput::RefreshContext { .. });
-                let prompt = matches!(
-                    input,
-                    ConversationInput::Prompt(_) | ConversationInput::RecoverablePrompt { .. }
-                );
+                let input = request.input;
+                let configuring =
+                    matches!(input, Configure { .. } | RefreshContext { .. } | Steer(_));
+                let refreshing = matches!(input, RefreshContext { .. });
+                let prompt = matches!(input, Prompt(_) | RecoverablePrompt { .. });
                 let result = handler(input).await;
                 // These handlers reserve Unsupported for a definitive refusal
                 // before any runtime mutation; later failures are ambiguous.
@@ -194,7 +218,7 @@ impl ConversationInputSender {
                     Ok(()) => ConversationSendOutcome::WriteConfirmed,
                     Err(error) => ConversationSendOutcome::Ambiguous(error),
                 };
-                let _ = delivered.send(outcome);
+                let _ = request.delivered.send(outcome);
                 if failed {
                     pending.close();
                     break;
@@ -259,16 +283,7 @@ impl ConversationInputSender {
 
     /// Distinguish refusal before handler invocation from uncertain delivery.
     pub async fn send_classified(&self, input: ConversationInput) -> ConversationSendOutcome {
-        let deadline = if matches!(
-            input,
-            ConversationInput::Configure { .. }
-                | ConversationInput::RefreshContext { .. }
-                | ConversationInput::Steer(_)
-        ) {
-            Duration::from_secs(15)
-        } else {
-            DELIVERY_DEADLINE
-        };
+        let deadline = delivery_deadline(&input);
         self.send_with_deadline(input, None, deadline).await
     }
 
@@ -277,16 +292,7 @@ impl ConversationInputSender {
         input: ConversationInput,
         guard: Arc<dyn ConversationInputGuard>,
     ) -> ConversationSendOutcome {
-        let deadline = if matches!(
-            input,
-            ConversationInput::Configure { .. }
-                | ConversationInput::RefreshContext { .. }
-                | ConversationInput::Steer(_)
-        ) {
-            Duration::from_secs(15)
-        } else {
-            DELIVERY_DEADLINE
-        };
+        let deadline = delivery_deadline(&input);
         self.send_with_deadline(input, Some(guard), deadline).await
     }
 
@@ -296,53 +302,47 @@ impl ConversationInputSender {
         guard: Option<Arc<dyn ConversationInputGuard>>,
         deadline: Duration,
     ) -> ConversationSendOutcome {
-        let started = tokio::time::Instant::now();
+        use ConversationSendOutcome::PreWriteFailure;
+        let started = Instant::now();
+        let expires_at = started + deadline;
         let refreshing = matches!(input, ConversationInput::RefreshContext { .. });
-        if !matches!(input, ConversationInput::Cancel) {
-            if let Some(ready) = self
-                .settings_support
-                .as_ref()
-                .and_then(|s| s.input_readiness())
-            {
-                match tokio::time::timeout_at(started + deadline, ready.check()).await {
-                    Ok(Ok(())) => {}
-                    Ok(Err(error)) => return ConversationSendOutcome::PreWriteFailure(error),
-                    Err(_) => {
-                        return ConversationSendOutcome::PreWriteFailure(
-                            AdapterError::InputAuthorityUnavailable(
-                                "conversation authorization is pending".into(),
-                            ),
-                        )
+        let mut observation = DeliveryObservation::default();
+        if let Some(support) = self
+            .settings_support
+            .as_ref()
+            .filter(|_| !matches!(input, ConversationInput::Cancel))
+        {
+            if let Some(ready) = support.input_readiness() {
+                // timeout_at polls readiness first, even on a late wakeup.
+                match tokio::time::timeout_at(expires_at, ready.check()).await {
+                    Ok(Ok(())) if Instant::now() < expires_at => {}
+                    Ok(Err(error)) => return PreWriteFailure(error),
+                    Ok(Ok(())) | Err(_) => {
+                        return PreWriteFailure(AdapterError::InputAuthorityUnavailable(
+                            "conversation authorization is pending".into(),
+                        ))
+                    }
+                }
+            }
+            // The observer can wait behind runtime IO. Bound it before enqueue.
+            if matches!(input, ConversationInput::Configure { .. }) || refreshing {
+                match tokio::time::timeout_at(expires_at, support.delivery_observation()).await {
+                    Ok(value) if Instant::now() < expires_at => observation = value,
+                    Ok(_) | Err(_) => {
+                        return PreWriteFailure(AdapterError::Unavailable(
+                            "conversation delivery observation timed out".into(),
+                        ))
                     }
                 }
             }
         }
-        let observation = async {
-            if matches!(input, ConversationInput::Configure { .. }) || refreshing {
-                match &self.settings_support {
-                    Some(support) => support.delivery_observation().await,
-                    None => DeliveryObservation::default(),
-                }
-            } else {
-                DeliveryObservation::default()
-            }
-        };
-        // A reliable-output observer can wait behind an inbound runtime request
-        // doing socket or credential IO. Bound that wait before queue admission.
-        let DeliveryObservation { progress, history } =
-            match tokio::time::timeout_at(started + deadline, observation).await {
-                Ok(observation) => observation,
-                Err(_) => {
-                    return ConversationSendOutcome::PreWriteFailure(AdapterError::Unavailable(
-                        "conversation delivery observation timed out".into(),
-                    ));
-                }
-            };
+        let DeliveryObservation { progress, history } = observation;
         let (delivered, receipt) = oneshot::channel();
         let state = Arc::new(AtomicU8::new(PENDING));
         if let Err(error) = self.inner.try_send(PendingInput {
             input,
             guard,
+            expires_at,
             state: state.clone(),
             delivered,
         }) {
@@ -354,7 +354,7 @@ impl ConversationInputSender {
                     AdapterError::Unavailable("the conversation input task has ended".into())
                 }
             };
-            return ConversationSendOutcome::PreWriteFailure(error);
+            return PreWriteFailure(error);
         }
 
         // Once handler invocation starts, cancellation is ambiguous and retires
@@ -428,7 +428,7 @@ where
                 return Err("the conversation input task exceeded its delivery limit");
             }
             _ = &mut idle => {
-                return Err("the conversation input task did not deliver the operation");
+                return Err(DELIVERY_EXPIRED);
             }
             changed = async {
                 match progress.as_mut() {

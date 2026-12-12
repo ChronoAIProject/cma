@@ -36,6 +36,7 @@ pub struct AdmittedConversationInputReceiver {
 struct AdmittedInput {
     input: Option<OwnedWork<ConversationInput>>,
     guard: Option<Arc<dyn ConversationInputGuard>>,
+    expires_at: Instant,
     state: SharedOwned<AtomicU8>,
     delivered: Option<oneshot::Sender<AdmittedConversationSendOutcome>>,
     _storage: IngressWorkScope,
@@ -192,11 +193,7 @@ impl AdmittedConversationInputSender {
         }
         let refreshing = matches!(&*input, ConversationInput::RefreshContext { .. });
         let observe = refreshing || matches!(&*input, ConversationInput::Configure { .. });
-        let deadline = if observe || matches!(&*input, ConversationInput::Steer(_)) {
-            Duration::from_secs(15)
-        } else {
-            DELIVERY_DEADLINE
-        };
+        let deadline = delivery_deadline(&input);
         let class = if matches!(
             &*input,
             ConversationInput::PermissionAnswer { .. } | ConversationInput::Cancel
@@ -224,15 +221,16 @@ impl AdmittedConversationInputSender {
             receiver,
             _storage: storage.clone(),
         };
+        let started = Instant::now();
         let pending = AdmittedInput {
             _input_storage: input.work_scope().expect("validated input ownership"),
             input: Some(input),
             guard,
+            expires_at: started + deadline,
             state: state.clone(),
             delivered: Some(delivered),
             _storage: storage,
         };
-        let started = tokio::time::Instant::now();
         let progress = observe
             .then(|| {
                 self.progress
