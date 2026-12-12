@@ -101,13 +101,20 @@ impl GitRunner {
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_ATTR_NOSYSTEM", "1")
             .env("GIT_ASKPASS", "/bin/false");
+        let mut config = Vec::with_capacity(3);
         if self.allow_local_sources {
+            config.push(("protocol.file.allow", "always"));
+        }
+        // Source preparation must finish its maintenance before setup takes its process census.
+        config.extend([
+            ("gc.autoDetach", "false"),
+            ("maintenance.autoDetach", "false"),
+        ]);
+        command.env("GIT_CONFIG_COUNT", config.len().to_string());
+        for (index, (key, value)) in config.into_iter().enumerate() {
             command
-                .env("GIT_CONFIG_COUNT", "1")
-                .env("GIT_CONFIG_KEY_0", "protocol.file.allow")
-                .env("GIT_CONFIG_VALUE_0", "always");
-        } else {
-            command.env("GIT_CONFIG_COUNT", "0");
+                .env(format!("GIT_CONFIG_KEY_{index}"), key)
+                .env(format!("GIT_CONFIG_VALUE_{index}"), value);
         }
         #[cfg(unix)]
         unsafe {
