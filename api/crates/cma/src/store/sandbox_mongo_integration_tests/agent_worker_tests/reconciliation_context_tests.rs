@@ -25,6 +25,7 @@ mod validation_reuse_tests;
 #[derive(Default)]
 struct ReconnectAdapter {
     streams: Mutex<Vec<tokio::sync::mpsc::Sender<layer3_adapter::ConversationUpdate>>>,
+    fail_once: Mutex<Option<(String, layer3_adapter::AdapterError)>>,
 }
 
 #[async_trait::async_trait]
@@ -84,6 +85,14 @@ impl layer3_adapter::SandboxAdapter for ReconnectAdapter {
             request.resume_conversation.as_deref(),
             Some(conversation_id)
         );
+        if let Some((_, error)) = self
+            .fail_once
+            .lock()
+            .unwrap()
+            .take_if(|(runtime, _)| runtime.as_str() == handle.as_str())
+        {
+            return Err(error);
+        }
         self.streams.lock().unwrap().push(updates);
         Ok(layer3_adapter::ConversationChannel {
             input: ConversationInputSender::spawn(1, |_| async { Ok(()) }),

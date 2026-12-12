@@ -7,6 +7,131 @@ use tokio::sync::Notify;
 #[path = "owner_page_tests.rs"]
 mod owner_page;
 
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn rejected_reconnect_does_not_block_a_later_requested_attachment() {
+    use crate::sandbox::binding_lifecycle_test_support::OnDemandAttachments;
+    use crate::store::agent_failure_pacing::ConnectionRetryAdmission;
+    use layer2_core::sandbox::store::AgentConnectionRecoveryCandidate;
+    use layer2_core::sandbox::{AgentRuntimeRegistry, AgentRuntimeTarget};
+
+    let (client, name) = database("reconnect_refusal").await;
+    let fixture = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let blocked = retained_connection_agent(&fixture, "001_blocked", AgentStatus::Working).await;
+    let ready = retained_connection_agent(&fixture, "002_idle", AgentStatus::Ready).await;
+    let (store, owner) = manager(&fixture, "reconnect-owner").await;
+    let registry = Arc::new(LiveAgentRegistry::default());
+    registry.install_ownership(owner.clone());
+    let adapter = Arc::new(ReconnectAdapter::default());
+    let runtime = format!("runtime-{}", blocked.sandbox_id);
+    *adapter.fail_once.lock().unwrap() = Some((
+        runtime.clone(),
+        layer3_adapter::AdapterError::Rejected("retained tool authority refused".into()),
+    ));
+    let demand = Arc::new(OnDemandAttachments::new(Arc::new(Notify::new())));
+    let mut config = AgentWorkerConfig::new("reconcile-ownership", "reconcile-ownership")
+        .with_ownership(Some(owner.clone()))
+        .with_lazy_idle_attachments(demand.clone());
+    config.retry_delay = Duration::from_secs(60);
+    let worker = AgentWorker::new(
+        AgentWorkerDependencies {
+            store: store.clone(),
+            adapter: adapter.clone(),
+            skills: Arc::new(EmptyAgentSkillResolver),
+            updates: DurableAgentUpdateRecorder::new(store.clone()),
+            operations: AgentOperationService::new(store.clone(), registry.clone()),
+            registry: registry.clone(),
+        },
+        config,
+    );
+    let connections = worker.scoped_connections(store.clone());
+    let buckets: Vec<_> = (0..layer2_core::SHARD_BUCKET_COUNT).collect();
+    let scope = WorkScope {
+        member_instance_id: "reconnect-owner",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
+    let target = AgentRuntimeTarget {
+        agent_id: ready.id.clone(),
+        conversation_id: ready.conversation.conversation_id.clone().unwrap(),
+        runtime_generation: ready.conversation.runtime_generation.unwrap(),
+    };
+    let authority = owner.acquire(&ready.id).await.unwrap().unwrap();
+    authority
+        .run(registry.recover_missing_attachment(&target))
+        .await
+        .unwrap();
+    assert!(demand.is_requested(&ready.id));
+    let mut sweep = ConnectionSweep::default();
+    for _ in 0..2 {
+        if connections
+            .reconcile_slice_in(&scope, SystemTime::now(), &mut sweep)
+            .await
+            .unwrap()
+        {
+            break;
+        }
+    }
+    assert!(adapter.fail_once.lock().unwrap().is_none());
+    assert_recording(&registry, &ready);
+    assert!(records_under(&registry, &ready, &authority.token));
+    assert!(!demand.is_requested(&ready.id));
+    let candidate = AgentConnectionRecoveryCandidate::from_agent(&blocked).unwrap();
+    assert!(matches!(
+        store
+            .admit_connection_retry(&candidate, SystemTime::now())
+            .await
+            .unwrap(),
+        ConnectionRetryAdmission::Held
+    ));
+    assert_eq!(
+        connections
+            .reconcile_in(&scope, SystemTime::now())
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(adapter.streams.lock().unwrap().len(), 1);
+    // A new admission invalidates the failed observation without waiting for
+    // the retry deadline or replacing the other Agent's existing receiver.
+    fixture
+        .agents
+        .update_one(
+            doc! {"_id": blocked.id.as_str()},
+            doc! {"$inc": {"agent_command_admission_fence": 1_i64}},
+        )
+        .await
+        .unwrap();
+    *adapter.fail_once.lock().unwrap() = Some((
+        runtime,
+        layer3_adapter::AdapterError::Unavailable("tool store unavailable".into()),
+    ));
+    assert!(matches!(
+        connections.reconcile_in(&scope, SystemTime::now()).await,
+        Err(layer2_core::sandbox::store::SandboxStoreError::Unavailable(
+            _
+        ))
+    ));
+    assert_eq!(
+        connections
+            .reconcile_in(&scope, SystemTime::now())
+            .await
+            .unwrap(),
+        1
+    );
+    assert_recording(&registry, &blocked);
+    assert!(records_under(&registry, &ready, &authority.token));
+    assert_eq!(adapter.streams.lock().unwrap().len(), 2);
+    for agent in [&blocked, &ready] {
+        assert_eq!(
+            fixture.get_agent(&agent.id).await.unwrap().as_ref(),
+            Some(agent)
+        );
+    }
+    client.database(&name).drop().await.unwrap();
+}
+
 #[derive(Default)]
 struct PrefixProbe {
     visits: AtomicU64,
