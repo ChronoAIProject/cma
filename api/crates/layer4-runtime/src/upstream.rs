@@ -18,6 +18,8 @@ pub(crate) mod github_scope;
 mod github_write;
 #[path = "upstream_headers.rs"]
 mod headers;
+#[path = "upstream_transport.rs"]
+mod transport;
 pub(crate) use headers::{copy_request_headers, copy_response_headers, encoded, headers_contain};
 
 const MAX_REQUEST_BYTES: usize = 16 * 1024 * 1024;
@@ -415,12 +417,8 @@ async fn forward(State(state): State<ProxyState>, request: Request) -> Response 
         return unusable_credential(error);
     }
     *outbound.body_mut() = Some(body.to_vec().into());
-    let response = match state.client.execute(outbound).await {
-        Ok(response) => response,
-        Err(error) => {
-            tracing::warn!(error = %error.without_url(), "credential proxy upstream request failed");
-            return (StatusCode::BAD_GATEWAY, "upstream request failed").into_response();
-        }
+    let Some(response) = transport::execute(&state, outbound, body.len(), received_at).await else {
+        return (StatusCode::BAD_GATEWAY, "upstream request failed").into_response();
     };
     if encoded(response.headers())
         || headers_contain(response.headers(), credential.value.as_bytes())
