@@ -62,7 +62,7 @@ impl AgentCommandWorker {
                 .into_iter()
                 .map(|command| ScheduledAgentCommand {
                     turn_wait_agent: (command.work.dispatch.is_none()
-                        && (command.receipt.envelope.is_ordinary_append()
+                        && (command.receipt.envelope.is_interactive_followup()
                             || command.receipt.envelope.is_first_message()
                             || command.receipt.envelope.command == AgentCommand::Interrupt))
                         .then(|| command.receipt.envelope.agent_id.clone()),

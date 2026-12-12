@@ -99,11 +99,11 @@ fn inspect_lineage_target(
             agent_status = ?agent.status, sandbox_status = ?sandbox.status,
             error_kind = "agent_not_ready", "Queued command is waiting for its Agent");
     }
-    // Ordinary appends behind a live turn or an unsettled first message need
+    // Follow-up messages behind a live turn or an unsettled first message need
     // neither an ownership claim nor revival. The driver will re-read durable
     // readiness after waiting or when publication/turn completion wakes it.
     if sandbox.status == SandboxStatus::Active
-        && command.receipt.envelope.is_ordinary_append()
+        && command.receipt.envelope.is_interactive_followup()
         && ((agent.status == AgentStatus::Working && agent.conversation.active_turn.is_some())
             || (matches!(
                 agent.status,

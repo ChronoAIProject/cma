@@ -247,12 +247,7 @@ impl AgentCommandWorker {
         match readiness {
             CommandReadiness::Ready | CommandReadiness::NeedsPreparation => {}
             CommandReadiness::WaitingForActiveTurn | CommandReadiness::WaitingForAttachment => {
-                let delay = api_message_recheck_delay(
-                    &candidate.receipt.envelope,
-                    &candidate.receipt.admitted_at,
-                    &candidate.queue_deadline,
-                    &now_rfc3339(),
-                );
+                let delay = prepare_recheck_delay(&candidate);
                 return Ok(unclaimed_cooldown(&candidate, delay));
             }
             CommandReadiness::Retry => {
