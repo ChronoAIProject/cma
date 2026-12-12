@@ -137,6 +137,7 @@ pub(super) mod membership_test_support {
 
     pub(in crate::agent_ownership) struct SampleStore {
         initial: Membership,
+        pub heartbeat_read_started: std::sync::Mutex<Option<Instant>>,
         pub next_view: std::sync::Mutex<Option<(std::time::Duration, Membership)>>,
         replies: std::sync::Mutex<
             std::collections::VecDeque<tokio::sync::oneshot::Receiver<Membership>>,
@@ -148,6 +149,7 @@ pub(super) mod membership_test_support {
         pub fn new(initial: Membership) -> Arc<Self> {
             Arc::new(Self {
                 initial,
+                heartbeat_read_started: std::sync::Mutex::default(),
                 next_view: std::sync::Mutex::default(),
                 replies: std::sync::Mutex::default(),
                 started: tokio::sync::Semaphore::new(0),
@@ -190,6 +192,17 @@ pub(super) mod membership_test_support {
                 .await
                 .map_err(|_| HeartbeatError::Deadline)?
                 .map_err(HeartbeatError::from)
+        }
+
+        async fn heartbeat_sample_until(
+            &self,
+            id: &str,
+            until: Instant,
+        ) -> Result<(Instant, Membership), HeartbeatError> {
+            let started = Instant::now();
+            let membership = self.heartbeat_until(id, until).await?;
+            let sampled = self.heartbeat_read_started.lock().unwrap().take();
+            Ok((sampled.unwrap_or(started), membership))
         }
 
         async fn membership(&self) -> Result<Membership, OwnershipError> {

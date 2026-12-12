@@ -433,3 +433,59 @@ async fn renew_due_lifecycle_leases_skips_fresh_five_second_lease_and_renews_due
     // Due lease (<=3s remaining) was submitted and withdrawn by miss_lifecycle_renewal.
     assert!(due_reg.subscribe().borrow().is_none());
 }
+
+#[tokio::test(start_paused = true)]
+async fn slow_grant_heartbeat_keeps_the_member_live_for_the_next_maintenance() {
+    use crate::agent_ownership::{MaintenanceStep, MEMBER_LEASE_MS};
+
+    let ttl = MEMBER_LEASE_MS as i64;
+    let view = |now_ms, expires_at_ms| Membership {
+        now_ms,
+        members: vec![Member {
+            expires_at_ms,
+            ..member("local")
+        }],
+    };
+    let store = membership_test_support::SampleStore::new(view(0, ttl));
+    let coordinator = OwnershipCoordinator::register_with_policy(
+        store.clone(),
+        member("local"),
+        false,
+        MaintenancePolicy::ContainFailures,
+    )
+    .await
+    .unwrap();
+
+    // A receiver needs 2 s of placement validity. Its heartbeat writes at
+    // 1650 ms and the subsequent membership read starts at 3400 ms.
+    tokio::time::advance(Duration::from_millis(1650)).await;
+    let reply = store.enqueue();
+    let mut grant = Box::pin(coordinator.refresh_placement_for_grant(Duration::from_secs(2)));
+    assert!(futures_util::poll!(&mut grant).is_pending());
+    // A placement-only read publishes while the grant heartbeat is in flight.
+    tokio::time::advance(Duration::from_millis(750)).await;
+    *store.next_view.lock().unwrap() = Some((Duration::ZERO, view(2400, ttl)));
+    coordinator.refresh_membership_view().await.unwrap();
+    tokio::time::advance(Duration::from_millis(1000)).await;
+    let read_started = Instant::now();
+    *store.heartbeat_read_started.lock().unwrap() = Some(read_started);
+    tokio::time::advance(Duration::from_millis(25)).await;
+    reply.send(view(3400, 1650 + ttl)).unwrap();
+    let published = grant.await.unwrap();
+
+    // At 3550 ms both the original and the renewed store lease are live.
+    // An expiry projected from the start of the write would be 3500 ms.
+    tokio::time::advance(Duration::from_millis(125)).await;
+    store.enqueue().send(view(3550, 3550 + ttl)).unwrap();
+    let result = coordinator.maintain_step().await;
+    assert!(
+        matches!(result, Ok(MaintenanceStep::Confirmed { .. })),
+        "the next maintenance must serve the still-live member"
+    );
+    assert!(coordinator.is_ready());
+    assert_eq!(published.sample_started_at, read_started);
+    assert_eq!(
+        published.valid_until,
+        read_started + Duration::from_millis(1850)
+    );
+}
