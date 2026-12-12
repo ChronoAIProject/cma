@@ -1,13 +1,14 @@
 """Bounded, read-only export of Rust service Cargo cache mounts."""
 
 
-def export_script(max_expanded, max_compressed, max_members):
+def export_script(max_expanded, max_compressed, max_members, *, interrupted=False):
     # Measurements include the tar headers and padding, so the unpacked-byte
     # budget is conservative relative to the bundle validator's member sizes.
     limits = (
         f"max_expanded={int(max_expanded)}\n"
         f"max_compressed={int(max_compressed)}\n"
         f"max_members={int(max_members)}\n"
+        f"interrupted={int(interrupted)}\n"
     )
     return limits + r'''set -euo pipefail
 export LC_ALL=C
@@ -79,6 +80,12 @@ archive_registry() {
     registry_members=$archive_members
 }
 
+# A stopped build still has dependency objects, executables and working sessions.
+# Use only the completed-group selection below. The registry is never restored.
+if [ "$interrupted" -eq 1 ]; then
+    registry="$tmp/registry"
+    mkdir "$registry"
+fi
 total=$(du -sk "$registry" "$target" | awk '{n += $1} END {print n}')
 bound_kib=$((max_expanded / 1024))
 skip_src=
@@ -98,7 +105,7 @@ if ! fits "$registry_expanded" "$registry_compressed" "$registry_members"; then
 fi
 
 attempts=0
-if [ "$total" -le "$bound_kib" ]; then
+if [ "$interrupted" -eq 0 ] && [ "$total" -le "$bound_kib" ]; then
     attempts=1
     archive_stream "$target" "$target_archive" \
         "$((max_expanded - registry_expanded))" "$((max_compressed - registry_compressed))" .

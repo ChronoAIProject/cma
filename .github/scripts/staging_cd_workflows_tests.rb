@@ -1097,6 +1097,7 @@ class StagingWorkflowTest < Minitest::Test
               'Prepare component Cargo cache', 'Restore authenticated layer detector evidence',
               'Retain complete layer detector evidence',
               'Restore compatible Cargo mounts', 'Retain accepted Cargo mounts',
+              'Seal completed Cargo sessions after interruption', 'Retain interrupted Cargo sessions',
               'Index the exact graph of the retained Cargo mounts',
               'Restore bounded layer archive', 'Validate restored layer archive',
               'Seal accepted layer archive', 'Retain sealed layer archive for admission'].freeze
@@ -1105,6 +1106,21 @@ class StagingWorkflowTest < Minitest::Test
     ['staging-cd', 'infrastructure'] => ['Restore public tool download cache', 'Save verified public tool downloads'],
     ['staging-deploy', 'deploy'] => ['Restore public tool download cache'],
   }.freeze
+
+  def test_interrupted_sessions_have_their_own_bounded_upload_and_no_exact_index
+    {'staging-native-image' => 'build', 'staging-release' => 'publish'}.each do |name, job|
+      steps = workflow(name)['jobs'][job]['steps']
+      seal = steps.find { |step| step['id'] == 'checkpoint' }
+      upload = steps.find { |step| step['name'] == 'Retain interrupted Cargo sessions' }
+      assert_includes seal['if'], 'always()'
+      %w[failure cancelled].each { |result| assert_includes seal['if'], "'#{result}'" }
+      assert_equal "always() && steps.checkpoint.outcome == 'success' && steps.checkpoint.outputs.artifact != ''", upload['if']
+      assert_operator seal['timeout-minutes'] + upload['timeout-minutes'], :<, 5
+      assert_equal '${{ steps.checkpoint.outputs.artifact }}', upload.dig('with', 'name')
+      index = steps.find { |step| step['name'] == 'Index the exact graph of the retained Cargo mounts' }
+      assert_equal "steps.cargo-bundle.outcome == 'success'", index['if']
+    end
+  end
 
   def test_safe_actions_repeat_once_and_only_the_repeat_can_fail_the_job
     optional = []
