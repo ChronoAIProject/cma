@@ -58,7 +58,7 @@ async fn unadmitted_cleanup_records_member_before_delete_and_waits_for_orphan_po
     assert_eq!(
         planned.members,
         [NativePoolMember {
-            pvc_uid: None,
+            pvc_uid: Some("pvc-uid".into()),
             name: "warm-member".into(),
             uid: "member-uid".into()
         }]
@@ -467,4 +467,50 @@ async fn journaled_claim_replays_lost_delete_and_waits_for_original_member_pods(
     assert_eq!(deletes[0].1["preconditions"]["uid"], claim.uid);
     assert_eq!(deletes[1].0, format!("DELETE {MEMBER}"));
     assert_eq!(deletes[1].1["preconditions"]["uid"], "member-uid");
+}
+
+#[tokio::test]
+async fn historical_pvc_replacement_survives_before_the_read_and_before_the_delete() {
+    for replace_before_read in [true, false] {
+        let fixture = Fixture::new().await;
+        let claim = assigned(&fixture).await;
+        let durable = fixture.client.plan_cleanup(&plan(&claim)).await.unwrap();
+        assert_eq!(durable.members[0].pvc_uid.as_deref(), Some("pvc-uid"));
+        let replace = || {
+            let mut state = fixture.state.lock().unwrap();
+            let meta = &mut state.rows.get_mut(VOLUME).unwrap()["metadata"];
+            meta["uid"] = json!("replacement-pvc-uid");
+            meta["resourceVersion"] = json!("730");
+        };
+        let before = fixture.state.lock().unwrap().calls.len();
+        if replace_before_read {
+            replace();
+            assert!(fixture.client.cleanup(&durable).await.is_err());
+        } else {
+            // Hold the final PVC GET reply after it captured the original. The fixture
+            // API enforces the real UID/RV preconditions on the ensuing DELETE.
+            let gate = fixture.gate(format!("GET {VOLUME}"), Some(format!("GET {POD}")));
+            let release = async {
+                gate.entered.notified().await;
+                replace();
+                gate.release.notify_one();
+            };
+            let (result, ()) = tokio::join!(fixture.client.cleanup(&durable), release);
+            assert!(result.is_err());
+        }
+        let state = fixture.state.lock().unwrap();
+        assert_eq!(state.rows[VOLUME]["metadata"]["uid"], "replacement-pvc-uid");
+        let sent: Vec<_> = state.calls[before..]
+            .iter()
+            .filter(|(call, _)| *call == format!("DELETE {VOLUME}"))
+            .collect();
+        if replace_before_read {
+            assert!(sent.is_empty());
+        } else {
+            assert_eq!(sent.len(), 1);
+            let preconditions = &sent[0].1["preconditions"];
+            assert_eq!(preconditions["uid"], "pvc-uid");
+            assert_ne!(preconditions["resourceVersion"], "730");
+        }
+    }
 }

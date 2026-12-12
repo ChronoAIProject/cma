@@ -322,6 +322,8 @@ impl AgentSandboxPools {
         record: &RecordedAllocationPost,
         bound_runtime: Option<&crate::RuntimeHandle>,
     ) -> Result<Option<CreateAllocationFinality>> {
+        // A refusal establishes that this journaled Claim POST created nothing.
+        // A separate Sandbox send or a pre-existing object still needs its own proof.
         if record.object.is_some() || target.recorded.is_some() || bound_runtime.is_some() {
             return Err(rejected("refused Create has a native Claim identity"));
         }
