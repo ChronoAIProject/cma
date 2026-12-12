@@ -27,7 +27,7 @@ pub(super) const IO_BOUND: Duration = Duration::from_secs(15);
 const ATTEMPT_BOUND: Duration = Duration::from_secs(45);
 pub(super) const LEASE_LIFETIME: Duration = Duration::from_secs(30);
 pub(super) const UNCLAIMED_RECHECK_DELAY: Duration = Duration::from_secs(15);
-const ATTACHMENT_CONTROL_RETRY_DELAY: Duration = Duration::from_millis(500);
+const CONTROL_RETRY_DELAY: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandAttempt {
@@ -320,6 +320,13 @@ impl AgentCommandWorker {
             if current != candidate {
                 return Ok(Duration::ZERO);
             }
+            // Interrupt needs no revival. If normal preparation pacing would
+            // reach expiry, revisit the lane while its original Turn is eligible.
+            if matches!(current.receipt.envelope.command, AgentCommand::Interrupt)
+                && current.queue_expired(&rfc3339_at(SystemTime::now() + UNCLAIMED_RECHECK_DELAY))
+            {
+                return Ok(unclaimed_cooldown(&current, CONTROL_RETRY_DELAY));
+            }
             return self.prepare_unclaimed(id, current).await;
         };
         command.validate()?;
@@ -472,7 +479,7 @@ impl AgentCommandWorker {
                             &now,
                         )
                     } else {
-                        ATTACHMENT_CONTROL_RETRY_DELAY
+                        CONTROL_RETRY_DELAY
                     }
                 } else {
                     Duration::ZERO
