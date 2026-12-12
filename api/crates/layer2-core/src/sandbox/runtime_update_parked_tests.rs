@@ -11,6 +11,8 @@ use super::*;
 #[test]
 fn paused_manual_update_admits_revive_only_for_exact_parked_child() {
     let mut parent = native();
+    parent.lifecycle.runtime_generation_high_water = 4;
+    parent.runtime.as_mut().unwrap().provision_generation = Some(4);
     parent.runtime.as_mut().unwrap().runtime_version = image('a');
     let target = image('b');
     pause(&mut parent);
@@ -27,7 +29,7 @@ fn paused_manual_update_admits_revive_only_for_exact_parked_child() {
     child.status = AgentStatus::Paused;
     child.owner = parent.owner.clone();
     child.sandbox_id = parent.id.clone();
-    child.conversation.runtime_generation = Some(1);
+    child.conversation.runtime_generation = Some(4);
     let mut child_lease = pause_lease.clone();
     // Child fences are allocated independently of the parent fence.
     child_lease.op_fence += 17;
@@ -36,7 +38,7 @@ fn paused_manual_update_admits_revive_only_for_exact_parked_child() {
         &child
     )));
 
-    for variant in 0..8 {
+    for variant in 0..10 {
         let mut blocked = child.clone();
         let mut lease = child_lease.clone();
         match variant {
@@ -48,7 +50,7 @@ fn paused_manual_update_admits_revive_only_for_exact_parked_child() {
                     .take_over("other-member".into(), lease.lease_until_ms)
                     .unwrap();
             }
-            4 => blocked.conversation.runtime_generation = Some(2),
+            4 => blocked.conversation.runtime_generation = Some(3),
             5 => blocked.work.cleanup_not_before = Some(NOW.into()),
             6 => {
                 blocked.work.lease = Some(AgentWorkLease {
@@ -57,6 +59,8 @@ fn paused_manual_update_admits_revive_only_for_exact_parked_child() {
                     expires_at: NOW.into(),
                 })
             }
+            7 => blocked.conversation.runtime_generation = None,
+            8 => blocked.conversation.runtime_generation = Some(u64::MAX),
             _ => blocked
                 .conversation
                 .queued_messages
@@ -73,6 +77,15 @@ fn paused_manual_update_admits_revive_only_for_exact_parked_child() {
         );
     }
 
+    // Three Agent restarts on this home advance the conversation independently.
+    let mut restarted = child.clone();
+    restarted.conversation.runtime_generation = Some(7);
+    assert!(matches!(
+        apply_image_rotation(&parent, &[restarted], &request, |kind| Ok(successor(&parent, kind))).unwrap(),
+        SandboxMaintenanceApplication::Persist { sandbox, .. }
+            if sandbox.status == SandboxStatus::Reviving
+                && sandbox.pending_followup_update() == Some(target.as_str())
+    ));
     let identity = SandboxRotationIdentity::capture(&parent, std::slice::from_ref(&child)).unwrap();
     let revive = successor(&parent, MajorOpKind::ReviveSandbox);
     let SandboxMaintenanceApplication::Persist {
