@@ -166,6 +166,7 @@ async fn a_draining_pool_with_claims_or_a_lane_reference_cannot_start_removal() 
     );
     // Storage refuses the edge as well (invariant I2).
     let edge = PoolTransition {
+        expected_selected: None,
         pool_id: &pool_id,
         expected_revision: harness.store.target(&pool_id).revision,
         from: WarmPoolStatus::Draining,
@@ -628,6 +629,7 @@ fn matching_replicas_pending_upstream_observation_does_not_retrigger_converge() 
         3,
     );
     let unobserved_match = PoolObservation {
+        matches_binding: false,
         desired_replicas: 3,
         ready_replicas: 0,
         observed: false,
@@ -669,4 +671,77 @@ async fn only_lane_default_retirement_wakes_the_lane_release_controller() {
         );
         assert_eq!(harness.wake.take(), expected_wakes, "{lane:?} {mode:?}");
     }
+}
+
+#[tokio::test]
+async fn ordinary_prepare_pass_settles_a_replaced_definition() {
+    let harness = Harness::new();
+    harness.store.seed_lane_releases(NOW).await.unwrap();
+    let mut row = target(
+        WarmPoolLane::Agent,
+        WarmPoolMode::LaneDefault,
+        WarmPoolStatus::Preparing,
+        3,
+        0,
+    );
+    row.target.operator_replicas = Some(0);
+    let id = row.target.pool_id.clone();
+    harness.control.provide(&id, 0, 0);
+    harness.control.state().pools.get_mut(&id).unwrap().binding = row.binding.clone();
+    harness.store.insert(row);
+    let result = step(&harness, &harness.reconciler(), &id, NOW).await;
+    assert_eq!(
+        harness.store.target(&id).target.status,
+        WarmPoolStatus::Active,
+        "replaced converged definition becomes Active at zero"
+    );
+    assert_eq!(result, PoolStep::Activated);
+    assert_eq!(harness.control.state().reconciles, 0);
+}
+
+#[tokio::test]
+async fn an_older_zero_cannot_settle_a_later_resize() {
+    let harness = Harness::new();
+    harness.store.seed_lane_releases(NOW).await.unwrap();
+    let mut row = target(
+        WarmPoolLane::Agent,
+        WarmPoolMode::LaneDefault,
+        WarmPoolStatus::Preparing,
+        9,
+        0,
+    );
+    let id = row.target.pool_id.clone();
+    row.target.operator_replicas = Some(0);
+    row.last_op_fence = 3;
+    harness.control.provide(&id, 0, 0);
+    {
+        let mut state = harness.control.state();
+        let cached = state.pools.get_mut(&id).unwrap();
+        cached.binding = row.binding.clone();
+        cached.op_fence = 1;
+        let mut live = cached.clone();
+        live.ready = 1;
+        live.op_fence = 2;
+        state.live_pools.insert(id.clone(), live);
+    }
+    harness.store.insert(row);
+    let worker = harness.reconciler();
+    step(&harness, &worker, &id, NOW).await;
+    assert_eq!(
+        harness.store.target(&id).target.status,
+        WarmPoolStatus::Preparing,
+        "an earlier zero cannot settle the current resize"
+    );
+    harness
+        .control
+        .state()
+        .live_pools
+        .get_mut(&id)
+        .unwrap()
+        .ready = 0;
+    assert_eq!(
+        step(&harness, &worker, &id, NOW).await,
+        PoolStep::Activated,
+        "a live-confirmed zero can retain an older provider fence"
+    );
 }

@@ -115,35 +115,6 @@ impl MockNativePoolControlV2 {
         self.state.lock().unwrap().retire_faults.push_back(fault);
     }
 
-    pub fn set_pool_readiness(&self, config_sha256: &str, ready_replicas: u32, observed: bool) {
-        let mut state = self.state.lock().unwrap();
-        let next_rv = state.next_rv();
-        if let Some(entry) = state.pools.get_mut(config_sha256) {
-            entry.view.status.ready_replicas = ready_replicas;
-            entry.view.status.observed = observed;
-            entry.view.pool_resource_version = next_rv;
-        }
-        drop(state);
-        self.changed.notify_waiters();
-    }
-
-    pub fn seed_pool(&self, view: CachedPoolView) {
-        let key = view.status.binding.config_sha256.clone();
-        self.state.lock().unwrap().pools.insert(
-            key,
-            MockPoolEntry {
-                view,
-                removal_stage: 0,
-            },
-        );
-        self.changed.notify_waiters();
-    }
-
-    pub fn simulate_watch_disconnect(&self) {
-        self.state.lock().unwrap().watch_disconnects += 1;
-        self.changed.notify_waiters();
-    }
-
     pub fn set_claim_termination_polls(&self, claim_name: &str, polls: u32) {
         if let Some(entry) = self.state.lock().unwrap().claims.get_mut(claim_name) {
             entry.deleting_attempts_remaining = polls;
@@ -218,6 +189,18 @@ impl NativePoolControlV2 for MockNativePoolControlV2 {
 
     fn watch_changed(&self) -> Option<Arc<Notify>> {
         Some(self.changed.clone())
+    }
+
+    async fn confirm_bound_zero(&self, binding: &NativePoolBinding) -> Result<bool> {
+        Ok(self
+            .get_cached_pool(&binding.config_sha256)
+            .is_some_and(|pool| {
+                !pool.is_terminating()
+                    && pool.status.binding == *binding
+                    && pool.status.observed
+                    && pool.status.desired_replicas == 0
+                    && pool.status.ready_replicas == 0
+            }))
     }
 
     async fn reconcile_pool_target_v2(

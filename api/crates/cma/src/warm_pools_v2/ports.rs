@@ -95,6 +95,7 @@ pub(crate) struct MutationRequest<'a> {
 /// One status edge, fenced by the operation that last held the pool.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PoolTransition<'a> {
+    pub(crate) expected_selected: Option<bool>,
     pub(crate) pool_id: &'a str,
     pub(crate) from: WarmPoolStatus,
     pub(crate) to: WarmPoolStatus,
@@ -249,6 +250,7 @@ pub(crate) trait PoolStore: Send + Sync {
 /// A watch-backed observation of one provider pool; reading it makes no request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PoolObservation {
+    pub(crate) matches_binding: bool,
     pub(crate) desired_replicas: u32,
     pub(crate) ready_replicas: u32,
     pub(crate) observed: bool,
@@ -289,7 +291,20 @@ pub(crate) enum PoolControlError {
 /// fenced and never list.
 #[async_trait]
 pub(crate) trait PoolControl: Send + Sync {
-    fn observe(&self, pool_id: &str) -> Option<PoolObservation>;
+    fn observe(&self, pool_id: &str) -> Option<PoolObservation> {
+        self.observe_with_binding(pool_id, None)
+    }
+    /// Project counts and binding identity from one provider watch observation.
+    fn observe_with_binding(
+        &self,
+        pool_id: &str,
+        binding: Option<&NativePoolBinding>,
+    ) -> Option<PoolObservation>;
+    /// Confirm an older watch sample against the live, exact provider resources.
+    async fn confirm_bound_zero(
+        &self,
+        binding: &NativePoolBinding,
+    ) -> Result<bool, WarmPoolV2Error>;
     /// Notified when the watch cache changes; `None` when the provider has no cache.
     fn changed(&self) -> Option<Arc<Notify>>;
     /// Wait up to `budget` for the initial cache sync; `false` when still syncing.

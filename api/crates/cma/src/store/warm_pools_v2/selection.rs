@@ -74,6 +74,40 @@ impl SelectedPool {
     }
 }
 
+impl super::MongoWarmPoolV2Store {
+    /// Staging can reference an existing definition without changing its revision.
+    /// Write the lane in the target transaction so a competing pointer write conflicts.
+    pub(super) async fn fence_activation(
+        &self,
+        tx: &mut ClientSession,
+        target: &layer2_core::warm_pool::WarmPoolTarget,
+        expected_selected: Option<bool>,
+    ) -> Result<(), WarmPoolV2StoreError> {
+        let id = &target.pool_id;
+        let selection = match expected_selected {
+            Some(true) => id.clone().into(),
+            Some(false) if target.operator_replicas == Some(0) && target.target_replicas == 0 => {
+                mongodb::bson::Bson::Document(doc! {"$ne": id})
+            }
+            _ => return Err(WarmPoolV2StoreError::Superseded),
+        };
+        let filter = doc! {
+            "_id": target.lane().as_str(),
+            "active_default_pool_id": selection,
+            "candidate.pool_id": {"$ne": id},
+        };
+        let write = self
+            .lane_releases
+            .update_one(filter, doc! {"$inc": {"prepared_fence": 1_i64}})
+            .session(tx)
+            .await?;
+        if write.matched_count == 0 {
+            return Err(WarmPoolV2StoreError::Superseded);
+        }
+        Ok(())
+    }
+}
+
 pub(crate) async fn capacity(
     database: Option<&Database>,
     lane: WarmPoolLane,

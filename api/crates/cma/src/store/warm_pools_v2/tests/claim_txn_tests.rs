@@ -112,6 +112,7 @@ async fn tx_claim_guard_replay_and_adoption_preserve_exact_i64_active_claims() {
     // Invariant I2: cannot move to Removing while active_claims == 1 (Rust + Mongo validator).
     let draining = store
         .tx_transition_pool_status(&PoolStatusTransitionInput {
+            expected_selected: None,
             pool_id: "pool-a".into(),
             expected_revision: store.get_target("pool-a").await.unwrap().unwrap().revision,
             expected_fence: Some(1),
@@ -128,6 +129,7 @@ async fn tx_claim_guard_replay_and_adoption_preserve_exact_i64_active_claims() {
     );
     let err = store
         .tx_transition_pool_status(&PoolStatusTransitionInput {
+            expected_selected: None,
             pool_id: "pool-a".into(),
             expected_revision: store.get_target("pool-a").await.unwrap().unwrap().revision,
             expected_fence: Some(1),
