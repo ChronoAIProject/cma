@@ -216,7 +216,7 @@ async fn apply_reservation(
     // Real writes serialize resource retirement and policy changes against the observation. These
     // additive top-level fences do not change the old aggregate wire records.
     let prefetched_log = prefetched.as_mut().and_then(|snap| snap.log_source.take());
-    super::super::agent_log_segments::ordinary::source_with_prefetched(
+    let log_source = super::super::agent_log_segments::ordinary::source_with_prefetched(
         store,
         &agent,
         &agent_row,
@@ -250,9 +250,7 @@ async fn apply_reservation(
                 .await?
         }
     };
-    if waiting >= u64::from(request.queue_capacity) {
-        return Err(CommandLedgerError::QueueFull.into());
-    }
+    request.require_queue_capacity(waiting)?;
     if matches!(request.envelope.command, AgentCommand::Message { .. }) {
         let now = layer2_core::seconds_from_rfc3339(&request.admitted_at)
             .ok_or(CommandLedgerError::Invalid)?;
@@ -271,14 +269,15 @@ async fn apply_reservation(
         )
         .await?;
     }
-    if let Some(expected) =
-        layer2_core::sandbox::agent_io::AnswerContext::from_command(&request.envelope.command)?
+    if let Some((turn, expected_answer)) =
+        layer2_core::sandbox::agent_io::admission_predecessor(&request.envelope.command)?
     {
+        let cursor = expected_answer.map_or(turn, |a| a.answer_sequence);
         if store
             .agent_commands
             .find_one(doc! {
                 "agent_id": agent.id.as_str(),
-                "record.receipt.event_cursor": { "$gte": expected.answer_sequence as i64 },
+                "record.receipt.event_cursor": { "$gte": cursor as i64 },
                 "record.receipt.envelope.command.type": "message",
             })
             .session(&mut *session)
@@ -287,13 +286,22 @@ async fn apply_reservation(
         {
             return Err(CommandLedgerError::NotAdmissible.into());
         }
-        let answer = match super::super::agent_log_segments::ordinary::answer(
-            store, &agent, &agent_row, session,
-        )
-        .await
-        .map_err(map_integrity_error)?
-        {
-            Some(answer) => answer,
+        let matches_checkpoint = |semantic: &SemanticCheckpoint| match expected_answer {
+            Some(answer) => semantic.answer_context() == Some(answer),
+            None => semantic.latest_turn() == Some(turn),
+        };
+        let matches_history = match log_source {
+            Some((head, state)) => match expected_answer {
+                Some(answer) => {
+                    super::super::agent_log_segments::ordinary::answer(
+                        store, &head, &state, session,
+                    )
+                    .await
+                    .map_err(map_integrity_error)?
+                        == Some(answer)
+                }
+                None => state.latest_turn == Some(turn),
+            },
             None => match trusted_summary(
                 store,
                 &agent,
@@ -305,9 +313,7 @@ async fn apply_reservation(
             .await
             .map_err(map_integrity_error)?
             {
-                Some(summary) => summary
-                    .semantic()
-                    .and_then(SemanticCheckpoint::answer_context),
+                Some(summary) => summary.semantic().is_some_and(matches_checkpoint),
                 None => {
                     let mut entries = Vec::new();
                     let summary = super::super::agent_log::scan_complete_log_with_session(
@@ -358,11 +364,11 @@ async fn apply_reservation(
                         agent.revision,
                         parent.revision,
                     )?;
-                    semantic.answer_context()
+                    matches_checkpoint(&semantic)
                 }
             },
         };
-        layer2_core::sandbox::agent_io::require_answer_context(request, &agent, waiting, answer)?;
+        layer2_core::sandbox::agent_io::require_idle_predecessor(&agent, waiting, matches_history)?;
     }
     let command_id_exists = match &prefetched {
         Some(snap) => snap.command_id_exists,

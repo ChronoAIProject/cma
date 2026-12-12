@@ -38,6 +38,7 @@ pub(super) fn parse(
                 | "metadata"
                 | "event_context"
                 | "answer_context"
+                | "after_turn_sequence"
                 | "task_acceptance"
                 | "model"
                 | "store"
@@ -153,9 +154,25 @@ pub(super) fn parse(
             )
         })?;
     }
+    let order = match body.remove("after_turn_sequence") {
+        None => AgentInputOrder::Append,
+        Some(value) => {
+            let turn = value.as_u64().filter(|n| (1..=i64::MAX as u64).contains(n));
+            let Some(turn) = turn.filter(|_| !body.contains_key("answer_context")) else {
+                return Err(refusal(
+                    "after_turn_sequence",
+                    "invalid_after_turn_sequence",
+                    "Supply a positive Turn sequence without answer_context.",
+                ));
+            };
+            AgentInputOrder::AfterLatestTurn {
+                turn_sequence: turn,
+            }
+        }
+    };
     let mut command = AgentCommand::Message {
         input,
-        order: AgentInputOrder::Append,
+        order,
         metadata,
     };
     if let Some(value) = body.remove("answer_context") {

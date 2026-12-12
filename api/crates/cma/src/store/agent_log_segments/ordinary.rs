@@ -140,18 +140,15 @@ pub(super) async fn point(
 
 pub(in crate::store) async fn answer(
     store: &MongoSandboxStore,
-    agent: &Agent,
-    row: &Document,
+    head: &Head,
+    state: &AgentLogProjectionState,
     session: &mut ClientSession,
-) -> Result<Option<Option<AnswerContext>>> {
-    let Some((head, state)) = source(store, agent, row, session).await? else {
+) -> Result<Option<AnswerContext>> {
+    let Some(turn) = state.latest_turn else {
         return Ok(None);
     };
-    let Some(turn) = state.latest_turn else {
-        return Ok(Some(None));
-    };
     let Some(EvidenceRecord::Turn { facts }) =
-        projection::evidence(store, &head, "turn", &turn.to_string(), session).await?
+        projection::evidence(store, head, "turn", &turn.to_string(), session).await?
     else {
         return Err(corrupt().into());
     };
@@ -165,13 +162,13 @@ pub(in crate::store) async fn answer(
         return Err(corrupt().into());
     }
     let Some(sequence) = facts.final_answer_sequence() else {
-        return Ok(Some(None));
+        return Ok(None);
     };
-    let start = point(store, &head, turn, session).await?;
-    let message = point(store, &head, sequence, session).await?;
+    let start = point(store, head, turn, session).await?;
+    let message = point(store, head, sequence, session).await?;
     let end = point(
         store,
-        &head,
+        head,
         facts.end_sequence.ok_or_else(corrupt)?,
         session,
     )
@@ -185,10 +182,10 @@ pub(in crate::store) async fn answer(
     {
         return Err(corrupt().into());
     }
-    Ok(Some(Some(AnswerContext {
+    Ok(Some(AnswerContext {
         turn_sequence: turn,
         answer_sequence: sequence,
-    })))
+    }))
 }
 
 pub(in crate::store) async fn approval(

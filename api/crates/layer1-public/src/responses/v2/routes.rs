@@ -37,6 +37,9 @@ pub(super) struct CreateV2ResponseRequest {
     model: Option<String>,
     metadata: Option<BTreeMap<String, String>>,
     event_context: Option<super::event_context::EventContext>,
+    /// Admit only while this terminal Turn is still the latest, with no intervening input.
+    #[schema(minimum = 1, maximum = 9223372036854775807_u64)]
+    after_turn_sequence: Option<u64>,
     answer_context: Option<crate::conversation::AnswerContextRequest>,
     task_acceptance: Option<crate::rest::task_acceptance_shapes::TaskAcceptanceRequestView>,
     /// Exact provider binding generation; valid only with a binding credential.
