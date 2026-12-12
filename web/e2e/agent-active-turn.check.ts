@@ -132,13 +132,14 @@ test('LOCAL confirmed Stop keeps the same turn active until durable cancellation
     expect(await (await completedCommand).json()).toMatchObject({ status: 'completed' });
     const progress = page.locator('.thinking');
     await expect(progress.getByRole('status')).toHaveText('Stopping…');
-    const interrupted = page.locator('.workspace-stopped');
+    const interrupted = page.getByRole('status').filter({ hasText: /^Response interrupted/ });
     await expect(interrupted).toHaveCount(0);
     const answer = page.getByRole('article', { name: 'Chrono Agent' });
     await expect(answer.getByRole('group', { name: 'Message actions' })).toHaveCount(0);
 
     fixture.append({ type: 'turn_cancelled', turn_sequence: 1 });
     await expect(interrupted).toContainText('Response interrupted');
+    await expect(interrupted).toHaveClass('sr-only');
     await expect(answer.getByRole('button', { name: 'Copy content' })).toBeEnabled();
     await expect(answer.getByRole('button', { name: 'Helpful' })).toBeDisabled();
     const next = fixture.items.length + 1;

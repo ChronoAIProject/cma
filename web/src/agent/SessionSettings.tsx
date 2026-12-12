@@ -1,7 +1,8 @@
+import { createPortal } from 'react-dom';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import type { AgentUsage } from '../api/types';
-import { usageDescriptionLines } from './usageDescription';
-import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ComposerUsage } from './ComposerUsage';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useCmaClient } from '../api/context';
 import type { AgentSettingsView } from '../api/client';
 import { useAgentModels } from '../data/agentDetails/models';
@@ -16,12 +17,11 @@ import { tabStorage } from '../state/persisted';
 import { Presence } from '../ui/Presence';
 import { ModelEffortPicker } from './ModelEffortPicker';
 import { PermissionChip } from './PermissionChip';
-import { effortLabel, modelLabel, permissionLabel } from './settingsChoices';
-import { IconChevronDownOutline14 } from '../ui/icons';
 import type { SettingsApplyBlock } from './settingsApplyBlock';
 import './ComposerSettings.css';
 
 interface SessionSettingsProps {
+  readonly statusSlot?: HTMLDivElement | null;
   readonly usage?: AgentUsage;
   readonly agentId: string;
   readonly viewerId?: string;
@@ -55,6 +55,7 @@ export function SessionSettings(props: SessionSettingsProps) {
 }
 
 function SessionSettingsForm({
+  statusSlot,
   agentId,
   viewerId,
   active,
@@ -75,10 +76,7 @@ function SessionSettingsForm({
       ),
     [agentId, client, readDetail],
   );
-  const [expanded, setExpanded] = useState(false);
-  const settingsId = useId();
-  const usageId = useId();
-  const usageLines = usageDescriptionLines(usage);
+  const [modelOpen, setModelOpen] = useState(false);
   const authorize = useRef(authorizeUpdate);
   useLayoutEffect(() => {
     authorize.current = authorizeUpdate;
@@ -126,7 +124,7 @@ function SessionSettingsForm({
     loading: modelsLoading,
     error: modelsError,
     retry: retryModels,
-  } = useAgentModels(client, agentId, viewerId, active && runtimeReady && expanded, busy);
+  } = useAgentModels(client, agentId, viewerId, active && runtimeReady && modelOpen, busy);
   const modelChanged = value !== undefined && saved !== undefined && value.model !== saved.model;
   const catalogUnverified = modelsLoading || modelsError !== undefined;
   const modelChangeUnverified = !intent && modelChanged && catalogUnverified;
@@ -147,164 +145,118 @@ function SessionSettingsForm({
   if (!client.readAgentSettings || !client.updateAgentSettings)
     return (
       <>
-        <button
-          type="button"
-          className="composer-chip agent-settings__summary"
-          aria-label="Agent settings: unavailable"
-          aria-disabled="true"
-          aria-describedby={usageId}
-        >
-          Agent settings
-        </button>
-        <span id={usageId} hidden>
-          {usageLines.join(' ')}
-        </span>
-        <div className="agent-settings__status">
-          <p>Agent settings are unavailable from this connection.</p>
-        </div>
+        <span className="agent-settings__loading">Settings unavailable</span>
+        <ComposerUsage usage={usage} />
       </>
     );
   const locked = editor.locked;
-  const change = (next: AgentSettingsView) => {
-    editor.edit(next);
-  };
-  const summaryModel = saved ? modelLabel(models, saved.model) : '';
-  const summary = saved
-    ? `${summaryModel} · ${effortLabel(saved.reasoning_effort)} · ${permissionLabel(saved.permission_mode)}`
-    : undefined;
-  const compactSummary = saved
-    ? `${summaryModel} · ${effortLabel(saved.reasoning_effort)}`
-    : undefined;
+  const feedback = (
+    <div className="agent-settings__status">
+      {changed && !intent && !pending ? (
+        <AsyncStatus as="p" live="polite">
+          {draft?.model === ''
+            ? 'Choose a model to apply these settings.'
+            : `Unapplied changes to ${changedFields.map((field) => settingsFieldLabels[field]).join(', ')}.`}
+        </AsyncStatus>
+      ) : null}
+      {editor.pending ? (
+        <AsyncStatus as="p" live="polite">
+          Waiting for the runtime to confirm these settings.
+        </AsyncStatus>
+      ) : null}
+      {applyBlockedBy && changed ? (
+        <AsyncStatus as="p" live="polite">
+          {applyBlockMessage[applyBlockedBy]}
+        </AsyncStatus>
+      ) : null}
+      {modelChangeUnverified && !busy ? (
+        <AsyncStatus as="p" live="polite">
+          {modelsError
+            ? 'Open model settings to retry checking availability before applying.'
+            : 'Checking model availability before applying.'}
+        </AsyncStatus>
+      ) : null}
+      {intent ? (
+        <AsyncStatus as="p" live="polite">
+          {unconfirmedSettingsWarning(viewerId)}
+        </AsyncStatus>
+      ) : null}
+      {editor.waiting ? (
+        <AsyncStatus as="p" live="polite">
+          Waiting before another request is allowed.
+        </AsyncStatus>
+      ) : null}
+      {error ? <p role="alert">{error}</p> : null}
+      {error && draft ? (
+        <Button size="sm" disabled={editor.busy || editor.waiting} onClick={editor.refresh}>
+          Refresh current settings
+        </Button>
+      ) : null}
+      <Presence>
+        {confirmed ? (
+          <AsyncStatus as="p" live="polite">
+            Settings applied to this Agent.
+          </AsyncStatus>
+        ) : null}
+      </Presence>
+      {draft && (changed || intent !== undefined || pending) ? (
+        <Button
+          size="sm"
+          placement="agent-settings__apply"
+          disabled={
+            !editor.canApply ||
+            busy ||
+            !runtimeReady ||
+            modelChangeUnverified ||
+            !draft.model.trim() ||
+            (!intent && !changed)
+          }
+          onClick={() => void update()}
+        >
+          {pending ? 'Applying settings…' : intent ? 'Retry settings update' : 'Apply settings'}
+        </Button>
+      ) : !draft && error ? (
+        <Button
+          size="sm"
+          placement="agent-settings__apply"
+          disabled={editor.busy || editor.waiting}
+          onClick={editor.refresh}
+        >
+          Retry settings
+        </Button>
+      ) : null}
+    </div>
+  );
   return (
     <>
       {draft && saved ? (
         <>
-          <button
-            type="button"
-            className="composer-chip agent-settings__summary"
-            aria-label={`Agent settings: ${summary}`}
-            aria-expanded={expanded}
-            aria-controls={settingsId}
-            aria-describedby={usageId}
-            onClick={() => setExpanded((current) => !current)}
-          >
-            <span className="composer-chip__label">{compactSummary}</span>
-            <IconChevronDownOutline14 />
-          </button>
-          <div
-            id={settingsId}
-            role="region"
-            aria-label="Agent settings"
-            className="agent-settings__panel"
-            hidden={!expanded}
-          >
-            {expanded ? (
-              <>
-                <PermissionChip
-                  value={draft.permission_mode}
-                  appliedValue={locked ? undefined : saved.permission_mode}
-                  disabled={locked}
-                  onChange={(permission_mode) => change({ ...draft, permission_mode })}
-                />
-                <ModelEffortPicker
-                  value={draft}
-                  saved={saved}
-                  models={models}
-                  modelsLoading={modelsLoading}
-                  modelsError={modelsError}
-                  onRetryModels={retryModels}
-                  disabled={locked}
-                  onChange={change}
-                />
-              </>
-            ) : null}
-            <div id={usageId} className="agent-settings__usage">
-              {usageLines.map((line) => (
-                <p key={line}>{line}</p>
-              ))}
-            </div>
-          </div>
+          <ModelEffortPicker
+            open={modelOpen}
+            onOpenChange={setModelOpen}
+            value={draft}
+            saved={saved}
+            models={models}
+            modelsLoading={modelsLoading}
+            modelsError={modelsError}
+            onRetryModels={retryModels}
+            disabled={locked}
+            onChange={editor.edit}
+          />
+          <PermissionChip
+            value={draft.permission_mode}
+            appliedValue={locked ? undefined : saved.permission_mode}
+            disabled={locked}
+            onChange={(permission_mode) => editor.edit({ ...draft, permission_mode })}
+          />
         </>
       ) : error ? null : (
         <AsyncStatus as="p" live="polite" className="agent-settings__loading">
           Loading Agent settings…
         </AsyncStatus>
       )}
-      <div className="agent-settings__status">
-        {changed && !intent && !pending ? (
-          <AsyncStatus as="p" live="polite">
-            {draft?.model === ''
-              ? 'Choose a model to apply these settings.'
-              : `Unapplied changes to ${changedFields.map((field) => settingsFieldLabels[field]).join(', ')}.`}
-          </AsyncStatus>
-        ) : null}
-        {editor.pending ? (
-          <AsyncStatus as="p" live="polite">
-            Waiting for the runtime to confirm these settings.
-          </AsyncStatus>
-        ) : null}
-        {applyBlockedBy && changed ? (
-          <AsyncStatus as="p" live="polite">
-            {applyBlockMessage[applyBlockedBy]}
-          </AsyncStatus>
-        ) : null}
-        {modelChangeUnverified && !busy ? (
-          <AsyncStatus as="p" live="polite">
-            {modelsError
-              ? 'Open model settings to retry checking availability before applying.'
-              : 'Checking model availability before applying.'}
-          </AsyncStatus>
-        ) : null}
-        {intent ? (
-          <AsyncStatus as="p" live="polite">
-            {unconfirmedSettingsWarning(viewerId)}
-          </AsyncStatus>
-        ) : null}
-        {editor.waiting ? (
-          <AsyncStatus as="p" live="polite">
-            Waiting before another request is allowed.
-          </AsyncStatus>
-        ) : null}
-        {error ? <p role="alert">{error}</p> : null}
-        {error && draft ? (
-          <Button size="sm" disabled={editor.busy || editor.waiting} onClick={editor.refresh}>
-            Refresh current settings
-          </Button>
-        ) : null}
-        <Presence>
-          {confirmed ? (
-            <AsyncStatus as="p" live="polite">
-              Settings applied to this Agent.
-            </AsyncStatus>
-          ) : null}
-        </Presence>
-        {draft && (changed || intent !== undefined || pending) ? (
-          <Button
-            size="sm"
-            placement="agent-settings__apply"
-            disabled={
-              !editor.canApply ||
-              busy ||
-              !runtimeReady ||
-              modelChangeUnverified ||
-              !draft.model.trim() ||
-              (!intent && !changed)
-            }
-            onClick={() => void update()}
-          >
-            {pending ? 'Applying settings…' : intent ? 'Retry settings update' : 'Apply settings'}
-          </Button>
-        ) : !draft && error ? (
-          <Button
-            size="sm"
-            placement="agent-settings__apply"
-            disabled={editor.busy || editor.waiting}
-            onClick={editor.refresh}
-          >
-            Retry settings
-          </Button>
-        ) : null}
-      </div>
+      <ComposerUsage usage={usage} />
+      {statusSlot ? createPortal(feedback, statusSlot) : feedback}
     </>
   );
 }

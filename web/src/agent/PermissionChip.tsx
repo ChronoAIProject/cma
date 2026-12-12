@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { AgentSettingsView } from '../api/client';
 import { Menu } from '../ui/Menu';
+import { IconChevronUpOutline14 } from '../ui/icons';
 import { IconShieldOutline16 } from '../ui/glyphs';
 import { PERMISSION_CHOICES } from './permissionModes';
 import { permissionLabel } from './settingsChoices';
@@ -62,6 +63,7 @@ export function PermissionChip({
         >
           <IconShieldOutline16 />
           <span className="composer-chip__label">{label}</span>
+          <IconChevronUpOutline14 className="composer-chip__caret" />
         </button>
       }
     />

@@ -78,11 +78,11 @@ it.each(['active', 'publication', 'previous'] as const)(
       );
     };
     const view = render(draw(false));
-    await screen.findByRole('button', { name: /^Agent settings:/ });
+    await screen.findByRole('button', { name: /^Model and reasoning effort:/ });
     expect(models).not.toHaveBeenCalled();
     const editor = screen.getByRole('textbox', { name: 'Message' });
     fireEvent.change(editor, { target: { value: 'Keep the next message' } });
-    fireEvent.click(screen.getByRole('button', { name: /^Agent settings:/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Model and reasoning effort:/ }));
     expect(models).not.toHaveBeenCalled();
     view.rerender(draw(true));
     await waitFor(() => expect(models).toHaveBeenCalledTimes(1));
@@ -177,8 +177,7 @@ it('keeps settings disabled while the initial message is queued and makes the dr
   );
   const actor = userEvent.setup();
   const view = render(draw(true));
-  await actor.click(await screen.findByRole('button', { name: /^Agent settings:/ }));
-  await actor.click(screen.getByRole('button', { name: 'Permission mode' }));
+  await actor.click(await screen.findByRole('button', { name: 'Permission mode' }));
   await actor.click(screen.getByRole('menuitemradio', { name: 'Guarded' }));
   const apply = screen.getByRole('button', { name: 'Apply settings' });
   const reason = 'Settings can be applied after the Agent finishes starting.';
@@ -220,9 +219,8 @@ it('places settings inside the composer box and preserves draft and busy-turn ap
     </CmaClientProvider>
   );
   const view = render(draw(true));
-  fireEvent.click(await screen.findByRole('button', { name: /^Agent settings:/ }));
-  const chip = screen.getByRole('button', { name: /^Model and reasoning effort/ });
-  await waitFor(() => expect(chip).toHaveTextContent('GPT-6 High'));
+  const chip = await screen.findByRole('button', { name: /^Model and reasoning effort/ });
+  expect(chip).toHaveTextContent('gpt-6 High');
   const form = screen.getByRole('form', { name: 'Message Agent' });
   // Settings sit inside the composer box, in the row of controls under the draft.
   const controls = form.querySelector('.agent-composer__box > .agent-composer__controls');
@@ -243,7 +241,8 @@ it('places settings inside the composer box and preserves draft and busy-turn ap
   expect(
     screen.getByText('Settings can be changed after the current turn finishes.'),
   ).toBeVisible();
-  expect(controls).toContainElement(screen.getByRole('button', { name: 'Apply settings' }));
+  expect(form).toContainElement(screen.getByRole('button', { name: 'Apply settings' }));
+  expect(controls).not.toContainElement(screen.getByRole('button', { name: 'Apply settings' }));
   expect(update).not.toHaveBeenCalled();
   view.rerender(draw(false));
   expect(chip).toHaveTextContent('GPT-6 Medium');

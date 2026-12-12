@@ -1,9 +1,22 @@
+import { ApiError } from '@cma/client';
 import type { InputRecord } from './journalRecord';
+
+export function unsupportedTurnCondition(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.status === 422 &&
+    error.code === 'responses_field_unsupported' &&
+    error.extensions.param === 'after_turn_sequence'
+  );
+}
 
 export function responseBody(input: InputRecord) {
   return {
     input: input.input,
     stream: true as const,
+    ...(input.afterTurnSequence === undefined
+      ? {}
+      : { after_turn_sequence: input.afterTurnSequence }),
     ...(input.answerContext ? { answer_context: input.answerContext } : {}),
   };
 }
@@ -30,19 +43,19 @@ export function inputRefusalJournal(
   };
   const matches = (input: InputRecord, aborted?: true) =>
     pending(input) && storage.getItem(key) === evidence(input, aborted);
+  const remember = (input: InputRecord, retryAfterMs?: number, aborted?: true) => {
+    if (!pending(input)) return false;
+    // Persist the deadline before evidence can authorize release or replay.
+    if (retryAfterMs !== undefined) storage.setItem(cooldownKey, String(Date.now() + retryAfterMs));
+    storage.setItem(key, evidence(input, aborted));
+    return true;
+  };
 
   return {
-    remember(input: InputRecord, retryAfterMs?: number) {
-      if (!pending(input)) return false;
-      // Persist the deadline before evidence can authorize journal release.
-      if (retryAfterMs !== undefined)
-        storage.setItem(cooldownKey, String(Date.now() + retryAfterMs));
-      storage.setItem(key, evidence(input));
-      return true;
-    },
+    remember,
     matches,
-    rememberAborted(input: InputRecord) {
-      if (pending(input)) storage.setItem(key, evidence(input, true));
+    rememberAborted(input: InputRecord, retryAfterMs?: number) {
+      remember(input, retryAfterMs, true);
     },
     canRetryAborted(input: InputRecord) {
       return matches(input, true);

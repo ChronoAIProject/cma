@@ -25,8 +25,8 @@ it.each(['working', 'ready'] as const)('shows parent artwork for a %s Agent', (s
   const updating = updatingRuntimeFixture();
   for (const [sandbox, poster, label] of [
     [item!.sandbox, status === 'working' ? 'working' : 'love', ''],
-    [updating, 'preparing', 'Updating runtime'],
-    [{ ...updating, status: 'active' }, 'preparing', 'Updating runtime'],
+    [updating, 'preparing', 'Updating environment'],
+    [{ ...updating, status: 'active' }, 'preparing', 'Updating environment'],
     [parked, 'question', 'Runtime update failed'],
   ] as const) {
     const items = [{ sandbox, workspaces: [{ ...workspace!, agents }] }];

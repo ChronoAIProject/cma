@@ -61,8 +61,11 @@ it('advertises Escape only in the message field and yields to commands and IME',
   act(() => screen.getByRole('button', { name: 'Desktop' }).focus());
   expect(screen.queryByText('Esc to stop')).not.toBeInTheDocument();
   const scope = screen.getByText('Running Sandbox commands may continue.');
-  expect(scope).toBeVisible();
-  expect(scope).not.toHaveClass('sr-only');
+  expect(scope).toHaveClass('sr-only');
+  expect(screen.getByRole('button', { name: 'Stop response' })).toHaveAttribute(
+    'title',
+    'Stop response. Running Sandbox commands may continue.',
+  );
   expect(screen.getByRole('button', { name: 'Stop response' })).toHaveAccessibleDescription(
     'Running Sandbox commands may continue.',
   );

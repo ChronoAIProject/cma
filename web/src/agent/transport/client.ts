@@ -132,6 +132,7 @@ export class AgentV2Session {
     readonly accepted?: string;
     readonly acceptedSteering?: string;
     readonly acceptedInterruption?: string;
+    readonly interrupting?: boolean;
     readonly control?: boolean;
     readonly inputRetryAt?: number;
   } {
@@ -147,6 +148,7 @@ export class AgentV2Session {
             : undefined,
         input: input?.state === 'pending' ? input.input : undefined,
         acceptedInterruption: interruption?.receipt != null ? interruption.body.text : undefined,
+        interrupting: interruption?.receipt === null,
         inputRetryAt: inputRetryAt(this.journal),
         control: control?.commandId === null || interruption?.receipt === null,
       };
@@ -164,9 +166,11 @@ export class AgentV2Session {
     onReceiptObserved?: (receipt: V2ResponseReceipt) => void,
     answerContext?: AnswerContext,
     onRetained?: (key: string) => void,
+    fallbackTurn?: () => number,
   ) {
     return this.withRecovery(signal, async (recovery) => {
       await recovery.retry(() => this.checkIdentity(this.inputUser, recovery.signal));
+      const afterTurnSequence = fallbackTurn?.();
       return submitAgentInput(this.sdk, this.journal, input, {
         onAccepted: (receipt) => {
           this.recordAcceptedInput(receipt, input);
@@ -175,6 +179,7 @@ export class AgentV2Session {
         onReceiptObserved,
         onRetained,
         answerContext,
+        afterTurnSequence,
         signal: recovery.signal,
         recovery,
         authorize: () => this.checkIdentity(this.inputUser, recovery.signal),

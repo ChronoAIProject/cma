@@ -78,6 +78,7 @@ function fixture(readStatus?: NonNullable<ReturnType<typeof agentClient>['readAg
   const connection = vi.spyOn(connections, 'readAgentConnections');
   function Host({
     started = false,
+    working = false,
     environmentReady = false,
     failure,
     sandboxFailure,
@@ -86,6 +87,7 @@ function fixture(readStatus?: NonNullable<ReturnType<typeof agentClient>['readAg
     authEpoch = 7,
   }: {
     readonly started?: boolean;
+    readonly working?: boolean;
     readonly environmentReady?: boolean;
     readonly failure?: Failure;
     readonly sandboxFailure?: Failure;
@@ -98,11 +100,13 @@ function fixture(readStatus?: NonNullable<ReturnType<typeof agentClient>['readAg
       status: 'ready' as const,
       detail: failure
         ? { ...detail, status: 'failed' as const, failure }
-        : started
-          ? AGENT_DETAIL
-          : environmentReady
-            ? { ...detail, status: 'ready' as const }
-            : detail,
+        : working
+          ? { ...detail, status: 'working' as const }
+          : started
+            ? AGENT_DETAIL
+            : environmentReady
+              ? { ...detail, status: 'ready' as const }
+              : detail,
       workspace: workspaceFixture(),
       conversation: conversationFromTranscript(
         started ? AGENT_TRANSCRIPT : { ...AGENT_TRANSCRIPT, turns: [] },
@@ -207,6 +211,47 @@ const setupStep = (label: string) =>
   within(screen.getByRole('list', { name: 'Agent setup steps' }))
     .getByText(label)
     .closest('li');
+
+it('retires an unreadable setup notice once a turn starts without forgetting the receipt', async () => {
+  const h = interruptedDesktop();
+  const view = render(<h.Host />);
+  await advance(251);
+  expect(retrySetup()).toBeEnabled();
+  view.rerender(<h.Host working />);
+  await advance(0);
+  expect(screen.getByRole('textbox', { name: 'Message' })).toBeVisible();
+  expect(screen.queryByText(/Task status couldn't be read/)).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Retry setup status' })).toBeNull();
+  view.rerender(<h.Host started />);
+  await advance(0);
+  expect(screen.queryByRole('button', { name: 'Retry setup status' })).toBeNull();
+  expect(sessionStorage.getItem(journal)).toContain('operation-one');
+  expect(h.read).toHaveBeenCalledTimes(2);
+  expect(h.create).not.toHaveBeenCalled();
+});
+
+it('keeps the retry available when a saved follow-up still needs setup verification', async () => {
+  savePreparationDraft(scope, undefined, text, binding);
+  const h = interruptedDesktop();
+  render(<h.Host working />);
+  await advance(251);
+  expect(retrySetup()).toBeEnabled();
+  expect(readPreparationDraft(scope)?.text).toBe(text);
+});
+
+it('keeps a confirmed setup failure visible beside an active conversation', async () => {
+  const h = fixture(async () => ({ ...queued, status: 'failed', error: 'Setup needs attention.' }));
+  render(<h.Host working />);
+  expect(await screen.findByText('Setup needs attention.')).toBeVisible();
+});
+
+it('keeps an identity mismatch actionable even after the task starts', async () => {
+  const h = fixture(async () => ({ ...queued, agent_id: 'agt_other' }));
+  render(<h.Host working />);
+  expect(await screen.findByText('Agent setup identity could not be verified.')).toBeVisible();
+  expect(retrySetup()).toBeEnabled();
+  expect(sessionStorage.getItem(journal)).toContain('operation-one');
+});
 
 it('resumes Shared Desktop setup after a fresh authorized read and coalesces a racing manual retry', async () => {
   const h = interruptedDesktop();
