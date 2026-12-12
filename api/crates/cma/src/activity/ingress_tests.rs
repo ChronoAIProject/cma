@@ -73,6 +73,171 @@ impl ActivityStore for Store {
 }
 
 #[tokio::test]
+async fn stalled_handlers_do_not_spend_audit_storage_capacity() {
+    let store = Arc::new(Store::default());
+    let admission = Admission::new(
+        &ActivityRecorder::new(ActivityService::new(store.clone())),
+        None,
+    );
+    let release = Arc::new(Semaphore::new(0));
+    let app = Router::new()
+        .route(
+            "/fixture",
+            post({
+                let release = release.clone();
+                move || {
+                    let release = release.clone();
+                    async move {
+                        request_audit::bind(VerifiedActor {
+                            subject: SubjectId::new("verified"),
+                            channel: ActivityChannel::Api,
+                            credential: Credential::AgentKey,
+                            scope: "personal",
+                        })
+                        .await
+                        .unwrap();
+                        release.acquire().await.unwrap().forget();
+                        StatusCode::ACCEPTED
+                    }
+                }
+            }),
+        )
+        .layer(axum::middleware::from_fn_with_state(
+            admission.clone(),
+            audit,
+        ));
+    let mut pending = Vec::new();
+    for _ in 0..100 {
+        // Give each arrival its own cooperative scheduling budget.
+        tokio::task::yield_now().await;
+        let request = Request::post("/fixture").body(Body::empty()).unwrap();
+        let mut response = Box::pin(app.clone().oneshot(request));
+        if let std::task::Poll::Ready(result) = futures_util::poll!(response.as_mut()) {
+            panic!(
+                "request {} returned {} before release",
+                pending.len() + 1,
+                result.unwrap().status()
+            );
+        }
+        pending.push(response);
+    }
+    assert_eq!(admission.slots.available_permits(), IN_FLIGHT);
+    assert_eq!(store.rows.lock().unwrap().len(), 100);
+    drop(pending.pop());
+    release.add_permits(pending.len());
+    for request in pending {
+        assert_eq!(request.await.unwrap().status(), StatusCode::ACCEPTED);
+    }
+    let rows = store.rows.lock().unwrap();
+    assert_eq!(rows.len(), 100);
+    assert!(rows.iter().all(|row| row.actor.is_some()));
+    assert!(rows[..99]
+        .iter()
+        .all(|row| row.outcome == ActivityOutcome::Succeeded
+            && row.detail.get(DetailKey::HttpStatus) == Some("202")));
+    assert_eq!(
+        rows[99].outcome,
+        ActivityOutcome::Failed(ACTIVITY_OUTCOME_UNCONFIRMED.into())
+    );
+    assert_eq!(admission.slots.available_permits(), IN_FLIGHT);
+}
+
+#[tokio::test]
+async fn storage_backpressure_releases_waiters_and_cancelled_writes() {
+    let admission = Admission::new(
+        &ActivityRecorder::new(ActivityService::new(Arc::new(Store::default()))),
+        None,
+    );
+    let mut writes = Vec::new();
+    for _ in 0..IN_FLIGHT {
+        let mut write = Box::pin(admission.write(std::future::pending()));
+        assert!(futures_util::poll!(write.as_mut()).is_pending());
+        writes.push(write);
+    }
+    assert_eq!(admission.slots.available_permits(), 0);
+    let mut waiting = Box::pin(admission.write(async { Ok(()) }));
+    assert!(futures_util::poll!(waiting.as_mut()).is_pending());
+    let mut next = Box::pin(admission.write(async { Ok(()) }));
+    assert!(futures_util::poll!(next.as_mut()).is_pending());
+    drop(waiting);
+    drop(writes.pop());
+    next.await.unwrap();
+    drop(writes);
+    assert_eq!(admission.slots.available_permits(), IN_FLIGHT);
+}
+
+#[tokio::test(start_paused = true)]
+async fn waiting_and_writing_share_one_deadline() {
+    let admission = Admission::new(
+        &ActivityRecorder::new(ActivityService::new(Arc::new(Store::default()))),
+        None,
+    );
+    let pressure = admission.slots.try_acquire_many(IN_FLIGHT as u32).unwrap();
+    let mut write = Box::pin(admission.write(std::future::pending()));
+    assert!(futures_util::poll!(write.as_mut()).is_pending());
+    tokio::time::advance(STORAGE_TIMEOUT / 2).await;
+    drop(pressure);
+    assert!(futures_util::poll!(write.as_mut()).is_pending());
+    assert_eq!(admission.slots.available_permits(), IN_FLIGHT - 1);
+    tokio::time::advance(STORAGE_TIMEOUT / 2 + Duration::from_millis(1)).await;
+    assert!(matches!(
+        futures_util::poll!(write.as_mut()),
+        std::task::Poll::Ready(Err(StoreError::Unavailable(_)))
+    ));
+    assert_eq!(admission.slots.available_permits(), IN_FLIGHT);
+}
+
+#[tokio::test(start_paused = true)]
+async fn storage_timeout_blocks_dispatch_but_never_replaces_a_completed_response() {
+    let store = Arc::new(Store::default());
+    let admission = Admission::new(
+        &ActivityRecorder::new(ActivityService::new(store.clone())),
+        None,
+    );
+    let app = Router::new()
+        .route(
+            "/fixture",
+            post({
+                let admission = admission.clone();
+                move || {
+                    let admission = admission.clone();
+                    async move {
+                        // Saturate writes only after the reservation has committed.
+                        admission
+                            .slots
+                            .try_acquire_many(IN_FLIGHT as u32)
+                            .unwrap()
+                            .forget();
+                        StatusCode::ACCEPTED
+                    }
+                }
+            }),
+        )
+        .layer(axum::middleware::from_fn_with_state(
+            admission.clone(),
+            audit,
+        ));
+    let send = || {
+        app.clone()
+            .oneshot(Request::post("/fixture").body(Body::empty()).unwrap())
+    };
+    let pressure = admission.slots.try_acquire_many(IN_FLIGHT as u32).unwrap();
+    let denied = send().await.unwrap();
+    assert_eq!(denied.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(denied.headers().contains_key("x-request-id"));
+    assert!(store.rows.lock().unwrap().is_empty());
+    drop(pressure);
+    let accepted = send().await.unwrap();
+    assert_eq!(accepted.status(), StatusCode::ACCEPTED);
+    let rows = store.rows.lock().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows[0].outcome,
+        ActivityOutcome::Failed(ACTIVITY_OUTCOME_UNCONFIRMED.into())
+    );
+}
+
+#[tokio::test]
 async fn audit_binds_verified_identity_and_final_result_to_one_attempt() {
     let store = Arc::new(Store::default());
     let calls = Arc::new(AtomicUsize::new(0));

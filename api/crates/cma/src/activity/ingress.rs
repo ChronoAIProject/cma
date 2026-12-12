@@ -50,6 +50,24 @@ impl Admission {
         })
     }
 
+    // Bound concurrent writes, including binding and settlement. Waiting for
+    // storage shares the write deadline and no slot spans application work.
+    async fn write(
+        &self,
+        operation: impl std::future::Future<Output = Result<(), StoreError>>,
+    ) -> Result<(), StoreError> {
+        tokio::time::timeout(STORAGE_TIMEOUT, async {
+            let _slot = self
+                .slots
+                .acquire()
+                .await
+                .map_err(|_| StoreError::Unavailable("activity storage closed".into()))?;
+            operation.await
+        })
+        .await
+        .map_err(|_| StoreError::Unavailable("activity write timed out".into()))?
+    }
+
     fn occurrence_id(&self) -> String {
         // Each arrival needs its own audit record even when the operation's
         // ingress key elects the same durable work. Preserve the UUID wire shape.
@@ -67,7 +85,7 @@ impl Admission {
 }
 
 struct Attempt {
-    activity: Arc<ActivityService>,
+    admission: Arc<Admission>,
     record: ActivityRecord,
     target: Option<String>,
     reported_channel: Option<ActivityChannel>,
@@ -91,9 +109,9 @@ impl request_audit::Attempt for Attempt {
             .detail
             .record(DetailKey::CredentialKind, actor.credential.as_str());
         record.detail.record(DetailKey::ActorScope, actor.scope);
-        tokio::time::timeout(STORAGE_TIMEOUT, self.activity.identify_attempt(&record))
+        self.admission
+            .write(self.admission.activity.identify_attempt(&record))
             .await
-            .map_err(|_| StoreError::Unavailable("activity identity write timed out".into()))?
     }
 }
 
@@ -142,9 +160,6 @@ pub(crate) async fn audit(
         },
         None => Ok(request),
     };
-    let Ok(_slot) = admission.slots.try_acquire() else {
-        return with_id(unavailable(), header);
-    };
     let mut record = ActivityRecord::new(
         classify(&method, &route),
         ActivityOutcome::Failed(ACTIVITY_OUTCOME_UNCONFIRMED.into()),
@@ -159,14 +174,17 @@ pub(crate) async fn audit(
         DetailKey::ActivityChannel,
         ActivityChannel::Unknown.as_str(),
     );
-    let reserved = tokio::time::timeout(STORAGE_TIMEOUT, admission.activity.record(&record)).await;
-    if !matches!(reserved, Ok(Ok(()))) {
+    if admission
+        .write(admission.activity.record(&record))
+        .await
+        .is_err()
+    {
         metrics::counter!("cma_audit_write_total", "stage" => "reserve", "result" => "unavailable")
             .increment(1);
         return with_id(unavailable(), header);
     }
     let attempt = Arc::new(Attempt {
-        activity: admission.activity.clone(),
+        admission: admission.clone(),
         record,
         target,
         reported_channel,
@@ -188,14 +206,14 @@ pub(crate) async fn audit(
         Err(status) => status.into_response(),
     };
     let status = outcome(response.status());
-    let finished = tokio::time::timeout(
-        STORAGE_TIMEOUT,
-        admission
-            .activity
-            .finish_attempt(&attempt.record.id, &status, response.status().as_u16()),
-    )
-    .await;
-    if !matches!(finished, Ok(Ok(()))) {
+    let finished = admission
+        .write(admission.activity.finish_attempt(
+            &attempt.record.id,
+            &status,
+            response.status().as_u16(),
+        ))
+        .await;
+    if finished.is_err() {
         metrics::counter!("cma_audit_write_total", "stage" => "finish", "result" => "unconfirmed")
             .increment(1);
     }
