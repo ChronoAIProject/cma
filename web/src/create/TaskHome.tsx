@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { TaskHomeChecks, TaskHomeProps } from './TaskHome.types';
 export type { TaskHomeProps } from './TaskHome.types';
 import { Button } from '../ui/Button';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { taskSubmission, submitTaskOnShortcut, taskTemplateForSubmission } from './taskSubmission';
 import { useTaskCreationSupport } from './useTaskCreationSupport';
 import { useTaskTemplateAvailability } from './TaskTemplateFields';
@@ -301,14 +302,18 @@ function TaskHomeContent({
               errorId={errorId}
               disabled={submissionDisabled}
               capacity={
-                !contextual ? (
+                contextual ? null : capacity.value || capacity.error ? (
                   <SandboxCapacityPanel
                     client={client}
                     capacity={capacity}
                     presentation="home"
                     onEnvironments={home?.onEnvironments}
                   />
-                ) : null
+                ) : (
+                  <AsyncStatus className="sr-only" live="polite">
+                    Checking Sandbox capacity…
+                  </AsyncStatus>
+                )
               }
               onClearTemplate={templateDraft.clear}
               onChange={(text) => {

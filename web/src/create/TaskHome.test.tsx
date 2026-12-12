@@ -1,5 +1,5 @@
 import { selectTaskTemplate } from '../test/taskTemplateSelection';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createClient } from '@cma/client';
 import { createRestWebClient } from '../api/rest';
@@ -7,6 +7,7 @@ import { TaskHome } from './TaskHome';
 import { CreationFlow } from './CreationFlow';
 import { creationClient } from '../test/creation';
 import { taskClient } from './taskHomeTestSupport';
+import { AVAILABLE_CAPACITY } from '../test/capacity';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -117,4 +118,26 @@ it('opens ordinary contextual creation as editable task templates without admitt
     expect(screen.queryByText('Checking task creation…')).not.toBeInTheDocument(),
   );
   expect(transport).not.toHaveBeenCalled();
+});
+
+it('announces pending capacity without adding a row in front of the composer controls', async () => {
+  let accept!: (value: typeof AVAILABLE_CAPACITY) => void;
+  const client = {
+    ...taskClient(vi.fn(), false),
+    readSandboxCapacity: () =>
+      new Promise<typeof AVAILABLE_CAPACITY>((resolve) => {
+        accept = resolve;
+      }),
+  };
+  render(<TaskHome client={client} viewerId="owner" canCreateSandbox onCreated={() => {}} />);
+  const input = screen.getByLabelText('Your task');
+  fireEvent.change(input, { target: { value: 'Keep this task' } });
+  expect(screen.getByText('Checking Sandbox capacity…')).toHaveClass('sr-only');
+  const submit = screen.getByRole('button', { name: 'Start task' });
+  expect(submit).toBeDisabled();
+  await act(async () => {});
+  await act(async () => accept(AVAILABLE_CAPACITY));
+  await waitFor(() => expect(submit).toBeEnabled());
+  expect(screen.queryByText('Checking Sandbox capacity…')).not.toBeInTheDocument();
+  expect(input).toHaveValue('Keep this task');
 });
