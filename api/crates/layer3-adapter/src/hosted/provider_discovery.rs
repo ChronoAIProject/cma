@@ -225,7 +225,7 @@ impl ProviderHostedControlTransport {
                     && previous.identity.rt_op_id == operation
             }) {
                 if !pending && current != Some(order) {
-                    if entry.superseded(domain, order) {
+                    if order < entry.latest(domain) {
                         return Ok(());
                     }
                     return Err(AdapterError::Rejected(

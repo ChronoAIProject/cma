@@ -733,3 +733,24 @@ async fn stop_requires_the_agent_fence_domain_to_close_a_proved_link() {
         drop((channel, socket));
     }
 }
+
+#[tokio::test]
+async fn a_restart_issued_before_restore_can_finish_after_its_confirmed_attachment() {
+    let (f, provider, runtime) = wire_fixture().await;
+    let restart = f.restart(5, 5, &"a".repeat(64));
+    let outstanding = f.issue(&restart).await;
+    let restore = f.restore(7, 7, &"b".repeat(64), false);
+    f.submit(&restore).await;
+    let (original, original_socket) = attach(&f, &provider, &runtime, &restore, true).await;
+    let original = original.unwrap();
+    f.reply(outstanding, &restart).await;
+    assert!(
+        f.select(&restart).await.is_ok(),
+        "local issue order must let the receiver verify the late Restart"
+    );
+    let (result, socket) = attach(&f, &provider, &runtime, &restart, true).await;
+    let successor = result.expect("receiver confirmed the late Restart");
+    assert!(f.select(&restore).await.is_err());
+    f.transport.retire(&f.handle).await.unwrap();
+    drop((original, original_socket, successor, socket));
+}

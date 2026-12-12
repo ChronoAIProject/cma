@@ -1,5 +1,5 @@
-//! Receipt fences belong to the runtime mutation scope. Only the local first
-//! issue sequence spans both scopes for one (runtime, slot) attachment.
+//! Receipt fences belong to the runtime mutation scope. The local first
+//! issue sequence breaks ties within a scope. The receiver resolves competing scopes.
 use super::{binding::ATTACHMENT_OPERATION_HISTORY, Arc, AttachmentReceipt, BTreeMap};
 
 #[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd)]
@@ -35,7 +35,6 @@ pub(super) struct AttachmentOperation {
 struct DomainOrder {
     latest: (u64, u64),
     authority: u64,
-    foreign_sequence: u64,
     forgotten_through: u64,
     pending: Option<AttachmentReceipt>,
 }
@@ -124,11 +123,6 @@ impl AttachmentOrder {
             .any(|scope| scope.forgotten_through != 0)
     }
 
-    pub(super) fn superseded(&self, domain: AttachmentDomain, order: (u64, u64)) -> bool {
-        let scope = &self.domains[domain as usize];
-        order < scope.latest || order.1 <= scope.foreign_sequence
-    }
-
     pub(super) fn advance(
         &mut self,
         operation: &AttachmentOperation,
@@ -142,27 +136,19 @@ impl AttachmentOrder {
         scope.pending = None;
         scope.latest = order;
         scope.authority = fence;
-        // A late receipt can advance its own domain without publishing across
-        // a later selection in the other domain.
-        let superseded = order.1 <= scope.foreign_sequence;
         self.issued.retain(|key, issued| {
             key.domain != operation.domain
                 || key.origin >= order.0
                 || issued.invalidates_link
                 || self.accepted == Some((key.origin, issued.sequence))
         });
-        !superseded
+        true
     }
 
     pub(super) fn select(&mut self, domain: AttachmentDomain) {
         let order = self.domains[domain as usize].latest;
         self.selected_domain = Some(domain);
         self.accepted = Some(order);
-        let other = &mut self.domains[domain.other() as usize];
-        other.foreign_sequence = other.foreign_sequence.max(order.1);
-        if other.latest.1 <= other.foreign_sequence {
-            other.pending = None;
-        }
     }
 
     pub(super) fn pending(&self, domain: AttachmentDomain) -> Option<&AttachmentReceipt> {
