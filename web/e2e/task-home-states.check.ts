@@ -10,16 +10,16 @@ async function settle(page: Page, width: number) {
   await page.evaluate(() => document.fonts.ready);
 }
 
-async function expectMobileToolbarFits(page: Page) {
+async function expectMobileToolbarFits(page: Page, minimumControls = 3) {
   const footer = page.locator('.task-home__footer');
   await footer.scrollIntoViewIfNeeded();
   const controls = footer.getByRole('button');
-  expect(await controls.count()).toBeGreaterThanOrEqual(3);
+  expect(await controls.count()).toBeGreaterThanOrEqual(minimumControls);
   for (const control of await controls.all()) {
     await expect(control).toBeVisible();
     await control.scrollIntoViewIfNeeded();
     await expect(control).toBeInViewport({ ratio: 1 });
-    await control.click({ trial: true });
+    if (await control.isEnabled()) await control.click({ trial: true, timeout: 3000 });
   }
   const geometry = await footer.evaluate((node) => {
     const rect = (element: Element) => {
@@ -31,7 +31,7 @@ async function expectMobileToolbarFits(page: Page) {
       composer: rect(node.closest('.task-home__composer')!),
       buttons: [...node.querySelectorAll('button')].map((button) => ({
         name: button.getAttribute('aria-label') ?? button.textContent ?? 'Toolbar control',
-        container: rect(button.closest('.task-home__repo, .task-home__toolbar') ?? node),
+        container: rect(button.closest('.task-home__repo-details') ?? node),
         ...rect(button),
       })),
     };
@@ -55,11 +55,7 @@ async function expectMobileToolbarFits(page: Page) {
       ).toBe(true);
     }
   }
-  expect(
-    await page
-      .locator('.task-home__toolbar')
-      .evaluate((node) => node.scrollWidth <= node.clientWidth),
-  ).toBe(true);
+  expect(await footer.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   return geometry;
 }
@@ -161,7 +157,7 @@ for (const theme of ['light', 'dark']) {
         const repo = await composer.getByRole('button', { name: 'Add git repo' }).boundingBox();
         const model = await composer.getByText('Default model', { exact: true }).boundingBox();
         const start = await composer.getByRole('button', { name: 'Start task' }).boundingBox();
-        expect((await composer.boundingBox())!.height).toBe(136);
+        expect((await composer.locator('.task-home__footer').boundingBox())!.height).toBe(44);
         expect(repo!.y).toBe(cloud!.y);
         expect(start!.y).toBe(cloud!.y);
         expect(start!.width).toBe(44);
@@ -180,15 +176,8 @@ for (const theme of ['light', 'dark']) {
       ).toHaveAccessibleDescription('Its own Linux machine in the cloud');
       await capture('menu');
       await page.keyboard.press('Escape');
-      const toolbar = page.locator('.task-home__toolbar');
-      const composer = page.locator('.task-home__composer');
+      const toolbar = page.locator('.task-home__footer');
       const before = await toolbar.boundingBox();
-      const beforeOffset = before!.y - (await composer.boundingBox())!.y;
-      if (width > 600) {
-        expect((await toolbar.getByRole('button').nth(0).boundingBox())!.y).toBe(
-          (await toolbar.getByRole('button').nth(1).boundingBox())!.y,
-        );
-      }
       await page.getByRole('button', { name: 'Add git repo' }).click();
       const repository = page.getByRole('dialog', { name: 'Add git repo' });
       const repo = repository.getByLabel('GitHub repository');
@@ -205,12 +194,11 @@ for (const theme of ['light', 'dark']) {
       await expect(repository).toHaveCount(0);
       if (width > 600) {
         expect((await toolbar.boundingBox())!.height).toBe(before!.height);
-        expect((await toolbar.boundingBox())!.y - (await composer.boundingBox())!.y).toBe(
-          beforeOffset,
+        expect((await toolbar.boundingBox())!.y).toBe(before!.y);
+        const [cloud, repo] = await Promise.all(
+          [0, 1].map((index) => toolbar.getByRole('button').nth(index).boundingBox()),
         );
-        expect((await toolbar.getByRole('button').nth(0).boundingBox())!.y).toBe(
-          (await toolbar.getByRole('button').nth(1).boundingBox())!.y,
-        );
+        expect(cloud!.y + cloud!.height / 2).toBe(repo!.y + repo!.height / 2);
       }
       await capture('repository');
       await page.getByLabel('Your task').fill('Research the project and summarize the findings.');
@@ -247,7 +235,7 @@ for (const theme of ['light', 'dark']) {
       await page.getByRole('button', { name: 'Start task' }).click();
       await expect(page.getByRole('button', { name: 'Recover original task' })).toBeEnabled();
       await showFeedback();
-      await expect(page.getByRole('alert')).toHaveText(
+      await expect(page.getByRole('alert').filter({ hasText: 'Recover original task' })).toHaveText(
         "We couldn't confirm your task was received. Use Recover original task to resend the same request.",
       );
       await capture('uncertain');
@@ -267,7 +255,9 @@ for (const theme of ['light', 'dark']) {
       await page
         .getByLabel('Your task')
         .evaluate((node: HTMLTextAreaElement) => node.form!.requestSubmit());
-      await expect(page.getByRole('alert')).toHaveText('Describe a task before starting.');
+      await expect(page.locator('[data-task-home] .task-home__alert')).toHaveText(
+        'Describe a task before starting.',
+      );
       await showFeedback();
       await capture('validation');
       await page.evaluate(() => sessionStorage.clear());
@@ -400,6 +390,13 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(add).toBeFocused();
       await expect(page.locator('.task-home__divider')).toBeVisible();
       await fits('removed-repository');
+      await page.route('**/openapi.json', (route) => route.fulfill({ json: {} }));
+      await page.reload();
+      await settle(page, width);
+      await expect(add).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Templates', exact: true })).toHaveCount(0);
+      await expect(cloud).toHaveText('Cloud computer');
+      expect((await expectMobileToolbarFits(page, 2)).footer.height).toBe(44);
       expect(boundary.writes).toEqual([]);
       expect(boundary.errors).toEqual([]);
     });

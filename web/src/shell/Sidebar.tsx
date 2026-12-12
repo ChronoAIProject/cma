@@ -5,6 +5,7 @@ import { routePath } from '../routing/routes';
 import { pixelBrand } from '../assets/brand/pixel/identity';
 import { useBrandTheme } from '../brand/AgentMascot';
 import { ThemeButton } from '../theme/ThemeButton';
+import { NewAgentEntry, type NewAgentAction } from './HomeMasthead';
 import './Sidebar.css';
 
 /** A service destination in the sidebar footer. */
@@ -23,13 +24,11 @@ export interface SidebarLink {
  * Organization scope the control used to vanish, which read as the feature
  * having gone away rather than as "switch scope first".
  */
-export interface SidebarNewAgent {
+export interface SidebarNewAgent extends NewAgentAction {
   /** Purely visual emphasis on the task-creation landing; never exposes aria-current. */
   readonly active?: boolean;
-  readonly onCreate: () => void;
   readonly label?: string;
   readonly icon?: ReactNode;
-  readonly unavailableReason?: string;
 }
 
 interface SidebarProps {
@@ -39,6 +38,7 @@ interface SidebarProps {
   readonly showTheme?: boolean;
   readonly navigation?: ReactNode;
   readonly newAgent?: SidebarNewAgent;
+  readonly onNewAgentNavigate?: () => void;
   /** Opens the command menu. Absent where there is nothing to search. */
   readonly onSearch?: () => void;
   readonly links?: readonly SidebarLink[];
@@ -60,6 +60,7 @@ export function Sidebar({
   showTheme = true,
   navigation,
   newAgent,
+  onNewAgentNavigate,
   onSearch,
   links = [],
   onHome,
@@ -108,7 +109,18 @@ export function Sidebar({
       </div>
       {newAgent === undefined && onSearch === undefined ? null : (
         <div className="sidebar__actions">
-          {newAgent === undefined ? null : (
+          {newAgent === undefined ? null : newAgent.label === undefined &&
+            newAgent.icon === undefined ? (
+            <NewAgentEntry
+              {...newAgent}
+              collapsed={collapsed}
+              sidebar
+              onCreate={() => {
+                onNewAgentNavigate?.();
+                newAgent.onCreate();
+              }}
+            />
+          ) : (
             <>
               <button
                 type="button"

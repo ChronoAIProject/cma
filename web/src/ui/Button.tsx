@@ -8,7 +8,8 @@ import styles from './Button.module.css';
  * loudness levels: `primary` is the one action a surface exists for, `ghost`
  * is everything else and is the default, `outline` is the answer that is not
  * the primary one beside it, `toolbar` is a control sitting on dark chrome,
- * and `danger` is a tinted destructive action.
+ * `quiet` is a softly bordered surface control, and `danger` is a tinted
+ * destructive action.
  *
  * Height lives on the control and every control is `box-sizing: border-box`,
  * because `outline` carries a 1px border and the others do not: under
@@ -18,7 +19,7 @@ import styles from './Button.module.css';
  */
 
 /** The fill family, each backed by its own token set. */
-export type ButtonVariant = 'primary' | 'ghost' | 'outline' | 'toolbar' | 'danger';
+export type ButtonVariant = 'primary' | 'ghost' | 'outline' | 'quiet' | 'toolbar' | 'danger';
 
 /** The responsive size is for rebuilt surfaces. Existing rows retain their sizes. */
 export type ButtonSize = 'md' | 'sm' | 'responsive';

@@ -1,7 +1,7 @@
 import { useSandboxCapacity } from '../sandbox/useSandboxCapacity';
 import { SandboxCapacityPanel } from '../sandbox/SandboxCapacityPanel';
 import { useEffect, useId, useRef, useState } from 'react';
-import type { TaskHomeProps } from './TaskHome.types';
+import type { TaskHomeChecks, TaskHomeProps } from './TaskHome.types';
 export type { TaskHomeProps } from './TaskHome.types';
 import { Button } from '../ui/Button';
 import { taskSubmission, submitTaskOnShortcut, taskTemplateForSubmission } from './taskSubmission';
@@ -48,13 +48,17 @@ export function TaskHome(props: TaskHomeProps) {
     scope.sandboxId !== sandboxId
   )
     setScope({ client, viewerId, workspaceId, sandboxId, generation: scope.generation + 1 });
-  return (
-    <TaskHomeContent
-      key={scope.generation}
-      {...props}
-      onRefresh={() => setScope((value) => ({ ...value, generation: value.generation + 1 }))}
-    />
+  return props.checks ? (
+    <TaskHomeContent key={scope.generation} {...props} checks={props.checks} />
+  ) : (
+    <StandaloneTaskHome key={scope.generation} {...props} />
   );
+}
+
+function StandaloneTaskHome(props: TaskHomeProps) {
+  const policy = useTaskExperience(props.client, props.viewerId);
+  const support = useTaskCreationSupport(props.client);
+  return <TaskHomeContent {...props} checks={{ policy, support }} />;
 }
 
 function TaskHomeContent({
@@ -66,9 +70,10 @@ function TaskHomeContent({
   canCreateSandbox,
   onCreated,
   home,
-  onRefresh,
-}: TaskHomeProps & { readonly onRefresh: () => void }) {
-  const policy = useTaskExperience(client, viewerId);
+  checks,
+  onCloseManual,
+}: TaskHomeProps & { readonly checks: TaskHomeChecks }) {
+  const { policy, support } = checks;
   const titleModeSupported = useTaskTitleModeSupport(client);
   const capacity = useSandboxCapacity(client, viewerId);
   const [checkingCapacity, setCheckingCapacity] = useState(false);
@@ -106,8 +111,10 @@ function TaskHomeContent({
   const templateDraft = useTaskTemplateDraftSwitch(draft, form, input, () =>
     setValidation(undefined),
   );
-  const { supported, repositorySupported } = useTaskCreationSupport(client);
+  const { supported, repositorySupported } = support;
   const contextual = Boolean(workspaceId || sandboxId);
+  const retainedRepository = Boolean(draft.repositoryUrl || draft.repositoryRef);
+  const showRepository = retainedRepository || contextual || repositorySupported !== false;
   const contextLabel = workspaceId
     ? `Workspace ${workspaceLabel?.trim() || workspaceId}`
     : `Sandbox ${sandboxId}`;
@@ -213,29 +220,24 @@ function TaskHomeContent({
       onNavigate={home?.onNavigate ?? onCreated}
       previews={previews}
     >
-      {policy.settled && !policy.task_home_admission && !intent ? (
-        <>
-          <p className="task-home__status" role="status">
-            Task creation is unavailable. You can create an Agent and start a conversation.
-          </p>
-          <Button
-            variant="outline"
-            placement="task-home__action"
-            disabled={lifecycle.blocked || !canCreate}
-            onClick={() => setManual(true)}
-          >
-            New agent
-          </Button>
-        </>
+      {contextual && policy.settled && !policy.task_home_admission && !intent ? (
+        <Button
+          variant="outline"
+          placement="task-home__action"
+          disabled={lifecycle.blocked || !canCreate}
+          onClick={() => setManual(true)}
+        >
+          Create agent without a task
+        </Button>
       ) : null}
-      {manual ? (
+      {(manual || onCloseManual) && !lifecycle.blocked && canCreate ? (
         <AgentLifecycleCard
           client={client}
           viewerId={viewerId}
           workspaceId={workspaceId}
           sandboxId={sandboxId}
           canCreateSandbox={canCreateSandbox}
-          onClose={onRefresh}
+          onClose={onCloseManual ?? (() => setManual(false))}
           onCreated={(receipt) => onCreated({ kind: 'agent', agentId: receipt.id })}
         />
       ) : null}
@@ -291,6 +293,7 @@ function TaskHomeContent({
           >
             <TaskComposer
               text={submission.text}
+              repositoryControls={showRepository}
               template={Boolean(draft.template)}
               invalid={Boolean(draft.template && submission.issue)}
               input={input}
@@ -323,52 +326,43 @@ function TaskHomeContent({
                 machineIncluded={draft.machineIncluded}
                 machineIncludedAvailable={machineIncludedAvailable}
                 frozen={false}
+                compact={showRepository}
                 onMachineChange={draft.changeMachineIncluded}
               />
-              <span className="task-home__divider" aria-hidden="true" />
-              <div
-                className="task-home__repository-slot"
-                data-has-repository={
-                  Boolean(draft.repositoryUrl || draft.repositoryRef) || undefined
-                }
-              >
-                <RepositoryChip
-                  url={draft.repositoryUrl}
-                  reference={draft.repositoryRef}
-                  onChange={draft.changeRepository}
-                  checking={!contextual && repositorySupported === undefined}
-                  unavailableReason={
-                    workspaceId || sandboxId
-                      ? 'Repository context is inherited. Start from Home to choose another repository.'
-                      : repositorySupported === undefined
-                        ? 'Checking repository support…'
-                        : repositorySupported === false
-                          ? 'Repository tasks are unavailable on this service.'
-                          : undefined
-                  }
-                />
-              </div>
+              {showRepository ? (
+                <>
+                  {retainedRepository ? null : (
+                    <span className="task-home__divider" aria-hidden="true" />
+                  )}
+                  <RepositoryChip
+                    url={draft.repositoryUrl}
+                    reference={draft.repositoryRef}
+                    onChange={draft.changeRepository}
+                    onRemoveFocus={() =>
+                      (
+                        input.current ??
+                        form.current?.querySelector<HTMLElement>('[data-task-preview]')
+                      )?.focus()
+                    }
+                    checking={!contextual && repositorySupported === undefined}
+                    unavailableReason={
+                      contextual
+                        ? 'Repository context is inherited. Start from Home to choose another repository.'
+                        : repositorySupported === undefined
+                          ? 'Checking repository support…'
+                          : repositorySupported === false
+                            ? 'Repository tasks are unavailable on this service.'
+                            : undefined
+                    }
+                  />
+                </>
+              ) : null}
             </TaskComposer>
           </TaskTemplatePanel>
         </form>
       ) : null}
       {presentation.templates === 'expanded' ? (
         <TaskTemplates onSelect={templateDraft.select} />
-      ) : null}
-      {supported === undefined || titleModeSupported === undefined ? (
-        <p className="sr-only" role="status">
-          Checking task creation…
-        </p>
-      ) : null}
-      {supported === false ? (
-        <p className="task-home__status" role="status">
-          Task creation is unavailable on this service.
-        </p>
-      ) : null}
-      {!canCreate ? (
-        <p className="task-home__alert" role="alert">
-          You do not have permission to create a new Sandbox.
-        </p>
       ) : null}
       {validation ? (
         <p className="task-home__alert" id={errorId} role="alert">

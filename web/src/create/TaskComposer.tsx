@@ -13,6 +13,7 @@ export function TaskComposer({
   onChange,
   onClearTemplate,
   capacity,
+  repositoryControls,
   children,
 }: {
   readonly text: string;
@@ -25,6 +26,7 @@ export function TaskComposer({
   readonly onChange: (text: string) => void;
   readonly onClearTemplate?: () => void;
   readonly capacity?: ReactNode;
+  readonly repositoryControls: boolean;
   readonly children: ReactNode;
 }) {
   const modifier = /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘' : 'Ctrl';
@@ -61,8 +63,12 @@ export function TaskComposer({
             onChange={(event) => onChange(event.target.value)}
           />
         )}
-        <div className="task-home__footer">
-          <div className="task-home__toolbar">{children}</div>
+        {capacity}
+        <div
+          className="task-home__footer"
+          data-repository-controls={repositoryControls || undefined}
+        >
+          {children}
           <span className="task-home__model">Default model</span>
           {template && onClearTemplate ? (
             <Button variant="ghost" placement="task-home__write" onClick={onClearTemplate}>
@@ -72,7 +78,6 @@ export function TaskComposer({
           {!template || canSubmit ? (
             <span className="task-home__shortcut">{modifier} ↵ to run</span>
           ) : null}
-          {capacity}
           <Button
             type="submit"
             variant="primary"

@@ -10,6 +10,13 @@
   place-items: center;
 }
 
+/* The Working artwork includes a laptop to the right of the body. Keep the
+ * body on the same left anchor as the Ready artwork in both lists. */
+[title='Working'] > .agent-mascot > .agent-mascot__artwork {
+  position: relative;
+  inset-inline-start: 5px;
+}
+
 .agent-mascot__poster {
   display: block;
   image-rendering: pixelated;

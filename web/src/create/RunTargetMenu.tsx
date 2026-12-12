@@ -10,6 +10,7 @@ export function RunTargetMenu({
   machineIncluded,
   machineIncludedAvailable,
   frozen,
+  compact = false,
   onMachineChange,
 }: {
   readonly workspaceId?: string;
@@ -18,6 +19,7 @@ export function RunTargetMenu({
   readonly machineIncluded: boolean;
   readonly machineIncludedAvailable: boolean;
   readonly frozen: boolean;
+  readonly compact?: boolean;
   readonly onMachineChange: (value: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -37,6 +39,7 @@ export function RunTargetMenu({
       anchor={
         <Button
           placement="task-home__tool"
+          data-compact={compact || undefined}
           aria-label={label}
           title={label}
           icon={<IconCloudOutline16 />}

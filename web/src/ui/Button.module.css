@@ -116,6 +116,36 @@
   border-color: var(--dsw-alias-label-primary);
 }
 
+/* The entry stays readable while it is focusable and waiting for access. */
+.button--quiet {
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l2);
+}
+
+.button--quiet:hover:not(:disabled, [aria-disabled='true']) {
+  border-color: var(--dsw-alias-border-l3);
+}
+
+.button--quiet:active:not(:disabled, [aria-disabled='true']) {
+  border-color: var(--dsw-alias-border-l4);
+}
+
+.button--quiet[aria-disabled='true'] {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .button--quiet[aria-busy='true'] .button__icon > svg {
+    animation: quiet-button-spin 800ms linear infinite;
+  }
+}
+
+@keyframes quiet-button-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 /* A control sitting on dark chrome, with a light label in either theme. */
 .button--toolbar {
   color: var(--dsw-static-zinc-0);

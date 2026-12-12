@@ -76,7 +76,7 @@ it('never renders the unavailable fallback while the initial policy read is pend
 });
 
 it.each(['focus', 'visibilitychange', 'online'])(
-  'keeps admitted content stable during a pending %s refresh, then shows a settled refusal',
+  'keeps admitted content stable during a pending %s refresh, then disables admission',
   async (event) => {
     const policy = pendingPolicy();
     draw(policy.client);
@@ -89,14 +89,13 @@ it.each(['focus', 'visibilitychange', 'online'])(
     noFallback();
     expect(screen.getByRole('button', { name: 'Start task' })).toBeEnabled();
     await policy.settle(1, false);
-    expect(screen.getByText(unavailable)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'New agent' })).toBeInTheDocument();
+    noFallback();
     expect(screen.getByRole('button', { name: 'Start task' })).toBeDisabled();
   },
 );
 
 it.each(['denied', 'failed', 'wrong account', 'absent reader'])(
-  'shows the fallback for a settled %s read',
+  'keeps task admission disabled after a settled %s read',
   async (outcome) => {
     const policy = pendingPolicy();
     draw(
@@ -110,8 +109,7 @@ it.each(['denied', 'failed', 'wrong account', 'absent reader'])(
         outcome === 'wrong account',
         outcome === 'wrong account' ? 'other' : 'owner',
       );
-    expect(screen.getByText(unavailable)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'New agent' })).toBeInTheDocument();
+    noFallback();
     expect(screen.getByRole('button', { name: 'Start task' })).toBeDisabled();
   },
 );
@@ -123,7 +121,7 @@ it('fails closed when a refresh fails after an admitted result', async () => {
   fireEvent.focus(window);
   noFallback();
   await act(async () => policy.requests[1]!.reject(new Error('Read failed')));
-  expect(screen.getByText(unavailable)).toBeInTheDocument();
+  noFallback();
   expect(screen.getByRole('button', { name: 'Start task' })).toBeDisabled();
 });
 
@@ -202,7 +200,7 @@ it('keeps creation and repository checking out of the visible layout while prese
         repository = resolve;
       }),
   });
-  expect(screen.getByText('Checking task creation…')).toHaveClass('sr-only');
+  expect(screen.queryByText('Checking task creation…')).not.toBeInTheDocument();
   expect(screen.getByText('Checking repository support…')).toHaveClass('sr-only');
   expect(screen.getByRole('button', { name: 'Add git repo' })).toHaveAccessibleDescription(
     'Checking repository support…',

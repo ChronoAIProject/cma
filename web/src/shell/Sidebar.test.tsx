@@ -71,7 +71,9 @@ it('keeps an unavailable New agent visible, disabled and explained', async () =>
   const button = screen.getByRole('button', { name: 'New agent' });
   expect(button).toHaveAttribute('aria-disabled', 'true');
   expect(button).toHaveAccessibleDescription('Switch to Personal to create an Agent.');
-  expect(screen.getByText('Switch to Personal to create an Agent.')).toBeVisible();
+  expect(
+    screen.getByText('Switch to Personal to create an Agent.', { selector: 'p' }),
+  ).toBeVisible();
   await actor.click(button);
   expect(onCreate).not.toHaveBeenCalled();
 });
@@ -187,6 +189,42 @@ it('keeps the plain action rows in the tab order and operable from the keyboard'
   expect(onCreate).toHaveBeenCalledOnce();
 });
 
+it('keeps the same quiet entry and focus through an access check', async () => {
+  const onCreate = vi.fn();
+  const actor = userEvent.setup();
+  const draw = (checking = false, unavailableReason?: string) => (
+    <Sidebar
+      collapsed={false}
+      account="Account"
+      newAgent={{ checking, unavailableReason, onCreate }}
+    />
+  );
+  const view = render(draw(true));
+  const entry = screen.getByRole('button', { name: 'New agent' });
+  expect(entry).toHaveClass('button--quiet');
+  expect(entry).toHaveAttribute('aria-busy', 'true');
+  expect(entry).toHaveAttribute('aria-disabled', 'true');
+  expect(entry).toHaveAccessibleDescription('Checking access.');
+  entry.focus();
+  await actor.keyboard('{Enter} ');
+  expect(onCreate).not.toHaveBeenCalled();
+
+  view.rerender(draw());
+  expect(screen.getByRole('button', { name: 'New agent' })).toBe(entry);
+  expect(entry).toHaveFocus();
+  expect(entry).not.toHaveAttribute('aria-busy');
+  expect(screen.getByRole('status')).toHaveTextContent('You can now create an agent.');
+  await actor.keyboard(' ');
+  expect(onCreate).toHaveBeenCalledOnce();
+
+  view.rerender(draw(false, 'Switch to Personal to create an Agent.'));
+  expect(entry).toHaveFocus();
+  expect(entry).toHaveAccessibleDescription('Switch to Personal to create an Agent.');
+  expect(screen.getByRole('status')).toHaveTextContent('Switch to Personal to create an Agent.');
+  await actor.keyboard('{Enter} ');
+  expect(onCreate).toHaveBeenCalledOnce();
+});
+
 it('keeps the Gateway creation action in the shared top row through collapse', async () => {
   const onCreate = vi.fn();
   const draw = (collapsed: boolean) => (
@@ -210,7 +248,7 @@ it('keeps the Gateway creation action in the shared top row through collapse', a
   expect(onCreate).toHaveBeenCalledOnce();
 });
 
-it('styles an active New agent action without aria-current and renders the platform search shortcut as a kbd', () => {
+it('keeps the New agent action distinct from navigation links and renders the platform search shortcut as a kbd', () => {
   const view = render(
     <Sidebar
       collapsed={false}
@@ -221,7 +259,7 @@ it('styles an active New agent action without aria-current and renders the platf
   );
   const activeButton = screen.getByRole('button', { name: 'New agent' });
   expect(activeButton).toHaveAttribute('type', 'button');
-  expect(activeButton).toHaveClass('sidebar__new', 'sidebar__new--active');
+  expect(activeButton).toHaveClass('button--quiet');
   expect(activeButton).not.toHaveAttribute('aria-current');
   const search = screen.getByRole('button', { name: 'Search' });
   expect(search.querySelector('kbd')).toHaveTextContent(/⌘K|Ctrl K/);
@@ -230,13 +268,12 @@ it('styles an active New agent action without aria-current and renders the platf
     <Sidebar collapsed account="Account" newAgent={{ active: true, onCreate: vi.fn() }} />,
   );
   const collapsedActive = screen.getByRole('button', { name: 'New agent' });
-  expect(collapsedActive).toHaveClass('sidebar__new', 'sidebar__new--active');
+  expect(collapsedActive).toHaveClass('button--quiet');
   expect(collapsedActive).not.toHaveAttribute('aria-current');
 
   view.rerender(<Sidebar collapsed={false} account="Account" newAgent={{ onCreate: vi.fn() }} />);
   const idleButton = screen.getByRole('button', { name: 'New agent' });
-  expect(idleButton).toHaveClass('sidebar__new');
-  expect(idleButton).not.toHaveClass('sidebar__new--active');
+  expect(idleButton).toHaveClass('button--quiet');
   expect(idleButton).not.toHaveAttribute('aria-current');
 });
 

@@ -161,7 +161,7 @@ for (const width of [1440, 390]) {
     await page.goto('/');
     const home = page.locator('[data-task-home]');
     const fallback = home.getByText('Task creation is unavailable.', { exact: false });
-    const manual = home.getByRole('button', { name: 'New agent', exact: true });
+    const entry = page.getByRole('button', { name: 'New agent', exact: true });
     await expect(home.getByLabel('Your task')).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
     await expect
@@ -173,22 +173,25 @@ for (const width of [1440, 390]) {
     await expect.poll(() => supportReads.length).toBeGreaterThan(0);
     await home.getByLabel('Your task').fill('A stable landing');
     await expect(fallback).toHaveCount(0);
-    await expect(manual).toHaveCount(0);
+    await expect(entry).toHaveCount(1);
     await expect(home.getByRole('button', { name: 'Start task' })).toBeDisabled();
-    for (const text of ['Checking task creation…', 'Checking repository support…']) {
-      const status = home.getByText(text, { exact: true });
-      await expect(status).toHaveClass('sr-only');
-      expect((await status.boundingBox())!.height).toBeLessThanOrEqual(1);
-    }
+    await expect(entry).toHaveAttribute('aria-busy', 'true');
+    await expect(entry).toHaveAccessibleDescription('Checking access.');
+    await entry.focus();
+    await entry.press('Enter');
+    await expect(home.getByRole('button', { name: 'Create agent' })).toHaveCount(0);
     const composer = home.locator('.task-home__composer');
     const before = await composer.boundingBox();
+    const entryBefore = await entry.boundingBox();
     await Promise.all(policyReads.map((resolve) => resolve(true)));
     await expect(home.getByRole('button', { name: 'Start task' })).toBeDisabled();
     await Promise.all(supportReads.map((resolve) => resolve()));
     await expect(home.getByRole('button', { name: 'Start task' })).toBeEnabled();
     await expect(fallback).toHaveCount(0);
-    await expect(manual).toHaveCount(0);
+    await expect(entry).toHaveCount(1);
     expect(await composer.boundingBox()).toEqual(before);
+    expect(await entry.boundingBox()).toEqual(entryBefore);
+    await expect(entry).toBeEnabled();
     for (const event of ['focus', 'visibilitychange']) {
       const count = policyReads.length;
       await page.evaluate((name) => {
@@ -196,16 +199,20 @@ for (const width of [1440, 390]) {
       }, event);
       await expect.poll(() => policyReads.length).toBeGreaterThan(count);
       await expect(fallback).toHaveCount(0);
-      await expect(manual).toHaveCount(0);
+      await expect(entry).toHaveCount(1);
       await expect(home.getByRole('button', { name: 'Start task' })).toBeDisabled();
       expect(await composer.boundingBox()).toEqual(before);
       await policyReads.at(-1)!(event === 'focus');
       if (event === 'focus')
         await expect(home.getByRole('button', { name: 'Start task' })).toBeEnabled();
     }
-    await expect(fallback).toBeVisible();
-    await expect(manual).toBeVisible();
+    await expect(fallback).toHaveCount(0);
+    await expect(entry).toHaveCount(1);
+    expect(await entry.boundingBox()).toEqual(entryBefore);
+    await expect(entry).toBeEnabled();
     await expect(home.getByRole('button', { name: 'Start task' })).toBeDisabled();
+    await entry.press('Enter');
+    await expect(page.getByRole('button', { name: 'Create agent', exact: true })).toBeVisible();
     expect(boundary.writes).toEqual([]);
   });
 }

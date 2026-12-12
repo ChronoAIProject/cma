@@ -3,7 +3,9 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest';
 import { createClient } from '@cma/client';
 import { unavailableClient } from '../api/client';
-import { TaskHome } from './TaskHome';
+import { ConsoleLanding, useHomeAgentEntry } from '../ConsoleLanding';
+import { HomeMasthead } from '../shell/HomeMasthead';
+import type { User } from '../auth/types';
 
 afterEach(() => {
   sessionStorage.clear();
@@ -34,7 +36,38 @@ it('offers ordinary manual Agent creation when task policy is disabled', async (
     readTaskCreationSupport: async () => true,
     createAgentLifecycle: create,
   };
-  render(<TaskHome client={client} viewerId="owner" canCreateSandbox onCreated={() => {}} />);
+  const user: User = {
+    id: 'owner',
+    handle: 'owner',
+    visitor: false,
+    capabilities: ['use_own_sandboxes', 'create_sandbox'],
+  };
+  function Landing() {
+    const entry = useHomeAgentEntry({
+      client,
+      user,
+      authEpoch: 0,
+      navigationScope: '',
+      scopeReady: true,
+      accessUncertain: false,
+      onCreate: () => {},
+    });
+    return (
+      <>
+        <HomeMasthead action={entry.newAgent} />
+        <ConsoleLanding
+          client={client}
+          user={user}
+          route={{ kind: 'home' }}
+          canCreate={entry.canCreate}
+          checks={entry.checks}
+          onCloseManual={entry.onCloseManual}
+          onCreated={() => {}}
+        />
+      </>
+    );
+  }
+  render(<Landing />);
   await act(async () => {});
   fireEvent.change(screen.getByLabelText('Your task'), { target: { value: 'Policy-gated task' } });
   expect(screen.getByRole('button', { name: 'Start task' })).toBeDisabled();

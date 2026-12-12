@@ -25,8 +25,8 @@
 }
 .task-home__model,
 .task-home__shortcut {
-  color: var(--dsw-specific-task-weak);
-  font: 12.5px/20px var(--ds-font-family-code);
+  color: var(--dsw-alias-label-secondary);
+  font: 13px/20px var(--dsw-font-family);
 }
 .task-home__composer {
   padding: 0 var(--space-4) var(--space-2);
@@ -40,19 +40,22 @@
   outline: 2px solid var(--dsw-alias-brand-primary);
   outline-offset: 2px;
 }
-.task-home__toolbar,
 .task-home__footer,
-.task-home__repo {
+.task-home__repo,
+.task-home__repo-details {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
   gap: var(--space-2);
 }
 .task-home__footer {
-  justify-content: flex-end;
+  flex-wrap: wrap;
+  min-height: 40px;
 }
 .task-home__model {
   margin-inline-end: auto;
+}
+.task-home__footer > :first-child:is(.task-home__tool) {
+  padding-inline-start: 0;
 }
 .task-home__tool,
 .task-home__repo-name {
@@ -66,9 +69,6 @@
   height: 20px;
   width: 1px;
   background: var(--dsw-specific-task-border);
-}
-.task-home__divider:has(+ [data-has-repository]) {
-  display: none;
 }
 .task-home__input {
   display: block;
@@ -179,6 +179,7 @@
   border: 1px solid var(--dsw-alias-border-l1);
   border-radius: 14px;
   background: var(--dsw-alias-bg-layer-1);
+  overflow: hidden;
 }
 .task-crew__cards > .task-crew__card {
   display: grid;
@@ -187,7 +188,7 @@
   align-content: center;
   align-items: center;
   min-height: 52px;
-  padding: var(--space-2) 14px;
+  padding: var(--space-2) 14px var(--space-2) var(--space-4);
   border: 0;
   border-radius: 14px;
   background: transparent;
@@ -204,7 +205,8 @@
 }
 .task-crew__card:focus-visible {
   z-index: 1;
-  box-shadow: var(--focus-ring);
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: -2px;
 }
 .task-crew__top {
   display: contents;
@@ -297,6 +299,21 @@
   border-radius: 999px;
   padding-left: 8px;
 }
+.task-home__repo[data-retained] {
+  display: contents;
+}
+.task-home__repo[data-retained] > .task-home__repo-details {
+  display: block;
+  order: -1;
+  flex: 0 0 100%;
+  overflow-wrap: anywhere;
+  font: 13px/20px var(--dsw-font-family);
+}
+.task-home__repo[data-retained] .task-home__ref {
+  display: block;
+  max-width: none;
+  white-space: normal;
+}
 .task-home__repo-name {
   gap: 8px;
   padding: 0;
@@ -314,7 +331,7 @@
   align-items: center;
   gap: 8px;
   color: var(--dsw-alias-label-secondary);
-  font: 12.5px/20px var(--ds-font-family-code);
+  font: 13px/20px var(--dsw-font-family);
 }
 .task-home__ref svg {
   flex: none;
@@ -326,8 +343,7 @@
 .task-home__repository-reason {
   flex-basis: 100%;
   color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
-  line-height: 18px;
+  font: 13px/20px var(--dsw-font-family);
   margin: 0;
 }
 @media (max-width: 600px) {
@@ -365,9 +381,16 @@
   .task-home[data-overview] .task-home__tool {
     padding-inline: 8px;
   }
-  .task-home[data-overview] .task-home__tool[aria-haspopup='menu'] > :not(:first-child),
+  .task-home__tool[data-compact] > :not(:first-child),
   .task-home[data-overview] .task-home__shortcut {
     display: none;
+  }
+  .task-home__footer[data-repository-controls] .task-home__repo {
+    display: contents;
+  }
+  .task-home__footer[data-repository-controls] .task-home__repo-details {
+    order: -1;
+    flex: 0 0 100%;
   }
   .task-home[data-overview] .task-home__send {
     background-clip: content-box;
@@ -388,6 +411,17 @@
   }
   .task-crew {
     margin-block-start: 16px;
+  }
+}
+@media (max-width: 340px) {
+  .task-home__footer:not([data-repository-controls]) {
+    column-gap: var(--space-1);
+  }
+  .task-home__footer:not([data-repository-controls]) .task-home__tool[aria-haspopup='menu'] {
+    padding-inline-end: 0;
+  }
+  .task-home__footer:not([data-repository-controls]) .task-home__tool[aria-haspopup='menu'] > svg {
+    display: none;
   }
 }
 @media (max-width: 280px) {
@@ -414,10 +448,6 @@
   max-width: 100%;
 }
 
-.task-home__repository-slot {
-  display: contents;
-}
-
 .task-template-panel {
   padding: var(--space-6);
   border: 1px solid var(--dsw-alias-border-l2);
@@ -435,10 +465,6 @@
   padding: var(--space-4);
   border-radius: var(--radius-lg);
   background: var(--dsw-alias-bg-layer-2);
-}
-.task-template-panel .task-home__toolbar {
-  flex-basis: 100%;
-  margin-block: var(--space-3);
 }
 .task-template-panel .task-home__send {
   border-radius: var(--radius-lg);
@@ -460,12 +486,6 @@
   color: var(--dsw-alias-label-secondary);
 }
 @media (max-width: 600px) {
-  .task-home__repository-slot[data-has-repository] {
-    display: flex;
-    flex-wrap: wrap;
-    min-width: 0;
-    flex-basis: 100%;
-  }
   .task-template-panel {
     padding: var(--space-3);
   }

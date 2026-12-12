@@ -65,7 +65,7 @@
   box-sizing: border-box;
   gap: 10px;
   width: 100%;
-  padding: 0 10px;
+  padding-inline: 10px;
   border-radius: 9px;
   text-align: left;
   line-height: 1.25rem;
@@ -85,7 +85,7 @@
   min-height: 34px;
   font-size: 0.84375rem;
 }
-.sidebar__new--active {
+.sidebar__new.sidebar__new--active {
   border-color: var(--dsw-alias-border-l2);
   border-inline-start-color: var(--dsw-alias-button-primary-fill);
 }
@@ -93,12 +93,15 @@
   opacity: 0.4;
   cursor: not-allowed;
 }
+.sidebar__agent-button {
+  justify-content: flex-start;
+  width: 100%;
+}
 .sidebar__reason {
-  margin: 0;
-  padding: 0 2px;
+  min-height: 2lh;
+  margin-block: 0;
   color: var(--dsw-alias-label-secondary);
-  font-size: 0.75rem;
-  line-height: 1rem;
+  font: 13px/20px var(--dsw-font-family);
 }
 .sidebar__kbd {
   flex: none;
@@ -240,6 +243,7 @@
   display: none;
 }
 .sidebar--collapsed .sidebar__new,
+.sidebar--collapsed .sidebar__agent-button,
 .sidebar--collapsed .sidebar__search,
 .sidebar--collapsed .sidebar__link,
 .sidebar--collapsed .sidebar__sign-in {
@@ -383,11 +387,7 @@
   min-width: 0;
   font-size: 0.8125rem;
 }
-/* Touch targets, after every rule they override. */
 @media (max-width: 30rem) {
-  .sidebar__toggle {
-    width: 44px;
-  }
   .sidebar__new,
   .sidebar__search,
   .sidebar__link,
@@ -407,7 +407,6 @@
     right: 12px;
   }
 }
-
 .sidebar__new > svg,
 .sidebar__link[aria-current='page'] > svg {
   color: var(--dsw-alias-brand-primary);
