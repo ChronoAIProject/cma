@@ -1,6 +1,5 @@
 //! Synthetic provider API and receiving-runtime bytes; production ownership transport is unchanged.
 use futures_util::{SinkExt, StreamExt};
-use l3::hosted::{HostedControlTransport, NativeRuntimeTransport, ProviderHostedControlTransport};
 use layer3_adapter as l3;
 use serde_json::{json, Value};
 use sha2::Digest;
@@ -49,7 +48,7 @@ pub(super) struct Counts {
 }
 
 pub(super) struct Runtime {
-    pub transport: Arc<ProviderHostedControlTransport>,
+    pub backend: super::FileBackend,
     pub counts: Arc<Counts>,
     server: tokio::task::JoinHandle<()>,
 }
@@ -85,21 +84,6 @@ impl Runtime {
         )
         .unwrap();
 
-        let transport = Arc::new(
-            ProviderHostedControlTransport::for_agent_sandbox_with_transport(
-                client,
-                NativeRuntimeTransport::KubernetesExec,
-            )
-            .unwrap(),
-        );
-        transport
-            .bind_native_runtime(
-                &l3::RuntimeHandle::new(HANDLE),
-                super::SANDBOX,
-                &"a".repeat(64),
-            )
-            .await
-            .unwrap();
         let counts = Arc::new(Counts::default());
         let observed = counts.clone();
         let server = tokio::spawn(async move {
@@ -116,7 +100,7 @@ impl Runtime {
             }
         });
         Self {
-            transport,
+            backend: super::FileBackend(client),
             counts,
             server,
         }

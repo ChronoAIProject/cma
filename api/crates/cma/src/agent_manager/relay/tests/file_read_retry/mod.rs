@@ -1,7 +1,7 @@
 //! The steady-owner #2779 reproduction through the public file router.
 use super::*;
 use crate::store::{agent_ownership::MongoAgentOwnership, MongoSandboxStore};
-use l3::hosted::HostedControlTransport;
+use l3::hosted::HostedBackend;
 use l3::wire::RequestFrame;
 use l3::SandboxAdapter;
 use layer2_core::{
@@ -147,7 +147,7 @@ impl Steady {
         let access = Arc::new(ResourceAccessService::new(store.clone(), auth.clone()));
         let files = Arc::new(
             l3::codex::CodexAdapter::with_backend(
-                FileBackend(runtime.transport.clone()),
+                runtime.backend.clone(),
                 l3::codex::CodexSandboxSpec::default(),
             )
             .with_home_volumes(Arc::new(backend::Home(attachment.clone()))),
@@ -434,7 +434,7 @@ async fn owner_file_reads_renegotiate_once_and_keep_receiver_fences() {
     script(&runtime, [Challenge::Refuse]);
     let handle = l3::RuntimeHandle::new(HANDLE);
     let result = authority
-        .run(runtime.transport.exchange(&handle, RequestFrame::Resources))
+        .run(runtime.backend.exchange(&handle, RequestFrame::Resources))
         .await;
     assert!(result.is_err());
     assert!(authority.receiver_cancelled());
