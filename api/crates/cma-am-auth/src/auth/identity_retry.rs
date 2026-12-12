@@ -20,7 +20,6 @@ pub const DEADLINE: Duration = Duration::from_millis(2500);
 const MIN_RETRY_BUDGET: Duration = Duration::from_millis(750);
 const ATTEMPTS: u32 = 3;
 pub(super) const MAX_VERIFICATIONS: usize = 64;
-const ADMISSION_WAIT: Duration = Duration::from_millis(250);
 
 pub(super) fn try_verification_slot(
     slots: &Semaphore,
@@ -48,16 +47,13 @@ async fn verification_slot(
     if let Ok(slot) = auth.verification_slots.try_acquire() {
         return Ok(slot);
     }
-    // Absorb one more batch without adding provider calls or unbounded waiters.
+    // One bounded batch may wait inside the existing verification deadline.
     let _waiting = try_verification_slot(&auth.verification_waiters)?;
-    timeout_at(
-        stop.min(Instant::now() + ADMISSION_WAIT),
-        auth.verification_slots.acquire(),
-    )
-    .await
-    .ok()
-    .and_then(Result::ok)
-    .ok_or_else(capacity_failure)
+    timeout_at(stop, auth.verification_slots.acquire())
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .ok_or_else(capacity_failure)
 }
 
 fn retry_delay(last: &Error, attempt: u32, remaining: Duration, sample: u8) -> Option<Duration> {

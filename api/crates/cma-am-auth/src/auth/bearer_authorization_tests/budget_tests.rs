@@ -2,6 +2,12 @@ use super::*;
 
 #[tokio::test]
 async fn brief_burst_of_distinct_subjects_shares_the_live_verification_limit() {
+    for millis in [100, 300, 500, 900] {
+        verify_burst(Duration::from_millis(millis)).await;
+    }
+}
+
+async fn verify_burst(latency: Duration) {
     let f = Fixture::new().await;
     f.control.token_subjects.store(true, Ordering::SeqCst);
     let gate = f.block().await;
@@ -17,7 +23,12 @@ async fn brief_burst_of_distinct_subjects_shares_the_live_verification_limit() {
     f.arrived(64).await;
     assert_eq!(f.auth.verification_slots.available_permits(), 0);
     assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 64);
-    gate.release.add_permits(100);
+    // Both batches see the same provider latency under one total budget.
+    tokio::time::sleep(latency).await;
+    gate.release.add_permits(64);
+    f.arrived(36).await;
+    tokio::time::sleep(latency).await;
+    gate.release.add_permits(36);
     let mut verified = 0;
     while let Some(result) = requests.join_next().await {
         let (token, request) = result.unwrap();
@@ -32,6 +43,54 @@ async fn brief_burst_of_distinct_subjects_shares_the_live_verification_limit() {
     assert_eq!(f.auth.verification_slots.available_permits(), 64);
     assert_eq!(f.auth.verification_waiters.available_permits(), 64);
     assert!(f.auth.bearer_verifications.entries.lock().await.is_empty());
+}
+
+#[tokio::test]
+async fn admission_and_provider_share_the_original_deadline() {
+    let f = Fixture::new().await;
+    let gate = f.block().await;
+    let held = f.auth.verification_slots.acquire_many(64).await.unwrap();
+    tokio::time::pause();
+    let budget = Duration::from_millis(1200);
+    let deadline = tokio::time::Instant::now() + budget;
+    let pending = crate::auth::identity_retry::verify_detailed_with_profile(
+        &f.auth,
+        Some(&f.metadata),
+        "fixture-queued",
+        None,
+        None,
+        budget,
+        false,
+    );
+    tokio::pin!(pending);
+    assert!(futures_util::poll!(&mut pending).is_pending());
+    assert_eq!(f.auth.verification_waiters.available_permits(), 63);
+    tokio::time::advance(Duration::from_millis(900)).await;
+    drop(held);
+    tokio::time::resume();
+    tokio::select! {
+        _ = &mut pending => panic!("provider is still blocked"),
+        _ = f.arrived(1) => {}
+    }
+    tokio::time::pause();
+    let remaining = deadline - tokio::time::Instant::now();
+    tokio::time::advance(remaining - Duration::from_millis(1)).await;
+    assert!(futures_util::poll!(&mut pending).is_pending());
+    tokio::time::advance(Duration::from_millis(1)).await;
+    assert!(matches!(
+        pending.await,
+        Err(VerificationFailure {
+            cause: VerificationCause::VerificationDeadline,
+            ..
+        })
+    ));
+    crate::dependency_test_support::assert_deadline(deadline);
+    gate.release.add_permits(1);
+    tokio::time::advance(Duration::from_secs(60)).await;
+    assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(f.auth.verification_slots.available_permits(), 64);
+    assert_eq!(f.auth.verification_waiters.available_permits(), 64);
 }
 
 #[tokio::test]
@@ -62,7 +121,7 @@ async fn cancelled_or_expired_waiters_leave_no_provider_work() {
 }
 
 #[tokio::test]
-async fn thousand_distinct_invalid_bearers_cannot_queue_behind_64_verifications() {
+async fn thousand_distinct_invalid_bearers_cannot_overflow_the_bounded_queue() {
     let f = Fixture::new().await;
     f.control.active.store(false, Ordering::SeqCst);
     let gate = f.block().await;
@@ -75,6 +134,20 @@ async fn thousand_distinct_invalid_bearers_cannot_queue_behind_64_verifications(
     }
     f.arrived(64).await;
     assert_eq!(f.auth.verification_slots.available_permits(), 0);
+    let mut waiting = tokio::task::JoinSet::new();
+    for n in 0..64 {
+        let auth = f.auth.clone();
+        waiting.spawn(async move {
+            identity::request_for_bearer(&auth, format!("invalid-waiting-{n}")).await
+        });
+    }
+    tokio::time::timeout(Duration::from_millis(500), async {
+        while f.auth.verification_waiters.available_permits() != 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
     let mut burst = tokio::task::JoinSet::new();
     for n in 0..1000 {
         let auth = f.auth.clone();
@@ -90,14 +163,19 @@ async fn thousand_distinct_invalid_bearers_cannot_queue_behind_64_verifications(
     })
     .await
     .expect("overload must be refused before provider work");
+    assert_eq!(f.auth.verification_waiters.available_permits(), 0);
     assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 64);
     assert_eq!(f.auth.verification_slots.available_permits(), 0);
-    gate.release.add_permits(64);
+    gate.release.add_permits(128);
     for request in admitted {
         assert!(request.await.unwrap().unwrap().is_none());
     }
+    while let Some(result) = waiting.join_next().await {
+        assert!(result.unwrap().unwrap().is_none());
+    }
     assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 0);
-    assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 64);
+    assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 128);
+    assert_eq!(f.auth.verification_waiters.available_permits(), 64);
     assert_eq!(f.auth.verification_slots.available_permits(), 64);
     assert!(f.auth.bearer_verifications.entries.lock().await.is_empty());
     *f.control.gate.write().await = None;

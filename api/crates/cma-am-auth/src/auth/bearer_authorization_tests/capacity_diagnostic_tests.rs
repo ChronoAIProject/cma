@@ -68,7 +68,7 @@ fn assert_admission(events: &[Value], reason: &str) {
 }
 
 #[tokio::test]
-async fn sixty_fifth_subject_is_refused_without_provider_io_and_recovers_after_release() {
+async fn full_queue_refuses_without_provider_io_and_recovers_after_release() {
     let f = Fixture::new().await;
     f.control.token_subjects.store(true, Ordering::SeqCst);
     let token = "fixture-private-previously-verified";
@@ -91,7 +91,9 @@ async fn sixty_fifth_subject_is_refused_without_provider_io_and_recovers_after_r
     assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 0);
     assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 65);
     assert_eq!(f.auth.verification_slots.available_permits(), 0);
+    let queued = f.auth.verification_waiters.acquire_many(64).await.unwrap();
     let (refused, events) = capture(identity::request_for_bearer(&f.auth, token.into())).await;
+    drop(queued);
     assert_refusal(refused);
     assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 0);
     assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 65);
