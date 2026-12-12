@@ -169,8 +169,9 @@ impl MongoPlatformSettingsStore {
             if stored.revision <= snapshot.0 {
                 return false;
             }
+            let changed = snapshot.1 != stored.settings.concurrency;
             *snapshot = (stored.revision, stored.settings.concurrency);
-            true
+            changed
         });
     }
 
@@ -222,7 +223,7 @@ impl PlatformSettingsStore for MongoPlatformSettingsStore {
             .map(read_settings)
             .transpose()
             .map(|stored| {
-                let stored = stored.unwrap_or(StoredPlatformSettings {
+                let stored = stored.unwrap_or_else(|| StoredPlatformSettings {
                     revision: 0,
                     changes: Default::default(),
                     settings: self.initial_settings.platform(),
@@ -446,42 +447,5 @@ mod tests {
 }
 
 #[cfg(test)]
-mod concurrency_tests {
-    use super::*;
-
-    #[test]
-    fn concurrency_and_legacy_settings_share_one_revision_without_changing_the_old_payload() {
-        let mut settings = PlatformSettings::default();
-        settings.concurrency.ordinary_relay_requests = Some(3);
-        let pipeline = update_pipeline(&settings, None).unwrap();
-        let set = pipeline[0].get_document("$set").unwrap();
-        let inner = set
-            .get_document("settings")
-            .unwrap()
-            .get_document("$literal")
-            .unwrap();
-        assert_eq!(
-            inner,
-            &mongodb::bson::serialize_to_document(&PlatformSettings::default()).unwrap()
-        );
-        let mut row = doc! {
-            "_id": SETTINGS_ID, "document_schema_version": DOCUMENT_SCHEMA_VERSION, "revision": 1_i64,
-            "settings": inner.clone(),
-        };
-        assert_eq!(
-            read_settings(row.clone()).unwrap().settings.concurrency,
-            Default::default()
-        );
-        row.insert(
-            "concurrency",
-            set.get_document("concurrency")
-                .unwrap()
-                .get_document("$literal")
-                .unwrap()
-                .clone(),
-        );
-        assert_eq!(read_settings(row.clone()).unwrap().settings, settings);
-        row.insert("concurrency", doc! { "ordinary_relay_requests": 4097 });
-        assert!(matches!(read_settings(row), Err(StoreError::Malformed(_))));
-    }
-}
+#[path = "settings/concurrency_tests.rs"]
+mod concurrency_tests;
