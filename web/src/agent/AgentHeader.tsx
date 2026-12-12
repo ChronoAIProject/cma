@@ -5,9 +5,10 @@ import { AgentMascot } from '../brand/AgentMascot';
 import { agentVisual } from '../brand/agentVisual';
 import styles from './AgentSurfaceStates.module.css';
 import { sandboxStatusPresentation, type SandboxStatusObservation } from '../sandbox/presentation';
-import type { ActivityStatus } from './activityStatus';
+import { activityWords, type ActivityStatus } from './activityStatus';
 import { Button } from '../ui/Button';
 import { Badge, toneDot } from '../ui/Badge';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import type { TaskAcceptance } from '@cma/client';
 import { acceptanceForTurn, taskAcceptanceStatus } from './taskAcceptance';
 import { Menu, type MenuEntry } from '../ui/Menu';
@@ -201,9 +202,13 @@ export function AgentHeader({
         </h1>
       </div>
       <div className="agent-toolbar__status" title={visual.detail}>
-        <span className="agent-toolbar__pill" data-tone={tone}>
+        <span className={`agent-toolbar__pill ${styles.activityStatus}`} data-tone={tone}>
           {toneDot(tone)}
-          <span>{visual.label}</span>
+          {visual.label === activityWords.loading || visual.label === activityWords.completed ? (
+            <AsyncStatus as="span" kind="refresh" message={visual.label} />
+          ) : (
+            <span>{visual.label}</span>
+          )}
           {now >= startedAt ? (
             <time dateTime={`PT${Math.floor((now - startedAt) / 1000)}S`}>
               {elapsedTime(now - startedAt)}

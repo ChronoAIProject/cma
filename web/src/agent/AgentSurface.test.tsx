@@ -55,6 +55,7 @@ it('shows authorized history while later pages load and preserves the editable d
     .getByText('Loading conversation activity.')
     .closest('[data-presence]');
   expect(loadingNotice).toBeInTheDocument();
+  expect(loadingNotice).toHaveClass('sr-only');
   const draft = screen.getByRole('textbox', { name: 'Message' });
   expect(draft).toBeEnabled();
   fireEvent.change(draft, { target: { value: 'Keep this draft' } });
@@ -105,11 +106,11 @@ it('preserves a draft and visible history while incomplete event activity retrie
   try {
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(screen.getByText('The repository is ready.')).toBeInTheDocument();
-    expect(
-      screen
-        .getByText('Earlier activity could not be loaded. Retrying…')
-        .closest('[data-presence]'),
-    ).toBeInTheDocument();
+    const retryNotice = screen
+      .getByText('Earlier activity could not be loaded. Retrying…')
+      .closest('[data-presence]');
+    expect(retryNotice).toBeInTheDocument();
+    expect(retryNotice).not.toHaveClass('sr-only');
     const draft = screen.getByRole('textbox', { name: 'Message' });
     expect(draft).toBeEnabled();
     fireEvent.change(draft, { target: { value: 'Retain this unsubmitted draft' } });

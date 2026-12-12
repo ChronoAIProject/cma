@@ -2,6 +2,14 @@
   inline-size: 12rem;
 }
 
+.activityStatus {
+  min-inline-size: 8rem;
+}
+
+.alerts:has(> :global(.sr-only):only-child) {
+  padding: 0;
+}
+
 .conversationScroll {
   scrollbar-gutter: stable;
 }

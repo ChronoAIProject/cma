@@ -67,6 +67,7 @@ export function AgentConnectionSetup({
 export function AgentSurfaceIssue({
   issue,
   historyIncomplete,
+  historyLoading = false,
   unconfirmed = false,
   onRetry,
   retryScheduled = false,
@@ -75,6 +76,7 @@ export function AgentSurfaceIssue({
 }: {
   readonly issue?: string;
   readonly historyIncomplete: boolean;
+  readonly historyLoading?: boolean;
   readonly unconfirmed?: boolean;
   readonly onRetry?: () => void;
   readonly retryScheduled?: boolean;
@@ -85,7 +87,7 @@ export function AgentSurfaceIssue({
   return (
     <Presence>
       {issue === undefined ? null : historyIncomplete ? (
-        <p className="agent-surface__history-notice">
+        <p className={historyLoading ? 'sr-only' : 'agent-surface__history-notice'}>
           <AsyncStatus as="span" kind="refresh" message={issue} />
         </p>
       ) : (

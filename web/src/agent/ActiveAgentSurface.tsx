@@ -302,7 +302,7 @@ export function ActiveAgentSurface({
             currentSandbox?.id,
           )}
         />
-        <div className="agent-surface__alerts">
+        <div className={`agent-surface__alerts ${styles.alerts}`}>
           <AgentAccessRequests
             key={`access:${agentId}`}
             agentId={agentId}
@@ -318,6 +318,7 @@ export function ActiveAgentSurface({
             restoreFocus={issue !== undefined && issue === controller.actionError}
             unconfirmed={inputPending}
             historyIncomplete={recoveryNotice}
+            historyLoading={state.historyLoading && issue === historyIssue}
             onRetry={connectionError && !readOnly ? connection.retry : undefined}
             retryScheduled={connection.retryScheduled}
             onDismiss={() => {
