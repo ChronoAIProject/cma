@@ -186,7 +186,7 @@ impl ProviderHostedControlTransport {
         };
         let exchange = async {
             if endpoint.native_binding().is_some() {
-                let endpoint = endpoint.clone().for_mutation();
+                let endpoint = endpoint.clone().for_mutation(mutation);
                 let open = matches!(mutation, Some(HostedMutation::OpenComplete(_)));
                 return self
                     .native_mutation_http(&endpoint, url, body, response_limit, (lane, class), open)

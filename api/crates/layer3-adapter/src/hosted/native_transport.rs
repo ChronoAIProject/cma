@@ -262,10 +262,12 @@ impl ProviderHostedControlTransport {
                 lease.connection.take();
             }
             if lease.connection.is_some() {
-                // Live keepalive exec/portforward streams are pinned to the container netns/PID
-                // and break immediately on Pod restart/delete; skip per-reuse K8s Pod reads on
-                // Control/Status/CloseAgent lanes and retain the Ownership lane proof.
-                if lane == native_pool::NativeHttpLane::Ownership {
+                // A live socket pins the container, but its Pod can change controller.
+                // For slot removal, recheck that named binding after checkout. This
+                // observation covers neither other Pod names nor later metadata edits.
+                if lane == native_pool::NativeHttpLane::Ownership
+                    || endpoint.requires_slot_binding()
+                {
                     let (RuntimeDiscovery::AgentSandbox(client), Some((handle, binding))) =
                         (&self.client, endpoint.native_binding())
                     else {
