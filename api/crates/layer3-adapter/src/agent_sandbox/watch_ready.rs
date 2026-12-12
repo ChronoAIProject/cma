@@ -1,4 +1,6 @@
 //! Event-driven field-selected Watch readiness waits (`0 GETs`, `0` polling loops) for Warm Pool v2.
+mod timing;
+
 use std::fmt::Debug;
 use std::pin::Pin;
 use std::time::Duration;
@@ -8,6 +10,7 @@ use k8s_openapi::api::core::v1::Pod;
 use kube::api::{DynamicObject, WatchEvent, WatchParams};
 use kube::{Api, ResourceExt};
 use serde::de::DeserializeOwned;
+use tokio::time::Instant;
 
 use super::{
     api_error, claim_guard, model, parse_handle, rejected, startup_termination, target_startup,
@@ -57,6 +60,9 @@ struct SingleObjectWatch<'a, K> {
     last_rv: String,
     waiting_initial: bool,
     saw_in_initial: bool,
+    attempts: u32,
+    first_seen: Option<Instant>,
+    last_change: Option<Instant>,
 }
 
 impl<'a, K> SingleObjectWatch<'a, K>
@@ -75,6 +81,9 @@ where
             last_rv: String::new(),
             waiting_initial: false,
             saw_in_initial: false,
+            attempts: 0,
+            first_seen: None,
+            last_change: None,
         }
     }
 
@@ -94,6 +103,7 @@ where
                 .fields(&self.field_selector)
                 .timeout(self.timeout_secs)
         };
+        self.attempts = self.attempts.saturating_add(1);
         match self.api.watch(&wp, &self.last_rv).await {
             Ok(stream) => {
                 self.stream = Some(Box::pin(stream));
@@ -130,6 +140,14 @@ where
                 if self.waiting_initial {
                     self.saw_in_initial = true;
                 }
+                let now = Instant::now();
+                if self.current.as_ref().is_none_or(|previous| {
+                    previous.meta().uid != obj.meta().uid
+                        || previous.meta().generation != obj.meta().generation
+                }) {
+                    self.first_seen = Some(now);
+                }
+                self.last_change = Some(now);
                 self.current = Some(obj);
                 self.synced = true;
                 Ok(WatchStep::Changed)
@@ -199,18 +217,31 @@ where
     }
 }
 
+struct ReadinessWatches<'a> {
+    member: SingleObjectWatch<'a, DynamicObject>,
+    pod: SingleObjectWatch<'a, Pod>,
+}
+
+impl<'a> ReadinessWatches<'a> {
+    fn new(client: &'a AgentSandboxClient, name: &'a str, timeout: Duration) -> Self {
+        let seconds = timeout.as_secs().clamp(1, 290) as u32;
+        Self {
+            member: SingleObjectWatch::new(&client.sandboxes, name, seconds),
+            pod: SingleObjectWatch::new(&client.pods, name, seconds),
+        }
+    }
+}
+
 async fn watch_sandbox_and_pod<T>(
-    client: &AgentSandboxClient,
-    name: &str,
-    timeout_hint: Duration,
+    watches: &mut ReadinessWatches<'_>,
     mut on_backoff: impl FnMut(),
     mut on_state: impl FnMut(Option<&DynamicObject>, bool, Option<&Pod>, bool) -> Result<Option<T>>,
 ) -> Result<T> {
-    validate_field_selector_name(name).map_err(api_error)?;
-    let timeout_secs = timeout_hint.as_secs().clamp(1, 290) as u32;
-    let mut sbx_watch = SingleObjectWatch::new(&client.sandboxes, name, timeout_secs);
-    let mut pod_watch = SingleObjectWatch::new(&client.pods, name, timeout_secs);
-
+    let ReadinessWatches {
+        member: sbx_watch,
+        pod: pod_watch,
+    } = watches;
+    validate_field_selector_name(sbx_watch.name).map_err(api_error)?;
     loop {
         let (sbx_conn, pod_conn) =
             tokio::try_join!(sbx_watch.ensure_connected(), pod_watch.ensure_connected())?;
@@ -345,12 +376,12 @@ impl AgentSandboxClient {
     ) -> Result<WaitReadyOutcome> {
         if self.has_reflector() {
             let (name, uid) = parse_handle(runtime)?;
-            return tokio::time::timeout(
+            let mut timing =
+                timing::WaitTiming::new(self, runtime, name, uid, timeout, resumed_generation);
+            let result = tokio::time::timeout(
                 timeout,
                 watch_sandbox_and_pod(
-                    self,
-                    name,
-                    timeout,
+                    &mut timing.watches,
                     || {},
                     |sbx, _sbx_synced, pod, _pod_synced| {
                         let Some(object) = sbx else {
@@ -362,8 +393,15 @@ impl AgentSandboxClient {
                     },
                 ),
             )
-            .await
-            .map_err(|_| unavailable("Sandbox readiness is still pending"))?;
+            .await;
+            timing.outcome = match &result {
+                Err(_) => "timeout",
+                Ok(Err(_)) => "error",
+                Ok(Ok(WaitReadyOutcome::Ready(_))) => "ready",
+                Ok(Ok(WaitReadyOutcome::TargetStartupExited(_))) => "startup_exited",
+                Ok(Ok(WaitReadyOutcome::WaitingBlocked { .. })) => "startup_blocked",
+            };
+            return result.map_err(|_| unavailable("Sandbox readiness is still pending"))?;
         }
         tokio::time::timeout(timeout, async {
             let started = tokio::time::Instant::now();
@@ -396,9 +434,7 @@ impl AgentSandboxClient {
             "bind",
             &readiness,
             watch_sandbox_and_pod(
-                self,
-                name,
-                claim_guard::BUDGET,
+                &mut ReadinessWatches::new(self, name, claim_guard::BUDGET),
                 || readiness.set_pending(false),
                 |sbx, sbx_synced, pod, pod_synced| {
                     let Some(member) = sbx else {

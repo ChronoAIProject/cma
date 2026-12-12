@@ -141,7 +141,10 @@ pub(super) fn sample(member: &DynamicObject, pod: &Pod) -> Result<Sample> {
     })
 }
 
-fn unschedulable_condition<'a>(member: &DynamicObject, pod: &'a Pod) -> Option<&'a PodCondition> {
+pub(super) fn unschedulable_condition<'a>(
+    member: &DynamicObject,
+    pod: &'a Pod,
+) -> Option<&'a PodCondition> {
     // A bound or terminating Pod can retain an earlier scheduler condition.
     // Use the condition only while this exact Pod is still awaiting placement.
     if member.metadata.deletion_timestamp.is_some()

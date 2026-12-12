@@ -276,7 +276,7 @@ impl AgentSandboxClient {
         home: Option<&crate::HomeVolumeAttachment>,
         permit: Option<&RuntimeTransitionPermit>,
     ) -> Result<()> {
-        let mut timing = resume_timing::ResumeTiming::new();
+        let mut timing = resume_timing::ResumeTiming::new(runtime);
         validate_successor(previous, next)?;
         let (name, _) = parse_handle(runtime)?;
         timing.completed("local_guard");
