@@ -1,5 +1,6 @@
 use super::*;
 use crate::hosted::{with_hosted_attachment_identity, HostedAttachmentIdentity};
+use crate::owner_protocol::{scope, test_support::TestAuthority, TransportAuthority};
 
 #[tokio::test]
 async fn busy_pinned_rejoin_drains_a_full_journal_before_the_next_native_reply() {
@@ -8,9 +9,8 @@ async fn busy_pinned_rejoin_drains_a_full_journal_before_the_next_native_reply()
     }
 }
 
-async fn pinned_rejoin(terminal_in_prefix: bool) {
-    let (client, mut server) = socket_pair().await;
-    let identity = HostedAttachmentIdentity {
+fn identity() -> HostedAttachmentIdentity {
+    HostedAttachmentIdentity {
         runtime: crate::RuntimeHandle::new("runtime-1"),
         slot: crate::AgentSlot::new("agent-1"),
         authority_fence: 1,
@@ -18,13 +18,16 @@ async fn pinned_rejoin(terminal_in_prefix: bool) {
         rt_op_id: "b".repeat(64),
         conversation_id: crate::ConversationId::new("retained"),
         stream_id: Some(stream_id()),
-    };
-    let prompt = crate::PromptIdentity::new("retained", 19, 158);
+    }
+}
+
+async fn replay_ready(server: &mut ServerSocket, authority: &TestAuthority) {
     server
         .send(Message::Text(
             serde_json::json!({
                 "t":"ready", "wireVersion":1, "lanes":["ctl","conv"], "agentId":"agent-1",
                 "outputAcknowledgement":{"version":1, "streamId":stream_id()},
+                "managerOwnership":{"protocol":1, "owner":authority.owner()},
                 "reattachedOutput":{
                     "boundary":{
                         "stream_id":stream_id(), "acknowledged_through":40,
@@ -37,6 +40,13 @@ async fn pinned_rejoin(terminal_in_prefix: bool) {
         ))
         .await
         .unwrap();
+}
+
+async fn pinned_rejoin(terminal_in_prefix: bool) {
+    let (client, mut server) = socket_pair().await;
+    let authority = TestAuthority::new(7);
+    replay_ready(&mut server, &authority).await;
+    let prompt = crate::PromptIdentity::new("retained", 19, 158);
     // All native replies share stdout. A full journal cannot append any more
     // until at least one receipt in this prefix is durably acknowledged.
     let terminal = serde_json::json!({
@@ -57,16 +67,19 @@ async fn pinned_rejoin(terminal_in_prefix: bool) {
     configured.open_completion = Some(crate::hosted::HostedOpenCompletionProtocol::V1);
     let opened = tokio::time::timeout(
         Duration::from_secs(2),
-        with_hosted_attachment_identity(
-            identity,
-            Bridge::open_with_relay_policy(
-                client,
-                "agent-1",
-                "/workspace".into(),
-                (configured, None, (true, None)),
-                Some("retained".into()),
-                Some(prompt.clone()),
-                updates,
+        scope(
+            authority,
+            with_hosted_attachment_identity(
+                identity(),
+                Bridge::open_with_relay_policy(
+                    client,
+                    "agent-1",
+                    "/workspace".into(),
+                    (configured, None, (true, None)),
+                    Some("retained".into()),
+                    Some(prompt.clone()),
+                    updates,
+                ),
             ),
         ),
     )
@@ -103,4 +116,51 @@ async fn pinned_rejoin(terminal_in_prefix: bool) {
         ack(&mut server, cursor).await;
     }
     stop(opened).await;
+}
+
+#[tokio::test]
+async fn busy_pinned_rejoin_rejects_wrong_stream_revocation_and_unconfirmed_tools() {
+    use super::super::access_tool_tests::binding;
+    for case in ["stream", "revoked", "tool", "rebind"] {
+        let (client, mut server) = socket_pair().await;
+        let authority = TestAuthority::new(7);
+        replay_ready(&mut server, &authority).await;
+        let mut identity = identity();
+        let mut configured = settings(Some("read-only"), false);
+        match case {
+            "stream" => identity.stream_id = Some(uuid::Uuid::from_u128(18)),
+            "revoked" => authority.revoke(),
+            "tool" => configured.access_tool = Some(binding(Some("other"))),
+            "rebind" => {
+                configured.access_tool = Some(
+                    binding(None)
+                        .with_prepared_conversation("retained")
+                        .unwrap(),
+                )
+            }
+            _ => unreachable!(),
+        }
+        let (updates, mut receiver) = mpsc::channel(1);
+        let opening = Bridge::open_with_relay_policy(
+            client,
+            "agent-1",
+            "/workspace".into(),
+            (configured, None, (true, None)),
+            Some("retained".into()),
+            Some(crate::PromptIdentity::new("retained", 19, 158)),
+            updates,
+        );
+        let result = tokio::time::timeout(
+            Duration::from_secs(2),
+            scope(
+                authority,
+                with_hosted_attachment_identity(identity, opening),
+            ),
+        )
+        .await
+        .unwrap();
+        assert!(matches!(result, Err(AdapterError::Rejected(_))), "{case}");
+        assert!(receiver.try_recv().is_err());
+        assert!(!matches!(server.next().await, Some(Ok(Message::Binary(_)))));
+    }
 }
