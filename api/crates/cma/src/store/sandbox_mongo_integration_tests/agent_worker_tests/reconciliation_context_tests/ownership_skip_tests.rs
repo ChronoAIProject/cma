@@ -74,6 +74,9 @@ fn configured_worker(
     registry: Arc<LiveAgentRegistry>,
     config: AgentWorkerConfig,
 ) -> Arc<AgentWorker> {
+    if let Some(owner) = &config.ownership {
+        registry.install_ownership(owner.clone());
+    }
     AgentWorker::new(
         AgentWorkerDependencies {
             store: store.clone(),
@@ -206,6 +209,19 @@ async fn foreign_ownership_deferral_saves_checkouts_and_rechecks_after_handoff()
     client.database(&name).drop().await.unwrap();
 }
 
+async fn attach_owned(
+    registry: &Arc<LiveAgentRegistry>,
+    owner: &Arc<OwnershipCoordinator>,
+    agent: &Agent,
+    input: ConversationInputSender,
+) -> mpsc::Sender<ConversationUpdate> {
+    let authority = owner.acquire(&agent.id).await.unwrap().unwrap();
+    authority
+        .run(async { attach(registry, agent, 0, true, input) })
+        .await
+        .unwrap()
+}
+
 fn attach(
     registry: &Arc<LiveAgentRegistry>,
     agent: &Agent,
@@ -257,15 +273,22 @@ async fn ownership_skip_uses_exact_staged_and_published_targets_and_keeps_defaul
         attach(&registry, &staged, 0, false, input()),
         attach(&registry, &published, 0, true, input()),
         attach(&registry, &stale, 1, true, input()),
-        attach(
-            &registry,
-            &maintained,
-            0,
-            true,
-            input().with_settings_support(maintenance.clone()),
-        ),
     ];
     let enabled = worker(store.clone(), authority.clone(), registry.clone(), true);
+    let staged_target = LiveAgentTarget {
+        agent_id: staged.id.clone(),
+        conversation_id: staged.conversation.conversation_id.clone().unwrap(),
+        runtime_generation: staged.conversation.runtime_generation.unwrap(),
+    };
+    assert!(registry.target_is_staged(&staged_target));
+    assert!(!registry.target_is_attached(&staged_target));
+    let _maintained = attach_owned(
+        &registry,
+        &authority,
+        &maintained,
+        input().with_settings_support(maintenance.clone()),
+    )
+    .await;
     let enabled_connections = enabled.scoped_connections(store.clone());
     let buckets: Vec<_> = (0..layer2_core::SHARD_BUCKET_COUNT).collect();
     let scope = WorkScope {
@@ -282,10 +305,9 @@ async fn ownership_skip_uses_exact_staged_and_published_targets_and_keeps_defaul
         0
     );
     assert_eq!(maintenance.0.load(Ordering::Relaxed), 1);
-    for agent in [&staged, &published] {
-        assert!(ownership.has_owner_history(&agent.id).await.unwrap());
-    }
-    for agent in [&detached, &stale] {
+    assert!(ownership.has_owner_history(&published.id).await.unwrap());
+    assert!(registry.target_is_staged(&staged_target));
+    for agent in [&staged, &detached, &stale] {
         assert!(!ownership.has_owner_history(&agent.id).await.unwrap());
     }
 
@@ -298,7 +320,7 @@ async fn ownership_skip_uses_exact_staged_and_published_targets_and_keeps_defaul
             .unwrap(),
         0
     );
-    for agent in [&detached, &stale] {
+    for agent in [&staged, &detached, &stale] {
         assert!(ownership.has_owner_history(&agent.id).await.unwrap());
         assert_eq!(
             store.get_agent(&agent.id).await.unwrap().as_ref(),

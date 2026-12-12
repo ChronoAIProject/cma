@@ -217,7 +217,6 @@ async fn claimed_command_reattaches_before_unrelated_maintenance_blocks_the_swee
     let active = retained_connection_agent(&fixture, "900_active", AgentStatus::Working).await;
     let (store, owner) = manager(&fixture, "claimed-owner").await;
     let registry = Arc::new(LiveAgentRegistry::default());
-    registry.install_ownership(owner.clone());
     let demand = Arc::new(OnDemandAttachments::new(Arc::new(Notify::new())));
     let (wake, mut commands) = tokio::sync::broadcast::channel(4);
     let worker = configured_worker(
@@ -231,20 +230,7 @@ async fn claimed_command_reattaches_before_unrelated_maintenance_blocks_the_swee
     );
     let probe = Arc::new(PrefixProbe::default());
     probe.blocked.store(true, Ordering::Relaxed);
-    let first = owner.acquire(&blocked.id).await.unwrap().unwrap();
-    let _sender = first
-        .run(async {
-            attach(
-                &registry,
-                &blocked,
-                0,
-                true,
-                ConversationInputSender::spawn(1, |_| async { Ok(()) })
-                    .with_settings_support(probe.clone()),
-            )
-        })
-        .await
-        .unwrap();
+    let _sender = attach_probes(&registry, &owner, [(&blocked, &probe)]).await;
     let target = AgentRuntimeTarget {
         agent_id: active.id.clone(),
         conversation_id: active.conversation.conversation_id.clone().unwrap(),
@@ -314,16 +300,12 @@ async fn agent_reconciliation_continuation_survives_cancellation_and_wraps() {
     let first_probe = Arc::new(PrefixProbe::default());
     let slow_probe = Arc::new(PrefixProbe::default());
     slow_probe.blocked.store(true, Ordering::Relaxed);
-    let _senders = [(&first, &first_probe), (&slow, &slow_probe)].map(|(agent, probe)| {
-        attach(
-            &registry,
-            agent,
-            0,
-            true,
-            ConversationInputSender::spawn(1, |_| async { Ok(()) })
-                .with_settings_support(probe.clone()),
-        )
-    });
+    let _senders = attach_probes(
+        &registry,
+        &owner,
+        [(&first, &first_probe), (&slow, &slow_probe)],
+    )
+    .await;
     let now = SystemTime::now();
     let budget = BackgroundBudget::with_concurrency(1);
     let deadline = Duration::from_secs(1);
@@ -443,16 +425,12 @@ async fn agent_reconciliation_continuation_revisits_prefix_after_repeated_stalls
     let first_probe = Arc::new(PrefixProbe::default());
     let blocked_probe = Arc::new(PrefixProbe::default());
     blocked_probe.blocked.store(true, Ordering::Relaxed);
-    let _senders = [(&first, &first_probe), (&blocked, &blocked_probe)].map(|(agent, probe)| {
-        attach(
-            &registry,
-            agent,
-            0,
-            true,
-            ConversationInputSender::spawn(1, |_| async { Ok(()) })
-                .with_settings_support(probe.clone()),
-        )
-    });
+    let _senders = attach_probes(
+        &registry,
+        &owner,
+        [(&first, &first_probe), (&blocked, &blocked_probe)],
+    )
+    .await;
     let budget = BackgroundBudget::with_concurrency(1);
     let mut sweep = ConnectionSweep::default();
     let work = sliced_work(budget.clone(), Duration::from_secs(1));
@@ -463,17 +441,28 @@ async fn agent_reconciliation_continuation_revisits_prefix_after_repeated_stalls
     assert_eq!(first_probe.visits.load(Ordering::Relaxed), 1);
     let inserted = retained_connection_agent(&fixture, "000_inserted", AgentStatus::Ready).await;
 
-    for expected in 2..=3 {
-        owner.maintain().await.unwrap();
+    // Reconciliation backoff can exceed the member lease. Keep the normal
+    // independent maintenance loop alive while the probe blocks each slice.
+    let heartbeat = async {
+        loop {
+            owner.maintain().await.unwrap();
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    };
+    tokio::pin!(heartbeat);
+    for expected in 2..=4 {
         let started = tokio::time::Instant::now();
         let next = work.next_run_at();
         assert!(started < next, "a stalled admission must retain backoff");
-        assert!(work
-            .run_resumable(|| connections.reconcile_slice_in(&scope, SystemTime::now(), &mut sweep))
-            .await
-            .is_err());
+        tokio::select! {
+            result = work.run_resumable(|| connections.reconcile_slice_in(&scope, SystemTime::now(), &mut sweep)) => assert!(result.is_err()),
+            () = &mut heartbeat => unreachable!(),
+        }
         assert!(tokio::time::Instant::now() >= next);
-        assert_eq!(first_probe.visits.load(Ordering::Relaxed), 1);
+        assert_eq!(
+            first_probe.visits.load(Ordering::Relaxed),
+            if expected == 4 { 2 } else { 1 }
+        );
         assert_eq!(blocked_probe.visits.load(Ordering::Relaxed), expected);
         assert_eq!(
             fixture.get_agent(&inserted.id).await.unwrap().as_ref(),
@@ -481,13 +470,6 @@ async fn agent_reconciliation_continuation_revisits_prefix_after_repeated_stalls
         );
     }
 
-    owner.maintain().await.unwrap();
-    assert!(work
-        .run_resumable(|| connections.reconcile_slice_in(&scope, SystemTime::now(), &mut sweep))
-        .await
-        .is_err());
-    assert_eq!(first_probe.visits.load(Ordering::Relaxed), 2);
-    assert_eq!(blocked_probe.visits.load(Ordering::Relaxed), 4);
     let saved = fixture.get_agent(&inserted.id).await.unwrap().unwrap();
     assert_eq!(saved, inserted);
     let observed = owner.store.owner(&inserted.id).await.unwrap().unwrap();
@@ -622,7 +604,8 @@ async fn agent_reconciliation_continuation_fences_one_tail_recovery_across_manag
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn agent_reconciliation_continuation_keeps_transport_limit_after_cancellation() {
     let (client, name) = database("connection_transport_continuation").await;
-    let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
+    let fixture = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let (store, owner) = manager(&fixture, "continuation-migration").await;
     let registry = Arc::new(LiveAgentRegistry::default());
     let first = attached_prefix(&store, "001_migrate").await;
     const PAUSED_ROWS: usize = 32;
@@ -631,30 +614,12 @@ async fn agent_reconciliation_continuation_keeps_transport_limit_after_cancellat
     let third = attached_prefix(&store, "201_migrate").await;
     let probes = [(); 3].map(|_| Arc::new(PrefixProbe::default()));
     probes[0].blocked.store(true, Ordering::Relaxed);
-    let _senders: Vec<_> = [&first, &second, &third]
-        .into_iter()
-        .zip(&probes)
-        .map(|(agent, probe)| {
-            attach(
-                &registry,
-                agent,
-                0,
-                true,
-                ConversationInputSender::spawn(1, |_| async { Ok(()) })
-                    .with_settings_support(probe.clone()),
-            )
-        })
-        .collect();
-    let worker = AgentWorker::new(
-        AgentWorkerDependencies {
-            store: store.clone(),
-            adapter: Arc::new(ReconnectAdapter::default()),
-            skills: Arc::new(EmptyAgentSkillResolver),
-            registry: registry.clone(),
-            updates: DurableAgentUpdateRecorder::new(store.clone()),
-            operations: AgentOperationService::new(store.clone(), registry),
-        },
+    let worker = configured_worker(
+        store.clone(),
+        registry.clone(),
         AgentWorkerConfig::new("continuation-migration", "continuation-migration")
+            .with_ownership(Some(owner.clone()))
+            .with_skip_ineligible_reconciliation(true)
             .with_managed_documents(true)
             .with_access_transport_migration(Some(crate::config::AgentAccessMigration {
                 revision: 2,
@@ -664,6 +629,12 @@ async fn agent_reconciliation_continuation_keeps_transport_limit_after_cancellat
                     .to_vec(),
             })),
     );
+    let _senders = attach_probes(
+        &registry,
+        &owner,
+        [&first, &second, &third].into_iter().zip(&probes),
+    )
+    .await;
     let connections = worker.scoped_connections(store.clone());
     let buckets: Vec<_> = (0..layer2_core::SHARD_BUCKET_COUNT).collect();
     let scope = WorkScope {
@@ -720,6 +691,20 @@ async fn agent_reconciliation_continuation_keeps_transport_limit_after_cancellat
     .await;
     assert_eq!(probes[2].visits.load(Ordering::Relaxed), 1);
     client.database(&name).drop().await.unwrap();
+}
+
+async fn attach_probes<'a>(
+    registry: &Arc<LiveAgentRegistry>,
+    owner: &Arc<OwnershipCoordinator>,
+    probes: impl IntoIterator<Item = (&'a Agent, &'a Arc<PrefixProbe>)>,
+) -> Vec<mpsc::Sender<ConversationUpdate>> {
+    let mut senders = Vec::new();
+    for (agent, probe) in probes {
+        let input = ConversationInputSender::spawn(1, |_| async { Ok(()) })
+            .with_settings_support(probe.clone());
+        senders.push(attach_owned(registry, owner, agent, input).await);
+    }
+    senders
 }
 
 async fn finish_connection_sweep(
