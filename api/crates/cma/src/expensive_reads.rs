@@ -1,5 +1,8 @@
 //! Per-process admission for buffered reads, independent of control mutations.
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use axum::{
     body::to_bytes,
@@ -22,10 +25,11 @@ use lanes::Lane;
 // bound bulk payloads to 128 MiB per process. Independent two-slot fixed-shape
 // Agent observations (64 KiB) and report descriptors (1 MiB) add 2.125 MiB.
 // With N replicas each lane admits at most 2N reads; capacity is not pooled.
-// The optional frame
-// policy keeps admission charged after body EOF while bytes remain retained.
+// A bounded file may borrow one idle observation slot at bulk saturation.
+// The optional frame policy keeps admission charged after body EOF while bytes remain retained.
 // Store/provider working memory and total RSS require separate qualification.
 const CONCURRENT_READS: usize = 2;
+const OBSERVATION_SLOTS: usize = 2;
 const BULK_ADMISSION_WAIT: Duration = Duration::from_secs(2);
 const RESPONSE_BYTES: usize = 64 * 1024 * 1024;
 const METADATA_BYTES: usize = 256 * 1024;
@@ -37,6 +41,7 @@ pub(crate) struct ReadBudget {
     slots: Arc<Semaphore>,
     bulk_waiters: Semaphore,
     observations: Arc<Semaphore>,
+    observation_admission: Mutex<()>,
     reports: Arc<Semaphore>,
     response_bytes: usize,
     timeout: Duration,
@@ -49,7 +54,8 @@ impl ReadBudget {
             policy: None,
             slots: Arc::new(Semaphore::new(CONCURRENT_READS)),
             bulk_waiters: Semaphore::new(CONCURRENT_READS),
-            observations: Arc::new(Semaphore::new(2)),
+            observations: Arc::new(Semaphore::new(OBSERVATION_SLOTS)),
+            observation_admission: Mutex::default(),
             reports: Arc::new(Semaphore::new(2)),
             response_bytes: RESPONSE_BYTES,
             timeout: READ_TIMEOUT,
@@ -66,15 +72,34 @@ impl ReadBudget {
         self
     }
 
-    async fn acquire(&self, lane: Lane, deadline: Instant) -> Option<OwnedSemaphorePermit> {
+    fn try_observation(&self, require_idle: bool) -> Option<OwnedSemaphorePermit> {
+        // Reserve one slot without ever taking it away from a simultaneous observation.
+        let _admission = self.observation_admission.lock().unwrap();
+        if require_idle && self.observations.available_permits() != OBSERVATION_SLOTS {
+            return None;
+        }
+        self.observations.clone().try_acquire_owned().ok()
+    }
+
+    async fn acquire(
+        &self,
+        lane: Lane,
+        deadline: Instant,
+        file_uri: Option<&axum::http::Uri>,
+    ) -> Option<(OwnedSemaphorePermit, Lane)> {
         let slots = match lane {
+            Lane::Observation => return self.try_observation(false).map(|permit| (permit, lane)),
             Lane::Bulk => &self.slots,
-            Lane::Observation => &self.observations,
             Lane::Report => &self.reports,
         };
         match slots.clone().try_acquire_owned() {
-            Ok(permit) => Some(permit),
+            Ok(permit) => Some((permit, lane)),
             Err(_) if lane == Lane::Bulk => {
+                if file_uri.is_some_and(lanes::small_file_read) {
+                    if let Some(permit) = self.try_observation(true) {
+                        return Some((permit, Lane::Observation));
+                    }
+                }
                 // Waiters hold no response buffer and do not enter the handler.
                 let _waiter = self.bulk_waiters.try_acquire().ok()?;
                 tokio::time::timeout_at(
@@ -84,6 +109,7 @@ impl ReadBudget {
                 .await
                 .ok()?
                 .ok()
+                .map(|permit| (permit, lane))
             }
             Err(_) => None,
         }
@@ -108,7 +134,12 @@ pub(crate) async fn enforce(
             )
         });
     let deadline = Instant::now() + budget.timeout.min(lane.timeout());
-    let Some(permit) = budget.acquire(lane, deadline).await else {
+    let path = request
+        .extensions()
+        .get::<MatchedPath>()
+        .map(MatchedPath::as_str);
+    let file_uri = (path == Some(lanes::FILE_CONTENT)).then(|| request.uri());
+    let Some((permit, admitted_lane)) = budget.acquire(lane, deadline, file_uri).await else {
         use std::sync::atomic::{AtomicU64, Ordering};
         static REFUSALS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
         let refused = REFUSALS[lane as usize]
@@ -128,21 +159,16 @@ pub(crate) async fn enforce(
             .insert(header::RETRY_AFTER, lane.retry_after().parse().unwrap());
         return response;
     };
-    let metadata = request
-        .extensions()
-        .get::<MatchedPath>()
-        .is_some_and(|path| {
-            matches!(
-                path.as_str(),
-                "/api/v1/agents/{id}/artifacts" | "/api/v1/agents/{id}/artifacts/{artifact_id}"
-            )
-        });
+    let metadata = matches!(
+        path,
+        Some("/api/v1/agents/{id}/artifacts" | "/api/v1/agents/{id}/artifacts/{artifact_id}")
+    );
     let byte_limit = if metadata {
         budget.response_bytes.min(METADATA_BYTES)
     } else {
         budget.response_bytes
     };
-    let byte_limit = byte_limit.min(lane.bytes());
+    let byte_limit = byte_limit.min(admitted_lane.bytes());
     // Refuse before running downstream rate-limit/activity/store/provider I/O.
     // Buffer fully before releasing any bytes, including chunked bodies with
     // misleading or absent Content-Length. Dropped requests release the slot.

@@ -187,3 +187,159 @@ async fn small_lane_body_deadline_and_retained_frames_keep_independent_ownership
     drop(bytes);
     assert_eq!(budget.reports.available_permits(), 2);
 }
+
+const FILE_CONTENT: &str = "/api/v1/agents/{id}/files/content";
+const SMALL_FILE: &str = "/api/v1/agents/a/files/content?path=notes%2Fone.txt&max_bytes=1024";
+
+#[tokio::test(start_paused = true)]
+async fn bounded_file_read_can_finish_with_both_bulk_frames_held() {
+    let budget = ReadBudget::new(true);
+    let router = protected(
+        Router::new()
+            .route(HISTORY, get(|| async { "download" }))
+            .route(FILE_CONTENT, get(|| async { "file" }))
+            .route(USAGE, get(|| async { "usage" })),
+        budget.clone(),
+    );
+    let mut bulk = Vec::new();
+    for _ in 0..2 {
+        let response = request(&router, Method::GET, URL).await;
+        bulk.push(to_bytes(response.into_body(), 8).await.unwrap());
+    }
+
+    let file = request(&router, Method::GET, SMALL_FILE).await;
+    assert_eq!(
+        file.status(),
+        StatusCode::OK,
+        "a bounded file can use idle observation capacity"
+    );
+    let bytes = to_bytes(file.into_body(), 4).await.unwrap();
+    let held = bytes.slice(1..);
+    drop(bytes);
+    assert_eq!(held, "ile");
+    assert_eq!(
+        request(&router, Method::GET, SMALL_FILE).await.status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    let usage = request(&router, Method::GET, "/api/v1/agents/a/usage").await;
+    assert_eq!(
+        usage.status(),
+        StatusCode::OK,
+        "one observation stays available while file bytes are held"
+    );
+    drop(held);
+    assert_eq!(
+        request(&router, Method::HEAD, SMALL_FILE).await.status(),
+        StatusCode::TOO_MANY_REQUESTS,
+        "a file cannot borrow while an observation is active"
+    );
+    drop(usage);
+    assert_eq!(
+        request(&router, Method::HEAD, SMALL_FILE).await.status(),
+        StatusCode::OK
+    );
+    assert_eq!(budget.slots.available_permits(), 0);
+    drop(bulk);
+    assert_eq!(budget.slots.available_permits(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_explicit_bounded_file_queries_borrow_and_the_collected_body_is_capped() {
+    let budget = ReadBudget::new(true);
+    let router = protected(
+        Router::new()
+            .route(
+                FILE_CONTENT,
+                get(|| async {
+                    Body::from_stream(stream::iter([
+                        Ok::<_, Infallible>(vec![0; 64 * 1024]),
+                        Ok(vec![1]),
+                    ]))
+                }),
+            )
+            .route("/api/v1/agents/{id}/events", get(|| async { "events" }))
+            .route(
+                "/api/v1/agents/{id}/transcript",
+                get(|| async { "transcript" }),
+            ),
+        budget.clone(),
+    );
+    let bulk = budget.slots.clone().try_acquire_many_owned(2).unwrap();
+    for query in [
+        "path=file",
+        "max_bytes=1",
+        "path=file&max_bytes=0",
+        "path=file&max_bytes=1025",
+        "path=file&max_bytes=x",
+        "path=%2Fabsolute&max_bytes=1",
+        "path=../escape&max_bytes=1",
+        "path=file&max_bytes=1024&max_bytes=1",
+        "path=file&max_bytes=1&extra=1",
+    ] {
+        let url = format!("/api/v1/agents/a/files/content?{query}");
+        assert_eq!(
+            request(&router, Method::GET, &url).await.status(),
+            StatusCode::TOO_MANY_REQUESTS,
+            "{query}"
+        );
+    }
+    for suffix in ["events", "transcript"] {
+        let url = format!("/api/v1/agents/a/{suffix}?path=file&max_bytes=1");
+        assert_eq!(
+            request(&router, Method::GET, &url).await.status(),
+            StatusCode::TOO_MANY_REQUESTS
+        );
+    }
+    let denied = request(&router, Method::GET, SMALL_FILE).await;
+    assert_eq!(
+        denied.status(),
+        StatusCode::SERVICE_UNAVAILABLE,
+        "borrowed chunks share the observation byte ceiling"
+    );
+    let body = to_bytes(denied.into_body(), 2048).await.unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap()["code"],
+        "request_budget_unavailable"
+    );
+    drop(bulk);
+    let normal = request(&router, Method::GET, SMALL_FILE).await;
+    assert_eq!(
+        to_bytes(normal.into_body(), 65537).await.unwrap().len(),
+        65537
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancelling_a_borrowed_file_body_returns_its_permit_and_preserves_denials() {
+    let budget = ReadBudget::new(true);
+    let router = protected(
+        Router::new().route(
+            FILE_CONTENT,
+            get(|| async {
+                Body::from_stream(stream::pending::<Result<&'static str, Infallible>>())
+            }),
+        ),
+        budget.clone(),
+    );
+    let _bulk = budget.slots.clone().try_acquire_many_owned(2).unwrap();
+    let mut pending = Box::pin(request(&router, Method::GET, SMALL_FILE));
+    assert!(futures_util::poll!(&mut pending).is_pending());
+    assert_eq!(
+        budget.observations.available_permits(),
+        1,
+        "only one slot is charged while the file body is pending"
+    );
+    drop(pending);
+    assert_eq!(budget.observations.available_permits(), 2);
+
+    let denied = protected(
+        Router::new().route(
+            FILE_CONTENT,
+            get(|| async { (StatusCode::FORBIDDEN, "denied") }),
+        ),
+        budget,
+    );
+    let response = request(&denied, Method::GET, SMALL_FILE).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(to_bytes(response.into_body(), 6).await.unwrap(), "denied");
+}

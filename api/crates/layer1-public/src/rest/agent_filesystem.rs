@@ -28,11 +28,11 @@ use utoipa::ToSchema;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct FileQuery {
+pub struct FileQuery {
     #[serde(default)]
-    path: String,
+    pub path: String,
     #[serde(default)]
-    max_bytes: Option<u64>,
+    pub max_bytes: Option<u64>,
     #[serde(default)]
     recursive: bool,
 }

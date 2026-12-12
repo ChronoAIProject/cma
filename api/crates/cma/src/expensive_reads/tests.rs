@@ -18,6 +18,7 @@ fn budget(slots: usize, bytes: usize) -> Arc<ReadBudget> {
         policy: None,
         bulk_waiters: Semaphore::new(CONCURRENT_READS),
         observations: Arc::new(Semaphore::new(2)),
+        observation_admission: Mutex::default(),
         reports: Arc::new(Semaphore::new(2)),
         retain_frames: false,
         slots: Arc::new(Semaphore::new(slots)),

@@ -5,6 +5,7 @@ fn frame_budget() -> Arc<ReadBudget> {
         policy: None,
         bulk_waiters: Semaphore::new(CONCURRENT_READS),
         observations: Arc::new(Semaphore::new(2)),
+        observation_admission: Mutex::default(),
         reports: Arc::new(Semaphore::new(2)),
         retain_frames: true,
         slots: Arc::new(Semaphore::new(1)),

@@ -1,6 +1,20 @@
 //! Exact read contracts select independent process-local payload budgets.
 use super::{Duration, MatchedPath, Request, READ_TIMEOUT, RESPONSE_BYTES};
-use axum::http::Method;
+use axum::{
+    extract::Query,
+    http::{Method, Uri},
+};
+use layer1_public::rest::AgentFileQuery;
+
+pub(super) const FILE_CONTENT: &str = "/api/v1/agents/{id}/files/content";
+
+pub(super) fn small_file_read(uri: &Uri) -> bool {
+    Query::<AgentFileQuery>::try_from_uri(uri).is_ok_and(|query| {
+        matches!(query.max_bytes, Some(1..=1024))
+            && !query.path.is_empty()
+            && layer3_adapter::valid_agent_file_path(&query.path)
+    })
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Lane {
@@ -80,7 +94,7 @@ pub(super) fn classify(request: &Request) -> Option<Lane> {
             | "/api/v1/agents/{id}/artifacts/{artifact_id}"
             | "/api/v1/agents/{id}/artifacts/{artifact_id}/download"
             | "/api/v1/agents/{id}/files/tree"
-            | "/api/v1/agents/{id}/files/content"
+            | FILE_CONTENT
             | "/api/v1/agents/{id}/files/download"
     )
     .then_some(Lane::Bulk)
