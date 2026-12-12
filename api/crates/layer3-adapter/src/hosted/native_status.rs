@@ -19,7 +19,8 @@ impl ProviderHostedControlTransport {
                 "retained runtime boot proof is unavailable".into(),
             ));
         };
-        if self.native_transport == NativeRuntimeTransport::Direct {
+        let frame = RequestFrame::RuntimeStatus(request.clone());
+        let response = if self.native_transport == NativeRuntimeTransport::Direct {
             if client.pod_binding(handle).await? != *expected {
                 return Err(AdapterError::Rejected(
                     "retained runtime receiver changed before boot proof".into(),
@@ -30,67 +31,62 @@ impl ProviderHostedControlTransport {
                 RuntimeEndpoint::parse("http://runtime.invalid", &format!("http://{address}"))?
                     .with_control_token(client.control_token(&expected.sandbox_name))
                     .with_direct_receiver(handle, expected);
-            let frame = RequestFrame::RuntimeStatus(request.clone());
-            let ResponseFrame::RuntimeStatus(status) =
-                self.control_exchange(&endpoint, &frame).await?
-            else {
+            self.control_for(Some(handle), &endpoint, &frame).await?
+        } else {
+            // The probe shares the physical session gate and publishes no serving binding.
+            let mut probe = Self::for_agent_sandbox_with_transport(
+                client.as_ref().clone(),
+                self.native_transport,
+            )?;
+            probe.native_sessions = self.native_sessions.clone();
+            probe
+                .bind_native_identity(handle, &request.sandbox_id, digest)
+                .await?;
+            let lane = native_pool::NativeHttpLane::Status;
+            let endpoint = probe.endpoint_for(handle, lane).await?;
+            if endpoint
+                .native_binding()
+                .is_none_or(|(_, current)| current != expected)
+            {
                 return Err(AdapterError::Rejected(
-                    "retained runtime status was not returned".into(),
-                ));
-            };
-            status.validate_for(request)?;
-            if status.boot_id != boot_id || client.pod_binding(handle).await? != *expected {
-                return Err(AdapterError::Rejected(
-                    "retained runtime boot or Pod changed".into(),
+                    "retained runtime receiver changed before boot proof".into(),
                 ));
             }
-            return Ok(());
-        }
-        // This isolated control exchange never changes the serving transport's
-        // identity bindings, while sharing its physical 16-session gate.
-        let mut probe =
-            Self::for_agent_sandbox_with_transport(client.as_ref().clone(), self.native_transport)?;
-        probe.native_sessions = self.native_sessions.clone();
-        probe
-            .bind_native_identity(handle, &request.sandbox_id, digest)
-            .await?;
-        let endpoint = probe
-            .endpoint_for(handle, native_pool::NativeHttpLane::Status)
-            .await?;
-        if endpoint
-            .native_binding()
-            .is_none_or(|(_, current)| current != expected)
-        {
-            return Err(AdapterError::Rejected(
-                "retained runtime receiver changed before boot proof".into(),
-            ));
-        }
-        let body = serde_json::to_vec(&RequestFrame::RuntimeStatus(request.clone()))
-            .map_err(|_| AdapterError::Rejected("runtime status request is invalid".into()))?;
-        let reply = tokio::time::timeout(
-            NATIVE_STATUS_DEADLINE,
-            probe.native_http_for(
-                &endpoint,
-                http::Method::POST,
-                endpoint.control()?,
-                body,
-                8192,
-                (
-                    native_pool::NativeHttpLane::Status,
-                    RuntimeWorkloadClass::Ordinary,
-                ),
-            ),
-        )
-        .await
-        .map_err(|_| AdapterError::Unavailable("retained runtime status timed out".into()))??;
-        if !reply.status.is_success() {
-            return Err(AdapterError::Unavailable(
-                "retained runtime status was refused".into(),
-            ));
-        }
-        let ResponseFrame::RuntimeStatus(status) = serde_json::from_slice(&reply.bytes)
-            .map_err(|_| AdapterError::Rejected("retained runtime status is invalid".into()))?
-        else {
+            let ownership = probe
+                .acquire_receiver_lease_for_control(&endpoint, &frame)
+                .await?;
+            let lease = ownership.as_ref().map(ownership::AcquiredLease::as_lease);
+            let body = serde_json::to_vec(&frame)
+                .map_err(|_| AdapterError::Rejected("runtime status request is invalid".into()))?;
+            probe
+                .exchange_on_receiver(&endpoint, lease, None, || async {
+                    let reply = tokio::time::timeout(
+                        NATIVE_STATUS_DEADLINE,
+                        probe.native_http_for(
+                            &endpoint,
+                            http::Method::POST,
+                            endpoint.control()?,
+                            body,
+                            8192,
+                            (lane, RuntimeWorkloadClass::Ordinary),
+                        ),
+                    )
+                    .await
+                    .map_err(|_| {
+                        AdapterError::Unavailable("retained runtime status timed out".into())
+                    })??;
+                    if !reply.status.is_success() {
+                        return Err(AdapterError::Unavailable(
+                            "retained runtime status was refused".into(),
+                        ));
+                    }
+                    serde_json::from_slice(&reply.bytes).map_err(|_| {
+                        AdapterError::Rejected("retained runtime status is invalid".into())
+                    })
+                })
+                .await?
+        };
+        let ResponseFrame::RuntimeStatus(status) = response else {
             return Err(AdapterError::Rejected(
                 "retained runtime status was not returned".into(),
             ));
