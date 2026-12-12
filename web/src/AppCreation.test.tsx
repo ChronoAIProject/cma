@@ -158,11 +158,11 @@ it('retires the profile-driven Sandbox creation entry from the Agent Manager hom
       </CmaClientProvider>
     </AuthContextProvider>,
   );
-  await screen.findByRole('heading', { name: 'What should your Agent work on?' });
+  await screen.findByRole('textbox', { name: 'Your task' });
   const newAgent = within(
     screen.getByRole('complementary', { name: 'Application navigation' }),
   ).getByRole('button', { name: 'New agent' });
-  expect(newAgent).toHaveClass('sidebar__new--active');
+  expect(newAgent).toHaveClass('sidebar__agent-button', 'sidebar__new--active');
   expect(newAgent).not.toHaveAttribute('aria-current');
   expect(screen.queryByRole('button', { name: 'New sandbox' })).not.toBeInTheDocument();
 });
@@ -204,7 +204,7 @@ it('does not offer Sandbox creation without its distinct capability', async () =
       </CmaClientProvider>
     </AuthContextProvider>,
   );
-  await screen.findByRole('heading', { name: 'What should your Agent work on?' });
+  await screen.findByRole('textbox', { name: 'Your task' });
   expect(screen.queryByRole('button', { name: 'New sandbox' })).not.toBeInTheDocument();
 });
 it('creates the Agent in the Workspace whose row opened New agent', async () => {
