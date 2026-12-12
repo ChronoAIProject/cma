@@ -3,6 +3,16 @@ use super::*;
 use layer2_core::agent_ownership::bounded;
 use std::time::Duration;
 
+async fn fixture_owner(
+    store: &MongoAgentOwnership,
+    id: impl Into<String>,
+    member: &str,
+) -> OwnershipLease {
+    let id = AgentId(id.into());
+    seed_fixture_agent(store, &id).await;
+    store.acquire(&id, member).await.unwrap().unwrap()
+}
+
 #[tokio::test]
 #[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
 async fn failed_first_admission_is_the_only_renewal_without_an_attempt() {
@@ -14,9 +24,8 @@ async fn failed_first_admission_is_the_only_renewal_without_an_attempt() {
     let mut store = renewal_fixture().await;
     store.admission = Some(Arc::new(MemberAdmission::new(MEMBER.into())));
     store.register(member(MEMBER)).await.unwrap();
-    let id = AgentId("renewal-admission".into());
-    seed_fixture_agent(&store, &id).await;
-    let owner = store.acquire(&id, MEMBER).await.unwrap().unwrap();
+    let owner = fixture_owner(&store, "renewal-admission", MEMBER).await;
+    let id = owner.token.agent_id.clone();
     let held = store
         .admit_member_write(
             MEMBER,
@@ -166,11 +175,7 @@ async fn admitted_renewal_and_drain_take_priority_over_waiting_publications() {
     let mut store = renewal_fixture().await;
     store.admission = Some(Arc::new(MemberAdmission::new(MEMBER.into())));
     store.register(member(MEMBER)).await.unwrap();
-    let owner = store
-        .acquire(&AgentId("admitted-renewal".into()), MEMBER)
-        .await
-        .unwrap()
-        .unwrap();
+    let owner = fixture_owner(&store, "admitted-renewal", MEMBER).await;
     store.register(member(OTHER)).await.unwrap();
 
     let deadline = Instant::now() + Duration::from_secs(2);
@@ -227,16 +232,8 @@ async fn admitted_renewal_and_drain_take_priority_over_waiting_publications() {
 async fn renewal_survives_bounded_contention_from_another_agents_effect() {
     let store = renewal_fixture().await;
     store.register(member("renewal-member")).await.unwrap();
-    let effect = store
-        .acquire(&AgentId("effect-agent".into()), "renewal-member")
-        .await
-        .unwrap()
-        .unwrap();
-    let renewing = store
-        .acquire(&AgentId("renewing-agent".into()), "renewal-member")
-        .await
-        .unwrap()
-        .unwrap();
+    let effect = fixture_owner(&store, "effect-agent", "renewal-member").await;
+    let renewing = fixture_owner(&store, "renewing-agent", "renewal-member").await;
 
     // The owner rows differ. Only the member row is shared by the effect's
     // fencing transaction and the other Agent's renewal transaction.
@@ -306,16 +303,8 @@ async fn renewal_rechecks_expiry_drain_and_epoch_after_contention() {
             ));
         }
         store.register(member("renewal-member")).await.unwrap();
-        let effect = store
-            .acquire(&AgentId("effect-agent".into()), "renewal-member")
-            .await
-            .unwrap()
-            .unwrap();
-        let renewing = store
-            .acquire(&AgentId("renewing-agent".into()), "renewal-member")
-            .await
-            .unwrap()
-            .unwrap();
+        let effect = fixture_owner(&store, "effect-agent", "renewal-member").await;
+        let renewing = fixture_owner(&store, "renewing-agent", "renewal-member").await;
         let mut session = store.client.start_session().await.unwrap();
         start_transaction(&mut session).await.unwrap();
         store
@@ -374,16 +363,8 @@ async fn renewal_rechecks_expiry_drain_and_epoch_after_contention() {
 async fn sustained_member_contention_still_exhausts_the_store_deadline() {
     let store = renewal_fixture().await;
     store.register(member("renewal-member")).await.unwrap();
-    let effect = store
-        .acquire(&AgentId("effect-agent".into()), "renewal-member")
-        .await
-        .unwrap()
-        .unwrap();
-    let renewing = store
-        .acquire(&AgentId("renewing-agent".into()), "renewal-member")
-        .await
-        .unwrap()
-        .unwrap();
+    let effect = fixture_owner(&store, "effect-agent", "renewal-member").await;
+    let renewing = fixture_owner(&store, "renewing-agent", "renewal-member").await;
     let mut session = store.client.start_session().await.unwrap();
     start_transaction(&mut session).await.unwrap();
     store
@@ -428,23 +409,11 @@ async fn sustained_member_contention_still_exhausts_the_store_deadline() {
 async fn four_owner_renewals_recover_after_a_shared_member_effect_commits() {
     let store = renewal_fixture().await;
     store.register(member("renewal-member")).await.unwrap();
-    let effect = store
-        .acquire(&AgentId("effect-agent".into()), "renewal-member")
-        .await
-        .unwrap()
-        .unwrap();
+    let effect = fixture_owner(&store, "effect-agent", "renewal-member").await;
     let mut owners = Vec::new();
     for index in 0..4 {
-        owners.push(
-            store
-                .acquire(
-                    &AgentId(format!("renewing-agent-{index}")),
-                    "renewal-member",
-                )
-                .await
-                .unwrap()
-                .unwrap(),
-        );
+        owners
+            .push(fixture_owner(&store, format!("renewing-agent-{index}"), "renewal-member").await);
     }
     let mut session = store.client.start_session().await.unwrap();
     start_transaction(&mut session).await.unwrap();
