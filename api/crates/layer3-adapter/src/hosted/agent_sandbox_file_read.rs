@@ -78,35 +78,39 @@ impl AgentSandboxBackend {
             return Err(binding_changed());
         }
         let started = Instant::now();
-        let prior = {
+        let mut prior = {
             let proof = assigned.file_read.lock().await;
             if proof.legacy_boot.as_ref() == Some(&request.boot_id) {
                 return Ok(None);
             }
             proof.current(&request.boot_id, started).cloned()
         };
-        let (current, policy) = tokio::join!(
-            self.observe_read_binding(
-                handle,
-                home,
-                &assigned,
-                prior
-                    .as_ref()
-                    .and_then(|binding| binding.home_revision.as_ref()),
-            ),
-            measure(
-                ReadStage::ReadPolicy,
-                self.client.verify_native_runtime_policy(handle, home),
-            ),
-        );
-        let current = current?;
-        self.client
-            .complete_native_runtime_policy(home, current.member(), policy)?;
-        // Reuse preserves the original expiry. Fresh validation starts the
-        // clock before observing the first provider resource.
-        let expires = if let Some(prior) = prior.filter(|_| current.home_reused()) {
-            dispatch_deadline(prior.expires, Instant::now())?
-        } else {
+        let expires = loop {
+            let (current, policy) = tokio::join!(
+                self.observe_read_binding(
+                    handle,
+                    home,
+                    &assigned,
+                    prior
+                        .as_ref()
+                        .and_then(|binding| binding.home_revision.as_ref()),
+                ),
+                measure(
+                    ReadStage::ReadPolicy,
+                    self.client.verify_native_runtime_policy(handle, home),
+                ),
+            );
+            let current = current?;
+            self.client
+                .complete_native_runtime_policy(home, current.member(), policy)?;
+            if let Some(cached) = prior.take().filter(|_| current.home_reused()) {
+                if let Ok(expires) = dispatch_deadline(cached.expires, Instant::now()) {
+                    break expires;
+                }
+                // Revalidate the home in full within this read's original budget.
+                dispatch_deadline(started + BINDING_VALIDITY, Instant::now())?;
+                continue;
+            }
             let expires = dispatch_deadline(started + BINDING_VALIDITY, Instant::now())?;
             let mut proof = assigned.file_read.lock().await;
             if proof.legacy_boot.as_ref() == Some(&request.boot_id) {
@@ -124,7 +128,7 @@ impl AgentSandboxBackend {
                     home_revision: current.home_revision().cloned(),
                 });
             }
-            expires
+            break expires;
         };
         if !self.assignment_is_current(handle, &assigned) {
             return Err(binding_changed());
