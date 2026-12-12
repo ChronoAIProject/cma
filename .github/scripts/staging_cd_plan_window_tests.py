@@ -931,6 +931,14 @@ class MainWindowTests(unittest.TestCase):
                 status = queue.main(list(argv))
             return status, outputs.read_text(), stdout.getvalue(), reader
 
+    def test_summary_separates_push_inputs_from_catch_up_and_shows_only_known_digests(self):
+        changes = [{"source": COMMITS[1], "deployables": ["cma-agent-manager"]},
+                   {"source": COMMITS[3], "deployables": ["cma-web"]}]
+        digest = "sha256:" + "b" * 64
+        summary = queue.selection_summary({"head": COMMITS[3], "changes": changes}, {"am": digest})
+        self.assertIn("| web | yes | unavailable |", summary)
+        self.assertIn(f"| am | no | {digest} |", summary)
+
     def test_main_reads_finals_lazily_and_prints_the_chosen_window(self):
         def plan(root, adoption, head, event_source, metrics, *, budget, finals, window):
             self.assertEqual((adoption, head, event_source, budget),
@@ -940,7 +948,7 @@ class MainWindowTests(unittest.TestCase):
             return {"head": head, "event_source": event_source, "changes": []}
         status, outputs, stdout, reader = self.run_main(plan)
         self.assertEqual(status, 0)
-        reader.assert_called_once_with(Path.cwd(), "synthetic-not-a-credential", "history")
+        reader.assert_called_once_with(Path.cwd(), "synthetic-not-a-credential", "history", digests={})
         self.assertIn(f"PLAN window start={COMMITS[2]} revisions=2 adoption={COMMITS[0]} bound-by=eg\n", stdout)
         self.assertNotIn("::warning", stdout)
 

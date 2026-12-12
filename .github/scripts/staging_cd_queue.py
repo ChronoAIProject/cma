@@ -159,6 +159,15 @@ def queue_of(head, event_source, rows, transition):
     return queue
 
 
+def selection_summary(queue, digests):
+    selected = {name for row in queue["changes"] if row["source"] == queue["head"] for name in row["deployables"]}
+    lines = ["| Component | Changed at push head | Latest verified publication digest |", "|---|---|---|"]
+    for component, image in sorted(DEPLOYABLES.items()):
+        changed = "yes" if image in selected else "no"
+        lines.append(f"| {component} | {changed} | {digests.get(component, 'unavailable')} |")
+    return "\n".join(lines)
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv == ["--require-complete"]:
@@ -170,6 +179,7 @@ def main(argv=None):
         report("step", "refused", subject="release-queue")
         return 1
     env, root, metrics, progress, window = os.environ, Path.cwd(), {}, {}, {}
+    digests = {}
     def operation(_masker):
         event_identity(env)
         require(env["GITHUB_EVENT_NAME"] == "push", "Allocation planning only accepts develop pushes")
@@ -178,7 +188,7 @@ def main(argv=None):
         try:
             queue = release_queue(root, env.get("CD_ADOPTION_SHA"), head, env["GITHUB_SHA"], metrics,
                                   budget=BUDGET_SECONDS, window=window,
-                                  finals=lambda history: read_finals(root, env.get("GH_TOKEN"), history))
+                                  finals=lambda history: read_finals(root, env.get("GH_TOKEN"), history, digests=digests))
         except SelectionIncomplete as stopped:
             # Nothing is planned, so nothing downstream runs. A later step fails
             # the job after the analysed records are saved for the next run; a
@@ -196,6 +206,9 @@ def main(argv=None):
             return True
         payload = json.dumps(queue, separators=(",", ":"))
         require(len(payload) < 750000, "Release queue exceeds the workflow output limit")
+        if env.get("GITHUB_STEP_SUMMARY") and window.get("start"):
+            with Path(env["GITHUB_STEP_SUMMARY"]).open("a") as stream:
+                print(selection_summary(queue, digests), file=stream)
         output(env, "queue", payload)
         output(env, "changed", "true" if queue["changes"] else "false")
         output(env, "complete", "true")

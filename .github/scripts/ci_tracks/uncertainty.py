@@ -22,7 +22,7 @@ def conservative(names, reason, graph=None, count=0):
     return value
 
 
-def unknown_paths(paths, graphs):
+def unknown_paths(paths, graphs, image_inputs=()):
     # Known repository automation and public documentation can select no image.
     # Anything outside the modeled roots, or an unowned package, cannot prove
     # a deployable unaffected. Old and new graphs both count for removed paths.
@@ -33,5 +33,8 @@ def unknown_paths(paths, graphs):
                        for graph in graphs for directory in graph.directories):
                 return True
         elif path not in root_files and not path.startswith(('api/', 'web/', '.github/')):
-            return True
+            # A reviewed recipe can copy a file outside the usual source roots.
+            # Either tree can establish that ownership for additions and removals.
+            if not any(path in files for files in image_inputs):
+                return True
     return False

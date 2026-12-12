@@ -87,6 +87,27 @@ class UncertaintyTests(unittest.TestCase):
                 with patch(target, **kwargs):
                     self.assert_all(batch_selection.determine_many(self.root, [head])[0], reason)
 
+    def test_recipe_owned_input_outside_source_roots_uses_each_trees_owners(self):
+        path = 'config/switch-registry/entries/web.json'
+        self.write(path, '{}')
+        dockerfile = self.manifest['cma-web']['dockerfile']
+        initial = (self.root / dockerfile).read_text()
+        self.write(dockerfile, initial.replace('FROM base AS build',
+                   'FROM base AS build\nCOPY ' + path + ' /catalog.json'))
+        self.pin_recipes()
+        added = self.commit()
+        self.write(path, '{"revision":2}')
+        edited = self.commit()
+        self.write(dockerfile, initial)
+        (self.root / path).unlink()
+        self.pin_recipes()
+        removed = self.commit()
+        for result in batch_selection.determine_many(self.root, [added, edited, removed]):
+            self.assertEqual(result['deployables'], ['cma-web'])
+        self.write(path, '{}')
+        unowned = self.commit()
+        self.assert_all(selection.determine(self.root, {'after': unowned}, 'push'), 'unknown-input-path')
+
     def test_unknown_path_selects_all_for_pr_and_cd(self):
         for path in ('unmodeled/production.input', 'api/crates/unmodeled/source.rs'):
             parent = self.git('rev-parse', 'HEAD')
