@@ -202,14 +202,30 @@ impl AgentWorker {
             }
             _ => ForeignReconciliationOwners::default(),
         };
+        // A claimed command has a short execution window. Visit its requested
+        // live receiver before unrelated maintenance in this scoped page.
         let mut candidates = page
             .candidates
             .into_iter()
-            .map(|candidate| candidate.id)
-            .peekable();
-        while let Some(candidate) = candidates.next() {
+            .map(|row| {
+                let candidate = row.id;
+                let requested = candidate.active_work
+                    && candidate.recovery_eligible
+                    && self
+                        .config
+                        .lazy_idle_attachments
+                        .as_ref()
+                        .is_some_and(|demand| demand.is_requested(&candidate.agent_id));
+                (requested, candidate)
+            })
+            .collect::<Vec<_>>();
+        candidates.sort_by_key(|(requested, _)| !*requested);
+        let mut candidates = candidates.into_iter().peekable();
+        while let Some((requested, candidate)) = candidates.next() {
             sweep.candidates += 1;
-            let cursor = budget.map(|_| candidate.agent_id.to_string());
+            // A priority visit cannot advance the cursor past an earlier
+            // unfinished Agent. The remaining visits retain the store's order.
+            let cursor = (budget.is_some() && !requested).then(|| candidate.agent_id.to_string());
             let agent_id = candidate.agent_id.clone();
             // Box each candidate: its debug state machine stays off the sweep's stack.
             match Box::pin(self.reconcile_candidate_with_ownership(

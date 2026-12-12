@@ -207,6 +207,92 @@ fn sliced_work(budget: Arc<BackgroundBudget>, deadline: Duration) -> BackgroundW
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn claimed_command_reattaches_before_unrelated_maintenance_blocks_the_sweep() {
+    use crate::sandbox::binding_lifecycle_test_support::OnDemandAttachments;
+    use layer2_core::sandbox::{AgentRuntimeRegistry, AgentRuntimeTarget};
+
+    let (client, name) = database("claimed_reattachment").await;
+    let fixture = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let blocked = attached_prefix(&fixture, "001_blocked").await;
+    let active = retained_connection_agent(&fixture, "900_active", AgentStatus::Working).await;
+    let (store, owner) = manager(&fixture, "claimed-owner").await;
+    let registry = Arc::new(LiveAgentRegistry::default());
+    registry.install_ownership(owner.clone());
+    let demand = Arc::new(OnDemandAttachments::new(Arc::new(Notify::new())));
+    let (wake, mut commands) = tokio::sync::broadcast::channel(4);
+    let worker = configured_worker(
+        store.clone(),
+        registry.clone(),
+        AgentWorkerConfig::new("claimed-owner", "claimed-owner")
+            .with_ownership(Some(owner.clone()))
+            .with_lazy_idle_attachments(demand.clone())
+            .with_command_wake(wake)
+            .with_managed_documents(true),
+    );
+    let probe = Arc::new(PrefixProbe::default());
+    probe.blocked.store(true, Ordering::Relaxed);
+    let first = owner.acquire(&blocked.id).await.unwrap().unwrap();
+    let _sender = first
+        .run(async {
+            attach(
+                &registry,
+                &blocked,
+                0,
+                true,
+                ConversationInputSender::spawn(1, |_| async { Ok(()) })
+                    .with_settings_support(probe.clone()),
+            )
+        })
+        .await
+        .unwrap();
+    let target = AgentRuntimeTarget {
+        agent_id: active.id.clone(),
+        conversation_id: active.conversation.conversation_id.clone().unwrap(),
+        runtime_generation: active.conversation.runtime_generation.unwrap(),
+    };
+    let authority = owner.acquire(&active.id).await.unwrap().unwrap();
+    authority
+        .run(registry.recover_missing_attachment(&target))
+        .await
+        .unwrap();
+    assert!(demand.is_requested(&active.id));
+    let buckets: Vec<_> = (0..layer2_core::SHARD_BUCKET_COUNT).collect();
+    let scope = WorkScope {
+        member_instance_id: "claimed-owner",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
+    let connections = worker.scoped_connections(store.clone());
+    let mut sweep = ConnectionSweep::default();
+    {
+        let run = connections.reconcile_slice_in(&scope, SystemTime::now(), &mut sweep);
+        tokio::pin!(run);
+        tokio::select! {
+            result = &mut run => panic!("maintenance should still be blocked: {result:?}"),
+            () = probe.entered_when_blocked.notified() => {}
+        }
+        assert!(
+            records_under(&registry, &active, &authority.token),
+            "the claimed command is still missing its receiver"
+        );
+        assert_eq!(commands.try_recv().unwrap(), active.id);
+        assert!(!demand.is_requested(&active.id));
+    }
+    // Cancelling the slice must leave the earlier Agent eligible on resume.
+    probe.blocked.store(false, Ordering::Relaxed);
+    finish_connection_sweep(&worker, store, &scope, SystemTime::now(), &mut sweep, 2).await;
+    assert_eq!(probe.visits.load(Ordering::Relaxed), 2);
+    assert!(matches!(
+        commands.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
+    assert_eq!(fixture.get_agent(&active.id).await.unwrap(), Some(active));
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn agent_reconciliation_continuation_survives_cancellation_and_wraps() {
     let (client, name) = database("connection_continuation").await;
     let fixture = MongoSandboxStore::open(&client, &name).await.unwrap();
