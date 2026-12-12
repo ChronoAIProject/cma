@@ -119,8 +119,16 @@ async fn assert_legacy_ack(worker_delay: Option<Duration>) {
     let starting = Clock::now();
     let ((), result) = tokio::join!(owner, gate.drain());
     handle.abort();
-    assert_eq!(result.is_ok(), worker_delay.is_some());
-    assert_eq!(starting.elapsed(), worker_delay.unwrap_or(PRESTOP_LIMIT));
+    if let Some(delay) = worker_delay {
+        result.unwrap();
+        assert_eq!(starting.elapsed(), delay);
+    } else {
+        assert_eq!(
+            result.unwrap_err(),
+            "Agent Manager shutdown did not confirm drain"
+        );
+        assert_eq!(starting.elapsed(), Duration::from_secs(5));
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -534,8 +542,8 @@ async fn assert_contained_sigterm(release: bool) {
         result.unwrap();
         assert!((Duration::from_secs(3)..=Duration::from_secs(25)).contains(&elapsed));
     } else {
-        assert!(result.is_err());
-        assert_eq!(elapsed, PRESTOP_LIMIT);
+        assert_eq!(result.unwrap_err(), "Generation requests did not quiesce");
+        assert_eq!(elapsed, Duration::from_secs(8));
     }
 }
 
