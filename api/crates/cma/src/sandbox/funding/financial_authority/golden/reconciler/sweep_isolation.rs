@@ -131,10 +131,11 @@ async fn c6_sweep_isolates_owner_outage_and_legacy_billing_rows() {
         ["coverage", "settle", "renew"]
     );
 
-    let calls = port.calls.lock().unwrap();
-    assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0].sandbox_id, healthy.id);
-    drop(calls);
+    {
+        let calls = port.calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].sandbox_id, healthy.id);
+    }
     let rows = store.sandbox_standing_records();
     assert_eq!(rows.count_documents(doc! {}).await.unwrap(), 3);
     let retained = rows
