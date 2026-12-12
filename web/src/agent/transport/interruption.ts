@@ -19,7 +19,9 @@ export function confirmOrdinaryInput(
   current: AgentResourceState,
   onOrdinaryInput?: () => void,
 ) {
+  const target = original.conversation.responseBinding;
   if (
+    !target ||
     current.status !== 'ready' ||
     current.v2 !== original.v2 ||
     current.conversation.latestTurnId !== original.conversation.activeRunId
@@ -28,6 +30,7 @@ export function confirmOrdinaryInput(
       new Error('The turn changed. Review the conversation before sending your draft.'),
     );
   onOrdinaryInput?.();
+  return target.turnSequence;
 }
 
 export async function submitV2Interruption(
