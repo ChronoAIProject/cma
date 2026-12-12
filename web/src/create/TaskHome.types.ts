@@ -1,6 +1,7 @@
 import type { CmaWebClient } from '../api/client';
 import type { AppRoute } from '../routing/routes';
 import type { useTaskExperience } from '../taskExperience';
+import type { useSandboxCapacity } from '../sandbox/useSandboxCapacity';
 import type { useTaskCreationSupport } from './useTaskCreationSupport';
 import type { TaskHomeOverview } from './TaskHomeLayout';
 
@@ -19,5 +20,10 @@ export interface TaskHomeProps {
   readonly onCreated: (route: AppRoute) => void;
   readonly home?: TaskHomeOverview;
   readonly checks?: TaskHomeChecks;
+  readonly initialReadsPending?: boolean;
   readonly onCloseManual?: () => void;
 }
+
+export type TaskHomeWithCapacity = TaskHomeProps & {
+  readonly capacity: ReturnType<typeof useSandboxCapacity>;
+};

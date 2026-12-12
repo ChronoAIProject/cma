@@ -1,8 +1,10 @@
 import { useSandboxCapacity } from '../sandbox/useSandboxCapacity';
 import { SandboxCapacityPanel } from '../sandbox/SandboxCapacityPanel';
 import { useEffect, useId, useRef, useState } from 'react';
-import type { TaskHomeChecks, TaskHomeProps } from './TaskHome.types';
+import type { TaskHomeChecks, TaskHomeProps, TaskHomeWithCapacity } from './TaskHome.types';
 export type { TaskHomeProps } from './TaskHome.types';
+import { resourceScopeId } from '../data/sourceIdentity';
+import { RouteLoading } from '../routing/RouteBoundary';
 import { Button } from '../ui/Button';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { taskSubmission, submitTaskOnShortcut, taskTemplateForSubmission } from './taskSubmission';
@@ -41,22 +43,25 @@ const continueTask = { label: 'Continue original task', kind: 'recover' } as con
 const retryTaskStatus = { label: 'Retry task status', kind: 'status' } as const;
 export function TaskHome(props: TaskHomeProps) {
   const { client, viewerId, workspaceId, sandboxId } = props;
-  const [scope, setScope] = useState({ client, viewerId, workspaceId, sandboxId, generation: 0 });
-  if (
-    scope.client !== client ||
-    scope.viewerId !== viewerId ||
-    scope.workspaceId !== workspaceId ||
-    scope.sandboxId !== sandboxId
-  )
-    setScope({ client, viewerId, workspaceId, sandboxId, generation: scope.generation + 1 });
+  const scope = JSON.stringify([resourceScopeId(client), viewerId, workspaceId, sandboxId]);
+  return <TaskHomeScope key={scope} {...props} />;
+}
+function TaskHomeScope(props: TaskHomeProps) {
+  const capacity = useSandboxCapacity(props.client, props.viewerId);
+  const pending =
+    props.initialReadsPending !== undefined &&
+    (props.initialReadsPending || (!capacity.value && !capacity.error));
+  const [visible, setVisible] = useState(!pending);
+  if (!visible && !pending) setVisible(true);
+  if (!visible) return <RouteLoading label="Loading Home" />;
   return props.checks ? (
-    <TaskHomeContent key={scope.generation} {...props} checks={props.checks} />
+    <TaskHomeContent {...props} checks={props.checks} capacity={capacity} />
   ) : (
-    <StandaloneTaskHome key={scope.generation} {...props} />
+    <StandaloneTaskHome {...props} capacity={capacity} />
   );
 }
 
-function StandaloneTaskHome(props: TaskHomeProps) {
+function StandaloneTaskHome(props: TaskHomeWithCapacity) {
   const policy = useTaskExperience(props.client, props.viewerId);
   const support = useTaskCreationSupport(props.client);
   return <TaskHomeContent {...props} checks={{ policy, support }} />;
@@ -72,11 +77,11 @@ function TaskHomeContent({
   onCreated,
   home,
   checks,
+  capacity,
   onCloseManual,
-}: TaskHomeProps & { readonly checks: TaskHomeChecks }) {
+}: TaskHomeWithCapacity & { readonly checks: TaskHomeChecks }) {
   const { policy, support } = checks;
   const titleModeSupported = useTaskTitleModeSupport(client);
-  const capacity = useSandboxCapacity(client, viewerId);
   const [checkingCapacity, setCheckingCapacity] = useState(false);
   const mounted = useRef(true);
   useEffect(() => {

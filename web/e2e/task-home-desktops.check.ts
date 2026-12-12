@@ -1,5 +1,187 @@
 import { test, expect } from '@playwright/test';
-import { LocalStartup } from './agent-startup-fixtures';
+import { LocalStartup, localTime } from './agent-startup-fixtures';
+
+type CapacityMeasurement = { cls: number; drift: number; anchors: string[] };
+const capacityDraft = 'Keep this task while checking capacity.';
+const capacityAnchors = {
+  composer: '.task-home__composer',
+  footer: '.task-home__footer',
+  templates: '.task-home__templates',
+  crew: '.task-crew',
+  help: '[data-task-home] > .task-help-link',
+};
+
+for (const width of [1440, 390]) {
+  for (const theme of ['light', 'dark'] as const) {
+    for (const outcome of ['ample', 'near', 'full', 'error'] as const) {
+      test(`LOCAL first capacity settlement ${outcome} ${width} ${theme}`, async ({
+        page,
+        baseURL,
+      }, info) => {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+        await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+        await page.addInitScript(
+          ({ theme, selectors, draft }) => {
+            localStorage.setItem('cma:appearance', theme);
+            const draftScope = JSON.stringify([location.origin, 'local-owner', null, null]);
+            sessionStorage.setItem(
+              'cma:task-draft:' + draftScope,
+              JSON.stringify({ version: 1, text: draft }),
+            );
+            const first = new Map<string, number[]>();
+            const measurement: CapacityMeasurement = { cls: 0, drift: 0, anchors: [] };
+            const observeShifts = (entries: PerformanceEntry[]) => {
+              for (const entry of entries) {
+                const shift = entry as PerformanceEntry & {
+                  hadRecentInput: boolean;
+                  value: number;
+                };
+                if (!shift.hadRecentInput) measurement.cls += shift.value;
+              }
+            };
+            const observer = new PerformanceObserver((entries) =>
+              observeShifts(entries.getEntries()),
+            );
+            observer.observe({ type: 'layout-shift', buffered: true });
+            const sample = () => {
+              for (const [name, selector] of Object.entries(selectors)) {
+                const element = document.querySelector(selector);
+                if (!element?.getClientRects().length) continue;
+                const { x, y, width, height } = element.getBoundingClientRect();
+                const before = first.get(name);
+                const rect = [x, y, width, height];
+                if (before) {
+                  const drift = Math.max(
+                    ...rect.map((value, index) => Math.abs(value - before[index]!)),
+                  );
+                  measurement.drift = Math.max(measurement.drift, drift);
+                } else {
+                  first.set(name, rect);
+                  measurement.anchors.push(name);
+                }
+              }
+              requestAnimationFrame(sample);
+            };
+            requestAnimationFrame(sample);
+            Object.assign(window, {
+              readCapacityMeasurement: () => {
+                observeShifts(observer.takeRecords());
+                return measurement;
+              },
+            });
+          },
+          { theme, selectors: capacityAnchors, draft: capacityDraft },
+        );
+        const boundary = new LocalStartup();
+        await boundary.route(page, baseURL!);
+        await page.route('**/api/v2/ui/task-experience', (route) =>
+          route.fulfill({
+            json: {
+              object: 'cma.ui.task_experience',
+              schema_version: 1,
+              account_id: 'local-owner',
+              capabilities: {
+                task_home_admission: true,
+                desktop_enable: false,
+                suggested_followup_admission: false,
+                browser_takeover: false,
+                replay_presentation: false,
+              },
+            },
+          }),
+        );
+        let reads = 0;
+        let release!: () => void;
+        const held = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        await page.route('**/api/v1/sandboxes/capacity', async (route) => {
+          reads += 1;
+          if (reads > 1) return route.fallback();
+          await held;
+          if (outcome === 'error')
+            return route.fulfill({ status: 503, json: { code: 'unavailable' } });
+          const available = outcome === 'ample' ? 9 : outcome === 'near' ? 1 : 0;
+          return route.fulfill({
+            json: {
+              resource: 'sandbox',
+              limit: 10,
+              live: 10 - available,
+              available,
+              counts_by_status: { active: 10 - available },
+              observed_at: localTime,
+            },
+          });
+        });
+        await page.goto('/');
+        await expect.poll(() => reads).toBe(1);
+        await expect(page.getByRole('button', { name: 'New agent', exact: true })).toBeVisible();
+        await page.evaluate(() => document.fonts.ready);
+        // Keep capacity pending beyond the first visible frame to expose a late panel insertion.
+        await page.waitForTimeout(700);
+        const task = page.getByRole('textbox', { name: 'Your task' });
+        await expect
+          .soft(page.getByRole('status').filter({ hasText: 'Loading Home' }))
+          .toHaveCount(1, { timeout: 300 });
+        await expect.soft(task).toHaveCount(0, { timeout: 300 });
+        release();
+        await expect(task).toHaveValue(capacityDraft);
+        const panel = page.getByRole('region', { name: 'Sandbox capacity' });
+        const start = page.getByRole('button', { name: 'Start task' });
+        if (outcome === 'ample') await expect(panel).toHaveCount(0);
+        if (outcome === 'near') await expect(panel.getByText('1 slot left')).toBeVisible();
+        if (outcome === 'full')
+          await expect(panel.getByText('Environment limit reached')).toBeVisible();
+        if (outcome === 'error')
+          await expect(panel.getByRole('alert')).toContainText('Capacity could not be checked');
+        if (outcome === 'error' || outcome === 'full') await expect(start).toBeDisabled();
+        else await expect(start).toBeEnabled();
+        await expect(page.locator('.task-home__footer')).toHaveCSS(
+          'height',
+          width === 1440 ? '40px' : '44px',
+        );
+        const measurement = await page.evaluate(async () => {
+          await new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          );
+          return (
+            window as unknown as { readCapacityMeasurement: () => CapacityMeasurement }
+          ).readCapacityMeasurement();
+        });
+        await info.attach('capacity-measurement', {
+          body: JSON.stringify({
+            head: process.env.GITHUB_SHA,
+            width,
+            theme,
+            outcome,
+            reads,
+            ...measurement,
+          }),
+          contentType: 'application/json',
+        });
+        expect(measurement.anchors.sort()).toEqual(Object.keys(capacityAnchors).sort());
+        expect.soft(measurement.cls).toBeLessThanOrEqual(0.01);
+        expect.soft(measurement.drift).toBeLessThanOrEqual(1);
+        expect(reads).toBe(1);
+        if (outcome === 'error' || outcome === 'full') {
+          await expect(panel.getByRole('button', { name: 'Environments' })).toBeEnabled();
+          await panel
+            .getByRole('button', {
+              name: outcome === 'error' ? 'Check again' : 'Refresh Sandbox capacity',
+            })
+            .click();
+          await expect(panel).toHaveCount(0);
+          await expect(task).toHaveValue(capacityDraft);
+          await expect(start).toBeEnabled();
+          expect(reads).toBe(2);
+        }
+        expect(boundary.writes).toEqual([]);
+        expect(boundary.errors).toEqual([]);
+        expect(boundary.unexpected).toEqual([]);
+      });
+    }
+  }
+}
 
 for (const width of [1440, 320]) {
   test(`LOCAL ${width}px Home preserves shared desktop choice and original recovery`, async ({
