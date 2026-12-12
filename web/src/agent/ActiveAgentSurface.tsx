@@ -25,6 +25,7 @@ import {
   AgentOpening,
   AgentUnavailable,
   AgentCommandNotices,
+  AgentHistoryRetry,
   AgentSurfaceIssue,
   AgentConnectionSetup,
 } from './AgentSurfaceStates';
@@ -45,7 +46,6 @@ import { usePreparedConfiguration } from './preparedConfiguration';
 import { messageSubmission } from './messageSubmission';
 import { useFirstTextSend } from './useFirstTextSend';
 import { composerInputAvailability } from './composerPresentation';
-import { sandboxCheckingNotice } from './sandboxInput';
 import { turnRetryAvailable } from './turnRetryAvailability';
 import { agentHistoryIssue, WORKSPACE_READ_RECONNECTING } from './controllerError';
 import { openSandboxTab, sandboxTabPath } from '../sandbox/sandboxTabRoute';
@@ -168,7 +168,6 @@ export function ActiveAgentSurface({
     conversation.livePausedNotice === undefined
       ? detail.pausedNotice
       : (conversation.livePausedNotice ?? undefined);
-  const notice = inputAvailability.notice ?? pausedNotice;
   const messageQueue = queuePresentation(
     conversation,
     optimistic.messages,
@@ -213,6 +212,7 @@ export function ActiveAgentSurface({
       connections.error ??
       controller.actionError);
   const observed = controller.progressObservation;
+  const historyRetry = !state.historyLoading && issue === historyIssue ? historyIssue : undefined;
   const setupRoute = setupEnvironmentRoute(
     status,
     detail.sandbox.id,
@@ -314,7 +314,7 @@ export function ActiveAgentSurface({
             enabled={!readOnly && viewerId !== undefined}
           />
           <AgentSurfaceIssue
-            issue={issue}
+            issue={historyRetry ? undefined : issue}
             restoreFocus={issue !== undefined && issue === controller.actionError}
             unconfirmed={inputPending}
             historyIncomplete={recoveryNotice}
@@ -329,6 +329,7 @@ export function ActiveAgentSurface({
           />
           {lifecycleFeedback}
         </div>
+        <AgentHistoryRetry issue={historyRetry} />
         <div className={`agent-surface__conversation ${styles.conversationScroll}`}>
           <OwnerMessageStream
             taskAcceptance={accessUncertain ? undefined : detail.taskAcceptance}
@@ -397,9 +398,7 @@ export function ActiveAgentSurface({
             />
           </OwnerMessageStream>
         </div>
-        <div
-          className={`agent-surface__input ${!notice || notice === sandboxCheckingNotice ? styles.backgroundInputNotice : ''}`}
-        >
+        <div className="agent-surface__input">
           <AgentInputQueue
             controller={controller}
             queue={messageQueue}

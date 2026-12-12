@@ -138,7 +138,10 @@ export function MessageStream({
   return (
     <MessageResources media={mediaAccess} deliverables={deliveryAccess}>
       <div className="message-stream" aria-live="polite" ref={streamRef}>
-        {items.length === 0 && !optimisticMessages?.length && activeRunId === undefined ? (
+        {!historyLoading &&
+        items.length === 0 &&
+        !optimisticMessages?.length &&
+        activeRunId === undefined ? (
           <ConversationEmpty message={emptyMessage} status={agentStatus} />
         ) : null}
         {items.map((entry) =>

@@ -3,18 +3,34 @@
 }
 
 .activityStatus {
-  min-inline-size: 8rem;
+  min-inline-size: 9rem;
 }
 
-.alerts:has(> :global(.sr-only):only-child) {
+.alerts:has(> .historyLoading:only-child) {
   padding: 0;
 }
 
+.historyFeedback,
 .conversationScroll {
+  --history-feedback-height: 1.5rem;
+}
+
+.historyFeedback {
+  grid-area: 3 / 1;
+  align-self: start;
+  block-size: var(--history-feedback-height);
+  overflow: auto;
+  padding-inline: max(24px, calc((100% - 768px) / 2));
+}
+
+.conversationScroll {
+  grid-column: 1;
+  margin-block-start: var(--history-feedback-height);
   scrollbar-gutter: stable;
 }
 
-.backgroundInputNotice :global(.agent-composer > p.agent-composer__notice[id]) {
-  position: absolute;
-  clip-path: inset(50%);
+@container agent-conversation (max-width: 30rem) {
+  .historyFeedback {
+    padding-inline: var(--space-4);
+  }
 }

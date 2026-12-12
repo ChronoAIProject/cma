@@ -13,6 +13,7 @@ import { isConnectionReport, type ConnectionReport } from '../connections/client
 import type { useConnectionGate } from '../connections/useConnectionGate';
 import type { AgentController } from './controller';
 import type { AgentResourceState } from './controllerTypes';
+import styles from './AgentSurfaceStates.module.css';
 import './AgentSurfaceStates.css';
 
 export function AgentConnectionSetup({
@@ -64,6 +65,20 @@ export function AgentConnectionSetup({
   );
 }
 
+export function AgentHistoryRetry({ issue }: { readonly issue?: string }) {
+  return (
+    <div className={styles.historyFeedback}>
+      <Presence>
+        {issue === undefined ? null : (
+          <p className="agent-surface__history-notice">
+            <AsyncStatus as="span" kind="refresh" message={issue} />
+          </p>
+        )}
+      </Presence>
+    </div>
+  );
+}
+
 export function AgentSurfaceIssue({
   issue,
   historyIncomplete,
@@ -87,7 +102,11 @@ export function AgentSurfaceIssue({
   return (
     <Presence>
       {issue === undefined ? null : historyIncomplete ? (
-        <p className={historyLoading ? 'sr-only' : 'agent-surface__history-notice'}>
+        <p
+          className={
+            historyLoading ? `sr-only ${styles.historyLoading}` : 'agent-surface__history-notice'
+          }
+        >
           <AsyncStatus as="span" kind="refresh" message={issue} />
         </p>
       ) : (

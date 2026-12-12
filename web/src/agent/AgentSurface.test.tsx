@@ -111,6 +111,11 @@ it('preserves a draft and visible history while incomplete event activity retrie
       .closest('[data-presence]');
     expect(retryNotice).toBeInTheDocument();
     expect(retryNotice).not.toHaveClass('sr-only');
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(announcement).toHaveBeenCalledWith(
+      'Earlier activity could not be loaded. Retrying…',
+      'polite',
+    );
     const draft = screen.getByRole('textbox', { name: 'Message' });
     expect(draft).toBeEnabled();
     fireEvent.change(draft, { target: { value: 'Retain this unsubmitted draft' } });
@@ -139,6 +144,32 @@ it('preserves a draft and visible history while incomplete event activity retrie
     view.unmount();
     vi.useRealTimers();
   }
+});
+
+it('offers the new conversation prompt only after empty history settles', () => {
+  const conversation = conversationFromTranscript({ ...AGENT_TRANSCRIPT, turns: [] });
+  const draw = (historyLoading: boolean, historyUnavailable: boolean) => (
+    <AgentSurface
+      agentId="agt_1"
+      controller={controller({
+        status: 'ready',
+        detail: AGENT_DETAIL,
+        workspace: workspaceFixture(),
+        conversation,
+        historyLoading,
+        historyUnavailable,
+      })}
+      onNavigate={vi.fn()}
+    />
+  );
+  const prompt = /Tell the Agent what you need/;
+  const { rerender } = render(draw(true, false));
+  expect(screen.queryByText(prompt)).not.toBeInTheDocument();
+  rerender(draw(false, true));
+  expect(screen.getByText('Earlier activity could not be loaded. Retrying…')).toBeVisible();
+  expect(screen.queryByText(prompt)).not.toBeInTheDocument();
+  rerender(draw(false, false));
+  expect(screen.getByText(prompt)).toBeVisible();
 });
 
 it('shows the Workspace HTTP 503 and retry countdown while opening the Agent', async () => {
