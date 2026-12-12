@@ -73,6 +73,8 @@ impl AttachmentOrder {
             .filter(|(key, issued)| {
                 (key.domain != next.domain || key.origin < next.origin)
                     && self.accepted != Some((key.origin, issued.sequence))
+                    && (self.pending(key.domain).is_none()
+                        || self.latest(key.domain) != (key.origin, issued.sequence))
                     && issued.active.strong_count() == 0
                     && !issued.invalidates_link
             })
@@ -147,7 +149,7 @@ impl AttachmentOrder {
             key.domain != operation.domain
                 || key.origin >= order.0
                 || issued.invalidates_link
-                || (superseded && self.accepted == Some((key.origin, issued.sequence)))
+                || self.accepted == Some((key.origin, issued.sequence))
         });
         !superseded
     }

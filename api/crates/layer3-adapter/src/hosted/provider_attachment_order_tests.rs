@@ -671,3 +671,30 @@ async fn current_agent_purge_closes_the_confirmed_socket_and_rejects_replay() {
     );
     drop((channel, socket));
 }
+
+#[tokio::test]
+async fn refused_same_domain_candidate_preserves_the_verified_receipt_and_link() {
+    let (f, provider, runtime) = wire_fixture().await;
+    let original = f.restart(5, 5, &"a".repeat(64));
+    f.submit(&original).await;
+    let (channel, socket) = attach(&f, &provider, &runtime, &original, true).await;
+    let channel = channel.unwrap();
+    let key = (f.handle.clone(), f.agent.agent_id.clone());
+    let link = f.transport.state.lock().await.links[&key].id;
+    let successor = f.restart(6, 6, &"b".repeat(64));
+    f.submit(&successor).await;
+    let (refused, _) = attach(&f, &provider, &runtime, &successor, false).await;
+    assert!(refused.is_err());
+    assert_eq!(
+        f.transport
+            .cached_attachment_receipt(&key.0, &key.1)
+            .await
+            .unwrap()
+            .rt_op_id,
+        original.0.authority().1,
+        "a refused successor must preserve the proved same-domain receipt"
+    );
+    assert_eq!(f.transport.state.lock().await.links[&key].id, link);
+    f.transport.retire(&f.handle).await.unwrap();
+    drop((channel, socket));
+}

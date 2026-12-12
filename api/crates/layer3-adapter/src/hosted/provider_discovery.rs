@@ -303,7 +303,8 @@ impl ProviderHostedControlTransport {
                 },
                 stream,
             };
-            let needs_confirmation = state.needs_attachment_proof(&key, domain);
+            let needs_confirmation =
+                state.links.contains_key(&key) || state.needs_attachment_proof(&key, domain);
             let entry = state.attachment_order.get_mut(&key).unwrap();
             if needs_confirmation {
                 entry.remember_pending(domain, receipt);
@@ -398,15 +399,23 @@ impl ProviderHostedControlTransport {
         let (mut identity, pinned_stream) = {
             let state = self.state.lock().await;
             let order = state.attachment_order.get(key);
-            let candidate = supplied_identity.as_ref().and_then(|supplied| {
-                [AttachmentDomain::Sandbox, AttachmentDomain::Agent]
+            // A caller carrying its durable identity selects that exact candidate.
+            // Legacy unqualified reconnect can try a successor in the selected domain.
+            let candidate = match supplied_identity.as_ref() {
+                Some(supplied) => [AttachmentDomain::Sandbox, AttachmentDomain::Agent]
                     .into_iter()
                     .filter_map(|domain| order?.pending(domain))
                     .find(|pending| {
                         pending.identity.boot_id == supplied.boot_id
                             && pending.identity.rt_op_id == supplied.rt_op_id
-                    })
-            });
+                    }),
+                None => order
+                    .and_then(|entry| entry.pending(entry.selected_domain?))
+                    .filter(|pending| {
+                        pending.identity.conversation_id.0.as_ref() == conversation_id
+                            && pending.identity.authority_fence <= authority_fence
+                    }),
+            };
             let cached = candidate.or_else(|| state.attachment_receipts.get(key));
             let accepted = order.and_then(|slot| slot.accepted);
             match cached {
