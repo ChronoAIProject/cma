@@ -39,6 +39,7 @@ mod notice;
 pub(in crate::store) use lineage::reject_lineage;
 pub(crate) use notice::startup_revision_filter;
 pub(in crate::store) use notice::{matches_startup_record, record_startup_sign_in_complete};
+pub(in crate::store) use worktree_refusal::hydrate_purged_first_message;
 mod projection;
 mod reconcile;
 mod reservation;

@@ -12,6 +12,7 @@ pub(in crate::store) mod create_publication;
 mod page;
 mod retired_agent;
 mod retirement;
+mod sandbox_control;
 
 pub(crate) struct TransactionScope<'session> {
     session: &'session mut ClientSession,

@@ -190,6 +190,22 @@ pub(in crate::store) async fn apply(
         if receipt.logs != next.outcome.appended {
             return Err(ApplyError::Domain(SandboxStoreError::Conflict));
         }
+        if matches!(authority, Authority::Live) && next.outcome.turn_closed {
+            use crate::store::agent_commands::{self, targeted_control};
+            Box::pin(targeted_control::settle_published_interrupt(
+                store,
+                current,
+                &receipt,
+                scope.session(),
+            ))
+            .await
+            .map_err(|error| match error {
+                agent_commands::ApplyError::Driver(error) => ApplyError::Driver(error),
+                agent_commands::ApplyError::Domain(error) => {
+                    ApplyError::Domain(agent_commands::binding::domain_error(error))
+                }
+            })?;
+        }
         publication = Some(receipt);
         &mutation.agent
     } else {

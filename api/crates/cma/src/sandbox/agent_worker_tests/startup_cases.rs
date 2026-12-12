@@ -16,18 +16,15 @@ pub(super) async fn retained_launch_for_first_prompt(
         TriggerConsent, TriggerContent, TriggerId, TriggerStore, WorkspaceReusePolicy,
     };
 
-    let config = crate::config::configured_fixture(&[]).unwrap();
-    let stores = crate::store::MongoStores::open(
-        client,
-        database,
-        &config.deployment_id,
-        &config.auth_encryption_key,
-        config.activity_retention,
-        Arc::new(crate::store::RetiredCheckpointStorage),
-        (&config.runtime.sandbox_image, None),
-    )
-    .await
-    .unwrap();
+    let profiles = Arc::new(
+        crate::store::MongoProfileStore::open(&client, database)
+            .await
+            .unwrap(),
+    );
+    let triggers =
+        crate::store::MongoTriggerDefinitionStore::open(&client, database, profiles.clone())
+            .await
+            .unwrap();
     let publisher = SubjectId::new("fixture-publisher");
     let at = layer2_core::now_rfc3339();
     let parent = harness
@@ -36,9 +33,15 @@ pub(super) async fn retained_launch_for_first_prompt(
         .await
         .unwrap()
         .unwrap();
-    let target =
-        publish_startup_profiles(&stores, &publisher, &parent, &harness.workspace, agent, &at)
-            .await;
+    let target = publish_startup_profiles(
+        &profiles,
+        &publisher,
+        &parent,
+        &harness.workspace,
+        agent,
+        &at,
+    )
+    .await;
     let id = TriggerId::generate();
     let trigger = Trigger::new(
         id.clone(),
@@ -66,7 +69,6 @@ pub(super) async fn retained_launch_for_first_prompt(
         at.clone(),
     )
     .unwrap();
-    let triggers = &stores.trigger_definitions;
     triggers.create_trigger(trigger).await.unwrap();
     let trigger = triggers
         .publish_trigger(&id, &publisher, 1, at.clone())
@@ -129,7 +131,7 @@ pub(super) async fn retained_launch_for_first_prompt(
 }
 
 async fn publish_startup_profiles(
-    stores: &crate::store::MongoStores,
+    profiles: &crate::store::MongoProfileStore,
     publisher: &SubjectId,
     parent: &Sandbox,
     workspace: &Workspace,
@@ -143,7 +145,6 @@ async fn publish_startup_profiles(
     };
     use layer2_core::trigger_domain::TriggerTarget;
 
-    let profiles = &stores.sandbox_profiles;
     let agent_profile = AgentProfileRef::new(agent.profile.id.clone(), agent.profile.revision);
     let workspace_profile =
         WorkspaceProfileRef::new(workspace.profile.id.clone(), workspace.profile.revision);

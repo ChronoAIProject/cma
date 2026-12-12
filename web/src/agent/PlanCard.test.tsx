@@ -36,6 +36,12 @@ describe('PlanCard', () => {
       'Run lean checkWaiting',
     ]);
     expect(steps[1]?.querySelector('.plan-card__icon[data-tone="active"]')).not.toBeNull();
+    // The running step moves with the shared live dot (#6349); the word above
+    // stays its status, and the finished and waiting steps keep their glyphs.
+    const live = steps[1]?.querySelector('.plan-card__icon .statedot[data-state="ongoing"]');
+    expect(live).toHaveAttribute('aria-hidden', 'true');
+    expect(live?.querySelectorAll('.statedot__ping')).toHaveLength(1);
+    expect(steps[0]?.querySelector('.statedot')).toBeNull();
     expect(steps[2]?.querySelector('.statedot')).toBeNull();
   });
 });
