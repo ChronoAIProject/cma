@@ -374,3 +374,57 @@ async fn cross_domain_eviction_preserves_pending_operations_and_the_replay_horiz
     f.submit(&restore).await;
     assert!(f.select(&next).await.is_ok());
 }
+
+#[tokio::test]
+async fn previously_unseen_historical_restart_must_not_replace_current_restore() {
+    let first = Fixture::new();
+    let restart = first.restart(5, 5, &"d".repeat(64));
+    first.submit(&restart).await;
+    let second = Fixture::new();
+    let batch = second.restore(7, 7, &"b".repeat(64), false);
+    second.submit(&batch).await;
+    // The ledger returns the same inner receipt. This AM never issued the original Restart.
+    second.submit(&restart).await;
+    assert!(
+        second.select(&batch).await.is_ok(),
+        "a first-seen retained acknowledgement must not displace the live Restore"
+    );
+}
+
+#[tokio::test]
+async fn unseen_historical_purge_must_leave_the_newer_restored_link_open() {
+    let first = Fixture::new();
+    let purge = first.purge(5, 5, &"c".repeat(64));
+    first.submit(&purge).await;
+    let second = Fixture::new();
+    let batch = second.restore(7, 7, &"b".repeat(64), false);
+    second.submit(&batch).await;
+    let key = (second.handle.clone(), second.agent.agent_id.clone());
+    let epochs = second.transport.open_epochs(&key).await;
+    let (updates, _receive) = tokio::sync::mpsc::channel(4);
+    let (bridge, _socket) =
+        crate::hosted::acp::tests::open_idle_fixture(key.1.as_str(), updates).await;
+    let authority = LinkAuthority {
+        fence: 7,
+        receipt_domain: Some(AttachmentDomain::Sandbox),
+    };
+    let _channel = second
+        .transport
+        .register_link_with_fence(key.clone(), epochs, bridge, None, Some(authority))
+        .await
+        .unwrap();
+    let original = second.transport.state.lock().await.links[&key].id;
+    second.submit(&purge).await;
+    assert_eq!(
+        second
+            .transport
+            .state
+            .lock()
+            .await
+            .links
+            .get(&key)
+            .map(|link| link.id),
+        Some(original),
+        "first-seen historical Purge must leave the later Restore socket registered"
+    );
+}
