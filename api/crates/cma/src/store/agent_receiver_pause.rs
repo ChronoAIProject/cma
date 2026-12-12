@@ -222,11 +222,34 @@ fn valid_digest(value: &str) -> bool {
 }
 
 fn committed_generation(row: &Document, sandbox: &Sandbox, runtime: &RuntimeHandle) -> Option<u64> {
+    let lease = sandbox.operation_lease()?;
+    if sandbox.status == SandboxStatus::Paused && lease.op_kind == MajorOpKind::ReviveSandbox {
+        // Revive replaces the Pause receipt. Its terminal rollback records the
+        // generation whose physical absence the adapter must still verify.
+        let binding = sandbox.lifecycle.suspended_runtime.as_deref()?;
+        let generation = binding.provision_generation?;
+        let home = sandbox.retained_home_recovery()?;
+        let fence = super::work_schema::sandbox_terminal_receipt_fence(row).ok()??;
+        return (lease.phase == OpExecPhase::FencingRollback
+            && row.get_str("op_committed_phase").ok()? == "fencing_rollback"
+            && u64::try_from(fence).ok()? == lease.op_fence
+            && matches!(
+                row.get_str("op_rollback_cause").ok()?,
+                "deadline" | "effect_refused"
+            )
+            && valid_digest(row.get_str("op_revive_rollback_sha256").ok()?)
+            && sandbox.runtime.is_none()
+            && binding.runtime_id == runtime.as_str()
+            && binding.runtime_version == row.get_str("runtime_image").ok()?
+            && generation > 0
+            && generation == home.source_generation
+            && generation <= sandbox.lifecycle.runtime_generation_high_water)
+            .then_some(generation);
+    }
     let (binding, terminal) = committed_pause(row, sandbox)?;
     if binding.runtime_id != runtime.as_str() {
         return None;
     }
-    let lease = sandbox.operation_lease()?;
     match sandbox.status {
         SandboxStatus::Paused => terminal.match_pause_lease(lease)?,
         SandboxStatus::Retiring => {
