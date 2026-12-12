@@ -55,6 +55,25 @@ it('only calls existing recovery on explicit input and does not pass a replaceme
   expect(recoverPending).toHaveBeenCalledExactlyOnceWith();
 });
 
+it('waits for the input cooldown without blocking a pending stop', () => {
+  const { rerender } = render(
+    <PendingRequestPanel
+      controller={{ ...controller, inputCoolingDown: true }}
+      unavailable={false}
+      starting={false}
+    />,
+  );
+  expect(screen.getByRole('button', { name: 'Recover pending request' })).toBeDisabled();
+  rerender(
+    <PendingRequestPanel
+      controller={{ ...controller, inputCoolingDown: true, pendingControl: true }}
+      unavailable={false}
+      starting={false}
+    />,
+  );
+  expect(screen.getByRole('button', { name: 'Recover pending request' })).toBeEnabled();
+});
+
 it('keeps message receipt checking separate from pending control recovery', () => {
   const { rerender } = render(
     <PendingRequestPanel

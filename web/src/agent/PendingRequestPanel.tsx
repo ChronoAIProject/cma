@@ -19,6 +19,7 @@ export function PendingRequestPanel({
     | 'pendingInterruption'
     | 'actionError'
     | 'checkingInputReceipt'
+    | 'inputCoolingDown'
     | 'pending'
     | 'inputAvailability'
     | 'recoverPending'
@@ -37,6 +38,7 @@ export function PendingRequestPanel({
         size="sm"
         disabled={
           unavailable ||
+          (controller.inputCoolingDown && !controller.pendingControl) ||
           controller.pending !== undefined ||
           (starting && !controller.inputAvailability.allowed)
         }
