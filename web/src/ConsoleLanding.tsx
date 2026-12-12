@@ -1,14 +1,35 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { consoleCreationAccess } from './ConsoleCreationAccess';
 import { useTaskCreationSupport } from './create/useTaskCreationSupport';
 import { useTaskExperience } from './taskExperience';
 import type { TaskHomeChecks } from './create/TaskHome.types';
-import { unavailableClient, type CmaWebClient } from './api/client';
+import type { CmaWebClient } from './api/client';
+import { resourceScopeId } from './data/sourceIdentity';
 import type { User } from './auth/types';
 import type { AppRoute } from './routing/routes';
 import { TaskHome } from './create/TaskHome';
 import { WelcomeView } from './ConsoleViews';
 import type { TaskHomeOverview } from './create/TaskHomeLayout';
+
+type SupportSource = { readonly client: CmaWebClient };
+type SupportReceipt = {
+  readonly source: SupportSource;
+  readonly support: TaskHomeChecks['support'];
+};
+
+function TaskHomeSupportReader({
+  source,
+  publish,
+}: {
+  readonly source: SupportSource;
+  readonly publish: (receipt: SupportReceipt) => void;
+}) {
+  const { supported, repositorySupported } = useTaskCreationSupport(source.client);
+  useEffect(() => {
+    publish({ source, support: { supported, repositorySupported } });
+  }, [publish, repositorySupported, source, supported]);
+  return null;
+}
 
 export function useHomeAgentEntry({
   client,
@@ -38,7 +59,26 @@ export function useHomeAgentEntry({
   );
   const checkLanding = isHome && access.canCreateInScope && !accessUncertain;
   const policy = useTaskExperience(client, checkLanding ? user.id : undefined);
-  const support = useTaskCreationSupport(access.canStartNewAgent ? client : unavailableClient);
+  // Remount only the reader on authority changes and keep the entry's focus.
+  const source = useMemo(
+    () => (checkLanding ? { client } : undefined),
+    [authEpoch, checkLanding, client, user.id],
+  );
+  const [supportReceipt, setSupportReceipt] = useState<SupportReceipt>();
+  const support =
+    source && supportReceipt?.source === source
+      ? supportReceipt.support
+      : {
+          supported: source?.client.readTaskCreationSupport ? undefined : false,
+          repositorySupported: source?.client.readTaskRepositorySupport ? undefined : false,
+        };
+  const supportReader = source ? (
+    <TaskHomeSupportReader
+      key={resourceScopeId(source)}
+      source={source}
+      publish={setSupportReceipt}
+    />
+  ) : undefined;
   const [manual, setManual] = useState<{
     client: CmaWebClient;
     authEpoch: number;
@@ -77,6 +117,7 @@ export function useHomeAgentEntry({
     permissions: access.permissions,
     canCreate: access.canCreateInScope,
     checks: { policy, support },
+    supportReader,
     onCloseManual: manualVisible ? () => setManual(undefined) : undefined,
     newAgent: access.canStartNewAgent
       ? {
@@ -104,6 +145,7 @@ export function ConsoleLanding({
   route,
   canCreate,
   checks,
+  supportReader,
   onCloseManual,
   onCreated,
   home,
@@ -113,21 +155,25 @@ export function ConsoleLanding({
   readonly route: AppRoute;
   readonly canCreate: boolean;
   readonly checks?: TaskHomeChecks;
+  readonly supportReader?: ReactNode;
   readonly onCloseManual?: () => void;
   readonly onCreated: (route: AppRoute) => void;
   readonly home?: TaskHomeOverview;
 }) {
   const isHome = route.kind === 'home' || route.kind === 'agent_manager';
   return isHome && canCreate ? (
-    <TaskHome
-      client={client}
-      viewerId={user.id}
-      canCreateSandbox={user.capabilities.includes('create_sandbox')}
-      onCreated={onCreated}
-      home={home}
-      checks={checks}
-      onCloseManual={onCloseManual}
-    />
+    <>
+      {supportReader}
+      <TaskHome
+        client={client}
+        viewerId={user.id}
+        canCreateSandbox={user.capabilities.includes('create_sandbox')}
+        onCreated={onCreated}
+        home={home}
+        checks={checks}
+        onCloseManual={onCloseManual}
+      />
+    </>
   ) : (
     <WelcomeView heading={isHome ? 'Welcome to CMA' : route.kind.replaceAll('_', ' ')} />
   );
