@@ -53,6 +53,8 @@ async fn verification_slot(
         .await
         .ok()
         .and_then(Result::ok)
+        // A delayed task can see both the permit and the timer ready.
+        .filter(|_| Instant::now() < stop)
         .ok_or_else(capacity_failure)
 }
 
@@ -254,6 +256,26 @@ mod tests {
     use super::*;
     use crate::auth::identity_throttle::RetryAfter;
     use reqwest::header::{HeaderMap, RETRY_AFTER};
+
+    #[tokio::test(start_paused = true)]
+    async fn queued_slot_ready_after_deadline_does_not_start_verification() {
+        let auth = crate::auth::test_support::contract_auth("http://identity.invalid");
+        let held = auth.verification_slots.acquire_many(64).await.unwrap();
+        let pending = verification_slot(&auth, Instant::now() + DEADLINE);
+        tokio::pin!(pending);
+        assert!(futures_util::poll!(&mut pending).is_pending());
+        tokio::time::advance(DEADLINE + Duration::from_millis(1)).await;
+        drop(held);
+        assert!(matches!(
+            pending.await,
+            Err(VerificationFailure {
+                cause: VerificationCause::Capacity,
+                ..
+            })
+        ));
+        assert_eq!(auth.verification_slots.available_permits(), 64);
+        assert_eq!(auth.verification_waiters.available_permits(), 64);
+    }
 
     #[tokio::test(start_paused = true)]
     async fn simultaneous_throttles_spread_without_shortening_retry_after() {
