@@ -104,7 +104,7 @@ def digest_file(path, proc=False):
 def proc_stat(pid):
     raw = read(f"{PROC}/{pid}/stat", 4096, True).decode()
     tail = raw[raw.rindex(")") + 2:].split()
-    return {"pid": pid, "start": int(tail[19]), "ppid": int(tail[1]), "sid": int(tail[3]), "state": tail[0]}
+    return {"pid": pid, "start": int(tail[19]), "ppid": int(tail[1]), "pgrp": int(tail[2]), "sid": int(tail[3]), "state": tail[0]}
 
 
 def inventory():
@@ -330,4 +330,98 @@ def histories(agent, previous=None):
     require(set(old) <= {x["path"] for x in result}, "history_missing")
     ids = [x["conversationId"] for x in result]
     require(len(ids) == len(set(ids)) and agent["conversationId"] in ids, "history_identity")
+    return result
+
+
+def only_child(pid, processes, code):
+    children = [child for child, p in processes.items() if p["ppid"] == pid]
+    require(len(children) == 1, code)
+    return children[0]
+
+
+def _node_launcher(launcher, processes):
+    require(os.readlink(f"{PROC}/{launcher}/exe") == "/usr/local/bin/node", "launcher_topology")
+    command = read(f"{PROC}/{launcher}/cmdline", 32768, True).rstrip(b"\0").split(b"\0")
+    require(len(command) == 3 and os.path.basename(command[0]) == b"node" and command[2] == b"app-server", "launcher_topology")
+    launcher_path = os.path.realpath(os.fsdecode(command[1]))
+    launcher_hash = digest_file(launcher_path)
+    require(launcher_path.startswith("/usr/local/lib/node_modules/") and launcher_path.endswith("/codex/bin/codex.js")
+            and launcher_hash in LAUNCHER_NATIVES, "launcher_unsupported")
+    native = only_child(launcher, processes, "native_topology")
+    return launcher, launcher_path, launcher_hash, native, LAUNCHER_NATIVES[launcher_hash]
+
+
+def topology(agent, processes, supervisor):
+    home = HOME + "/.cma/agents/" + agent["agentId"] + "/home"
+    candidates = []
+    for pid in processes:
+        try:
+            if environment(pid).get(b"CODEX_HOME") == home.encode():
+                candidates.append(pid)
+        except FileNotFoundError:
+            pass
+    if not candidates:
+        return {"agentId": agent["agentId"], "home": home, "processes": []}
+    roots = [pid for pid in candidates if processes[pid]["ppid"] == supervisor["pid"]]
+    require(len(roots) == 1, "bridge_topology")
+    root = roots[0]
+    require(processes[root]["sid"] == root, "bridge_unsupported")
+    bridge = root
+    if os.readlink(f"{PROC}/{root}/exe") == RUNTIME_PATH:
+        bridge = only_child(root, processes, "bridge_topology")
+        require(bridge in candidates and processes[bridge]["sid"] == root
+                and processes[bridge]["pgrp"] == bridge, "bridge_topology")
+
+    tree = descendants([bridge], processes) | {root}
+    require(set(candidates) <= tree and len(tree) <= 128, "native_topology")
+    owned = {pid: proc_identity(pid) for pid in sorted(tree)}
+    if root != bridge:
+        custodian = owned[root]
+        require(custodian["exeSha256"] == supervisor["exeSha256"]
+                and custodian["commandSha256"] == sha(os.fsencode(RUNTIME_PATH) + b"\0--agent-slot-custodian\0"),
+                "supervisor_identity")
+    bridge_exe = os.readlink(f"{PROC}/{bridge}/exe")
+    argv = read(f"{PROC}/{bridge}/cmdline", 32768, True)
+    require(owned[bridge]["commandSha256"] == sha(argv), "bridge_changed")
+    command = argv.rstrip(b"\0").split(b"\0")
+    if bridge_exe == DIRECT_BRIDGE_PATH:
+        require(len(command) == 1 and os.path.basename(command[0]) == b"codex-acp", "bridge_topology")
+        bridge_path = DIRECT_BRIDGE_PATH
+        bridge_hash = digest_file(DIRECT_BRIDGE_PATH)
+        require(owned[bridge]["exeSha256"] == bridge_hash, "bridge_changed")
+    else:
+        require(bridge_exe == "/usr/local/bin/node", "bridge_topology")
+        require(len(command) == 2 and os.path.basename(command[0]) == b"node"
+                and os.path.realpath(os.fsdecode(command[1])) == BRIDGE_PATH, "bridge_topology")
+        bridge_path = BRIDGE_PATH
+        bridge_hash = digest_file(BRIDGE_PATH)
+        require(bridge_hash in BRIDGES, "bridge_unsupported")
+    child = only_child(bridge, processes, "native_topology")
+    if bridge_path == BRIDGE_PATH or os.readlink(f"{PROC}/{child}/exe") == "/usr/local/bin/node":
+        launcher, launcher_path, launcher_hash, native, allowed_natives = _node_launcher(child, processes)
+    else:
+        launcher, launcher_path, launcher_hash = None, None, None
+        native, allowed_natives = child, DIRECT_NATIVES
+    for pid in (root, bridge, launcher, native):
+        if pid is not None:
+            require(all(owned[pid][k] == processes[pid][k] for k in ("start", "ppid", "sid")), "native_topology_changed")
+    identity = owned[native]
+    require(identity["exeSha256"] in allowed_natives and native in candidates, "native_unsupported")
+    native_argv = read(f"{PROC}/{native}/cmdline", 32768, True)
+    require(identity["commandSha256"] == sha(native_argv), "process_changed")
+    native_command = native_argv.rstrip(b"\0").split(b"\0")
+    require(len(native_command) == 2 and native_command[1] == b"app-server", "native_topology")
+    cwd = os.readlink(f"{PROC}/{native}/cwd")
+    require(cwd.startswith(HOME + "/") and "/.worktrees/" in cwd and len(cwd) <= 1024, "cwd_mismatch")
+    require(os.readlink(f"{PROC}/{bridge}/cwd") == cwd, "cwd_mismatch")
+    result = {"agentId": agent["agentId"], "home": home, "cwdSha256": sha(cwd.encode()), "processes": list(owned.values()),
+              "bridgePid": bridge, "nativePid": native, "launcherPid": launcher,
+              "bridgeSha256": bridge_hash, "launcherPath": launcher_path, "launcherSha256": launcher_hash,
+              "stdin": stdin_owner(native, bridge, processes, launcher), **native_history_clock(native, home, identity)}
+    if root != bridge:
+        require(os.readlink(f"{PROC}/{root}/cwd") in (cwd, home), "cwd_mismatch")
+        result["custodianPid"] = root
+        result["bridgeStdin"] = stdin_owner(bridge, supervisor["pid"], processes)
+    if bridge_path != BRIDGE_PATH:
+        result["bridgePath"] = bridge_path
     return result

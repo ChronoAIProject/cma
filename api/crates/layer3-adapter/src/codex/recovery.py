@@ -2,7 +2,7 @@
 
 Execute recovery_io.py + this source with python3 -I -c. Inspection is read-only;
 quiesce requires the exact inspected plan durably admitted by the caller. It sends
-SIGTERM only to ACP Node, allowing native app-server's stdin EOF shutdown. It
+SIGTERM only to the ACP bridge, allowing native app-server's stdin EOF shutdown. It
 never signals a native process or process group, nor invokes lifecycle APIs.
 """
 BRIDGES = {
@@ -255,77 +255,6 @@ def historical_turns(file, topology):
                 and terminal["ordinal"] > file["openTurnStarts"][turn]["ordinal"])]
 
 
-def _node_launcher(launcher, processes):
-    require(os.readlink(f"{PROC}/{launcher}/exe") == "/usr/local/bin/node", "launcher_topology")
-    command = read(f"{PROC}/{launcher}/cmdline", 32768, True).rstrip(b"\0").split(b"\0")
-    require(len(command) == 3 and os.path.basename(command[0]) == b"node" and command[2] == b"app-server", "launcher_topology")
-    launcher_path = os.path.realpath(os.fsdecode(command[1]))
-    launcher_hash = digest_file(launcher_path)
-    require(launcher_path.startswith("/usr/local/lib/node_modules/") and launcher_path.endswith("/codex/bin/codex.js")
-            and launcher_hash in LAUNCHER_NATIVES, "launcher_unsupported")
-    natives = [pid for pid, p in processes.items() if p["ppid"] == launcher]
-    require(len(natives) == 1, "native_topology")
-    return launcher, launcher_path, launcher_hash, natives[0], LAUNCHER_NATIVES[launcher_hash]
-
-
-def topology(agent, processes, supervisor):
-    home = HOME + "/.cma/agents/" + agent["agentId"] + "/home"
-    candidates = []
-    for pid in processes:
-        try:
-            if environment(pid).get(b"CODEX_HOME") == home.encode():
-                candidates.append(pid)
-        except FileNotFoundError:
-            pass
-    if not candidates:
-        return {"agentId": agent["agentId"], "home": home, "processes": []}
-    bridges = [pid for pid in candidates if processes[pid]["ppid"] == supervisor["pid"]]
-    require(len(bridges) == 1, "bridge_topology")
-    bridge = bridges[0]
-    bridge_exe = os.readlink(f"{PROC}/{bridge}/exe")
-    command = read(f"{PROC}/{bridge}/cmdline", 32768, True).rstrip(b"\0").split(b"\0")
-    if bridge_exe == DIRECT_BRIDGE_PATH:
-        require(len(command) == 1 and os.path.basename(command[0]) == b"codex-acp", "bridge_topology")
-        require(processes[bridge]["sid"] == bridge, "bridge_unsupported")
-        bridge_path = DIRECT_BRIDGE_PATH
-        bridge_hash = digest_file(DIRECT_BRIDGE_PATH)
-        require(proc_identity(bridge)["exeSha256"] == bridge_hash, "bridge_changed")
-        child = [pid for pid, p in processes.items() if p["ppid"] == bridge]
-        require(len(child) == 1, "native_topology")
-        if os.readlink(f"{PROC}/{child[0]}/exe") == "/usr/local/bin/node":
-            launcher, launcher_path, launcher_hash, native, allowed_natives = _node_launcher(child[0], processes)
-        else:
-            launcher, launcher_path, launcher_hash = None, None, None
-            native, allowed_natives = child[0], DIRECT_NATIVES
-    else:
-        require(bridge_exe == "/usr/local/bin/node", "bridge_topology")
-        require(len(command) == 2 and os.path.basename(command[0]) == b"node"
-                and os.path.realpath(os.fsdecode(command[1])) == BRIDGE_PATH, "bridge_topology")
-        bridge_path = BRIDGE_PATH
-        bridge_hash = digest_file(BRIDGE_PATH)
-        require(bridge_hash in BRIDGES and processes[bridge]["sid"] == bridge, "bridge_unsupported")
-        child = [pid for pid, p in processes.items() if p["ppid"] == bridge]
-        require(len(child) == 1, "native_topology")
-        launcher, launcher_path, launcher_hash, native, allowed_natives = _node_launcher(child[0], processes)
-    identity = proc_identity(native)
-    require(identity["exeSha256"] in allowed_natives and native in candidates, "native_unsupported")
-    native_command = read(f"{PROC}/{native}/cmdline", 32768, True).rstrip(b"\0").split(b"\0")
-    require(len(native_command) == 2 and native_command[1] == b"app-server", "native_topology")
-    tree = descendants([bridge], processes)
-    require(set(candidates) <= tree and len(tree) <= 128, "native_topology")
-    owned = [proc_identity(pid) for pid in sorted(tree)]
-    cwd = os.readlink(f"{PROC}/{native}/cwd")
-    require(cwd.startswith(HOME + "/") and "/.worktrees/" in cwd and len(cwd) <= 1024, "cwd_mismatch")
-    require(os.readlink(f"{PROC}/{bridge}/cwd") == cwd, "cwd_mismatch")
-    result = {"agentId": agent["agentId"], "home": home, "cwdSha256": sha(cwd.encode()), "processes": owned,
-              "bridgePid": bridge, "nativePid": native, "launcherPid": launcher,
-              "bridgeSha256": bridge_hash, "launcherPath": launcher_path, "launcherSha256": launcher_hash,
-              "stdin": stdin_owner(native, bridge, processes, launcher), **native_history_clock(native, home, identity)}
-    if bridge_path != BRIDGE_PATH:
-        result["bridgePath"] = bridge_path
-    return result
-
-
 def inspect(request):
     with boot_guard(request["runtime"]):
         ledger = idle_ledger(request["runtime"]) if request["action"] == "inspect_idle" else None
@@ -333,17 +262,18 @@ def inspect(request):
         retained_services = services(processes)
         service_pids = {p["pid"] for p in retained_services}
         agent_processes = {pid: p for pid, p in processes.items() if pid not in service_pids}
-        supervisors = []
+        runtime_pids = set()
         for pid in agent_processes:
             try:
                 if os.readlink(f"{PROC}/{pid}/exe") == RUNTIME_PATH:
-                    supervisors.append(pid)
+                    runtime_pids.add(pid)
             except FileNotFoundError:
                 pass
-        require(len(supervisors) == 1, "supervisor_identity")
-        supervisor = proc_identity(supervisors[0])
+        require(1 in runtime_pids, "supervisor_identity")
+        supervisor = proc_identity(1)
         require(supervisor["pid"] == 1 and supervisor["ppid"] == 0, "supervisor_topology")
         agents = [topology(a, agent_processes, supervisor) for a in request["agents"]]
+        require(runtime_pids == {1} | {a["custodianPid"] for a in agents if "custodianPid" in a}, "supervisor_identity")
         permitted = {1, os.getpid()} | {p["pid"] for a in agents for p in a["processes"]} | service_pids
         require(set(processes) <= permitted, "unowned_process")
         history = [history_summary(a) for a in request["agents"]]
@@ -400,7 +330,7 @@ def validate_live(plan, allow_missing):
     agent_processes = {pid: p for pid, p in processes.items() if pid not in service_pids}
     require(proc_identity(plan["supervisor"]["pid"]) == plan["supervisor"], "supervisor_changed")
     for item in plan["topology"]:
-        pinned = {p for p in (item.get("bridgePid"), item.get("launcherPid"), item.get("nativePid")) if p is not None}
+        pinned = {item.get(key) for key in ("custodianPid", "bridgePid", "launcherPid", "nativePid")}
         for process in item["processes"]:
             current = processes.get(process["pid"])
             if current is None and allow_missing:
@@ -417,13 +347,17 @@ def validate_live(plan, allow_missing):
                     current = processes.get(original["pid"])
                     require(current is not None and all(current[k] == original[k] for k in ("ppid", "sid")), "native_topology_changed")
             require(proc_identity(item["bridgePid"]) == next(p for p in item["processes"] if p["pid"] == item["bridgePid"]), "bridge_changed")
+            if "custodianPid" in item:
+                require(processes[item["bridgePid"]]["pgrp"] == item["bridgePid"], "bridge_topology")
+                require(stdin_owner(item["bridgePid"], plan["supervisor"]["pid"], agent_processes) == item["bridgeStdin"], "stdin_owner_mismatch")
             bridge_path = item.get("bridgePath", BRIDGE_PATH)
             require(digest_file(bridge_path) == item["bridgeSha256"], "binary_changed")
             if item.get("launcherPath") is not None:
                 require(digest_file(item["launcherPath"]) == item.get("launcherSha256", LAUNCHER), "binary_changed")
             require(stdin_owner(item["nativePid"], item["bridgePid"], agent_processes, item.get("launcherPid")) == item["stdin"], "stdin_owner_mismatch")
     owned = {p["pid"] for a in plan["topology"] for p in a["processes"]}
-    permitted = descendants(owned, agent_processes) | {plan["supervisor"]["pid"], os.getpid()} | service_pids
+    custodians = {a["custodianPid"] for a in plan["topology"] if "custodianPid" in a}
+    permitted = custodians | descendants(owned - custodians, agent_processes) | {plan["supervisor"]["pid"], os.getpid()} | service_pids
     require(set(processes) <= permitted, "unowned_process")
     return processes
 
