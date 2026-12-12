@@ -9,6 +9,22 @@ pub(super) async fn read(
 ) -> Result<Option<SandboxLifecycleAdmission>, SandboxStoreError> {
     let unavailable =
         |error: mongodb::error::Error| SandboxStoreError::Unavailable(error.to_string());
+    if let Some(id) = SandboxLifecycleAdmission::executing_command(sandbox) {
+        let row = store
+            .sandbox_controls
+            .find_one(doc! { "_id": id })
+            .max_time(Duration::from_secs(2))
+            .await
+            .map_err(unavailable)?;
+        let record = row
+            .as_ref()
+            .map(super::super::sandbox_controls::records::read)
+            .transpose()
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        return Ok(record
+            .as_ref()
+            .and_then(|record| SandboxLifecycleAdmission::from_applied(sandbox, record)));
+    }
     let mut session = store
         .client
         .start_session()

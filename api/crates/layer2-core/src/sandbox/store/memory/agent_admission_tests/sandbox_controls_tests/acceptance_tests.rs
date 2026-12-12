@@ -127,3 +127,80 @@ async fn queued_control_keeps_original_result_deadline_when_applied_later() {
     )
     .is_none());
 }
+
+#[tokio::test]
+async fn captured_pause_keeps_its_issued_admission_after_settlement() {
+    use crate::sandbox::SandboxLifecycleResult;
+
+    let f = Fixture::new().await;
+    let parent = f.store.get_sandbox(&sandbox(4).id).await.unwrap().unwrap();
+    let queued = f
+        .admit("owner", SandboxControl::Pause, "captured", parent.revision)
+        .await
+        .unwrap();
+    let expected = SandboxLifecycleResult::queued_control(&queued, SystemTime::now()).unwrap();
+    let next_second = SystemTime::UNIX_EPOCH
+        + Duration::from_secs(crate::seconds_from_rfc3339(&queued.admitted_at).unwrap() + 1);
+    tokio::time::sleep(
+        next_second
+            .duration_since(SystemTime::now())
+            .unwrap_or_default(),
+    )
+    .await;
+    let applied = f
+        .store
+        .apply_sandbox_control(&queued, f.proof("owner", &queued).await)
+        .await
+        .unwrap();
+    assert!(
+        matches!(&applied.status, SandboxControlStatus::Applied { at, disposition: SandboxControlDisposition::Scheduled, .. } if at > &queued.admitted_at)
+    );
+    let captured = f.store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    let lease = captured.in_flight_operation().unwrap();
+    let mut settled = captured.clone();
+    settled
+        .complete_lifecycle_runtime_suspension(
+            &lease.owner_member,
+            lease.op_fence,
+            crate::now_rfc3339(),
+        )
+        .unwrap();
+    f.store
+        .save_sandbox(captured.revision, settled)
+        .await
+        .unwrap();
+
+    let proof = f.store.lifecycle_result_admission(&captured).await.unwrap();
+    let observed = SandboxLifecycleResult::observe_with_admission(
+        &captured,
+        None,
+        proof.as_ref(),
+        SystemTime::now(),
+        true,
+    )
+    .unwrap();
+    assert_eq!(observed.operation_id, expected.operation_id);
+    assert_eq!(
+        observed.started_at, expected.started_at,
+        "captured Pause start after settlement"
+    );
+    assert_eq!(observed.result_due_at, expected.result_due_at);
+
+    let mut wrong_incarnation = captured.clone();
+    wrong_incarnation.created_at = crate::now_rfc3339();
+    assert_ne!(wrong_incarnation.created_at, captured.created_at);
+    assert!(f
+        .store
+        .lifecycle_result_admission(&wrong_incarnation)
+        .await
+        .unwrap()
+        .is_none());
+    let mut prior_revision = captured.clone();
+    prior_revision.revision = parent.revision;
+    assert!(f
+        .store
+        .lifecycle_result_admission(&prior_revision)
+        .await
+        .unwrap()
+        .is_none());
+}
