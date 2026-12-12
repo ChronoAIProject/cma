@@ -3,7 +3,7 @@ use super::{h2_peer::*, *};
 #[tokio::test]
 async fn model_stream_bounds_initial_burst_and_delivers_the_full_response() {
     let mut peer = H2Peer::start().await;
-    let task = send(peer.router(credential().await, reqwest::Client::builder(), false));
+    let task = send(peer.model_router().await);
     let mut exchange = peer.next().await;
     assert_request(&exchange.request);
     let mut stream = exchange
@@ -22,7 +22,7 @@ async fn model_stream_bounds_initial_burst_and_delivers_the_full_response() {
         .await
         .unwrap()
         .unwrap();
-    assert!((1..=1024).contains(&initial), "initial burst: {initial}");
+    assert!((1..=768).contains(&initial), "initial burst: {initial}");
     stream.send_data(body.clone(), true).unwrap();
     let response = finish(task).await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -35,6 +35,42 @@ async fn model_stream_bounds_initial_burst_and_delivers_the_full_response() {
     .unwrap();
     assert_eq!(received, body);
     assert_eq!(peer.stream_count(), 1);
+    peer.stop().await;
+}
+
+#[tokio::test]
+async fn model_retries_only_explicitly_unprocessed_streams() {
+    for (reason, attempts) in [(h2::Reason::CANCEL, 1), (h2::Reason::REFUSED_STREAM, 3)] {
+        let mut peer = H2Peer::start().await;
+        let task = send(peer.model_router().await);
+        for _ in 0..attempts {
+            let mut exchange = peer.next().await;
+            assert_request(&exchange.request);
+            exchange.reply.send_reset(reason);
+        }
+        assert_failed(task).await;
+        assert_eq!(peer.stream_count(), attempts);
+        peer.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn model_deadline_applies_after_response_headers_without_replay() {
+    let mut peer = H2Peer::start().await;
+    let task = send(peer.model_router().await);
+    let mut exchange = peer.next().await;
+    let held = exchange
+        .reply
+        .send_response(axum::http::Response::new(()), false)
+        .unwrap();
+    let response = finish(task).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = tokio::spawn(to_bytes(response.into_body(), 4096));
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(600)).await;
+    assert!(finish(body).await.is_err());
+    assert_eq!(peer.stream_count(), 1);
+    drop(held);
     peer.stop().await;
 }
 

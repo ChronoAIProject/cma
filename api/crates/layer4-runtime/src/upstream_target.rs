@@ -9,6 +9,10 @@ pub(crate) struct TargetBase {
 }
 
 impl TargetBase {
+    pub(super) fn is_https(&self) -> bool {
+        self.url.scheme() == "https"
+    }
+
     pub(crate) fn parse(value: &str) -> Result<Self> {
         let url = url::Url::parse(value).map_err(|_| invalid())?;
         if !matches!(url.scheme(), "http" | "https")

@@ -1,7 +1,30 @@
 use std::{error::Error, io};
 use tokio::time::Instant;
 
-use super::ProxyState;
+use super::{ProxyState, TargetBase};
+#[path = "upstream_model.rs"]
+mod model;
+
+#[derive(Clone)]
+pub(super) enum Client {
+    Default(reqwest::Client),
+    Model(std::sync::Arc<model::Model>),
+}
+
+impl Client {
+    #[cfg(test)]
+    pub(super) fn test_model_h2() -> Self {
+        Self::Model(std::sync::Arc::new(model::test_h2_client()))
+    }
+
+    pub(super) fn new(target: &TargetBase, model: bool) -> Self {
+        if cfg!(target_os = "linux") && model && target.is_https() {
+            Self::Model(std::sync::Arc::new(model::client()))
+        } else {
+            Self::Default(super::proxy_client(reqwest::Client::builder(), model))
+        }
+    }
+}
 
 pub(super) async fn execute(
     state: &ProxyState,
@@ -11,7 +34,10 @@ pub(super) async fn execute(
 ) -> Option<reqwest::Response> {
     let started = Instant::now();
     let prepare_ms = (started - received_at).as_millis() as u64;
-    let result = state.client.execute(request).await;
+    let result = match &state.client {
+        Client::Default(client) => client.execute(request).await.map_err(Into::into),
+        Client::Model(client) => model::execute(client, request).await,
+    };
     let upstream_ms = started.elapsed().as_millis() as u64;
     match result {
         Ok(response) => {
@@ -27,15 +53,22 @@ pub(super) async fn execute(
         }
         Err(error) => {
             // Error text and HTTP/2 GOAWAY debug data can contain private upstream input.
-            let (socket, h2) = causes(&error);
+            let (socket, h2) = causes(error.as_ref());
+            let req = error.downcast_ref::<reqwest::Error>();
+            let http = error.downcast_ref::<hyper_util::client::legacy::Error>();
+            let connect = req.is_some_and(reqwest::Error::is_connect)
+                || http.is_some_and(hyper_util::client::legacy::Error::is_connect);
+            let timeout = req.is_some_and(reqwest::Error::is_timeout)
+                || error.is::<tokio::time::error::Elapsed>()
+                || socket.is_some_and(|err| err.kind() == io::ErrorKind::TimedOut);
             tracing::warn!(
                 model = state.model_proxy,
                 request_bytes,
                 prepare_ms,
                 upstream_ms,
-                connect = error.is_connect(),
-                timeout = error.is_timeout(),
-                request = error.is_request(),
+                connect,
+                timeout,
+                request = req.is_none_or(reqwest::Error::is_request),
                 io_kind = ?socket.map(io::Error::kind),
                 errno = socket.and_then(io::Error::raw_os_error),
                 wire = h2.map(|_| "HTTP/2"),

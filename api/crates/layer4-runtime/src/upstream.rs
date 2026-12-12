@@ -140,7 +140,7 @@ impl CredentialHolder {
 struct ProxyState {
     target: TargetBase,
     credential: CredentialHolder,
-    client: reqwest::Client,
+    client: transport::Client,
     github_client: Option<reqwest::Client>,
     allowed_host: Option<&'static str>,
     model_proxy: bool,
@@ -270,9 +270,9 @@ fn proxy_router(
     model_credit_required: bool,
 ) -> Router {
     let state = ProxyState {
+        client: transport::Client::new(&target, model_proxy),
         target,
         credential,
-        client: proxy_client(reqwest::Client::builder(), model_proxy),
         github_client: (!model_proxy).then(github_write::client),
         allowed_host,
         model_proxy,
