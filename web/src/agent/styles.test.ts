@@ -61,5 +61,4 @@ describe('conversation geometry with readable labels', () => {
     const stop = declaration(rules, '.agent-composer .agent-composer__submit--stop');
     expect(stop.getPropertyValue('background')).toBe('var(--dsw-alias-workspace-control-bg)');
   });
-
 });

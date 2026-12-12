@@ -47,7 +47,6 @@ describe('the pill', () => {
     );
     expect(screen.getByRole('button', { name: 'Live' })).toHaveAttribute('aria-pressed', 'true');
   });
-
 });
 
 describe('the state dot', () => {

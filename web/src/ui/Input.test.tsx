@@ -52,5 +52,4 @@ describe('the text field', () => {
     expect(css).toMatch(/\.input__control\s*\{[^}]*border: none/);
     expect(css).toMatch(/\.input__control\s*\{[^}]*outline: none/);
   });
-
 });

@@ -28,7 +28,6 @@ describe('the control heights', () => {
     expect(css).toMatch(/\.button--md\.button--icon-only\s*\{[^}]*width: 40px/);
     expect(css).toMatch(/\.button--sm\.button--icon-only\s*\{[^}]*width: 32px/);
   });
-
 });
 
 describe('the button', () => {
@@ -92,7 +91,6 @@ describe('the button', () => {
     expect(slot).toHaveAttribute('aria-hidden', 'true');
     expect(screen.getByRole('button').textContent).toBe('Stop');
   });
-
 });
 
 describe('the shared component vocabulary', () => {
