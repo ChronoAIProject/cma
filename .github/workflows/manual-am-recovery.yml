@@ -1,0 +1,103 @@
+name: Build manual Agent Manager candidate
+
+on:
+  push:
+    branches: [trial/am-verified-55eb55bb0b4f]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    if: github.repository == 'ChronoAIProject/cma' && github.event.created && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      IMAGE: ghcr.io/chronoaiproject/cma-agent-manager
+      MANUAL_TAG: git-55eb55bb0b4f
+      PRODUCT_SHA: 55eb55bb0b4fd151f73fe13f12046bdfb1baed45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: 55eb55bb0b4fd151f73fe13f12046bdfb1baed45
+          persist-credentials: false
+      - name: Verify application inputs and unused candidate tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$PRODUCT_SHA"
+          test "$MANUAL_TAG" = "git-${PRODUCT_SHA:0:12}"
+          test "$(git rev-parse 'HEAD^{tree}')" = 806a558b8491cc7f208554ed8bee7006a0f6c319
+          sha256sum --check <<< '0cbdf9cfbea529985a4e1627c014633cb0b13b25487782ad8c34013258de5c58  api/crates/cma/Dockerfile'
+          jq -e '.runtime_contract == "4" and .bootstrap == "1" and .home_layout == "2"' api/crates/layer3-adapter/runtime-versions.json
+          skopeo list-tags "docker://$IMAGE" | jq -e --arg tag "$MANUAL_TAG" '.Tags | index($tag) == null'
+      - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e
+      - name: Restore bounded layer archive
+        id: layer-restore
+        if: vars.CMA_BOUNDED_LAYER_CACHE == 'true'
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: |
+            ${{ runner.temp }}/cma-layer-cache/archive.tar
+            ${{ runner.temp }}/cma-layer-cache/replay.json
+          key: cma-layer-archive-v1-am--${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: cma-layer-archive-v1-am--
+          fail-on-cache-miss: false
+      - name: Validate restored layer archive
+        id: layer-validate
+        if: steps.layer-restore.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 5
+        run: python3 -B .github/scripts/buildkit_cache_archive.py restore "$RUNNER_TEMP/cma-layer-cache/restored" "$RUNNER_TEMP/cma-layer-cache/archive.tar"
+      - name: Authenticate package writer
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Build and publish the manual image
+        id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
+        with:
+          context: .
+          file: api/crates/cma/Dockerfile
+          target: runtime
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          sbom: false
+          tags: ${{ env.IMAGE }}:${{ env.MANUAL_TAG }}
+          labels: |
+            org.chronoai.cma.runtime-contract=4
+            org.chronoai.cma.bootstrap=1
+            org.chronoai.cma.home-layout=2
+          build-args: |
+            CHRONO_BUILD=${{ env.MANUAL_TAG }}
+            CHRONO_BUILD_SHA=${{ env.PRODUCT_SHA }}
+            OS_SECURITY_REFRESH=${{ env.PRODUCT_SHA }}
+          cache-from: |
+            ${{ vars.CMA_LEGACY_BUILDKIT_DRAIN != 'true' && 'type=gha,version=2,scope=cma-am' || '' }}
+            ${{ steps.layer-validate.outcome == 'success' && format('type=local,src={0}/cma-layer-cache/restored', runner.temp) || '' }}
+      - name: Verify published digest and source
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          skopeo inspect --raw "docker://$IMAGE:$MANUAL_TAG" > "$RUNNER_TEMP/manifest.json"
+          test "$(skopeo manifest-digest "$RUNNER_TEMP/manifest.json")" = "$DIGEST"
+          skopeo inspect --config "docker://$IMAGE@$DIGEST" | jq -e --arg sha "$PRODUCT_SHA" --arg tag "$MANUAL_TAG" '
+            .os == "linux" and .architecture == "amd64" and (.config.Labels |
+              ."org.opencontainers.image.revision" == $sha and ."org.opencontainers.image.version" == $tag and
+              ."org.chronoai.cma.runtime-contract" == "4" and ."org.chronoai.cma.bootstrap" == "1" and
+              ."org.chronoai.cma.home-layout" == "2")'
+          config=$(jq -er '.config.digest' "$RUNNER_TEMP/manifest.json")
+          local_image="cma-manual-test:$PRODUCT_SHA"
+          skopeo copy "docker://$IMAGE@$DIGEST" "docker-daemon:$local_image"
+          test "$(docker image inspect --format '{{.Id}}' "$local_image")" = "$config"
+          run=(docker run --rm --pull=never --network=none --read-only "$config")
+          "${run[@]}" --print-build-info | jq -e --arg sha "$PRODUCT_SHA" --arg tag "$MANUAL_TAG" '. == {source_sha:$sha,version:$tag}'
+          "${run[@]}" --allocator-self-test
+          echo "$IMAGE@$DIGEST" >> "$GITHUB_STEP_SUMMARY"
+          echo "Tested config $config" >> "$GITHUB_STEP_SUMMARY"
