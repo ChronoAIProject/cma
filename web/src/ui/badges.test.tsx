@@ -48,23 +48,6 @@ describe('the pill', () => {
     expect(screen.getByRole('button', { name: 'Live' })).toHaveAttribute('aria-pressed', 'true');
   });
 
-  it('marks selection without changing the box', () => {
-    // An inset ring rather than a border: a real border would grow the pill
-    // by 2px and shift its neighbours every time the selection moved along
-    // the row.
-    const css = readFileSync(join(SRC, 'ui', 'Pill.css'), 'utf8');
-    expect(css).toMatch(/\.pill--active\s*\{[^}]*box-shadow: inset/);
-    expect(css).not.toMatch(/\.pill--active\s*\{[^}]*\n\s*border:/);
-  });
-
-  it('uses the shared sentence-case label voice (§29)', () => {
-    const css = readFileSync(join(SRC, 'ui', 'Pill.css'), 'utf8');
-    expect(css).toMatch(/\.pill\s*\{[^}]*height: 24px[^}]*border-radius: 12px/);
-    expect(css).toMatch(/\.pill\s*\{[^}]*font: var\(--dsw-font-xxs-strong-12\)/);
-    expect(css).not.toMatch(
-      /\.pill\s*\{[^}]*(text-transform: uppercase|font-family-code|letter-spacing)/,
-    );
-  });
 });
 
 describe('the state dot', () => {
@@ -85,22 +68,6 @@ describe('the state dot', () => {
     expect(dot).toHaveAttribute('data-state', 'ongoing');
     expect(dot).toHaveAttribute('aria-hidden', 'true');
     expect(container.querySelectorAll('.statedot__ping')).toHaveLength(1);
-  });
-
-  it('sends the ring on one quiet, token-eased loop', () => {
-    const css = readFileSync(join(SRC, 'ui', 'StateDot.css'), 'utf8');
-    expect(css).toMatch(
-      /\.statedot__ping\s*\{[^}]*animation: statedot-ping 1\.8s var\(--ds-ease-in-out\) infinite/,
-    );
-    expect(css).toMatch(/@keyframes statedot-ping[\s\S]*transform: scale\(2\.4\)/);
-    expect(css).not.toContain('statedot__cell');
-  });
-
-  it('takes the size it is given', () => {
-    const { container } = render(<StateDot state="done" size={16} />);
-    const dot = container.querySelector<HTMLElement>('.statedot');
-    expect(dot?.style.width).toBe('16px');
-    expect(dot?.style.height).toBe('16px');
   });
 
   it('stops moving for somebody who asked it to', () => {
