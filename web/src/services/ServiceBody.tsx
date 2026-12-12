@@ -13,7 +13,7 @@ export function ServiceBody({
   readonly focusRef?: RefObject<HTMLDivElement | null>;
   readonly children: ReactNode;
 }) {
-  const ref = useViewArrival<HTMLDivElement>('service', visible);
+  const ref = useViewArrival<HTMLDivElement>('service', visible, false);
   const attach = useCallback(
     (element: HTMLDivElement | null) => {
       ref.current = element;
