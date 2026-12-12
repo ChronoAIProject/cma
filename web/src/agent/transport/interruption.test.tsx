@@ -30,6 +30,35 @@ function retainedStorage(setItem: Storage['setItem']): Storage {
   };
 }
 
+it('keeps a delayed interrupt-with-message from cancelling a successor response', async () => {
+  const h = activeHarness();
+  const { result } = renderHook(() => useAgentController(h.client, 'agt_1'));
+  await waitFor(() => expect(h.streaming).toBe(true));
+  expect(result.current.state).toMatchObject({ conversation: { activeRunId: '1' } });
+  const originalInterrupt = result.current.interruptWithMessage!;
+  await act(async () => {
+    h.durable(2, { type: 'turn_completed', turn_sequence: 1 });
+    h.durable(
+      3,
+      { type: 'turn_started', turn_sequence: 3 },
+      {
+        response_id: 'resp_later',
+        command_id: 'cmd_later',
+        turn_sequence: 3,
+      },
+    );
+  });
+  expect(result.current.state).toMatchObject({ conversation: { activeRunId: '3' } });
+  h.observe.mockResolvedValue(json(observation('resp_later', 3)));
+  const refused = vi.fn();
+  await act(() => originalInterrupt('Keep this draft', undefined, undefined, refused));
+  expect(h.interrupt).not.toHaveBeenCalled();
+  expect(h.post).not.toHaveBeenCalled();
+  expect(refused).toHaveBeenCalledOnce();
+  await act(() => result.current.interruptWithMessage!('Stop the current response'));
+  expect(h.interrupt.mock.calls.map(([target]) => target)).toEqual(['resp_later']);
+});
+
 it('recovers the exact old target and new message after reload while another turn is active', async () => {
   const h = activeHarness();
   h.interrupt.mockRejectedValueOnce(new TypeError('lost reply'));
