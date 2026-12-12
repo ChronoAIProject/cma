@@ -2,6 +2,43 @@ use super::*;
 use crate::agent_ownership::MaintenanceStep;
 
 #[tokio::test(start_paused = true)]
+async fn a_slow_first_heartbeat_leaves_the_last_attempt_the_remaining_lease() {
+    for elapsed in [600, 727, 728] {
+        let fixture = Fixture::with_policy(0, MaintenancePolicy::ContainFailures).await;
+        let until = Instant::now() + Duration::from_millis(2600);
+        *fixture.manager.member_deadline.lock().unwrap() = until;
+        fixture.store.heartbeat_mode.store(11, Ordering::SeqCst);
+        let start = || {
+            let manager = fixture.manager.clone();
+            tokio::spawn(async move { manager.maintain_step().await })
+        };
+        let first = start();
+        fixture.store.entered.notified().await;
+        tokio::time::advance(Duration::from_millis(1873)).await;
+        fixture.store.resume.notify_one();
+        let Ok(MaintenanceStep::RetryAt(next)) = first.await.unwrap() else {
+            panic!("a transient loss should preserve the original lease");
+        };
+        tokio::time::sleep_until(next).await;
+        assert_eq!(*fixture.manager.member_deadline.lock().unwrap(), until);
+        fixture.store.heartbeat_mode.store(12, Ordering::SeqCst);
+        let retry = start();
+        fixture.store.entered.notified().await;
+        tokio::time::advance(Duration::from_millis(elapsed)).await;
+        fixture.store.resume.notify_one();
+        let result = retry.await.unwrap();
+        assert_eq!(fixture.store.heartbeat_starts.lock().unwrap().len(), 2);
+        if elapsed < 727 {
+            assert!(matches!(result, Ok(MaintenanceStep::Confirmed { .. })));
+            assert!(fixture.manager.is_ready());
+        } else {
+            assert!(matches!(result, Err(OwnershipError::Stale)));
+            assert!(!fixture.manager.is_ready());
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn transient_retries_wait_until_the_original_deadline_even_after_committed_lost_replies() {
     for mode in [1, 6, 7] {
         let fixture = Fixture::with_policy(0, MaintenancePolicy::ContainFailures).await;

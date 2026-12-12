@@ -64,7 +64,16 @@ impl Episode {
             _ => 1_000,
         });
         let final_window = self.confirmed_until - FINAL_HEARTBEAT_WINDOW;
-        (now + spacing).min(final_window).max(now)
+        // Count a slow first call toward the spacing when only the final
+        // attempt fits. It stays latched and bounded by the old lease.
+        let from = if self.failures == 1
+            && now + Duration::from_millis(STORE_DEADLINE_MS) > self.confirmed_until
+        {
+            self.started
+        } else {
+            now
+        };
+        (from + spacing).min(final_window).max(now)
     }
 }
 
