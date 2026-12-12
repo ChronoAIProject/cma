@@ -31,10 +31,10 @@ impl MongoAgentOwnership {
     }
 
     pub(super) async fn current_membership(&self) -> Result<Membership, OwnershipError> {
-        let now_ms = self.server_now().await?;
         let rows: Vec<Document> = self
             .members
             .find(doc! {"$expr": {"$gt": ["$expires_at", "$$NOW"]}})
+            .projection(doc! {"_id": 0, "member": "$$ROOT", "server_now": "$$NOW"})
             .hint(mongodb::options::Hint::Name("_id_".into()))
             .read_concern(ReadConcern::majority())
             .selection_criteria(ReadPreference::Primary.into())
@@ -43,8 +43,18 @@ impl MongoAgentOwnership {
             .try_collect()
             .await
             .map_err(unavailable)?;
+        // Use the same server clock as the live-member predicate. An empty
+        // view has no projected timestamp and still needs a store clock.
+        let now_ms = match rows.first() {
+            Some(row) => row
+                .get_datetime("server_now")
+                .map_err(invalid)?
+                .timestamp_millis(),
+            None => self.server_now().await?,
+        };
         let mut members = Vec::with_capacity(rows.len());
         for row in &rows {
+            let row = row.get_document("member").map_err(invalid)?;
             match member_from(row) {
                 Ok(member) => members.push(member),
                 Err(OwnershipError::Invalid(_)) if self.startup_document_containment => {
