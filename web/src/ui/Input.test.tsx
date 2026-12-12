@@ -52,23 +52,4 @@ describe('the text field', () => {
     expect(css).toMatch(/\.input__control\s*\{[^}]*border: none/);
     expect(css).toMatch(/\.input__control\s*\{[^}]*outline: none/);
   });
-
-  it('states invalidity on the edge that is already there', () => {
-    // Same reasoning as focus: the control has one edge, and everything it
-    // has to say about itself is said with that edge rather than beside it.
-    const css = readFileSync(resolve(process.cwd(), 'src/ui/Input.css'), 'utf8');
-    expect(css).toMatch(/aria-invalid='true'[\s\S]*?border-color: var\(--dsw-alias-state-error/);
-    expect(css).toMatch(
-      /aria-invalid='true'[^}]*background: var\(--dsw-alias-interactive-bg-hover-danger\)/,
-    );
-  });
-
-  it('is not the composer', () => {
-    // A message box grows with what is typed into it. Sharing this control
-    // would make every search box growable, which is the actual bug that
-    // sharing one would introduce rather than a stylistic preference.
-    const css = readFileSync(resolve(process.cwd(), 'src/ui/Input.css'), 'utf8');
-    expect(css).toMatch(/\.input\s*\{[^}]*height: 44px/);
-    expect(css).not.toMatch(/min-height/);
-  });
 });

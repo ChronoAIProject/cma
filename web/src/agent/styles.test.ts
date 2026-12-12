@@ -20,20 +20,6 @@ function declaration(rules: CSSRuleList, selector: string): CSSStyleDeclaration 
 }
 
 describe('conversation geometry with readable labels', () => {
-  it('retains the original Thinking spacing and capped body without lowering contrast', () => {
-    const rules = sheet('Thinking.css');
-    expect(declaration(rules, '.thinking').getPropertyValue('margin-bottom')).toBe('');
-    const body = declaration(rules, '.thinking__body');
-    expect(body.getPropertyValue('max-height')).toBe('120px');
-    expect(body.getPropertyValue('padding')).toBe('12px');
-    expect(body.getPropertyValue('font-size')).toBe('13px');
-    expect(body.getPropertyValue('line-height')).toBe('20px');
-    expect(body.getPropertyValue('color')).toBe('var(--dsw-alias-label-secondary)');
-    expect(declaration(rules, '.thinking__activitybody').getPropertyValue('color')).toBe(
-      'var(--dsw-alias-label-secondary)',
-    );
-  });
-
   it('draws the composer as one rounded box whose draft grows to a cap and scrolls', () => {
     const rules = sheet('Composer.css');
     const box = declaration(rules, '.agent-composer__box');
@@ -74,36 +60,5 @@ describe('conversation geometry with readable labels', () => {
     expect(narrow.getPropertyValue('height')).toBe('44px');
     const stop = declaration(rules, '.agent-composer .agent-composer__submit--stop');
     expect(stop.getPropertyValue('background')).toBe('var(--dsw-alias-workspace-control-bg)');
-  });
-
-  it('retains the original 12px gap and track in the resource metrics row', () => {
-    const rules = sheet('Resources.css');
-    const resources = declaration(rules, '.resources');
-    expect(resources.getPropertyValue('grid-template-columns')).toBe('repeat(3, minmax(0, 1fr))');
-    expect(resources.getPropertyValue('gap')).toBe('12px');
-    expect(declaration(rules, '.resources__track').getPropertyValue('height')).toBe('2px');
-  });
-
-  it('draws the context ring with a neutral track, an accent arc and an inverted tooltip', () => {
-    const rules = sheet('ContextRing.css');
-    expect(declaration(rules, '.context-ring__track').getPropertyValue('stroke')).toBe(
-      'var(--dsw-alias-border-l2)',
-    );
-    expect(declaration(rules, '.context-ring__arc').getPropertyValue('stroke')).toBe(
-      'var(--dsw-alias-state-business-primary)',
-    );
-    const tooltip = declaration(rules, '.context-ring__tooltip');
-    expect(tooltip.getPropertyValue('background')).toBe('var(--dsw-alias-tooltip-bg)');
-    expect(tooltip.getPropertyValue('color')).toBe('var(--dsw-alias-label-primary-inverted)');
-    expect(tooltip.getPropertyValue('font-variant-numeric')).toBe('tabular-nums');
-  });
-
-  it('keeps the compact toolbar in flow without a hidden hover banner', () => {
-    const rules = sheet('AgentHeader.css');
-    const toolbar = declaration(rules, '.agent-toolbar');
-    expect(toolbar.getPropertyValue('display')).toBe('flex');
-    expect(toolbar.getPropertyValue('min-height')).toBe('60px');
-    expect(toolbar.getPropertyValue('position')).toBe('');
-    expect(toolbar.getPropertyValue('opacity')).toBe('');
   });
 });

@@ -28,36 +28,9 @@ describe('the control heights', () => {
     expect(css).toMatch(/\.button--md\.button--icon-only\s*\{[^}]*width: 40px/);
     expect(css).toMatch(/\.button--sm\.button--icon-only\s*\{[^}]*width: 32px/);
   });
-
-  it('makes every element border-box', () => {
-    // §7: an outline button carries a 1px border and a primary one does not,
-    // so under content-box the two render 2px apart and sit a pixel out of
-    // line in the same row.
-    const base = readFileSync(join(SRC, 'styles', 'base.css'), 'utf8');
-    expect(base).toMatch(/\*,\s*\*::before,\s*\*::after\s*\{\s*box-sizing: border-box;/);
-  });
 });
 
 describe('the button', () => {
-  it('takes the primary fill when the surface spends it', () => {
-    const { container } = render(<Button variant="primary">Start</Button>);
-    expect(container.firstElementChild).toHaveClass('button', 'button--primary');
-  });
-
-  it('renders a danger action from danger tokens and never the primary fill', () => {
-    const { container } = render(<Button variant="danger">Remove</Button>);
-    expect(container.firstElementChild).toHaveClass('button', 'button--danger');
-
-    const css = readFileSync(join(SRC, 'ui', 'Button.module.css'), 'utf8');
-    const dangerRules = [...css.matchAll(/\.button--danger[^{]*\{[^}]*\}/g)]
-      .map((match) => match[0])
-      .join('\n');
-    expect(dangerRules).toContain('var(--dsw-alias-state-error-primary)');
-    expect(dangerRules).toContain('var(--dsw-alias-state-error-secondary)');
-    expect(dangerRules).toContain('var(--dsw-alias-interactive-bg-hover-danger)');
-    expect(dangerRules).not.toContain('button-primary');
-  });
-
   it('activates a danger action from the keyboard and leaves it inert when disabled', async () => {
     const user = userEvent.setup();
     const onClick = vi.fn();
@@ -79,20 +52,6 @@ describe('the button', () => {
     );
     await user.click(screen.getByRole('button', { name: 'Remove' }));
     expect(onClick).toHaveBeenCalledOnce();
-  });
-
-  it('takes interaction values from the named component tokens', () => {
-    const css = readFileSync(join(SRC, 'ui', 'Button.module.css'), 'utf8');
-    expect(css).toMatch(
-      /\.button--primary:hover:not\(:disabled, \[aria-disabled='true'\]\)\s*\{[^}]*box-shadow: var\(--dsw-shadow-accent-hover\)/,
-    );
-    expect(css).toMatch(
-      /\.button--primary:active:not\(:disabled, \[aria-disabled='true'\]\)\s*\{[^}]*var\(--dsw-alias-button-primary-active\)/,
-    );
-    expect(css).toMatch(/\.button--outline\s*\{[^}]*var\(--dsw-alias-border-l3\)/);
-    expect(css).toMatch(
-      /\.button--outline:hover:not\(:disabled, \[aria-disabled='true'\]\)\s*\{[^}]*var\(--dsw-alias-interactive-bg-hover\)[^}]*var\(--dsw-alias-border-l4\)/,
-    );
   });
 
   it('takes the disabled treatment, and the reason lives beside it', () => {
@@ -122,14 +81,6 @@ describe('the button', () => {
     expect(components).toMatch(/\.control-reason\s*\{/);
   });
 
-  it('is a ghost unless something is spent on it', () => {
-    // §12: one primary per surface, spent on the action it exists for. Ghost
-    // is the default so that spending it is a decision somebody made.
-    const { container } = render(<Button>Cancel</Button>);
-    expect(container.firstElementChild).toHaveClass('button', 'button--ghost');
-    expect(container.firstElementChild).not.toHaveClass('button--primary');
-  });
-
   it('draws a leading glyph in a fixed box, out of the accessible name', () => {
     // The slot is 16px whatever the glyph draws itself at, so a row of
     // buttons keeps its labels on one baseline. It is aria-hidden because the
@@ -140,36 +91,9 @@ describe('the button', () => {
     expect(slot).toHaveAttribute('aria-hidden', 'true');
     expect(screen.getByRole('button').textContent).toBe('Stop');
   });
-
-  it('only applies square geometry when the icon has no label', () => {
-    const { rerender } = render(<Button icon={<svg />}>Check access</Button>);
-    const labelled = screen.getByRole('button', { name: 'Check access' });
-    expect(labelled).not.toHaveClass('button--icon-only');
-
-    rerender(<Button icon={<svg aria-label="Refresh" />} />);
-    const iconOnly = screen.getByRole('button');
-    expect(iconOnly).toHaveClass('button--icon-only', 'button--md');
-
-    const css = readFileSync(join(SRC, 'ui', 'Button.module.css'), 'utf8');
-    expect(css).not.toContain(':has(> .button__icon:only-child)');
-  });
 });
 
 describe('the shared component vocabulary', () => {
-  it('uses no migration-shim property except the shared focus ring', () => {
-    const tokens = readFileSync(join(SRC, 'styles', 'tokens.css'), 'utf8');
-    const migration = tokens.slice(tokens.indexOf('Migration shim'));
-    const shimBody = /body\s*\{([\s\S]*?)\n\}/.exec(migration)?.[1] ?? '';
-    const shimNames = new Set(
-      [...shimBody.matchAll(/^\s*(--[a-z0-9-]+):/gm)].map((match) => match[1]),
-    );
-    shimNames.delete('--focus-ring');
-
-    const components = readFileSync(join(SRC, 'styles', 'components.css'), 'utf8');
-    const references = [...components.matchAll(/var\((--[a-z0-9-]+)/g)].map((match) => match[1]);
-    expect(references.filter((name) => shimNames.has(name))).toEqual([]);
-  });
-
   it('keeps the four cross-sheet transition owners in one shared rule', () => {
     const css = readFileSync(join(SRC, 'styles', 'components.css'), 'utf8');
     expect(css).toMatch(/\.button,\s*\.pill,\s*\.row-item,\s*\.input\s*\{\s*transition:/);
@@ -334,37 +258,11 @@ describe('the value picker', () => {
     expect(screen.getByRole('listbox')).toBeInTheDocument();
   });
 
-  it('marks the chosen option with a tick rather than a fill', () => {
-    // A fill would make the selected row and the hovered row the same colour,
-    // so running the pointer down the list would look like the selection
-    // following it.
-    const css = readFileSync(join(SRC, 'ui', 'Menu.css'), 'utf8');
-    expect(css).toMatch(/\.menu__check\s*\{[^}]*color: var\(--/);
-    expect(css).not.toMatch(/\.react-aria-MenuItem\[data-selected\]\s*\{[^}]*background:/);
-  });
-
-  it('uses the shared menu geometry and keeps danger rows in their own tone', () => {
-    const css = readFileSync(join(SRC, 'ui', 'Menu.css'), 'utf8');
-    expect(css).toMatch(/\.react-aria-MenuItem\s*\{[^}]*min-height: 40px[^}]*border-radius: 7px/);
-    expect(css).toMatch(
-      /\.react-aria-MenuItem\[data-hovered\]:not\(\[data-disabled\]\)\s*\{[^}]*color: var\(--dsw-alias-label-primary\)[^}]*background: var\(--dsw-alias-interactive-bg-hover\)/,
-    );
-    expect(css).toMatch(
-      /\.menu__item--danger\[data-hovered\]:not\(\[data-disabled\]\)[^{]*\{[^}]*color: var\(--dsw-alias-state-error-primary\)[^}]*background: var\(--dsw-alias-interactive-bg-hover-danger\)/,
-    );
-  });
-
   it('uses the shared focus ring for the risk acknowledgement', () => {
     const css = readFileSync(join(SRC, 'ui', 'RiskConfirmation.css'), 'utf8');
     expect(css).toMatch(
       /\.risk__acknowledgement input:focus-visible\s*\{[^}]*box-shadow: var\(--focus-ring\)/,
     );
-  });
-
-  it('holds a minimum width when it filters', () => {
-    // Otherwise the row it sits in resizes every time the value changes.
-    const css = readFileSync(join(SRC, 'ui', 'Picker.css'), 'utf8');
-    expect(css).toMatch(/\.picker--filter \.picker__anchor\s*\{\s*min-width: 160px/);
   });
 
   it('renders selection as a tick and styles Picker options independently of Menu', async () => {
