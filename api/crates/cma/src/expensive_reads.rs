@@ -9,7 +9,10 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use layer1_public::rest::HttpProblem;
-use tokio::sync::Semaphore;
+use tokio::{
+    sync::{OwnedSemaphorePermit, Semaphore},
+    time::Instant,
+};
 
 mod lanes;
 mod retained;
@@ -23,6 +26,7 @@ use lanes::Lane;
 // policy keeps admission charged after body EOF while bytes remain retained.
 // Store/provider working memory and total RSS require separate qualification.
 const CONCURRENT_READS: usize = 2;
+const BULK_ADMISSION_WAIT: Duration = Duration::from_secs(2);
 const RESPONSE_BYTES: usize = 64 * 1024 * 1024;
 const METADATA_BYTES: usize = 256 * 1024;
 const READ_TIMEOUT: Duration = Duration::from_secs(120);
@@ -31,6 +35,7 @@ pub(crate) struct ReadBudget {
     retain_frames: bool,
     policy: Option<Arc<cma_runtime_policy::SnapshotCell>>,
     slots: Arc<Semaphore>,
+    bulk_waiters: Semaphore,
     observations: Arc<Semaphore>,
     reports: Arc<Semaphore>,
     response_bytes: usize,
@@ -43,12 +48,14 @@ impl ReadBudget {
             retain_frames,
             policy: None,
             slots: Arc::new(Semaphore::new(CONCURRENT_READS)),
+            bulk_waiters: Semaphore::new(CONCURRENT_READS),
             observations: Arc::new(Semaphore::new(2)),
             reports: Arc::new(Semaphore::new(2)),
             response_bytes: RESPONSE_BYTES,
             timeout: READ_TIMEOUT,
         })
     }
+
     pub(crate) fn with_policy(
         mut self: Arc<Self>,
         policy: Arc<cma_runtime_policy::SnapshotCell>,
@@ -57,6 +64,29 @@ impl ReadBudget {
             .expect("configure before sharing")
             .policy = Some(policy);
         self
+    }
+
+    async fn acquire(&self, lane: Lane, deadline: Instant) -> Option<OwnedSemaphorePermit> {
+        let slots = match lane {
+            Lane::Bulk => &self.slots,
+            Lane::Observation => &self.observations,
+            Lane::Report => &self.reports,
+        };
+        match slots.clone().try_acquire_owned() {
+            Ok(permit) => Some(permit),
+            Err(_) if lane == Lane::Bulk => {
+                // Waiters hold no response buffer and do not enter the handler.
+                let _waiter = self.bulk_waiters.try_acquire().ok()?;
+                tokio::time::timeout_at(
+                    deadline.min(Instant::now() + BULK_ADMISSION_WAIT),
+                    slots.clone().acquire_owned(),
+                )
+                .await
+                .ok()?
+                .ok()
+            }
+            Err(_) => None,
+        }
     }
 }
 
@@ -77,12 +107,8 @@ pub(crate) async fn enforce(
                 cma_runtime_policy::RuntimeSwitchKey::ReadFrameBudget,
             )
         });
-    let slots = match lane {
-        Lane::Bulk => &budget.slots,
-        Lane::Observation => &budget.observations,
-        Lane::Report => &budget.reports,
-    };
-    let Ok(permit) = slots.clone().try_acquire_owned() else {
+    let deadline = Instant::now() + budget.timeout.min(lane.timeout());
+    let Some(permit) = budget.acquire(lane, deadline).await else {
         use std::sync::atomic::{AtomicU64, Ordering};
         static REFUSALS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
         let refused = REFUSALS[lane as usize]
@@ -117,11 +143,10 @@ pub(crate) async fn enforce(
         budget.response_bytes
     };
     let byte_limit = byte_limit.min(lane.bytes());
-    let timeout = budget.timeout.min(lane.timeout());
     // Refuse before running downstream rate-limit/activity/store/provider I/O.
     // Buffer fully before releasing any bytes, including chunked bodies with
     // misleading or absent Content-Length. Dropped requests release the slot.
-    let result = tokio::time::timeout(timeout, async {
+    let result = tokio::time::timeout_at(deadline, async {
         let response = next.run(request).await;
         let (parts, body) = response.into_parts();
         let bytes = to_bytes(body, byte_limit).await?;
