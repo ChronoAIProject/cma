@@ -15,6 +15,7 @@ The proposed initial public design assets are limited to these exact paths. A li
 - `web/design/references/html-preview-sidebar.html`
 - `web/design/references/environments-v4.html`
 - `web/design/references/eg-channel-studio.html`
+- `web/design/references/taskhome.html`
 
 Keep finalized design references under `web/design/` only. Do not add design documents at the repository root or under `docs/`. Additional references require an approved whitelist amendment. Local amendment proposals, review notes, measurement logs, recordings, and implementation plans are not public design assets.
 

@@ -1,0 +1,452 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TaskHome · Quiet Studio</title>
+  <link rel="stylesheet" href="../../src/styles/design-platform.css">
+  <!-- Use ?theme=light or ?theme=dark. Use ?access=checking or ?access=refused for the New agent states. Use ?repo=supported or ?repo=restored for repository examples. -->
+  <style>
+    .taskhome { margin: 0; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); font: 400 14px/22px system-ui, sans-serif; color-scheme: light; }
+    .taskhome[data-ds-dark-theme] { color-scheme: dark; }
+    .taskhome *, .taskhome *::before, .taskhome *::after { box-sizing: border-box; }
+    .taskhome [hidden] { display: none !important; }
+    .taskhome :is(h1, h2, p, ul) { margin: 0; }
+    .taskhome :is(button, input, textarea) { font: inherit; color: inherit; }
+    .taskhome :is(button, summary) { cursor: pointer; }
+    .taskhome :is(button, a, input, textarea, summary):focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+    .taskhome a { color: inherit; }
+    .taskhome .muted { color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 20px; }
+    .taskhome .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    .taskhome .symbols { position: absolute; width: 0; height: 0; overflow: hidden; }
+    .taskhome .icon { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+    .taskhome .button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; padding: 0 10px; border: 1px solid transparent; border-radius: 9px; background: transparent; text-decoration: none; white-space: nowrap; }
+    .taskhome .button:hover { background: var(--dsw-alias-interactive-bg-hover); }
+    .taskhome .square { width: 36px; padding: 0; flex: none; }
+    .taskhome .quiet { justify-content: flex-start; width: 100%; border-color: var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-1); }
+    .taskhome .quiet:hover:not([aria-disabled="true"]) { border-color: var(--dsw-alias-border-l3); }
+    .taskhome .quiet:active:not([aria-disabled="true"]) { border-color: var(--dsw-alias-border-l4); }
+    .taskhome .quiet[aria-disabled="true"] { color: var(--dsw-alias-label-secondary); cursor: default; }
+    .taskhome .quiet[aria-busy="true"] .icon { animation: taskhome-spin 1s linear infinite; }
+    @keyframes taskhome-spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { .taskhome .quiet[aria-busy="true"] .icon { animation: none; } }
+
+    .taskhome .shell { display: grid; grid-template-columns: 272px minmax(0, 1fr); min-height: 100dvh; }
+    .taskhome .shell[data-nav-hidden] { grid-template-columns: minmax(0, 1fr); }
+    .taskhome .shell[data-nav-hidden] .sidebar { display: none; }
+    .taskhome .sidebar { display: flex; flex-direction: column; gap: 8px; min-height: 100dvh; padding: 10px 9px 12px 10px; border-inline-end: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-specific-sidebar-fill); }
+    .taskhome .brand, .taskhome .rail-footer { display: flex; align-items: center; justify-content: space-between; min-height: 48px; padding-inline: 8px 0; }
+    .taskhome .identity { display: flex; align-items: center; gap: 8px; font-size: 26px; font-weight: 750; letter-spacing: -.04em; }
+    .taskhome .brand-mark { width: 26px; height: 26px; flex: none; }
+    .taskhome .entry-wrap { min-width: 0; }
+    .taskhome .entry-reason { min-height: 16px; margin-inline: 2px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 16px; }
+    .taskhome .search { display: flex; gap: 8px; align-items: center; min-height: 36px; padding-inline: 10px; color: var(--dsw-alias-label-secondary); }
+    .taskhome .search input { min-width: 0; width: 100%; border: 0; background: transparent; }
+    .taskhome .search input::placeholder { color: var(--dsw-alias-label-secondary); opacity: 1; }
+    .taskhome .nav-tabs { display: flex; align-items: center; gap: 2px; margin-block: 4px 14px; }
+    .taskhome .nav-tabs a:first-child { background: var(--dsw-alias-bg-layer-2); border-color: var(--dsw-alias-border-l2); }
+    .taskhome .rail-label { margin: 10px 0 2px 14px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; }
+    .taskhome .rail-list { display: grid; }
+    .taskhome .rail-tools { display: grid; margin-block-start: auto; }
+    .taskhome .rail-tools .button { justify-content: flex-start; }
+    .taskhome .rail-footer { border-block-start: 1px solid var(--dsw-alias-border-l2); font-size: 13px; }
+    .taskhome .mobile-bar, .taskhome .show-sidebar { display: none; }
+    .taskhome .shell[data-nav-hidden] .show-sidebar { display: inline-flex; position: absolute; inset: 12px auto auto 12px; }
+
+    .taskhome main { position: relative; min-width: 0; }
+    .taskhome .content { width: min(712px, 100% - 32px); margin-inline: auto; padding-block: 84px 40px; }
+    .taskhome h1 { font-size: 32px; line-height: 40px; letter-spacing: -.025em; font-weight: 600; }
+    .taskhome .intro { margin-block: 7px 24px; color: var(--dsw-alias-label-secondary); font-size: 16px; line-height: 24px; }
+    .taskhome .composer { padding: 0 16px 8px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 18px; background: var(--dsw-alias-bg-layer-1); }
+    .taskhome .composer:focus-within { border-color: var(--dsw-alias-brand-primary); }
+    .taskhome .composer textarea { display: block; width: 100%; min-height: 96px; padding: 16px 0 0; border: 0; background: transparent; resize: vertical; font-size: 16px; line-height: 26px; }
+    .taskhome .composer textarea::placeholder { color: var(--dsw-alias-label-secondary); opacity: 1; }
+    .taskhome .toolbar { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 40px; }
+    .taskhome .model { flex: none; white-space: nowrap; }
+    .taskhome .shortcut { margin-inline-start: auto; white-space: nowrap; }
+    .taskhome .send { flex: none; width: 40px; min-height: 40px; border-radius: 50%; background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-button-primary-foreground); }
+    .taskhome .send:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover); }
+    .taskhome .send:disabled { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary); cursor: default; }
+    .taskhome .divider { flex: none; width: 1px; height: 20px; background: var(--dsw-alias-border-l2); }
+    .taskhome .run-target { position: relative; flex: none; }
+    .taskhome .run-target summary { list-style: none; }
+    .taskhome .run-target summary::-webkit-details-marker { display: none; }
+    .taskhome .run-options { position: absolute; z-index: 1; inset: calc(100% + 4px) auto auto 0; display: grid; gap: 6px; width: 230px; padding: 8px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); }
+    .taskhome .run-options label { display: flex; align-items: center; gap: 6px; min-height: 36px; }
+    .taskhome .attachment { padding-block-end: 8px; overflow-wrap: anywhere; }
+    .taskhome .attachment p + p { margin-block-start: 4px; }
+    .taskhome .starters, .taskhome .crew { margin-block-start: 24px; }
+    .taskhome .section-title { margin-block-end: 10px; font-weight: 500; }
+    .taskhome .starter-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+    .taskhome .starter { display: grid; align-content: start; gap: 4px; min-height: 104px; min-width: 0; padding: 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 13px; background: var(--dsw-alias-bg-layer-1); text-align: start; }
+    .taskhome .starter:hover { border-color: var(--dsw-alias-border-l3); }
+    .taskhome .starter-icon { display: grid; place-items: center; width: 28px; height: 28px; margin-block-end: 2px; border-radius: 8px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-brand-primary); }
+    .taskhome .starter strong { font-size: 13px; font-weight: 600; line-height: 18px; }
+    .taskhome .starter small { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 17px; }
+    .taskhome .task-crew__cards { overflow: hidden; border: 1px solid var(--dsw-alias-border-l2); border-radius: 14px; background: var(--dsw-alias-bg-layer-1); }
+    .taskhome .task-row { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; gap: 6px; width: 100%; min-width: 0; border: 0; background: transparent; text-align: start; }
+    .taskhome .task-row:hover { background: var(--dsw-alias-interactive-bg-hover); }
+    .taskhome .task-row:focus-visible { outline-offset: -4px; }
+    .taskhome .task-crew__card { min-height: 52px; padding: 8px 14px 8px var(--space-4, 16px); border-radius: 0; }
+    .taskhome .task-crew__card + .task-crew__card { border-block-start: 1px solid var(--dsw-alias-border-l2); }
+    .taskhome .rail-row { grid-template-columns: 36px minmax(0, 1fr); min-height: 48px; padding: 4px 4px 4px 14px; border-radius: 8px; }
+    .taskhome .rail-row .status { display: block; margin-block-start: 1px; }
+    .taskhome .task-mark { display: block; width: 36px; height: 28px; overflow: visible; }
+    .taskhome .task-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .taskhome .status { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 16px; white-space: nowrap; }
+    .taskhome .task-crew__card .status { padding: 1px 7px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 7px; }
+    .taskhome .status::before { display: inline-block; width: 5px; height: 5px; margin-inline-end: 5px; border-radius: 50%; background: var(--dsw-alias-label-secondary); vertical-align: 2px; content: ""; }
+    .taskhome .status[data-working]::before { background: var(--dsw-alias-state-success-primary); }
+    .taskhome .outcome { margin-block-start: 8px; }
+    .taskhome .help { display: inline-block; margin-block-start: 18px; }
+    .taskhome dialog { width: min(440px, calc(100% - 32px)); max-height: calc(100% - 32px); padding: 20px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 14px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); }
+    .taskhome dialog::backdrop { background: var(--dsw-alias-bg-mask-1); }
+    .taskhome .dialog-form { display: grid; gap: 12px; }
+    .taskhome .dialog-form input { width: 100%; min-height: 40px; padding: 6px 10px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 9px; background: var(--dsw-alias-bg-base); }
+    .taskhome .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
+    .taskhome .dialog-actions button { border-color: var(--dsw-alias-border-l2); }
+    .taskhome .mobile-nav { width: min(272px, 85vw); height: 100dvh; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; }
+    .taskhome .mobile-nav .sidebar { min-height: 100%; }
+
+    @media (max-width: 860px) {
+      .taskhome .shell { display: block; }
+      .taskhome .shell > .sidebar, .taskhome .shell[data-nav-hidden] .show-sidebar { display: none; }
+      .taskhome .mobile-bar { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto 44px; grid-template-rows: 44px 16px; gap: 6px; min-height: 80px; padding: 8px 8px 4px 4px; border-block-end: 1px solid var(--dsw-alias-border-l2); }
+      .taskhome .mobile-bar .identity { min-height: 44px; font-size: 14px; letter-spacing: normal; }
+      .taskhome .mobile-bar .brand-mark { width: 22px; height: 22px; }
+      .taskhome .mobile-bar .entry-wrap { display: contents; }
+      .taskhome .mobile-bar .quiet { grid-column: 3; grid-row: 1; }
+      .taskhome .mobile-bar .entry-reason { grid-column: 2 / -1; grid-row: 2; }
+      .taskhome .mobile-bar [data-theme] { grid-column: 4; grid-row: 1; }
+      .taskhome .button { min-height: 44px; }
+      .taskhome .square { width: 44px; }
+      .taskhome .content { padding-block-start: 30px; }
+      .taskhome h1 { font-size: 26px; line-height: 32px; }
+      .taskhome .intro { margin-block-end: 18px; font-size: 15px; }
+      .taskhome .composer { padding: 0 8px 6px; }
+      .taskhome .composer textarea { min-height: 84px; padding-inline: 8px; }
+      .taskhome .toolbar { gap: 4px; min-height: 44px; }
+      .taskhome .send { width: 44px; margin-inline-start: auto; }
+      .taskhome .shortcut { display: none; }
+      .taskhome[data-repository] .run-target .run-label, .taskhome[data-repository] .run-target .chevron { display: none; }
+      .taskhome[data-repository] .run-target summary { width: 44px; }
+      .taskhome .starter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .taskhome .starter:last-child { display: flex; align-items: center; gap: 8px; grid-column: 1 / -1; min-height: 54px; }
+    }
+  </style>
+</head>
+<body class="taskhome">
+  <svg class="symbols" aria-hidden="true">
+    <symbol id="monster-body" viewBox="0 0 24 24">
+      <path fill="var(--dsw-alias-button-primary-fill)" d="M4 2h16v4h4v12h-4v4h-4v-4H8v4H4v-4H0V6h4z"/>
+      <path fill="var(--dsw-alias-button-primary-foreground)" d="M6 9h3v5H6zm9 0h3v5h-3z"/>
+    </symbol>
+    <symbol id="task-mark" viewBox="0 0 36 28">
+      <use href="#monster-body" x="0" y="2" width="24" height="24"/>
+    </symbol>
+    <symbol id="working-mark" viewBox="0 0 36 28">
+      <use href="#monster-body" x="0" y="2" width="24" height="24"/>
+      <path fill="var(--dsw-alias-label-primary)" d="M20 13h16v2l-3 9H17v-2z"/>
+      <path fill="var(--dsw-alias-bg-layer-2)" d="M22 15h12l-2 6H20z"/>
+    </symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="busy" viewBox="0 0 24 24"><path d="M20 9a8 8 0 1 0-2 9"/></symbol>
+    <symbol id="lock" viewBox="0 0 24 24"><rect x="6" y="10" width="12" height="10" rx="2"/><path d="M9 10V7a3 3 0 0 1 6 0v3"/></symbol>
+    <symbol id="nav-icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></symbol>
+    <symbol id="theme" viewBox="0 0 24 24"><path d="M19 16A8 8 0 0 1 8 5a8 8 0 1 0 11 11Z"/></symbol>
+    <symbol id="search-icon" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></symbol>
+    <symbol id="cloud" viewBox="0 0 24 24"><path d="M6 17h12a3 3 0 0 0 0-6 6 6 0 0 0-11.5-1.5A3.8 3.8 0 0 0 6 17z"/></symbol>
+    <symbol id="chevron" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></symbol>
+    <symbol id="repo" viewBox="0 0 24 24"><path d="M6 5h12v14H6zm0 11h12M9 9h6"/></symbol>
+    <symbol id="artifacts" viewBox="0 0 24 24"><path d="M3 7h7l2 2h9l-2 10H3zm0 0V5h7l2 2h6v2"/></symbol>
+    <symbol id="gateway" viewBox="0 0 24 24"><path d="M7 6v4m10 4v4M7 10a5 5 0 0 0 5 5h5"/><circle cx="7" cy="4" r="2"/><circle cx="17" cy="20" r="2"/></symbol>
+    <symbol id="remove" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="send" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
+    <symbol id="chart" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 10h16m-8 0v10"/></symbol>
+    <symbol id="doc" viewBox="0 0 24 24"><path d="M6 4h8l4 4v12H6zm8 0v5h4M9 13h6m-6 3h6"/></symbol>
+    <symbol id="web-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M4 12h16m-8-8c4 5 4 11 0 16-4-5-4-11 0-16"/></symbol>
+    <symbol id="code" viewBox="0 0 24 24"><path d="m8 6-6 6 6 6m8-12 6 6-6 6m-2-14-4 16"/></symbol>
+  </svg>
+  <div class="shell">
+    <aside class="sidebar" aria-label="Workspace navigation">
+      <div class="brand">
+        <span class="identity"><svg class="brand-mark" aria-hidden="true"><use href="#monster-body"/></svg>cma</span>
+        <button class="button square" type="button" data-close-nav aria-label="Close navigation"><svg class="icon" aria-hidden="true"><use href="#nav-icon"/></svg></button>
+      </div>
+      <div class="entry-wrap" id="new-agent-entry">
+        <button class="button quiet" id="new-agent" type="button" aria-describedby="entry-reason entry-status"><svg class="icon" aria-hidden="true"><use href="#plus"/></svg>New agent</button>
+        <p class="entry-reason" id="entry-reason"></p>
+        <p class="sr-only" id="entry-status" role="status"></p>
+      </div>
+      <label class="search"><svg class="icon" aria-hidden="true"><use href="#search-icon"/></svg><input type="search" placeholder="Search" aria-label="Search tasks"></label>
+      <nav class="nav-tabs" aria-label="Workspace"><a class="button" href="taskhome.html" aria-current="page">Tasks</a><a class="button" href="environments-v4.html">Environments</a></nav>
+      <nav aria-label="Recent tasks">
+        <p class="rail-label">Active</p><div class="rail-list" data-rail="active"></div>
+        <p class="rail-label">Yesterday</p><div class="rail-list" data-rail="paused"></div>
+      </nav>
+      <div class="rail-tools">
+        <button class="button" type="button" id="artifacts-link"><svg class="icon" aria-hidden="true"><use href="#artifacts"/></svg>Artifacts</button>
+        <a class="button" href="eg-channel-studio.html"><svg class="icon" aria-hidden="true"><use href="#gateway"/></svg>Event Gateway</a>
+      </div>
+      <div class="rail-footer"><span>Demo workspace</span><button class="button square" type="button" data-theme aria-label="Switch theme"><svg class="icon" aria-hidden="true"><use href="#theme"/></svg></button></div>
+    </aside>
+    <main>
+      <button class="button square show-sidebar" type="button" data-open-nav aria-label="Show navigation"><svg class="icon" aria-hidden="true"><use href="#nav-icon"/></svg></button>
+      <header class="mobile-bar">
+        <button class="button square" type="button" data-open-nav aria-label="Show navigation"><svg class="icon" aria-hidden="true"><use href="#nav-icon"/></svg></button>
+        <span class="identity"><svg class="brand-mark" aria-hidden="true"><use href="#monster-body"/></svg>Home</span>
+        <button class="button square" type="button" data-theme aria-label="Switch theme"><svg class="icon" aria-hidden="true"><use href="#theme"/></svg></button>
+      </header>
+      <div class="content">
+        <h1>Good afternoon.</h1>
+        <p class="intro">What should your Agent work on? It gets its own cloud computer.</p>
+        <form class="composer" aria-label="Start a task">
+          <textarea id="task" aria-label="Your task" placeholder="Describe the job. It gets its own cloud computer to do it."></textarea>
+          <div class="attachment muted" id="attachment" hidden></div>
+          <div class="toolbar">
+            <details class="run-target">
+              <summary class="button" id="run-target" aria-label="Cloud computer"><svg class="icon" aria-hidden="true"><use href="#cloud"/></svg><span class="run-label">Cloud computer</span><svg class="icon chevron" aria-hidden="true"><use href="#chevron"/></svg></summary>
+              <div class="run-options">
+                <strong>Run this task on</strong>
+                <label><input type="radio" name="target" value="cloud" checked> Cloud computer</label>
+                <label><input type="radio" name="target" value="shared"> Shared desktop</label>
+              </div>
+            </details>
+            <span class="divider" id="repo-divider" hidden></span>
+            <button class="button" type="button" id="add-repo" hidden><svg class="icon" aria-hidden="true"><use href="#repo"/></svg>Add git repo</button>
+            <button class="button" type="button" id="remove-repo" aria-label="Remove repository" hidden><svg class="icon" aria-hidden="true"><use href="#remove"/></svg>Remove repo</button>
+            <span class="model muted">Default model</span>
+            <span class="shortcut muted" aria-hidden="true">⌘ ↵ to run</span>
+            <button class="button square send" type="submit" aria-label="Start task" disabled><svg class="icon" aria-hidden="true"><use href="#send"/></svg></button>
+          </div>
+        </form>
+        <p class="outcome muted" role="status" hidden></p>
+        <section class="starters" aria-labelledby="start-heading">
+          <h2 class="section-title muted" id="start-heading">Start from</h2>
+          <div class="starter-grid">
+            <button class="starter" type="button" data-starter="Research a topic and summarize the sources."><span class="starter-icon"><svg class="icon" aria-hidden="true"><use href="#search-icon"/></svg></span><strong>Research</strong><small>Sources &amp; summary</small></button>
+            <button class="starter" type="button" data-starter="Analyze a sample dataset and summarize the findings."><span class="starter-icon"><svg class="icon" aria-hidden="true"><use href="#chart"/></svg></span><strong>Analyze data</strong><small>CSV or sheet</small></button>
+            <button class="starter" type="button" data-starter="Write a short report for a project review."><span class="starter-icon"><svg class="icon" aria-hidden="true"><use href="#doc"/></svg></span><strong>Write a doc</strong><small>Brief or report</small></button>
+            <button class="starter" type="button" data-starter="Build a small site for a fictional project."><span class="starter-icon"><svg class="icon" aria-hidden="true"><use href="#web-icon"/></svg></span><strong>Build a site</strong><small>Preview in sandbox</small></button>
+            <button class="starter" type="button" data-starter="Draft a change for the sample project."><span class="starter-icon"><svg class="icon" aria-hidden="true"><use href="#code"/></svg></span><strong>Code</strong><small>Repo &amp; pull request</small></button>
+          </div>
+        </section>
+        <section class="crew" aria-labelledby="crew-heading">
+          <h2 class="section-title muted" id="crew-heading">Pick up where you left off</h2>
+          <div class="task-crew__cards" id="recent"></div>
+        </section>
+        <button type="button" class="button help" id="help">Help starting a task</button>
+      </div>
+    </main>
+  </div>
+  <dialog class="mobile-nav" aria-label="Workspace navigation"></dialog>
+  <dialog id="details" aria-labelledby="details-title">
+    <form method="dialog" class="dialog-form">
+      <h2 id="details-title"></h2><p class="muted" id="details-text"></p>
+      <div class="dialog-actions"><button class="button" type="submit">Close</button></div>
+    </form>
+  </dialog>
+  <dialog id="editor" aria-labelledby="editor-title">
+    <form class="dialog-form">
+      <h2 id="editor-title"></h2>
+      <label><span id="editor-label"></span><input id="editor-value" required maxlength="80"></label>
+      <div class="dialog-actions"><button class="button" type="button" data-close-editor>Cancel</button><button class="button" type="submit">Save</button></div>
+    </form>
+  </dialog>
+  <template id="task-row">
+    <button class="task-row" type="button"><svg class="task-mark" aria-hidden="true"><use href="#task-mark"/></svg><span class="task-copy"><span class="task-name"></span></span><span class="status"></span></button>
+  </template>
+  <script>
+    const one = (selector) => document.querySelector(selector);
+    const all = (selector) => document.querySelectorAll(selector);
+    const query = new URLSearchParams(location.search);
+    const narrow = matchMedia('(max-width: 860px)');
+    const shell = one('.shell');
+    const sidebar = one('.sidebar');
+    const drawer = one('.mobile-nav');
+    const entry = one('#new-agent-entry');
+    const agent = one('#new-agent');
+    const task = one('#task');
+    const composer = one('.composer');
+    const editor = one('#editor');
+    const detail = one('#details');
+    const runTarget = one('.run-target');
+    const openButtons = all('[data-open-nav]');
+    const repoSupported = query.get('repo') === 'supported';
+    const tasks = [
+      { title: 'Sample task', status: 'Working', detail: 'Collecting examples for a fictional project.' },
+      { title: 'Example research', status: 'Ready to start', detail: 'The outline is ready for a sample research task.' },
+      { title: 'Project outline', status: 'Paused', detail: 'The sample outline is saved for later.' },
+    ];
+    let attachment = query.get('repo') === 'restored' ? 'demo/repository-migration-and-release-notes' : '';
+    let editorMode;
+    let dark = query.has('theme') ? query.get('theme') === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+
+    function setTheme() {
+      document.body.toggleAttribute('data-ds-dark-theme', dark);
+      all('[data-theme]').forEach((button) => button.setAttribute('aria-label', dark ? 'Use light theme' : 'Use dark theme'));
+    }
+
+    function arrangeNavigation() {
+      if (narrow.matches) {
+        drawer.append(sidebar);
+        one('.mobile-bar .identity').after(entry);
+      } else {
+        if (drawer.open) drawer.close();
+        shell.prepend(sidebar);
+        one('.brand').after(entry);
+      }
+    }
+
+    function showDetails(title, description) {
+      one('#details-title').textContent = title;
+      one('#details-text').textContent = description;
+      detail.showModal();
+    }
+
+    function rowFor(item, location) {
+      const button = one('#task-row').content.firstElementChild.cloneNode(true);
+      const status = button.querySelector('.status');
+      button.classList.add(location === 'rail' ? 'rail-row' : 'task-crew__card');
+      if (location === 'rail') button.querySelector('.task-copy').append(status);
+      if (item.status === 'Working') {
+        button.querySelector('use').setAttribute('href', '#working-mark');
+        status.dataset.working = '';
+      }
+      button.querySelector('.task-name').textContent = item.title;
+      status.textContent = item.status;
+      button.addEventListener('click', () => showDetails(item.title, item.detail));
+      return button;
+    }
+
+    function renderTasks() {
+      const search = one('.search input').value.trim().toLowerCase();
+      const railTasks = tasks.filter(({ title }) => title.toLowerCase().includes(search));
+      one('#recent').replaceChildren(...tasks.map((item) => rowFor(item, 'crew')));
+      for (const [selector, paused] of [['active', false], ['paused', true]]) {
+        const items = railTasks.filter(({ status }) => (status === 'Paused') === paused);
+        one('[data-rail="' + selector + '"]').replaceChildren(...items.map((item) => rowFor(item, 'rail')));
+      }
+    }
+
+    function updateComposer() {
+      const blocked = Boolean(attachment) && !repoSupported;
+      const context = one('#attachment');
+      context.replaceChildren();
+      context.hidden = !attachment;
+      if (attachment) {
+        const notes = ['Repository ' + attachment, 'Branch ' + (blocked ? 'feature/rollout-checklist-for-december' : 'main')];
+        if (blocked) notes.push('Repository tasks are unavailable here. Remove the repository to run this draft.');
+        for (const note of notes) {
+          const line = document.createElement('p');
+          line.textContent = note;
+          context.append(line);
+        }
+      }
+      one('#add-repo').hidden = !repoSupported || Boolean(attachment);
+      one('#repo-divider').hidden = one('#add-repo').hidden;
+      one('#remove-repo').hidden = !attachment;
+      document.body.toggleAttribute('data-repository', repoSupported || Boolean(attachment));
+      one('.send').disabled = !task.value.trim() || blocked;
+    }
+
+    function openEditor(mode) {
+      editorMode = mode;
+      one('#editor-title').textContent = mode === 'agent' ? 'New agent' : 'Add git repo';
+      one('#editor-label').textContent = mode === 'agent' ? 'Agent name' : 'Repository name';
+      one('#editor-value').value = '';
+      editor.showModal();
+    }
+
+    const access = query.get('access');
+    if (access === 'checking' || access === 'refused') {
+      agent.setAttribute('aria-disabled', 'true');
+      agent.querySelector('use').setAttribute('href', access === 'checking' ? '#busy' : '#lock');
+      if (access === 'checking') {
+        agent.setAttribute('aria-busy', 'true');
+        one('#entry-status').textContent = 'Checking access.';
+      } else {
+        one('#entry-reason').textContent = 'You can’t create agents here.';
+      }
+    }
+    if (attachment && !repoSupported) task.value = 'Summarize the project notes and identify open follow-ups.';
+    all('[data-theme]').forEach((button) => button.addEventListener('click', () => { dark = !dark; setTheme(); }));
+    openButtons.forEach((button) => button.addEventListener('click', () => {
+      if (narrow.matches) drawer.showModal();
+      else {
+        shell.removeAttribute('data-nav-hidden');
+        one('[data-close-nav]').focus();
+      }
+    }));
+    one('[data-close-nav]').addEventListener('click', () => {
+      if (drawer.open) drawer.close();
+      else {
+        shell.dataset.navHidden = '';
+        one('.show-sidebar').focus();
+      }
+    });
+    narrow.addEventListener('change', arrangeNavigation);
+    one('.search input').addEventListener('input', renderTasks);
+    agent.addEventListener('click', () => { if (!agent.hasAttribute('aria-disabled')) openEditor('agent'); });
+    one('#add-repo').addEventListener('click', () => openEditor('repository'));
+    one('#remove-repo').addEventListener('click', () => { attachment = ''; updateComposer(); task.focus(); });
+    one('[data-close-editor]').addEventListener('click', () => editor.close());
+    editor.querySelector('form').addEventListener('submit', (event) => {
+      event.preventDefault();
+      const value = one('#editor-value').value.trim();
+      if (!value) return;
+      if (editorMode === 'agent') {
+        tasks.unshift({ title: value, status: 'Ready to start', detail: 'This sample agent is ready for a task.' });
+        renderTasks();
+      } else {
+        attachment = value;
+        updateComposer();
+      }
+      editor.close();
+      if (editorMode === 'repository') task.focus();
+    });
+    task.addEventListener('input', updateComposer);
+    task.addEventListener('keydown', (event) => {
+      if (event.isComposing || event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return;
+      event.preventDefault();
+      if (!one('.send').disabled) composer.requestSubmit();
+    });
+    composer.addEventListener('submit', (event) => {
+      event.preventDefault();
+      if (one('.send').disabled) return;
+      tasks.unshift({ title: task.value.trim(), status: 'Working', detail: 'This sample task was started in the reference.' });
+      task.value = '';
+      attachment = '';
+      updateComposer();
+      renderTasks();
+      one('.outcome').hidden = false;
+      one('.outcome').textContent = 'Sample task started.';
+      task.focus();
+    });
+    all('[data-starter]').forEach((button) => button.addEventListener('click', () => {
+      task.value = button.dataset.starter;
+      updateComposer();
+      task.focus();
+    }));
+    all('[name="target"]').forEach((option) => option.addEventListener('change', () => {
+      const label = option.value === 'shared' ? 'Shared desktop' : 'Cloud computer';
+      one('.run-label').textContent = label;
+      one('#run-target').setAttribute('aria-label', label);
+      runTarget.open = false;
+      one('#run-target').focus();
+    }));
+    runTarget.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && runTarget.open) {
+        runTarget.open = false;
+        one('#run-target').focus();
+      }
+    });
+    one('#help').addEventListener('click', () => showDetails('Help starting a task', 'Describe an outcome, select a run target, and press Start task.'));
+    one('#artifacts-link').addEventListener('click', () => showDetails('Artifacts', 'Sample project notes and the weekly outline are ready to review.'));
+    setTheme();
+    arrangeNavigation();
+    renderTasks();
+    updateComposer();
+  </script>
+</body>
+</html>
