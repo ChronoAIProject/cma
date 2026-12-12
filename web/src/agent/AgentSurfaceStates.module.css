@@ -3,7 +3,8 @@
 }
 
 .activityStatus {
-  min-inline-size: 9rem;
+  /* Keep the Sandbox link anchored when Status unavailable uses Larger text. */
+  min-inline-size: 9.875rem;
 }
 
 .alerts:has(> .historyLoading:only-child) {
