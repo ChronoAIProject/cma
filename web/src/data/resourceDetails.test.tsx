@@ -6,7 +6,7 @@ import {
 } from '@cma/client';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
-import { useAgentArtifacts, useChannelHistory } from './resourceDetails';
+import { authorizedArtifacts, useAgentArtifacts, useChannelHistory } from './resourceDetails';
 
 const agentId = 'agt_fixture';
 const allowed: EffectiveAccess = {
@@ -23,6 +23,37 @@ function fixture() {
   const listArtifacts = vi.spyOn(sdk.agents, 'listArtifacts').mockResolvedValue({ items: [] });
   return { sdk, effective, channelUsageHistory, listArtifacts };
 }
+
+it('rejects an expired proof before dispatching an Agent artifact read', async () => {
+  const { sdk, effective, listArtifacts } = fixture();
+  effective.mockResolvedValue({ ...allowed, revalidate_at: new Date(Date.now()).toISOString() });
+  const signal = new AbortController().signal;
+  await expect(
+    authorizedArtifacts(sdk, agentId, signal, () => sdk.agents.listArtifacts(agentId, { signal })),
+  ).rejects.toThrow('Current access does not allow these artifacts.');
+  expect(effective).toHaveBeenCalledExactlyOnceWith('agent', agentId, { signal });
+  expect(listArtifacts).not.toHaveBeenCalled();
+});
+
+it('keeps the earlier proof deadline when the second proof grants a longer window', async () => {
+  const { sdk, effective, listArtifacts } = fixture();
+  const now = Date.now();
+  const earlier = new Date(now + 10_000).toISOString();
+  effective
+    .mockResolvedValueOnce({ ...allowed, revalidate_at: earlier })
+    .mockResolvedValueOnce({ ...allowed, revalidate_at: new Date(now + 20_000).toISOString() });
+  const signal = new AbortController().signal;
+  const value = { items: [] };
+  listArtifacts.mockResolvedValueOnce(value);
+  await expect(
+    authorizedArtifacts(sdk, agentId, signal, () => sdk.agents.listArtifacts(agentId, { signal })),
+  ).resolves.toEqual({ value, revalidateAt: earlier });
+  expect(listArtifacts).toHaveBeenCalledExactlyOnceWith(agentId, { signal });
+  expect(effective.mock.calls).toEqual([
+    ['agent', agentId, { signal }],
+    ['agent', agentId, { signal }],
+  ]);
+});
 
 it('does not publish history buffered across a policy revision and recovers an empty page on retry', async () => {
   const { sdk, effective, channelUsageHistory } = fixture();

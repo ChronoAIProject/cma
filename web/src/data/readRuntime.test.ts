@@ -2,6 +2,8 @@ import { expect, it, vi } from 'vitest';
 import { focusManager } from '@tanstack/react-query';
 import { currentTransportUser, watchCurrentAccount } from '../auth/retryMetadata';
 import type { AuthProvider, AuthState } from '../auth/types';
+import { watchCommandReview } from '../agent/transport/commandReviews';
+import { harness } from '../agent/transport/controller.fixture';
 import {
   readOnce,
   watchRead,
@@ -19,6 +21,72 @@ import {
   registerReadAuthority,
   retainReadRuntime,
 } from './readRuntime';
+
+it('keeps matching command reviews isolated across Responses clients', async () => {
+  const first = await harness().client.agentTransport!.open('agt_1');
+  const second = await harness().client.agentTransport!.open('agt_1');
+  if (!first || !second) throw new Error('Expected two Responses clients');
+  const runtime = createReadRuntime();
+  const args = ['cmd_original', 'resp_original'];
+  const firstRead = vi.fn(async () => 'first review');
+  const secondRead = vi.fn(async () => 'second review');
+  const firstAccept = vi.fn();
+  const secondAccept = vi.fn();
+  const reject = vi.fn();
+  const stopFirst = watchCommandReview(runtime, first, 1, 'review', args, firstRead, firstAccept, reject);
+  const stopSecond = watchCommandReview(
+    runtime,
+    second,
+    1,
+    'review',
+    args,
+    secondRead,
+    secondAccept,
+    reject,
+  );
+  try {
+    await vi.waitFor(() => {
+      expect(firstAccept).toHaveBeenCalledExactlyOnceWith('first review');
+      expect(secondAccept).toHaveBeenCalledExactlyOnceWith('second review');
+    });
+    expect(firstRead).toHaveBeenCalledOnce();
+    expect(secondRead).toHaveBeenCalledOnce();
+    expect(reject).not.toHaveBeenCalled();
+  } finally {
+    stopSecond();
+    stopFirst();
+    runtime.queryClient.clear();
+  }
+});
+
+it('requires a new account proof for replay after a short background interval', async () => {
+  vi.useFakeTimers();
+  focusManager.setFocused(true);
+  const user = { id: 'owner', handle: 'Fixture', visitor: false, capabilities: [] };
+  const current = vi
+    .fn<AuthProvider['current']>()
+    .mockResolvedValueOnce({ status: 'authenticated', user })
+    .mockResolvedValueOnce({ status: 'anonymous' });
+  const provider: AuthProvider = { current, signIn: vi.fn(), signOut: vi.fn() };
+  const runtime = createReadRuntime();
+  bindAuthRuntime(provider, runtime);
+  const release = retainReadRuntime(runtime);
+  try {
+    await expect(currentTransportUser(provider)()).resolves.toBe(user.id);
+    await vi.advanceTimersByTimeAsync(1);
+    focusManager.setFocused(false);
+    await vi.advanceTimersByTimeAsync(1000);
+    focusManager.setFocused(true);
+    const replayAccount = currentTransportUser(provider, foregroundAccount(runtime).after);
+    await expect(replayAccount()).resolves.toBeUndefined();
+    expect(current).toHaveBeenCalledTimes(2);
+  } finally {
+    release();
+    runtime.queryClient.clear();
+    focusManager.setFocused(undefined);
+    vi.useRealTimers();
+  }
+});
 
 it('rejects the cancelled account check after a rapid hide and return', async () => {
   const runtime = createReadRuntime();

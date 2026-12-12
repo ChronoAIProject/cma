@@ -319,3 +319,19 @@ it('refuses a Workspace read that names another resource', async () => {
   ).toBeVisible();
   expect(screen.queryByRole('heading', { name: 'chrono-bot' })).not.toBeInTheDocument();
 });
+
+it('rechecks a refused Sandbox parent when the user retries the Workspace', async () => {
+  const readSandbox = vi
+    .fn<CmaWebClient['readSandbox']>()
+    .mockRejectedValueOnce(new ApiError(403, 'Synthetic refusal'))
+    .mockResolvedValue(sandboxFixture());
+  const readWorkspace = vi.fn<CmaWebClient['readWorkspace']>().mockResolvedValue(workspaceFixture());
+  show(agentClient({ readWorkspace, readSandbox }));
+  expect(await screen.findByRole('heading', { name: 'Workspace unavailable' })).toBeVisible();
+  expect(readSandbox.mock.calls.map(([id]) => id)).toEqual(['sbx_1']);
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(await screen.findByRole('heading', { name: 'chrono-bot' })).toBeVisible();
+  expect(readWorkspace.mock.calls.map(([id]) => id)).toEqual(['wsp_1', 'wsp_1']);
+  expect(readSandbox.mock.calls.map(([id]) => id)).toEqual(['sbx_1', 'sbx_1']);
+  expect(screen.getByRole('link', { name: 'Atlas' })).toHaveAttribute('href', '/sandboxes/sbx_1');
+});

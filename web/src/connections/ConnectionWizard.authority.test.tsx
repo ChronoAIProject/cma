@@ -25,6 +25,41 @@ afterEach(() => {
   session.signal = undefined;
 });
 
+it('checks a replacement client after the previous wizard completed', async () => {
+  vi.stubEnv('VITE_CONNECTION_INTENT_RECOVERY_ENABLED', 'true');
+  function client(ready: boolean): ConnectionClient {
+    return {
+      check: vi.fn<ConnectionClient['check']>().mockResolvedValue({
+        owner: 'viewer-a',
+        ready,
+        checked_at: '',
+        services: [],
+      }),
+      start: vi.fn(),
+      cancel: vi.fn(),
+    };
+  }
+  const onReady = vi.fn();
+  const target = { type: 'sandbox', id: 'sandbox' } as const;
+  const wizard = (api: ConnectionClient) => (
+    <ConnectionWizard target={target} client={api} onReady={onReady} passive presentation="dialog" />
+  );
+  const first = client(true);
+  const replacement = client(false);
+  const view = renderWithQueryClient(wizard(first));
+  await waitFor(() => expect(onReady).toHaveBeenCalledOnce());
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  view.rerender(wizard(replacement));
+  expect(await screen.findByRole('dialog')).toBeVisible();
+  expect(first.check).toHaveBeenCalledOnce();
+  expect(replacement.check).toHaveBeenCalledExactlyOnceWith(
+    target,
+    undefined,
+    expect.any(AbortSignal),
+  );
+  expect(onReady).toHaveBeenCalledOnce();
+});
+
 it('only opens a passive wizard once verification confirms a connection is needed', async () => {
   vi.useFakeTimers();
   vi.stubEnv('VITE_CONNECTION_INTENT_RECOVERY_ENABLED', 'true');
