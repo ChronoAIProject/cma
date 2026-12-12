@@ -1,4 +1,5 @@
 use super::*;
+use cma_service_migrations::Runner;
 
 pub(crate) async fn prepare_generation_schema(
     db: &Database,
@@ -32,21 +33,34 @@ pub(crate) async fn prepare_generation_schema(
     let runner = atomic_lifecycle::runner(&writer.database(db.name()))
         .await
         .unwrap();
-    let manifest = runner.manifest(atomic_lifecycle::MIGRATION_ID).unwrap();
+    let checksum = |id| runner.manifest(id).unwrap().checksum();
     let image = format!(
         "ghcr.io/fixture/cma-agent-manager@sha256:{}",
         "b".repeat(64)
     );
+    let source = "a".repeat(40);
+    let release = || Release {
+        source: &source,
+        image: &image,
+    };
     atomic_lifecycle::apply(
         &runner,
-        &manifest.checksum(),
-        Release {
-            source: &"a".repeat(40),
-            image: &image,
-        },
+        &checksum(atomic_lifecycle::MIGRATION_ID),
+        release(),
     )
     .await
     .unwrap();
+    runner
+        .apply_outbox_owner_index(
+            &checksum(Runner::OUTBOX_OWNER_INDEX_MIGRATION_ID),
+            release(),
+        )
+        .await
+        .unwrap();
+    runner
+        .apply_warm_pool_v2(&checksum(Runner::WARM_POOL_V2_MIGRATION_ID), release())
+        .await
+        .unwrap();
     let (migration_db, migration_uri) =
         startup_schema::provision(db, uri, operator_uri.as_str(), native, predecessor).await;
     (migration_db, migration_uri, operator_uri)

@@ -15,8 +15,42 @@ use tokio::{
     task::JoinSet,
 };
 
-const INVENTORY_BODY: &[u8] = br#"{"apiVersion":"v1","kind":"List","metadata":{},"items":[]}"#;
 const MAX_REQUEST_HEADERS: usize = 16 * 1024;
+
+pub(in crate::startup::recovery) fn provider_response(path: &str) -> serde_json::Value {
+    use serde_json::json;
+
+    let resource = |name: &str, kind: &str| {
+        json!({
+            "name": name, "singularName": kind.to_ascii_lowercase(),
+            "kind": kind, "namespaced": true, "verbs": ["get", "list", "watch"]
+        })
+    };
+    let resources = match path {
+        "/version" => {
+            return json!({
+                "major": "1", "minor": "31", "gitVersion": "v1.31.0-fixture",
+                "gitCommit": "fixture", "gitTreeState": "clean", "buildDate": "2026-01-01T00:00:00Z",
+                "goVersion": "go1.23.0", "compiler": "gc", "platform": "linux/amd64"
+            })
+        }
+        "/apis/agents.x-k8s.io/v1beta1" => vec![resource("sandboxes", "Sandbox")],
+        "/apis/extensions.agents.x-k8s.io/v1beta1" => vec![
+            resource("sandboxclaims", "SandboxClaim"),
+            resource("sandboxwarmpools", "SandboxWarmPool"),
+            resource("sandboxtemplates", "SandboxTemplate"),
+        ],
+        _ => {
+            return json!({
+                "apiVersion": "v1", "kind": "List", "metadata": {"resourceVersion": "1"}, "items": []
+            })
+        }
+    };
+    json!({
+        "apiVersion": "v1", "kind": "APIResourceList",
+        "groupVersion": path.trim_start_matches("/apis/"), "resources": resources
+    })
+}
 
 pub(super) async fn serve(
     listener: TcpListener,
@@ -64,11 +98,10 @@ async fn handle(
         }
     }
     let mut request = request_line.split_ascii_whitespace();
-    let watched = match (request.next(), request.next()) {
-        (Some("GET"), Some(path)) if path.starts_with("/apis/") => path
-            .split('?')
-            .next()
-            .is_some_and(|path| path.ends_with("/sandboxes")),
+    let path = match (request.next(), request.next()) {
+        (Some("GET"), Some(path)) if path.starts_with("/apis/") || path == "/version" => {
+            path.split('?').next().unwrap()
+        }
         _ => {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -76,6 +109,7 @@ async fn handle(
             ))
         }
     };
+    let watched = path.ends_with("/sandboxes");
     if watched {
         observed.send_modify(|count| *count += 1);
         held.wait_for(|released| *released).await.map_err(|_| {
@@ -87,12 +121,13 @@ async fn handle(
     }
 
     let mut stream = reader.into_inner().into_inner();
+    let body = serde_json::to_vec(&provider_response(path))?;
     let response = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
-        INVENTORY_BODY.len()
+        body.len()
     );
     stream.write_all(response.as_bytes()).await?;
-    stream.write_all(INVENTORY_BODY).await?;
+    stream.write_all(&body).await?;
     stream.flush().await?;
     if watched && !first_flushed.swap(true, Ordering::AcqRel) {
         profile::mark_inventory(&db, true)

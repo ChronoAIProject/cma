@@ -406,8 +406,8 @@ mod mongo_regressions {
     pub(super) async fn provider() -> (SocketAddr, tokio::task::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let router = Router::new().fallback(|| async {
-            Json(serde_json::json!({"apiVersion":"v1","kind":"List","metadata":{},"items":[]}))
+        let router = Router::new().fallback(|uri: axum::http::Uri| async move {
+            Json(tests::mongo::inventory_stub::provider_response(uri.path()))
         });
         (
             address,

@@ -7,7 +7,7 @@ pub(crate) use fixture::prepare_generation_schema;
 pub(super) mod mongo {
     mod authority_log_overlap;
     mod default_stack;
-    mod inventory_stub;
+    pub(in crate::startup::recovery) mod inventory_stub;
 
     use super::fixture::historical_sandbox;
     use super::fixture::startup_binding_checkpoint::StartupBindingCheckpoint;
@@ -759,7 +759,7 @@ pub(super) async fn verify_shard_membership(
         .fallback(move |path: axum::extract::OriginalUri| {
             let entered = entered.clone();
             async move {
-                assert!(path.path().ends_with("/sandboxes"));
+                assert_eq!(path.path(), "/version");
                 entered.send_replace(true);
                 std::future::pending::<axum::http::StatusCode>().await
             }
@@ -824,7 +824,7 @@ async fn run_fixture_process() {
         let probe = std::env::var("CMA_E1_INVENTORY_PROBE").unwrap();
         let response = timeout(Duration::from_secs(5), reqwest::get(probe))
             .await
-            .expect("provider inventory must start")
+            .expect("provider verification must start")
             .unwrap();
         assert_eq!(response.status(), StatusCode::NO_CONTENT);
         if let Some(initial_deadline) = initial {
@@ -842,7 +842,7 @@ async fn run_fixture_process() {
     };
     tokio::select! {
         () = membership => (),
-        result = composition.initialize_provider(&mut shutdown) => panic!("provider inventory must remain held: {result:?}"),
+        result = composition.initialize_provider(&mut shutdown) => panic!("provider verification must remain held: {result:?}"),
     }
     super::withdraw_fixture_placement(router.clone());
     assert!(router.snapshot(tokio::time::Instant::now()).is_none());
