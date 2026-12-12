@@ -70,7 +70,8 @@ function TaskHomeContent({
 }: TaskHomeProps & { readonly onRefresh: () => void }) {
   const policy = useTaskExperience(client, viewerId);
   const titleModeSupported = useTaskTitleModeSupport(client);
-  const capacity = useSandboxCapacity(client, viewerId);
+  const contextual = Boolean(workspaceId || sandboxId);
+  const capacity = useSandboxCapacity(client, viewerId, !contextual);
   const [checkingCapacity, setCheckingCapacity] = useState(false);
   const mounted = useRef(true);
   useEffect(() => {
@@ -107,7 +108,6 @@ function TaskHomeContent({
     setValidation(undefined),
   );
   const { supported, repositorySupported } = useTaskCreationSupport(client);
-  const contextual = Boolean(workspaceId || sandboxId);
   const contextLabel = workspaceId
     ? `Workspace ${workspaceLabel?.trim() || workspaceId}`
     : `Sandbox ${sandboxId}`;
