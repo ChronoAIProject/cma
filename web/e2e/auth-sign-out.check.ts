@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Request } from '@playwright/test';
 import { cmaSession, gatewaySession, teamChannel } from '../build/fixtures/eventGateway';
 import { LocalStartup, localTime } from './agent-startup-fixtures';
 import { LocalUsageMetrics } from './usage-metrics.fixture';
@@ -9,7 +9,7 @@ test('LOCAL sign-out hides protected views in sibling tabs and fences late ident
   baseURL,
 }) => {
   let signedOut = false;
-  let identityStarted = false;
+  let heldRequest!: Request;
   let finishIdentity!: () => void;
   const heldIdentity = new Promise<void>((resolve) => (finishIdentity = resolve));
   const oldSession = {
@@ -26,7 +26,7 @@ test('LOCAL sign-out hides protected views in sibling tabs and fences late ident
       if (signedOut) return route.fulfill({ status: 401, json: { authenticated: false } });
       if (page === agent && holdIdentity) {
         holdIdentity = false;
-        identityStarted = true;
+        heldRequest = route.request();
         await heldIdentity;
       }
       return route.fulfill({ json: oldSession });
@@ -163,10 +163,11 @@ test('LOCAL sign-out hides protected views in sibling tabs and fences late ident
     for (const view of protectedViews) await expect(view).toBeVisible();
     holdIdentity = true;
     await agent.evaluate(() => window.dispatchEvent(new Event('online')));
-    await expect.poll(() => identityStarted).toBe(true);
-    const lateIdentity = agent.waitForEvent('requestfinished', {
-      predicate: (request) => request.url() === `${baseURL}/auth/session`,
-    });
+    await expect.poll(() => heldRequest !== undefined).toBe(true);
+    const lateIdentity = Promise.race([
+      agent.waitForEvent('requestfailed', (request) => request === heldRequest),
+      agent.waitForEvent('requestfinished', (request) => request === heldRequest),
+    ]);
     await sender.getByRole('button', { name: /Account menu for/ }).click();
     await sender.getByRole('menuitem', { name: 'Sign out', exact: true }).click();
     await expect.poll(() => signedOut).toBe(true);
@@ -179,7 +180,13 @@ test('LOCAL sign-out hides protected views in sibling tabs and fences late ident
     );
     await expect(protectedViews[3]!).toHaveCount(0);
     finishIdentity();
-    await lateIdentity;
+    const settledIdentity = await lateIdentity;
+    const failure = settledIdentity.failure();
+    if (failure) {
+      expect(failure.errorText).toBe('net::ERR_ABORTED');
+    } else {
+      expect((await settledIdentity.response())?.status()).toBe(200);
+    }
     await expect(agent.getByRole('button', { name: 'Get Started', exact: true })).toBeVisible();
     await expect(composer).toHaveCount(0);
     await expect(history).toHaveCount(0);
