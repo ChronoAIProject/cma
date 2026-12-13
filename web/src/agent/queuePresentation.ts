@@ -14,11 +14,29 @@ export function queuePresentation(
     conversation.activeRunId === String(conversation.responseBinding?.turnSequence)
       ? conversation.responseBinding?.commandId
       : undefined;
-  const delivered = new Set(
+  const delivered = new Map(
     conversation.messages
       .filter((message) => message.role === 'user')
-      .map((message) => message.commandId),
+      .map((message) => [message.commandId, message]),
   );
+  const hasFinalAnswer = (commandId: string, responseId: string) => {
+    const input = delivered.get(commandId);
+    return (
+      input?.responseId === responseId &&
+      !input.liveOnly &&
+      input.status === 'complete' &&
+      input.runId !== undefined &&
+      conversation.turnOutcomes?.[input.runId] === 'completed' &&
+      conversation.messages.some(
+        (reply) =>
+          reply.runId === input.runId &&
+          reply.role === 'assistant' &&
+          reply.finalAnswer &&
+          !reply.liveOnly &&
+          reply.status === 'complete',
+      )
+    );
+  };
   const rows = queue?.items ?? [];
   const recovering = new Set(
     rows.filter((item) => item.needsRecovery).map((item) => item.commandId),
@@ -49,15 +67,20 @@ export function queuePresentation(
         item.commandId !== active &&
         !delivered.has(item.commandId)),
   );
+  // A background status read cannot retract a receipt before its durable
+  // user frame arrives. Only an actionable outcome may replace that message.
+  const accepted = new Set(messages.filter((message) => message.state === 'accepted').map(command));
   const outcomes = (queue?.outcomes ?? []).filter(
     (outcome) =>
       !items.some((item) => item.commandId === outcome.commandId) &&
       !recovering.has(outcome.commandId) &&
+      !(outcome.kind === 'failed' && hasFinalAnswer(outcome.commandId, outcome.responseId)) &&
       (outcome.kind === 'review' ||
         (outcome.terminal && outcome.kind !== 'completed') ||
         (!delivered.has(outcome.commandId) &&
           (outcome.commandId !== active || outcome.input === undefined) &&
-          !ordinary.has(outcome.commandId))),
+          !ordinary.has(outcome.commandId) &&
+          (outcome.kind === 'uncertain' || !accepted.has(outcome.commandId)))),
   );
   const represented = new Set([...items, ...outcomes].map((entry) => entry.commandId));
   const visible = messages

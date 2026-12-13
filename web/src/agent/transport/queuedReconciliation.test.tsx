@@ -111,6 +111,62 @@ it.each(['queued', 'starting'] as const)(
   },
 );
 
+it('withdraws a restored send failure only after the same input has a durable final answer', async () => {
+  const h = reconciliationHarness();
+  h.journal.queuedInputs.remember(['cmd_1']);
+  h.command.mockImplementation(async (id) =>
+    json({ ...status(id, 'completed'), status: 'failed', failure: 'execution_failed' }),
+  );
+  const delivered = {
+    id: 'event:2',
+    runId: '1',
+    role: 'user',
+    status: 'complete',
+    content: 'My message',
+    commandId: 'cmd_1',
+    responseId: 'resp_1',
+  } as const;
+  const reply = {
+    id: 'event:3',
+    runId: '1',
+    role: 'assistant',
+    status: 'complete',
+    content: 'My answer',
+    finalAnswer: true,
+  } as const;
+  function View({
+    messages,
+    turnOutcomes = { '1': 'completed' },
+  }: Pick<ConversationState, 'messages' | 'turnOutcomes'>) {
+    const queue = useQueuedInputs(h.session, true, false, '0', identity);
+    const { outcomes } = queuePresentation({ ...empty, messages, turnOutcomes }, [], queue);
+    return <QueuedInputOutcomes items={outcomes} onRefresh={queue.refresh} />;
+  }
+  const view = render(<View messages={[]} />);
+  await advance();
+  expect(screen.getByRole('article', { name: 'Previously submitted message' })).toBeVisible();
+  view.rerender(<View messages={[delivered]} turnOutcomes={{ '1': 'failed' }} />);
+  expect(screen.getByText(/Message failed/)).toBeVisible();
+  for (const messages of [
+    [{ ...delivered, commandId: 'cmd_2' }, reply],
+    [{ ...delivered, responseId: 'resp_2' }, reply],
+    [{ ...delivered, liveOnly: true }, reply],
+    [delivered],
+    [delivered, { ...reply, finalAnswer: false }],
+    [delivered, { ...reply, liveOnly: true }],
+    [delivered, { ...reply, runId: '2' }],
+  ]) {
+    view.rerender(<View messages={messages} />);
+    expect(screen.getByText(/Message failed/)).toBeVisible();
+  }
+  view.rerender(<View messages={[delivered, reply]} turnOutcomes={{ '1': 'failed' }} />);
+  expect(screen.getByText(/Message failed/)).toBeVisible();
+  view.rerender(<View messages={[delivered, reply]} />);
+  expect(screen.queryByRole('region', { name: 'Message status' })).not.toBeInTheDocument();
+  expect(h.command).toHaveBeenCalledOnce();
+  expect(h.fetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0);
+});
+
 it('shows Needs review for an admitted command and stops automatic status reads', async () => {
   const h = reconciliationHarness();
   const conversation: ConversationState = {

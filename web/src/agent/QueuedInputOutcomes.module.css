@@ -1,0 +1,6 @@
+.failure {
+  margin: 0 max(12px, calc((100% - 768px) / 2)) 4px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: var(--text-ui);
+  overflow-wrap: anywhere;
+}

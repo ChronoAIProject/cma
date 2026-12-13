@@ -4,6 +4,7 @@ import { UserMessage } from './UserMessage';
 import { presentUserMessage } from './attachments';
 import { queuedOutcomeText, type QueuedInputOutcome } from './transport/queuedCommandOutcomes';
 import './QueuedInputOutcomes.css';
+import styles from './QueuedInputOutcomes.module.css';
 import { ExpiredMessageActions } from './ExpiredMessageActions';
 
 export function QueuedInputOutcomes({
@@ -23,6 +24,19 @@ export function QueuedInputOutcomes({
     const message = queuedOutcomeText[item.kind];
     return message === undefined ? [] : [{ ...item, message }];
   });
+  const only = shown.length === 1 ? shown[0] : undefined;
+  if (only?.kind === 'failed' && only.terminal && !only.input && !error)
+    return (
+      <section aria-label="Message status" className={styles.failure}>
+        <article aria-label="Previously submitted message">
+          <AsyncStatus
+            as="span"
+            kind="refresh"
+            message="Message failed. Check the chat before retrying."
+          />
+        </article>
+      </section>
+    );
   return (
     <>
       {shown.length ? (

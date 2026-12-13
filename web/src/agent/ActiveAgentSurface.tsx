@@ -7,7 +7,7 @@ import { subscriptionService } from '../connections/client';
 import type { AgentResourceState } from './controller';
 import type { AgentSurfaceProps } from './AgentSurfaceProps';
 import { Composer } from './Composer';
-import { SessionSettings } from './SessionSettings';
+import { SessionSettings, useSettingsBeforeSend } from './SessionSettings';
 import { composerUsage } from './usage';
 import { settingsApplyBlock } from './settingsApplyBlock';
 import { modelCatalogReady } from './modelReadiness';
@@ -80,6 +80,7 @@ export function ActiveAgentSurface({
   onAgentAction,
 }: AgentSurfaceProps & { readonly lifecycleFeedback?: ReactNode }) {
   const [selectedMode, setSteeringMode] = useState<SteeringMode>('queue');
+  const { beforeSend, registerBeforeSend } = useSettingsBeforeSend();
   const surfaceRef = useComposerViewport();
   const state: AgentResourceState =
     controller.state.status === 'ready' && controller.state.detail.id !== agentId
@@ -188,6 +189,7 @@ export function ActiveAgentSurface({
   const settingsPending = controller.pending !== undefined || !controlReady;
   const submitMessage = messageSubmission({
     controller,
+    beforeSend,
     optimistic,
     connection,
     connections,
@@ -422,9 +424,9 @@ export function ActiveAgentSurface({
             settings={
               readOnly
                 ? undefined
-                : (statusSlot, beforeSend) => (
+                : (statusSlot) => (
                     <SessionSettings
-                      beforeSend={beforeSend}
+                      beforeSend={registerBeforeSend}
                       statusSlot={statusSlot}
                       usage={composerUsage(conversation)}
                       key={`settings:${viewerId}:${agentId}`}

@@ -1,15 +1,7 @@
 import { focusTarget } from '../ui/focus';
 import { Presence } from '../ui/Presence';
 import { useConversationFocus } from './environment/useConversationFocus';
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { AgentStatus } from '../api/types';
 import type { ConnectionReport } from '../connections/client';
 import { Button } from '../ui/Button';
@@ -50,10 +42,9 @@ interface ComposerProps {
   readonly suggestionScope?: string;
   readonly draft?: AgentDraft;
   readonly availableCommands?: readonly SessionCommand[];
-  readonly settings?: (
-    statusSlot: HTMLDivElement | null,
-    beforeSend: (wait: (() => Promise<boolean>) | null) => void,
-  ) => ReactNode;
+  readonly settings?: (statusSlot: HTMLDivElement | null) => ReactNode;
+  /** Shared conversations retain the draft here until their direct input can run. */
+  readonly beforeSend?: (() => Promise<boolean>) | null;
   readonly steeringMode?: SteeringMode | 'send';
   readonly onSteeringModeChange?: (mode: SteeringMode) => void;
   readonly status: AgentStatus;
@@ -92,6 +83,7 @@ export function Composer({
   draft,
   availableCommands,
   settings,
+  beforeSend,
   steeringMode = 'queue',
   onSteeringModeChange,
   status,
@@ -120,10 +112,6 @@ export function Composer({
   stopping = false,
 }: ComposerProps) {
   const [statusSlot, setStatusSlot] = useState<HTMLDivElement | null>(null);
-  const [beforeSend, setBeforeSend] = useState<(() => Promise<boolean>) | null>(null);
-  const registerBeforeSend = useCallback((wait: (() => Promise<boolean>) | null) => {
-    setBeforeSend(() => wait);
-  }, []);
   const [localContent, setLocalContent] = useState('');
   const content = draft?.content ?? localContent;
   const setContent = draft?.setContent ?? setLocalContent;
@@ -475,7 +463,7 @@ export function Composer({
                 />
               </span>
             )}
-            {settings?.(statusSlot, registerBeforeSend)}
+            {settings?.(statusSlot)}
             {showPicker ? (
               <SteeringModePicker value={steering} onChange={onSteeringModeChange} />
             ) : null}
