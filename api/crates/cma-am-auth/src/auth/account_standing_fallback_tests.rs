@@ -272,6 +272,80 @@ async fn stale_fallback_authoritative_checks_bypass_cached_denials() {
 }
 
 #[tokio::test]
+async fn a_hundred_owners_opening_three_routes_each_receive_independent_standing_reads() {
+    let (source, gate) = fixture(Ok(false), true);
+    gate.refresh().await.unwrap();
+    let mut checks = Vec::new();
+    for owner in 0..100 {
+        for _ in 0..3 {
+            let owner = SubjectId::new(format!("owner-{owner}"));
+            let gate = gate.clone();
+            let mut check = Box::pin(async move { gate.erasing(&owner).await });
+            assert!(futures_util::poll!(&mut check).is_pending());
+            checks.push(check);
+        }
+    }
+    assert_eq!(source.resources.load(Ordering::SeqCst), MAX_POINT_READS);
+    source.release.add_permits(300);
+    for check in checks {
+        assert_eq!(check.await, Ok(false));
+    }
+    assert_eq!(source.point_reads.load(Ordering::SeqCst), 300);
+    assert_eq!(source.resources.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_saturated_standing_queue_releases_cancelled_and_expired_waiters() {
+    let (source, gate) = fixture(Ok(false), false);
+    let subject = SubjectId::new("owner");
+    let held = gate
+        .point_reads
+        .acquire_many(MAX_POINT_READS as u32)
+        .await
+        .unwrap();
+    let mut waiting = Vec::new();
+    for _ in 0..MAX_POINT_READS {
+        let mut check = gate.authoritative(&subject);
+        assert!(futures_util::poll!(&mut check).is_pending());
+        waiting.push(check);
+    }
+    assert_eq!(
+        gate.authoritative(&subject).await,
+        Err(AccountDeletionError::Unavailable)
+    );
+    let expired = waiting.pop().unwrap();
+    drop(waiting);
+    assert_eq!(gate.point_waiters.available_permits(), MAX_POINT_READS - 1);
+    tokio::time::advance(POINT_QUEUE_BUDGET).await;
+    drop(held);
+    assert_eq!(expired.await, Err(AccountDeletionError::Unavailable));
+    assert_eq!(source.point_reads.load(Ordering::SeqCst), 0);
+    assert_eq!(gate.point_waiters.available_permits(), MAX_POINT_READS);
+    assert_eq!(gate.authoritative(&subject).await, Ok(false));
+}
+
+#[tokio::test(start_paused = true)]
+async fn queue_and_fresh_read_share_the_same_deadline() {
+    let (source, gate) = fixture(Ok(false), true);
+    let held = gate
+        .point_reads
+        .acquire_many(MAX_POINT_READS as u32)
+        .await
+        .unwrap();
+    let subject = SubjectId::new("owner");
+    let started = tokio::time::Instant::now();
+    let mut check = gate.authoritative(&subject);
+    assert!(futures_util::poll!(&mut check).is_pending());
+    tokio::time::advance(POINT_QUEUE_BUDGET / 2).await;
+    drop(held);
+    assert!(futures_util::poll!(&mut check).is_pending());
+    assert_eq!(check.await, Err(AccountDeletionError::Unavailable));
+    assert_eq!(started.elapsed(), POINT_READ_BUDGET);
+    assert_eq!(source.resources.load(Ordering::SeqCst), 0);
+    assert_eq!(gate.point_reads.available_permits(), MAX_POINT_READS);
+}
+
+#[tokio::test]
 async fn stale_fallback_bounds_inflight_subjects_and_refuses_overflow_until_capacity_returns() {
     const CAPACITY: usize = 256;
     let (source, gate) = fixture(Ok(true), true);

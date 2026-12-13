@@ -24,6 +24,8 @@ use super::{AuthMode, AuthState, RequestAuth};
 const MAX_SNAPSHOT_AGE: Duration = Duration::from_secs(10);
 const REFRESH_PERIOD: Duration = Duration::from_secs(1);
 const MAX_POINT_READS: usize = 256;
+const POINT_READ_BUDGET: Duration = Duration::from_secs(2);
+const POINT_QUEUE_BUDGET: Duration = Duration::from_millis(500);
 const MAX_CACHED_DENIALS: usize = 256;
 
 #[async_trait::async_trait]
@@ -46,6 +48,7 @@ pub struct ErasingSnapshot {
     refresh_lock: tokio::sync::Mutex<()>,
     denials: Mutex<BTreeMap<String, tokio::time::Instant>>,
     point_reads: tokio::sync::Semaphore,
+    point_waiters: tokio::sync::Semaphore,
 }
 
 impl ErasingSnapshot {
@@ -69,6 +72,7 @@ impl ErasingSnapshot {
             refresh_lock: tokio::sync::Mutex::new(()),
             denials: Mutex::new(BTreeMap::new()),
             point_reads: tokio::sync::Semaphore::new(MAX_POINT_READS),
+            point_waiters: tokio::sync::Semaphore::new(MAX_POINT_READS),
         }
     }
     pub async fn start(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
@@ -135,13 +139,31 @@ impl ErasingSnapshot {
                 .is_some_and(|at| at.elapsed() < REFRESH_PERIOD)
     }
     async fn point_read(&self, subject: &SubjectId) -> Result<bool, AccountDeletionError> {
-        let _permit = self
-            .point_reads
-            .try_acquire()
-            .map_err(|_| AccountDeletionError::Unavailable)?;
+        use tokio::time::{timeout_at, Instant};
+        let started = Instant::now();
+        let _permit = match self.point_reads.try_acquire() {
+            Ok(permit) => permit,
+            Err(_) => {
+                // At most one additional batch can wait, inside the original
+                // read budget. Dropping this future releases its queue slot.
+                let _waiting = self
+                    .point_waiters
+                    .try_acquire()
+                    .map_err(|_| AccountDeletionError::Unavailable)?;
+                let cutoff = started + POINT_QUEUE_BUDGET;
+                timeout_at(cutoff, self.point_reads.acquire())
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .filter(|_| Instant::now() < cutoff)
+                    .ok_or(AccountDeletionError::Unavailable)?
+            }
+        };
         // An invocation cannot join an older read: that read may have observed
         // absence before another replica durably accepted deletion.
-        self.source.erasing(subject).await
+        timeout_at(started + POINT_READ_BUDGET, self.source.erasing(subject))
+            .await
+            .map_err(|_| AccountDeletionError::Unavailable)?
     }
     fn cache_denial(&self, hash: String) {
         let mut denials = self.denials.lock().expect("standing denial lock");
