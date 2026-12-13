@@ -22,7 +22,7 @@ fn resource_list_batching_is_independent_default_off_and_strict() {
             Some("true") => {
                 let flags = flags.unwrap();
                 assert!(flags.resource_list_batch_reads);
-                assert!(!flags.access_snapshot_session && !flags.sandbox_batched_reads);
+                assert!(flags.access_snapshot_session && !flags.sandbox_batched_reads);
             }
             _ => assert!(flags.is_err()),
         }

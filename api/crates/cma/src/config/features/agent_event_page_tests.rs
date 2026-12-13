@@ -10,7 +10,7 @@ fn buffered_event_page_switch_is_independent_default_off_and_strict() {
         })
         .unwrap();
         assert_eq!(flags.single_fence_event_pages, expected);
-        assert!(!flags.access_snapshot_session);
+        assert!(flags.access_snapshot_session);
     }
     for invalid in ["", "TRUE", "1", " true", "false "] {
         assert!(
