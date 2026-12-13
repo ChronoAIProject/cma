@@ -105,8 +105,6 @@ pub struct AgentSandboxPools {
     reflector: Option<std::sync::Arc<PoolReflectorCache>>,
     static_network_policy_mode: bool,
     zero_list_mode: bool,
-    cleanup_pods:
-        std::sync::Arc<tokio::sync::Mutex<Option<std::sync::Arc<cleanup_pod_metadata::Snapshot>>>>,
     templates: Api<DynamicObject>,
     pools: Api<DynamicObject>,
     claims: Api<DynamicObject>,
@@ -137,7 +135,6 @@ impl AgentSandboxPools {
             reflector: None,
             static_network_policy_mode: false,
             zero_list_mode: false,
-            cleanup_pods: Default::default(),
             templates: extensions("SandboxTemplate", TEMPLATE_RESOURCE),
             pools: extensions("SandboxWarmPool", POOL_RESOURCE),
             claims: extensions("SandboxClaim", "sandboxclaims"),

@@ -343,16 +343,16 @@ impl AgentSandboxPools {
             }
         }
         let controller_list_version = "absent-get".to_owned();
-        let CleanupObservation::Absent { pod_list_version } = self
-            .observe_cleanup_pods(&NativePoolCleanup {
-                request: target.request.clone(),
-                claim: None,
-                members: Vec::new(),
-            })
-            .await?
-        else {
+        if self
+            .pods
+            .get_metadata_opt(name)
+            .await
+            .map_err(api_error)?
+            .is_some()
+        {
             return Ok(None);
-        };
+        }
+        let pod_list_version = "absent-get".to_owned();
         let Some(claim_list_version) = self.absent_create_claim(name).await? else {
             return Ok(None);
         };
