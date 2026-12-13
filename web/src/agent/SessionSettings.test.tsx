@@ -242,9 +242,15 @@ it('waits for runtime confirmation when the server reports pending settings', as
 
 it('loads the scoped model catalog, preserves an unavailable current model, and never invents choices', async () => {
   const user = userEvent.setup();
+  let unavailable!: (error: Error) => void;
   const readModels = vi
     .fn()
-    .mockRejectedValueOnce(new Error('Catalog unavailable'))
+    .mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          unavailable = reject;
+        }),
+    )
     .mockResolvedValue([{ id: 'available-model', label: 'Available model', available: true }]);
   render(
     draw(
@@ -256,8 +262,12 @@ it('loads the scoped model catalog, preserves an unavailable current model, and 
     ),
   );
   await openCard(user);
+  await within(card()).findByText('Loading available models…');
+  expect(within(card()).queryByText('Current model is not in the available catalog.')).toBeNull();
+  await act(async () => unavailable(new Error('Catalog unavailable')));
   await within(card()).findByText('Catalog unavailable');
   expect(within(card()).getByRole('radio', { checked: true })).toBeDisabled();
+  expect(within(card()).queryByText('Current model is not in the available catalog.')).toBeNull();
   await user.click(within(card()).getByRole('button', { name: 'Retry models' }));
   const missing = model('gpt-6');
   expect(missing).toBeDisabled();

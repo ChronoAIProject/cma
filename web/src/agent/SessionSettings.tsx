@@ -179,36 +179,47 @@ function SessionSettingsForm({
     const timer = setTimeout(saveChoice, 0);
     return () => clearTimeout(timer);
   }, [choice, canSaveChoice]);
-  const waitingSend = useRef<((saved: boolean) => void) | undefined>(undefined);
-  const [sendExpired, setSendExpired] = useState(false);
+  const waitingSend = useRef<((applied?: AgentSettingsView) => void) | undefined>(undefined);
+  const [sendIssue, setSendIssue] = useState<'expired' | 'changed'>();
+  const requestedModel = draft?.model;
+  const requestedEffort = draft?.reasoning_effort;
   const savingChoice = !busy && runtimeReady && (choice !== undefined || pending || editor.pending);
   useLayoutEffect(() => {
     if (!beforeSend) return;
     const refused = !active || !runtimeReady || !!error || (!!modelsError && modelChangeUnverified);
     const unconfirmed = automatic || intent?.phase === 'uncertain';
     if (refused || !savingChoice) {
-      waitingSend.current?.(!refused && !busy && !automatic && !intent);
+      waitingSend.current?.(!refused && !busy && !automatic && !intent ? saved : undefined);
       waitingSend.current = undefined;
     }
-    beforeSend(
-      savingChoice && !refused
-        ? () =>
-            new Promise<boolean>((resolve) => {
-              setSendExpired(false);
-              const timer = setTimeout(() => {
-                waitingSend.current = undefined;
-                setSendExpired(true);
-                resolve(false);
-              }, 10_000);
-              waitingSend.current = (saved) => {
-                clearTimeout(timer);
-                resolve(saved);
-              };
-            })
-        : !busy && unconfirmed
-          ? () => Promise.resolve(false)
-          : null,
-    );
+    if (savingChoice && !refused) {
+      beforeSend(
+        () =>
+          new Promise<boolean>((resolve) => {
+            setSendIssue(undefined);
+            const timer = setTimeout(() => {
+              waitingSend.current = undefined;
+              setSendIssue('expired');
+              resolve(false);
+            }, 10_000);
+            waitingSend.current = (applied) => {
+              clearTimeout(timer);
+              // A catalog refresh can revert the model while this send is waiting.
+              const matches =
+                applied?.model === requestedModel && applied?.reasoning_effort === requestedEffort;
+              if (applied && !matches) setSendIssue('changed');
+              resolve(!!applied && matches);
+            };
+          }),
+      );
+    } else if (!busy && unconfirmed) {
+      beforeSend(() => Promise.resolve(false));
+    } else if (sendIssue === 'changed') {
+      beforeSend(() => {
+        setSendIssue(undefined);
+        return Promise.resolve(true);
+      });
+    } else beforeSend(null);
     return () => {
       beforeSend(null);
     };
@@ -221,10 +232,14 @@ function SessionSettingsForm({
     intent,
     modelChangeUnverified,
     modelsError,
+    requestedEffort,
+    requestedModel,
     runtimeReady,
+    saved,
     savingChoice,
+    sendIssue,
   ]);
-  useLayoutEffect(() => () => waitingSend.current?.(false), []);
+  useLayoutEffect(() => () => waitingSend.current?.(), []);
   const update = async () => {
     if (busy || !runtimeReady || !draft || !editor.canApply || modelChangeUnverified) return;
     setManual(true);
@@ -241,7 +256,9 @@ function SessionSettingsForm({
   const locked = editor.locked;
   const alert =
     error ??
-    (sendExpired && savingChoice ? 'Your message was not sent. Check the model.' : undefined);
+    (sendIssue === 'expired' && savingChoice
+      ? 'Your message was not sent. Check the model.'
+      : undefined);
   const feedback = (
     <div className="agent-settings__status">
       {(permissionChanged || (automatic && !draft?.model.trim())) && !intent && !pending ? (
@@ -276,6 +293,10 @@ function SessionSettingsForm({
       {alert ? (
         <AsyncStatus as="p" live="assertive">
           {alert}
+        </AsyncStatus>
+      ) : sendIssue === 'changed' ? (
+        <AsyncStatus as="p" live="assertive">
+          Your message was not sent. Check the model and send again.
         </AsyncStatus>
       ) : null}
       {alert && draft ? (
@@ -347,6 +368,7 @@ function SessionSettingsForm({
             disabled={locked && !pending}
             onChange={({ model, reasoning_effort }) => {
               setManual(false);
+              setSendIssue(undefined);
               setChoice({ model, reasoning_effort });
             }}
           />
