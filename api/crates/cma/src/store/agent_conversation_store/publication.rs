@@ -12,7 +12,27 @@ pub(super) async fn apply_mutation(
     mutation: &AgentConversationMutation,
     session: &mut mongodb::ClientSession,
 ) -> Result<ConversationReceipt, ApplyError> {
-    apply_mutation_with_capacity(caller, store, mutation, session, None, None, true).await
+    let current_row = crate::store::stale_turns::find_with_proof_budget(
+        &store.agents,
+        doc! { "_id": mutation.agent.id.as_str() },
+        session,
+        false,
+    )
+    .await
+    .map_err(ApplyError::Driver)?
+    .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
+    let current = read_agent(&current_row).map_err(ApplyError::Domain)?;
+    apply_mutation_with_capacity(
+        caller,
+        store,
+        (current, current_row),
+        mutation,
+        session,
+        None,
+        None,
+        true,
+    )
+    .await
 }
 
 pub(super) fn reconcile_unknown_commit_boxed(
@@ -52,22 +72,14 @@ pub(super) fn reconcile_unknown_commit_boxed(
 pub(in crate::store) async fn apply_mutation_with_capacity(
     caller: ScanCaller,
     store: &MongoSandboxStore,
+    observed: (Agent, Document),
     mutation: &AgentConversationMutation,
     session: &mut mongodb::ClientSession,
     capacity: Option<&layer2_core::sandbox::store::AgentConversationCapacitySettlement>,
     exact_checkpoint: Option<&layer2_core::sandbox::store::AgentMessageCheckpoint>,
     synthesize_published_text: bool,
 ) -> Result<ConversationReceipt, ApplyError> {
-    let current_row = crate::store::stale_turns::find_with_proof_budget(
-        &store.agents,
-        doc! { "_id": mutation.agent.id.as_str() },
-        session,
-        false,
-    )
-    .await
-    .map_err(ApplyError::Driver)?
-    .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
-    let current = read_agent(&current_row).map_err(ApplyError::Domain)?;
+    let (current, current_row) = observed;
     before(store, &current, mutation, session).await?;
     // These alternative proof futures are large in debug builds. Keep their
     // state off the nested Trigger/conversation publication stack.

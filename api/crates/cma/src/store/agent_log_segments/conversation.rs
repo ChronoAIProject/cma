@@ -14,7 +14,6 @@ use crate::store::{
     agents::{agent_replacement_fields, read_agent},
     sandbox_mongo::MongoSandboxStore,
 };
-use futures_util::future::BoxFuture;
 use layer2_core::sandbox::{
     store::{
         AgentConversationCapacitySettlement, AgentConversationMutation, AgentMessageCheckpoint,
@@ -88,26 +87,6 @@ pub(in crate::store) async fn read_and_fence_checkpoint(
     Ok((row, actual, checkpoint))
 }
 
-fn apply_legacy_boxed<'a>(
-    caller: ScanCaller,
-    store: &'a MongoSandboxStore,
-    mutation: &'a AgentConversationMutation,
-    session: &'a mut mongodb::ClientSession,
-    capacity: Option<&'a AgentConversationCapacitySettlement>,
-    exact_checkpoint: Option<&'a AgentMessageCheckpoint>,
-    full_checkpoint: bool,
-) -> BoxFuture<'a, Result<ConversationReceipt, ApplyError>> {
-    Box::pin(domain::publication::apply_mutation_with_capacity(
-        caller,
-        store,
-        mutation,
-        session,
-        capacity,
-        exact_checkpoint,
-        full_checkpoint,
-    ))
-}
-
 pub(in crate::store) async fn apply(
     source: PublicationSource,
     store: &MongoSandboxStore,
@@ -159,15 +138,16 @@ pub(in crate::store) async fn apply(
             | PublicationSource::StaleTurn
             | PublicationSource::TurnPolicy => ScanCaller::Checkpoint,
         };
-        return apply_legacy_boxed(
+        return Box::pin(domain::publication::apply_mutation_with_capacity(
             caller,
             store,
+            (current, row),
             mutation,
             scope.session(),
             capacity,
             exact_checkpoint,
             checkpoint.is_none(),
-        )
+        ))
         .await;
     }
     Box::pin(apply_segmented(
@@ -177,7 +157,7 @@ pub(in crate::store) async fn apply(
         checkpoint,
         adoption,
         scope,
-        (row, exact_checkpoint),
+        (row, current, exact_checkpoint),
     ))
     .await
 }
@@ -191,11 +171,17 @@ async fn apply_segmented(
     checkpoint: Option<&AgentMessageCheckpoint>,
     adoption: Option<&adoption::Prepared>,
     scope: &mut TransactionScope<'_>,
-    source: (mongodb::bson::Document, Option<&AgentMessageCheckpoint>),
+    source: (Document, Agent, Option<&AgentMessageCheckpoint>),
 ) -> Result<ConversationReceipt, ApplyError> {
-    let (row, exact_checkpoint) = source;
-    let current = read_agent(&row).map_err(ApplyError::Domain)?;
-    let captured = Box::pin(capture::capture_transaction(store, &current, scope)).await?;
+    let (row, current, exact_checkpoint) = source;
+    let captured = Box::pin(capture::capture_transaction_row(
+        store,
+        &current,
+        &row,
+        scope,
+        ScanCaller::Other,
+    ))
+    .await?;
     domain::publication::before(store, &current, mutation, scope.session()).await?;
     if let Some(proof) = capacity {
         proof

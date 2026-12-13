@@ -317,23 +317,25 @@ pub(in crate::store) async fn capture_transaction_for(
         .await
         .map_err(TransactionLogError::Driver)?
         .ok_or_else(super::corrupt)?;
-    if crate::store::agents::read_agent(&row)? != *current {
+    capture_transaction_row(store, current, &row, scope, caller).await
+}
+
+/// Use the Agent row already fetched in this exclusive transaction.
+pub(super) async fn capture_transaction_row(
+    store: &MongoSandboxStore,
+    current: &Agent,
+    row: &Document,
+    scope: &mut TransactionScope<'_>,
+    caller: ScanCaller,
+) -> Result<CapturedLog, TransactionLogError> {
+    if crate::store::agents::read_agent(row)? != *current {
         return Err(SandboxStoreError::SequenceConflict.into());
     }
     let context = SourceContext::Transaction {
         identity: scope.identity(),
         database: store.agents.namespace().db,
     };
-    source(
-        store,
-        current,
-        &row,
-        scope.session(),
-        context,
-        false,
-        caller,
-    )
-    .await
+    source(store, current, row, scope.session(), context, false, caller).await
 }
 
 /// Size the exact segment that the conversation writer will hash. Keep the

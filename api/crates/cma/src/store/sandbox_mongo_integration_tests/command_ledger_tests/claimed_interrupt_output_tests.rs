@@ -213,7 +213,26 @@ impl AgentRuntimeRegistry for OutputBeforeFence {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn claimed_interrupt_dispatches_once_across_a_same_turn_output_checkpoint() {
     for segmented in [false, true] {
-        let (client, name) = database("claimed_interrupt_output").await;
+        let name = format!("cma_claimed_interrupt_{}", uuid::Uuid::new_v4().simple());
+        let commands = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let observed = commands.clone();
+        let mut options = mongodb::options::ClientOptions::parse(
+            std::env::var("CHRONO_TEST_MONGODB_URI").unwrap(),
+        )
+        .await
+        .unwrap();
+        options.command_event_handler =
+            Some(mongodb::event::EventHandler::callback(move |event| {
+                if let mongodb::event::command::CommandEvent::Started(event) = event {
+                    let cmd = event.command;
+                    if cmd.get_str("find").ok() == Some("agents")
+                        || cmd.get_str("insert").ok() == Some("command_authorization_audits")
+                    {
+                        observed.lock().unwrap().push(cmd);
+                    }
+                }
+            }));
+        let client = Client::with_options(options).unwrap();
         let (store, agent, parent) = fixture(&name, &client).await;
         let (store, agent) =
             super::super::super::super::execution_tests::prepare_log_fixture(store, agent, 6).await;
@@ -293,6 +312,7 @@ async fn claimed_interrupt_dispatches_once_across_a_same_turn_output_checkpoint(
         Arc::get_mut(&mut execution).unwrap().operations =
             AgentOperationService::new(store.clone(), runtime.clone());
         let worker = AgentCommandWorker::new(store.clone(), execution, "worker".into()).unwrap();
+        commands.lock().unwrap().clear();
         worker.run_scheduled(&id).await.unwrap();
         let first = store.get_command(&id).await.unwrap().unwrap();
         if first.work.dispatch.is_none() {
@@ -315,6 +335,33 @@ async fn claimed_interrupt_dispatches_once_across_a_same_turn_output_checkpoint(
             settled.work.dispatch.is_some()
         );
         assert_eq!(runtime.checkpoints.load(Ordering::SeqCst), 1);
+        {
+            let commands = commands.lock().unwrap();
+            let audit = commands
+                .iter()
+                .position(|cmd| {
+                    cmd.get_array("documents").is_ok_and(|docs| {
+                        docs.iter().any(|doc| {
+                            doc.as_document().and_then(|d| d.get_str("command_id").ok())
+                                == Some(id.as_str())
+                        })
+                    })
+                })
+                .expect("the Stop binding writes its own authorization audit");
+            let binding = &commands[audit];
+            let session = binding.get_document("lsid").unwrap();
+            let txn = binding.get_i64("txnNumber").unwrap();
+            let reads = commands[..audit]
+                .iter()
+                .filter(|cmd| {
+                    cmd.get_document("lsid").ok() == Some(session)
+                        && cmd.get_i64("txnNumber").ok() == Some(txn)
+                        && cmd.get_str("find").ok() == Some("agents")
+                        && cmd.get_document("filter").ok() == Some(&doc! {"_id": agent.id.as_str()})
+                })
+                .count();
+            assert_eq!(reads, 1, "reuse the binding transaction's observed Agent");
+        }
         let bound = store.get_command(&id).await.unwrap().unwrap();
         let dispatch = bound.work.dispatch.unwrap();
         assert_eq!(dispatch.turn_sequence, admitted.binding.turn_sequence);
