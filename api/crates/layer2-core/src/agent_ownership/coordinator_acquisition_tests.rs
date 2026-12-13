@@ -42,6 +42,36 @@ fn install_pending(manager: &OwnershipCoordinator, id: &AgentId) -> Arc<LeaseWri
 }
 
 #[tokio::test(start_paused = true)]
+async fn drain_retains_existing_custody_and_rejects_uncertain_or_incompatible_acquisitions() {
+    let manager = coordinator().await;
+    let id = AgentId("agent".into());
+    let prior = manager.acquire(&id).await.unwrap().unwrap();
+    manager.stop_admission();
+    for (outcome, expected) in [
+        (WriteOutcome::NotIssued(OwnershipError::Stale), None),
+        (
+            WriteOutcome::NotIssued(OwnershipError::IncompatibleProtocol),
+            Some(OwnershipError::IncompatibleProtocol),
+        ),
+        (
+            WriteOutcome::Uncertain(OwnershipError::Unavailable("unknown".into())),
+            Some(OwnershipError::Unavailable("unknown".into())),
+        ),
+    ] {
+        let pending = install_pending(&manager, &id);
+        let result = manager.apply_acquisition(&id, &pending, outcome, None, false);
+        assert_eq!(
+            result.map(|owner| owner.is_some()),
+            expected.map_or(Ok(false), Err)
+        );
+        assert!(Arc::ptr_eq(&manager.owned().await[0], &prior));
+        assert!(!prior.is_current());
+        assert!(manager.local(&id).await.is_none());
+        assert!(manager.start_acquisition(&id, Some(&prior)).is_none());
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn delayed_acquisition_cannot_publish_with_lost_membership_or_wrong_identity() {
     let manager = coordinator().await;
     let id = AgentId("agt_test".into());

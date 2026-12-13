@@ -317,6 +317,9 @@ impl OwnershipCoordinator {
                     owned.remove(id);
                 }
                 return match error {
+                    // The store refused this exact attempt without committing.
+                    // Withdrawal still owns any earlier authority in the slot.
+                    OwnershipError::Stale if !may_publish && self.is_draining() => Ok(None),
                     OwnershipError::Unavailable(_) if self.contains_failures() => {
                         acquisition_refused("acquisition_not_issued");
                         Ok(None)

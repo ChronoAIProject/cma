@@ -2,6 +2,45 @@ use super::*;
 use layer2_core::agent_ownership::{MaintenancePolicy, RetirementIntent};
 
 #[tokio::test(start_paused = true)]
+async fn batch_drain_settles_a_refused_acquisition_without_publishing_its_owner() {
+    let store = DelayedStore::new(Duration::ZERO);
+    let coordinator = OwnershipCoordinator::prepare_with_policy_options(
+        store.clone(),
+        test_member(),
+        false,
+        MaintenancePolicy::ContainFailures,
+        true,
+    );
+    coordinator.activate().await.unwrap();
+    let id = AgentId("pending".into());
+    let target = store.placement_target(&id).await.unwrap().unwrap();
+    store
+        .inner
+        .set_parent(id.clone(), layer2_core::SandboxId("changed".into()));
+    assert!(matches!(
+        coordinator.acquire_target(&target).await,
+        Err(OwnershipError::Stale)
+    ));
+    // The caller disconnects just after the coordinator takes custody.
+    {
+        let pending = coordinator.acquire_target(&target);
+        tokio::pin!(pending);
+        assert!(futures_util::poll!(&mut pending).is_pending());
+    }
+    coordinator.stop_admission();
+    coordinator
+        .quiesce_drain(Instant::now() + Duration::from_secs(1))
+        .await
+        .unwrap();
+    assert!(store.owner(&id).await.unwrap().is_none());
+    assert!(coordinator.owned().await.is_empty());
+    assert!(matches!(
+        coordinator.acquire(&id).await,
+        Err(OwnershipError::Stale)
+    ));
+}
+
+#[tokio::test(start_paused = true)]
 async fn recovery_keeps_the_renewal_receipt_but_an_aborted_write_stays_unconfirmed() {
     use layer2_core::sandbox::store::InMemorySandboxStore;
 
