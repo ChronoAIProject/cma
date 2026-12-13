@@ -433,7 +433,7 @@ it('shares a bound account request with transport and resumes once after hidden 
       </AuthContextProvider>
     </ReadRuntimeProvider>,
   );
-  const transport = currentTransportUser(provider);
+  const transport = currentTransportUser(provider, Infinity);
   await act(async () => {
     await expect(transport()).rejects.toMatchObject({ status: 503, retryAfterMs: 90_000 });
   });
@@ -463,4 +463,30 @@ it('shares a bound account request with transport and resumes once after hidden 
   await advance(60_000);
   expect(current).toHaveBeenCalledTimes(3);
   runtime.queryClient.clear();
+});
+
+it('ordinary transport honors the bound account watcher retry floor', async () => {
+  const runtime = createReadRuntime();
+  const { provider, current } = fixture();
+  bindAuthRuntime(provider, runtime);
+  const web = render(
+    <ReadRuntimeProvider runtime={runtime}>
+      <AuthContextProvider provider={provider}>
+        <View />
+      </AuthContextProvider>
+    </ReadRuntimeProvider>,
+  );
+  try {
+    await advance(1000);
+    expect(current).toHaveBeenCalledOnce();
+    expect(screen.getByText('reads paused')).toBeInTheDocument();
+    await expect(currentTransportUser(provider)()).rejects.toMatchObject({
+      status: 503,
+      retryAfterMs: 90_000,
+    });
+    expect(current).toHaveBeenCalledOnce();
+  } finally {
+    web.unmount();
+    runtime.queryClient.clear();
+  }
 });
