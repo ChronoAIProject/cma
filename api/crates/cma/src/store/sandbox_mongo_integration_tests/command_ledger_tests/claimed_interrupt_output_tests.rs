@@ -10,13 +10,16 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn plain_stop_ack_preserves_immediate_peer_appends_in_fifo_order() {
     use super::super::super::super::{execution_tests, work_tests::live_request};
+    use execution_tests::cancel_wake_tests::replica;
     use layer2_core::sandbox::agent_io::ControlRevisionPolicy;
 
     let (client, name) = database("stop_peer_append").await;
     let (store, agent, mut stop, source) = composed(&name, &client).await;
-    let store = Arc::new(store);
+    let (store, first_owner) = replica(&store, "original", 1).await;
+    let original = first_owner.acquire(&agent.id).await.unwrap().unwrap();
     let _ = public_service(&store, &agent).await;
-    let peer = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
+    let other = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let (peer, second_owner) = replica(&other, "successor", 1).await;
     let parent = peer.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
     let mut next = live_request(&agent, &parent, "next");
     next.queue_capacity = 8;
@@ -42,9 +45,13 @@ async fn plain_stop_ack_preserves_immediate_peer_appends_in_fifo_order() {
     });
     let (execution, stops) =
         execution_tests::fixture_interruptible_command_execution(&store, &agent, input);
-    let first = AgentCommandWorker::new(store.clone(), execution, "first".into()).unwrap();
+    let first = AgentCommandWorker::new(store.clone(), execution, "first".into())
+        .unwrap()
+        .with_ownership(Some(first_owner.clone()));
     let (execution, sends) = execution_tests::fixture_command_execution(&peer, &agent);
-    let second = AgentCommandWorker::new(peer.clone(), execution, "second".into()).unwrap();
+    let second = AgentCommandWorker::new(peer.clone(), execution, "second".into())
+        .unwrap()
+        .with_ownership(Some(second_owner.clone()));
     second.run_scheduled(next_id).await.unwrap();
     first.run_scheduled(control_id).await.unwrap();
     assert_eq!(stops.load(Ordering::SeqCst), 1);
@@ -61,7 +68,14 @@ async fn plain_stop_ack_preserves_immediate_peer_appends_in_fifo_order() {
         Some(&later)
     );
 
-    let recorder = DurableAgentUpdateRecorder::new(store.clone());
+    first_owner.begin_drain().await;
+    first_owner
+        .handoff(&original, async { Ok(()) })
+        .await
+        .unwrap();
+    let successor = second_owner.acquire(&agent.id).await.unwrap().unwrap();
+    assert!(successor.token.epoch > original.token.epoch);
+    let recorder = DurableAgentUpdateRecorder::new(peer.clone());
     let finish = |reason| {
         let recorder = recorder.clone();
         let target = agent.id.clone();
@@ -78,7 +92,10 @@ async fn plain_stop_ack_preserves_immediate_peer_appends_in_fifo_order() {
                 .unwrap();
         }
     };
-    finish(TurnStopReason::Cancelled).await;
+    successor
+        .run(finish(TurnStopReason::Cancelled))
+        .await
+        .unwrap();
     let source_id = &source.receipt.envelope.command_id;
     assert_eq!(
         peer.get_command(source_id).await.unwrap().unwrap().status,
@@ -90,6 +107,7 @@ async fn plain_stop_ack_preserves_immediate_peer_appends_in_fifo_order() {
     );
 
     // A stale poll for the newest message cannot jump ahead of Next.
+    first.run_scheduled(next_id).await.unwrap();
     second.run_scheduled(later_id).await.unwrap();
     assert_eq!(sends.load(Ordering::SeqCst), 0);
     second.run_scheduled(next_id).await.unwrap();
@@ -118,7 +136,10 @@ async fn plain_stop_ack_preserves_immediate_peer_appends_in_fifo_order() {
         peer.get_command(later_id).await.unwrap().as_ref(),
         Some(&later)
     );
-    finish(TurnStopReason::EndTurn).await;
+    successor
+        .run(finish(TurnStopReason::EndTurn))
+        .await
+        .unwrap();
     second.run_scheduled(later_id).await.unwrap();
     let last = store.get_command(later_id).await.unwrap().unwrap();
     assert_eq!(last.receipt, later.receipt);

@@ -58,7 +58,7 @@ async fn idle_command_discovery_wake_reaches_mongo_and_remote_commits_use_fallba
     }
 }
 
-pub(super) async fn replica(
+pub(in crate::store::sandbox_mongo_integration_tests::command_ledger_tests) async fn replica(
     store: &MongoSandboxStore,
     instance: &str,
     capacity: u32,

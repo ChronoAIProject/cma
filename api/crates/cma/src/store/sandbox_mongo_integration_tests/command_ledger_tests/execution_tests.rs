@@ -42,7 +42,7 @@ pub(super) use bounded_fixtures::prepare_history as prepare_log_fixture;
 mod bounded_message_tests;
 mod bounded_read_proof_tests;
 mod bounded_receipt_tests;
-mod cancel_wake_tests;
+pub(super) mod cancel_wake_tests;
 mod fleet_activation_tests;
 mod interrupt_readiness_tests;
 mod legacy_session_ceilings_tests;
