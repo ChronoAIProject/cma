@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::agent_ownership::{Authority, OwnershipToken, PROTOCOL_VERSION};
 use layer2_core::sandbox::AgentUpdateOutcome;
 use layer3_adapter::{RuntimeOutputReceipt, RuntimeOutputSource};
 use std::sync::Mutex;
@@ -61,20 +62,23 @@ fn start_recording(
     (send, stopped)
 }
 
-#[tokio::test]
-async fn idle_recorder_allows_handoff_only_after_the_durable_write() {
-    use layer2_core::agent_ownership::{Authority, OwnershipToken, PROTOCOL_VERSION};
-    use tokio::time::{timeout, Instant};
-
-    let owner = Authority::new(
+fn owner_epoch(epoch: u64) -> Arc<Authority> {
+    Authority::new(
         OwnershipToken {
             agent_id: AgentId(AGENT.into()),
-            instance_id: "original".into(),
-            epoch: 1,
+            instance_id: format!("receiver-{epoch}"),
+            epoch,
             protocol: PROTOCOL_VERSION,
         },
-        Instant::now() + Duration::from_secs(30),
-    );
+        tokio::time::Instant::now() + Duration::from_secs(30),
+    )
+}
+
+#[tokio::test]
+async fn idle_recorder_allows_handoff_only_after_the_durable_write() {
+    use tokio::time::timeout;
+
+    let owner = owner_epoch(1);
     let writer = Arc::new(tokio::sync::Mutex::new(()));
     let locked = writer.lock().await;
     let recorder = Arc::new(ReplayRecorder {
@@ -114,13 +118,53 @@ async fn idle_recorder_allows_handoff_only_after_the_durable_write() {
         .await
         .unwrap();
     owner.revoke();
-    timeout(Duration::from_secs(2), stopped)
+    let _ = timeout(Duration::from_secs(2), stopped)
         .await
-        .unwrap()
-        .unwrap();
+        .expect("revocation must close the idle recorder");
     assert!(send.send(output(2, ack)).await.is_err());
     assert!(received.try_recv().is_err());
     assert_eq!(*recorder.committed.lock().unwrap(), [1]);
+}
+
+#[tokio::test]
+async fn revoked_recorder_leaves_uncommitted_output_for_the_next_epoch() {
+    let original = owner_epoch(1);
+    let writer = Arc::new(tokio::sync::Mutex::new(()));
+    let locked = writer.lock().await;
+    let recorder = Arc::new(ReplayRecorder {
+        writer: Some(writer.clone()),
+        ..Default::default()
+    });
+    tokio::time::timeout(Duration::from_secs(2), async {
+        let (send, stopped) = original
+            .run(async { start_recording(recorder.clone(), 1) })
+            .await
+            .unwrap();
+        let (ack, mut received) = mpsc::channel(1);
+        send.send(output(1, ack.clone())).await.unwrap();
+        recorder.entered.notified().await;
+        original
+            .revoke_transports_after_local_drain()
+            .await
+            .unwrap();
+        let _ = stopped.await;
+        assert!(send.is_closed());
+        assert!(recorder.committed.lock().unwrap().is_empty());
+        assert!(received.try_recv().is_err());
+        drop(locked);
+        let successor = owner_epoch(2);
+        let (send, stopped) = successor
+            .run(async { start_recording(recorder.clone(), 1) })
+            .await
+            .unwrap();
+        send.send(output(1, ack)).await.unwrap();
+        assert_eq!(received.recv().await.unwrap().cursor, 1);
+        drop(send);
+        let _ = stopped.await;
+        assert_eq!(*recorder.committed.lock().unwrap(), [1]);
+    })
+    .await
+    .expect("revocation must unblock an admitted write and permit durable replay");
 }
 
 fn output(cursor: u64, ack: mpsc::Sender<RuntimeOutputSource>) -> ConversationUpdate {

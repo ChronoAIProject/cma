@@ -2,6 +2,7 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use crate::telemetry::agent_output::terminal::{conversation_result, TerminalObservation};
+use layer2_core::agent_ownership::{Authority, OwnershipError};
 use layer2_core::sandbox::{AgentConversationError, AgentMessageAssembly, AgentUpdateRecorder};
 use layer2_core::{now_rfc3339, AgentId};
 use layer3_adapter::{
@@ -49,76 +50,103 @@ pub(super) fn spawn_observed(
     let (finished, stopped) = oneshot::channel();
     let task = tokio::spawn(async move {
         let _finished = finished;
+        let owner = authority.clone();
         let recording = crate::store::transaction_terminal::box_future(|| async move {
             let Ok(attachment) = activated.await else {
-                return;
+                return Ok(());
             };
             let mut assembly = AgentMessageAssembly::default();
-            if restore_assembly(
+            let restore = restore_assembly(
                 recorder.as_ref(),
                 &attachment.agent_id,
                 attachment.runtime_generation,
                 &mut assembly,
-            )
-            .await
-            .is_err()
-            {
-                if let Some(registry) = registry.upgrade() {
-                    registry.connection_ended(attachment).await;
-                }
-                return;
-            }
-            let _budget_monitor =
-                super::budget::monitor(registry.clone(), attachment.clone(), recorder.clone());
-            let mut pending = None;
-            loop {
-                let update = match assembly.output_flush_deadline() {
-                    Some(deadline) => tokio::select! {
-                        biased;
-                        _ = tokio::time::sleep_until(deadline) => {
-                            if flush_output(recorder.as_ref(), &attachment.agent_id, attachment.runtime_generation, &mut assembly, &mut pending).await.is_err() { break; }
-                            continue;
-                        }
-                        update = updates.recv() => update,
-                    },
-                    None => updates.recv().await,
-                };
-                let Some(update) = update else {
-                    // Closing a connection leaves uncommitted receipts for replay; never ACK on drop.
-                    break;
-                };
-                if record_received(
-                    recorder.as_ref(),
-                    &attachment.agent_id,
-                    attachment.runtime_generation,
-                    &mut assembly,
-                    update,
-                    &mut pending,
-                )
-                .await
-                .is_err()
-                {
-                    break;
+            );
+            if owned(owner.as_ref(), restore).await?.is_ok() {
+                let _budget_monitor =
+                    super::budget::monitor(registry.clone(), attachment.clone(), recorder.clone());
+                // A quiet receiver must not pin its owner's placement. The first
+                // update re-enters the captured epoch before any write or ACK.
+                while let Some(update) = updates.recv().await {
+                    let batch = record_batch(
+                        recorder.as_ref(),
+                        &attachment,
+                        &mut assembly,
+                        update,
+                        &mut updates,
+                    );
+                    if !matches!(owned(owner.as_ref(), batch).await?, Ok(true)) {
+                        break;
+                    }
                 }
             }
             if let Some(registry) = registry.upgrade() {
-                registry.connection_ended(attachment).await;
+                owned(owner.as_ref(), registry.connection_ended(attachment)).await?;
             }
+            Ok::<_, OwnershipError>(())
         });
         match authority {
             Some(authority) => {
                 // Normal completion already retires the exact recorder nonce.
                 // Owner-wide cleanup is reserved for lost execution authority.
-                if authority.run(recording).await.is_err() {
+                let result = tokio::select! {
+                    biased;
+                    _ = authority.revoked() => Err(OwnershipError::Stale),
+                    result = recording => result,
+                };
+                if result.is_err() {
                     if let Some(registry) = cleanup.upgrade() {
                         registry.detach_owner(&authority.token);
                     }
                 }
             }
-            None => recording.await,
+            None => {
+                let _ = recording.await;
+            }
         }
     });
     (task.abort_handle(), stopped)
+}
+
+async fn owned<F: std::future::Future>(
+    owner: Option<&Arc<Authority>>,
+    work: F,
+) -> Result<F::Output, OwnershipError> {
+    match owner {
+        Some(owner) => owner.run(work).await,
+        None => Ok(work.await),
+    }
+}
+
+async fn record_batch(
+    recorder: &dyn AgentUpdateRecorder,
+    attachment: &LiveAgentAttachmentIdentity,
+    assembly: &mut AgentMessageAssembly,
+    mut update: ConversationUpdate,
+    updates: &mut mpsc::Receiver<ConversationUpdate>,
+) -> Result<bool, AgentConversationError> {
+    let mut pending = None;
+    let id = &attachment.agent_id;
+    let generation = attachment.runtime_generation;
+    loop {
+        record_received(recorder, id, generation, assembly, update, &mut pending).await?;
+        // Retain active work through the whole coalesced write and its ACK.
+        let next = match assembly.output_flush_deadline() {
+            Some(deadline) => tokio::select! {
+                biased;
+                _ = tokio::time::sleep_until(deadline) => {
+                    flush_output(recorder, id, generation, assembly, &mut pending).await?;
+                    return Ok(true);
+                }
+                update = updates.recv() => update,
+            },
+            None if pending.is_some() => updates.recv().await,
+            None => return Ok(true),
+        };
+        // Leave uncommitted receipts unacknowledged for replay on disconnect.
+        let Some(next) = next else { return Ok(false) };
+        update = next;
+    }
 }
 
 async fn restore_assembly(
