@@ -1,6 +1,14 @@
 // @vitest-environment node
 import { expect, it } from 'vitest';
 import { settings, transport } from './resource-fixtures.js';
+
+const capacity = {
+  streams: { ordinary: 123, reserved: 0 },
+  requests: { ordinary: 41, reserved: 1 },
+  unpooled_requests: { ordinary: 34, reserved: 8 },
+  connections: { ordinary: 11, reserved: 5 },
+};
+
 it('reads startup concurrency separately and preserves nullable overrides on PUT and PATCH', async () => {
   const t = transport();
   const admin = t.client.admin;
@@ -12,11 +20,13 @@ it('reads startup concurrency separately and preserves nullable overrides on PUT
     const concurrency = { ordinary_relay_requests: relay, file_preview_concurrency: preview };
     const snapshot = {
       revision: 3,
+      runtime_capacity: capacity,
       settings: { ...settings, concurrency: { ...concurrency, future_limit: 11 } },
       concurrency_defaults: { ordinary_relay_requests: 137, file_preview_concurrency: 8 },
     };
     t.answer(snapshot);
     const read = await admin.readSettings();
+    expect(read.runtime_capacity).toEqual(capacity);
     expect(read.concurrency_defaults).toEqual(snapshot.concurrency_defaults);
     t.answer(snapshot);
     await admin.replaceSettings({ expected_revision: 3, settings: read.settings });
@@ -31,6 +41,18 @@ it('reads startup concurrency separately and preserves nullable overrides on PUT
       concurrency,
     });
   }
+});
+
+it('supports older settings responses and rejects invalid runtime counts', async () => {
+  const t = transport();
+  t.answer({ settings, revision: 3 });
+  expect((await t.client.admin.readSettings()).runtime_capacity).toBeUndefined();
+  t.answer({
+    settings,
+    revision: 3,
+    runtime_capacity: { ...capacity, streams: { ordinary: 1, reserved: -1 } },
+  });
+  await expect(t.client.admin.readSettings()).rejects.toThrow(/runtime_capacity/);
 });
 
 it.each([

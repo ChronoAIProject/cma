@@ -7,6 +7,11 @@ import { Operations } from './Operations';
 import { operatorClient, stored } from './testFixtures';
 
 const label = 'Ordinary relay requests per Agent Manager';
+const capacity = {
+  streams: { ordinary: 125, reserved: 0 },
+  requests: { ordinary: 46, reserved: 2 },
+  connections: { ordinary: 11, reserved: 5 },
+};
 
 it('shows the reported startup limit and saves an explicit override at the current revision', async () => {
   const client = operatorClient();
@@ -17,10 +22,17 @@ it('shows the reported startup limit and saves an explicit override at the curre
   client.admin.readSettings.mockResolvedValue({
     ...stored,
     settings,
+    runtime_capacity: { ...capacity, unpooled_requests: { ordinary: 40, reserved: 8 } },
     concurrency_defaults: { ordinary_relay_requests: 137 },
   });
   render(<PlatformSettings client={client} />);
   const card = await screen.findByRole('region', { name: label });
+  const runtime = within(screen.getByRole('region', { name: 'Runtime capacity' }));
+  expect(runtime.getByText('125 ordinary, 0 reserved')).toBeVisible();
+  expect(runtime.getByText('46 ordinary, 2 reserved')).toBeVisible();
+  expect(runtime.getByText('11 ordinary, 5 reserved')).toBeVisible();
+  expect(runtime.getByText(/40 ordinary and 8 reserved slots/)).toBeVisible();
+  expect(runtime.queryByRole('button')).toBeNull();
   expect(within(card).getByText('137 (startup default)')).toBeVisible();
   await userEvent.click(within(card).getByRole('button', { name: 'Edit ' + label }));
   const inherit = within(card).getByRole('checkbox', { name: 'Use startup default' });
@@ -81,6 +93,7 @@ it('saves an unrelated edit on older backends without introducing a concurrency 
   const client = operatorClient();
   render(<PlatformSettings client={client} />);
   const card = await screen.findByRole('region', { name: 'Sandboxes per user' });
+  expect(screen.queryByRole('region', { name: 'Runtime capacity' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Edit ' + label })).toBeNull();
   await userEvent.click(within(card).getByRole('button', { name: 'Edit Sandboxes per user' }));
   fireEvent.change(within(card).getByRole('spinbutton'), { target: { value: '7' } });
@@ -163,6 +176,7 @@ it('offers the two supported concurrency controls in operator navigation after o
       concurrency: { ordinary_relay_requests: 39, file_preview_concurrency: 2 },
     },
     concurrency_defaults: { ordinary_relay_requests: 87, file_preview_concurrency: 8 },
+    runtime_capacity: capacity,
   });
   window.history.replaceState(null, '', '/operations?tab=settings&section=service-configuration');
   render(<Operations client={client} capabilities={['configure_platform']} />);
@@ -173,6 +187,8 @@ it('offers the two supported concurrency controls in operator navigation after o
   expect(
     within(nav).getByRole('link', { name: 'Ordinary Relay Requests per Agent Manager' }),
   ).toBeVisible();
+  const runtime = await screen.findByRole('region', { name: 'Runtime capacity' });
+  expect(within(runtime).queryByText(/outside the connection pool/)).toBeNull();
   await userEvent.click(link);
   expect(
     within(
@@ -180,6 +196,27 @@ it('offers the two supported concurrency controls in operator navigation after o
     ).getByText('2'),
   ).toBeVisible();
   expect(client.admin.readSettings).toHaveBeenCalledTimes(1);
+});
+
+it('keeps the read-only capacity overview out of a single-setting editor', async () => {
+  const client = operatorClient();
+  client.admin.readSettings.mockResolvedValue({
+    ...stored,
+    settings: {
+      ...stored.settings,
+      concurrency: { ordinary_relay_requests: 90, file_preview_concurrency: 4 },
+    },
+    runtime_capacity: capacity,
+  });
+  render(
+    <PlatformSettings
+      client={client}
+      section="service-configuration"
+      item="ordinary_relay_requests"
+    />,
+  );
+  await screen.findByRole('region', { name: label });
+  expect(screen.queryByRole('region', { name: 'Runtime capacity' })).toBeNull();
 });
 
 it('updates the settings navigation when an explicit refresh begins serving the concurrency fields', async () => {

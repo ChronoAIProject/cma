@@ -180,8 +180,8 @@ export function ActiveAgentSurface({
   const historyIncomplete = state.historyLoading === true || state.historyUnavailable === true;
   const currentHistory = !accessUncertain && !historyIncomplete;
   const suggestions = canUseConnection && !historyIncomplete ? editing.source : undefined;
-  const settingsPending = controller.pending !== undefined || historyIncomplete;
   const controlReady = controller.controlBaselineReady ?? !historyIncomplete;
+  const settingsPending = controller.pending !== undefined || !controlReady;
   const submitMessage = messageSubmission({
     controller,
     optimistic,
