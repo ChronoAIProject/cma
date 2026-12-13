@@ -68,6 +68,17 @@ impl ScopedAgentConnections for ObservedAttachments {
 }
 
 impl ScopedDeleteFixture {
+    pub(super) fn startup_output_stream(attachment: &Document, id: &AgentId) -> uuid::Uuid {
+        // The in-memory runtime allocates its output stream from the process identity.
+        let name = format!(
+            "{}\0{}\0{}",
+            attachment.get_str("boot_id").unwrap(),
+            attachment.get_str("rt_op_id").unwrap(),
+            id.as_str(),
+        );
+        uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, name.as_bytes())
+    }
+
     pub(super) async fn row(&self, id: &AgentId) -> Document {
         self.database
             .collection("agents")

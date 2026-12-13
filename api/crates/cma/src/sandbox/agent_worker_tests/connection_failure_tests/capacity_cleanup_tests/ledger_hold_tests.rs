@@ -99,6 +99,8 @@ async fn ledger_hold_mongo_all_paths_preserve_pending_work_at_full_history_and_t
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn ledger_hold_mongo_keeps_active_turn_partial_answer_and_output_receipt() {
+    use crate::sandbox::agent_worker_tests::cleanup_scheduling_tests::ScopedDeleteFixture;
+
     let (scope, receiver) = hold::scoped_receiver().await;
     let fixture = RetainedConnectionFixture::from_scope(scope);
     let h = &fixture.scope.harness;
@@ -114,6 +116,8 @@ async fn ledger_hold_mongo_keeps_active_turn_partial_answer_and_output_receipt()
     let current = fill_history(&client, fixture.scope.database.name(), h, &id).await;
     let target = Harness::target(&current);
     let fence = fixture.settled_fence(&id).await;
+    let row = fixture.scope.row(&id).await;
+    let attachment = row.get_document("runtime_attachment").unwrap();
     let mut assembly = serde_json::to_value(AgentMessageAssembly::default()).unwrap();
     assembly["message_id"] = serde_json::json!("synthetic-message");
     assembly["content"] = serde_json::json!("synthetic partial output");
@@ -122,7 +126,7 @@ async fn ledger_hold_mongo_keeps_active_turn_partial_answer_and_output_receipt()
         update_id: uuid::Uuid::new_v4().to_string(),
         update_fingerprint: "a".repeat(64),
         output: Some(layer3_adapter::RuntimeOutputSource {
-            stream_id: uuid::Uuid::new_v4().to_string(),
+            stream_id: ScopedDeleteFixture::startup_output_stream(attachment, &id).to_string(),
             cursor: 17,
             native_conversation_id: current.conversation.conversation_id.clone().unwrap(),
             payload_sha256: "b".repeat(64),
@@ -179,6 +183,10 @@ async fn ledger_hold_mongo_keeps_active_turn_partial_answer_and_output_receipt()
     assert!(h.registry.resolve(&target).is_some());
     assert_eq!(receiver.count(ReceiverEffect::Attach), startup + 4);
     assert_eq!(h.stored(&id).await, current);
+    assert_eq!(
+        h.store.agent_message_checkpoint(&id).await.unwrap(),
+        Some(checkpoint)
+    );
     assert_eq!(fixture.settled_fence(&id).await, fence);
     fixture.scope.database.drop().await.unwrap();
 }
