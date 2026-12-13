@@ -210,14 +210,12 @@ async fn enabled_leases_leave_create_input_and_control_exact() {
     use crate::rate_limit::{Budget, RateKey, RateLimiters};
     use futures_util::TryStreamExt as _;
     let mut fixture = Fixture::new().await;
-    // Freeze token time so slow majority writes cannot cross the 6 s refill
-    // interval. An old clock also makes accidental use for TTL detectable.
+    // Freeze token time across majority writes. An old clock also makes
+    // accidental use for TTL detectable.
     Arc::get_mut(&mut fixture.store)
         .unwrap()
         .set_test_clock_millis(mongodb::bson::DateTime::now().timestamp_millis() - 300_000);
-    let mut limits = config(true);
-    limits.input_per_minute = std::num::NonZeroU32::new(10).unwrap();
-    limits.control_per_minute = std::num::NonZeroU32::new(10).unwrap();
+    let limits = config(true);
     let left = RateLimiters::from_config(
         limits,
         crate::config::TrustedProxyConfig::sample(),
@@ -230,14 +228,20 @@ async fn enabled_leases_leave_create_input_and_control_exact() {
     );
     let key = RateKey::Subject("fixture-same-owner".into());
     for (budget, limit) in [
-        (Budget::Create, 10),
-        (Budget::Input, 10),
-        (Budget::Control, 10),
-        (Budget::Recovery, 10),
+        (Budget::Create, limits.create_per_minute.get()),
+        (Budget::Input, limits.input_per_minute.get()),
+        (Budget::Control, limits.control_per_minute.get()),
+        (Budget::Recovery, limits.control_per_minute.get()),
     ] {
-        for index in 0..limit {
-            let limiter = if index % 2 == 0 { &left } else { &right };
-            limiter.check_operation(budget, &key).await.unwrap();
+        // After a handoff the first replica must not strand any unused
+        // input or control credits needed by the new owner.
+        left.check_operation(budget, &key).await.unwrap();
+        for admitted in 1..limit {
+            assert_eq!(
+                right.check_operation(budget, &key).await,
+                Ok(()),
+                "{budget:?} refused after {admitted} of {limit} requests"
+            );
         }
         assert!(matches!(
             right.check_operation(budget, &key).await,
