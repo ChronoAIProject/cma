@@ -425,6 +425,8 @@ use self::schemas::*;
         ProfileReferenceBody,
         PlatformDefaultsBody,
         ConcurrencyBody,
+        CapacitySplit,
+        RuntimeCapacityView,
         InactivitySettingsBody,
         UsageReportingSettingsBody,
         super::sandbox_always_on::AlwaysOnRequest, super::admin::sandboxes::AdminAlwaysOnRequest, super::admin::auto_pause::AutoPausePreviewView, super::admin::auto_pause::AutoPauseSandboxRefusalView, super::admin::auto_pause::PauseIdleNowRequest, super::admin::auto_pause::PauseIdleNowView,

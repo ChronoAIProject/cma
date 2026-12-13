@@ -272,6 +272,43 @@ async fn operator_changes_ordinary_relay_concurrency_without_losing_legacy_puts(
 }
 
 #[tokio::test]
+async fn runtime_capacity_is_projected_only_when_available_and_never_writable() {
+    let app = fixture(false).app;
+    let old = response_json(send(&app, Method::GET, PATH, None, ADMIN).await).await;
+    assert!(old.get("runtime_capacity").is_none());
+    let service = PlatformSettingsService::new(
+        Arc::new(MemorySettings::default()),
+        ActivityService::new(Arc::new(MemoryActivity::default())),
+    )
+    .with_runtime_limits(layer2_core::platform_service::RuntimeLimits {
+        streams: 150,
+        stream_reserve: 12,
+        requests: 50,
+        request_reserve: 1,
+        unpooled_request_reserve: 8,
+        connections: 16,
+        connection_reserve: 4,
+    });
+    let app = super::platform_settings_router(Arc::new(service));
+    let initial = response_json(send(&app, Method::GET, PATH, None, ADMIN).await).await;
+    assert_eq!(
+        initial["runtime_capacity"],
+        json!({
+            "streams": {"ordinary":138, "reserved":12},
+            "requests": {"ordinary":49, "reserved":1},
+            "unpooled_requests": {"ordinary":42, "reserved":8},
+            "connections": {"ordinary":12, "reserved":4}
+        })
+    );
+    assert!(initial["settings"].get("runtime_capacity").is_none());
+    let body = json!({"expected_revision":0, "runtime_capacity":initial["runtime_capacity"]});
+    let result = send(&app, Method::PATCH, PATH, Some(body), ADMIN).await;
+    assert_eq!(result.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let current = response_json(send(&app, Method::GET, PATH, None, ADMIN).await).await;
+    assert_eq!(initial, current);
+}
+
+#[tokio::test]
 async fn concurrency_edits_merge_one_store_snapshot_and_keep_sibling_limits() {
     let store = Arc::new(MemorySettings::default());
     let service = Arc::new(PlatformSettingsService::new(

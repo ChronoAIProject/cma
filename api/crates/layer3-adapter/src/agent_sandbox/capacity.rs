@@ -119,12 +119,7 @@ impl RuntimeCapacityAuthority {
     /// operations (such as concurrent `open_agent_complete` calls) within the
     /// existing physical request cap, even when explicit `request_reserve` is 0.
     fn unpooled_request_reserve(&self) -> usize {
-        self.config
-            .request_reserve
-            .max(RuntimeCapacityConfig::default_request_reserve_for(
-                self.config.request_limit,
-            ))
-            .min(self.config.request_limit.saturating_sub(1))
+        self.config.unpooled_request_reserve()
     }
 
     // Caller holds state: checking reserve and physical acquisition is atomic.

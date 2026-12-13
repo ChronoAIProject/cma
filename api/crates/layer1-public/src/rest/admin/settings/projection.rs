@@ -6,6 +6,45 @@ use utoipa::ToSchema;
 
 use super::body::PlatformSettingsBody;
 
+/// Admission limits of this Agent Manager, independent of current use.
+#[derive(Debug, Serialize, ToSchema)]
+pub(crate) struct CapacitySplit {
+    ordinary: usize,
+    reserved: usize,
+}
+
+impl CapacitySplit {
+    fn new(limit: usize, reserved: usize) -> Self {
+        Self {
+            ordinary: limit - reserved,
+            reserved,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub(crate) struct RuntimeCapacityView {
+    /// Conversation and desktop streams share these slots.
+    streams: CapacitySplit,
+    requests: CapacitySplit,
+    /// A stricter reservation on the same request slots when applicable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unpooled_requests: Option<CapacitySplit>,
+    connections: CapacitySplit,
+}
+
+impl From<layer2_core::platform_service::RuntimeLimits> for RuntimeCapacityView {
+    fn from(limits: layer2_core::platform_service::RuntimeLimits) -> Self {
+        Self {
+            streams: CapacitySplit::new(limits.streams, limits.stream_reserve),
+            requests: CapacitySplit::new(limits.requests, limits.request_reserve),
+            unpooled_requests: (limits.unpooled_request_reserve > limits.request_reserve)
+                .then(|| CapacitySplit::new(limits.requests, limits.unpooled_request_reserve)),
+            connections: CapacitySplit::new(limits.connections, limits.connection_reserve),
+        }
+    }
+}
+
 #[derive(Debug, Serialize, ToSchema)]
 pub(crate) struct SettingChangeView {
     actor_reference: String,
@@ -20,6 +59,8 @@ pub(crate) struct SettingsView {
     revision: u64,
     settings: PlatformSettingsBody,
     concurrency_defaults: super::ConcurrencyBody,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    runtime_capacity: Option<RuntimeCapacityView>,
     model_budget_writes_available: bool,
     model_request_budget_writes_available: bool,
     platform_spend_writes_available: bool,
@@ -39,6 +80,7 @@ impl SettingsView {
         Self {
             revision: value.revision,
             settings: value.settings.into(),
+            runtime_capacity: service.runtime_limits().map(Into::into),
             concurrency_defaults: super::ConcurrencyBody {
                 ordinary_relay_requests: Some(service.ordinary_relay_default()),
                 file_preview_concurrency: Some(

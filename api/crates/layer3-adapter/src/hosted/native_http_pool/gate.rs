@@ -9,14 +9,14 @@ use super::{NativeHttpSlot, RuntimeWorkloadClass, TransportState, MAX_HTTP_SESSI
 /// Minimum session headroom preserved for Continuity/Control (e.g. Ownership)
 /// across every ordinary native HTTP admission (both pooled and ephemeral),
 /// even when configured `native_http_session_reserve` is 0.
-pub(in crate::hosted::provider_transport) const OWNERSHIP_SESSION_RESERVE_FLOOR: usize = 4;
+#[cfg(test)]
+pub(in crate::hosted::provider_transport) const OWNERSHIP_SESSION_RESERVE_FLOOR: usize =
+    crate::agent_sandbox::RuntimeCapacityConfig::OWNERSHIP_SESSION_RESERVE_FLOOR;
 
 pub(in crate::hosted::provider_transport) fn effective_session_reserve(
     configured_reserve: usize,
 ) -> usize {
-    configured_reserve
-        .max(OWNERSHIP_SESSION_RESERVE_FLOOR)
-        .min(MAX_HTTP_SESSIONS.saturating_sub(1))
+    crate::agent_sandbox::RuntimeCapacityConfig::effective_session_reserve(configured_reserve)
 }
 
 pub(in crate::hosted::provider_transport) struct EphemeralWaitGuard(Arc<AtomicUsize>);

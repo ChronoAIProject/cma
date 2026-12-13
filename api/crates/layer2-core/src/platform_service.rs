@@ -40,10 +40,23 @@ pub trait PlatformSettingsStore: Send + Sync {
     }
 }
 
+/// Read-only admission limits of the serving process. Never persisted with user settings.
+#[derive(Debug, Clone, Copy)]
+pub struct RuntimeLimits {
+    pub streams: usize,
+    pub stream_reserve: usize,
+    pub requests: usize,
+    pub request_reserve: usize,
+    pub unpooled_request_reserve: usize,
+    pub connections: usize,
+    pub connection_reserve: usize,
+}
+
 pub struct PlatformSettingsService {
     store: Arc<dyn PlatformSettingsStore>,
     activity: Arc<ActivityService>,
     ordinary_relay_default: u16,
+    runtime_limits: Option<RuntimeLimits>,
     model_budget_writes_enabled: bool,
     model_request_budget_writes_enabled: bool,
     platform_spend_writes_enabled: bool,
@@ -56,6 +69,7 @@ impl PlatformSettingsService {
             store,
             activity,
             ordinary_relay_default: crate::platform::DEFAULT_ORDINARY_RELAY_REQUESTS,
+            runtime_limits: None,
             model_budget_writes_enabled: false,
             model_request_budget_writes_enabled: false,
             platform_spend_writes_enabled: false,
@@ -70,6 +84,15 @@ impl PlatformSettingsService {
 
     pub fn ordinary_relay_default(&self) -> u16 {
         self.ordinary_relay_default
+    }
+
+    pub fn with_runtime_limits(mut self, limits: RuntimeLimits) -> Self {
+        self.runtime_limits = Some(limits);
+        self
+    }
+
+    pub fn runtime_limits(&self) -> Option<RuntimeLimits> {
+        self.runtime_limits
     }
 
     /// Enable only after compatible serving and rollback readers are established.

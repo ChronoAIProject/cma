@@ -32,7 +32,7 @@ pub(crate) use body::{
     PlatformLimitsBody, PlatformSettingsBody, ProfileReferenceBody, ReplaceRequest, ResetRequest,
     RetentionSettingsBody, TriggerSettingsBody, UsageReportingSettingsBody,
 };
-pub(crate) use projection::{SettingChangeView, SettingsView};
+pub(crate) use projection::{CapacitySplit, RuntimeCapacityView, SettingChangeView, SettingsView};
 
 pub(crate) enum Failure {
     Body(StatusCode, &'static str, &'static str, &'static str),

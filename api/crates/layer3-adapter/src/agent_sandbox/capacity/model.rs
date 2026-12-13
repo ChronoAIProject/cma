@@ -69,6 +69,21 @@ impl Default for RuntimeCapacityConfig {
 }
 impl RuntimeCapacityConfig {
     pub const NATIVE_HTTP_SESSION_LIMIT: usize = 16;
+    pub const OWNERSHIP_SESSION_RESERVE_FLOOR: usize = 4;
+
+    pub fn effective_session_reserve(configured: usize) -> usize {
+        configured.clamp(
+            Self::OWNERSHIP_SESSION_RESERVE_FLOOR,
+            Self::NATIVE_HTTP_SESSION_LIMIT - 1,
+        )
+    }
+
+    pub fn unpooled_request_reserve(&self) -> usize {
+        self.request_reserve
+            .max(Self::default_request_reserve_for(self.request_limit))
+            .min(self.request_limit.saturating_sub(1))
+    }
+
     pub const DEFAULT_REQUEST_RESERVE: usize = 8;
 
     /// Default Continuity/Control request headroom for a configured limit when
