@@ -10,11 +10,6 @@ impl SandboxWorker {
         started: Instant,
     ) -> Result<(), PhaseBError> {
         let home = parent.lifecycle.home.as_deref().ok_or(PhaseBError::Fatal)?;
-        let dispatch = store
-            .dispatch_cold_home(ctx, &home.request)
-            .await
-            .map_err(|_| retry(ctx))?
-            .ok_or(PhaseBError::CustodyLost)?;
         require_sandbox_provider_placement(ctx)?;
         let storage = self
             .dependencies
@@ -22,20 +17,25 @@ impl SandboxWorker {
             .home_volumes()
             .ok_or(PhaseBError::Fatal)?;
         let failure = |error| self.cold_home_failure(parent, ctx, error, started);
+        let preparation = storage
+            .plan_dispatch(&home.request, &ctx.lease.op_id)
+            .await
+            .map_err(failure)?;
+        require_sandbox_provider_placement(ctx)?;
+        let dispatch = store
+            .dispatch_cold_home(ctx, &home.request)
+            .await
+            .map_err(|_| retry(ctx))?
+            .ok_or(PhaseBError::CustodyLost)?;
         let (receipt, ack) = match dispatch {
-            HomeDispatch::First => storage
-                .prepare_dispatched(&home.request, &ctx.lease.op_id)
-                .await
-                .map_err(failure)?,
-            HomeDispatch::Observe => (
-                storage
-                    .recover_dispatched(&home.request)
-                    .await
-                    .map_err(failure)?,
-                None,
-            ),
+            HomeDispatch::First => preparation.finish().await.map_err(failure)?,
+            HomeDispatch::Observe => (preparation.observed().map_err(failure)?, None),
             HomeDispatch::Accepted(ack) => {
-                storage.verify(ack.home()).await.map_err(failure)?;
+                match preparation {
+                    layer3_adapter::HomePreparation::Existing(current)
+                        if current == ack.home().receipt => {}
+                    _ => storage.verify(ack.home()).await.map_err(failure)?,
+                }
                 (ack.home().receipt.clone(), Some(*ack))
             }
         };

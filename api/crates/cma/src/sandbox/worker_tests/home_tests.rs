@@ -7,6 +7,7 @@ use layer3_adapter::{
 };
 
 mod cold_create;
+mod preflight_takeover;
 mod receiptless_retirement;
 
 use cold_create::ColdHomeFixture;
@@ -83,16 +84,22 @@ impl HomeVolumeStore for Homes {
     async fn inventory(&self) -> layer3_adapter::Result<Vec<HomeVolumeAttachment>> {
         Ok(self.disks.lock().unwrap().values().cloned().collect())
     }
-    async fn recover_dispatched(
-        &self,
-        request: &HomeVolumeRequest,
-    ) -> layer3_adapter::Result<HomeVolumeReceipt> {
-        let disks = self.disks.lock().unwrap();
-        disks
-            .get(&request.volume_id)
-            .filter(|disk| &disk.request == request)
-            .map(|disk| disk.receipt.clone())
-            .ok_or_else(|| AdapterError::Unavailable("original Home has not arrived".into()))
+    async fn plan_dispatch<'a>(
+        &'a self,
+        request: &'a HomeVolumeRequest,
+        _operation: &'a str,
+    ) -> layer3_adapter::Result<layer3_adapter::HomePreparation<'a>> {
+        if let Some(disk) = self.disks.lock().unwrap().get(&request.volume_id) {
+            if &disk.request != request {
+                return Err(AdapterError::Rejected("unexpected Home request".into()));
+            }
+            return Ok(layer3_adapter::HomePreparation::Existing(
+                disk.receipt.clone(),
+            ));
+        }
+        Ok(layer3_adapter::HomePreparation::Create(Box::pin(
+            async move { Ok((self.prepare(request).await?, None)) },
+        )))
     }
     async fn prepare(
         &self,

@@ -227,7 +227,9 @@ impl HomeVolumeStore for PersistentHomeVolumes {
         request: &HomeVolumeRequest,
         operation_id: &str,
     ) -> Result<crate::HomeProvisionReceipt> {
-        self.prepare_claim(request, Some(operation_id), true)
+        self.plan_claim(request, Some(operation_id), true)
+            .await?
+            .finish()
             .await?
             .1
             .ok_or_else(|| {
@@ -277,24 +279,20 @@ impl HomeVolumeStore for PersistentHomeVolumes {
     }
 
     async fn prepare(&self, request: &HomeVolumeRequest) -> Result<HomeVolumeReceipt> {
-        Ok(self.prepare_claim(request, None, false).await?.0)
+        Ok(self
+            .plan_claim(request, None, false)
+            .await?
+            .finish()
+            .await?
+            .0)
     }
 
-    async fn recover_dispatched(&self, request: &HomeVolumeRequest) -> Result<HomeVolumeReceipt> {
-        self.validate_request_scope(request)?;
-        self.verify_template(&request.policy).await?;
-        let claim = self
-            .read(request)
-            .await?
-            .ok_or_else(|| AdapterError::Unavailable("original Home POST is unresolved".into()))?;
-        self.recovered_claim(request, &claim)
-    }
-    async fn prepare_dispatched(
-        &self,
-        request: &HomeVolumeRequest,
-        operation: &str,
-    ) -> Result<(HomeVolumeReceipt, Option<crate::HomeProvisionReceipt>)> {
-        self.prepare_claim(request, Some(operation), false).await
+    async fn plan_dispatch<'a>(
+        &'a self,
+        request: &'a HomeVolumeRequest,
+        operation: &'a str,
+    ) -> Result<crate::HomePreparation<'a>> {
+        self.plan_claim(request, Some(operation), false).await
     }
 
     async fn verify(&self, attachment: &HomeVolumeAttachment) -> Result<()> {
