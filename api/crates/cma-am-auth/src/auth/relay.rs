@@ -27,7 +27,7 @@ pub struct BrowserRelayProof {
     login: SecretDigest,
     key: cookie_authorization::VerificationKey,
     verification: Arc<VerifiedSubject>,
-    target: Option<SecretDigest>,
+    target: Option<(Method, SecretDigest)>,
 }
 
 impl BrowserRelayProof {
@@ -43,13 +43,15 @@ impl BrowserRelayProof {
         }
     }
 
-    pub(super) fn bind(mut self, uri: &Uri) -> Self {
-        self.target = Some(Self::target_digest(uri));
+    pub(super) fn bind(mut self, method: &Method, uri: &Uri) -> Self {
+        self.target = Some((method.clone(), Self::target_digest(uri)));
         self
     }
 
     pub fn matches(&self, method: &Method, uri: &Uri) -> bool {
-        *method == Method::GET && self.target.as_ref() == Some(&Self::target_digest(uri))
+        self.target.as_ref().is_some_and(|(expected, digest)| {
+            method == expected && *digest == Self::target_digest(uri)
+        })
     }
 
     pub(super) async fn current_for_receipt(

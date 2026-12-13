@@ -15,6 +15,8 @@ use tokio::sync::Notify;
 
 #[cfg(test)]
 mod control_receipt;
+#[cfg(test)]
+mod settings;
 
 #[derive(Default)]
 struct Provider {

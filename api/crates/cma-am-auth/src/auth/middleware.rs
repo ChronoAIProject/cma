@@ -111,21 +111,23 @@ async fn attach_subject_inner(
     let mut observation = crate::request_observation::Resolution::start(&request, "ambient");
     let personal_inventory = is_personal_inventory(&request);
     let mut browser_proof = None;
-    let capture_file_preview = request
+    let capture_relay = request
         .extensions()
-        .get::<super::relay::ReuseFilePreviewIdentity>()
-        .is_some()
-        && request.method() == axum::http::Method::GET
-        && request
-            .extensions()
-            .get::<axum::extract::MatchedPath>()
-            .is_some_and(|path| path.as_str() == "/api/v1/agents/{id}/files/content");
+        .get::<axum::extract::MatchedPath>()
+        .is_some_and(|path| match (request.method().as_str(), path.as_str()) {
+            ("PATCH", "/api/v1/agents/{id}/settings") => true,
+            ("GET", "/api/v1/agents/{id}/files/content") => request
+                .extensions()
+                .get::<super::relay::ReuseFilePreviewIdentity>()
+                .is_some(),
+            _ => false,
+        });
     let need_profile = request.uri().path() == "/auth/session";
     // Keep the resolver's state out of each diagnostic scope's future.
     let resolution = Box::pin(auth.resolve_request_with_proxy_inventory(
         request.headers(),
         personal_inventory,
-        (capture_file_preview || lookup).then_some(&mut browser_proof),
+        (capture_relay || lookup).then_some(&mut browser_proof),
         lookup,
         need_profile,
     ));
@@ -287,7 +289,7 @@ async fn attach_subject_inner(
         }
         if let Some(proof) = browser_proof
             .take_if(|_| !lookup)
-            .map(|proof| proof.bind(request.uri()))
+            .map(|proof| proof.bind(request.method(), request.uri()))
         {
             request.extensions_mut().insert(proof);
         }
