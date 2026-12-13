@@ -1,5 +1,8 @@
 import { expect, it, vi } from 'vitest';
-import { ApiError, TransportError } from '@cma/client';
+import { ApiError, createClient, TransportError } from '@cma/client';
+import { createAgentTransport } from '../agent/transport/client';
+import { agentTransportJournal } from '../agent/transport/journal';
+import { bindAuthRuntime, createReadRuntime } from '../data/readRuntime';
 import type { AuthProvider, AuthState } from './types';
 import { authHttpRetry, authTransportRetry, currentTransportUser } from './retryMetadata';
 
@@ -98,4 +101,43 @@ it('never exposes authority or retries after an abort-resistant identity read fi
   await pending;
   await expect(read(controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
   expect(current).toHaveBeenCalledOnce();
+});
+
+it.each([
+  { tab: 'foreground', hidden: false, focused: true },
+  { tab: 'hidden', hidden: true, focused: true },
+  { tab: 'unfocused', hidden: false, focused: false },
+])('authorizes a retained Agent session in a $tab tab', async ({ hidden, focused }) => {
+  const user = { id: 'owner', handle: 'Owner', capabilities: [], visitor: false };
+  const current = vi.fn<AuthProvider['current']>().mockResolvedValue({
+    status: 'authenticated',
+    user,
+  });
+  const provider: AuthProvider = { current, signIn: vi.fn(), signOut: vi.fn() };
+  const runtime = createReadRuntime();
+  bindAuthRuntime(provider, runtime);
+  const hiddenState = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  try {
+    agentTransportJournal(sessionStorage, user.id, 'agt_1').select(true);
+    const transport = createAgentTransport(createClient(), {
+      storage: sessionStorage,
+      currentUser: currentTransportUser(provider),
+    });
+    const session = await transport.open('agt_1');
+    if (!session) throw new Error('Expected a retained Agent session');
+    current.mockClear();
+
+    hiddenState.mockReturnValue(hidden);
+    visibility.mockReturnValue(focused ? 'visible' : 'hidden');
+    await expect(Promise.all([session.authorize(), session.authorize()])).resolves.toEqual([
+      undefined,
+      undefined,
+    ]);
+    expect(current).toHaveBeenCalledOnce();
+  } finally {
+    runtime.queryClient.clear();
+    hiddenState.mockRestore();
+    visibility.mockRestore();
+  }
 });

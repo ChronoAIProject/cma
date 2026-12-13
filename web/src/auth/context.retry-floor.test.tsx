@@ -433,7 +433,7 @@ it('shares a bound account request with transport and resumes once after hidden 
       </AuthContextProvider>
     </ReadRuntimeProvider>,
   );
-  const transport = currentTransportUser(provider);
+  const transport = currentTransportUser(provider, Infinity);
   await act(async () => {
     await expect(transport()).rejects.toMatchObject({ status: 503, retryAfterMs: 90_000 });
   });

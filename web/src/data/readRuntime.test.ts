@@ -82,7 +82,7 @@ it('requires a new account proof for replay after a short background interval', 
   bindAuthRuntime(provider, runtime);
   const release = retainReadRuntime(runtime);
   try {
-    await expect(currentTransportUser(provider)()).resolves.toBe(user.id);
+    await expect(currentTransportUser(provider, Infinity)()).resolves.toBe(user.id);
     await vi.advanceTimersByTimeAsync(1);
     focusManager.setFocused(false);
     await vi.advanceTimersByTimeAsync(1000);
@@ -114,7 +114,7 @@ it('rejects the cancelled account check after a rapid hide and return', async ()
   focusManager.setFocused(true);
   const release = retainReadRuntime(runtime);
   try {
-    const check = currentTransportUser(provider);
+    const check = currentTransportUser(provider, Infinity);
     await expect(check()).resolves.toBe(owner.id);
     const pending = check();
     const cancelled = expect(pending).rejects.toBeDefined();

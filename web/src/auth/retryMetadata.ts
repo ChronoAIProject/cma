@@ -126,7 +126,11 @@ export function authTransportRetry(
 export function currentTransportUser(provider: Pick<AuthProvider, 'current'>, freshAfter?: number) {
   return async (signal?: AbortSignal): Promise<string | undefined> => {
     signal?.throwIfAborted();
-    const identity = await readCurrentAccount(provider, signal, freshAfter);
+    // Ordinary transport checks own their lifetime. Foreground resume can reuse a recent proof.
+    const identity =
+      freshAfter === undefined
+        ? await provider.current(signal)
+        : await readCurrentAccount(provider, signal, freshAfter);
     signal?.throwIfAborted();
     if (identity.status === 'error') {
       if (identity.retry?.kind === 'transport') throw new TransportError(identity.message);
