@@ -194,6 +194,14 @@ impl AgentSandboxPools {
         let Some(claim_list_version) = self.absent_create_claim(claim_name).await? else {
             return Ok(None);
         };
+        // cleanup_parents checked the controllers before the Pod snapshot.
+        // Recheck them afterwards so a member created during the watch
+        // cannot be omitted from the rollback proof.
+        let CleanupObservation::Absent { pod_list_version } =
+            self.observe_cleanup_pods(next).await?
+        else {
+            return Ok(None);
+        };
         let member_names: BTreeSet<&str> = std::iter::once(claim_name)
             .chain(
                 next.claim
@@ -222,11 +230,6 @@ impl AgentSandboxPools {
             }
         }
         let controller_list_version = "absent-get".to_owned();
-        let CleanupObservation::Absent { pod_list_version } =
-            self.observe_cleanup_pods(next).await?
-        else {
-            return Ok(None);
-        };
         if self.absent_create_claim(claim_name).await?.is_none() {
             return Ok(None);
         }
