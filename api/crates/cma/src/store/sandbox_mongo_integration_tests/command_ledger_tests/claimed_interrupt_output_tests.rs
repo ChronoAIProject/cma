@@ -6,6 +6,127 @@ use layer2_core::sandbox::{
 use layer3_adapter::{ConversationInput, ConversationInputSender, PromptResponse, TurnStopReason};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn plain_stop_ack_preserves_immediate_peer_appends_in_fifo_order() {
+    use super::super::super::super::{execution_tests, work_tests::live_request};
+    use layer2_core::sandbox::agent_io::ControlRevisionPolicy;
+
+    let (client, name) = database("stop_peer_append").await;
+    let (store, agent, mut stop, source) = composed(&name, &client).await;
+    let store = Arc::new(store);
+    let _ = public_service(&store, &agent).await;
+    let peer = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
+    let parent = peer.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
+    let mut next = live_request(&agent, &parent, "next");
+    next.queue_capacity = 8;
+    let mut later = live_request(&agent, &parent, "later");
+    later.queue_capacity = 8;
+
+    // The Stop acknowledgement is admission, before even a single worker poll.
+    stop.revision_policy = ControlRevisionPolicy::PublicCancel;
+    let accepted = store.reserve_targeted_control(stop.clone()).await.unwrap();
+    let control_id = &accepted.record.receipt.envelope.command_id;
+    let next = record(peer.reserve_command(next).await.unwrap());
+    let later = record(peer.reserve_command(later).await.unwrap());
+    let next_id = &next.receipt.envelope.command_id;
+    let later_id = &later.receipt.envelope.command_id;
+    assert!(accepted.record.receipt.agent_order < next.receipt.agent_order);
+    assert!(next.receipt.agent_order < later.receipt.agent_order);
+    assert_eq!(next.target_turn, None);
+    assert_eq!(later.target_turn, None);
+
+    let input = ConversationInputSender::spawn(1, |input| async move {
+        assert!(matches!(input, ConversationInput::Cancel));
+        Ok(())
+    });
+    let (execution, stops) =
+        execution_tests::fixture_interruptible_command_execution(&store, &agent, input);
+    let first = AgentCommandWorker::new(store.clone(), execution, "first".into()).unwrap();
+    let (execution, sends) = execution_tests::fixture_command_execution(&peer, &agent);
+    let second = AgentCommandWorker::new(peer.clone(), execution, "second".into()).unwrap();
+    second.run_scheduled(next_id).await.unwrap();
+    first.run_scheduled(control_id).await.unwrap();
+    assert_eq!(stops.load(Ordering::SeqCst), 1);
+    // Runtime accepted Cancel but has not reported the end of the original Turn.
+    second.run_scheduled(later_id).await.unwrap();
+    second.run_scheduled(next_id).await.unwrap();
+    assert_eq!(sends.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        peer.get_command(next_id).await.unwrap().as_ref(),
+        Some(&next)
+    );
+    assert_eq!(
+        peer.get_command(later_id).await.unwrap().as_ref(),
+        Some(&later)
+    );
+
+    let recorder = DurableAgentUpdateRecorder::new(store.clone());
+    let finish = |reason| {
+        let recorder = recorder.clone();
+        let target = agent.id.clone();
+        async move {
+            recorder
+                .record_update(
+                    &target,
+                    1,
+                    &mut AgentMessageAssembly::default(),
+                    &ConversationUpdate::TurnEnded(PromptResponse::new(reason)),
+                    layer2_core::now_rfc3339(),
+                )
+                .await
+                .unwrap();
+        }
+    };
+    finish(TurnStopReason::Cancelled).await;
+    let source_id = &source.receipt.envelope.command_id;
+    assert_eq!(
+        peer.get_command(source_id).await.unwrap().unwrap().status,
+        AgentResponseStatus::Cancelled
+    );
+    assert_eq!(
+        peer.get_command(control_id).await.unwrap().unwrap().status,
+        AgentResponseStatus::Completed
+    );
+
+    // A stale poll for the newest message cannot jump ahead of Next.
+    second.run_scheduled(later_id).await.unwrap();
+    assert_eq!(sends.load(Ordering::SeqCst), 0);
+    second.run_scheduled(next_id).await.unwrap();
+    let dispatched = peer.get_command(next_id).await.unwrap().unwrap();
+    assert_eq!(dispatched.receipt, next.receipt);
+    let turn = dispatched.work.dispatch.as_ref().unwrap().turn_sequence;
+    assert!(turn > accepted.binding.turn_sequence);
+    // Delayed replay of Stop must address its original receipt only.
+    stop.observed_agent_revision = peer.get_agent(&agent.id).await.unwrap().unwrap().revision;
+    assert_eq!(
+        peer.reserve_targeted_control(stop).await.unwrap().binding,
+        accepted.binding
+    );
+    first.run_scheduled(control_id).await.unwrap();
+    assert_eq!(stops.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        peer.get_agent(&agent.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .conversation
+            .active_turn,
+        Some(turn)
+    );
+    assert_eq!(
+        peer.get_command(later_id).await.unwrap().as_ref(),
+        Some(&later)
+    );
+    finish(TurnStopReason::EndTurn).await;
+    second.run_scheduled(later_id).await.unwrap();
+    let last = store.get_command(later_id).await.unwrap().unwrap();
+    assert_eq!(last.receipt, later.receipt);
+    assert!(last.work.dispatch.unwrap().turn_sequence > turn);
+    assert_eq!(sends.load(Ordering::SeqCst), 2);
+    client.database(&name).drop().await.unwrap();
+}
+
 struct OutputBeforeFence {
     writer: Arc<MongoSandboxStore>,
     recorder: Arc<DurableAgentUpdateRecorder>,
