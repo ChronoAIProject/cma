@@ -317,6 +317,8 @@ async fn agent_reconciliation_continuation_survives_cancellation_and_wraps() {
             .is_err());
         assert_eq!(first_probe.visits.load(Ordering::Relaxed), expected);
         assert_eq!(slow_probe.visits.load(Ordering::Relaxed), expected);
+        // The three deliberate timeouts can outlive this manager's membership.
+        owner.maintain().await.unwrap();
         assert_eq!(
             fixture.get_agent(&tail.id).await.unwrap().as_ref(),
             Some(&tail)
