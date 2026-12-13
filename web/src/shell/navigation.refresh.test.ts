@@ -278,6 +278,50 @@ it.each(['readSandbox', 'readWorkspace'] as const)(
   },
 );
 
+it('keeps other Sandboxes visible after a selected Sandbox refusal and rereads it on Retry', async () => {
+  vi.useFakeTimers();
+  const inventory = hierarchy().slice(0, 2);
+  const selected = inventory[0]!;
+  const available = {
+    ...inventory[1]!,
+    sandbox: { ...inventory[1]!.sandbox, status: 'active' as const },
+  };
+  const client = hierarchyClient(() => [selected, available]);
+  const sandboxId = selected.sandbox.id;
+  const readSandbox = vi.mocked(client.readSandbox);
+  let denied = true;
+  readSandbox.mockImplementation(async (id) => {
+    if (id !== sandboxId) return available.sandbox;
+    if (denied) throw new ApiError(403, 'Denied');
+    return selected.sandbox;
+  });
+  const { result, rerender } = renderHook(
+    (revision) => useNavigation(client, revision, true, undefined, sandboxId),
+    { initialProps: 0 },
+  );
+  const selectedReads = () => readSandbox.mock.calls.filter(([id]) => id === sandboxId);
+
+  await act(async () => {});
+  expect.soft(result.current).toMatchObject({ status: 'ready', items: [available] });
+  expect
+    .soft(result.current)
+    .toHaveProperty('refreshError', 'Some Environments could not be loaded. Try again.');
+  expect(readSandbox).toHaveBeenCalledTimes(2);
+  rerender(1);
+  await act(async () => {});
+  expect(selectedReads()).toHaveLength(1);
+  expect(client.readWorkspace).not.toHaveBeenCalledWith(
+    selected.workspaces[0]!.id,
+    expect.anything(),
+  );
+
+  denied = false;
+  await act(async () => result.current.refresh());
+  expect.soft(selectedReads()).toHaveLength(2);
+  expect(result.current).toMatchObject({ status: 'ready', items: [selected, available] });
+  expect(result.current).not.toHaveProperty('refreshError');
+});
+
 it('revalidates the visible hierarchy on explicit refresh and with a replacement client', async () => {
   vi.useFakeTimers();
   const inventory = hierarchy();
