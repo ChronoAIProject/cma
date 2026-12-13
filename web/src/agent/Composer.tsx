@@ -1,7 +1,15 @@
 import { focusTarget } from '../ui/focus';
 import { Presence } from '../ui/Presence';
 import { useConversationFocus } from './environment/useConversationFocus';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import type { AgentStatus } from '../api/types';
 import type { ConnectionReport } from '../connections/client';
 import { Button } from '../ui/Button';
@@ -42,7 +50,10 @@ interface ComposerProps {
   readonly suggestionScope?: string;
   readonly draft?: AgentDraft;
   readonly availableCommands?: readonly SessionCommand[];
-  readonly settings?: (statusSlot: HTMLDivElement | null) => ReactNode;
+  readonly settings?: (
+    statusSlot: HTMLDivElement | null,
+    beforeSend: (wait: (() => Promise<boolean>) | null) => void,
+  ) => ReactNode;
   readonly steeringMode?: SteeringMode;
   readonly onSteeringModeChange?: (mode: SteeringMode) => void;
   readonly status: AgentStatus;
@@ -109,6 +120,10 @@ export function Composer({
   stopping = false,
 }: ComposerProps) {
   const [statusSlot, setStatusSlot] = useState<HTMLDivElement | null>(null);
+  const [beforeSend, setBeforeSend] = useState<(() => Promise<boolean>) | null>(null);
+  const registerBeforeSend = useCallback((wait: (() => Promise<boolean>) | null) => {
+    setBeforeSend(() => wait);
+  }, []);
   const [localContent, setLocalContent] = useState('');
   const content = draft?.content ?? localContent;
   const setContent = draft?.setContent ?? setLocalContent;
@@ -288,9 +303,11 @@ export function Composer({
             setHandoff((current) => (current === pending ? undefined : current));
           }
         };
-        const sendingRequest = verified
-          ? onSend(message, accepted, verified)
-          : onSend(message, accepted);
+        const submitMessage = () =>
+          verified ? onSend(message, accepted, verified) : onSend(message, accepted);
+        const sendingRequest = beforeSend
+          ? beforeSend().then((saved) => (saved ? submitMessage() : undefined))
+          : submitMessage();
         void Promise.resolve(sendingRequest).then(finish, finish);
       } catch {
         // The parent owns delivery errors; never lose a draft to a synchronous refusal.
@@ -458,7 +475,7 @@ export function Composer({
                 />
               </span>
             )}
-            {settings?.(statusSlot)}
+            {settings?.(statusSlot, registerBeforeSend)}
             {steering && onSteeringModeChange !== undefined ? (
               <SteeringModePicker value={steeringMode} onChange={onSteeringModeChange} />
             ) : null}

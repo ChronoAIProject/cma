@@ -237,16 +237,17 @@ it('places settings inside the composer box and preserves draft and busy-turn ap
   const slider = screen.getByRole('slider', { name: 'Reasoning effort' });
   await actor.keyboard('{ArrowLeft}');
   expect(slider).toHaveAttribute('aria-valuetext', 'Medium');
-  expect(screen.getByRole('button', { name: 'Apply settings' })).toBeDisabled();
+  expect(screen.queryByRole('button', { name: 'Apply settings' })).toBeNull();
   expect(
     screen.getByText('Settings can be changed after the current turn finishes.'),
   ).toBeVisible();
-  expect(form).toContainElement(screen.getByRole('button', { name: 'Apply settings' }));
-  expect(controls).not.toContainElement(screen.getByRole('button', { name: 'Apply settings' }));
+  expect(form).toContainElement(
+    screen.getByText('Settings can be changed after the current turn finishes.'),
+  );
   expect(update).not.toHaveBeenCalled();
   view.rerender(draw(false));
   expect(chip).toHaveTextContent('GPT-6 Medium');
-  await actor.click(screen.getByRole('button', { name: 'Apply settings' }));
+  await waitFor(() => expect(update).toHaveBeenCalledOnce());
   expect(update).toHaveBeenCalledWith(
     'agt_1',
     { ...defaults, reasoning_effort: 'medium' },

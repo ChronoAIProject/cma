@@ -455,8 +455,9 @@ export function SharedAgent({
           <Composer
             settings={
               can('operate_agent')
-                ? (statusSlot) => (
+                ? (statusSlot, beforeSend) => (
                     <SessionSettings
+                      beforeSend={beforeSend}
                       statusSlot={statusSlot}
                       usage={composerUsage(conversation)}
                       agentId={agentId}
