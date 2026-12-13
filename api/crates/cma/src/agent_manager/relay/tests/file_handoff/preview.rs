@@ -33,9 +33,14 @@ async fn get_file(client: reqwest::Client, url: String, cap: u64) -> (StatusCode
     (status, start.elapsed().as_millis())
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI disposable replica set"]
-async fn relayed_previews_survive_two_held_bulk_reads_and_a_hundred_simultaneous_readers() {
+fn relayed_previews_survive_two_held_bulk_reads_and_a_hundred_simultaneous_readers() {
+    // Both HTTP servers poll the full authorization chain on AM-sized workers.
+    crate::startup::runtime().block_on(run_previews());
+}
+
+async fn run_previews() {
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
     let admin = Client::with_uri_str(&uri).await.unwrap();
     let name = format!("cma_preview_{}", uuid::Uuid::new_v4().simple());
