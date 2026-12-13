@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { LocalStartup, localTime } from './agent-startup-fixtures';
+import { expectRepositoryTooltip, expectTaskToolbarFits } from './helpers/task-toolbar';
 async function settle(page: Page, width: number) {
   const right = () =>
     page.locator('.frame__center').evaluate((node) => node.getBoundingClientRect().right);
@@ -30,51 +31,6 @@ async function admitTasks(page: Page, desktop: boolean) {
       },
     }),
   );
-}
-
-async function expectMobileToolbarFits(page: Page, minimumControls = 3) {
-  const footer = page.locator('.task-home__footer');
-  const controls = footer.getByRole('button');
-  expect(await controls.count()).toBeGreaterThanOrEqual(minimumControls);
-  for (const control of await controls.all()) {
-    await control.scrollIntoViewIfNeeded();
-    await expect(control).toBeInViewport({ ratio: 1 });
-    if (await control.isEnabled()) await control.click({ trial: true, timeout: 3000 });
-  }
-  const geometry = await footer.evaluate((node) => {
-    const rect = (element: Element): DOMRectReadOnly => element.getBoundingClientRect().toJSON();
-    return {
-      footer: rect(node),
-      composer: rect(node.closest('.task-home__composer')!),
-      buttons: [...node.querySelectorAll('button')].map((button) => ({
-        name: button.getAttribute('aria-label') ?? button.textContent ?? 'Toolbar control',
-        container: rect(button.closest('.task-home__repo-details') ?? node),
-        ...rect(button),
-      })),
-    };
-  });
-  for (const [index, button] of geometry.buttons.entries()) {
-    expect(button.width, button.name).toBeGreaterThanOrEqual(44);
-    expect(button.height, button.name).toBeGreaterThanOrEqual(44);
-    for (const container of [button.container, geometry.footer, geometry.composer]) {
-      expect(button.left, button.name).toBeGreaterThanOrEqual(container.left);
-      expect(button.right, button.name).toBeLessThanOrEqual(container.right);
-      expect(button.top, button.name).toBeGreaterThanOrEqual(container.top);
-      expect(button.bottom, button.name).toBeLessThanOrEqual(container.bottom);
-    }
-    for (const other of geometry.buttons.slice(index + 1)) {
-      expect(
-        button.right <= other.left ||
-          other.right <= button.left ||
-          button.bottom <= other.top ||
-          other.bottom <= button.top,
-        `${button.name} must not overlap ${other.name}`,
-      ).toBe(true);
-    }
-  }
-  expect(await footer.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  return geometry;
 }
 
 for (const theme of ['light', 'dark'] as const) {
@@ -196,8 +152,7 @@ for (const theme of ['light', 'dark'] as const) {
         const start = await composer.getByRole('button', { name: 'Start task' }).boundingBox();
         expect(repo!.y).toBe(cloud!.y);
         expect(start).toMatchObject({ y: cloud!.y, width: 44, height: 44 });
-        expect(model!.y).toBeGreaterThanOrEqual(start!.y);
-        expect(model!.y + model!.height).toBeLessThanOrEqual(start!.y + start!.height);
+        expect(model!.y + model!.height).toBeLessThanOrEqual(start!.y);
         await expect(composer.getByRole('textbox', { name: 'Your task' })).toHaveAttribute(
           'aria-keyshortcuts',
           /^(Meta|Control)\+Enter$/,
@@ -327,7 +282,7 @@ for (const theme of ['light', 'dark'] as const) {
 }
 
 for (const theme of ['light', 'dark'] as const) {
-  for (const width of [320, 360, 390]) {
+  for (const width of [320, 360, 390, 1440]) {
     test(`LOCAL task toolbar fits ${width}px with and without a repository${theme === 'dark' ? ' dark' : ''}`, async ({
       page,
       baseURL,
@@ -346,8 +301,10 @@ for (const theme of ['light', 'dark'] as const) {
       await task.fill(draft);
       await expect(add).toBeEnabled();
       await expect(page.locator('.task-home__divider')).toBeVisible();
-      const fits = async (state: string) => {
-        const geometry = await expectMobileToolbarFits(page);
+      const repoName = 'owner/repository-with-a-long-name';
+      const repoRef = 'feature/a-long-branch-name';
+      const fits = async (state: string, minimum = 3) => {
+        const geometry = await expectTaskToolbarFits(page, minimum);
         await info.attach(`${state}-geometry`, {
           body: JSON.stringify(geometry, null, 2),
           contentType: 'application/json',
@@ -355,8 +312,16 @@ for (const theme of ['light', 'dark'] as const) {
         await page.screenshot({ path: info.outputPath(`${theme}-${width}-${state}.png`) });
         await expect(task).toHaveValue(draft);
         await expect(start).toBeEnabled();
+        return [geometry.composer, geometry.model, geometry.help].map(
+          ({ x, y, width, height }) => ({
+            x,
+            y: y + geometry.scrollTop,
+            width,
+            height,
+          }),
+        );
       };
-      await fits('without-repository');
+      const before = await fits('without-repository');
       await task.focus();
       await page.keyboard.press('Tab');
       await expect(cloud).toBeFocused();
@@ -379,19 +344,27 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(add).toBeFocused();
       await add.press('Enter');
       const dialog = page.getByRole('dialog', { name: 'Add git repo' });
-      await dialog.getByLabel('GitHub repository').fill('owner/repository-with-a-long-name');
-      await dialog.getByLabel('Repository ref').fill('feature/a-long-branch-name');
+      await dialog.getByLabel('GitHub repository').fill(repoName);
+      await dialog.getByLabel('Repository ref').fill(repoRef);
       await dialog.getByLabel('Repository ref').press('Enter');
       await expect(dialog).toHaveCount(0);
       await expect(page.locator('.task-home__divider')).toBeHidden();
-      await expect(
-        page.getByRole('button', { name: 'owner/repository-with-a-long-name' }),
-      ).toBeFocused();
-      await fits('with-repository');
+      const edit = page.getByRole('button', { name: repoName, exact: true });
+      await expect(edit).toBeFocused();
+      expect(await fits('with-repository', 4)).toEqual(before);
+      await expectRepositoryTooltip(page, repoName, repoRef);
+      await edit.press('Enter');
+      await expect(dialog.getByLabel('GitHub repository')).toHaveValue(
+        `https://github.com/${repoName}`,
+      );
+      await expect(dialog.getByLabel('Repository ref')).toHaveValue(repoRef);
+      await page.keyboard.press('Escape');
+      await expect(edit).toBeFocused();
       await page.keyboard.press('Tab');
       const remove = page.getByRole('button', { name: 'Remove repository' });
       await expect(remove).toBeFocused();
       await expect(remove).not.toHaveCSS('box-shadow', 'none');
+      expect(await fits('attached-remove-focus', 4)).toEqual(before);
       await page.keyboard.press('Tab');
       await expect(start).toBeFocused();
       await page.keyboard.press('Shift+Tab');
@@ -399,14 +372,14 @@ for (const theme of ['light', 'dark'] as const) {
       await remove.press('Enter');
       await expect(add).toBeFocused();
       await expect(page.locator('.task-home__divider')).toBeVisible();
-      await fits('removed-repository');
+      expect(await fits('removed-repository')).toEqual(before);
       await page.route('**/openapi.json', (route) => route.fulfill({ json: {} }));
       await page.reload();
       await settle(page, width);
       await expect(add).toHaveCount(0);
       await expect(page.getByRole('button', { name: 'Templates', exact: true })).toHaveCount(0);
       await expect(cloud).toHaveText('Cloud computer');
-      expect((await expectMobileToolbarFits(page, 2)).footer.height).toBe(44);
+      expect((await expectTaskToolbarFits(page, 2)).footer.height).toBe(width === 1440 ? 40 : 44);
       expect(boundary.writes).toEqual([]);
       expect(boundary.errors).toEqual([]);
     });

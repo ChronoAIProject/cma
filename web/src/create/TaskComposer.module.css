@@ -12,9 +12,23 @@
   font: var(--dsw-font-xs-13);
 }
 
+.composerModel {
+  display: block;
+}
+
+.composer,
+.composerPanel,
 .composerFooter,
 .composerRepo,
 .composerRepoDetails {
+  min-inline-size: 0;
+}
+
+.composerFooter,
+.composerRepo,
+.composerRepoDetails,
+.composerSubmit,
+.composerRepoRef {
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -23,6 +37,11 @@
 .composerFooter {
   flex-wrap: wrap;
   min-height: 40px;
+}
+
+.composerSubmit {
+  flex: none;
+  margin-inline-start: auto;
 }
 
 button.composerTool {
@@ -34,37 +53,98 @@ button.composerTool {
   color: var(--dsw-specific-task-primary);
 }
 
-.composerRepo[data-retained] {
-  display: contents;
+.composerRepoRef {
+  max-inline-size: 160px;
 }
 
-.composerRepo[data-retained] > .composerRepoDetails {
-  display: block;
-  order: -1;
-  flex: 0 0 100%;
+button.composerRepoName {
+  height: 36px;
+  gap: var(--space-2);
+  padding: 0;
+  min-inline-size: 0;
+}
+
+.composerRepoValue {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composerRepoReason {
+  margin: 0;
   overflow-wrap: anywhere;
-  font: var(--dsw-font-xs-13);
 }
 
-.composerRepo[data-retained] .composerRepoRef {
-  display: block;
-  max-width: none;
-  white-space: normal;
+.composerRepoReason p {
+  margin: 0;
+}
+
+button.composerRemove {
+  flex: none;
+  height: 36px;
+  border-radius: 50%;
+}
+
+.composerRepoTooltip {
+  position: fixed;
+  z-index: 1100;
+  inline-size: max-content;
+  max-inline-size: min(320px, calc(100vw - 24px));
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: var(--dsw-alias-bg-layer-2);
+  border: 1px solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-xs-13);
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 601px) {
+  [data-overview] .composerFooter > .composerRepo {
+    max-inline-size: 50%;
+  }
 }
 
 @media (max-width: 600px) {
+  [data-overview] .composerModel {
+    padding-inline: 8px;
+  }
+  [data-overview] .composerFooter {
+    flex-wrap: nowrap;
+    gap: var(--space-1);
+    min-block-size: 44px;
+  }
+  [data-overview] .composerFooter > * {
+    flex-shrink: 0;
+  }
   [data-overview] .composerFooter .composerTool {
     padding-inline: 8px;
   }
   .composerRunTarget[data-compact] > :not(:first-child) {
     display: none;
   }
-  .composerFooter[data-repository-controls] .composerRepo {
-    display: contents;
+  [data-overview] .composerFooter > .composerRepo,
+  [data-overview] .composerRepo > .composerRepoDetails {
+    flex: 1 1 0;
+    gap: var(--space-1);
   }
-  .composerFooter[data-repository-controls] .composerRepoDetails {
-    order: -1;
-    flex: 0 0 100%;
+  [data-overview] .composerFooter > .composerRepo {
+    padding-inline: 0;
+  }
+  [data-overview] .composerRepoDetails > .composerRepoName {
+    flex: 0 1 auto;
+    min-inline-size: 68px;
+    max-inline-size: 180px;
+    gap: var(--space-1);
+  }
+  [data-overview] .composerRepoDetails > .composerRepoRef {
+    flex: 1 0 52px;
+    min-inline-size: 52px;
+    max-inline-size: 180px;
+    gap: var(--space-1);
   }
 }
 

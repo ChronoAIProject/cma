@@ -10,6 +10,7 @@ import { DocsLink } from '../services/DocsLink';
 import { TaskCrew } from './TaskCrew';
 import { selectTaskHomePresentation } from './taskHomePresentation';
 import { HomeRuntimeAttention } from './HomeRuntimeAttention';
+import styles from './TaskHome.module.css';
 
 function revealTaskComposer({ target }: FocusEvent<HTMLElement>) {
   if (target instanceof HTMLTextAreaElement)
@@ -114,7 +115,7 @@ export function TaskHomeLayout({
           environment.
         </p>
       ) : null}
-      <div className="task-home__content">{children}</div>
+      <div className={`task-home__content ${styles.content}`}>{children}</div>
       {personalOverview && !first ? (
         <TaskCrew
           navigation={navigation}

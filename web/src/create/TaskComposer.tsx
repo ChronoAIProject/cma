@@ -33,6 +33,7 @@ export function TaskComposer({
   onClearTemplate,
   capacity,
   repositoryControls,
+  repositoryNotice,
   children,
 }: {
   readonly text: string;
@@ -47,6 +48,7 @@ export function TaskComposer({
   readonly onClearTemplate?: () => void;
   readonly capacity?: ReactNode;
   readonly repositoryControls: boolean;
+  readonly repositoryNotice?: ReactNode;
   readonly children: ReactNode;
 }) {
   const modifier = /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘' : 'Ctrl';
@@ -59,8 +61,8 @@ export function TaskComposer({
     return () => onComposerReady(null);
   }, [input, onComposerReady, template]);
   return (
-    <div className="task-home__composer">
-      <div className="task-home__panel">
+    <div className={`task-home__composer ${styles.composer}`}>
+      <div className={`task-home__panel ${styles.composerPanel}`}>
         {template ? (
           <div className="task-home__preview">
             <h2 id={previewId}>Task preview · read-only</h2>
@@ -89,33 +91,36 @@ export function TaskComposer({
           />
         )}
         {capacity}
+        {repositoryNotice}
+        <span className={`task-home__model ${styles.composerModel}`}>Default model</span>
         <div
           className={`task-home__footer ${styles.composerFooter}`}
           data-repository-controls={repositoryControls || undefined}
         >
           {children}
-          <span className={`task-home__model ${styles.composerModel}`}>Default model</span>
           {template && onClearTemplate ? (
             <Button variant="ghost" placement="task-home__write" onClick={onClearTemplate}>
               Write a task without a template
             </Button>
           ) : null}
-          {!template || canSubmit ? (
-            <span className={`task-home__shortcut ${styles.composerShortcut}`}>
-              {modifier} ↵ to run
-            </span>
-          ) : null}
-          <Button
-            type="submit"
-            variant="primary"
-            placement="task-home__send"
-            aria-label="Start task"
-            aria-keyshortcuts={template && canSubmit ? shortcut : undefined}
-            icon={<IconArrowUpOutline16 />}
-            disabled={!canSubmit}
-          >
-            {template ? 'Start task' : undefined}
-          </Button>
+          <div className={styles.composerSubmit}>
+            {!template || canSubmit ? (
+              <span className={`task-home__shortcut ${styles.composerShortcut}`}>
+                {modifier} ↵ to run
+              </span>
+            ) : null}
+            <Button
+              type="submit"
+              variant="primary"
+              placement="task-home__send"
+              aria-label="Start task"
+              aria-keyshortcuts={template && canSubmit ? shortcut : undefined}
+              icon={<IconArrowUpOutline16 />}
+              disabled={!canSubmit}
+            >
+              {template ? 'Start task' : undefined}
+            </Button>
+          </div>
         </div>
       </div>
     </div>

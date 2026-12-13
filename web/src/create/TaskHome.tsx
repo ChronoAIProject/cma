@@ -19,7 +19,7 @@ import { TaskHomeLayout } from './TaskHomeLayout';
 import { TaskTemplatePanel } from './TaskTemplatePanel';
 import { TaskComposer, TaskComposerLoading } from './TaskComposer';
 import { RunTargetMenu } from './RunTargetMenu';
-import { RepositoryChip } from './RepositoryChip';
+import { useRepositoryControls } from './RepositoryChip';
 import { RepositoryPreparationHelp } from './RepositoryPreparationHelp';
 import { TaskTemplates } from './TaskTemplates';
 import { selectTaskHomePresentation } from './taskHomePresentation';
@@ -121,6 +121,16 @@ function TaskHomeContent({
   const contextual = Boolean(workspaceId || sandboxId);
   const retainedRepository = Boolean(draft.repositoryUrl || draft.repositoryRef);
   const showRepository = retainedRepository || contextual || repositorySupported !== false;
+  const repository = useRepositoryControls({
+    visible: showRepository,
+    contextual,
+    repositorySupported,
+    url: draft.repositoryUrl,
+    reference: draft.repositoryRef,
+    onChange: draft.changeRepository,
+    onRemoveFocus: () =>
+      (input.current ?? form.current?.querySelector<HTMLElement>('[data-task-preview]'))?.focus(),
+  });
   const contextLabel = workspaceId
     ? `Workspace ${workspaceLabel?.trim() || workspaceId}`
     : `Sandbox ${sandboxId}`;
@@ -300,6 +310,7 @@ function TaskHomeContent({
             <TaskComposer
               text={submission.text}
               repositoryControls={showRepository}
+              repositoryNotice={repository.notice}
               template={Boolean(draft.template)}
               invalid={Boolean(draft.template && submission.issue)}
               input={input}
@@ -340,34 +351,7 @@ function TaskHomeContent({
                 compact={showRepository}
                 onMachineChange={draft.changeMachineIncluded}
               />
-              {showRepository ? (
-                <>
-                  {retainedRepository ? null : (
-                    <span className="task-home__divider" aria-hidden="true" />
-                  )}
-                  <RepositoryChip
-                    url={draft.repositoryUrl}
-                    reference={draft.repositoryRef}
-                    onChange={draft.changeRepository}
-                    onRemoveFocus={() =>
-                      (
-                        input.current ??
-                        form.current?.querySelector<HTMLElement>('[data-task-preview]')
-                      )?.focus()
-                    }
-                    checking={!contextual && repositorySupported === undefined}
-                    unavailableReason={
-                      contextual
-                        ? 'Repository context is inherited. Start from Home to choose another repository.'
-                        : repositorySupported === undefined
-                          ? 'Checking repository support…'
-                          : repositorySupported === false
-                            ? 'Repository tasks are unavailable on this service.'
-                            : undefined
-                    }
-                  />
-                </>
-              ) : null}
+              {repository.controls}
             </TaskComposer>
           </TaskTemplatePanel>
         </form>
