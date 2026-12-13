@@ -30,7 +30,7 @@ async fn native_prepared_guidance_home_survives_owned_replay_without_identity_co
             runtime_adapter.as_ref(),
             "test",
             &prepared,
-            &home_tests::home_policy(),
+            &prepared_home_policy(),
         )
         .await
         .unwrap();
