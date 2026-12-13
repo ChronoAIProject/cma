@@ -155,8 +155,8 @@ pub(super) async fn serve_watch(
     }
 
     if send_initial_events && field_selector.is_none() && path.ends_with("/pods") {
-        let (rows, version) = {
-            let state = state.lock().unwrap();
+        let (rows, version, gate) = {
+            let mut state = state.lock().unwrap();
             let prefix = format!("{path}/");
             let rows = state
                 .rows
@@ -164,8 +164,19 @@ pub(super) async fn serve_watch(
                 .filter(|(key, _)| key.starts_with(&prefix))
                 .map(|(_, row)| row.clone())
                 .collect::<Vec<_>>();
-            (rows, state.version_string())
+            (
+                rows,
+                state.version_string(),
+                state.take_gate(&format!("WATCH {path}")),
+            )
         };
+        if let Some(gate) = gate {
+            gate.entered.notify_one();
+            gate.release.notified().await;
+            if gate.disconnect.load(std::sync::atomic::Ordering::SeqCst) {
+                return;
+            }
+        }
         for row in rows {
             if write_json_chunk(&mut socket, &json!({"type":"ADDED","object":row}))
                 .await
