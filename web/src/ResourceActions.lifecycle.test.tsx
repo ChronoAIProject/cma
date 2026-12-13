@@ -1,6 +1,9 @@
+import { coalesceDetailReads } from './api/detailReads';
+import { deferred } from './data/testing/deferred.test-support';
 import { ToastRegion } from './ui/ToastRegion';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { useDeletionNoticeReconciliation } from './useDeletionNoticeReconciliation';
 import { useResourceActions } from './ResourceActions';
 import { agentClient } from './test/agent';
 import { sandboxFixture } from './test/hierarchy';
@@ -378,3 +381,95 @@ it('notifies the exact target on acceptance and completion, but not a failed com
     [{ kind: 'pause_sandbox', sandboxId: 'first' }],
   ]);
 });
+
+it.each(['Pause', 'Resume'] as const)(
+  'shares one fresh read after %s acceptance and ignores the late pre-action detail',
+  async (label) => {
+    vi.spyOn(connectionClient, 'check').mockResolvedValue(readyConnections());
+    const old = deferred<ReturnType<typeof sandboxFixture>>();
+    const fresh = deferred<ReturnType<typeof sandboxFixture>>();
+    const sibling = deferred<ReturnType<typeof sandboxFixture>>();
+    const accept = deferred<void>();
+    const readTarget = vi.fn().mockReturnValueOnce(old.promise).mockReturnValueOnce(fresh.promise);
+    const readSandbox = vi.fn((id: string) => (id === 'first' ? readTarget() : sibling.promise));
+    const scope = coalesceDetailReads(
+      agentClient({
+        readSandbox,
+        pauseSandbox: () => accept.promise,
+        reviveSandbox: () => accept.promise,
+      }),
+    );
+    render(<Actions client={scope.client} />);
+    const before = scope.client.readSandbox('first').catch((reason: unknown) => reason);
+    const otherPage = scope.client.readSandbox('second');
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: label + ' first' })));
+    expect(readTarget).toHaveBeenCalledOnce();
+    await act(async () => accept.resolve());
+    expect(readTarget).toHaveBeenCalledTimes(2);
+    expect(await before).toMatchObject({ name: 'AbortError' });
+    const page = scope.client.readSandbox('first');
+    const navigation = scope.client.readSandbox('first');
+    const otherNavigation = scope.client.readSandbox('second');
+    const prior = { ...sandboxFixture(label === 'Pause' ? 'active' : 'paused'), id: 'first' };
+    const terminal = { ...sandboxFixture(label === 'Pause' ? 'paused' : 'active'), id: 'first' };
+    await act(async () => old.resolve(prior));
+    expect(screen.getByRole('status')).toHaveTextContent('request accepted');
+    await act(async () => fresh.resolve(terminal));
+    expect(await Promise.all([page, navigation])).toEqual([terminal, terminal]);
+    expect(screen.getByRole('status')).toHaveTextContent(
+      label === 'Pause' ? 'Sandbox paused.' : 'Sandbox resumed.',
+    );
+    sibling.resolve({ ...sandboxFixture(), id: 'second' });
+    await Promise.all([otherPage, otherNavigation]);
+    expect(readSandbox.mock.calls.map(([id]) => id)).toEqual(['first', 'second', 'first']);
+    scope.dispose();
+  },
+);
+
+it.each(['viewer', 'epoch'] as const)(
+  'keeps pending detail and a late Pause receipt within their original %s',
+  async (boundary) => {
+    const accept = deferred<void>();
+    const old = deferred<ReturnType<typeof sandboxFixture>>();
+    const fresh = deferred<ReturnType<typeof sandboxFixture>>();
+    const readSandbox = vi.fn().mockReturnValueOnce(old.promise).mockReturnValueOnce(fresh.promise);
+    const source = agentClient({ readSandbox, pauseSandbox: () => accept.promise });
+    const view = renderHook(
+      ({ viewer, epoch }) => {
+        const { client } = useDeletionNoticeReconciliation(source, viewer, epoch, true);
+        const actions = useResourceActions(
+          client,
+          vi.fn(),
+          undefined,
+          viewer,
+          undefined,
+          true,
+          undefined,
+          undefined,
+          undefined,
+          epoch,
+        );
+        return { client, actions };
+      },
+      { initialProps: { viewer: 'first-owner', epoch: 1 } },
+    );
+    const before = view.result.current.client
+      .readSandbox('sandbox')
+      .catch((reason: unknown) => reason);
+    act(() => view.result.current.actions.select({ kind: 'pause_sandbox', sandboxId: 'sandbox' }));
+    view.rerender({
+      viewer: boundary === 'viewer' ? 'next-owner' : 'first-owner',
+      epoch: boundary === 'epoch' ? 2 : 1,
+    });
+    const after = view.result.current.client.readSandbox('sandbox');
+    expect(readSandbox).toHaveBeenCalledTimes(2);
+    await act(async () => accept.resolve());
+    const sibling = view.result.current.client.readSandbox('sandbox');
+    expect(readSandbox).toHaveBeenCalledTimes(2);
+    old.resolve({ ...sandboxFixture('active'), id: 'sandbox' });
+    await before;
+    const next = { ...sandboxFixture('paused'), id: 'sandbox' };
+    fresh.resolve(next);
+    expect(await Promise.all([after, sibling])).toEqual([next, next]);
+  },
+);
