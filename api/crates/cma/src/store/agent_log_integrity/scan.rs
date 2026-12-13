@@ -365,8 +365,10 @@ where
             })
             .map_err(TransactionLogError::Domain)?;
         visit(entry).map_err(TransactionLogError::Domain)?;
-        head_hash = hash_raw(raw.as_bytes());
         entry_count = expected.unwrap_or_default();
+        if entry_count == last_seq {
+            head_hash = hash_raw(raw.as_bytes());
+        }
         Ok(())
     };
     // Both paths observe initial-find suspension, but only cursor advancement

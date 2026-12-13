@@ -13,6 +13,58 @@ fn entry(seq: u64) -> RawDocumentBuf {
     .unwrap()
 }
 
+tokio::task_local! { pub(super) static HASH_CALLS: std::cell::Cell<usize>; }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn complete_scan_hashes_only_the_exact_tail_and_visits_every_row() {
+    let client = mongodb::Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+        .await
+        .unwrap();
+    let db = client.database(&format!("cma_scan_tail_{}", uuid::Uuid::new_v4().simple()));
+    let rows = db.collection::<RawDocumentBuf>("agent_log");
+    let agent = AgentId("agt_capacity".into());
+    let mut session = client.start_session().await.unwrap();
+    let mut bytes = 0;
+    let mut expected_tail = [0; HASH_BYTES];
+    for head in 0..=3 {
+        if head > 0 {
+            let row = entry(head);
+            bytes += row.as_bytes().len();
+            expected_tail = hash_raw(row.as_bytes());
+            rows.insert_one(row).await.unwrap();
+        }
+        for raw_batches in [false, true] {
+            let mut visited = Vec::new();
+            let summary = HASH_CALLS
+                .scope(std::cell::Cell::new(0), async {
+                    let summary = scan_collection(
+                        ScanCaller::Other,
+                        &rows.clone_with_type::<Document>(),
+                        &agent,
+                        head,
+                        &mut session,
+                        ScanOptions::default().with_raw_batches(raw_batches),
+                        |entry| {
+                            visited.push(entry.seq);
+                            Ok(())
+                        },
+                    )
+                    .await
+                    .unwrap();
+                    assert_eq!(HASH_CALLS.with(|count| count.get()), usize::from(head > 0));
+                    summary
+                })
+                .await;
+            assert_eq!(visited, (1..=head).collect::<Vec<_>>());
+            assert_eq!(summary.entry_count, head);
+            assert_eq!(summary.encoded_bytes, bytes);
+            assert_eq!(summary.head_hash, expected_tail);
+        }
+    }
+    db.drop().await.unwrap();
+}
+
 #[test]
 fn normal_and_terminal_agent_log_capacity_are_distinct_and_bounded() {
     assert!(capacity_allows(
