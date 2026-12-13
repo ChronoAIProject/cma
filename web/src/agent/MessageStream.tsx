@@ -22,7 +22,7 @@ import { Button } from '../ui/Button';
 import { MessageMediaContext, type MessageMediaAccess } from './mediaSources';
 import { AnswerDeliveryContext, type AnswerDeliveryAccess } from './answerDeliveries';
 import { ConversationEmpty } from './ConversationEmpty';
-import type { ResourceStatus } from '../character/status';
+import type { ResourceStatus } from '../vocabulary/status';
 import { messageStreamKey } from './streamTimeline';
 import { acceptanceForTurn } from './taskAcceptance';
 import { currentExternalApproval } from './externalApproval';
