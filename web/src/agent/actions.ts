@@ -400,7 +400,8 @@ export function useAgentActions({
         const current = stateRef.current;
         const turnControl =
           name === 'interrupt' && current.status === 'ready' && current.v2 !== undefined;
-        if (turnControl)
+        if (turnControl) {
+          setInitialSend(current.conversation.responseBinding);
           await submitV2Control(
             current.v2,
             current.conversation.responseBinding,
@@ -408,7 +409,7 @@ export function useAgentActions({
             runId(),
             controller.signal,
           );
-        else {
+        } else {
           const session = current.status === 'ready' ? current.v2 : undefined;
           await session?.authorize(controller.signal);
           await operation(agentId, keys.for(scope), controller.signal);
@@ -426,6 +427,7 @@ export function useAgentActions({
         if (actionAbortRef.current === controller) {
           actionAbortRef.current = undefined;
           actionKindRef.current = undefined;
+          setInitialSend(undefined);
           setPending(undefined);
           setRequestRevision((value) => value + 1);
           if (name === 'interrupt' && v2 === undefined) setReplayRevision((value) => value + 1);

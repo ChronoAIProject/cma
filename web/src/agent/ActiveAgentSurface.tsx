@@ -180,7 +180,7 @@ export function ActiveAgentSurface({
   const stopAccepted = controller.stopRequest === 'stopping' && !!controller.stopPresentation;
   const steeringMode = running && !stopAccepted ? selectedMode : 'send';
   const stopping =
-    (controller.pending === 'interrupt' && !controller.stopRetryElsewhere) ||
+    (state.v2 === undefined && controller.pending === 'interrupt') ||
     controller.stopRequest === 'stopping';
   const starting = controller.pending === 'send' && !running;
   const historyIncomplete = state.historyLoading === true || state.historyUnavailable === true;

@@ -1,5 +1,5 @@
 import '../../test/connectedAccounts';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { AgentSurface } from '../AgentSurface';
 import { useAgentController } from '../controller';
@@ -149,6 +149,36 @@ it.each(['replay first', 'receipt first', 'backoff'] as const)(
     view.unmount();
   },
 );
+
+it('keeps a pending Stop on its original reply when a new turn starts before the receipt', async () => {
+  const { h, target, mount } = fixture(1);
+  const response = deferred<Response>();
+  h.control.mockReturnValueOnce(response.promise);
+  const view = mount();
+  await clickStop(h);
+  const banner = within(screen.getByRole('banner'));
+  expect(banner.getByText('Stopping')).toBeVisible();
+  const [responseId, request] = h.control.mock.calls[0]!;
+  expect(responseId).toBe(target.response_id);
+  const body = JSON.parse(String(request!.body));
+  expect(body).toMatchObject({ turn_sequence: 1, command: { type: 'cancel' } });
+  await act(async () => {
+    h.durable(2, { type: 'turn_completed', turn_sequence: 1 });
+    h.durable(
+      3,
+      { type: 'turn_started', turn_sequence: 3 },
+      { turn_sequence: 3, response_id: 'resp_next', command_id: 'cmd_next' },
+    );
+  });
+  expect(banner.getByText('Working')).toBeVisible();
+  expect(status('Stopping…')).toHaveLength(0);
+  await act(async () => response.resolve(json(controlReceipt(responseId, body), 202)));
+  expect(banner.getByText('Working')).toBeVisible();
+  expect(h.control).toHaveBeenCalledOnce();
+  expect(h.interrupt).not.toHaveBeenCalled();
+  expect(h.post).not.toHaveBeenCalled();
+  view.unmount();
+});
 
 it.each(['admitted', 'unknown'] as const)(
   'checks a restored Stop receipt without resubmitting before offering recovery (%s)',

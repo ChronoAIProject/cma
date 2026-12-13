@@ -136,7 +136,6 @@ export function useStopObservation(
       stopPresentation,
       stopRetry,
       checkingStopReceipt,
-      stopRetryElsewhere: retry !== undefined && retry.key !== pendingStopKey,
     },
     stop,
   };

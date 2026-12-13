@@ -462,9 +462,10 @@ export function useAgentController(
     pending,
     initialSendPending: pending === 'send' && initialSend === 'send',
     stopRequest:
-      pending === 'send' &&
+      (pending === 'send' || pending === 'interrupt') &&
       typeof initialSend === 'object' &&
       initialSend.responseId === responseTarget?.responseId &&
+      initialSend.commandId === responseTarget.commandId &&
       initialSend.turnSequence === responseTarget.turnSequence
         ? 'stopping'
         : controlStatus.stopRequest,
