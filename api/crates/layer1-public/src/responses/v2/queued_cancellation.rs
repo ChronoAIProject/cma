@@ -130,8 +130,8 @@ pub(super) async fn submit(
     if submission.target.fingerprint(&submission.agent_id).is_err() {
         return error::invalid();
     }
-    match state
-        .commands
+    let commands = state.commands.for_submission();
+    let response = match commands
         .cancel_queued_response(
             &auth.context,
             credential.value(),
@@ -142,5 +142,6 @@ pub(super) async fn submit(
     {
         Ok(value) => Json(V2QueuedCancellation::from(value)).into_response(),
         Err(value) => error::cancellation(value),
-    }
+    };
+    super::error::submitted(response, &commands, false)
 }

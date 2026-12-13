@@ -295,6 +295,7 @@ struct FinalFenceAccess {
     app: String,
     barriers: Arc<Barriers>,
     reads: AtomicUsize,
+    after_write: Option<Arc<Commands>>,
     arm: Mutex<Option<(usize, i32, &'static [&'static str])>>,
 }
 
@@ -398,7 +399,14 @@ impl ResourceAccessStore for FinalFenceAccess {
         &self,
         target: &ResourceTarget,
     ) -> Result<ResourceAccessSnapshot, ResourceAccessStoreError> {
-        if self.reads.fetch_add(1, Ordering::SeqCst) + 1 == FINAL_FENCE_READ {
+        let read = self.reads.fetch_add(1, Ordering::SeqCst) + 1;
+        if self
+            .after_write
+            .as_ref()
+            .map_or(read == FINAL_FENCE_READ, |store| {
+                store.reserves.load(Ordering::SeqCst) != 0
+            })
+        {
             let failure = self.arm.lock().unwrap().take();
             if let Some((times, code, labels)) = failure {
                 self.barriers.armed.store(true, Ordering::SeqCst);
@@ -493,6 +501,7 @@ async fn final_revalidation_fence_barrier() {
         app: app.clone(),
         barriers: barriers.clone(),
         reads: AtomicUsize::new(0),
+        after_write: None,
         arm: Mutex::new(None),
     });
     let router = Box::pin(router_with_access(
@@ -584,4 +593,82 @@ async fn final_revalidation_fence_barrier() {
     admin.database(&name).drop().await.unwrap();
     client.shutdown().await;
     admin.shutdown().await;
+}
+
+#[test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
+fn keyless_response_acknowledges_its_committed_message_during_an_authority_read_outage() {
+    on_input_test_thread("keyless-response-receipt", keyless_receipt);
+}
+
+async fn keyless_receipt() {
+    use super::rest_receipt_recovery_tests::{owner_post, Authority};
+    use layer1_public::responses::v2::{router, ResponsesV2State};
+    use layer2_core::sandbox::AgentReadService;
+    use tower::ServiceExt;
+
+    let f = input_fixture("keyless_response").await;
+    let access = Arc::new(layer2_core::resource_access::ResourceAccessService::new(
+        Arc::new(FinalFenceAccess {
+            inner: f.store.clone(),
+            admin: f.admin.clone(),
+            app: f.app.clone(),
+            barriers: f.barriers.clone(),
+            reads: AtomicUsize::new(0),
+            after_write: Some(f.commands.clone()),
+            arm: Mutex::new(Some((20, 13, &[]))),
+        }),
+        Arc::new(Authority),
+    ));
+    let app = router(ResponsesV2State::new(
+        layer1_public::agent_page::AgentPageOrigin::new("https://cma.example").unwrap(),
+        AgentCommandService::new(f.commands.clone(), access.clone(), Arc::new(Authority)),
+        AgentReadService::new(
+            f.store.clone(),
+            Arc::new(crate::projections::UnavailableSandboxResources),
+        )
+        .with_resource_access(access),
+    ));
+    let mut req = owner_post(
+        &f.agent,
+        format!("/api/v2/agents/{}/responses", f.agent.id),
+        r#"{"input":"private fixture input","stream":true}"#,
+    );
+    req.headers_mut().remove("idempotency-key");
+    let response = app.oneshot(req).await.unwrap();
+    clear_failpoint(&f.admin).await;
+    let row = f
+        .store
+        .agent_commands
+        .find_one(doc! {})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(f.commands.reserves.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        f.store
+            .agent_commands
+            .count_documents(doc! {})
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(*f.barriers.failed.lock().unwrap(), [13]);
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()["x-cma-command-id"],
+        row.get_str("_id").unwrap()
+    );
+    assert_eq!(
+        response.headers()["x-cma-response-id"],
+        row.get_str("response_id").unwrap()
+    );
+    let bytes = axum::body::to_bytes(response.into_body(), 2048)
+        .await
+        .unwrap();
+    let body = std::str::from_utf8(&bytes).unwrap();
+    assert!(body.contains("response_observation_unavailable"));
+    assert!(!body.contains("private fixture input"));
+    assert!(!body.lines().any(|line| line.starts_with("id:")));
+    f.admin.database(&f.name).drop().await.unwrap();
 }

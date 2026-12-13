@@ -125,8 +125,8 @@ pub(super) async fn submit(
         Ok(control) => control,
         Err(response) => return *response,
     };
-    match state
-        .commands
+    let commands = state.commands.for_submission();
+    let response = match commands
         .interrupt_with_message(
             &auth.context,
             credential.value(),
@@ -151,5 +151,6 @@ pub(super) async fn submit(
             "The observed Agent runtime does not support interruption.", None,
         ),
         Err(layer2_core::sandbox::agent_io::TargetedControlError::Admission(value)) => controls::error::admission(value),
-    }
+    };
+    super::error::submitted(response, &commands, false)
 }

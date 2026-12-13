@@ -78,9 +78,20 @@ impl AgentCommandService {
                 }
             })
             .await;
+        let validated = || -> Result<_, TargetedControlError> {
+            let result = result??;
+            Ok(request.replay(result.record, Some(result.binding))?)
+        };
+        let result = validated();
+        if let Ok(control) = &result {
+            self.confirm_fresh_receipt(
+                &request.command.envelope.command_id,
+                &control.record,
+                request.command.authority_deadline,
+            );
+        }
         self.fence(&authorized, &resource, capability).await?;
-        let result = result??;
-        let result = request.replay(result.record, Some(result.binding))?;
+        let result = result?;
         self.notify_new_cancel(&request.command.envelope, &result.record)
             .await;
         Ok(TargetedControlStatusView::from_record(&result))

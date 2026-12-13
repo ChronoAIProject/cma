@@ -99,6 +99,28 @@ impl AgentCommandService {
                 ),
             )
             .await;
+        let validated = || -> Result<_, TargetedControlError> {
+            let pair = result???;
+            Ok(request.replay(pair.control, pair.message)?)
+        };
+        let result = validated();
+        if let Ok(pair) = &result {
+            if pair.message.receipt.envelope.command_id == request.message.envelope.command_id
+                && pair.message.receipt.response_id == request.message.response_id
+            {
+                self.confirm_fresh_receipt(
+                    &request.control.command.envelope.command_id,
+                    &pair.control.record,
+                    [
+                        request.control.command.authority_deadline,
+                        request.message.authority_deadline,
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .min(),
+                );
+            }
+        }
         // The pair has one commit and one target. Read its current policy
         // once, then check both permissions under their original deadlines.
         let operate = ResourceCapability::OperateAgent;
@@ -122,8 +144,7 @@ impl AgentCommandService {
             Ok::<_, CommandAdmissionError>(())
         })
         .await??;
-        let result = result???;
-        let result = request.replay(result.control, result.message)?;
+        let result = result?;
         self.notify_new_cancel(&request.control.command.envelope, &result.control.record)
             .await;
         Ok(result.into())

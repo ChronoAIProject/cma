@@ -257,6 +257,14 @@ impl CommandReservation {
         &self,
         current: AdmittedAgentCommand,
     ) -> Result<CommandReservationResult, CommandLedgerError> {
+        self.verify_replay(&current)?;
+        Ok(CommandReservationResult::Existing(Box::new(current)))
+    }
+
+    pub(super) fn verify_replay(
+        &self,
+        current: &AdmittedAgentCommand,
+    ) -> Result<(), CommandLedgerError> {
         current.validate()?;
         if current.scope() != self.scope() || current.key_sha256 != self.key_sha256 {
             return Err(CommandLedgerError::Corrupt);
@@ -269,7 +277,7 @@ impl CommandReservation {
         {
             return Err(CommandLedgerError::IdempotencyConflict);
         }
-        Ok(CommandReservationResult::Existing(Box::new(current)))
+        Ok(())
     }
 }
 

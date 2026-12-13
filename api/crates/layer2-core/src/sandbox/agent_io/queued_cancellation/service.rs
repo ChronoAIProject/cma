@@ -71,13 +71,23 @@ impl AgentCommandService {
                 self.cancel_with_projection_owner(agent, request.clone()),
             )
             .await;
-        self.fence(&authorized, &resource, capability).await?;
-        match result?? {
-            QueuedCancellationOutcome::NotAdmitted => Err(QueuedCancellationError::NotAdmitted),
-            QueuedCancellationOutcome::Applied(value) => {
-                let value = request.replay(value.record, Some(value.binding), value.response)?;
-                Ok(value.into())
+        let validated = || -> Result<_, QueuedCancellationError> {
+            match result?? {
+                QueuedCancellationOutcome::NotAdmitted => Err(QueuedCancellationError::NotAdmitted),
+                QueuedCancellationOutcome::Applied(value) => {
+                    Ok(request.replay(value.record, Some(value.binding), value.response)?)
+                }
             }
+        };
+        let result = validated();
+        if let Ok(value) = &result {
+            self.confirm_fresh_receipt(
+                &request.command.envelope.command_id,
+                &value.record,
+                request.command.authority_deadline,
+            );
         }
+        self.fence(&authorized, &resource, capability).await?;
+        Ok(result?.into())
     }
 }

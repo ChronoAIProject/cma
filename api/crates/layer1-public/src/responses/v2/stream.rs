@@ -367,6 +367,18 @@ pub(super) fn pagination_required() -> Response {
         "The complete response exceeds the result budget. Read its /output pages and /events replay; output was not truncated.")
 }
 
+pub(super) fn unavailable_after_admission(response_id: &str, command_id: &str) -> Response {
+    let evidence = Contract::new(ContractKind::ResponsesV2);
+    evidence.record(CloseReason::ServerError);
+    let body = stream::once(async {
+        Ok(sse(observation_error(
+            0,
+            "response_observation_unavailable",
+        )))
+    });
+    response(body, response_id, command_id, evidence)
+}
+
 pub(super) fn response(
     body: impl futures_util::Stream<Item = Result<Event, Infallible>> + Send + 'static,
     response_id: &str,

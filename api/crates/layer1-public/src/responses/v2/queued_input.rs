@@ -157,8 +157,8 @@ pub(super) async fn submit(
     if submission.target.fingerprint(&submission.agent_id).is_err() {
         return error::invalid();
     }
-    match state
-        .commands
+    let commands = state.commands.for_submission();
+    let response = match commands
         .edit_queued_input(
             &auth.context,
             credential.value(),
@@ -169,5 +169,6 @@ pub(super) async fn submit(
     {
         Ok(value) => Json(V2QueuedInput::from(value)).into_response(),
         Err(value) => error::edit(value),
-    }
+    };
+    super::error::submitted(response, &commands, false)
 }

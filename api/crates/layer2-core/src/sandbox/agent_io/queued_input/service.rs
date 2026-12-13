@@ -72,6 +72,21 @@ impl AgentCommandService {
             )
             .await
             .map_err(|_| CommandLedgerError::Unavailable)?;
+            let result = result.map(|outcome| {
+                outcome.and_then(|value| match value {
+                    QueuedInputOutcome::Applied(value) => {
+                        let confirmed =
+                            request.replay(value.record, Some(value.binding), value.response)?;
+                        self.confirm_fresh_receipt(
+                            &command.envelope.command_id,
+                            &confirmed.record,
+                            Some(attempt_deadline),
+                        );
+                        Ok(QueuedInputOutcome::Applied(Box::new(confirmed)))
+                    }
+                    other => Ok(other),
+                })
+            });
             tokio::time::timeout_at(
                 attempt_deadline,
                 self.fence(&authorized, &resource, capability),
@@ -93,9 +108,7 @@ impl AgentCommandService {
                     return Err(super::super::QueuedCancellationError::NotAdmitted);
                 }
                 QueuedInputOutcome::Applied(value) => {
-                    let value =
-                        request.replay(value.record, Some(value.binding), value.response)?;
-                    return Ok(value.into());
+                    return Ok((*value).into());
                 }
                 QueuedInputOutcome::StaleObservation => {
                     if attempt == QUEUED_EDIT_ATTEMPTS {

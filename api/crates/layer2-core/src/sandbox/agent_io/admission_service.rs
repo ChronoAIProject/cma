@@ -79,6 +79,7 @@ pub struct AgentCommandService {
     task_experience: Arc<crate::sandbox::task_experience::TaskExperiencePolicy>,
     ownership: Option<Arc<crate::agent_ownership::OwnershipCoordinator>>,
     cancel_wake: Option<Arc<tokio::sync::Notify>>,
+    fresh_receipt: Option<std::sync::OnceLock<(CommandReceiptView, Option<tokio::time::Instant>)>>,
     model_credit_required: bool,
     model_funding: Option<Arc<crate::sandbox::model_credit::AgentTurnFunding>>,
 }
@@ -96,9 +97,40 @@ impl AgentCommandService {
             task_experience: Default::default(),
             ownership: None,
             cancel_wake: None,
+            fresh_receipt: None,
             model_credit_required: false,
             model_funding: None,
         })
+    }
+
+    /// A submission handler owns this instance until it returns its headers.
+    pub fn for_submission(&self) -> Arc<Self> {
+        Arc::new(Self {
+            fresh_receipt: Some(Default::default()),
+            ..self.clone()
+        })
+    }
+
+    pub fn fresh_receipt(&self) -> Option<&CommandReceiptView> {
+        let (receipt, deadline) = self.fresh_receipt.as_ref()?.get()?;
+        deadline
+            .is_none_or(|end| tokio::time::Instant::now() < end)
+            .then_some(receipt)
+    }
+
+    pub(super) fn confirm_fresh_receipt(
+        &self,
+        expected_id: &AgentCommandId,
+        record: &AdmittedAgentCommand,
+        deadline: Option<tokio::time::Instant>,
+    ) {
+        let Some(slot) = &self.fresh_receipt else {
+            return;
+        };
+        // Each HTTP submission mints a command ID. Even exact key replay returns the old ID.
+        if expected_id == &record.receipt.envelope.command_id {
+            let _ = slot.set((CommandStatusView::from_record(record).receipt, deadline));
+        }
     }
 
     pub fn task_experience_policy(
@@ -342,6 +374,7 @@ impl AgentCommandService {
                         &target,
                         request,
                         model_credit::ReservationPolicy {
+                            submitted: &expected,
                             requires_funding,
                             may_refresh,
                             sandbox_fence,

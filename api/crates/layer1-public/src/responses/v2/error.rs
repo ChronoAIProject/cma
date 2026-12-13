@@ -229,9 +229,49 @@ async fn create_response_preserves_unavailable_sender_readback() {
     assert_eq!(problem["error"]["code"], "response_unavailable");
 }
 
+#[derive(Clone)]
+struct AuthorityStoreUnavailable;
+
+fn unavailable_authority() -> Response {
+    let mut response = unavailable();
+    response.extensions_mut().insert(AuthorityStoreUnavailable);
+    response
+}
+
+/// Preserve only the submitting request's verified receipt when reading the full
+/// reply failed. Denials, review holds and ambiguous writes never enter this path.
+pub(super) fn submitted(
+    response: Response,
+    commands: &layer2_core::sandbox::agent_io::AgentCommandService,
+    streaming: bool,
+) -> Response {
+    if response
+        .extensions()
+        .get::<AuthorityStoreUnavailable>()
+        .is_none()
+    {
+        return response;
+    }
+    let Some(receipt) = commands.fresh_receipt() else {
+        return response;
+    };
+    if streaming {
+        if let Some(id) = &receipt.response_id {
+            return super::stream::unavailable_after_admission(
+                &id.to_string(),
+                &receipt.command_id.to_string(),
+            );
+        }
+    }
+    crate::conversation::commands::receipt_headers(response, receipt)
+}
+
 pub(super) fn read(error: AgentReadError) -> Response {
     tracing::debug!(error = %error, "Responses v2 history read refused");
     match error {
+        AgentReadError::Access(ResourceAccessError::Store(
+            ResourceAccessStoreError::Unavailable,
+        )) => unavailable_authority(),
         AgentReadError::NotFound => missing(),
         AgentReadError::CommandOutputMismatch => super::review::conflict(),
         _ => unavailable(),
@@ -274,6 +314,7 @@ pub(super) fn admission(value: CommandAdmissionError) -> Response {
         );
     }
     match value {
+        CommandAdmissionError::Access(ResourceAccessError::Store(ResourceAccessStoreError::Unavailable)) => unavailable_authority(),
         CommandAdmissionError::Ledger(CommandLedgerError::SessionCapacityUnavailable)
         | CommandAdmissionError::Input(
             layer2_core::sandbox::AgentOperationError::SessionCapacityUnavailable,

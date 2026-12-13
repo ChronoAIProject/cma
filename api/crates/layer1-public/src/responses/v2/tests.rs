@@ -15,6 +15,8 @@ mod replay_tests;
 mod shared_tests;
 #[path = "submission_admission_tests.rs"]
 mod submission_admission_tests;
+#[path = "submission_receipt_tests.rs"]
+mod submission_receipt_tests;
 #[path = "submission_tests.rs"]
 mod submission_tests;
 

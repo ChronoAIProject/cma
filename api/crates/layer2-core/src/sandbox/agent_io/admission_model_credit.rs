@@ -13,6 +13,7 @@ pub(super) struct ModelCreditRefusal {
 pub(super) struct ReservationPolicy<'a> {
     pub(super) requires_funding: bool,
     pub(super) may_refresh: bool,
+    pub(super) submitted: &'a CommandReservation,
     pub(super) sandbox_fence: Option<u64>,
     pub(super) retained_append: Option<&'a crate::sandbox::Agent>,
 }
@@ -135,6 +136,13 @@ impl AgentCommandService {
             }
         }
         let key_sha256 = request.key_sha256.clone();
+        let submitted_ids = self.fresh_receipt.as_ref().map(|_| {
+            (
+                request.envelope.command_id.clone(),
+                request.response_id.clone(),
+                request.authority_deadline,
+            )
+        });
         let result = self
             .with_authority_bound(authorized, capability, async {
                 // During the store call a dropped future may hide a commit.
@@ -180,6 +188,16 @@ impl AgentCommandService {
             )
             .is_some()
             && is_personal_owner_direct(authorized, target, capability);
+        if let (Some((id, response, deadline)), Ok(Ok(CommandReservationResult::Created(record)))) =
+            (submitted_ids, &result)
+        {
+            if response == record.receipt.response_id
+                && policy.submitted.envelope.actor == record.receipt.envelope.actor
+                && policy.submitted.verify_replay(record).is_ok()
+            {
+                self.confirm_fresh_receipt(&id, record, deadline);
+            }
+        }
         if !skip_post_commit_fence {
             self.fence(authorized, target, capability).await?;
         }

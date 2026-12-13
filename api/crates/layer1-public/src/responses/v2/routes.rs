@@ -87,6 +87,19 @@ pub(super) async fn create_alias(
     submit(state, auth, headers, body, Some(AgentId(agent_id))).await
 }
 async fn submit(
+    mut state: ResponsesV2State,
+    auth: Auth,
+    headers: HeaderMap,
+    body: Result<Json<Value>, axum::extract::rejection::JsonRejection>,
+    alias: Option<AgentId>,
+) -> Response {
+    let commands = state.commands.for_submission();
+    state.commands = commands.clone();
+    let response = submit_inner(state, auth, headers, body, alias).await;
+    error::submitted(response, &commands, true)
+}
+
+async fn submit_inner(
     state: ResponsesV2State,
     auth: Auth,
     headers: HeaderMap,

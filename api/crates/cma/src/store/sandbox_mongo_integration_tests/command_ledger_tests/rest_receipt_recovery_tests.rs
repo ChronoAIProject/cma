@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 use std::{panic::AssertUnwindSafe, sync::atomic::AtomicBool, time::Duration};
 use tower::ServiceExt;
 
-struct Authority;
+pub(super) struct Authority;
 #[async_trait::async_trait]
 impl OrganizationAuthority for Authority {
     async fn organization_context(
@@ -142,14 +142,14 @@ pub(super) async fn router_with_access(
     )
 }
 
-pub(super) async fn send(router: &Router, agent: &Agent, body: &str) -> (StatusCode, Value) {
+pub(super) fn owner_post(agent: &Agent, path: String, body: &str) -> Request<Body> {
     let caller = Caller::new(
         agent.owner.clone(),
         Authorization::new([Capability::UseOwnSandboxes]),
     );
     let mut request = Request::builder()
         .method("POST")
-        .uri(format!("/api/v1/agents/{}/input", agent.id))
+        .uri(path)
         .header("content-type", "application/json")
         .header("idempotency-key", "retained-command")
         .body(Body::from(body.to_owned()))
@@ -178,6 +178,11 @@ pub(super) async fn send(router: &Router, agent: &Agent, body: &str) -> (StatusC
         .insert(layer1_public::DelegatedCredential::new(
             "receipt-fixture".into(),
         ));
+    request
+}
+
+pub(super) async fn send(router: &Router, agent: &Agent, body: &str) -> (StatusCode, Value) {
+    let request = owner_post(agent, format!("/api/v1/agents/{}/input", agent.id), body);
     let response = router.clone().oneshot(request).await.unwrap();
     let status = response.status();
     let bytes = to_bytes(response.into_body(), 4096).await.unwrap();

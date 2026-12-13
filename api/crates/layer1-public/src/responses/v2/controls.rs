@@ -126,8 +126,8 @@ pub(super) async fn submit(
         Ok(value) => value,
         Err(value) => return *value,
     };
-    match state
-        .commands
+    let commands = state.commands.for_submission();
+    let response = match commands
         .admit_response_control(
             &auth.context,
             credential.value(),
@@ -138,7 +138,8 @@ pub(super) async fn submit(
     {
         Ok(value) => (StatusCode::ACCEPTED, Json(V2ResponseControl::from(value))).into_response(),
         Err(value) => error::control(value),
-    }
+    };
+    super::error::submitted(response, &commands, false)
 }
 
 #[utoipa::path(get, path = "/api/v2/commands/{command_id}", tag = "response controls v2",
