@@ -185,6 +185,7 @@ pub(super) fn models(
         )?,
         crate::agent_models::CachedModelSupport::wrap(
             adapter,
+            &config.deployment_id,
             config.features.agent_model_discovery_cache,
         ),
     ))
