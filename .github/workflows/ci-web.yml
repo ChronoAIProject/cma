@@ -77,7 +77,7 @@ jobs:
           python3 .github/scripts/web-image-smoke-tests.py
           python3 .github/scripts/web-image-processes-tests.py
           python3 .github/scripts/web-image-evidence-tests.py
-          node --test web/scripts/ci-browser-inventory.test.mjs
+          node --test web/scripts/ci-browser-inventory.test.mjs web/scripts/ci-pinned-browser.test.mjs
           ruby .github/scripts/web-ci-workflow-contract.rb
           ruby .github/scripts/web-build-contract.rb
         working-directory: "."
@@ -153,7 +153,7 @@ jobs:
   web-lifecycle:
     name: "Web browser: lifecycle and recovery"
     needs: ["web-preview"]
-    runs-on: "ubuntu-latest"
+    runs-on: "ubuntu-24.04"
     defaults: *web_defaults
     steps:
       - *web_checkout
@@ -273,7 +273,7 @@ jobs:
   web-design:
     name: "Web browser: design, shell and auth"
     needs: ["web-preview"]
-    runs-on: "ubuntu-latest"
+    runs-on: "ubuntu-24.04"
     defaults: *web_defaults
     steps:
       - *web_checkout

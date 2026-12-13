@@ -77,11 +77,12 @@ end
 
 def check_web_jobs(documents)
   job_map = web_step_jobs(documents)
+  browser_names = WEB_BROWSER_AND_CHECK_JOBS.drop(1)
   jobs = job_map.values_at(*WEB_BROWSER_AND_CHECK_JOBS, *WEB_UNIT_JOBS)
   setup = jobs.first.fetch('steps').take(WEB_SETUP)
   require_check(setup.last&.fetch('name', nil) == 'Install (lockfile integrity)', 'Web setup prefix differs')
   require_check(job_map.all? { |name, job|
-    runner = name == 'web-conversation' ? 'ubuntu-24.04' : 'ubuntu-latest'
+    runner = browser_names.include?(name) ? 'ubuntu-24.04' : 'ubuntu-latest'
     job.fetch('steps').take(WEB_SETUP) == setup && job['runs-on'] == runner &&
       job['defaults'] == {'run' => {'working-directory' => 'web'}} && job['timeout-minutes'] == 60 &&
       (job.keys - %w[name runs-on defaults steps timeout-minutes strategy needs]).empty? &&
@@ -97,7 +98,7 @@ def check_web_jobs(documents)
       step['run'].lines.map(&:strip).include?('ruby .github/scripts/web-ci-workflow-contract.rb') &&
       !step.key?('if') && !step.key?('continue-on-error')
   }, 'the Web workflow contract must run on Web changes')
-  browser_jobs = job_map.values_at(*WEB_BROWSER_AND_CHECK_JOBS.drop(1))
+  browser_jobs = job_map.values_at(*browser_names)
   other_jobs = job_map.values_at('web', *WEB_UNIT_JOBS)
   WEB_BROWSER_SETUP.each do |producer|
     copies = browser_jobs.map { |job| job.fetch('steps').select { |s| s['name'] == producer } }
@@ -138,6 +139,9 @@ WEB_JOB_MUTATIONS = [
   ->(d) { d['ci-web']['jobs']['web-conversation']['steps'].find { |s| s.fetch('uses', '').start_with?('actions/setup-node@') }['with']['cache'] = 'npm' },
   ->(d) { d['ci-web']['jobs']['web-conversation']['steps'].delete_at(4) },
   ->(d) { d['ci-web']['jobs']['web-conversation']['runs-on'] = 'ubuntu-latest' },
+  ->(d) { d['ci-web-journeys']['jobs']['web-journeys']['runs-on'] = 'ubuntu-latest' },
+  ->(d) { d['ci-web']['jobs']['web-lifecycle']['runs-on'] = 'ubuntu-latest' },
+  ->(d) { d['ci-web']['jobs']['web-design']['runs-on'] = 'ubuntu-latest' },
   ->(d) { d['ci-web']['jobs']['web-conversation']['continue-on-error'] = true },
   ->(d) { d['ci-web']['jobs']['web-conversation']['timeout-minutes'] = 120 },
   ->(d) { d['ci-web']['jobs'].delete('web-conversation'); d['ci-web']['jobs']['web-result']['needs'].delete('web-conversation') },
