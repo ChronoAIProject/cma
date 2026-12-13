@@ -139,24 +139,25 @@ async fn owner_routed(
 }
 
 #[tokio::test]
-async fn file_requests_without_a_live_owner_are_served_locally_and_other_owner_routes_refuse() {
+async fn files_and_model_reads_fall_back_locally_without_a_live_owner() {
     let (store, instances) = cluster(2).await;
     let id = AgentId("agt-without-owner".into());
-    let files = [
+    let local = [
         (Method::GET, "files/content"),
         (Method::GET, "files/tree"),
         (Method::POST, "files"),
         (Method::DELETE, "files"),
+        (Method::GET, "models"),
     ];
     let others = [
         (Method::GET, "browser/control"),
-        (Method::GET, "models"),
+        (Method::POST, "models"),
         (Method::POST, "attachments"),
         (Method::POST, "recover-worktree"),
     ];
     // A stopped Agent has no live owner at all.
     for instance in &instances {
-        for (method, path) in files
+        for (method, path) in local
             .clone()
             .into_iter()
             .chain([(Method::GET, "environment")])
@@ -178,9 +179,9 @@ async fn file_requests_without_a_live_owner_are_served_locally_and_other_owner_r
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["instance"], instances[owner].coordinator.instance_id);
     assert_eq!(body["epoch"], authority.token.epoch);
-    // A draining owner cannot accept new work; files fall back to the peer.
+    // A draining owner cannot accept new work.
     instances[owner].coordinator.begin_drain().await;
-    for (method, path) in files {
+    for (method, path) in local {
         let (status, body) = owner_routed(peer, method, &id, path).await;
         assert_eq!(status, StatusCode::OK, "{path}");
         assert_eq!(body["instance"], serde_json::Value::Null, "{path}");

@@ -32,6 +32,63 @@ async fn call(
 }
 
 #[tokio::test]
+async fn authorized_model_catalogue_without_an_execution_owner_keeps_unknown_support() {
+    use layer1_public::rest::{
+        agent_models_router, AgentModelCatalog, AgentModelCatalogError, AgentModelView,
+    };
+    use layer2_core::sandbox::Sandbox;
+
+    struct Catalog;
+    #[async_trait::async_trait]
+    impl AgentModelCatalog for Catalog {
+        async fn models(
+            &self,
+            sandbox: &Sandbox,
+        ) -> Result<Vec<AgentModelView>, AgentModelCatalogError> {
+            assert_eq!(sandbox.owner.as_str(), "owner");
+            Ok(vec![AgentModelView {
+                id: "fixture".into(),
+                label: "Fixture".into(),
+                available: true,
+            }])
+        }
+    }
+
+    let f = fixture(auth("owner"), "agt-public", "owner").await;
+    let (relay, _) = relay_with_policy(&f, f.policy.clone()).await;
+    let (adapter, _) = layer3_adapter::codex::CodexAdapter::in_memory(Default::default());
+    let router = relay.routes(agent_models_router(
+        f.policy.reads.clone(),
+        Arc::new(Catalog),
+        crate::agent_models::CachedModelSupport::wrap(Arc::new(adapter), false),
+    ));
+    let owner = context("owner");
+    let request = Request::builder()
+        .uri("/api/v1/agents/agt-public/models")
+        .extension(layer1_public::AuthenticatedSubject(
+            owner.caller.subject.clone(),
+        ))
+        .extension(owner.caller.authorization.clone())
+        .extension(owner.clone())
+        .body(Body::empty())
+        .unwrap();
+    let response = router.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    let bytes = axum::body::to_bytes(response.into_body(), 4096)
+        .await
+        .unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(body["catalogue"]["status"], "fresh");
+    assert_eq!(body["runtime"]["status"], "unknown");
+    assert_eq!(
+        body["models"],
+        serde_json::json!([{"id":"fixture","label":"Fixture","available":false}])
+    );
+    assert_eq!(call(&router, owner, "HEAD", "models").await, StatusCode::OK);
+}
+
+#[tokio::test]
 async fn failed_agent_environment_reads_its_retained_capabilities_without_an_execution_owner() {
     use layer2_core::sandbox::{
         agent_filesystem::AgentFileService,
