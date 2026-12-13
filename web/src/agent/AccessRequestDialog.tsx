@@ -52,7 +52,7 @@ export function AgentAccessRequests({
     requests.find((item) => item.status === 'failed' && !dismissed.includes(item.id));
   return (
     <>
-      {error ? <Alert tone="warning">{error}</Alert> : null}
+      {error ? <Alert tone="warning">Service access could not be loaded.</Alert> : null}
       {!request ? null : dismissed.includes(request.id) ? (
         <Alert
           tone="info"

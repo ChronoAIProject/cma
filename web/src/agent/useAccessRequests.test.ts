@@ -66,11 +66,11 @@ it('publishes recovered and subsequent pending access requests for the same owne
   await act(async () => {});
   expect(result.current.requests).toEqual([request]);
   await advance(2_000);
-  expect(result.current).toMatchObject({ requests: [request], error: 'First transient failure' });
+  expect(result.current).toMatchObject({ requests: [request], error: 'unavailable' });
   await advance(2_999);
   expect(list).toHaveBeenCalledTimes(2);
   await advance(1);
-  expect(result.current).toMatchObject({ requests: [request], error: 'Second transient failure' });
+  expect(result.current).toMatchObject({ requests: [request], error: 'unavailable' });
   await advance(3_999);
   expect(list).toHaveBeenCalledTimes(3);
   await advance(1);
@@ -191,7 +191,7 @@ it('withdraws requests on permanent refusal and aborts a retry when unmounted', 
   await act(() => vi.advanceTimersByTimeAsync(100));
   expect(hook.result.current).toMatchObject({
     requests: [],
-    error: 'Fixture forbidden',
+    error: 'unavailable',
   });
   act(() => hook.result.current.refresh());
   await act(() => vi.advanceTimersByTimeAsync(2000));
