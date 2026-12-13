@@ -48,6 +48,7 @@ enum Hold {
 struct Record {
     calls: Mutex<Vec<(Method, String)>>,
     volume: Mutex<Option<Value>>,
+    pod: Mutex<Option<Value>>,
 }
 
 struct Fixture {
@@ -72,6 +73,14 @@ impl Fixture {
             .unwrap();
         let address = listener.local_addr().unwrap();
         let record = Arc::new(Record::default());
+        if matches!(hold, Hold::OwnedPod) {
+            *record.pod.lock().unwrap() = Some(json!({
+                "apiVersion":"v1", "kind":"Pod",
+                "metadata":{"name":"unlabeled-owned-pod","namespace":NAMESPACE,"uid":"original-pod",
+                    "ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox",
+                        "name":ALLOCATION,"uid":"original-sandbox","controller":true}]}
+            }));
+        }
         let router = Router::new()
             .fallback(response)
             .with_state((record.clone(), hold));
@@ -262,21 +271,27 @@ async fn response(
             })),
         );
     }
+    let pod = record.pod.lock().unwrap().clone();
+    if path.contains("/pods/") {
+        if let Some(pod) = pod.filter(|row| row["metadata"]["name"] == resource) {
+            return (StatusCode::OK, Json(pod));
+        }
+        return status(StatusCode::NOT_FOUND, "NotFound");
+    }
     let (api, kind) = match resource {
         "pods" => ("v1", "PodList"),
         "sandboxes" => ("agents.x-k8s.io/v1beta1", "SandboxList"),
         "persistentvolumeclaims" => ("v1", "PersistentVolumeClaimList"),
         _ => return status(StatusCode::NOT_FOUND, "NotFound"),
     };
-    let pods = if resource == "pods" && matches!(hold, Hold::OwnedPod) {
-        vec![json!({
-            "apiVersion":"v1","kind":"Pod",
-            "metadata":{"name":"unlabeled-owned-pod","namespace":NAMESPACE,"uid":"original-pod",
-                "ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox",
-                    "name":ALLOCATION,"uid":"original-sandbox","controller":true}]}
-        })]
+    if resource == "pods" && req.uri().query().is_some_and(|q| q.contains("watch=true")) {
+        return status(StatusCode::GONE, "Expired");
+    }
+    let pod_version = if pod.is_some() { "9" } else { "10" };
+    let pods = if resource == "pods" {
+        pod.as_slice()
     } else {
-        Vec::new()
+        &[]
     };
     let continuation = if resource == "pods" && matches!(hold, Hold::PartialList) {
         "incomplete"
@@ -287,7 +302,7 @@ async fn response(
         StatusCode::OK,
         Json(json!({
             "apiVersion":api,"kind":kind,
-            "metadata":{"resourceVersion":"9","continue":continuation},
+            "metadata":{"resourceVersion":pod_version,"continue":continuation},
             "items":pods
         })),
     )
@@ -305,11 +320,19 @@ fn status(code: StatusCode, reason: &str) -> (StatusCode, Json<Value>) {
 async fn d4_outbox_no_home_release_before_claim_crd_and_every_owned_pod_are_gone() {
     for hold in [Hold::Claim, Hold::Member, Hold::OwnedPod] {
         let fixture = Fixture::new(hold).await;
-        assert!(fixture.verify().await.is_err(), "{hold:?}");
+        let held = fixture.verify().await;
         assert!(fixture
             .calls()
             .iter()
             .all(|(_, path)| !path.ends_with("/persistentvolumeclaims")));
+        if matches!(hold, Hold::OwnedPod) {
+            fixture.record.pod.lock().unwrap().take().unwrap();
+            fixture
+                .verify()
+                .await
+                .expect("the same Home must clear after its last Pod is gone");
+        }
+        assert!(held.is_err(), "{hold:?}");
     }
 }
 
@@ -330,16 +353,18 @@ async fn d4_outbox_pvc_404_requires_fresh_exact_absence_proof() {
     fixture.record.calls.lock().unwrap().clear();
     fixture.verify().await.unwrap();
     let calls = fixture.calls();
+    let pvc_path = format!("/persistentvolumeclaims/home-{ALLOCATION}");
+    let member_path = format!("/sandboxes/{ALLOCATION}");
     let volume = calls
         .iter()
-        .rposition(|(_, path)| path.ends_with("/persistentvolumeclaims"))
+        .rposition(|(_, path)| path.ends_with(&pvc_path))
         .unwrap();
     assert!(calls[..volume]
         .iter()
         .any(|(_, path)| path.ends_with("/pods")));
     assert!(calls[..volume]
         .iter()
-        .any(|(_, path)| path.ends_with("/sandboxes")));
+        .any(|(_, path)| path.ends_with(&member_path)));
     assert!(calls[..volume]
         .iter()
         .any(|(_, path)| path.contains("/sandboxclaims/cma-claim-")));

@@ -154,6 +154,33 @@ pub(super) async fn serve_watch(
         return;
     }
 
+    if send_initial_events && field_selector.is_none() && path.ends_with("/pods") {
+        let (rows, version) = {
+            let state = state.lock().unwrap();
+            let prefix = format!("{path}/");
+            let rows = state
+                .rows
+                .iter()
+                .filter(|(key, _)| key.starts_with(&prefix))
+                .map(|(_, row)| row.clone())
+                .collect::<Vec<_>>();
+            (rows, state.version_string())
+        };
+        for row in rows {
+            if write_json_chunk(&mut socket, &json!({"type":"ADDED","object":row}))
+                .await
+                .is_err()
+            {
+                return;
+            }
+        }
+        let end = json!({"type":"BOOKMARK","object":{"apiVersion":"v1","kind":"Pod","metadata":{
+            "resourceVersion":version,"annotations":{"k8s.io/initial-events-end":"true"}}}});
+        let _ = write_json_chunk(&mut socket, &end).await;
+        let _ = socket.write_all(b"0\r\n\r\n").await;
+        return;
+    }
+
     // Kubernetes 1.27+ WatchList single-object stream (`sendInitialEvents=true` +
     // `fieldSelector=metadata.name={name}`): immediately emit `ADDED` if the named row
     // exists, followed immediately by the `k8s.io/initial-events-end` BOOKMARK, then

@@ -146,20 +146,9 @@ impl HomeVolumeStore for NativeHomeVolumes {
             .sandbox_name
             .as_deref()
             .ok_or_else(|| rejected("native Sandbox identity missing"))?;
-        if self
-            .pools
-            .pods
-            .get_opt(name)
-            .await
-            .map_err(api_error)?
-            .is_some()
-            || !self.pools.cleanup_members(&origin.claim).await?.is_empty()
-        {
-            return Err(unavailable("native allocation still has a Sandbox or Pod"));
+        if !self.pools.cleanup_members(&origin.claim).await?.is_empty() {
+            return Err(unavailable("native allocation still has a Sandbox"));
         }
-        self.pools
-            .prove_member_pods_absent(name, &origin.sandbox_uid)
-            .await?;
         self.pools
             .prove_retirement_volumes_absent(name, &origin.sandbox_uid, home)
             .await
