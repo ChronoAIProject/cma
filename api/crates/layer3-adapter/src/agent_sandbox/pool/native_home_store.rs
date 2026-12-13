@@ -247,6 +247,12 @@ impl HomeVolumeStore for NativeHomeVolumes {
             }
         }
     }
+    async fn recover_dispatched(&self, request: &HomeVolumeRequest) -> Result<HomeVolumeReceipt> {
+        if self.native(request)? {
+            return Err(rejected("native Home requires its Claim"));
+        }
+        self.legacy.recover_dispatched(request).await
+    }
     async fn prepare_dispatched(
         &self,
         request: &HomeVolumeRequest,

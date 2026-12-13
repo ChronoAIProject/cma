@@ -166,3 +166,23 @@ async fn ordinary_dispatched_home_recovery_preserves_the_disk_without_minting_po
         assert_eq!(fixture.finish().await.len(), count);
     }
 }
+
+#[tokio::test]
+async fn replay_reads_only_the_scoped_pvc_including_on_absence_and_errors() {
+    for (response, uid) in [
+        (status(404), None),
+        (status(500), None),
+        (row(claim("11", "original")), Some("original")),
+    ] {
+        let fixture = serve(vec![template(), response]).await;
+        let receipt = fixture.store.recover_dispatched(&request()).await;
+        match uid {
+            Some(uid) => assert_eq!(receipt.unwrap().storage_generation, uid),
+            None => assert!(receipt.is_err()),
+        }
+        let calls = fixture.finish().await;
+        assert_eq!(calls.len(), 2);
+        assert!(calls.iter().all(|c| c.starts_with("GET ")));
+        assert!(calls[1].starts_with("GET /api/v1/namespaces/cma-test/persistentvolumeclaims/"));
+    }
+}

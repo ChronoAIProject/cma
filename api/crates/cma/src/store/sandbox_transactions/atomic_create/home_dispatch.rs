@@ -1,4 +1,4 @@
-//! A replay may provision normally, but only a sole POST can pay a late retirement debt.
+//! Only the worker that creates the dispatch marker can issue the original POST.
 use super::*;
 
 pub(in crate::store) fn single_home_dispatch(mut marker: Document) -> Document {
@@ -10,12 +10,18 @@ pub(in crate::store) fn home_dispatch_matches(marker: &Document, plain: &Documen
     marker == plain || marker == &single_home_dispatch(plain.clone())
 }
 
+pub(crate) enum HomeDispatch {
+    First,
+    Observe,
+    Accepted(Box<layer3_adapter::HomeProvisionReceipt>),
+}
+
 impl MongoSandboxStore {
     pub(crate) async fn dispatch_cold_home(
         &self,
         ctx: &OperationContext,
         request: &HomeVolumeRequest,
-    ) -> Result<Option<bool>, SandboxStoreError> {
+    ) -> Result<Option<HomeDispatch>, SandboxStoreError> {
         if ctx.lease.phase != OpExecPhase::Executing {
             return Err(SandboxStoreError::Conflict);
         }
@@ -24,31 +30,40 @@ impl MongoSandboxStore {
         let encoded = serialize_to_document(request)
             .map_err(|e| SandboxStoreError::Corrupt(e.to_string()))?;
         let authority = sandbox_phase_filter("provisioning", ctx, OpExecPhase::Executing, true)?;
-        let missing = doc! {"$eq": [{"$type": "$op_create_home_dispatch"}, "missing"]};
-        // An older writer only accepts its exact plain marker. A newer replay
-        // downgrades to that form before issuing a second possible POST.
-        let filter = doc! {"$and": [authority, {"$expr": {"$and": [
-            {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]},
-            {"$in": [{"$type": "$record.runtime"}, ["missing", "null"]]},
-            {"$eq": ["$record.lifecycle.home.request", {"$literal": encoded}]},
-            {"$in": [{"$type": "$record.lifecycle.home.receipt"}, ["missing", "null"]]},
-            {"$in": [{"$type": "$record.lifecycle.home.native_pool"}, ["missing", "null"]]},
-            {"$eq": [{"$type": "$warm_pool_v2_detached_authority"}, "missing"]},
-            {"$eq": [{"$ifNull": ["$record.lifecycle.home.released", false]}, false]},
-            {"$or": [missing.clone(), {"$in": ["$op_create_home_dispatch", {"$literal": [plain.clone(),single.clone()]}]}]}
+        let current = doc! {"$and":[authority, {"$expr":{"$and":[
+            {"$lt":[{"$toLong":"$$NOW"},"$op_lease.deadline_at_ms"]},
+            {"$in":[{"$type":"$record.runtime"},["null","missing"]]},
+            {"$eq":["$record.lifecycle.home.request",{"$literal":encoded}]},
+            {"$in":[{"$type":"$record.lifecycle.home.receipt"},["null","missing"]]},
+            {"$in":[{"$type":"$record.lifecycle.home.native_pool"},["null","missing"]]},
+            {"$eq":[{"$type":"$warm_pool_v2_detached_authority"},"missing"]},
+            {"$eq":[{"$ifNull":["$record.lifecycle.home.released",false]},false]}
         ]}}]};
-        let previous = self
+        let mut first = current.clone();
+        first.insert(HOME_DISPATCH, doc! {"$exists":false});
+        first.insert(HOME_ACK, doc! {"$exists":false});
+        let unavailable = |e: mongodb::error::Error| SandboxStoreError::Unavailable(e.to_string());
+        if self
             .sandboxes
-            .find_one_and_update(
-                filter,
-                vec![doc! {"$set":{
-                    HOME_DISPATCH: {"$cond": [missing, {"$literal":single}, {"$literal":plain}]}
-                }}],
-            )
-            .projection(doc! {HOME_DISPATCH:1})
+            .update_one(first, doc! {"$set":{HOME_DISPATCH:&single}})
             .await
-            .map_err(|e| SandboxStoreError::Unavailable(e.to_string()))?;
-        Ok(previous.map(|row| !row.contains_key(HOME_DISPATCH)))
+            .map_err(unavailable)?
+            .matched_count
+            == 1
+        {
+            return Ok(Some(HomeDispatch::First));
+        }
+        // A lost write acknowledgement returns above. A later invocation must
+        // classify the durable marker before it is allowed into the provider.
+        let row = self
+            .sandboxes
+            .find_one(current)
+            .projection(doc! {HOME_DISPATCH:1,HOME_ACK:1})
+            .read_concern(mongodb::options::ReadConcern::majority())
+            .await
+            .map_err(unavailable)?;
+        row.map(|row| replay_dispatch(&row, &plain, ctx, request))
+            .transpose()
     }
 
     #[cfg(test)]
@@ -64,27 +79,72 @@ impl MongoSandboxStore {
         })
     }
 
+    /// A superseded worker may contribute evidence, but cannot publish its old Home.
     pub(crate) async fn retain_home_ack(
         &self,
         ctx: &OperationContext,
-        home: &HomeVolumeRequest,
-        receipt: &layer3_adapter::HomeProvisionReceipt,
-    ) -> Result<(), SandboxStoreError> {
-        if receipt.validate().is_err()
-            || receipt.operation_id() != ctx.lease.op_id
-            || receipt.home().request != *home
-            || home.scope.as_ref() != Some(receipt.provider_scope())
-            || receipt.home().receipt.native_authority.is_some()
+        owner: &str,
+        ack: &layer3_adapter::HomeProvisionReceipt,
+    ) -> Result<TransitionOutcome, SandboxStoreError> {
+        let marker = single_home_dispatch(cold_home_dispatch(ctx, &ack.home().request)?);
+        let fence = signed(ctx.lease.originating_fence(), "origin_fence")
+            .map_err(SandboxStoreError::Corrupt)?;
+        let custody = doc! {"_id":ctx.sandbox_id.as_str(),"owner":owner, HOME_DISPATCH:marker,
+        "$or":[{"status":"provisioning","op_lease.op_id": &ctx.lease.op_id}, {
+            "status":"retiring","op_lease.op_kind":"retire_sandbox",
+            "$expr":{"$gt":[{"$ifNull":["$op_lease.admitted_fence","$op_lease.op_fence"]},fence]}
+        }]};
+        let ack =
+            serialize_to_document(ack).map_err(|e| SandboxStoreError::Corrupt(e.to_string()))?;
+        let guard =
+            doc! {"$and":[&custody, {"$or":[{HOME_ACK:{"$exists":false}},{HOME_ACK:&ack}]}]};
+        let unavailable = |e: mongodb::error::Error| SandboxStoreError::Unavailable(e.to_string());
+        let written = self
+            .sandboxes
+            .update_one(guard, doc! {"$set":{HOME_ACK:ack}})
+            .await
+            .map_err(unavailable)?;
+        if written.matched_count == 1 {
+            return Ok(TransitionOutcome::Applied);
+        }
+        if self
+            .sandboxes
+            .find_one(custody)
+            .projection(doc! {"_id":1})
+            .read_concern(mongodb::options::ReadConcern::majority())
+            .await
+            .map_err(unavailable)?
+            .is_some()
         {
             return Err(SandboxStoreError::Conflict);
         }
-        let ack = serialize_to_document(receipt)
-            .map_err(|e| SandboxStoreError::Corrupt(e.to_string()))?;
-        // Only evidence is writable after preemption. Never restore the old lease or Home.
-        self.sandboxes.update_one(doc!{
-            "_id":ctx.sandbox_id.as_str(), HOME_DISPATCH:single_home_dispatch(cold_home_dispatch(ctx,home)?),
-            "$or":[{"op_create_home_ack":{"$exists":false}}, {"op_create_home_ack":&ack}]
-        }, doc!{"$set":{"op_create_home_ack":ack}}).await.map_err(|e| SandboxStoreError::Unavailable(e.to_string()))?;
-        Ok(())
+        Ok(TransitionOutcome::Superseded)
     }
+}
+
+fn replay_dispatch(
+    row: &Document,
+    plain: &Document,
+    ctx: &OperationContext,
+    request: &HomeVolumeRequest,
+) -> Result<HomeDispatch, SandboxStoreError> {
+    let marker = row
+        .get_document(HOME_DISPATCH)
+        .map_err(|_| SandboxStoreError::Conflict)?;
+    if !home_dispatch_matches(marker, plain) {
+        return Err(SandboxStoreError::Conflict);
+    }
+    if !row.contains_key(HOME_ACK) {
+        return Ok(HomeDispatch::Observe);
+    }
+    let ack: layer3_adapter::HomeProvisionReceipt = mongodb::bson::deserialize_from_document(
+        row.get_document(HOME_ACK)
+            .map_err(|_| SandboxStoreError::Conflict)?
+            .clone(),
+    )
+    .map_err(|e| SandboxStoreError::Corrupt(e.to_string()))?;
+    if marker == plain || !ack.matches_original(request, &ctx.lease.op_id) {
+        return Err(SandboxStoreError::Conflict);
+    }
+    Ok(HomeDispatch::Accepted(Box::new(ack)))
 }

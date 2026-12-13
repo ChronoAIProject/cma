@@ -4,6 +4,19 @@ use crate::HomeProvisionReceipt;
 const DISPATCH_LABEL: &str = "cma/provider-home-dispatch";
 
 impl PersistentHomeVolumes {
+    pub(super) fn recovered_claim(
+        &self,
+        request: &HomeVolumeRequest,
+        claim: &PersistentVolumeClaim,
+    ) -> Result<HomeVolumeReceipt> {
+        if claim.metadata.deletion_timestamp.is_some() {
+            return Err(AdapterError::Unavailable(
+                "durable home is being released".into(),
+            ));
+        }
+        self.receipt(request, claim)
+    }
+
     pub(super) async fn prepare_claim(
         &self,
         request: &HomeVolumeRequest,
@@ -21,12 +34,7 @@ impl PersistentHomeVolumes {
                     "existing home cannot acquire original creation acknowledgement".into(),
                 ));
             }
-            if claim.metadata.deletion_timestamp.is_some() {
-                return Err(AdapterError::Unavailable(
-                    "durable home is being released".into(),
-                ));
-            }
-            Ok((self.receipt(request, claim)?, None))
+            Ok((self.recovered_claim(request, claim)?, None))
         };
         if let Some(claim) = self.read(request).await? {
             return recovered(&claim);

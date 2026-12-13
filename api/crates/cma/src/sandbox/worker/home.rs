@@ -342,12 +342,9 @@ impl SandboxWorker {
                 {
                     return Err(PhaseBError::Fatal);
                 }
-                if self
-                    .prepare_original_home(store, ctx, &mut parent, started)
-                    .await?
-                {
-                    break;
-                }
+                self.prepare_original_home(store, ctx, &mut parent, started)
+                    .await?;
+                break;
             }
             let recheck_deadline = if self.initial_home_recheck_enabled(&parent, ctx.attempt) {
                 cold_home_recheck_deadline(store, ctx, &parent).await?
@@ -560,9 +557,7 @@ async fn save_progress(
     parent: &mut Sandbox,
     release: Option<&layer3_adapter::ReleasedRuntime>,
 ) -> Result<(), PhaseBError> {
-    let revision = parent.revision;
-    parent.revision = revision.checked_add(1).ok_or(PhaseBError::Fatal)?;
-    parent.updated_at = parent.updated_at.clone().max(layer2_core::now_rfc3339());
+    let revision = dispatch::advance_revision(parent)?;
     let outcome = match release {
         Some(release) => {
             store

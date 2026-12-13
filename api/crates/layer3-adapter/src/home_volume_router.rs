@@ -210,6 +210,9 @@ impl HomeVolumeStore for RoutedHomeVolumes {
         self.route(request)?.store.remove(request, receipt).await
     }
 
+    async fn recover_dispatched(&self, request: &HomeVolumeRequest) -> Result<HomeVolumeReceipt> {
+        self.route(request)?.store.recover_dispatched(request).await
+    }
     async fn prepare_dispatched(
         &self,
         request: &HomeVolumeRequest,

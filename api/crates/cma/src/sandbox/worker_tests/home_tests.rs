@@ -80,6 +80,17 @@ impl HomeVolumeStore for Homes {
     async fn inventory(&self) -> layer3_adapter::Result<Vec<HomeVolumeAttachment>> {
         Ok(self.disks.lock().unwrap().values().cloned().collect())
     }
+    async fn recover_dispatched(
+        &self,
+        request: &HomeVolumeRequest,
+    ) -> layer3_adapter::Result<HomeVolumeReceipt> {
+        let disks = self.disks.lock().unwrap();
+        disks
+            .get(&request.volume_id)
+            .filter(|disk| &disk.request == request)
+            .map(|disk| disk.receipt.clone())
+            .ok_or_else(|| AdapterError::Unavailable("original Home has not arrived".into()))
+    }
     async fn prepare(
         &self,
         request: &HomeVolumeRequest,
