@@ -322,6 +322,62 @@ it('keeps other Sandboxes visible after a selected Sandbox refusal and rereads i
   expect(result.current).not.toHaveProperty('refreshError');
 });
 
+it.each([401, 403, 404])(
+  'keeps an unselected Sandbox %s refusal scoped until Retry',
+  async (status) => {
+    vi.useFakeTimers();
+    const inventory = hierarchy().slice(0, 2);
+    const selected = inventory[0]!;
+    const refused = {
+      ...inventory[1]!,
+      sandbox: { ...inventory[1]!.sandbox, status: 'active' as const },
+    };
+    const client = hierarchyClient(() => [selected, refused]);
+    const readSandbox = vi.mocked(client.readSandbox);
+    let denied = true;
+    readSandbox.mockImplementation(async (id) => {
+      if (id === selected.sandbox.id) return selected.sandbox;
+      if (denied) throw new ApiError(status, 'Denied');
+      return refused.sandbox;
+    });
+    const { result, rerender } = renderHook(
+      (revision) => useNavigation(client, revision, true, undefined, selected.sandbox.id),
+      { initialProps: 0 },
+    );
+    const refusedReads = () => readSandbox.mock.calls.filter(([id]) => id === refused.sandbox.id);
+
+    await act(async () => {});
+    expect(result.current).toMatchObject({ status: 'ready', items: [selected] });
+    expect(refusedReads()).toHaveLength(1);
+    rerender(1);
+    await act(async () => {});
+    expect(refusedReads()).toHaveLength(1);
+    expect(client.readWorkspace).not.toHaveBeenCalledWith(
+      refused.workspaces[0]!.id,
+      expect.anything(),
+    );
+    expect(client.listSandboxes).toHaveBeenCalledTimes(2);
+    expect(result.current).toMatchObject({ status: 'ready', items: [selected] });
+
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+      await vi.advanceTimersByTimeAsync(301_000);
+      hidden.mockReturnValue(false);
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+    });
+    expect(client.listSandboxes).toHaveBeenCalledTimes(3);
+    expect(refusedReads()).toHaveLength(1);
+    expect(result.current).toMatchObject({ status: 'ready', items: [selected] });
+
+    denied = false;
+    await act(async () => result.current.refresh());
+    expect(refusedReads()).toHaveLength(2);
+    expect(result.current).toMatchObject({ status: 'ready', items: [selected, refused] });
+    expect(result.current).not.toHaveProperty('refreshError');
+  },
+);
+
 it('revalidates the visible hierarchy on explicit refresh and with a replacement client', async () => {
   vi.useFakeTimers();
   const inventory = hierarchy();
