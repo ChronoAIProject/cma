@@ -24,8 +24,9 @@ use super::{AuthMode, AuthState, RequestAuth};
 const MAX_SNAPSHOT_AGE: Duration = Duration::from_secs(10);
 const REFRESH_PERIOD: Duration = Duration::from_secs(1);
 const MAX_POINT_READS: usize = 256;
+const MAX_POINT_WAITERS: usize = 2 * MAX_POINT_READS;
 const POINT_READ_BUDGET: Duration = Duration::from_secs(2);
-const POINT_QUEUE_BUDGET: Duration = Duration::from_millis(500);
+const STALE_QUEUE_BUDGET: Duration = Duration::from_millis(500);
 const MAX_CACHED_DENIALS: usize = 256;
 
 #[async_trait::async_trait]
@@ -40,6 +41,13 @@ struct Snapshot {
     refreshed_at: Option<Instant>,
     generation: u64,
     local: BTreeMap<String, u64>,
+}
+
+impl Snapshot {
+    fn fresh(&self) -> bool {
+        self.refreshed_at
+            .is_some_and(|at| at.elapsed() <= MAX_SNAPSHOT_AGE)
+    }
 }
 
 pub struct ErasingSnapshot {
@@ -72,7 +80,7 @@ impl ErasingSnapshot {
             refresh_lock: tokio::sync::Mutex::new(()),
             denials: Mutex::new(BTreeMap::new()),
             point_reads: tokio::sync::Semaphore::new(MAX_POINT_READS),
-            point_waiters: tokio::sync::Semaphore::new(MAX_POINT_READS),
+            point_waiters: tokio::sync::Semaphore::new(MAX_POINT_WAITERS),
         }
     }
     pub async fn start(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
@@ -123,11 +131,7 @@ impl ErasingSnapshot {
         if state.local.contains_key(hash) {
             return Some(true);
         }
-        state
-            .refreshed_at
-            .filter(|at| at.elapsed() <= MAX_SNAPSHOT_AGE)
-            .filter(|_| state.hashes.contains(hash))
-            .map(|_| true)
+        (state.fresh() && state.hashes.contains(hash)).then_some(true)
     }
     fn cached_denial(&self, hash: &str) -> bool {
         self.snapshot_result(hash) == Some(true)
@@ -141,16 +145,22 @@ impl ErasingSnapshot {
     async fn point_read(&self, subject: &SubjectId) -> Result<bool, AccountDeletionError> {
         use tokio::time::{timeout_at, Instant};
         let started = Instant::now();
+        let deadline = started + POINT_READ_BUDGET;
         let _permit = match self.point_reads.try_acquire() {
             Ok(permit) => permit,
             Err(_) => {
-                // At most one additional batch can wait, inside the original
+                // At most two additional batches can wait inside the original
                 // read budget. Dropping this future releases its queue slot.
                 let _waiting = self
                     .point_waiters
                     .try_acquire()
                     .map_err(|_| AccountDeletionError::Unavailable)?;
-                let cutoff = started + POINT_QUEUE_BUDGET;
+                // Snapshot freshness affects waiting only, never authority.
+                let cutoff = if self.state.read().expect("standing snapshot lock").fresh() {
+                    deadline
+                } else {
+                    started + STALE_QUEUE_BUDGET
+                };
                 timeout_at(cutoff, self.point_reads.acquire())
                     .await
                     .ok()
@@ -161,7 +171,7 @@ impl ErasingSnapshot {
         };
         // An invocation cannot join an older read: that read may have observed
         // absence before another replica durably accepted deletion.
-        timeout_at(started + POINT_READ_BUDGET, self.source.erasing(subject))
+        timeout_at(deadline, self.source.erasing(subject))
             .await
             .map_err(|_| AccountDeletionError::Unavailable)?
     }
