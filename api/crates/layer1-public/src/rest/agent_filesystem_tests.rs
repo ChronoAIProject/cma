@@ -118,24 +118,69 @@ async fn filesystem_write_classifies_overlong_names_as_permanent_input_errors() 
 
 #[tokio::test(start_paused = true)]
 async fn standalone_previews_and_writes_cannot_bypass_file_capacity() {
-    let slots = tokio::sync::Semaphore::new(2);
+    let slots = TransferBudget::new();
     let preview = Request::builder()
         .uri("/api/v1/agents/a/files/content?path=notes&max_bytes=1024")
         .body(Body::empty())
         .unwrap();
     let prepared = prepared_preview(&preview);
     assert!(!prepared);
-    let first = file_permit(&slots, prepared).await.unwrap().unwrap();
-    let second = file_permit(&slots, prepared).await.unwrap().unwrap();
-    let mut queued = Box::pin(file_permit(&slots, prepared));
+    let first = file_permit(&slots, prepared, None).await.unwrap().unwrap();
+    let second = file_permit(&slots, prepared, None).await.unwrap().unwrap();
+    let mut queued = Box::pin(file_permit(&slots, prepared, None));
     assert!(futures_util::poll!(&mut queued).is_pending());
     drop(first);
     let first = queued.await.unwrap().unwrap();
-    assert!(file_permit(&slots, prepared).await.is_err());
-    assert!(file_permit(&slots, true).await.unwrap().is_none());
+    assert!(file_permit(&slots, prepared, None).await.is_err());
+    assert!(file_permit(&slots, true, None).await.unwrap().is_none());
     drop((first, second));
-    assert!(file_permit(&slots, prepared).await.unwrap().is_some());
-    assert_eq!(slots.available_permits(), 2);
+    assert!(file_permit(&slots, prepared, None).await.unwrap().is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn file_metadata_remains_available_during_large_transfers_and_small_saves_share_capacity() {
+    let budget = Arc::new(FileBudget::new());
+    let work = || async {
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        "ok"
+    };
+    let mut router = Router::new().route("/api/v1/agents/{id}/files", post(work));
+    for path in ["files/tree", "browser/control", "environment"] {
+        router = router.route(&format!("/api/v1/agents/{{id}}/{path}"), get(work));
+    }
+    let router = router.layer(axum::middleware::from_fn_with_state(
+        budget.clone(),
+        bounded_request,
+    ));
+    let first = file_permit(&budget.transfers, false, None).await.unwrap();
+    let second = file_permit(&budget.transfers, false, None).await.unwrap();
+    let exercise = |write| {
+        futures_util::future::join_all((0..100).map({
+            let router = &router;
+            move |id| async move {
+                let path = if write {
+                    "files"
+                } else {
+                    ["files/tree", "browser/control", "environment"][id % 3]
+                };
+                let response = router
+                    .clone()
+                    .oneshot(
+                        Request::builder()
+                            .method(if write { Method::POST } else { Method::GET })
+                            .uri(format!("/api/v1/agents/a_{id}/{path}"))
+                            .body(Body::from("{}"))
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), StatusCode::OK, "{path}");
+            }
+        }))
+    };
+    exercise(false).await;
+    drop((first, second));
+    exercise(true).await;
 }
 
 #[tokio::test]

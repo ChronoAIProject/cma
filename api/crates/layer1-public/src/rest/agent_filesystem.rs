@@ -3,8 +3,10 @@
 //! All paths are relative to `/home/` in the runtime. Authorization is
 //! revalidated by the layer-2 service before each operation, so revoked shares
 //! stop working immediately.
+use super::transfer_budget::TransferBudget;
 use crate::{AuthenticatedCaller, AuthenticatedResourceCaller, DelegatedCredential};
 use axum::{
+    body::{Body, HttpBody},
     extract::{MatchedPath, Path, Query, State},
     http::{header, StatusCode},
     response::{IntoResponse, Response},
@@ -18,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 const MAX_AGENT_FILE_BYTES: u64 = 32 * 1024 * 1024;
+const FILE_REQUEST_BYTES: usize = (MAX_AGENT_FILE_BYTES.div_ceil(3) * 4 + 4096) as usize;
 const FILE_CONTENT: &str = "/api/v1/agents/{id}/files/content";
 #[path = "agent_browser.rs"]
 pub(crate) mod browser;
@@ -115,9 +118,7 @@ pub fn agent_filesystem_router(service: Arc<AgentFileService>) -> Router {
             "/api/v1/agents/{id}/files",
             post(write)
                 .delete(remove)
-                .layer(axum::extract::DefaultBodyLimit::max(
-                    (MAX_AGENT_FILE_BYTES.div_ceil(3) * 4 + 4096) as usize,
-                )),
+                .layer(axum::extract::DefaultBodyLimit::max(FILE_REQUEST_BYTES)),
         )
         .route(
             "/api/v1/agents/{id}/files/rename",
@@ -132,18 +133,54 @@ pub fn agent_filesystem_router(service: Arc<AgentFileService>) -> Router {
         )
         .route("/api/v1/agents/{id}/files/download", get(download))
         .layer(axum::middleware::from_fn_with_state(
-            Arc::new(tokio::sync::Semaphore::new(2)),
+            Arc::new(FileBudget::new()),
             bounded_request,
         ))
         .layer(axum::middleware::from_fn(private_headers))
         .with_state(service)
 }
+struct FileBudget {
+    transfers: TransferBudget,
+    operations: TransferBudget,
+}
+
+impl FileBudget {
+    fn new() -> Self {
+        Self {
+            transfers: TransferBudget::new(),
+            operations: TransferBudget::new(),
+        }
+    }
+}
+
 async fn bounded_request(
-    State(slots): State<Arc<tokio::sync::Semaphore>>,
+    State(slots): State<Arc<FileBudget>>,
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
-    let Ok(_permit) = file_permit(&slots, prepared_preview(&request)).await else {
+    let path = request
+        .extensions()
+        .get::<MatchedPath>()
+        .map(MatchedPath::as_str);
+    let upload =
+        path == Some("/api/v1/agents/{id}/files") && request.method() == axum::http::Method::POST;
+    let length = upload
+        .then(|| request.body().size_hint().exact())
+        .flatten()
+        .and_then(|n| usize::try_from(n).ok())
+        .filter(|n| *n < FILE_REQUEST_BYTES);
+    let transfer = upload
+        || matches!(
+            path,
+            Some(FILE_CONTENT | "/api/v1/agents/{id}/files/download")
+        )
+        || path.is_none();
+    let permit = if transfer {
+        file_permit(&slots.transfers, prepared_preview(&request), length).await
+    } else {
+        slots.operations.operation().await.map(Some).ok_or(())
+    };
+    let Ok(_permit) = permit else {
         return super::problem_response(
             StatusCode::TOO_MANY_REQUESTS,
             super::problem_document(
@@ -154,7 +191,20 @@ async fn bounded_request(
             ),
         );
     };
-    match tokio::time::timeout(std::time::Duration::from_secs(60), next.run(request)).await {
+    let admitted = async {
+        let request = if let Some(limit) = length {
+            // Enforce even an incorrect body hint before JSON extraction.
+            let (parts, body) = request.into_parts();
+            let Ok(bytes) = axum::body::to_bytes(body, limit).await else {
+                return StatusCode::BAD_REQUEST.into_response();
+            };
+            axum::extract::Request::from_parts(parts, Body::from(bytes))
+        } else {
+            request
+        };
+        next.run(request).await
+    };
+    match tokio::time::timeout(std::time::Duration::from_secs(60), admitted).await {
         Ok(response) => response,
         Err(_) => super::problem_response(
             StatusCode::GATEWAY_TIMEOUT,
@@ -183,17 +233,18 @@ fn prepared_preview(request: &axum::extract::Request) -> bool {
 }
 
 async fn file_permit(
-    slots: &tokio::sync::Semaphore,
+    slots: &TransferBudget,
     prepared: bool,
+    length: Option<usize>,
 ) -> Result<Option<tokio::sync::SemaphorePermit<'_>>, ()> {
     if prepared {
         return Ok(None);
     }
-    tokio::time::timeout(std::time::Duration::from_secs(2), slots.acquire())
+    slots
+        .acquire(length, FILE_REQUEST_BYTES)
         .await
-        .map_err(|_| ())?
         .map(Some)
-        .map_err(|_| ())
+        .ok_or(())
 }
 
 async fn private_headers(
