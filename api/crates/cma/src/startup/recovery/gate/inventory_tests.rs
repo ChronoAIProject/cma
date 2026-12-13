@@ -461,6 +461,70 @@ async fn mixed_inventory_saturation_and_disconnect_leave_shared_capacity_for_oth
 }
 
 #[tokio::test(start_paused = true)]
+async fn one_hundred_concurrent_page_opens_and_creates_absorb_a_shared_burst() {
+    let slow = || async {
+        sleep(Duration::from_millis(200)).await;
+        StatusCode::OK
+    };
+    let fixture = Fixture::new(
+        Router::new()
+            .route(AGENTS_PATH, get(slow).post(slow))
+            .route("/api/v1/agents/{id}", get(slow))
+            .route("/api/v1/agent-lifecycle/{id}", get(slow)),
+    );
+    let started = Instant::now();
+    let responses = futures_util::future::join_all((0..100).flat_map(|_| {
+        [
+            fixture.request(Method::GET, AGENTS_PAGE),
+            fixture.request(Method::GET, "/api/v1/agents/agt_1"),
+            fixture.request(Method::HEAD, "/api/v1/agent-lifecycle/agt_1"),
+            fixture.request(Method::POST, AGENTS_PATH),
+        ]
+    }))
+    .await;
+    assert_eq!(
+        responses.iter().filter(|r| r.status().is_success()).count(),
+        400
+    );
+    assert!(started.elapsed() < HEADER_BUDGET);
+    assert_eq!(fixture.gate.bounded.available_permits(), BOUNDED_REQUESTS);
+    assert_eq!(
+        fixture.gate.inventory.available_permits(),
+        inventory::REQUEST_LIMIT
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn queued_creates_do_not_run_after_disconnect_or_withdrawal() {
+    let started = Arc::new(AtomicBool::new(false));
+    let observed = started.clone();
+    let fixture = Fixture::new(Router::new().route(
+        AGENTS_PATH,
+        any(move || async move {
+            observed.store(true, std::sync::atomic::Ordering::SeqCst);
+            StatusCode::OK
+        }),
+    ));
+    let all = fixture
+        .gate
+        .bounded
+        .acquire_many(BOUNDED_REQUESTS as u32)
+        .await
+        .unwrap();
+    let mut cancelled = Box::pin(fixture.request(Method::POST, AGENTS_PATH));
+    assert!(futures_util::poll!(&mut cancelled).is_pending());
+    drop(cancelled);
+    let mut queued = Box::pin(fixture.request(Method::POST, AGENTS_PATH));
+    assert!(futures_util::poll!(&mut queued).is_pending());
+    fixture.gate.withdraw();
+    assert_unavailable(queued.await, "startup").await;
+    drop(all);
+    tokio::task::yield_now().await;
+    assert!(!started.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(fixture.gate.bounded.available_permits(), BOUNDED_REQUESTS);
+}
+
+#[tokio::test(start_paused = true)]
 async fn shared_capacity_refusal_returns_the_partially_acquired_inventory_slot() {
     let fixture = Fixture::new(
         Router::new().route(PROVENANCE_PATH, get(|| async { StatusCode::UNAUTHORIZED })),

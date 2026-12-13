@@ -50,16 +50,25 @@ pub(super) async fn reserve(
     gate: &Gate,
     generation: &Arc<Generation>,
     started: Instant,
-) -> Result<OwnedSemaphorePermit, &'static str> {
-    // Queue short list bursts before taking shared capacity. Withdrawal must
-    // wake queued readers even when all running handlers are still settling.
+    list: bool,
+) -> Result<(OwnedSemaphorePermit, Option<OwnedSemaphorePermit>), &'static str> {
+    // Lists queue before competing with detail reads and creates. Both waits
+    // share a single deadline and remain cancellable until dispatch.
     let mut drain = generation.draining.subscribe();
     let until = started + super::HEADER_BUDGET;
+    let acquire = async {
+        let inventory = if list {
+            Some(gate.inventory.clone().acquire_owned().await.ok()?)
+        } else {
+            None
+        };
+        Some((gate.bounded.clone().acquire_owned().await.ok()?, inventory))
+    };
     let slot = tokio::select! {
         biased;
         _ = drain.wait_for(|draining| *draining) => None,
         _ = time::sleep_until(until) => None,
-        permit = gate.inventory.clone().acquire_owned() => permit.ok(),
+        permits = acquire => permits,
     };
     if let Some(reason) = unavailability(gate, generation) {
         return Err(reason);

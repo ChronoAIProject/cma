@@ -317,20 +317,16 @@ async fn dispatch(
     if generation.dependency.is_none() || !(inventory_route.is_some() || covered(&request)) {
         return dispatch_admitted(generation, request, permit).await;
     }
-    let inventory_slot = if let Some(route) = inventory_route {
-        match inventory::reserve(&gate, &generation, started).await {
-            Ok(slot) => Some(slot),
-            Err(reason) => return inventory::refuse(route, reason),
-        }
-    } else {
-        None
-    };
-    let Ok(slot) = gate.bounded.clone().try_acquire_owned() else {
-        if let Some(route) = inventory_route {
-            return inventory::refuse(route, "capacity");
-        }
-        return unavailable("capacity");
-    };
+    let slots =
+        match inventory::reserve(&gate, &generation, started, inventory_route.is_some()).await {
+            Ok(slots) => slots,
+            Err(reason) => {
+                if let Some(route) = inventory_route {
+                    return inventory::refuse(route, reason);
+                }
+                return unavailable(reason);
+            }
+        };
     let until = started + verification_budget + HEADER_BUDGET;
     let mut post_dispatch = None;
     if inventory_route.is_none() {
@@ -345,8 +341,7 @@ async fn dispatch(
     // Retain generation custody through a disconnect so durable writes can settle.
     let inventory_generation = inventory_route.map(|route| (route, generation.clone()));
     let mut request = tokio::spawn(async move {
-        let _slot = slot;
-        let _inventory_slot = inventory_slot;
+        let _slots = slots;
         dispatch_admitted(generation, request, permit).await
     });
     if let Some((route, generation)) = inventory_generation {
