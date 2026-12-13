@@ -488,7 +488,7 @@ owner to manually restart an Agent after deployment.
 
 **Cross-cutting**
 - Secret scanning — **gitleaks**. No credential, secret, or sensitive value may exist anywhere in the repository, including tests and fixtures. **Nothing may be allowlisted or bypassed.** If a test string trips gitleaks, change the string — never add an exception.
-- Docker build for all five images — `api`, `web`, `runtime`, `cmaeg`, `runtime-omarchy`
+- Docker builds follow track and path selection and the existing image policy for `api`, `web`, `runtime`, `cmaeg`, and `runtime-omarchy`.
 - Image vulnerability scan
 - Repository structure — root contains only the allowed entries; the public-tree guard enforces private-path and manifest exclusions; layer dependency rule holds
 
