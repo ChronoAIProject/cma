@@ -70,14 +70,24 @@ fn encode(response: &Response) -> Result<Bytes, io::Error> {
 pub(super) fn acknowledge(response: impl Future<Output = Response> + Send + 'static) -> Response {
     // No detached task or prefetch queue. Dropping the peer body cancels cold
     // reconstruction and releases the enclosing relay permit and body budget.
+    let drain = layer1_public::request_custody::drain();
     let body = stream::once(async move {
         let response = response.await;
         let head = encode(&response)?;
+        // The outer envelope hides the event stream from the generation gate.
+        // Finish admission and send its actual head before stopping observation.
+        let drain = drain.filter(|_| is_event_stream(&response));
         Ok::<_, io::Error>(
             stream::once(async move { Ok(head) }).chain(
                 response
                     .into_body()
                     .into_data_stream()
+                    .take_until(async move {
+                        let Some(mut drain) = drain else {
+                            return std::future::pending().await;
+                        };
+                        let _ = drain.wait_for(|draining| *draining).await;
+                    })
                     .map_err(io::Error::other),
             ),
         )
@@ -146,9 +156,8 @@ pub(super) async fn response_for_path(
         .map(|decoded| attach_contract(decoded, path))
 }
 
-fn attach_contract(mut response: Response, path: &str) -> Response {
-    use layer1_public::stream_telemetry::{Contract, ContractKind};
-    let is_sse = response.status().is_success()
+fn is_event_stream(response: &Response) -> bool {
+    response.status().is_success()
         && response
             .headers()
             .get(axum::http::header::CONTENT_TYPE)
@@ -157,9 +166,13 @@ fn attach_contract(mut response: Response, path: &str) -> Response {
                 value
                     .split(';')
                     .next()
-                    .is_some_and(|kind| kind.trim() == "text/event-stream")
-            });
-    if !is_sse {
+                    .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("text/event-stream"))
+            })
+}
+
+fn attach_contract(mut response: Response, path: &str) -> Response {
+    use layer1_public::stream_telemetry::{Contract, ContractKind};
+    if !is_event_stream(&response) {
         return response;
     }
     let kind = if matches!(path, "/api/v1/agui/events" | "/api/v1/agui/run") {
