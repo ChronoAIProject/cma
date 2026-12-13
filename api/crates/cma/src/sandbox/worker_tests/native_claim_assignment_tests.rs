@@ -31,12 +31,14 @@ pub(super) async fn pending_assignment(
     use layer3_adapter::{HomeVolumeMode, HomeVolumePolicy, RuntimeProvisionRequest, SandboxSpec};
 
     pools.pending_claim.store(true, Ordering::SeqCst);
+    let mut spec = CodexSandboxSpec::default();
+    spec.deployment.image.uri = NATIVE_POOL_FIXTURE_IMAGE.into();
     let adapter = CodexAdapter::with_backend(
         Backend {
             pools: pools.clone(),
             backend: h.backend.clone(),
         },
-        CodexSandboxSpec::default(),
+        spec,
     )
     .with_home_volumes(pools);
     let now = start_time(created);
