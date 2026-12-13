@@ -106,6 +106,50 @@ function assertSamePost(h: ReturnType<typeof harness>, responseId: string, turn:
   expect(new Headers(retry?.headers).get('Idempotency-Key')).toBe(key);
 }
 
+it.each(['replay first', 'receipt first', 'backoff'] as const)(
+  'never asks the user to retry a successful Stop (%s)',
+  async (order) => {
+    const { h, target, mount } = fixture(1);
+    const response = deferred<Response>();
+    if (order === 'backoff') h.control.mockResolvedValueOnce(busy());
+    else h.control.mockReturnValueOnce(response.promise);
+    const view = mount();
+    const notices: string[] = [];
+    const watcher = new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          const text = node.textContent ?? '';
+          if (
+            /Try stopping again|Recover pending request|We can’t confirm this response action/.test(
+              text,
+            )
+          )
+            notices.push(text);
+        }
+      }
+    });
+    watcher.observe(view.container, { subtree: true, childList: true });
+    await clickStop(h);
+    const request = h.control.mock.calls[0]![1]!;
+    const receipt = controlReceipt(target.response_id, JSON.parse(String(request.body)));
+    const acknowledge = async () => {
+      if (order === 'backoff') {
+        h.controlLookup.mockResolvedValueOnce(json({ state: 'admitted', control: receipt }));
+        await act(() => vi.advanceTimersByTimeAsync(1000));
+      } else await act(async () => response.resolve(json(receipt, 202)));
+    };
+    if (order === 'receipt first') await acknowledge();
+    await act(async () => h.durable(2, { type: 'turn_cancelled', turn_sequence: 1 }));
+    if (order !== 'receipt first') await acknowledge();
+    watcher.disconnect();
+    expect(notices).toEqual([]);
+    expect(h.control).toHaveBeenCalledOnce();
+    expect(status('Stopping…')).toHaveLength(0);
+    expect(screen.queryByText(/Try stopping again|Recover pending request/)).toBeNull();
+    view.unmount();
+  },
+);
+
 it('shows each phase of a busy follow-up Stop and offers original-request recovery after exhaustion', async () => {
   const { h, target, mount } = fixture();
   const retry = deferred<Response>();
