@@ -172,7 +172,7 @@ async fn require_pending(
                 claim,
                 AttemptResult::Retry {
                     error,
-                    next_attempt_at_ms: now
+                    next_attempt_at_ms: now + 1,
                 },
                 now
             )
@@ -180,6 +180,8 @@ async fn require_pending(
             .unwrap(),
         WriteDisposition::Applied(OutboxStatus::Pending)
     );
+    // The next claim is evaluated against MongoDB server time.
+    tokio::time::sleep(Duration::from_millis(1)).await;
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
