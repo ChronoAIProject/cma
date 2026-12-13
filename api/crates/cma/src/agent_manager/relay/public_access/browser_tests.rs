@@ -290,4 +290,5 @@ async fn exercise_peer_refusals(
     assert_eq!(browser.provider_calls(), (before.0 + 2, before.1 + 2));
 }
 
+mod catalogue;
 mod settings;

@@ -130,7 +130,9 @@ async fn attach_subject_inner(
         .extensions()
         .get::<axum::extract::MatchedPath>()
         .is_some_and(|path| match (request.method().as_str(), path.as_str()) {
-            ("PATCH", "/api/v1/agents/{id}/settings") => true,
+            ("GET", "/api/v1/agents/{id}/models") | ("PATCH", "/api/v1/agents/{id}/settings") => {
+                true
+            }
             ("GET", "/api/v1/agents/{id}/files/content") => request
                 .extensions()
                 .get::<super::relay::ReuseFilePreviewIdentity>()

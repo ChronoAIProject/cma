@@ -133,11 +133,16 @@ async fn route_request_inner(
         );
     };
     let mut request = Request::from_parts(parts, Body::from(bytes.clone()));
-    // On a settings hop, middleware verified the browser again on this receiver.
+    // For settings writes and catalogue reads, this replica's middleware verified the browser.
     let browser_proof = request
         .extensions_mut()
         .remove::<crate::auth::relay::BrowserRelayProof>()
-        .filter(|_| settings || proof.is_none());
+        .filter(|_| {
+            settings
+                || (request.method() == Method::GET
+                    && public_operation(request.uri().path()) == Some("models"))
+                || proof.is_none()
+        });
     let file_write =
         write_handoff_route && file_write::eligible(request.uri().path(), request.method(), &bytes);
     let write_target = if !private && !is_cancellation {
