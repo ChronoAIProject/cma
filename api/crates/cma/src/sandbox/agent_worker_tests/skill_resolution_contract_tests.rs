@@ -7,7 +7,12 @@ use layer2_core::{Authorization, Caller, Capability};
 mod fixture;
 use fixture::{operations, ready, ready_with_ownership, reference, reply};
 
-async fn assert_conversation(harness: &Harness, original: &Agent, state: &Agent, events: u64) {
+async fn assert_conversation<S: super::super::FixtureStore>(
+    harness: &Harness<S>,
+    original: &Agent,
+    state: &Agent,
+    events: u64,
+) {
     let mut expected = original.conversation.clone();
     expected.last_seq += events;
     assert_eq!(state.conversation, expected);
@@ -22,8 +27,8 @@ async fn assert_conversation(harness: &Harness, original: &Agent, state: &Agent,
         .all(|entry| matches!(entry.kind, AgentLogKind::SkillInstallationChanged { .. })));
 }
 
-async fn assert_preserved(
-    harness: &Harness,
+async fn assert_preserved<S: super::super::FixtureStore>(
+    harness: &Harness<S>,
     original: &Agent,
     requests: usize,
     events: u64,
@@ -220,16 +225,44 @@ async fn request_timeout_keeps_original_installation_and_retries_the_same_intent
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn partial_initial_resolution_creates_no_home_and_keeps_existing_agent_untouched() {
+    use super::super::{
+        first_message_contention_tests::scoped_startup::Fixture,
+        lifecycle_mongo::install_mongo_worker, settings_replay_tests::test_client,
+    };
+    use crate::sandbox::agent_worker::ScheduleOutcome;
+
     let mut peer = Peer::start().await;
-    let (harness, original, _, placement, _) = ready_with_ownership(&mut peer).await;
+    let custody = fixture::Custody::new();
+    let resolver = crate::sandbox::agent_skills::test_support::scoped_peer(&peer, custody.clone());
+    let mut fixture =
+        Fixture::with_skills(test_client().await, false, false, resolver.clone()).await;
+    install_mongo_worker(&mut fixture, resolver);
+    let harness = &fixture.harness;
+    let sandbox = harness
+        .store
+        .get_sandbox(&harness.workspace.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
+    custody.bind(&sandbox);
+    let admitted = harness
+        .admit("original", vec![reference("research", "1.0")])
+        .await;
+    let (outcome, ()) = tokio::join!(fixture.run_startup(&admitted.id), async {
+        reply(peer.next().await, "1.0")
+    },);
+    assert_eq!(outcome, ScheduleOutcome::Completed);
+    let original = harness.stored(&admitted.id).await;
+    assert_eq!(original.status, AgentStatus::Ready);
+    let opens = fixture.open_calls();
     let references = (0..4)
         .map(|index| reference(&format!("skill_{index}"), "2.0"))
         .collect();
     let admitted = harness.admit("partial", references).await;
-    placement.set_parent(admitted.id.clone(), admitted.sandbox_id.clone());
     let requests = harness.backend.requests().await.len();
-    let ((), ()) = tokio::join!(harness.run(&admitted.id, harness.now), async {
+    let (outcome, ()) = tokio::join!(fixture.run_startup(&admitted.id), async {
         let mut exchanges = Vec::new();
         for _ in 0..4 {
             exchanges.push(peer.next().await);
@@ -242,6 +275,8 @@ async fn partial_initial_resolution_creates_no_home_and_keeps_existing_agent_unt
             }
         }
     },);
+    assert_eq!(outcome, ScheduleOutcome::Completed);
+    assert_eq!(fixture.open_calls(), opens);
     let failed = harness.stored(&admitted.id).await;
     assert_eq!(failed.status, AgentStatus::Failed);
     assert_eq!(
@@ -256,6 +291,7 @@ async fn partial_initial_resolution_creates_no_home_and_keeps_existing_agent_unt
         .unwrap()
         .homes
         .contains_key(&AgentSlot::new(admitted.id.as_str())));
-    assert_preserved(&harness, &original, requests, 0).await;
+    assert_preserved(harness, &original, requests, 0).await;
     assert_eq!(peer.count(), 5);
+    fixture.database.drop().await.unwrap();
 }
