@@ -8,14 +8,9 @@ use kube::{
 use crate::HomeVolumeAttachment;
 
 use super::{
-    api_error,
-    association::{associated, owners, warm_pool_label_matches, CLAIM_UID_LABEL},
-    cleanup::CleanupObservation,
-    model, rejected, unavailable, AgentSandboxPools, NativePoolClaim, NativePoolCleanup,
+    api_error, association::owners, rejected, unavailable, AgentSandboxPools, NativePoolClaim,
     NativePoolMember, Result, API_VERSION,
 };
-
-use super::super::pods;
 
 impl AgentSandboxPools {
     pub(in crate::agent_sandbox) async fn prove_member_pods_absent(
@@ -207,84 +202,6 @@ impl AgentSandboxPools {
             });
         }
         Ok(owned)
-    }
-
-    pub(super) async fn observe_cleanup_pods(
-        &self,
-        original: &NativePoolCleanup,
-    ) -> Result<CleanupObservation> {
-        let claim_name = match &original.claim {
-            Some(claim) => claim.name.clone(),
-            // Cold members take the Claim name, even if the Claim disappeared
-            // before we received or persisted its UID.
-            None => model::claim(&self.config, &original.request)?.name_any(),
-        };
-        let claim_uid = original.claim.as_ref().map(|claim| claim.uid.as_str());
-        let member_names: BTreeSet<_> = std::iter::once(claim_name.as_str())
-            .chain(
-                original
-                    .claim
-                    .iter()
-                    .filter_map(|c| c.sandbox_name.as_deref()),
-            )
-            .chain(original.members.iter().map(|m| m.name.as_str()))
-            .collect();
-        let tracking_hashes: BTreeSet<_> = member_names
-            .iter()
-            .map(|name| pods::name_hash(name))
-            .collect();
-        // A named Pod (including a replacement) still blocks this cleanup.
-        for name in &member_names {
-            if self.pods.get_opt(name).await.map_err(api_error)?.is_some() {
-                return Ok(CleanupObservation::Pending(
-                    "native member Pods remain present",
-                ));
-            }
-        }
-        // With no recorded Claim there is no owner UID to look up. This
-        // includes a definitive refusal of the original Claim POST.
-        if original.claim.is_none() {
-            return Ok(CleanupObservation::Absent {
-                pod_list_version: "absent-get".into(),
-            });
-        }
-        let snapshot = self.cleanup_pod_metadata(&claim_name).await?;
-        for pod in snapshot.pods.values() {
-            let pod_name = pod.name_any();
-            let pod_claim_uid = pod.labels().get(CLAIM_UID_LABEL).map(String::as_str);
-            let tracking = pod.labels().get(pods::TRACKING_LABEL);
-            let pod_owners = owners(pod);
-            if member_names.contains(pod_name.as_str())
-                || tracking.is_some_and(|label| tracking_hashes.contains(label))
-                || claim_uid.is_some_and(|uid| pod_claim_uid == Some(uid))
-                || pod_owners.iter().any(|owner| {
-                    claim_uid == Some(owner.uid.as_str())
-                        || (owner.kind == "SandboxClaim" && owner.name == claim_name)
-                        || (owner.kind == "Sandbox"
-                            && owner.api_version.starts_with("agents.x-k8s.io/")
-                            && member_names.contains(owner.name.as_str()))
-                        || original
-                            .members
-                            .iter()
-                            .any(|member| member.uid == owner.uid)
-                })
-            {
-                return Ok(CleanupObservation::Pending(
-                    "native member Pods remain present",
-                ));
-            }
-            let pool = &original.request.pool;
-            if !pod_owners.iter().any(|owner| {
-                owner.kind == "Sandbox" && owner.api_version.starts_with("agents.x-k8s.io/")
-            }) && (associated(pod, pool)
-                || warm_pool_label_matches(pod, &pool.name, &pods::name_hash(&pool.name)))
-            {
-                return Err(unavailable("native Pod parent finality remains uncertain"));
-            }
-        }
-        Ok(CleanupObservation::Absent {
-            pod_list_version: snapshot.version.clone(),
-        })
     }
 }
 

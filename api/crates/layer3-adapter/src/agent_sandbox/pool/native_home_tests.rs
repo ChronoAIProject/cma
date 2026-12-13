@@ -582,7 +582,11 @@ async fn wpv2_zero_list_mode_fails_closed_without_issuing_forbidden_lists() {
         .filter(|(call, _)| call == &pod_watch)
         .collect();
     assert_eq!(watches.len(), 1);
-    assert!(watches[0].1.as_str().unwrap().contains("fieldSelector="));
+    assert!(watches[0]
+        .1
+        .as_str()
+        .unwrap()
+        .contains("sendInitialEvents=true"));
     no_storage_effects(&fixture);
 }
 

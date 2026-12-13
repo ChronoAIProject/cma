@@ -4,6 +4,7 @@ use axum::{
     body::Body,
     extract::State,
     http::{Method, Request, StatusCode},
+    response::{IntoResponse, Response},
     Json, Router,
 };
 use layer3_adapter::{
@@ -49,6 +50,7 @@ struct Record {
     calls: Mutex<Vec<(Method, String)>>,
     volume: Mutex<Option<Value>>,
     pod: Mutex<Option<Value>>,
+    watch_sizes: Mutex<Vec<usize>>,
 }
 
 struct Fixture {
@@ -102,7 +104,9 @@ impl Fixture {
             runtime_startup_breaker_enabled: false,
             control_key: "fixture".repeat(8),
         };
-        let client = AgentSandboxClient::new(wire.clone(), config.clone(), "fixture").unwrap();
+        let client = AgentSandboxClient::new(wire.clone(), config.clone(), "fixture")
+            .unwrap()
+            .with_zero_list_mode(true);
         let storage = NativeHomeVolumes::new(wire, config.clone(), "fixture").unwrap();
         let home = HomeVolumeRequest {
             volume_id: "fixture-volume".into(),
@@ -240,7 +244,38 @@ impl Fixture {
 async fn response(
     State((record, hold)): State<(Arc<Record>, Hold)>,
     req: Request<Body>,
-) -> (StatusCode, Json<Value>) {
+) -> Response {
+    if req.uri().path().ends_with("/pods")
+        && req.uri().query().is_some_and(|q| q.contains("watch=true"))
+    {
+        record
+            .calls
+            .lock()
+            .unwrap()
+            .push((req.method().clone(), req.uri().path().into()));
+        assert!(req
+            .uri()
+            .query()
+            .unwrap()
+            .contains("sendInitialEvents=true"));
+        if matches!(hold, Hold::Timeout) {
+            return std::future::pending().await;
+        }
+        let mut body = String::new();
+        if let Some(pod) = record.pod.lock().unwrap().as_ref() {
+            body.push_str(&format!("{}\n", json!({"type":"ADDED","object":pod})));
+        }
+        if !matches!(hold, Hold::PartialList) {
+            body.push_str(&format!("{}\n", json!({"type":"BOOKMARK","object":{"apiVersion":"v1","kind":"Pod",
+                    "metadata":{"resourceVersion":"10","annotations":{"k8s.io/initial-events-end":"true"}}}})));
+        }
+        record.watch_sizes.lock().unwrap().push(body.len());
+        return body.into_response();
+    }
+    ordinary_response(&record, hold, req).into_response()
+}
+
+fn ordinary_response(record: &Record, hold: Hold, req: Request<Body>) -> (StatusCode, Json<Value>) {
     let path = req.uri().path();
     record
         .calls
@@ -248,9 +283,6 @@ async fn response(
         .unwrap()
         .push((req.method().clone(), path.into()));
     let resource = path.rsplit('/').next().unwrap();
-    if resource == "pods" && matches!(hold, Hold::Timeout) {
-        return std::future::pending().await;
-    }
     if resource.starts_with("cma-claim-") && matches!(hold, Hold::Claim) {
         return status(StatusCode::CONFLICT, "Conflict");
     }
@@ -284,9 +316,6 @@ async fn response(
         "persistentvolumeclaims" => ("v1", "PersistentVolumeClaimList"),
         _ => return status(StatusCode::NOT_FOUND, "NotFound"),
     };
-    if resource == "pods" && req.uri().query().is_some_and(|q| q.contains("watch=true")) {
-        return status(StatusCode::GONE, "Expired");
-    }
     let pod_version = if pod.is_some() { "9" } else { "10" };
     let pods = if resource == "pods" {
         pod.as_slice()
@@ -326,11 +355,17 @@ async fn d4_outbox_no_home_release_before_claim_crd_and_every_owned_pod_are_gone
             .iter()
             .all(|(_, path)| !path.ends_with("/persistentvolumeclaims")));
         if matches!(hold, Hold::OwnedPod) {
+            let first = fixture.record.watch_sizes.lock().unwrap().clone();
+            assert_eq!(first.len(), 1);
             fixture.record.pod.lock().unwrap().take().unwrap();
             fixture
                 .verify()
                 .await
                 .expect("the same Home must clear after its last Pod is gone");
+            let sizes = fixture.record.watch_sizes.lock().unwrap().clone();
+            eprintln!("Pod metadata response body bytes, held then cleared: {sizes:?}");
+            assert_eq!(sizes.len(), 3, "one fresh stream for each release boundary");
+            assert!(sizes[0] > sizes[1] && sizes[1] == sizes[2]);
         }
         assert!(held.is_err(), "{hold:?}");
     }
