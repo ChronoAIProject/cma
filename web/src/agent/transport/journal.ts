@@ -297,6 +297,28 @@ export class AgentTransportJournal {
     acceptDraftCommand(this.identity.user, this.agent, key, this.storage);
   }
 
+  /** A durable turn end satisfies only a standalone Stop, never an accompanying input. */
+  settleStop(responseId: string, turnSequence: number): boolean {
+    const current = this.current();
+    const control = current?.control;
+    if (
+      !current ||
+      control?.commandId !== null ||
+      control.body.command.type !== 'cancel' ||
+      control.responseId !== responseId ||
+      control.body.turn_sequence !== turnSequence
+    )
+      return false;
+    try {
+      this.save({ ...current, control: null });
+    } catch (error) {
+      if (error instanceof IdentityChangedError) throw error;
+      // A failed local write must not discard the terminal replay or the retained request.
+      return false;
+    }
+    return true;
+  }
+
   /** Only an authoritative refusal of this exact pending intent permits replacement. */
   refusedControl(key: string): void {
     const current = this.current();

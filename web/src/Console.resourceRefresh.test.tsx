@@ -55,6 +55,7 @@ it.each([false, true])(
     const readAgentUsage = vi.fn(async () => AGENT_USAGE);
     const pauseSandbox = vi.fn(async () => {
       status = 'pausing';
+      return other().revision;
     });
     const client = agentClient({
       listSandboxes: async () => ({ items: [sandboxFixture(), other()] }),
@@ -159,9 +160,11 @@ it('keeps the desktop mounted while its own Sandbox pauses and resumes, includin
     readAgentTranscript,
     pauseSandbox: async () => {
       status = 'pausing';
+      return sandboxFixture(status).revision;
     },
     reviveSandbox: async () => {
       status = 'reviving';
+      return sandboxFixture(status).revision;
     },
   });
   vi.spyOn(connectionClient, 'check').mockResolvedValue({

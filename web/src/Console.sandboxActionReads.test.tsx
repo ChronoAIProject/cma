@@ -9,7 +9,7 @@ import { sandboxFixture } from './test/hierarchy';
 import './test/connectedAccounts';
 
 it('refreshes the action target without rereading the other open Sandbox on acceptance and completion', async () => {
-  const accept = deferred<void>();
+  const accept = deferred<number>();
   const terminal = deferred<ReturnType<typeof sandboxFixture>>();
   const pauseSandbox = vi.fn(() => accept.promise);
   const readSandbox = vi.fn(async (id: string) => {
@@ -42,7 +42,7 @@ it('refreshes the action target without rereading the other open Sandbox on acce
   const calls = (id: string) => readSandbox.mock.calls.filter(([target]) => target === id).length;
   const before = calls('second');
   const atSubmit = calls('first');
-  await act(async () => accept.resolve());
+  await act(async () => accept.resolve(sandboxFixture('pausing').revision));
   await waitFor(() => expect(calls('first')).toBe(atSubmit + 1));
   await act(async () =>
     terminal.resolve({ ...sandboxFixture('paused'), id: 'first', owner: 'owner' }),

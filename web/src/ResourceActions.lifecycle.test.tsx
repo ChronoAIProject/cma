@@ -330,6 +330,78 @@ it.each(['pause', 'resume'] as const)(
   },
 );
 
+it.each(['pause_sandbox', 'revive_sandbox'] as const)(
+  'releases %s after a later confirmed rollback even when the transition was missed',
+  async (kind) => {
+    vi.useFakeTimers();
+    vi.spyOn(connectionClient, 'check').mockResolvedValue(readyConnections());
+    const resume = kind === 'revive_sandbox';
+    const command = vi.fn().mockResolvedValueOnce(6).mockResolvedValueOnce(9);
+    const original = { ...sandboxFixture(resume ? 'paused' : 'active'), id: 'first' };
+    const restored = { ...original, revision: 8 };
+    const readSandbox = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ...sandboxFixture(resume ? 'active' : 'paused'),
+        id: 'first',
+        revision: 4,
+      })
+      .mockResolvedValueOnce(original)
+      .mockResolvedValueOnce({ ...original, revision: 6 })
+      .mockResolvedValueOnce({
+        ...original,
+        revision: 7,
+        lifecycle: {
+          ...original.lifecycle!,
+          operation: { opId: 'operation', opKind: kind, phase: 'fencing_rollback' },
+        },
+      })
+      .mockResolvedValueOnce({
+        ...original,
+        revision: 7,
+        lifecycle: {
+          ...original.lifecycle!,
+          result: { state: 'recoverable_pending', continuing: true, actions: ['observe'] },
+        },
+      })
+      .mockResolvedValueOnce(restored)
+      .mockResolvedValue({
+        ...sandboxFixture(resume ? 'active' : 'paused'),
+        id: 'first',
+        revision: 10,
+      });
+    render(
+      <Actions
+        client={agentClient({ pauseSandbox: command, reviveSandbox: command, readSandbox })}
+      />,
+    );
+    const control = screen.getByRole('button', { name: resume ? 'Resume first' : 'Pause first' });
+    await act(async () => fireEvent.click(control));
+    for (let reads = 1; reads <= 5; reads++) {
+      expect(readSandbox).toHaveBeenCalledTimes(reads);
+      expect(control).toBeDisabled();
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+    }
+    expect(control).toBeEnabled();
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      resume
+        ? 'Sandbox is still paused. Try resuming again.'
+        : 'Sandbox is still running. Try pausing again.',
+    );
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(readSandbox).toHaveBeenCalledTimes(6);
+    expect(command).toHaveBeenCalledOnce();
+    await act(async () => fireEvent.click(control));
+    expect(command).toHaveBeenCalledTimes(2);
+    expect(command.mock.calls[1]![1].idempotencyKey).not.toBe(
+      command.mock.calls[0]![1].idempotencyKey,
+    );
+    expect(screen.getByRole('status')).toHaveTextContent(
+      resume ? 'Sandbox resumed.' : 'Sandbox paused.',
+    );
+  },
+);
+
 it('surfaces failed background observations without unlocking or replaying the request', async () => {
   vi.useFakeTimers();
   const pauseSandbox = vi.fn().mockResolvedValue(undefined);
@@ -389,7 +461,7 @@ it.each(['Pause', 'Resume'] as const)(
     const old = deferred<ReturnType<typeof sandboxFixture>>();
     const fresh = deferred<ReturnType<typeof sandboxFixture>>();
     const sibling = deferred<ReturnType<typeof sandboxFixture>>();
-    const accept = deferred<void>();
+    const accept = deferred<number>();
     const readTarget = vi.fn().mockReturnValueOnce(old.promise).mockReturnValueOnce(fresh.promise);
     const readSandbox = vi.fn((id: string) => (id === 'first' ? readTarget() : sibling.promise));
     const scope = coalesceDetailReads(
@@ -404,7 +476,7 @@ it.each(['Pause', 'Resume'] as const)(
     const otherPage = scope.client.readSandbox('second');
     await act(async () => fireEvent.click(screen.getByRole('button', { name: label + ' first' })));
     expect(readTarget).toHaveBeenCalledOnce();
-    await act(async () => accept.resolve());
+    await act(async () => accept.resolve(sandboxFixture().revision));
     expect(readTarget).toHaveBeenCalledTimes(2);
     expect(await before).toMatchObject({ name: 'AbortError' });
     const page = scope.client.readSandbox('first');
@@ -429,7 +501,7 @@ it.each(['Pause', 'Resume'] as const)(
 it.each(['viewer', 'epoch'] as const)(
   'keeps pending detail and a late Pause receipt within their original %s',
   async (boundary) => {
-    const accept = deferred<void>();
+    const accept = deferred<number>();
     const old = deferred<ReturnType<typeof sandboxFixture>>();
     const fresh = deferred<ReturnType<typeof sandboxFixture>>();
     const readSandbox = vi.fn().mockReturnValueOnce(old.promise).mockReturnValueOnce(fresh.promise);
@@ -463,7 +535,7 @@ it.each(['viewer', 'epoch'] as const)(
     });
     const after = view.result.current.client.readSandbox('sandbox');
     expect(readSandbox).toHaveBeenCalledTimes(2);
-    await act(async () => accept.resolve());
+    await act(async () => accept.resolve(sandboxFixture('pausing').revision));
     const sibling = view.result.current.client.readSandbox('sandbox');
     expect(readSandbox).toHaveBeenCalledTimes(2);
     old.resolve({ ...sandboxFixture('active'), id: 'sandbox' });

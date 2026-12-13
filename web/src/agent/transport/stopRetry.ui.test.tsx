@@ -417,6 +417,83 @@ it('rechecks identity during backoff before attempting the original POST again',
   view.unmount();
 });
 
+it.each([
+  ['turn_cancelled', 'lost'],
+  ['turn_completed', 'lost'],
+  ['turn_cancelled', 'late'],
+  ['turn_completed', 'late'],
+] as const)(
+  'allows the next message immediately after durable %s with a %s Stop receipt',
+  async (type, receipt) => {
+    const { h, mount } = fixture(1);
+    const response = deferred<Response>();
+    h.control.mockReturnValueOnce(response.promise);
+    const view = mount();
+    await clickStop(h);
+    expect(h.control).toHaveBeenCalledOnce();
+    if (receipt === 'lost')
+      await act(async () => response.reject(new TypeError('connection closed')));
+    await act(async () => h.durable(2, { type, turn_sequence: 1 }));
+    const message = screen.getByRole('textbox', { name: 'Message' });
+    fireEvent.change(message, { target: { value: 'Next' } });
+    await act(async () => fireEvent.keyDown(message, { key: 'Enter', code: 'Enter' }));
+    expect(h.post).toHaveBeenCalledOnce();
+    if (receipt === 'late') {
+      const body = JSON.parse(String(h.control.mock.calls[0]![1]?.body));
+      await act(async () => response.resolve(json(controlReceipt(binding.response_id, body), 202)));
+    }
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(screen.queryByText('We can’t confirm this response action')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Recover pending request' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Try stopping again' })).toBeNull();
+    expect(screen.queryByText(/CMA had a problem|[Cc]ancelled message/)).toBeNull();
+    expect(h.control).toHaveBeenCalledOnce();
+    expect(h.post).toHaveBeenCalledOnce();
+    view.unmount();
+  },
+);
+
+it('releases a Stop still checking its target when that reply finishes', async () => {
+  const { h, mount } = fixture(1);
+  const controls = deferred<Response>();
+  h.observe.mockReturnValueOnce(controls.promise);
+  const view = mount();
+  await clickStop(h);
+  expect(h.observe).toHaveBeenCalledOnce();
+  await act(async () => h.durable(2, { type: 'turn_completed', turn_sequence: 1 }));
+  const message = screen.getByRole('textbox', { name: 'Message' });
+  fireEvent.change(message, { target: { value: 'Next' } });
+  await act(async () => fireEvent.keyDown(message, { key: 'Enter', code: 'Enter' }));
+  expect(h.post).toHaveBeenCalledOnce();
+  await act(async () => controls.resolve(json(observation(binding.response_id))));
+  expect(h.control).not.toHaveBeenCalled();
+  expect(h.post).toHaveBeenCalledOnce();
+  view.unmount();
+});
+
+it('releases the next message when the old reply ends during manual Stop recovery', async () => {
+  const { h, mount } = fixture(1);
+  h.control.mockRejectedValueOnce(new TypeError('connection closed'));
+  const lookup = deferred<Response>();
+  h.controlLookup.mockReturnValueOnce(lookup.promise);
+  const view = mount();
+  await clickStop(h);
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Try stopping again' })),
+  );
+  expect(h.controlLookup).toHaveBeenCalledOnce();
+  await act(async () => h.durable(2, { type: 'turn_completed', turn_sequence: 1 }));
+  const message = screen.getByRole('textbox', { name: 'Message' });
+  fireEvent.change(message, { target: { value: 'Next' } });
+  await act(async () => fireEvent.keyDown(message, { key: 'Enter', code: 'Enter' }));
+  expect(h.post).toHaveBeenCalledOnce();
+  await act(async () => lookup.resolve(json({ state: 'unknown' })));
+  expect(h.control).toHaveBeenCalledOnce();
+  expect(h.post).toHaveBeenCalledOnce();
+  expect(screen.queryByRole('alert')).toBeNull();
+  view.unmount();
+});
+
 it('qualifies the outcome when the current reply observation cannot be confirmed', () => {
   expect(stopStatusText({ phase: 'needs-recovery', automaticRetryEnded: true }, false)).toBe(
     'We couldn’t confirm the reply stopped.',

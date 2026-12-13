@@ -116,6 +116,7 @@ export interface ConversationState {
     readonly commandId: string;
     readonly turnSequence: number;
   };
+  readonly lastClosedResponse?: ConversationState['responseBinding'];
   readonly messages: readonly ConversationMessage[];
   readonly toolCalls: readonly ToolCall[];
   readonly reasoning: readonly ReasoningBlock[];
