@@ -20,6 +20,88 @@ fn call_count(pools: &Pools, operation: &str) -> usize {
         .count()
 }
 
+// The scoped scheduler requires MongoDB. For the memory-store races drive the
+// same Home transitions, persisting the selection and Claim before observing.
+pub(super) async fn pending_assignment(
+    h: &Harness,
+    created: &Sandbox,
+    pools: Arc<Pools>,
+) -> (CodexAdapter, Sandbox) {
+    use crate::sandbox::home_native;
+    use layer3_adapter::{HomeVolumeMode, HomeVolumePolicy, RuntimeProvisionRequest, SandboxSpec};
+
+    pools.pending_claim.store(true, Ordering::SeqCst);
+    let mut spec = CodexSandboxSpec::default();
+    spec.deployment.image.uri = NATIVE_POOL_FIXTURE_IMAGE.into();
+    let adapter = CodexAdapter::with_backend(
+        Backend {
+            pools: pools.clone(),
+            backend: h.backend.clone(),
+        },
+        spec,
+    )
+    .with_home_volumes(pools);
+    let now = start_time(created);
+    let mut parent = h
+        .store
+        .claim_sandbox_work(
+            &created.id,
+            "native-test",
+            rfc3339_at(now),
+            rfc3339_at(now + Duration::from_secs(60)),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let request = RuntimeProvisionRequest {
+        funded_until: None,
+        native_canary_image: None,
+        native_allocation_key: None,
+        released: None,
+        generation: 1,
+        spec: SandboxSpec {
+            sandbox_id: parent.id.to_string(),
+            created_by: Some("test".into()),
+            ..Default::default()
+        },
+    };
+    let home = SandboxHome::reserve(
+        &parent.id,
+        HomeVolumePolicy {
+            mode: HomeVolumeMode::NativeVctFullHomeV2,
+            storage_class: "storage".into(),
+            capacity_gib: 64,
+            template_name: String::new(),
+            template_generation: String::new(),
+        },
+    )
+    .unwrap();
+    let selection = home_native::reserve(&adapter, &request, home)
+        .await
+        .unwrap();
+    parent.lifecycle.home = Some(Box::new(selection));
+    parent.revision += 1;
+    h.store
+        .save_sandbox(parent.revision - 1, parent.clone())
+        .await
+        .unwrap();
+    let claim = home_native::COLD_CREATE_ALLOCATION
+        .scope(
+            (),
+            home_native::next(&adapter, parent.lifecycle.home.as_deref().unwrap()),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    parent.lifecycle.home = Some(Box::new(claim));
+    parent.revision += 1;
+    h.store
+        .save_sandbox(parent.revision - 1, parent.clone())
+        .await
+        .unwrap();
+    (adapter, parent)
+}
+
 pub(super) fn mongo_native_worker(
     fixture: &ColdFixture,
     pools: Arc<Pools>,
