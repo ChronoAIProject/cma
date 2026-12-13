@@ -347,13 +347,14 @@ impl WorkspaceFixture {
         workspace: &PublishedWorkspace,
         slot: &str,
     ) -> Value {
+        let worktree = crate::worktree::expected_path(&self.config.home, &workspace.name, slot);
         let program = r#"
-            printf 'writer alive' > "$HOME/sentinel"
             while IFS= read -r packet; do
                 case "$packet" in
                     *'"method":"initialize"'*)
                         printf '{"jsonrpc":"2.0","id":"cma-runtime-initialize","result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}\n' ;;
                     *'"method":"session/new"'*)
+                        printf 'writer alive' > "$1/sentinel" || exit 1
                         mkdir -p "$HOME/sessions"
                         printf '{"payload":{"id":"conversation-worker"}}\n' > "$HOME/sessions/conversation.jsonl"
                         printf '{"jsonrpc":"2.0","id":"cma-runtime-session","result":{"sessionId":"conversation-worker"}}\n' ;;
@@ -367,7 +368,7 @@ impl WorkspaceFixture {
                 "rt_op_id":key.to_string().repeat(64),
                 "resources":{"agent_id":slot,"worktree":{"workspace":workspace.name,"name":slot},
                     "base":workspace.resolved_commit},
-                "launch":{"program":"/bin/sh","args":["-c",program]}
+                "launch":{"program":"/bin/sh","args":["-c",program,"writer",worktree]}
             }),
         )
     }
@@ -420,7 +421,7 @@ impl WorkspaceFixture {
         let agents = self.supervisor().agents.read().await;
         let process = agents.get(&AgentSlot::new(slot)).unwrap();
         assert!(!process.bridge.is_ended());
-        let sentinel = PathBuf::from(&process.launch.home).join("sentinel");
+        let sentinel = PathBuf::from(&process.launch.cwd).join("sentinel");
         assert_eq!(std::fs::read(&sentinel).unwrap(), b"writer alive");
         sentinel
     }
