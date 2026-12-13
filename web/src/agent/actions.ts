@@ -226,7 +226,7 @@ export function useAgentActions({
               onReceiptObserved?.(receipt);
               onAccepted?.(receipt);
             }
-          } else await sendInput(approval);
+          } else await sendInput(approval, onOrdinaryInput);
           return;
         }
         if (answerContext !== undefined && !approving) {

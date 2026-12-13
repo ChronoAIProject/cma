@@ -17,6 +17,34 @@ export class InterruptionNotSubmittedError extends Error {
   }
 }
 
+/** Settings or connection checks can outlive the reply shown at click time. */
+export function completedInterruptTarget(
+  original: AgentResourceState,
+  current: AgentResourceState,
+): original is Extract<AgentResourceState, { status: 'ready' }> {
+  if (
+    original.status !== 'ready' ||
+    current.status !== 'ready' ||
+    !original.v2 ||
+    current.v2 !== original.v2 ||
+    current.detail.id !== original.detail.id ||
+    current.conversation.agentIncarnation !== original.conversation.agentIncarnation
+  )
+    return false;
+  const run = original.conversation.activeRunId;
+  if (
+    !run ||
+    !original.conversation.responseBinding ||
+    String(original.conversation.responseBinding.turnSequence) !== run ||
+    current.conversation.activeRunId !== undefined ||
+    current.conversation.latestTurnId !== run ||
+    current.conversation.turnOutcomes?.[run] !== 'completed'
+  )
+    return false;
+  const pending = current.v2.pending();
+  return pending.input === undefined && !pending.control;
+}
+
 export function confirmOrdinaryInput(
   original: Extract<AgentResourceState, { status: 'ready' }>,
   current: AgentResourceState,

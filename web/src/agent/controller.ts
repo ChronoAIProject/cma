@@ -38,6 +38,7 @@ import { lifecycleCommands, sameStopResponse } from './lifecycleCommands';
 import { useAgentActionError, useAgentIdentityChange } from './actionError';
 import { useStopObservation } from './transport/useStopObservation';
 import { useFirstReplyStop } from './transport/firstReplyStop';
+import { completedInterruptTarget, confirmOrdinaryInput } from './transport/interruption';
 import { useQueuedInputs } from './transport/queuedInputsStatus';
 import { usePresentedAgent, usePresentedRetainedInputs } from './presentation';
 import { useAgentSummary } from './useAgentSummary';
@@ -487,7 +488,12 @@ export function useAgentController(
       v2 === undefined
         ? undefined
         : async (content, onAccepted, onReceiptObserved, onRefused, onOrdinaryInput) => {
-            if (!sameStopResponse(state, stateRef.current)) return onRefused?.();
+            if (!sameStopResponse(state, stateRef.current)) {
+              if (!completedInterruptTarget(state, stateRef.current)) return onRefused?.();
+              return run(content, onAccepted, onReceiptObserved, onRefused, 'send', () =>
+                confirmOrdinaryInput(state, stateRef.current, onOrdinaryInput),
+              );
+            }
             await run(
               content,
               onAccepted,

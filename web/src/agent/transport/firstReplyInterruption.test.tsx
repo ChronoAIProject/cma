@@ -5,6 +5,7 @@ import { useAgentController } from '../controller';
 import { binding, harness, item, json, page } from './controller.fixture';
 import { observation } from './controls.fixture';
 import { agentTransportJournal } from './journal';
+import { deferred } from './load.test.fixture';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -112,6 +113,101 @@ it('rechecks the signed-in account before using the first-reply revision', async
   await act(() => result.current.interruptWithMessage!('Next'));
   expect(h.interrupt).not.toHaveBeenCalled();
   expect(h.post).not.toHaveBeenCalled();
+});
+
+it('sends one ordinary message when the displayed reply completes before the click resumes', async () => {
+  const { h, result } = await firstReply();
+  const oldSend = result.current.interruptWithMessage!;
+  await act(async () => h.durable(2, { type: 'turn_completed', turn_sequence: 1 }));
+  const ordinary = vi.fn();
+  const accepted = vi.fn();
+  const refused = vi.fn();
+  await act(() => oldSend('Next', accepted, undefined, refused, ordinary));
+  expect(h.post).toHaveBeenCalledOnce();
+  expect(h.interrupt).not.toHaveBeenCalled();
+  expect(h.control).not.toHaveBeenCalled();
+  expect(h.observe).toHaveBeenCalledOnce();
+  expect(ordinary).toHaveBeenCalledOnce();
+  expect(accepted).toHaveBeenCalledOnce();
+  expect(refused).not.toHaveBeenCalled();
+  expect(agentTransportJournal(sessionStorage, 'alice', 'agt_1').read()).toMatchObject({
+    state: 'accepted',
+    input: 'Next',
+  });
+});
+
+it.each(['active', 'finished'])(
+  'refuses the delayed message when a successor is %s during authorization',
+  async (successor) => {
+    const { h, result } = await firstReply();
+    const oldSend = result.current.interruptWithMessage!;
+    await act(async () => h.durable(2, { type: 'turn_completed', turn_sequence: 1 }));
+    const identity = deferred<string>();
+    h.currentUser.mockClear().mockReturnValueOnce(identity.promise);
+    const ordinary = vi.fn();
+    const refused = vi.fn();
+    let done!: Promise<void>;
+    act(() => {
+      done = oldSend('Next', undefined, undefined, refused, ordinary);
+    });
+    await waitFor(() => expect(h.currentUser).toHaveBeenCalled());
+    await act(async () => {
+      h.durable(
+        3,
+        { type: 'turn_started', turn_sequence: 3 },
+        {
+          turn_sequence: 3,
+          command_id: 'cmd_next',
+          response_id: 'resp_next',
+        },
+      );
+      if (successor === 'finished') h.durable(4, { type: 'turn_completed', turn_sequence: 3 });
+    });
+    await act(async () => {
+      identity.resolve('alice');
+      await done;
+    });
+    expect(h.post).not.toHaveBeenCalled();
+    expect(h.interrupt).not.toHaveBeenCalled();
+    expect(ordinary).not.toHaveBeenCalled();
+    expect(refused).toHaveBeenCalledOnce();
+  },
+);
+
+it.each(['account changed', 'cancelled'])(
+  'does not switch to ordinary input after %s',
+  async (reason) => {
+    const { h, result } = await firstReply();
+    const oldSend = result.current.interruptWithMessage!;
+    const type = reason === 'cancelled' ? 'turn_cancelled' : 'turn_completed';
+    await act(async () => h.durable(2, { type, turn_sequence: 1 }));
+    if (reason === 'account changed') h.currentUser.mockResolvedValue('another-account');
+    const ordinary = vi.fn();
+    await act(() => oldSend('Next', undefined, undefined, undefined, ordinary));
+    expect(ordinary).not.toHaveBeenCalled();
+    expect(h.post).not.toHaveBeenCalled();
+    expect(h.interrupt).not.toHaveBeenCalled();
+  },
+);
+
+it('keeps an unconfirmed interruption and never replaces it with ordinary input', async () => {
+  const { h, result } = await firstReply();
+  const oldSend = result.current.interruptWithMessage!;
+  const journal = agentTransportJournal(sessionStorage, 'alice', 'agt_1');
+  const pending = {
+    key: 'pending',
+    responseId: 'resp_1',
+    body: { turn_sequence: 1, expected_agent_revision: 27, text: 'Next' },
+    receipt: null,
+  };
+  journal.interruption.retain(pending);
+  await act(async () => h.durable(2, { type: 'turn_completed', turn_sequence: 1 }));
+  const refused = vi.fn();
+  await act(() => oldSend('Next', undefined, undefined, refused));
+  expect(journal.interruption.read()).toEqual(pending);
+  expect(h.post).not.toHaveBeenCalled();
+  expect(h.interrupt).not.toHaveBeenCalled();
+  expect(refused).toHaveBeenCalledOnce();
 });
 
 it('does not retarget an old interrupt action to a successor', async () => {
