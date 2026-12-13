@@ -97,6 +97,13 @@ fn observer(
     )
 }
 
+pub(super) fn with_unsubscribed_observation(
+    reads: &Arc<AgentReadService>,
+    store: Arc<InMemorySandboxStore>,
+) -> Arc<AgentReadService> {
+    observer(reads, store).0
+}
+
 #[tokio::test]
 async fn observation_cache_never_shares_authority_or_private_fields_and_revocation_closes_before_release(
 ) {
@@ -376,8 +383,7 @@ async fn observation_subscriber_capacity_and_oversized_loads_remain_bounded() {
             .unwrap()
     })
     .await;
-    // An oversized uncached result holds the same single-flight guard through
-    // its separately bounded visitor path; concurrent loads wait for its drop.
+    // Concurrent source loads wait until the previous page guard drops.
     let first = observation
         .source_page(&agent, (0, 1, 1, true), || async { Ok(None) })
         .await
