@@ -25,6 +25,25 @@
   padding: 4px max(24px, calc((100% - 768px) / 2));
 }
 
+/* Budget for a wrapped tool control and a two-line activity row at short heights. */
+@media (max-height: 440px) {
+  .viewport:has(> .activity) {
+    --compact-history-height: 80px;
+    min-height: calc(var(--compact-history-height) + 56px);
+  }
+
+  .activity {
+    max-height: min(50%, calc(100% - var(--compact-history-height)));
+    padding-block: 0;
+  }
+
+  @container agent-conversation (max-width: 19rem) {
+    .composer.composer {
+      padding-block: 2px calc(4px + env(safe-area-inset-bottom));
+    }
+  }
+}
+
 @container agent-conversation (max-width: 30rem) {
   .activity {
     padding-inline: 16px;

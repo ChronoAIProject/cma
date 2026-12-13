@@ -31,6 +31,7 @@ import { useComposerCommands } from './ComposerCommands';
 import { commandRefusal, type SessionCommand } from './slashCommands';
 import { SteeringModePicker, type SteeringMode } from './SteeringMode';
 import './Composer.css';
+import timeline from './TurnLayout.module.css';
 import type { ResponseControlAvailability } from './controlReadiness';
 import { ResponseStop, useResponseStop, type ResponseStopState } from './ResponseStop';
 import {
@@ -312,7 +313,7 @@ export function Composer({
 
   return (
     <div
-      className="agent-composer"
+      className={`agent-composer ${timeline.composer}`}
       onPaste={(event) => {
         const files = transferredFiles(event.clipboardData);
         if (files.length === 0) return;
