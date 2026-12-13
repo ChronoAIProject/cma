@@ -10,7 +10,7 @@ import { useAgentDraft } from './agent/draft';
 import { AgentSidePanel } from './agent/AgentSidePanel';
 import { useAgentPanel } from './agent/useAgentPanel';
 import { useConsoleComputerObservation, prepareComputerReview } from './ConsoleComputer';
-import { affectsCurrentAgent } from './agent/resourceChange';
+import { affectsCurrentAgent, affectsCurrentDetail } from './agent/resourceChange';
 import { useAgentController } from './agent/controller';
 import type { ConsoleProps } from './ConsoleTypes';
 import { ProfileMenu } from './profile/ProfileMenu';
@@ -139,7 +139,8 @@ export function ConsoleContent({
   const actions = useResourceActions(
     client,
     (target) => {
-      refresh();
+      if (affectsCurrentDetail(target, route)) refresh();
+      else navigation.refresh();
       if (affectsCurrentAgent(target, agent.state)) agent.refreshDetail();
     },
     onCreate,

@@ -1,4 +1,10 @@
-import { ApiError, type Cma, type V2ResponseReceipt, type AnswerContext } from '@cma/client';
+import {
+  ApiError,
+  type Cma,
+  type V2ResponseReceipt,
+  type V2ResponseControls,
+  type AnswerContext,
+} from '@cma/client';
 import type { ReadOptions } from '../../api/client';
 import { currentTransportUser } from '../../auth/retryMetadata';
 import { foregroundAccount, readAuthority, type ReadRuntime } from '../../data/readRuntime';
@@ -28,6 +34,7 @@ export interface AgentTransportOptions {
 }
 
 export class AgentV2Session {
+  private static readonly usedFirstReplyControls = new WeakSet<V2ResponseControls>();
   private approvalProjectionInvalidated = false;
 
   invalidateApprovalProjection() {
@@ -40,6 +47,7 @@ export class AgentV2Session {
   readonly events: Cma['agentEventsV2'];
   readonly responses: Cma['responsesV2'];
   readonly stopRetry = new StopRetryObservation();
+  private firstReplyControls?: V2ResponseControls;
   private entryHandoff?: () => boolean;
   private lastReplay?: { epoch: number; at: number };
   private readonly admittedInputs = new Map<
@@ -74,6 +82,22 @@ export class AgentV2Session {
 
   get owner(): string {
     return this.user;
+  }
+
+  /** Only the current view may offer a single-use first-reply revision. */
+  offerFirstReplyControls(observed: V2ResponseControls) {
+    if (AgentV2Session.usedFirstReplyControls.has(observed)) return;
+    this.firstReplyControls = observed;
+    return () => {
+      if (this.firstReplyControls === observed) this.firstReplyControls = undefined;
+    };
+  }
+
+  takeFirstReplyControls() {
+    const observed = this.firstReplyControls;
+    this.firstReplyControls = undefined;
+    if (observed) AgentV2Session.usedFirstReplyControls.add(observed);
+    return observed;
   }
 
   /** A fresh replay handle keeps the tab's selection and pending-input journal. */

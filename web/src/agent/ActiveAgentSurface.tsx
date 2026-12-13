@@ -183,7 +183,7 @@ export function ActiveAgentSurface({
   const stopAccepted = controller.stopRequest === 'stopping' && !!controller.stopPresentation;
   const steeringMode = running && !stopAccepted ? selectedMode : 'send';
   const stopping =
-    (controller.pending === 'interrupt' && !controller.stopRetryElsewhere) ||
+    (state.v2 === undefined && controller.pending === 'interrupt') ||
     controller.stopRequest === 'stopping';
   const starting = controller.pending === 'send' && !running;
   const historyIncomplete = state.historyLoading === true || state.historyUnavailable === true;
@@ -285,7 +285,14 @@ export function ActiveAgentSurface({
           onOpenFiles={canReadFiles ? onOpenFiles : undefined}
           onOpenTerminal={showTerminal ? computerObservation?.openOperations : undefined}
           title={agentDisplayTitle(detail)}
-          status={status}
+          status={
+            !readOnly &&
+            running &&
+            stopping &&
+            (status === 'ready' || status === 'working' || status === 'waiting_approval')
+              ? 'stopping'
+              : status
+          }
           activityStatus={state.activityStatus}
           activeRunStartedAt={currentHistory && running ? activeRunStartedAt : undefined}
           turnId={currentHistory && !running ? latestTurnId : undefined}

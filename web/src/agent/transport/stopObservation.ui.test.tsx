@@ -236,7 +236,9 @@ it('retains the deadline through a reload and gives a successor Stop its own win
     conversation: { activeRunId: '3', responseBinding: { responseId: 'resp_followup' } },
   });
   expect(view.result.current.stopPresentation).toBeUndefined();
-  h.observe.mockImplementation(async (responseId) => json(observation(responseId, 3)));
+  h.observe.mockImplementation(async (responseId) =>
+    json(observation(responseId, 3, 10, newTarget.command_id)),
+  );
   await act(() => view.result.current.interrupt());
   expect(view.result.current.stopPresentation?.phase).toBe('waiting');
   const snapshots = h.snapshot.mock.calls.length;

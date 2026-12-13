@@ -25,6 +25,7 @@ import { lifecycleCommands, sameStopResponse } from './lifecycleCommands';
 import { useAgentActionError, useAgentIdentityChange } from './actionError';
 import { useStopObservation } from './transport/useStopObservation';
 import { useFirstReplyStop } from './transport/firstReplyStop';
+import { completedInterruptTarget, confirmOrdinaryInput } from './transport/interruption';
 import { useQueuedInputs } from './transport/queuedInputsStatus';
 import { usePresentedAgent, usePresentedRetainedInputs } from './presentation';
 import { useAgentSummary } from './useAgentSummary';
@@ -351,9 +352,10 @@ export function useAgentController(
     pending,
     initialSendPending: pending === 'send' && initialSend === 'send',
     stopRequest:
-      pending === 'send' &&
+      (pending === 'send' || pending === 'interrupt') &&
       typeof initialSend === 'object' &&
       initialSend.responseId === responseTarget?.responseId &&
+      initialSend.commandId === responseTarget.commandId &&
       initialSend.turnSequence === responseTarget.turnSequence
         ? 'stopping'
         : controlStatus.stopRequest,
@@ -376,8 +378,22 @@ export function useAgentController(
     interruptWithMessage:
       v2 === undefined
         ? undefined
-        : (content, onAccepted, onReceiptObserved, onRefused, onOrdinaryInput) =>
-            run(content, onAccepted, onReceiptObserved, onRefused, 'interrupt', onOrdinaryInput),
+        : async (content, onAccepted, onReceiptObserved, onRefused, onOrdinaryInput) => {
+            if (!sameStopResponse(state, stateRef.current)) {
+              if (!completedInterruptTarget(state, stateRef.current)) return onRefused?.();
+              return run(content, onAccepted, onReceiptObserved, onRefused, 'send', () =>
+                confirmOrdinaryInput(state, stateRef.current, onOrdinaryInput),
+              );
+            }
+            await run(
+              content,
+              onAccepted,
+              onReceiptObserved,
+              onRefused,
+              'interrupt',
+              onOrdinaryInput,
+            );
+          },
     approve: (approvalId, decision) => run({ id: approvalId, decision }),
     ...lifecycle,
     interrupt: async () => {

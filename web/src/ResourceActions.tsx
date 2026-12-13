@@ -3,6 +3,7 @@ import type { ResourceChange } from './agent/resourceChange';
 import { Presence } from './ui/Presence';
 import type { CmaWebClient } from './api/client';
 import { CommandKeys } from './api/client';
+import { invalidateSandboxRead } from './api/detailReads';
 import type { TreeAction } from './shell/Tree';
 import type { NavigationState } from './shell/navigation';
 import { StopAgentDialog } from './agent/StopAgentDialog';
@@ -202,6 +203,7 @@ export function useResourceActions(
       keys.current.settle(scope);
       if (currentAuthority.current !== authority) return;
       if (sandboxAction && toastScope) {
+        invalidateSandboxRead(client, sandboxAction.sandboxId);
         setSandboxRequest({
           action: sandboxAction,
           key: options.idempotencyKey,
