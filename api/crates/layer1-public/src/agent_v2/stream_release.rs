@@ -1,0 +1,121 @@
+use super::{Following, Frame};
+use layer2_core::terminal_observation::{self, Details, Outcome, Stage};
+use tokio::time::Instant;
+
+impl Following {
+    pub(super) async fn release(&mut self, frame: &Frame) -> bool {
+        let started = frame.terminal.map(|_| Instant::now());
+        if self.state.event_wake
+            && self
+                .authorization
+                .revalidation_deadline()
+                .is_some_and(|deadline| deadline <= Instant::now())
+        {
+            self.release_failed = true;
+            self.trace_release(frame, Outcome::IdentityChanged, started);
+            return false;
+        }
+        let deadline = self.authorization.read_deadline();
+        let recovering = self.durable_recovery;
+        if frame.fragment.is_some() {
+            if let Some(released) =
+                crate::durable_recovery::read(recovering, deadline, self.release_fragment(frame))
+                    .await
+            {
+                return released;
+            }
+            self.release_failed = true;
+            return false;
+        }
+
+        use layer2_core::sandbox::AgentReadError;
+        let result = crate::durable_recovery::read(
+            recovering,
+            deadline,
+            self.state.reads.validate_event_stream(&self.authorization),
+        )
+        .await;
+        let outcome = match result {
+            Some(Ok(())) => Outcome::Ok,
+            Some(Err(AgentReadError::NotFound)) => Outcome::TargetChanged,
+            Some(Err(AgentReadError::Forbidden | AgentReadError::Access(_))) => {
+                Outcome::IdentityChanged
+            }
+            None | Some(Err(AgentReadError::Unavailable(_))) => Outcome::Unavailable,
+            Some(Err(_)) => Outcome::Aborted,
+        };
+        self.trace_release(frame, outcome, started);
+        self.release_failed = !matches!(result, Some(Ok(())));
+        !self.release_failed
+    }
+
+    async fn release_fragment(&mut self, frame: &Frame) -> bool {
+        if self
+            .state
+            .reads
+            .validate_event_stream_standing(&self.authorization)
+            .await
+            .is_err()
+        {
+            self.release_failed = true;
+            return false;
+        }
+        if !self.live_batch_needs_validation && self.observation.is_none() {
+            return true;
+        }
+        self.live_batch_needs_validation = false;
+        let current = if self.state.event_wake {
+            self.state
+                .reads
+                .current_event_stream_header(&self.authorization)
+                .await
+        } else {
+            self.state
+                .reads
+                .event_stream_header(&self.authorization)
+                .await
+        };
+        let Ok(current) = current else {
+            self.release_failed = true;
+            return false;
+        };
+        if current.runtime_generation != self.header.runtime_generation
+            || current.active_turn != self.header.active_turn
+        {
+            // A runtime or turn change can invalidate buffered fragments; newer
+            // records cannot, as each fragment's predecessor was delivered. Keep
+            // the fragments, catch up durably, then recheck their validity.
+            let pending = std::mem::take(&mut self.pending);
+            self.header = current;
+            self.needs_catchup = self.state.event_wake;
+            self.deferred_live.push_back(frame.clone());
+            self.deferred_live.extend(pending);
+            return false;
+        }
+        true
+    }
+
+    fn trace_release(&mut self, frame: &Frame, outcome: Outcome, started: Option<Instant>) {
+        let Some((cursor, turn)) = frame.terminal else {
+            return;
+        };
+        let Some(observer) = terminal_observation::active() else {
+            return;
+        };
+        // A reader or reconnect can release the same durable cursor again.
+        let attempt = *self.release_attempt.get_or_insert_with(uuid::Uuid::new_v4);
+        observer.record(
+            cursor,
+            Stage::TerminalReleaseResult,
+            Details {
+                outcome,
+                started,
+                turn: Some(turn),
+                durable_cursor: Some(cursor),
+                release_attempt: Some(attempt),
+                wait: self.wait_mode,
+                ..Details::default()
+            },
+        );
+    }
+}

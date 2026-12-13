@@ -134,7 +134,7 @@ impl Open {
             pagination_required: false,
             seen: None,
         };
-        if self.observation.is_some() || self.durable_recovery.is_some() {
+        if self.observation.is_some() || self.durable_recovery {
             let mut bytes = 0;
             for event in events.into_iter().filter(|event| {
                 event["sequence_number"]

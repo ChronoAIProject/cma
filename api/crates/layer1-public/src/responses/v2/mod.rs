@@ -6,7 +6,6 @@ use axum::{
 };
 use layer2_core::sandbox::{agent_io::AgentCommandService, AgentReadService};
 use std::sync::Arc;
-use tokio::sync::Semaphore;
 
 #[cfg(test)]
 mod activity_tests;
@@ -42,7 +41,7 @@ mod routing;
 mod routing_tests;
 pub use routing::{BindingEventRouter, BindingRouteError};
 mod read_cycle;
-pub(crate) use read_cycle::acquire_durable_recovery;
+pub(crate) use read_cycle::recover_after_custody_loss;
 mod read_query;
 pub use read_query::validate_response_read_query;
 mod sender_context;
@@ -84,7 +83,6 @@ pub struct ResponsesV2State {
     retained_context_lookup: bool,
     control_receipt_lookup: bool,
     read_only_input_receipts: bool,
-    durable_recovery_slots: Arc<Semaphore>,
     #[cfg(any(test, feature = "test-support"))]
     replay_refresh_barrier: Option<(u64, tokio::sync::watch::Receiver<bool>)>,
     #[cfg(feature = "test-support")]
@@ -173,8 +171,6 @@ impl ResponsesV2State {
             retained_context_lookup: false,
             control_receipt_lookup: false,
             read_only_input_receipts: false,
-            // Independent polling costs more than a shared observation.
-            durable_recovery_slots: Arc::new(Semaphore::new(16)),
             #[cfg(any(test, feature = "test-support"))]
             replay_refresh_barrier: None,
             #[cfg(feature = "test-support")]

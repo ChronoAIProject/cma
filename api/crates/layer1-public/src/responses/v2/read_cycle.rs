@@ -7,32 +7,17 @@ use layer2_core::sandbox::{
     AgentEventStreamAuthorization, AgentReadError, AgentResponseObservationError,
 };
 use sha2::{Digest, Sha256};
-use std::{future::Future, pin::Pin, sync::Arc};
-use tokio::{
-    sync::{OwnedSemaphorePermit, Semaphore},
-    time::Instant,
-};
+use std::{future::Future, pin::Pin};
+use tokio::time::Instant;
 
-pub(super) fn acquire_durable_permit(
-    slots: &Arc<Semaphore>,
-    authorization: &mut AgentEventStreamAuthorization,
-) -> Option<OwnedSemaphorePermit> {
-    let permit = slots.clone().try_acquire_owned().ok()?;
-    authorization.use_personal_durable_reads().then_some(permit)
-}
-
-pub(crate) fn acquire_durable_recovery(
-    slots: &Arc<Semaphore>,
+pub(crate) fn recover_after_custody_loss(
     authorization: &mut AgentEventStreamAuthorization,
     observation: Option<&AgentObservationSubscription>,
     error: &AgentReadError,
-) -> Option<OwnedSemaphorePermit> {
-    if !matches!(error, AgentReadError::Unavailable(_))
-        || !observation.is_some_and(AgentObservationSubscription::custody_lost)
-    {
-        return None;
-    }
-    acquire_durable_permit(slots, authorization)
+) -> bool {
+    matches!(error, AgentReadError::Unavailable(_))
+        && observation.is_some_and(AgentObservationSubscription::custody_lost)
+        && authorization.use_personal_durable_reads()
 }
 
 type ReadAttempt<'a, T> = Pin<Box<dyn Future<Output = Result<T, ReadFailure>> + Send + 'a>>;
@@ -321,7 +306,7 @@ impl ObservationFailures {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{collections::VecDeque, time::Duration};
+    use std::{collections::VecDeque, sync::Arc, time::Duration};
 
     #[tokio::test]
     async fn only_source_integrity_failures_report_the_first_proof_without_its_payload() {

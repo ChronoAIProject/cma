@@ -7,6 +7,7 @@ pub(super) struct Facts {
     commands: Arc<dyn AgentCommandStore>,
     pub generation: AtomicUsize,
     ready: AtomicBool,
+    pub(super) unavailable: AtomicBool,
     revoke_on_fresh: std::sync::Mutex<Option<(usize, Arc<AgentObservationAuthority>)>>,
 }
 #[async_trait]
@@ -51,6 +52,11 @@ impl AgentObservationStore for Facts {
         &self,
         tokens: &[AgentObservationToken],
     ) -> Result<Vec<Result<ResourceAccessSnapshot, AgentReadError>>, AgentReadError> {
+        if self.unavailable.load(Ordering::SeqCst) {
+            return Err(AgentReadError::Unavailable(
+                "observation store unavailable".into(),
+            ));
+        }
         let mut rows = Vec::new();
         for token in tokens {
             rows.push(
@@ -123,6 +129,7 @@ pub(super) fn install_with_commands(
         commands,
         generation: AtomicUsize::new(1),
         ready: AtomicBool::new(true),
+        unavailable: AtomicBool::new(false),
         revoke_on_fresh: std::sync::Mutex::new(None),
     });
     let service = AgentObservationService::new(reads.clone(), facts.clone());

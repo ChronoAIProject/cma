@@ -301,10 +301,9 @@ async fn check_indexed_handoff(answer: String, expected_error: Option<&'static s
     let state = crate::responses::v2::ResponsesV2State::new(
         data.state.agent_page_origin.clone(),
         commands,
-        reads,
+        reads.clone(),
     );
-    let slots = state.durable_recovery_slots.clone();
-    let capacity = slots.available_permits();
+    let agent = data.agent.clone();
     let router = crate::responses::v2::router(state);
     let submit = observation_scope(
         custody.clone(),
@@ -365,7 +364,14 @@ async fn check_indexed_handoff(answer: String, expected_error: Option<&'static s
                     .unwrap()
                     .lines()
                     .any(|line| line.starts_with("id:")));
-                assert_eq!(slots.available_permits(), capacity);
+                drop(
+                    crate::observation_test_support::fill_observers(
+                        &reads,
+                        &agent,
+                        &crate::responses::v2::tests::context("owner-a"),
+                    )
+                    .await,
+                );
                 assert!(body.next().await.is_none());
                 return;
             }

@@ -44,9 +44,7 @@ async fn lost_observer_during_event_open_only_recovers_personal_history_with_cap
         .unwrap()
         .unwrap();
     let (reads, facts) = attach(&f.state.reads, f.store.clone());
-    f.state.reads = reads;
-    let slots = f.state.durable_recovery_slots.clone();
-    let available = slots.available_permits();
+    f.state.reads = reads.clone();
     let app = crate::agent_v2::router(f.state);
     let event_read = |subject: &str, follow| {
         observation_scope(
@@ -69,7 +67,8 @@ async fn lost_observer_during_event_open_only_recovers_personal_history_with_cap
         event_read("other", false).await.unwrap().status(),
         StatusCode::NOT_FOUND
     );
-    let full = slots.try_acquire_many(available as u32).unwrap();
+    let full =
+        crate::observation_test_support::fill_observers(&reads, &agent, &context("owner-a")).await;
     assert_eq!(
         event_read("owner-a", true).await.unwrap().status(),
         StatusCode::SERVICE_UNAVAILABLE
@@ -78,14 +77,17 @@ async fn lost_observer_during_event_open_only_recovers_personal_history_with_cap
     for follow in [false, true] {
         let response = event_read("owner-a", follow).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(slots.available_permits(), available - 1);
+
         let mut body = response.into_body().into_data_stream();
         let first = body.next().await.unwrap().unwrap();
         assert!(std::str::from_utf8(&first)
             .unwrap()
             .contains("cma.agent.event"));
         drop(body);
-        assert_eq!(slots.available_permits(), available);
+        drop(
+            crate::observation_test_support::fill_observers(&reads, &agent, &context("owner-a"))
+                .await,
+        );
     }
 }
 

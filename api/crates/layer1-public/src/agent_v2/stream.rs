@@ -19,7 +19,7 @@ use layer2_core::{
         AgentEventStreamAuthorization, AgentEventStreamHeader, AgentHeadSubscription,
         AgentLiveDelivery, AgentLiveInterruption, AgentLiveSubscription,
     },
-    terminal_observation::{self, Correlation, Outcome, WaitMode},
+    terminal_observation::{self, Correlation, WaitMode},
     AgentId,
 };
 use std::{collections::VecDeque, convert::Infallible, time::Duration};
@@ -29,11 +29,11 @@ mod diagnostics;
 #[cfg(test)]
 #[path = "stream_reattach_tests.rs"]
 mod reattach_tests;
+#[path = "stream_release.rs"]
+mod release;
 #[cfg(test)]
 #[path = "telemetry_tests.rs"]
 mod telemetry_tests;
-#[path = "stream_terminal.rs"]
-mod terminal;
 #[cfg(test)]
 #[path = "stream_tests.rs"]
 mod tests;
@@ -113,9 +113,10 @@ async fn open_request(
     let initial_owner = watching
         .as_ref()
         .and_then(AgentLiveSubscription::attached_owner);
-    let mut durable_recovery = None;
+    let mut durable_recovery = false;
     // Only the cursor is checked against this head. The first page and
     // every released frame have their own fresh authorization fence.
+    let deadline = authorization.read_deadline();
     let header = match state
         .reads
         .current_event_stream_header(&authorization)
@@ -123,20 +124,22 @@ async fn open_request(
     {
         Ok(header) => header,
         Err(error) => {
-            let Some(permit) = crate::responses::v2::acquire_durable_recovery(
-                &state.durable_recovery_slots,
+            if !crate::responses::v2::recover_after_custody_loss(
                 &mut authorization,
                 observation.as_ref(),
                 &error,
-            ) else {
+            ) {
                 return Err(error.into());
-            };
-            durable_recovery = Some(permit);
+            }
+            durable_recovery = true;
             observation = None;
-            state
-                .reads
-                .current_event_stream_header(&authorization)
-                .await?
+            crate::durable_recovery::read(
+                true,
+                deadline,
+                state.reads.current_event_stream_header(&authorization),
+            )
+            .await
+            .ok_or(Error::Unavailable)??
         }
     };
     let drained_attachment = initial_owner.and_then(|owner| {
@@ -200,7 +203,7 @@ pub(super) struct Following {
     pub(super) authorization: AgentEventStreamAuthorization,
     pub(super) observation:
         Option<layer2_core::sandbox::agent_observation::AgentObservationSubscription>,
-    durable_recovery: Option<tokio::sync::OwnedSemaphorePermit>,
+    pub(super) durable_recovery: bool,
     pub header: AgentEventStreamHeader,
     pub identity: String,
     pub after: u64,
@@ -241,8 +244,14 @@ impl Following {
             200,
             self.message_bindings,
         );
-        let window = if self.durable_recovery.is_some() {
-            layer2_core::sandbox::agent_observation::durable_read_scope(window).await?
+        let window = if self.durable_recovery {
+            crate::durable_recovery::read(
+                true,
+                self.authorization.read_deadline(),
+                layer2_core::sandbox::agent_observation::durable_read_scope(window),
+            )
+            .await
+            .ok_or(Error::Unavailable)??
         } else {
             window.await?
         };
@@ -328,92 +337,6 @@ impl Following {
                 self.live_batch_needs_validation =
                     self.pending.iter().any(|frame| frame.fragment.is_some());
             }
-        }
-    }
-
-    async fn release(&mut self, frame: &Frame) -> bool {
-        let started = frame.terminal.map(|_| tokio::time::Instant::now());
-        if self.state.event_wake
-            && self
-                .authorization
-                .revalidation_deadline()
-                .is_some_and(|deadline| deadline <= tokio::time::Instant::now())
-        {
-            self.release_failed = true;
-            self.trace_release(frame, Outcome::IdentityChanged, started);
-            return false;
-        }
-        self.release_current(frame, started).await
-    }
-
-    async fn release_current(
-        &mut self,
-        frame: &Frame,
-        started: Option<tokio::time::Instant>,
-    ) -> bool {
-        if frame.fragment.is_some() {
-            if self
-                .state
-                .reads
-                .validate_event_stream_standing(&self.authorization)
-                .await
-                .is_err()
-            {
-                self.release_failed = true;
-                return false;
-            }
-            if !self.live_batch_needs_validation && self.observation.is_none() {
-                return true;
-            }
-            self.live_batch_needs_validation = false;
-            let current = if self.state.event_wake {
-                self.state
-                    .reads
-                    .current_event_stream_header(&self.authorization)
-                    .await
-            } else {
-                self.state
-                    .reads
-                    .event_stream_header(&self.authorization)
-                    .await
-            };
-            let Ok(current) = current else {
-                self.release_failed = true;
-                return false;
-            };
-            if current.runtime_generation != self.header.runtime_generation
-                || current.active_turn != self.header.active_turn
-            {
-                // A runtime or turn change can invalidate buffered fragments; newer
-                // records cannot, as each fragment's predecessor was delivered. Keep
-                // the fragments, catch up durably, then recheck their validity.
-                let pending = std::mem::take(&mut self.pending);
-                self.header = current;
-                self.needs_catchup = self.state.event_wake;
-                self.deferred_live.push_back(frame.clone());
-                self.deferred_live.extend(pending);
-                return false;
-            }
-            true
-        } else {
-            use layer2_core::sandbox::AgentReadError;
-            let result = self
-                .state
-                .reads
-                .validate_event_stream(&self.authorization)
-                .await;
-            let outcome = match &result {
-                Ok(()) => Outcome::Ok,
-                Err(AgentReadError::NotFound) => Outcome::TargetChanged,
-                Err(AgentReadError::Forbidden | AgentReadError::Access(_)) => {
-                    Outcome::IdentityChanged
-                }
-                Err(AgentReadError::Unavailable(_)) => Outcome::Unavailable,
-                Err(_) => Outcome::Aborted,
-            };
-            self.trace_release(frame, outcome, started);
-            self.release_failed = result.is_err();
-            result.is_ok()
         }
     }
 
@@ -503,12 +426,15 @@ fn response(open: Following) -> Response {
                 outcome
             };
             if let Err(error) = result {
-                let authorized = open
-                    .state
-                    .reads
-                    .validate_event_stream(&open.authorization)
-                    .await
-                    .is_ok();
+                let authorized = matches!(
+                    crate::durable_recovery::read(
+                        open.durable_recovery,
+                        open.authorization.read_deadline(),
+                        open.state.reads.validate_event_stream(&open.authorization)
+                    )
+                    .await,
+                    Some(Ok(()))
+                );
                 if let (Some(trace_id), Some(failure)) = (trace_id, failure) {
                     open.trace_read_failure(trace_id, failure, error, authorized);
                 }

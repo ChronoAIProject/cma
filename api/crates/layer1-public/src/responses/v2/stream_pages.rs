@@ -2,7 +2,7 @@
 use super::{
     error, projection,
     read_cycle::{
-        acquire_durable_recovery, custody, read_category, read_cycle, ObservationFailures,
+        custody, read_category, read_cycle, recover_after_custody_loss, ObservationFailures,
         ReadFailure,
     },
     review, stream, ResponsesV2State,
@@ -20,7 +20,6 @@ use layer2_core::sandbox::{
 };
 use serde_json::Value;
 use std::{collections::VecDeque, convert::Infallible, time::Duration};
-use tokio::sync::OwnedSemaphorePermit;
 
 #[path = "indexed_stream.rs"]
 pub(super) mod indexed;
@@ -61,29 +60,33 @@ pub(super) async fn open(
             return error::read(err);
         }
     };
-    let mut durable_recovery = None;
+    let mut durable_recovery = false;
     let deadline = authorization.read_deadline();
     if let Err(err) = state.reads.validate_event_stream(&authorization).await {
-        durable_recovery = acquire_durable_recovery(
-            &state.durable_recovery_slots,
-            &mut authorization,
-            observation.as_ref(),
-            &err,
-        );
+        durable_recovery =
+            recover_after_custody_loss(&mut authorization, observation.as_ref(), &err);
         failures.record(
             "paged",
             next,
             ("header_read", read_category(&err)),
             custody(observation.as_ref()),
-            durable_recovery.is_some().then_some("durable"),
+            durable_recovery.then_some("durable"),
             Some((deadline, authorization.revalidation_deadline())),
         );
-        if durable_recovery.is_none() {
+        if !durable_recovery {
             return error::read(err);
         }
         observation = None;
-        let deadline = authorization.read_deadline();
-        if let Err(err) = state.reads.validate_event_stream(&authorization).await {
+        let Some(result) = crate::durable_recovery::read(
+            true,
+            deadline,
+            state.reads.validate_event_stream(&authorization),
+        )
+        .await
+        else {
+            return error::read(err);
+        };
+        if let Err(err) = result {
             failures.record(
                 "paged",
                 next,
@@ -187,7 +190,7 @@ pub(super) async fn open(
                 if !open.first && !open.more {
                     #[cfg(any(test, feature = "test-support"))]
                     open.state.wait_for_replay_refresh(open.next).await;
-                    let interval = if open.durable_recovery.is_some() {
+                    let interval = if open.durable_recovery {
                         OBSERVATION_INTERVAL
                     } else {
                         Duration::from_millis(250)
@@ -266,7 +269,7 @@ struct Open {
     evidence: Contract,
     failures: ObservationFailures,
     observation: Option<AgentObservationSubscription>,
-    durable_recovery: Option<OwnedSemaphorePermit>,
+    durable_recovery: bool,
     state: ResponsesV2State,
     authorization: AgentEventStreamAuthorization,
     receipt: CommandReceiptView,
@@ -292,10 +295,16 @@ impl Open {
             self,
             deadline,
             grant_deadline,
-            |open| {
-                Box::pin(async {
-                    if open.durable_recovery.is_some() {
-                        durable_read_scope(open.refresh_once()).await
+            move |open| {
+                Box::pin(async move {
+                    if open.durable_recovery {
+                        crate::durable_recovery::read(
+                            true,
+                            deadline,
+                            durable_read_scope(open.refresh_once()),
+                        )
+                        .await
+                        .ok_or(ReadFailure::Deadline)?
                     } else {
                         open.refresh_once().await
                     }
@@ -314,7 +323,7 @@ impl Open {
                         } => open.resume_from_durable_history(release),
                         ReadFailure::Command(CommandAdmissionError::Ledger(
                             CommandLedgerError::Unavailable,
-                        )) if open.observation.is_some() => open.resume_from_durable_permit(),
+                        )) if open.observation.is_some() => open.resume_from_durable(),
                         _ => failure.advanced(),
                     };
                 let diagnostic = failure.diagnostic();
@@ -377,13 +386,21 @@ impl Open {
             self.more = true;
             return Ok(false);
         }
-        self.state
-            .reads
-            .validate_event_stream(&self.authorization)
-            .await
-            .map_err(ReadFailure::Release)?;
-        review::check(&self.state, &self.authorization, &self.receipt).await?;
-        Ok(true)
+        crate::durable_recovery::read(
+            self.durable_recovery,
+            self.authorization.read_deadline(),
+            async {
+                self.state
+                    .reads
+                    .validate_event_stream(&self.authorization)
+                    .await
+                    .map_err(ReadFailure::Release)?;
+                review::check(&self.state, &self.authorization, &self.receipt).await?;
+                Ok(true)
+            },
+        )
+        .await
+        .ok_or(ReadFailure::Deadline)?
     }
 
     fn fail(mut self, code: &'static str) -> Option<(Result<Event, Infallible>, Self)> {
@@ -395,7 +412,6 @@ impl Open {
             });
         self.failed = true;
         self.observation = None;
-        self.durable_recovery = None;
         self.pending.clear();
         let event = stream::observation_error(self.next, code);
         // No durable id and no cursor advancement on dependency failures.

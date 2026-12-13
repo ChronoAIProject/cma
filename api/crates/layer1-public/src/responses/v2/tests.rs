@@ -7,6 +7,8 @@ mod openapi_contract_tests;
 mod page_tests;
 #[path = "read_concealment_tests.rs"]
 mod read_concealment_tests;
+#[path = "recovery_capacity_tests.rs"]
+mod recovery_capacity_tests;
 #[path = "replay_tests.rs"]
 mod replay_tests;
 #[path = "shared_tests.rs"]

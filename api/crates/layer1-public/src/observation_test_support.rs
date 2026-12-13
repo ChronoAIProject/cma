@@ -93,3 +93,28 @@ pub(crate) fn custody(agent: &Agent) -> Arc<AgentObservationAuthority> {
         tokio::time::Instant::now() + Duration::from_secs(15),
     )
 }
+
+/// Fill the actual subscription registry for this Agent and prove its shared bound.
+pub(crate) async fn fill_observers(
+    reads: &AgentReadService,
+    agent: &Agent,
+    context: &layer2_core::resource_access::CallerContext,
+) -> Vec<AgentObservationSubscription> {
+    let auth = reads
+        .authorize_event_stream(context, Some("fixture-credential"), &agent.id)
+        .await
+        .unwrap();
+    observation_scope(custody(agent), async {
+        let held = (0..MAX_OBSERVERS)
+            .map(|_| {
+                reads
+                    .observe_event_stream(&mut auth.clone())
+                    .unwrap()
+                    .unwrap()
+            })
+            .collect();
+        assert!(reads.observe_event_stream(&mut auth.clone()).is_err());
+        held
+    })
+    .await
+}
