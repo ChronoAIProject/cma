@@ -38,11 +38,11 @@ it('loads composer settings independently of optional creation provenance', asyn
   view.rerender(draw(false));
   expect(readAgentSettings.mock.calls[0]?.[1].signal.aborted).toBe(true);
   await act(async () => resolveCancelled(settings));
-  expect(screen.queryByText('gpt-6 · High')).not.toBeInTheDocument();
+  expect(screen.queryByText('gpt-6 High')).not.toBeInTheDocument();
   view.rerender(draw(true));
-  expect(await screen.findByRole('button', { name: /^Agent settings:/ })).toHaveTextContent(
-    'gpt-6 · High',
-  );
+  expect(
+    await screen.findByRole('button', { name: /^Model and reasoning effort:/ }),
+  ).toHaveTextContent('gpt-6 High');
   expect(readAgentSettings).toHaveBeenCalledTimes(2);
   expect(readAgentProvenance).not.toHaveBeenCalled();
 });

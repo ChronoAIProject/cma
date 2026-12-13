@@ -236,10 +236,17 @@ export function useSettingsEditor<View, Proposal, Body>(
         const proposal = adapter.proposal(next);
         publish((previous) => {
           const intent = previous.intent;
-          const confirmed =
-            intent?.phase === 'pending' &&
-            !adapter.pending(next) &&
-            adapter.equal(intent.proposal, proposal);
+          // The first read can race the runtime. Recheck a mismatch once, then
+          // let the user retry instead of polling a superseded receipt forever.
+          const done = intent?.phase === 'pending' && !adapter.pending(next);
+          const confirmed = done && adapter.equal(intent.proposal, proposal);
+          const settled =
+            confirmed ||
+            (done && previous.snapshot !== undefined && !adapter.pending(previous.snapshot));
+          const failure =
+            intent && !(intent.phase === 'reenter' && previous.failure?.kind === 'denied')
+              ? previous.failure
+              : undefined;
           return {
             ...previous,
             snapshot: next,
@@ -248,17 +255,20 @@ export function useSettingsEditor<View, Proposal, Body>(
                 (intent.phase === 'reenter' ? adapter.retention?.emptyReentry : intent.proposal))
               : refreshedProposal(adapter, previous, proposal, editRevision),
             editsDuringRead: undefined,
-            intent: confirmed ? undefined : previous.intent,
+            intent: settled ? undefined : intent,
             confirmed: confirmed || previous.confirmed,
             storageBlocked:
               previous.storageBlocked ||
-              (confirmed && !completeStoredIntent(journal.current, intent.key)),
-            failure:
-              intent &&
-              !confirmed &&
-              !(intent.phase === 'reenter' && previous.failure?.kind === 'denied')
-                ? previous.failure
-                : undefined,
+              (settled && !completeStoredIntent(journal.current, intent.key)),
+            failure: !settled
+              ? failure
+              : confirmed
+                ? undefined
+                : {
+                    kind: 'conflict',
+                    message: 'Settings changed. Review your changes and try again.',
+                    retryAfterMs: 0,
+                  },
             refreshRequired: false,
           };
         });
@@ -284,9 +294,10 @@ export function useSettingsEditor<View, Proposal, Body>(
     operation,
   ]);
 
-  const apply = async (): Promise<View | undefined> => {
+  const apply = async (selection?: Proposal): Promise<View | undefined> => {
     const previous = current.current;
-    const { snapshot, proposal } = previous;
+    const { snapshot } = previous;
+    const proposal = selection ?? previous.proposal;
     if (
       !active ||
       !readSettings ||
@@ -431,6 +442,13 @@ export function useSettingsEditor<View, Proposal, Body>(
       return {
         ...previous,
         proposal,
+        failure:
+          previous.failure?.kind === 'invalid' &&
+          !previous.intent &&
+          previous.snapshot !== undefined &&
+          adapter.equal(proposal, adapter.proposal(previous.snapshot))
+            ? undefined
+            : previous.failure,
         editRevision: previous.editRevision + 1,
         editsDuringRead,
         confirmed: false,

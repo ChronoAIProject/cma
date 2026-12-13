@@ -99,7 +99,7 @@ async function submitV2ControlAttempt(
   }
 }
 
-async function observeCancelTarget(
+export async function observeCancelTarget(
   session: AgentV2Session,
   responseId: string,
   recovery: RequestRecovery,
@@ -170,7 +170,7 @@ function isDefinitiveRefusal(error: unknown): error is ApiError {
   );
 }
 
-function busyResponseControl(error: unknown): boolean {
+export function busyResponseControl(error: unknown): boolean {
   return (
     error instanceof ApiError && error.status === 503 && error.code === 'response_control_busy'
   );

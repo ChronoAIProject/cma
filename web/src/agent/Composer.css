@@ -1,12 +1,4 @@
-/*
- * The composer — the shared style contracts
- *
- * One rounded box holds the draft and, along its bottom edge, every control
- * that acts on it. The box grows upward with a long draft and pushes the
- * conversation rather than covering it, so nothing the owner is reading is
- * hidden by what they are typing.
- */
-
+/* Keep the message field and toolbar steady as the draft or current turn changes. */
 .agent-composer {
   grid-row: 4;
   /* The conversation's reading axis (Agent.css), so the box lines up with the history. */
@@ -36,7 +28,7 @@
 }
 
 [data-active-conversation] .agent-composer__box {
-  min-block-size: 0;
+  flex: none;
 }
 
 [data-active-conversation] .agent-composer__controls {
@@ -74,9 +66,9 @@
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
-  height: 48px;
-  min-height: 48px;
-  max-height: min(240px, 40dvh);
+  height: 72px;
+  flex: none;
+  overscroll-behavior: contain;
   padding: 12px var(--space-4) 6px;
   overflow-y: auto;
   resize: none;
@@ -89,8 +81,11 @@
   border: 0;
 }
 
-[data-details-inline] .agent-composer textarea {
-  max-height: min(160px, 20dvh);
+@media (max-height: 440px) {
+  .agent-composer textarea {
+    height: 44px;
+    padding-block: 10px;
+  }
 }
 
 .agent-composer textarea:focus-visible {
@@ -108,26 +103,31 @@
   color: var(--dsw-alias-label-caption);
 }
 
-/* Wrap in source order so keyboard focus follows the controls across rows. */
 .agent-composer__controls {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
   min-width: 0;
-  padding: 0 8px 8px;
+  height: 44px;
+  gap: 4px;
+  padding: 0 10px 8px;
 }
 
-.agent-composer__settings {
-  display: contents;
+.agent-composer__controls .composer-usage,
+.agent-composer__controls:not(:has(.composer-usage)) .agent-composer__actions {
+  margin-inline-start: auto;
+}
+
+.agent-composer__attach,
+.agent-composer__steering,
+.agent-composer__actions {
+  flex: none;
 }
 
 .agent-composer__actions {
   display: flex;
   align-items: center;
   gap: 4px;
-  max-width: 100%;
-  margin-inline-start: auto;
+  min-width: 0;
 }
 
 .agent-composer .agent-composer__submit {
@@ -210,24 +210,44 @@
     padding: 6px 10px calc(10px + env(safe-area-inset-bottom));
   }
 
-  /* Icons carry the chips here; their names stay their accessible names. */
-  .agent-composer__steering .composer-chip__label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
+  .agent-composer__controls {
+    padding-inline: 6px;
+    gap: 2px;
   }
 }
 
-@container agent-conversation (max-width: 16rem) {
-  [data-active-conversation] .agent-composer {
-    flex-shrink: 0;
+@container agent-conversation (max-width: 39rem) {
+  .agent-settings__permission .composer-chip__label,
+  .agent-settings__permission .composer-chip__caret,
+  .agent-composer__steering .composer-chip__label,
+  .agent-composer__steering .composer-chip__caret {
+    display: none;
   }
+}
 
-  .agent-composer textarea:placeholder-shown {
-    min-height: 7rem;
+@container agent-conversation (max-width: 25rem) {
+  .agent-composer__controls {
+    gap: 0;
+  }
+  .agent-settings__model .composer-chip__caret,
+  .agent-settings__model .model-effort__chip-effort {
+    display: none;
+  }
+}
+
+@container agent-conversation (max-width: 22rem) {
+  .agent-settings__model .composer-chip__label {
+    display: none;
+  }
+}
+
+@container agent-conversation (max-width: 19rem) {
+  .agent-composer__controls {
+    height: 88px;
+    padding: 0;
+    flex-wrap: wrap;
+    overflow-x: auto;
+    overscroll-behavior-inline: contain;
   }
 }
 
@@ -254,19 +274,25 @@
   }
 }
 
-.agent-composer__stop-hint,
-.agent-composer__stop-scope {
-  color: var(--dsw-alias-workspace-secondary);
-  font-size: 12px;
+@container agent-conversation (max-width: 22rem) {
+  .agent-composer__controls[data-steering] :is(.composer-chip, .agent-composer__attach button),
+  .agent-composer__controls[data-steering] .agent-settings__model {
+    min-width: 36px;
+    width: 36px;
+    padding-inline: 0;
+  }
+}
+
+.agent-composer__status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 8px;
 }
 
 .agent-composer__stop-hint {
-  min-width: 0;
+  padding: 2px 8px;
   overflow-wrap: anywhere;
-}
-
-.agent-composer__stop-scope {
-  order: -1;
-  flex-basis: 100%;
-  text-align: end;
+  color: var(--dsw-alias-workspace-secondary);
+  font-size: 12px;
 }

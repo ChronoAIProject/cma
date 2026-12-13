@@ -8,12 +8,12 @@ import type { AgentResourceState } from './controller';
 import type { AgentSurfaceProps } from './AgentSurfaceProps';
 import { Composer } from './Composer';
 import { SessionSettings } from './SessionSettings';
+import { composerUsage } from './usage';
 import { settingsApplyBlock } from './settingsApplyBlock';
 import { modelCatalogReady } from './modelReadiness';
 import { useMessageFeedback } from './useMessageFeedback';
 import { OwnerMessageStream } from './OwnerMessageStream';
-import { ToolCallLine } from './ToolCallRows';
-import { toolOutcome } from './toolStatus';
+import { RunningCommandRows } from './ToolCallRows';
 import './Agent.css';
 import { OwnerAgentHeader } from './OwnerAgentHeader';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
@@ -47,7 +47,7 @@ import { messageSubmission } from './messageSubmission';
 import { useFirstTextSend } from './useFirstTextSend';
 import { composerInputAvailability } from './composerPresentation';
 import { turnRetryAvailable } from './turnRetryAvailability';
-import { agentHistoryIssue, WORKSPACE_READ_RECONNECTING } from './controllerError';
+import { agentHistoryIssue, agentReadyIssue } from './controllerError';
 import { openSandboxTab, sandboxTabPath } from '../sandbox/sandboxTabRoute';
 import { useComposerViewport } from './useComposerViewport';
 import { currentSandboxLifecycle } from './retiredPresentation';
@@ -176,7 +176,9 @@ export function ActiveAgentSurface({
   const status = detail.status;
   const { activeRunId, activeRunStartedAt, latestTurnId } = conversation;
   const running = activeRunId !== undefined;
-  const stopping = controller.pending === 'interrupt' && !controller.stopRetryElsewhere;
+  const stopping =
+    (controller.pending === 'interrupt' && !controller.stopRetryElsewhere) ||
+    controller.stopRequest === 'stopping';
   const starting = controller.pending === 'send' && !running;
   const historyIncomplete = state.historyLoading === true || state.historyUnavailable === true;
   const currentHistory = !accessUncertain && !historyIncomplete;
@@ -204,13 +206,12 @@ export function ActiveAgentSurface({
   const streamIssue = status === 'failed' ? undefined : controller.streamError;
   const recoveryNotice =
     historyIncomplete || state.workspaceUnavailable || streamIssue !== undefined;
-  const issue = state.workspaceUnavailable
-    ? WORKSPACE_READ_RECONNECTING
-    : (streamIssue ??
-      historyIssue ??
-      connectionError ??
-      connections.error ??
-      controller.actionError);
+  const issue = agentReadyIssue(state, controller, [
+    streamIssue,
+    historyIssue,
+    connectionError,
+    connections.error,
+  ]);
   const observed = controller.progressObservation;
   const historyRetry = !state.historyLoading && issue === historyIssue ? historyIssue : undefined;
   const setupRoute = setupEnvironmentRoute(
@@ -355,14 +356,9 @@ export function ActiveAgentSurface({
             onApproval={(id, decision) => void controller.approve(id, decision)}
             onReviewRetry={canReviewRetry ? editing.restore : undefined}
           >
-            {currentHistory &&
-              conversation.toolCalls.map(
-                (tool) =>
-                  tool.kind === 'execute' &&
-                  toolOutcome(tool, activeRunId) === 'running' && (
-                    <ToolCallLine key={tool.id} tool={tool} activeRunId={activeRunId} />
-                  ),
-              )}
+            {currentHistory && (
+              <RunningCommandRows tools={conversation.toolCalls} activeRunId={activeRunId} />
+            )}
             <AgentCommandNotices
               key={JSON.stringify([agentId, viewerId])}
               controller={controller}
@@ -417,17 +413,21 @@ export function ActiveAgentSurface({
             editorRef={editing.editorRef}
             suggestionScope={suggestions?.id}
             settings={
-              ownerMismatch || (readOnly && !keepSettings) ? undefined : (
-                <SessionSettings
-                  usage={conversation?.usage}
-                  key={`settings:${viewerId}:${agentId}`}
-                  agentId={agentId}
-                  viewerId={viewerId}
-                  active={!accessUncertain}
-                  runtimeReady={modelCatalogReady(detail, observed, state.sandboxEvents)}
-                  applyBlockedBy={settingsApplyBlock(status, running, settingsPending)}
-                />
-              )
+              ownerMismatch || (readOnly && !keepSettings)
+                ? undefined
+                : (statusSlot, beforeSend) => (
+                    <SessionSettings
+                      beforeSend={beforeSend}
+                      statusSlot={statusSlot}
+                      usage={composerUsage(conversation)}
+                      key={`settings:${viewerId}:${agentId}`}
+                      agentId={agentId}
+                      viewerId={viewerId}
+                      active={!accessUncertain}
+                      runtimeReady={modelCatalogReady(detail, observed, state.sandboxEvents)}
+                      applyBlockedBy={settingsApplyBlock(status, running, settingsPending)}
+                    />
+                  )
             }
             steeringMode={steeringMode}
             onSteeringModeChange={state.v2 === undefined ? undefined : setSteeringMode}

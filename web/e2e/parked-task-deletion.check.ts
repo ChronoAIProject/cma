@@ -155,9 +155,9 @@ for (const parkedStatus of ['active', 'paused'] as const) {
     await page.reload();
     await page
       .getByRole('list', { name: 'Current notifications' })
-      .getByRole('button', { name: 'View status', exact: true })
+      .getByRole('button', { name: 'Deletion status', exact: true })
       .click();
-    await page.getByRole('button', { name: /View Sandbox deletion status/ }).click();
+    await page.getByRole('button', { name: /View deletion status for Sandbox/ }).click();
     const progress = page.getByRole('dialog', { name: 'Deleting Sandbox', exact: true });
     await expect(progress).toBeVisible();
     await expect(page.getByRole('dialog', { name: 'Sandbox deleted', exact: true })).toHaveCount(0);

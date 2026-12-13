@@ -129,7 +129,6 @@ it('keeps composer settings available while Environment and tree navigation rema
   await waitFor(() => expect(screen.getByRole('textbox', { name: 'Message' })).toHaveFocus());
   expect(screen.getByText('The repository is ready.')).toBeInTheDocument();
   const composer = within(screen.getByRole('form', { name: 'Message Agent' }));
-  await actor.click(await composer.findByRole('button', { name: /^Agent settings:/ }));
   expect(
     await composer.findByRole('button', { name: /^Model and reasoning effort/ }),
   ).toHaveTextContent('gpt-6 High');
@@ -186,7 +185,7 @@ it.each(['network', 'idempotency_in_flight', 'idempotency_recovery_required'])(
     );
     await actor.click(await screen.findByRole('button', { name: 'Pause' }));
     expect(await screen.findByRole('list', { name: 'Current notifications' })).toHaveTextContent(
-      'Sandbox request is not confirmed. Check progress or retry the action.',
+      'We couldn’t confirm the pause request. Check Sandbox status before trying again.',
     );
     expect(screen.getByRole('button', { name: 'View Sandbox progress' })).toBeVisible();
     await actor.click(screen.getByRole('button', { name: 'Pause' }));

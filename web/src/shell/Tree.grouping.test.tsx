@@ -78,7 +78,11 @@ it('places each visible Sandbox once, excludes deletion progress and preserves e
     'retired',
   ] as const;
   const items: NavigationSandbox[] = statuses.map((status) => ({
-    sandbox: { ...sandboxFixture(status), id: status, name: `${status} fixture` },
+    sandbox: {
+      ...sandboxFixture(status),
+      id: status === 'retiring' ? 'sbx_cleanup_1' : status,
+      name: `${status} fixture`,
+    },
     workspaces: [],
   }));
   items.push({
@@ -108,7 +112,7 @@ it('places each visible Sandbox once, excludes deletion progress and preserves e
   }
   expect(screen.getAllByRole('treeitem')).toHaveLength(7);
   await actor.click(screen.getByText('Cleaning up 2 sandboxes'));
-  expect(screen.getByRole('button', { name: 'View status for Environment' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'View status for retiring fixture' })).toBeVisible();
   expect(
     screen.getByRole('button', { name: 'View status for Deletion requested fixture' }),
   ).toBeVisible();

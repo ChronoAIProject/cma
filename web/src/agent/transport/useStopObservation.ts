@@ -35,11 +35,18 @@ export function useStopObservation(
           return false;
         try {
           const control = receipt.journal.readControl();
-          return (
+          if (
             control?.commandId === receipt.commandId &&
             control.responseId === receipt.responseId &&
             control.body.turn_sequence === receipt.turnSequence &&
             control.body.command.type === 'cancel'
+          )
+            return true;
+          const pair = receipt.journal.interruption.read();
+          return (
+            pair?.receipt?.controlId === receipt.commandId &&
+            pair.responseId === receipt.responseId &&
+            pair.body.turn_sequence === receipt.turnSequence
           );
         } catch {
           // The identity epoch may expire while a replay hint is pending.

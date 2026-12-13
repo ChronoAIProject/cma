@@ -26,10 +26,7 @@ export function deletionStatusTitle(
 export function DeletionReference({ request }: { readonly request: DeletionRequest }) {
   const [copy, setCopy] = useState<'copied' | 'failed'>();
   return (
-    <details className="deletion-reference">
-      <summary>Technical details</summary>
-      <span>Request reference</span>
-      <code>{request.key}</code>
+    <div className="deletion-reference">
       <Button
         size="sm"
         icon={<IconCopyOutline16 />}
@@ -42,16 +39,16 @@ export function DeletionReference({ request }: { readonly request: DeletionReque
             );
         }}
       >
-        Copy reference
+        Copy support reference
       </Button>
       {copy === undefined ? null : (
         <p role="status">
           {copy === 'copied'
-            ? 'Reference copied.'
-            : 'Copy unavailable. Select the full reference above.'}
+            ? 'Support reference copied.'
+            : 'Couldn’t copy the support reference. Try again.'}
         </p>
       )}
-    </details>
+    </div>
   );
 }
 
@@ -212,7 +209,7 @@ export function DeletionStatusPanel({
         </p>
       ) : null}
       {observation?.failure === undefined || complete ? null : (
-        <p role="alert">Cleanup needs attention. Deletion is not complete.</p>
+        <p role="alert">Deletion hasn’t finished. Open Cleanup progress for the latest status.</p>
       )}
       {complete ||
       commandError === undefined ||

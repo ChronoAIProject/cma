@@ -14,7 +14,7 @@ import { stopPresentation, useStopDeadline, type StopDelivery } from './stopPres
 type ControlEvidence =
   | { kind: 'identity-changed'; error: unknown }
   | { kind: 'command'; key: string; command: V2CommandStatus }
-  | { kind: 'unavailable'; key?: string };
+  | { kind: 'unavailable'; key?: string; transient?: boolean };
 
 export type StopRequestState = 'stopping' | 'checking-request';
 
@@ -22,18 +22,10 @@ const failedDelivery = ({ status }: V2CommandStatus) =>
   status === 'failed' || status === 'cancelled';
 
 function notice(command: V2CommandStatus, interruption: boolean): string | undefined {
-  // Successful delivery is reflected by the conversation; keep only actionable status.
-  if (command.status === 'completed') return undefined;
-  if (interruption) {
-    return failedDelivery(command)
-      ? 'The current turn could not be stopped. Your new message is saved; check the conversation before retrying.'
-      : 'Stopping the current turn…';
-  }
-  if (failedDelivery(command))
-    return 'Your response action could not be delivered. Review the conversation before requesting another action.';
-  return command.status === 'queued'
-    ? 'Your response action is queued.'
-    : 'Your response action is being delivered.';
+  if (!failedDelivery(command)) return undefined;
+  return interruption
+    ? 'The current task could not be stopped. Your new message is saved.'
+    : 'The Agent couldn’t complete this action. Please try again.';
 }
 
 function retainedAction(session: AgentV2Session | undefined) {
@@ -51,7 +43,7 @@ function retainedAction(session: AgentV2Session | undefined) {
       responseId: interruption.responseId,
       turnSequence: interruption.body.turn_sequence,
       interruption: true,
-      cancel: false,
+      cancel: true,
     };
   return control?.commandId
     ? {
@@ -97,6 +89,17 @@ export function useControlStatus(
     if (stop && action?.cancel) {
       noticeMatchesView =
         binding?.responseId === action.responseId && binding.turnSequence === action.turnSequence;
+      if (
+        action.interruption &&
+        noticeMatchesView &&
+        !(
+          result?.session === session &&
+          result?.id === commandId &&
+          result?.key === actionKey &&
+          result?.failed
+        )
+      )
+        stopRequest = 'stopping';
     }
     const control = session?.journal.readControl();
     if (
@@ -110,7 +113,8 @@ export function useControlStatus(
         stopRequest = 'checking-request';
         pendingStopKey = control.key;
       } else {
-        stopOwnsNotice = action?.cancel === true && action.key === control.key;
+        stopOwnsNotice =
+          action?.cancel === true && !action.interruption && action.key === control.key;
         receipt = {
           journal: session.journal,
           commandId: control.commandId,
@@ -149,7 +153,6 @@ export function useControlStatus(
     let previous: string | undefined;
     let fastUntil: number | undefined;
     let earlyRead: { ordinaryAt: number; expiresAt: number } | undefined;
-    let started = false;
     let recheckFailedStop = false;
     const observer: ReturnType<typeof watchRecovery> = watchRecovery<ControlEvidence>(
       readRuntime,
@@ -188,10 +191,8 @@ export function useControlStatus(
           }
           const target = intent.cancel ? { ...intent, journal: session.journal } : undefined;
           const active = target !== undefined && stop?.isCurrent(target);
-          if (!started) {
-            started = true;
-            if (target) fastUntil = stop?.reserveFast(target, Date.now());
-          }
+          if (target && stop?.admitted(target) && !intent.interruption)
+            fastUntil = Date.now() + 3000;
           const fastAttempt = earlyRead;
           if (fastAttempt !== undefined) {
             // A stale fast timer still owes the ordinary wait if its target changed.
@@ -263,8 +264,9 @@ export function useControlStatus(
             publish({ kind: 'identity-changed', error });
             return;
           }
-          publish({ kind: 'unavailable', key });
-          if (!transientReadFailure(error)) return;
+          const transient = transientReadFailure(error);
+          publish({ kind: 'unavailable', key, transient });
+          if (!transient) return;
           previous = undefined;
           retry = Math.min(retry * 2, 10000);
           const next = rateLimitDelay(error, retry, ++failures);
@@ -290,7 +292,9 @@ export function useControlStatus(
             id: commandId,
             key: actionKey,
             unavailable: true,
-            text: 'Your last request is saved, but its status is unavailable. Check its status again.',
+            text: evidence.transient
+              ? undefined
+              : 'We couldn’t check this action. Reload the conversation to try again.',
           });
           return;
         }

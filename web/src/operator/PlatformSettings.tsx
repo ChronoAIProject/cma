@@ -22,12 +22,13 @@ import {
   SETTING_FIELD_PATHS,
   revertSettingDraft,
   reviewSettingsDraft,
+  settingsReviewIssues,
   settingsResolver,
   validateSettingsNumericFields,
 } from './settingsDraft';
 import { spendEditors } from './SpendControls';
 import { SpendStatus } from './SpendStatus';
-import { budgetChanged, spendBudget, spendListConflict } from './spendBudget';
+import { budgetChanged, spendBudget } from './spendBudget';
 import { updateSpendErrors, validateSpendBudget, type SpendErrors } from './spendValidation';
 import { SettingCard, SettingsOverview } from './SettingCard';
 import { isStoredSetting, settingsSections, showsSettingsItem } from './settingsSections';
@@ -43,21 +44,28 @@ import { SettingsDraftGuard } from './SettingsDraftGuard';
 import { AutoPauseControls } from './AutoPauseControls';
 import { spendAvailability, type SpendAvailability } from './spendAvailability';
 
-export function PlatformSettings({
-  client,
-  canReadAudit = false,
-  section,
-  item,
-}: {
+interface SettingsProps {
   readonly client: OperatorClient;
   readonly canReadAudit?: boolean;
   readonly section?: SettingsSection;
   readonly item?: SettingsItemId;
-}) {
+}
+
+export function PlatformSettings(props: SettingsProps) {
+  const read = usePlatformSettings(props.client);
+  return <PlatformSettingsView {...props} read={read} />;
+}
+
+export function PlatformSettingsView({
+  client,
+  canReadAudit = false,
+  section,
+  item,
+  read,
+}: SettingsProps & { readonly read: ReturnType<typeof usePlatformSettings> }) {
   const title = settingsSections.find(({ id }) => id === section)?.label ?? 'Platform settings';
   // The items of other panels hide these settings; they stay mounted to keep the page's draft.
   const hidden = item !== undefined && item !== 'spend-status' && !isStoredSetting(item);
-  const read = usePlatformSettings(client);
   const stored = read.editorBasis;
   const failure = read.isFetching || read.error === null ? undefined : operatorFailure(read.error);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -130,8 +138,10 @@ function SettingsEditor({
 }) {
   const authority = useContext(QueryIdentity);
   const reads = useOperatorReadActions(client);
-  const [availability, setAvailability] = useState<SpendAvailability>(initial);
-  const ownerDayTimezones = availability.owner_day_timezones;
+  const [availability, setAvailability] = useState<
+    SpendAvailability & Pick<StoredPlatformSettings, 'concurrency_defaults'>
+  >(initial);
+  const { owner_day_timezones: ownerDayTimezones, concurrency_defaults: defaults } = availability;
   const form = useForm<{ settings: Settings }>({
     defaultValues: { settings: initial.settings },
     shouldFocusError: false,
@@ -161,7 +171,6 @@ function SettingsEditor({
   const [spendErrors, setSpendErrors] = useState<SpendErrors>({});
   const [validationAttempt, setValidationAttempt] = useState(0);
   const submitting = useRef(false);
-  const spendChanged = budgetChanged(base.model_budget, draft.model_budget);
   // PUT restores an omitted policy before the backend evaluates the write gates.
   const effectiveBudget = draft.model_budget === undefined ? base.model_budget : draft.model_budget;
   const { edit: writesAvailable, save: canSave } = spendAvailability(availability, effectiveBudget);
@@ -270,15 +279,12 @@ function SettingsEditor({
     }
   };
   const disabled = busy;
-  const listConflict =
-    !!current &&
-    spendListConflict(base.model_budget, draft.model_budget, current.settings.model_budget);
-  const canReviewBudget = !current || !spendChanged || !!spendBudget(current.settings.model_budget);
+  const reviewIssues = settingsReviewIssues(base, draft, current?.settings);
   const fieldError = (path: string) =>
     numericErrors[path] ??
     (failure?.field?.replace(/^settings\./, '') === path ? failure.message : undefined);
   const displayed = current ?? { revision, settings: base, setting_changes: changes };
-  const inventory = settingsInventory(displayed.settings);
+  const inventory = settingsInventory(displayed.settings, defaults);
   const visible = (id: string) => !section || showsSettingsItem(section, item, id);
   // A panel item shows only its panel; the stored setting cards stay mounted and hidden.
   const panel = item !== undefined && !isStoredSetting(item);
@@ -302,7 +308,7 @@ function SettingsEditor({
     const path = SETTING_FIELD_PATHS[id];
     if (path && failure?.field?.replace(/^settings\./, '') === path) setFailure(undefined);
   };
-  const editors = settingEditors(draft, disabled, fieldError, update, cancelScalar);
+  const editors = settingEditors(draft, disabled, fieldError, update, cancelScalar, defaults);
   const spend = spendEditors({
     value: draft.model_budget,
     persisted: spendBudget(base.model_budget),
@@ -383,7 +389,7 @@ function SettingsEditor({
                 Load current values
               </Button>
               <Button
-                disabled={busy || current === undefined || !canReviewBudget || listConflict}
+                disabled={busy || current === undefined || reviewIssues.length > 0}
                 onClick={() => {
                   if (current !== undefined) acceptCurrent(current, true);
                 }}
@@ -400,18 +406,9 @@ function SettingsEditor({
                 </Button>
               ) : null}
             </div>
-            {listConflict ? (
-              <p>
-                Owner overrides or request models changed both here and on the server. Your draft
-                remains visible. Load current values and reapply those list edits before saving.
-              </p>
-            ) : null}
-            {!canReviewBudget ? (
-              <p>
-                The current server no longer exposes the spend-controls contract. Your draft is
-                retained; load current values before saving other settings.
-              </p>
-            ) : null}
+            {reviewIssues.map((issue) => (
+              <p key={issue}>{issue}</p>
+            ))}
           </div>
         ) : null}
       </Presence>

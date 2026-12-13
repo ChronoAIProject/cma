@@ -1,16 +1,23 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { App } from './App';
+import {
+  channelName,
+  connectForm,
+  openChannelDraft,
+  openChannelWizard,
+  telegramRelayCapabilities,
+} from './App.retention.test-support';
+import {
+  enterChannelField,
+  enterStudioRelay,
+  nextStudioStep,
+} from './services/channelForm/fields.test-support';
 import { bot, botClient } from './bots/fixtures.test-support';
 import { CmaClientProvider } from './api/context';
 import { AuthContextProvider } from './auth/context';
 import { createMockAuthProvider } from './auth/mock';
 import type { AuthProvider, AuthState } from './auth/types';
-import {
-  enterChannelField,
-  enterStudioAgent,
-  nextStudioStep,
-} from './services/channelForm/fields.test-support';
 import { agentClient } from './test/agent';
 import { renderAgentRoute } from './test/renderAgentRoute';
 import './test/connectedAccounts';
@@ -32,9 +39,6 @@ function show() {
 }
 function mainContent() {
   return within(screen.getByRole('main'));
-}
-function channelName() {
-  return mainContent().getByRole('textbox', { name: 'Channel name' });
 }
 function applicationNavigation() {
   return within(screen.getByRole('complementary', { name: 'Application navigation' }));
@@ -63,7 +67,7 @@ it('retains the exact Agent draft, Gateway editor and uncertain request across p
       return writes.length === 1 ? pending : Response.json({});
     }
     if (url.endsWith('/v1/channels')) return Response.json({ items: [] });
-    if (url.endsWith('/channel-capabilities')) return Response.json({});
+    if (url.endsWith('/v1/channel-capabilities')) return Response.json(telegramRelayCapabilities);
     throw new Error('Unexpected portal request: ' + url);
   });
   vi.stubGlobal('fetch', fetcher);
@@ -80,17 +84,33 @@ it('retains the exact Agent draft, Gateway editor and uncertain request across p
   await act(async () => {
     await import('./services/EventGatewayPortal');
   });
-  const channelWorkspace = await screen.findByRole('region', { name: 'Channel workspace' });
+  const wizard = await openChannelWizard();
   const gatewayMain = screen.getByRole('main');
-  const workspace = within(channelWorkspace);
-  fireEvent.click(workspace.getByRole('button', { name: 'New channel' }));
-  await waitFor(() => expect(screen.getByRole('radio', { name: 'Telegram' })).toBeEnabled());
-  enterStudioAgent('Retained channel');
-  enterChannelField('Model', 'gpt-6.2-sol');
-  enterChannelField('Provider agent key', 'fixture-agent-key');
+  await waitFor(() =>
+    expect(within(wizard).getByRole('radio', { name: 'Telegram' })).toBeEnabled(),
+  );
+  enterStudioRelay('Retained channel', wizard);
+  const editor = channelName();
+  fireEvent.click(portalOption('Agent Manager'));
+  const draftPrompt = await screen.findByRole('dialog', { name: 'Leave without saving?' });
+  fireEvent.click(within(draftPrompt).getByRole('button', { name: 'Leave without saving' }));
+  expect(window.location.pathname).toBe('/agents/agt_1');
+  fireEvent.click(portalOption('Event Gateway'));
+  expect(connectForm()).toBe(wizard);
+  expect(channelName()).toBe(editor);
+  expect(editor).toHaveValue('Retained channel');
+
   nextStudioStep();
-  const submit = mainContent().getByRole('button', { name: 'Create channel' });
-  const editor = submit.closest('form')!;
+  enterChannelField('Provider agent key', 'test-only-credential', wizard);
+  enterChannelField('Model', 'gpt-6.2-sol', wizard);
+  nextStudioStep();
+  const form = within(wizard);
+  const reviewedName = () => form.getByText('Retained channel', { selector: 'dd' });
+  const reviewHeading = () =>
+    mainContent().getByRole('heading', { name: 'Review channel configuration' });
+  const review = reviewHeading();
+  const name = reviewedName();
+  const submit = form.getByRole('button', { name: 'Create channel' });
   expect(submit).toBeEnabled();
   await act(async () => fireEvent.click(submit));
   await waitFor(() => expect(writes).toHaveLength(1));
@@ -108,9 +128,12 @@ it('retains the exact Agent draft, Gateway editor and uncertain request across p
   await act(async () => rejectWrite(new TypeError('Gateway response interrupted')));
   fireEvent.click(portalOption('Event Gateway'));
   expect(screen.getByRole('main')).toBe(gatewayMain);
-  const retry = await mainContent().findByRole('button', { name: 'Retry same request' });
-  expect(retry.closest('form')).toBe(editor);
-  expect(within(editor).getByText('Retained channel', { exact: true })).toBeVisible();
+  expect(window.location.pathname).toBe('/event-gateway');
+  expect(reviewHeading()).toBe(review);
+  expect(reviewHeading().closest('form')).toBe(wizard);
+  expect(reviewedName()).toBe(name);
+  expect(name).toBeVisible();
+  const retry = await form.findByRole('button', { name: 'Retry same request' });
   expect(retry).toBeEnabled();
   await act(async () => {
     fireEvent.click(retry);
@@ -118,7 +141,7 @@ it('retains the exact Agent draft, Gateway editor and uncertain request across p
   await waitFor(() => expect(writes).toHaveLength(2));
   expect(writes[1]?.body).toBe(writes[0]?.body);
   expect(writes[1]?.headers).toEqual(writes[0]?.headers);
-  expect(editor).not.toBeInTheDocument();
+  expect(wizard).not.toBeInTheDocument();
   expect(fetcher.mock.calls.some(([url]) => url.includes('/image-manager'))).toBe(false);
 }, 15_000);
 
@@ -131,13 +154,7 @@ it('discards retained private service drafts when the global account signs out',
     ),
   );
   show();
-  fireEvent.click(
-    within(await screen.findByRole('region', { name: 'Channel workspace' })).getByRole('button', {
-      name: 'New channel',
-    }),
-  );
-  const editor = channelName();
-  fireEvent.change(editor, { target: { value: 'private draft' } });
+  const editor = await openChannelDraft('private draft');
   fireEvent.click(screen.getByRole('button', { name: /account menu/i }));
   fireEvent.click(screen.getByRole('menuitem', { name: 'Sign out' }));
   await waitFor(() => expect(editor).not.toBeInTheDocument());
@@ -164,17 +181,6 @@ function scriptedIdentity() {
       window.dispatchEvent(new Event('focus'));
     });
   return { provider, answer, owner, recheck };
-}
-
-async function openChannelDraft(value: string) {
-  fireEvent.click(
-    within(await screen.findByRole('region', { name: 'Channel workspace' })).getByRole('button', {
-      name: 'New channel',
-    }),
-  );
-  const editor = channelName();
-  fireEvent.change(editor, { target: { value } });
-  return editor;
 }
 
 const identityOutage = {
@@ -441,13 +447,7 @@ it('keeps Consumers under Event Gateway and preserves channel drafts and the Age
   fireEvent.change(composer, { target: { value: 'Keep my Agent draft' } });
   const gateway = portalOption('Event Gateway');
   await act(async () => fireEvent.click(gateway));
-  fireEvent.click(
-    within(await screen.findByRole('region', { name: 'Channel workspace' })).getByRole('button', {
-      name: 'New channel',
-    }),
-  );
-  const channelDraft = channelName();
-  fireEvent.change(channelDraft, { target: { value: 'Retained channel configuration' } });
+  const channelDraft = await openChannelDraft('Retained channel configuration');
   const gatewayNavigation = () =>
     within(applicationNavigation().getByRole('navigation', { name: 'Event Gateway navigation' }));
   const openConsumers = gatewayNavigation().getByRole('button', { name: 'Consumers' });

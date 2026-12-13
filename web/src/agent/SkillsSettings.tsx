@@ -79,6 +79,7 @@ function SkillsSettingsForm({
     error?: string;
   }>({});
   const { intent, error: installError } = installation;
+  const ownerRefusals = useRef(0);
   const mutation = useRef<object | undefined>(undefined);
   useEffect(
     () => () => {
@@ -90,13 +91,29 @@ function SkillsSettingsForm({
     key: ['installed-skills', agentId, viewerId ?? null],
     resourceClass: 'operation',
     activity: saved?.pending ? 'pending' : 'idle',
-    retryWhen: (error) => error.isRetryable && error.retryAfterMs !== undefined,
+    retryWhen: (error) => {
+      if (error.status === 503 && error.code === 'agent_owner_unavailable') {
+        // Retain the installed view and let foreground or explicit refresh retry a missing owner.
+        if (++ownerRefusals.current >= 3 && !saved?.pending && !intent) return false;
+      } else {
+        ownerRefusals.current = 0;
+      }
+      return error.isRetryable;
+    },
     read:
       active &&
       authority.enabled &&
       !!client.readAgentSkills &&
       (authority.subject === undefined || viewerId === undefined || authority.subject === viewerId)
-        ? async (signal) => ({ value: await client.readAgentSkills!(agentId, { signal }) })
+        ? async (signal) => {
+            const value = await client.readAgentSkills!(agentId, { signal });
+            signal.throwIfAborted();
+            ownerRefusals.current = 0;
+            return {
+              value,
+              refreshAt: value.pending ? new Date(Date.now() + 1000).toISOString() : undefined,
+            };
+          }
         : undefined,
   });
   const statusError =
@@ -174,6 +191,7 @@ function SkillsSettingsForm({
       if (mutation.current === operation) mutation.current = undefined;
     }
   };
+  const installUnavailable = saved && !saved.pending && !saved.can_install;
   const cannotInstall =
     !active ||
     state.status !== 'ready' ||
@@ -371,7 +389,7 @@ function SkillsSettingsForm({
           Waiting for the Agent to confirm installation.
         </AsyncStatus>
       ) : null}
-      {saved && !saved.can_install && !saved.pending && !busy ? (
+      {installUnavailable && !busy ? (
         <p>
           {saved.unavailable_reason ?? 'This Agent runtime does not support installing skills yet.'}
         </p>
@@ -379,9 +397,9 @@ function SkillsSettingsForm({
       {busy ? (
         <p>Skills can be installed when the Agent is ready and its current turn has finished.</p>
       ) : null}
-      {statusError ? (
-        <div className="agent-skills__failure" role="alert">
-          <p>{statusError}</p>
+      {statusError || installUnavailable ? (
+        <div className="agent-skills__failure" role={statusError ? 'alert' : undefined}>
+          {statusError && <p>{statusError}</p>}
           <Button size="sm" disabled={sending} onClick={reload}>
             Refresh skill status
           </Button>

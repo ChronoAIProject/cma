@@ -89,11 +89,11 @@ it('projects the authorized selected retired Agent despite an empty hierarchy an
   expect(screen.getByText('No other agents to show.')).toBeVisible();
   expect(restoreDeletions('owner')).toEqual([sibling]);
   expect(screen.getByRole('list', { name: 'Current notifications' })).toHaveTextContent(
-    '1 deletion request · 1 unconfirmed',
+    'We couldn’t confirm 1 deletion request',
   );
   await userEvent.setup().click(screen.getByRole('button', { name: 'Environments' }));
   expect(screen.getByRole('list', { name: 'Current notifications' })).toHaveTextContent(
-    '1 deletion request · 1 unconfirmed',
+    'We couldn’t confirm 1 deletion request',
   );
   expect(
     screen.getByText('1 deletion needs checking').closest('.manager-navigation__list'),

@@ -35,7 +35,7 @@ export function useEffectiveConfig(
   );
 }
 
-export function usePlatformSettings(client: OperatorClient) {
+export function usePlatformSettings(client: OperatorClient, enabled = true) {
   const clientCache = useQueryClient();
   type Observation =
     { kind: 'current'; value: StoredPlatformSettings } | { kind: 'unavailable'; error: unknown };
@@ -57,7 +57,7 @@ export function usePlatformSettings(client: OperatorClient) {
         return { kind: 'unavailable', error };
       }
     },
-    { retry: false, gcTime: 0, refetchOnWindowFocus: false },
+    { enabled, retry: false, gcTime: 0, refetchOnWindowFocus: false },
   );
   const observation = query.authority.ready
     ? query.data
@@ -142,7 +142,13 @@ export function useOperatorReadActions(client: OperatorClient) {
     });
   };
   return {
-    settings: () => read(['settings'], (signal) => client.admin.readSettings({ signal })),
+    settings: async () => {
+      const value = await read(['settings'], (signal) => client.admin.readSettings({ signal }));
+      if (authority.canRead()) {
+        queryClient.setQueryData([...scope, 'platform-settings'], { kind: 'current', value });
+      }
+      return value;
+    },
     spend: () => read(['spend'], (signal) => client.admin.readSpend({ signal })),
     pools: () => read(['warm-pools'], (signal) => client.admin.listWarmPools({ signal })),
     sandbox: (id: string) =>

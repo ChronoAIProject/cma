@@ -85,8 +85,6 @@ it('shows optimistic stopping feedback without claiming a terminal turn', () => 
     turnOutcomes: { '1': 'interrupted' as const },
   };
   rerender(<ActiveThinking conversation={interrupted} status="stopping" />);
-  expect(screen.getByRole('status')).toHaveTextContent(
-    'Response interrupted. Running Sandbox commands may continue.',
-  );
+  expect(screen.queryByRole('status')).not.toBeInTheDocument();
   expect(screen.queryByText('Stopping…')).not.toBeInTheDocument();
 });

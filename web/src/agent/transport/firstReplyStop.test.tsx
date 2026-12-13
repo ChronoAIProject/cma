@@ -244,7 +244,7 @@ it('recovers the original Stop after a lost acknowledgement while the reply stay
   mount();
   await waitFor(() => expect(stop()).toBeEnabled());
   fireEvent.click(stop());
-  const recover = await screen.findByRole('button', { name: 'Recover pending request' });
+  const recover = await screen.findByRole('button', { name: 'Try stopping again' });
   expect(stop()).toBeDisabled();
   expect(stop()).toHaveAccessibleDescription('Checking Stop request…');
   escape();

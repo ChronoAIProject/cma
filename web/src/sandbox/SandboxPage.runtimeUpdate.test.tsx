@@ -368,6 +368,34 @@ it('removes the healthy runtime claim after a read fails and retains diagnostic 
   ).toBe(true);
 });
 
+it('resumes observing an admitted owner update after a status connection loss', async () => {
+  vi.useFakeTimers();
+  const original = { ...sandboxFixture(), owner: 'owner', runtimeUpdate: update };
+  const readSandbox = vi
+    .fn()
+    .mockResolvedValueOnce(original)
+    .mockRejectedValueOnce(new TypeError('Connection lost'))
+    .mockResolvedValue({ ...original, revision: 7, runtimeUpdate: currentRuntime });
+  const updateSandboxRuntime = vi.fn().mockResolvedValue({
+    revision: 6,
+    runtimeUpdate: { ...update, state: 'queued', canUpdate: false },
+  });
+  render(ownerPage(agentClient({ readSandbox, updateSandboxRuntime })));
+  await act(async () => {});
+  fireEvent.click(screen.getByRole('tab', { name: 'Machine' }));
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Update runtime' })));
+  expect(screen.getByText('Runtime update queued')).toBeVisible();
+
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+  expect(screen.getByText(/Reconnecting to status updates/)).toBeVisible();
+  expect(screen.queryByText('Runtime updated')).not.toBeInTheDocument();
+
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+  expect(screen.getByText('Runtime updated')).toBeVisible();
+  expect(readSandbox.mock.calls.map(([id]) => id)).toEqual(['sbx_1', 'sbx_1', 'sbx_1']);
+  expect(updateSandboxRuntime).toHaveBeenCalledTimes(1);
+});
+
 it('retains an unconfirmed update through retirement and retries only the original target and key', async () => {
   vi.useFakeTimers();
   let sandbox: SandboxDetail = { ...sandboxFixture(), owner: 'owner', runtimeUpdate: update };

@@ -244,8 +244,8 @@ it('lets an owner delete a parked update and retains asynchronous cleanup status
   expect(await screen.findByRole('list', { name: 'Current notifications' })).toHaveTextContent(
     'Deleting 1 environment',
   );
-  await actor.click(screen.getByRole('button', { name: 'View status' }));
-  await actor.click(screen.getByRole('button', { name: /View Sandbox deletion status/ }));
+  await actor.click(screen.getByRole('button', { name: 'Deletion status' }));
+  await actor.click(screen.getByRole('button', { name: /View deletion status for Sandbox/ }));
   expect(await screen.findByRole('dialog', { name: 'Deleting Sandbox' })).toBeInTheDocument();
   expect(screen.queryByRole('dialog', { name: 'Sandbox deleted' })).not.toBeInTheDocument();
   expect(updateSandboxRuntime).not.toHaveBeenCalled();

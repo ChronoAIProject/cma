@@ -316,6 +316,7 @@ test('LOCAL share URL redemption opens an attributed reader with read-only files
   expect(redemption.length).toBeGreaterThan(0);
   expect(redemption.every((body) => JSON.stringify(body) === JSON.stringify({ token }))).toBe(true);
   await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^Model and reasoning effort:/ })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Permission mode' })).toHaveCount(0);
   await page.screenshot({
     path: info.outputPath('shared-reader-desktop.png'),
@@ -339,6 +340,65 @@ test('LOCAL share URL redemption opens an attributed reader with read-only files
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('/home/.dockerignore');
   await screenshots(page, dialog, 'shared-files', info);
   expect(filesystem.writes).toEqual([]);
+  expect(boundary.writes).toEqual([]);
+  expect(boundary.unexpected).toEqual([]);
+  expect(boundary.errors).toEqual([]);
+});
+
+test('LOCAL shared composer exposes model and permission controls with operating access', async ({
+  page,
+  baseURL,
+}) => {
+  const boundary = new LocalStartup();
+  await boundary.route(page, baseURL!);
+  await page.route('**/api/v1/agents/agt_contract', (route) =>
+    route.fulfill({ json: { ...boundary.agent, access: 'shared' } }),
+  );
+  await page.route('**/api/v1/agents/provenance?*', (route) =>
+    route.fulfill({ json: { items: [] } }),
+  );
+  await page.route('**/api/v2/agents/agt_contract/events/head', (route) =>
+    route.fulfill({
+      status: 503,
+      json: { code: 'unavailable', detail: 'Optional live head unavailable.' },
+    }),
+  );
+  let operator = true;
+  await page.route('**/api/v1/resource-access/agent/agt_contract', (route) =>
+    route.fulfill({
+      json: {
+        capabilities: [
+          'view_details',
+          'view_history',
+          'interact',
+          ...(operator ? ['operate_agent'] : []),
+        ],
+        owner: { kind: 'person', is_current_person: false },
+        policy_revision: operator ? 1 : 2,
+        revalidate_at: null,
+      },
+    }),
+  );
+  await page.goto('/agents/agt_contract');
+  const form = page.getByRole('form', { name: 'Message Agent' });
+  const chip = form.getByRole('button', { name: /^Model and reasoning effort:/ });
+  const permission = form.getByRole('button', { name: 'Permission mode', exact: true });
+  await expect(permission).toBeVisible();
+  await chip.click();
+  const dialog = page.getByRole('dialog', { name: 'Model and reasoning effort' });
+  await expect(
+    dialog.getByRole('radiogroup', { name: 'Model' }).getByRole('radio', { checked: true }),
+  ).toHaveValue('gpt-6');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(chip).toBeFocused();
+  operator = false;
+  await page.reload();
+  await expect(form.getByRole('textbox', { name: 'Message' })).toBeVisible();
+  await expect(chip).toHaveCount(0);
+  await expect(permission).toHaveCount(0);
+  await expect(form.getByRole('button', { name: 'Context usage', exact: true })).toBeVisible();
+  await expect(form.getByRole('button', { name: 'Turn token usage', exact: true })).toBeVisible();
   expect(boundary.writes).toEqual([]);
   expect(boundary.unexpected).toEqual([]);
   expect(boundary.errors).toEqual([]);

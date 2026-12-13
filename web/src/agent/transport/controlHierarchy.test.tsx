@@ -1,0 +1,43 @@
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { expect, it, vi } from 'vitest';
+import { useAgentController } from '../controller';
+import { binding, harness, item, json, page } from './controller.fixture';
+
+async function activeAgent() {
+  const h = harness();
+  h.snapshot.mockImplementation(async () =>
+    json(page([item(1, { type: 'turn_started', turn_sequence: 1 }, binding)], 1)),
+  );
+  const onHierarchyChange = vi.fn();
+  const view = renderHook(() => useAgentController(h.client, 'agt_1', { onHierarchyChange }));
+  await waitFor(() => expect(h.streaming).toBe(true));
+  onHierarchyChange.mockClear();
+  return { h, view, onHierarchyChange };
+}
+
+it('stops the original response without refreshing the resource hierarchy', async () => {
+  const { h, view, onHierarchyChange } = await activeAgent();
+  await act(() => view.result.current.interrupt());
+  expect(h.control).toHaveBeenCalledOnce();
+  expect(h.control.mock.lastCall?.[0]).toBe(binding.response_id);
+  expect(onHierarchyChange).not.toHaveBeenCalled();
+});
+
+it('admits paired Interrupt and Send without refreshing the resource hierarchy', async () => {
+  const { h, view, onHierarchyChange } = await activeAgent();
+  const accepted = vi.fn();
+  await act(() => view.result.current.interruptWithMessage!('Next message', accepted));
+  expect(h.interrupt).toHaveBeenCalledOnce();
+  expect(h.interrupt.mock.lastCall?.[0]).toBe(binding.response_id);
+  expect(accepted).toHaveBeenCalledOnce();
+  expect(h.post).not.toHaveBeenCalled();
+  expect(onHierarchyChange).not.toHaveBeenCalled();
+});
+
+it('refreshes the resource hierarchy after stopping the whole Agent', async () => {
+  const { h, view, onHierarchyChange } = await activeAgent();
+  h.client.stopAgent = vi.fn(async () => undefined);
+  await act(() => view.result.current.stop());
+  expect(h.client.stopAgent).toHaveBeenCalledOnce();
+  expect(onHierarchyChange).toHaveBeenCalledOnce();
+});

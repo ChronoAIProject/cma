@@ -10,6 +10,7 @@ import { AGENT_DETAIL, agentClient } from './test/agent';
 import { connectionClient } from './connections/client';
 import { lifecycleStorageKey } from './create/lifecycleIntent';
 import { creationClient } from './test/creation';
+import { sandboxFixture, workspaceFixture } from './test/hierarchy';
 import { taskExperience } from './test/taskExperience';
 import {
   AGENT_PROFILE,
@@ -210,11 +211,32 @@ it('does not offer Sandbox creation without its distinct capability', async () =
 it('creates the Agent in the Workspace whose row opened New agent', async () => {
   window.history.replaceState({}, '', '/agent-manager');
   const createAgentLifecycle = vi.fn().mockRejectedValue(new Error('Lost create response'));
+  const workspace = workspaceFixture();
+  const otherWorkspace = {
+    ...workspace,
+    id: 'wsp_2',
+    name: 'other',
+    path: '/workspaces/other',
+    source: { type: 'empty' } as const,
+    resolvedCommit: undefined,
+    worktreeCount: 0,
+    agentCount: 0,
+    worktrees: [],
+    agents: [],
+  };
+  const sandbox = {
+    ...sandboxFixture(),
+    workspaceCount: 2,
+    workspaces: [workspace, otherWorkspace],
+  };
   render(
     <AuthContextProvider provider={createMockAuthProvider({ initiallyAuthenticated: true })}>
       <CmaClientProvider
         client={agentClient({
           createAgentLifecycle,
+          listSandboxes: async () => ({ items: [sandbox] }),
+          readSandbox: async () => sandbox,
+          readWorkspace: async (id) => (id === otherWorkspace.id ? otherWorkspace : workspace),
           readTaskCreationSupport: async () => true,
           taskExperience: taskExperience('mock-subject'),
         })}
@@ -231,6 +253,7 @@ it('creates the Agent in the Workspace whose row opened New agent', async () => 
       { name: 'Environments' },
     ),
   );
+  await actor.click(await screen.findByRole('button', { name: 'Expand Atlas' }));
   await actor.click(
     await screen.findByRole('button', { name: 'Options for /workspaces/chrono-bot' }),
   );

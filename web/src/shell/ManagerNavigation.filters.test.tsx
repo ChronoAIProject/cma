@@ -13,7 +13,7 @@ const items = ['provisioning', 'pausing', 'retiring', 'retired'].map((status) =>
     ...item,
     sandbox: {
       ...item.sandbox,
-      id: status,
+      id: status === 'retiring' ? 'sbx_cleanup_1' : status,
       name: `${status} fixture`,
       status: status as typeof item.sandbox.status,
     },
@@ -161,7 +161,7 @@ it.each([
     const footer = tree.getByText('Cleaning up 1 sandbox');
     expect(footer.closest('.manager-navigation__list')).toBeNull();
     await user.click(footer);
-    expect(tree.getByRole('button', { name: 'View status for Environment' })).toBeVisible();
+    expect(tree.getByRole('button', { name: 'View status for retiring fixture' })).toBeVisible();
     expect(screen.queryByText('retired fixture')).not.toBeInTheDocument();
     view.rerender(
       <ManagerNavigation

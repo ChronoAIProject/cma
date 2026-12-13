@@ -3,16 +3,8 @@ import type { ReadyAgent } from './loadAgent';
 import { currentAgentSnapshot, currentAgentStatus } from './status';
 import { currentExternalApproval } from './externalApproval';
 
-export const activityWords = {
-  loading: 'Loading activity',
-  unknown: 'Status unavailable',
-  working: 'Working',
-  waiting_approval: 'Waiting for approval',
-  completed: 'Ready',
-  failed: 'Failed',
-  interrupted: 'Response interrupted',
-} as const;
-export type ActivityStatus = keyof typeof activityWords;
+export type ActivityStatus =
+  'loading' | 'unknown' | 'working' | 'waiting_approval' | 'completed' | 'failed' | 'interrupted';
 
 /** Display evidence only; resource status still owns command eligibility. */
 export function observedActivity(

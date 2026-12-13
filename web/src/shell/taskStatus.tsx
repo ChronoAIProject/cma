@@ -20,7 +20,7 @@ export const taskWords = {
   deleting: statusLabel('deleting'),
   pausing: statusLabel('pausing'),
   paused: statusLabel('paused'),
-  interrupted: 'Response interrupted',
+  interrupted: 'Ready',
   stopped: 'Stopped',
   failed: 'Failed',
   unknown: 'Status unavailable',
@@ -75,14 +75,12 @@ export function taskStatus(
   sandbox?: SandboxSummary,
 ): TaskStatus {
   if (agent.status === 'unknown') return 'unknown';
-  if (agent.status === 'ready') {
-    if (agent.taskStatus === 'failed') return 'failed';
+  if (agent.status === 'ready' && agent.taskStatus === 'failed') return 'failed';
+  const status = sandbox === undefined ? agent.status : sandboxChildStatus(sandbox, agent.status);
+  if (status === 'ready') {
     // The inventory uses the same wire value for a turn interruption and an
     // Agent lifecycle stop. A Ready Agent with this outcome is still usable.
     if (agent.taskStatus === 'stopped') return 'interrupted';
-  }
-  const status = sandbox === undefined ? agent.status : sandboxChildStatus(sandbox, agent.status);
-  if (status === 'ready') {
     const verdict =
       agent.taskStatus === 'completed' ? taskAcceptanceStatus(agent.taskAcceptance) : undefined;
     return verdict ?? agent.taskStatus ?? 'unknown';
@@ -117,11 +115,9 @@ export function taskStateMeta(status: TaskStatus, stale = false) {
         : status === 'needs_attention'
           ? 'warning'
           : statusTone(
-              status === 'unknown' || status === 'loading'
+              status === 'unknown' || status === 'loading' || status === 'interrupted'
                 ? 'ready'
-                : status === 'interrupted'
-                  ? 'stopped'
-                  : status,
+                : status,
             );
   return (
     <>

@@ -84,7 +84,9 @@ export function useSandboxActionObservation(
           id: scope.resource,
           scope,
           tone: 'warning',
-          message: 'Sandbox progress could not be refreshed. Completion is unconfirmed.',
+          message: resume
+            ? 'We couldn’t confirm whether the Sandbox resumed. Check Sandbox status again.'
+            : 'We couldn’t confirm whether the Sandbox paused. Check Sandbox status again.',
           action,
         });
       }
@@ -112,8 +114,10 @@ export function useSandboxActionObservation(
         scope,
         tone: 'error',
         message: sandboxHasParkedRuntimeUpdate(sandbox)
-          ? 'A runtime update needs attention. Open Sandbox details to retry it.'
-          : 'Sandbox request needs attention.',
+          ? 'The Sandbox update needs attention. Open Sandbox details to try the update again.'
+          : resume
+            ? 'The Sandbox couldn’t finish resuming. Open Sandbox details to check what happened.'
+            : 'The Sandbox couldn’t finish pausing. Open Sandbox details to check what happened.',
         action,
       });
       settle(false);
