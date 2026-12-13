@@ -1,3 +1,4 @@
+use super::super::connection_contention_tests::with_heartbeat;
 use super::super::first_message_contention_tests::scoped_startup::Fixture;
 use super::*;
 use layer2_core::ids::AgentCommandId;
@@ -165,16 +166,19 @@ async fn verify_publication_handoff(fault: PublicationFault) {
     } else {
         Duration::from_secs(20)
     };
-    let ready = tokio::time::timeout(retry_bound, async {
-        loop {
-            let current = harness.stored(&agent.id).await;
-            if current.status == AgentStatus::Ready {
-                return current;
+    let ready = tokio::time::timeout(
+        retry_bound,
+        with_heartbeat(&fixture, async {
+            loop {
+                let current = harness.stored(&agent.id).await;
+                if current.status == AgentStatus::Ready {
+                    return current;
+                }
+                fixture.run_startup_if_due(&agent.id).await;
+                tokio::time::sleep(Duration::from_millis(25)).await;
             }
-            fixture.run_startup_if_due(&agent.id).await;
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
-    })
+        }),
+    )
     .await
     .expect("original Open reaches Ready");
     if matches!(fault, PublicationFault::OwnerMetadata) {

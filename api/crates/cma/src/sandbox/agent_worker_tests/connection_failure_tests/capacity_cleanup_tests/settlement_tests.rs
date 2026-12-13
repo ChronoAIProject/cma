@@ -22,7 +22,8 @@ async fn full_history_working_reconnect_preserves_dispatched_input_and_active_tu
     let (agent, command) = pending_startup_command(scope, "capacity-working").await;
     let candidate = scope.candidate(&agent.id).await;
     assert_eq!(scope.run(&candidate).await, ScheduleOutcome::Completed);
-    assert_eq!(fixture.reconcile().await.unwrap(), 1);
+    assert_eq!(fixture.reconcile().await.unwrap(), 0);
+    assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
     let authority = scope
         .coordinator
         .acquire_target(&AgentPlacementTarget {
@@ -138,6 +139,10 @@ async fn reconnect_case(bytes: bool) {
     let full = crate::store::fill_agent_capacity_fixture(&h.store, ready, bytes).await;
     let target = Harness::target(&full);
     let fence = fixture.settled_fence(&agent.id).await;
+    let attachment = h.registry.published_attachment(&target).unwrap();
+    h.registry.connection_ended(attachment.identity()).await;
+    assert!(h.registry.resolve(&target).is_none());
+    assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
     let before = receiver.mutations().len();
     let started = std::time::Instant::now();
     assert_eq!(fixture.reconcile().await.unwrap(), 1);
@@ -151,7 +156,7 @@ async fn reconnect_case(bytes: bool) {
     assert_eq!(first.attempt, 0);
     assert!(first.failure.is_none());
     assert!(h.backend.prompt_acceptances().is_empty());
-    assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
+    assert_eq!(receiver.count(ReceiverEffect::Attach), 2);
     assert_eq!(receiver.mutations().len(), before);
     let snapshot = h.backend.snapshot(&h.runtime).await.unwrap();
     assert!(snapshot
