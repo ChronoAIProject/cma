@@ -9,7 +9,11 @@ const source = join(root, 'web/src');
 const globalCeiling = 136;
 const isModule = (file) => file.endsWith('.module.css');
 const isGlobal = (file) => file.endsWith('.css') && !isModule(file);
-const stringsAndComments = /"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\/\*[\s\S]*?\*\//g;
+const cssText = /\\[\s\S]|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\/\*[\s\S]*?\*\//g;
+
+function unquoted(text) {
+  return text.replace(cssText, (part) => (part.startsWith('\\') ? part : ''));
+}
 
 function git(...args) {
   return execFileSync('git', args, {
@@ -23,8 +27,15 @@ function checkCss(file, report) {
   const css = postcss.parse(readFileSync(file, 'utf8'), { from: relative(root, file) });
   if (isModule(file)) {
     css.walkRules((rule) => {
-      const selector = rule.selector.replace(stringsAndComments, '');
+      const selector = unquoted(rule.selector);
       if (/(?<!\\):global\b(?![-\\])/i.test(selector)) report(rule, 'module-global-selector');
+      if (/(?<!\\):(?:import|export)\b(?![-\\])/i.test(selector)) report(rule, 'module-icss');
+      // Consume escaped punctuation before looking for an attribute opener.
+      if (
+        selector.match(/\\[\s\S]|\[\s*[^\s~^$*=\\\]]*\\/g)?.some((part) => part.startsWith('['))
+      ) {
+        report(rule, 'module-attribute-name-escape');
+      }
       if (/\[\s*(?:(?:\*|[\w-]+)?\|)?class\s*~=/i.test(selector)) {
         report(rule, 'module-class-attribute');
       }
@@ -50,10 +61,15 @@ function checkCss(file, report) {
       }
     });
   }
-  css.walkDecls(/^(border|outline)/i, (decl) => {
-    if (/--dsw-alias-label-[\w-]+/.test(decl.value.replace(stringsAndComments, ''))) {
-      report(decl, 'border-outline-label-token');
+  css.walkDecls((decl) => {
+    // An escape in a property name can hide the border or outline prefix.
+    if (!decl.prop.startsWith('--') && decl.prop.includes('\\')) {
+      report(decl, 'declaration-property-escape');
     }
+    if (!/^(border|outline)/i.test(decl.prop)) return;
+    const value = unquoted(decl.value);
+    if (value.includes('\\')) report(decl, 'border-outline-value-escape');
+    if (/--dsw-alias-label-[\w-]+/.test(value)) report(decl, 'border-outline-label-token');
   });
 }
 

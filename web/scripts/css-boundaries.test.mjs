@@ -81,6 +81,9 @@ test('allows local and same-directory module composition, comments and valid col
       '.widget { composes: local; content: ":global(.x) [class~=x]"; }',
       '.external { composes: peer from "./peer.module.css"; outline-color: var(--dsw-alias-brand-primary); }',
       '.widget[data-description=":global(.x) [class~=x]"] { color: inherit; }',
+      String.raw`/* [cl\61ss~=foreign] b\6frder: var(--dsw-alias-l\61 bel-primary); :import("ignored") */`,
+      String.raw`.widget[data-description="[cl\61ss~=foreign] :import(ignored)"] { content: ":export(x)"; }`,
+      String.raw`.widget { border-color: var(--dsw-alias-border-l2 /* --dsw-alias-l\61 bel-primary */); }`,
     ].join('\n'),
   );
   const result = check(base);
@@ -121,6 +124,61 @@ test('reports module escapes, cross-directory composition and label tokens with 
     ),
     'web/src/ui/widget.module.css:9: border-outline-label-token',
     'web/src/ui/widget.module.css:10: border-outline-label-token',
+  ]);
+});
+
+test('rejects identifier escapes in module attributes and border or outline rules', (t) => {
+  const { write, commit, check } = fixture(t);
+  write('global.css', '.sample { color: inherit; }');
+  const base = commit();
+  write(
+    'ui/escaped.module.css',
+    [
+      String.raw`.sample[cl\61ss~="foreign"] { color: inherit; }`,
+      String.raw`.sample[svg|cl\61 ss ~= "foreign"] { color: inherit; }`,
+      String.raw`.sample { b\6frder: 1px solid var(--dsw-alias-label-primary); }`,
+      String.raw`.sample { outl\69 ne-color: var(--dsw-alias-label-primary); }`,
+      String.raw`.sample { border: 1px solid var(--dsw-alias-l\61 bel-primary); }`,
+      String.raw`.sample { outline: 2px solid var(--fallback, var(--dsw-alias-\6c abel-primary)); }`,
+      String.raw`.sample { border-color: v\61r(\2d\2d dsw-alias-label-primary); }`,
+      String.raw`.sample\\[cl\61ss~="foreign"] { color: inherit; }`,
+    ].join('\n'),
+  );
+  write('global.css', String.raw`.sample { \62 order-color: var(--dsw-alias-label-primary); }`);
+  const result = check(base);
+  assert.equal(result.status, 1);
+  assert.deepEqual(result.stderr.trim().split('\n'), [
+    'web/src/global.css:1: declaration-property-escape',
+    'web/src/ui/escaped.module.css:1: module-attribute-name-escape',
+    'web/src/ui/escaped.module.css:2: module-attribute-name-escape',
+    'web/src/ui/escaped.module.css:8: module-attribute-name-escape',
+    'web/src/ui/escaped.module.css:3: declaration-property-escape',
+    'web/src/ui/escaped.module.css:4: declaration-property-escape',
+    'web/src/ui/escaped.module.css:5: border-outline-value-escape',
+    'web/src/ui/escaped.module.css:6: border-outline-value-escape',
+    'web/src/ui/escaped.module.css:7: border-outline-value-escape',
+  ]);
+});
+
+test('rejects ICSS import and export rules in modules', (t) => {
+  const { write, commit, check } = fixture(t);
+  const base = commit();
+  write('other/peer.module.css', '.peer { color: blue; }');
+  write(
+    'ui/widget.module.css',
+    [
+      ':import("../other/peer.module.css") { imported: peer; }',
+      '.widget { composes: imported; }',
+      ':export { item: widget; }',
+      ':export(item) { item: widget; }',
+    ].join('\n'),
+  );
+  const result = check(base);
+  assert.equal(result.status, 1);
+  assert.deepEqual(result.stderr.trim().split('\n'), [
+    'web/src/ui/widget.module.css:1: module-icss',
+    'web/src/ui/widget.module.css:3: module-icss',
+    'web/src/ui/widget.module.css:4: module-icss',
   ]);
 });
 
