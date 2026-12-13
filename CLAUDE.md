@@ -372,8 +372,15 @@ and `docs/` root paths must stay untracked.
 
 Build recipes live only at `web/Dockerfile`, `api/crates/cma/Dockerfile`,
 `api/crates/cmaeg/Dockerfile`, `api/crates/cma-journey-probe/Dockerfile`, and
-`api/crates/layer4-runtime/Dockerfile`. Their build context remains the repository
-root. Use build arguments for environment-specific image inputs; never encode
+`api/crates/layer4-runtime/Dockerfile`. Their build context is the repository root.
+
+The deployable image components are `api`, `web`, `runtime`, `cmaeg`, and
+`runtime-omarchy`. The two runtime images share
+`api/crates/layer4-runtime/Dockerfile` and use different build targets. The
+journey-probe recipe builds the staging verification image.
+See [the deployables manifest](.github/scripts/deployables.json).
+
+Use build arguments for environment-specific image inputs. Never encode
 private registry or project identities in a recipe. Synthetic deployment data
 is allowed only in explicit test-fixture directories and must contain no real
 identifiers or credentials.
