@@ -5,7 +5,7 @@ import { AgentMascot } from '../brand/AgentMascot';
 import { agentVisual } from '../brand/agentVisual';
 import styles from './AgentSurfaceStates.module.css';
 import { sandboxStatusPresentation, type SandboxStatusObservation } from '../sandbox/presentation';
-import { activityWords, type ActivityStatus } from './activityStatus';
+import type { ActivityStatus } from './activityStatus';
 import { Button } from '../ui/Button';
 import { Badge, toneDot } from '../ui/Badge';
 import { AsyncStatus } from '../ui/AsyncStatus';
@@ -25,6 +25,8 @@ import {
 import './AgentHeader.css';
 import { SETUP_ENVIRONMENT_NOTICE } from './setupEnvironment';
 import { OPEN_RUNTIME_UPDATE, OPEN_SANDBOX_TO_RESUME } from '../shell/treeActions';
+import { taskWords } from '../shell/taskStatus';
+import { statusLabel } from '../vocabulary/status';
 
 /** The conversation's compact, always-visible toolbar. Panels never own the stream. */
 export function AgentHeader({
@@ -204,7 +206,7 @@ export function AgentHeader({
       <div className="agent-toolbar__status" title={visual.detail}>
         <span className={`agent-toolbar__pill ${styles.activityStatus}`} data-tone={tone}>
           {toneDot(tone)}
-          {visual.label === activityWords.loading || visual.label === activityWords.completed ? (
+          {visual.label === taskWords.loading || visual.label === statusLabel('ready') ? (
             <AsyncStatus as="span" kind="refresh" message={visual.label} />
           ) : (
             <span>{visual.label}</span>
