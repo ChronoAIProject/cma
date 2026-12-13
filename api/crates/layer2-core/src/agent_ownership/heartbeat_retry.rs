@@ -47,6 +47,11 @@ impl Episode {
             return None;
         }
         let full = now + Duration::from_millis(STORE_DEADLINE_MS);
+        // A delayed first call must not spend the final write window.
+        // Keep a single attempt when two usable windows no longer fit.
+        if self.failures == 0 && now + 2 * FINAL_HEARTBEAT_WINDOW <= self.confirmed_until {
+            return Some(full.min(self.confirmed_until - FINAL_HEARTBEAT_WINDOW));
+        }
         if full > self.confirmed_until {
             self.final_attempted = true;
         }
@@ -160,7 +165,8 @@ mod tests {
             let until = now + Duration::from_millis(remaining_ms);
             let episode = retry.begin(until).unwrap();
             let prior_attempt = now - Duration::from_millis(STORE_DEADLINE_MS);
-            assert_eq!(episode.attempt_until(prior_attempt), Some(now));
+            let cutoff = now.min(until - FINAL_HEARTBEAT_WINDOW);
+            assert_eq!(episode.attempt_until(prior_attempt), Some(cutoff));
 
             let final_attempt = episode.unavailable(now);
             assert_eq!(final_attempt, now + Duration::from_millis(wait_ms));

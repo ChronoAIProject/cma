@@ -2,6 +2,40 @@ use super::*;
 use crate::agent_ownership::MaintenanceStep;
 
 #[tokio::test(start_paused = true)]
+async fn delayed_first_heartbeat_preserves_a_usable_retry_before_expiry() {
+    for elapsed in [300, 500, 501] {
+        let fixture = Fixture::with_policy(0, MaintenancePolicy::ContainFailures).await;
+        let until = Instant::now() + Duration::from_millis(2_101);
+        *fixture.manager.member_deadline.lock().unwrap() = until;
+        fixture.store.heartbeat_mode.store(11, Ordering::SeqCst);
+        let Ok(MaintenanceStep::RetryAt(next)) = fixture.manager.maintain_step().await else {
+            panic!("the stalled heartbeat should leave one retry");
+        };
+        fixture.store.entered.notified().await;
+        tokio::time::sleep_until(next).await;
+        assert_eq!(until - Instant::now(), Duration::from_millis(500));
+        assert_eq!(*fixture.manager.member_deadline.lock().unwrap(), until);
+        fixture.store.heartbeat_mode.store(12, Ordering::SeqCst);
+        let retry = tokio::spawn({
+            let manager = fixture.manager.clone();
+            async move { manager.maintain_step().await }
+        });
+        fixture.store.entered.notified().await;
+        tokio::time::advance(Duration::from_millis(elapsed)).await;
+        fixture.store.resume.notify_one();
+        let result = retry.await.unwrap();
+        assert_eq!(fixture.store.heartbeat_starts.lock().unwrap().len(), 2);
+        if elapsed < 500 {
+            assert!(matches!(result, Ok(MaintenanceStep::Confirmed { .. })));
+            assert!(fixture.manager.is_ready());
+        } else {
+            assert!(matches!(result, Err(OwnershipError::Stale)));
+            assert!(!fixture.manager.is_ready());
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_slow_first_heartbeat_leaves_the_last_attempt_the_remaining_lease() {
     for elapsed in [600, 727, 728] {
         let fixture = Fixture::with_policy(0, MaintenancePolicy::ContainFailures).await;
