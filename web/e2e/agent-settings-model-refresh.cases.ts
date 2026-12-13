@@ -164,6 +164,49 @@ test('LOCAL choosing the checked model preserves reasoning effort through a sett
   expect(boundary.unexpected).toEqual([]);
 });
 
+test('LOCAL Escape still closes the model dialog when saving disables the focused option', async ({
+  page,
+  baseURL,
+}) => {
+  const boundary = new LocalStartup();
+  await boundary.route(page, baseURL!);
+  await page.route('**/api/v1/agents/agt_contract/models', (route) =>
+    route.fulfill({
+      json: {
+        models: [
+          { id: 'gpt-6', label: 'GPT-6', available: true },
+          { id: 'fast', label: 'Fast model', available: true },
+        ],
+      },
+    }),
+  );
+  const writes: unknown[] = [];
+  await page.route('**/api/agent-manager/v1/agents/agt_contract/settings', (route) => {
+    if (route.request().method() !== 'PATCH') return route.fallback();
+    writes.push(route.request().postDataJSON());
+    if (writes.length === 1) return route.abort('connectionfailed');
+    return route.fulfill({ json: writes[0] });
+  });
+  await page.goto('/agents/agt_contract');
+  const chip = page.getByRole('button', { name: /^Model and reasoning effort:/ });
+  await chip.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Model and reasoning effort' });
+  const fast = dialog.getByRole('radio', { name: 'Fast model' });
+  await expect(fast).toBeEnabled();
+  await dialog.getByRole('radio', { name: 'GPT-6' }).press('ArrowDown');
+  await expect(fast).toBeChecked();
+  await expect(fast).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(chip).toBeFocused();
+  await page.getByRole('button', { name: 'Retry settings update' }).click();
+  await expect(page.getByRole('button', { name: 'Permission mode' })).toBeEnabled();
+  expect(writes).toHaveLength(2);
+  expect(writes[1]).toEqual(writes[0]);
+  expect(boundary.unexpected).toEqual([]);
+  expect(boundary.errors).toEqual([]);
+});
+
 test('LOCAL the model chip alone starts the catalog read and closing the dialog aborts it', async ({
   page,
   baseURL,

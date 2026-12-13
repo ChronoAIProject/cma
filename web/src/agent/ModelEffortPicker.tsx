@@ -1,7 +1,8 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
-import { useId } from 'react';
+import { useId, useRef } from 'react';
 import type { AgentModelOption, AgentSettingsView } from '../api/client';
 import { Button } from '../ui/Button';
+import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { Popover } from '../ui/Popover';
 import { IconChevronUpOutline14, IconRefreshOutline14, IconSparkle16 } from '../ui/icons';
 import { EffortSlider } from './EffortSlider';
@@ -69,6 +70,13 @@ export function ModelEffortPicker({
   const group = useId();
   const model = modelLabel(models, value.model);
   const entries = modelEntries(models, value.model, !modelsLoading && modelsError === undefined);
+  const list = useRef<HTMLDivElement>(null);
+  const { itemRef } = useFocusRecovery({
+    rootRef: list,
+    keys: entries.map((option) => option.id),
+    fallbackRef: list,
+    active: open,
+  });
   const effort = effortLabel(value.reasoning_effort);
   const matchesSaved =
     saved === undefined ||
@@ -99,9 +107,15 @@ export function ModelEffortPicker({
         </button>
       )}
     >
-      <div className="model-effort__list" role="radiogroup" aria-label="Model">
+      <div
+        ref={list}
+        tabIndex={-1}
+        className="model-effort__list"
+        role="radiogroup"
+        aria-label="Model"
+      >
         {entries.map((option, index) => (
-          <label className="model-effort__model" key={option.id}>
+          <label ref={itemRef(option.id)} className="model-effort__model" key={option.id}>
             <input
               type="radio"
               name={group}
