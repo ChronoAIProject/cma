@@ -10,7 +10,7 @@ const accountRetry = new WeakMap<
   {
     readonly floor: number;
     readonly failures: number;
-    readonly state: AuthState;
+    readonly state: Extract<AuthState, { status: 'error' }>;
   }
 >();
 
@@ -35,33 +35,45 @@ export function startSilentSignIn(provider: AuthProvider): boolean {
   }
 }
 
+async function readAccountWithRetry(
+  provider: Pick<AuthProvider, 'current'>,
+  signal?: AbortSignal,
+): Promise<Pick<ReadResult<AuthState>, 'value' | 'refreshAt'>> {
+  signal?.throwIfAborted();
+  const previous = accountRetry.get(provider);
+  const startedAt = performance.now();
+  if (previous && previous.floor > startedAt)
+    return { value: previous.state, refreshAt: Date.now() + (previous.floor - startedAt) };
+
+  const value = await provider.current(signal);
+  signal?.throwIfAborted();
+  const latest = accountRetry.get(provider);
+  if (value.status !== 'error') {
+    // A check already in flight cannot clear a refusal established while it waited.
+    if (latest === previous) accountRetry.delete(provider);
+    return { value };
+  }
+
+  const failures = (latest?.failures ?? 0) + 1;
+  const delay = Math.max(
+    accountRetryFloor(value),
+    Math.min(3000 * 2 ** Math.min(failures - 1, 4), 30000),
+  );
+  const now = performance.now();
+  const floor = now + delay;
+  const retry =
+    latest && latest.floor > floor ? { ...latest, failures } : { floor, failures, state: value };
+  accountRetry.set(provider, retry);
+  return { value, refreshAt: Date.now() + (retry.floor - now) };
+}
+
 function accountRead(provider: Pick<AuthProvider, 'current'>): ReadDescriptor<AuthState> {
   return {
     identity: [null, 0, 'auth', 'account', 'current', 'identity'],
     resourceClass: 'authority',
     activity: 'idle',
     enabled: true,
-    read: async (signal) => {
-      const previous = accountRetry.get(provider);
-      if (previous && previous.floor > performance.now())
-        return {
-          value: previous.state,
-          refreshAt: Date.now() + previous.floor - performance.now(),
-        };
-      const value = await provider.current(signal);
-      signal.throwIfAborted();
-      if (value.status !== 'error') {
-        accountRetry.delete(provider);
-        return { value };
-      }
-      const failures = (previous?.failures ?? 0) + 1;
-      const delay = Math.max(
-        accountRetryFloor(value),
-        Math.min(3000 * 2 ** Math.min(failures - 1, 4), 30000),
-      );
-      accountRetry.set(provider, { floor: performance.now() + delay, failures, state: value });
-      return { value, refreshAt: Date.now() + delay };
-    },
+    read: (signal) => readAccountWithRetry(provider, signal),
   };
 }
 
@@ -129,7 +141,7 @@ export function currentTransportUser(provider: Pick<AuthProvider, 'current'>, fr
     // Ordinary transport checks own their lifetime. Foreground resume can reuse a recent proof.
     const identity =
       freshAfter === undefined
-        ? await provider.current(signal)
+        ? (await readAccountWithRetry(provider, signal)).value
         : await readCurrentAccount(provider, signal, freshAfter);
     signal?.throwIfAborted();
     if (identity.status === 'error') {
