@@ -39,8 +39,24 @@ pub(super) async fn validate_and_fence(
     mutation: &AgentConversationMutation,
     session: &mut ClientSession,
 ) -> Result<(), ApplyError> {
-    let parent = match mutation.admission_guard.as_ref() {
-        Some(guard) => store
+    use super::super::resource_access::{read_execution_snapshot, ReadError};
+
+    let execution_snapshot = match (&mutation.execution_fence, &mutation.admission_guard) {
+        (Some(fence), Some(_)) => {
+            match read_execution_snapshot(store, &fence.target(), session).await {
+                Ok(snapshot) => Some(snapshot),
+                Err(ReadError::Domain(_)) => None,
+                Err(ReadError::Driver(error)) => return Err(ApplyError::Driver(error)),
+            }
+        }
+        _ => None,
+    };
+    let parent = match (&execution_snapshot, &mutation.admission_guard) {
+        (Some(snapshot), Some(guard)) if snapshot.lineage.sandbox.id == guard.sandbox_id => {
+            Some(snapshot.lineage.sandbox.clone())
+        }
+        // Preserve the direct parent's missing or corrupt result on a rejected lineage.
+        (_, Some(guard)) => store
             .sandboxes
             .find_one(doc! { "_id": guard.sandbox_id.as_str() })
             .session(&mut *session)
@@ -50,7 +66,7 @@ pub(super) async fn validate_and_fence(
             .map(read_sandbox)
             .transpose()
             .map_err(ApplyError::Domain)?,
-        None => None,
+        (_, None) => None,
     };
     validate_agent_conversation_admission(current, parent.as_ref(), mutation)
         .map_err(ApplyError::Domain)?;
@@ -58,7 +74,6 @@ pub(super) async fn validate_and_fence(
         return Ok(());
     };
     if let Some(fence) = &mutation.settings_fence {
-        use super::super::resource_access::{read_execution_snapshot, ReadError};
         let snapshot = read_execution_snapshot(store, fence.target(), session)
             .await
             .map_err(|error| match error {
@@ -73,13 +88,7 @@ pub(super) async fn validate_and_fence(
             .bindings
             .conversation_authority(fence.binding_authority(), session)
             .await?;
-        use super::super::resource_access::{read_execution_snapshot, ReadError};
-        let snapshot = read_execution_snapshot(store, &fence.target(), session)
-            .await
-            .map_err(|error| match error {
-                ReadError::Driver(error) => ApplyError::Driver(error),
-                ReadError::Domain(_) => ApplyError::Domain(SandboxStoreError::Conflict),
-            })?;
+        let snapshot = execution_snapshot.ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
         fence
             .validate_snapshot(&snapshot)
             .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?;
