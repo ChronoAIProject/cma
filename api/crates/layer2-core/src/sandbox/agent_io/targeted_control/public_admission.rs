@@ -1,4 +1,6 @@
-use crate::resource_access::{CallerContext, ResourceTarget};
+use crate::resource_access::{
+    AuthorizedResource, CallerContext, ResourceCapability, ResourceTarget,
+};
 use crate::sandbox::Agent;
 
 use super::super::admission_service::command_capability;
@@ -60,16 +62,20 @@ impl AgentCommandService {
                     .agent
                     .as_ref()
                     .ok_or(CommandLedgerError::Corrupt)?;
-                if let Some(existing) = self.inspect_response_control(&request, agent).await? {
-                    return Ok::<_, TargetedControlError>(*existing);
+                match self.reserve_response_control(&request, agent).await {
+                    Ok(result) => Ok::<_, TargetedControlError>(result),
+                    Err(error) => {
+                        let agent = self
+                            .refresh_interrupt_observation(
+                                &authorized,
+                                &resource,
+                                &mut request,
+                                error,
+                            )
+                            .await?;
+                        self.reserve_response_control(&request, &agent).await
+                    }
                 }
-                self.require_model_credit(&request.command.envelope.command)
-                    .map_err(CommandAdmissionError::from)?;
-                Ok(self
-                    .store
-                    .reserve_targeted_control(request.clone())
-                    .await
-                    .map_err(|error| trace_rejection(&request, "reserve", error))?)
             })
             .await;
         self.fence(&authorized, &resource, capability).await?;
@@ -78,6 +84,64 @@ impl AgentCommandService {
         self.notify_new_cancel(&request.command.envelope, &result.record)
             .await;
         Ok(TargetedControlStatusView::from_record(&result))
+    }
+
+    async fn reserve_response_control(
+        &self,
+        request: &TargetedControlReservation,
+        agent: &Agent,
+    ) -> Result<AdmittedTargetedControl, TargetedControlError> {
+        if let Some(existing) = self.inspect_response_control(request, agent).await? {
+            return Ok(*existing);
+        }
+        self.require_model_credit(&request.command.envelope.command)
+            .map_err(CommandAdmissionError::from)?;
+        Ok(self
+            .store
+            .reserve_targeted_control(request.clone())
+            .await
+            .map_err(|error| trace_rejection(request, "reserve", error))?)
+    }
+
+    /// Output can advance between authorization and commit. Reinspect the same
+    /// key once under the original authority, submitted revision and target.
+    pub(in crate::sandbox::agent_io) async fn refresh_interrupt_observation(
+        &self,
+        authorized: &AuthorizedResource,
+        resource: &ResourceTarget,
+        request: &mut TargetedControlReservation,
+        error: TargetedControlError,
+    ) -> Result<Agent, TargetedControlError> {
+        if !matches!(
+            error,
+            TargetedControlError::Admission(CommandAdmissionError::Ledger(
+                CommandLedgerError::Conflict
+            ))
+        ) || !matches!(request.command.envelope.command, AgentCommand::Interrupt)
+        {
+            return Err(error);
+        }
+        let Some(deadline) = request.retry_deadline else {
+            return Err(error);
+        };
+        if tokio::time::Instant::now() >= deadline {
+            return Err(error);
+        }
+        let current = self
+            .access
+            .current_read_snapshot(authorized, resource, ResourceCapability::OperateAgent)
+            .await
+            .map_err(CommandAdmissionError::from)?;
+        let agent = current.lineage.agent.ok_or(CommandLedgerError::Corrupt)?;
+        if agent.revision <= request.command.expected_agent_revision
+            || agent.revision <= request.observed_agent_revision
+            || tokio::time::Instant::now() >= deadline
+        {
+            return Err(error);
+        }
+        request.observed_agent_revision = agent.revision;
+        request.validate_current(&agent, &current.lineage.sandbox)?;
+        Ok(agent)
     }
 
     pub(in crate::sandbox::agent_io) async fn inspect_response_control(

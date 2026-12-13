@@ -67,7 +67,7 @@ impl AgentCommandService {
         if message_agent.created_at != control.agent_created_at {
             return Err(CommandLedgerError::Conflict.into());
         }
-        let request = InterruptingMessageReservation { control, message };
+        let mut request = InterruptingMessageReservation { control, message };
         request.validate()?;
         let target = ResourceTarget::Agent {
             agent_id: submission.agent_id,
@@ -80,37 +80,21 @@ impl AgentCommandService {
                     &message_authority,
                     ResourceCapability::Interact,
                     async {
-                        let initial = self.reserve_interruption(&request, message_agent).await;
-                        let Err(TargetedControlError::Admission(CommandAdmissionError::Ledger(
-                            CommandLedgerError::Conflict,
-                        ))) = &initial
-                        else {
-                            return initial;
-                        };
-                        // A concurrent output can advance the Agent during either
-                        // authorization or the transaction. Refresh only the internal
-                        // observation, never the intent or its authority deadline.
-                        let current = self
-                            .access
-                            .current_read_snapshot(
-                                &control_authority,
-                                &target,
-                                ResourceCapability::OperateAgent,
-                            )
-                            .await
-                            .map_err(CommandAdmissionError::from)?;
-                        let agent = current
-                            .lineage
-                            .agent
-                            .as_ref()
-                            .ok_or(CommandLedgerError::Corrupt)?;
-                        if agent.revision <= request.control.command.expected_agent_revision {
-                            return initial;
+                        match self.reserve_interruption(&request, message_agent).await {
+                            Ok(result) => Ok::<_, TargetedControlError>(result),
+                            Err(error) => {
+                                let agent = self
+                                    .refresh_interrupt_observation(
+                                        &control_authority,
+                                        &target,
+                                        &mut request.control,
+                                        error,
+                                    )
+                                    .await?;
+                                request.message.require_current_authority()?;
+                                self.reserve_interruption(&request, &agent).await
+                            }
                         }
-                        let mut recovery = request.clone();
-                        recovery.control.observed_agent_revision = agent.revision;
-                        recovery.validate_current(agent, &current.lineage.sandbox)?;
-                        self.reserve_interruption(&recovery, agent).await
                     },
                 ),
             )
