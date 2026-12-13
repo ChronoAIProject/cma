@@ -79,7 +79,15 @@ it.each([false, true])(
       await screen.findByText('Awaiting confirmation', { selector: '.message__delivery' });
       expect(screen.getAllByText('Adjust the approach', { selector: 'p' })).toHaveLength(1);
     }
-    fireEvent.click(screen.getByRole('button', { name: 'Recover pending request' }));
+    expect(
+      await screen.findByText('We couldn’t confirm your new message. Your draft is saved.'),
+    ).toBeVisible();
+    expect(
+      screen.queryByText(
+        /Interruption reply lost|response_control_conflict|Recover pending request/,
+      ),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await screen.findByText('Sent', { selector: '.message__delivery' });
     expect(
       screen.queryByText('Awaiting confirmation', { selector: '.message__delivery' }),

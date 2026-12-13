@@ -17,7 +17,7 @@ for (const theme of ['light', 'dark']) {
       const field = page.getByRole('textbox', { name: 'Message', exact: true });
       const queue = page.getByRole('button', { name: 'Queue message', exact: true });
       const stop = page.getByRole('button', { name: 'Stop response', exact: true });
-      const stopScope = page.getByText('Running Sandbox commands may continue.', { exact: true });
+      const stopScope = 'Running Sandbox commands may continue.';
       await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeVisible();
       await expect.poll(() => fixture.streams.size).toBe(1);
       await expect(field).toHaveValue('');
@@ -41,6 +41,13 @@ for (const theme of ['light', 'dark']) {
           });
           await Promise.all(frame.getAnimations().map((animation) => animation.finished));
         });
+        await expect(field).toHaveAttribute('placeholder', /follow-up.*queued/);
+        await field.focus();
+        await page.getByRole('button', { name: 'Steering mode: Queue' }).click();
+        await page.getByRole('menuitemradio', { name: /Interrupt/ }).click();
+        await expect(field).toHaveAttribute('placeholder', 'Interrupt with a new message');
+        await page.getByRole('button', { name: 'Steering mode: Interrupt' }).click();
+        await page.getByRole('menuitemradio', { name: /Queue/ }).click();
         await expect(field).toHaveAttribute('placeholder', /follow-up.*queued/);
         await page.screenshot({
           path: info.outputPath(`follow-up-placeholder-${theme}-${width}.png`),
@@ -68,18 +75,18 @@ for (const theme of ['light', 'dark']) {
           .soft(visible, `Follow-up placeholder at ${width}px in ${theme}`)
           .toBeGreaterThanOrEqual(required);
         const stopBox = await stop.boundingBox();
-        await expect(stopScope).toBeInViewport();
-        const scopeBox = await stopScope.boundingBox();
-        expect(scopeBox!.width).toBeGreaterThan(1);
-        expect(scopeBox!.x).toBeGreaterThanOrEqual(0);
-        expect(scopeBox!.x + scopeBox!.width).toBeLessThanOrEqual(width);
-        expect(scopeBox!.y + scopeBox!.height).toBeLessThanOrEqual(stopBox!.y);
+        await stop.focus();
+        await expect(stop).toHaveAccessibleDescription(stopScope);
+        await expect(stop).toHaveAttribute('title', `Stop response. ${stopScope}`);
+        await field.focus();
+        await expect(stop).toHaveAccessibleDescription(`Esc to stop ${stopScope}`);
+        await expect(stop).toHaveAttribute('title', `Stop response (Esc). ${stopScope}`);
         await field.fill('Continue with this after the active response');
         await expect(field).toHaveValue('Continue with this after the active response');
         await expect(queue).toBeEnabled();
         expect(await queue.boundingBox()).toEqual(stopBox);
         await expect(stop).toHaveCount(0);
-        await expect(stopScope).toHaveCount(0);
+        await expect(page.getByText(stopScope, { exact: true })).toHaveCount(0);
         await expect
           .poll(() =>
             queue.evaluate((element) => {
@@ -111,7 +118,10 @@ for (const theme of ['light', 'dark']) {
         let previousRow = 0;
         for (const name of [
           'Attach files',
-          /^Agent settings:/,
+          /^Model and reasoning effort:/,
+          'Permission mode',
+          'Context usage',
+          'Turn token usage',
           /^Steering mode:/,
           'Stop response',
         ]) {
@@ -270,7 +280,7 @@ for (const theme of ['light', 'dark']) {
 }
 
 for (const theme of ['light', 'dark']) {
-  test(`LOCAL ${theme}: draft grows upward inside the box without moving its controls or covering history`, async ({
+  test(`LOCAL ${theme}: long draft scrolls inside the fixed box without moving its controls or covering history`, async ({
     page,
     baseURL,
   }, info) => {
@@ -292,7 +302,7 @@ for (const theme of ['light', 'dark']) {
         await page.setViewportSize({ width, height: 900 });
         await field.fill('');
         // The frame measures its columns in ResizeObserver; finish that layout
-        // before comparing expansion against the compact seat at this width.
+        // before comparing bounds for the empty and populated draft.
         await page.evaluate(
           () =>
             new Promise<void>((resolve) => {
@@ -301,8 +311,9 @@ for (const theme of ['light', 'dark']) {
         );
         const initial = await field.boundingBox();
         const control = await send.boundingBox();
-        const seat = await page.locator('.agent-composer__form').boundingBox();
-        expect(initial?.height).toBe(48);
+        const box = page.locator('.agent-composer__box');
+        const seat = await box.boundingBox();
+        expect(initial?.height).toBe(72);
         expect(control?.height).toBe(width > 480 ? 34 : 44);
         const padding = await field.evaluate((element) => {
           const style = getComputedStyle(element);
@@ -314,26 +325,24 @@ for (const theme of ['light', 'dark']) {
           (_, index) => `Line ${index + 1}: keep my draft.`,
         ).join('\n');
         await field.fill(text);
-        const expanded = await field.boundingBox();
-        expect(expanded!.height).toBeGreaterThan(initial!.height);
-        expect(expanded!.height).toBeLessThanOrEqual(240);
-        expect(expanded!.y).toBeLessThan(initial!.y);
-        expect(expanded!.y + expanded!.height).toBe(initial!.y + initial!.height);
+        expect(await field.boundingBox()).toEqual(initial);
+        expect(await box.boundingBox()).toEqual(seat);
         expect(await send.boundingBox()).toEqual(control);
-        // The box grows upward from a stable bottom edge and pushes the
-        // conversation up rather than covering it.
-        const grown = await page.locator('.agent-composer__form').boundingBox();
-        expect(grown!.y + grown!.height).toBe(seat!.y + seat!.height);
-        expect(grown!.y).toBeLessThan(seat!.y);
+        expect(
+          await field.evaluate((element: HTMLTextAreaElement) => {
+            element.scrollTop = element.scrollHeight;
+            return element.scrollTop;
+          }),
+        ).toBeGreaterThan(0);
         const conversation = await page.locator('.agent-surface__conversation').boundingBox();
-        expect(conversation!.y + conversation!.height).toBeLessThanOrEqual(grown!.y);
+        expect(conversation!.y + conversation!.height).toBeLessThanOrEqual(seat!.y);
         await field.evaluate((element: HTMLTextAreaElement) => {
           element.setSelectionRange(8, 12);
           element.blur();
         });
         await page.mouse.move(0, 0);
         // A multi-line draft keeps its height when the box loses focus.
-        expect((await field.boundingBox())?.height).toBe(expanded!.height);
+        expect(await field.boundingBox()).toEqual(initial);
         expect(
           await field.evaluate((element: HTMLTextAreaElement) => [
             element.selectionStart,
@@ -529,7 +538,10 @@ for (const action of ['button', 'Escape'] as const) {
       const stop = page.getByRole('button', { name: 'Stop response', exact: true });
       await expect(stop).toBeEnabled();
       await field.focus();
-      await expect(page.getByText('Esc to stop', { exact: true })).toBeVisible();
+      await expect(stop).toHaveAttribute(
+        'title',
+        'Stop response (Esc). Running Sandbox commands may continue.',
+      );
       await expect(stop).toHaveAccessibleDescription(
         'Esc to stop Running Sandbox commands may continue.',
       );
@@ -549,11 +561,12 @@ for (const action of ['button', 'Escape'] as const) {
       });
       expect(fixture.writes[0]!.key).toBeTruthy();
       const terminal = page.getByRole('status').filter({
-        hasText: /Response interrupted.*Running Sandbox commands may continue/,
+        hasText: /^Response interrupted/,
       });
       await expect(terminal).toHaveCount(0);
       fixture.append({ type: 'turn_cancelled', turn_sequence: 1 });
-      await expect(terminal).toBeVisible();
+      await expect(terminal).toHaveClass('sr-only');
+      await expect(page.getByText(/Review the conversation before sending/)).toHaveCount(0);
       await expect(page.getByRole('button', { name: /Stop.*response/ })).toHaveCount(0);
       await page.reload();
       await expect(field).toBeVisible();

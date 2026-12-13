@@ -99,7 +99,7 @@ async function submitV2ControlAttempt(
   }
 }
 
-async function observeCancelTarget(
+export async function observeCancelTarget(
   session: AgentV2Session,
   responseId: string,
   recovery: RequestRecovery,

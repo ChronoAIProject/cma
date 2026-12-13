@@ -8,6 +8,7 @@ import type { AgentResourceState } from './controller';
 import type { AgentSurfaceProps } from './AgentSurfaceProps';
 import { Composer } from './Composer';
 import { SessionSettings } from './SessionSettings';
+import { composerUsage } from './usage';
 import { settingsApplyBlock } from './settingsApplyBlock';
 import { modelCatalogReady } from './modelReadiness';
 import { useMessageFeedback } from './useMessageFeedback';
@@ -46,7 +47,11 @@ import { messageSubmission } from './messageSubmission';
 import { useFirstTextSend } from './useFirstTextSend';
 import { composerInputAvailability } from './composerPresentation';
 import { turnRetryAvailable } from './turnRetryAvailability';
-import { agentHistoryIssue, WORKSPACE_READ_RECONNECTING } from './controllerError';
+import {
+  agentHistoryIssue,
+  isAgentAccessIssue,
+  WORKSPACE_READ_RECONNECTING,
+} from './controllerError';
 import { openSandboxTab, sandboxTabPath } from '../sandbox/sandboxTabRoute';
 import { useComposerViewport } from './useComposerViewport';
 const SIGN_IN_AGAIN = 'subscription-sign-in';
@@ -168,7 +173,9 @@ export function ActiveAgentSurface({
   const title = agentDisplayTitle(detail);
   const { activeRunId, activeRunStartedAt, latestTurnId } = conversation;
   const running = activeRunId !== undefined;
-  const stopping = controller.pending === 'interrupt' && !controller.stopRetryElsewhere;
+  const stopping =
+    (controller.pending === 'interrupt' && !controller.stopRetryElsewhere) ||
+    controller.stopRequest === 'stopping';
   const starting = controller.pending === 'send' && !running;
   const historyIncomplete = state.historyLoading === true || state.historyUnavailable === true;
   const currentHistory = !accessUncertain && !historyIncomplete;
@@ -202,7 +209,10 @@ export function ActiveAgentSurface({
       historyIssue ??
       connectionError ??
       connections.error ??
-      controller.actionError);
+      (controller.pendingInterruption ||
+      (controller.stopRetry && !isAgentAccessIssue(controller.actionError))
+        ? undefined
+        : controller.actionError));
   const observed = controller.progressObservation;
   const setupRoute = setupEnvironmentRoute(
     status,
@@ -407,17 +417,20 @@ export function ActiveAgentSurface({
             editorRef={editing.editorRef}
             suggestionScope={suggestions?.id}
             settings={
-              readOnly ? undefined : (
-                <SessionSettings
-                  usage={conversation?.usage}
-                  key={`settings:${viewerId}:${agentId}`}
-                  agentId={agentId}
-                  viewerId={viewerId}
-                  active={!accessUncertain}
-                  runtimeReady={modelCatalogReady(detail, observed, state.sandboxEvents)}
-                  applyBlockedBy={settingsApplyBlock(status, running, settingsPending)}
-                />
-              )
+              readOnly
+                ? undefined
+                : (statusSlot) => (
+                    <SessionSettings
+                      statusSlot={statusSlot}
+                      usage={composerUsage(conversation)}
+                      key={`settings:${viewerId}:${agentId}`}
+                      agentId={agentId}
+                      viewerId={viewerId}
+                      active={!accessUncertain}
+                      runtimeReady={modelCatalogReady(detail, observed, state.sandboxEvents)}
+                      applyBlockedBy={settingsApplyBlock(status, running, settingsPending)}
+                    />
+                  )
             }
             steeringMode={steeringMode}
             onSteeringModeChange={state.v2 === undefined ? undefined : setSteeringMode}

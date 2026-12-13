@@ -25,14 +25,18 @@ it('paints saved settings without a model-catalog read and cancels a closed pick
       <SessionSettings agentId="agt_1" active runtimeReady />
     </CmaClientProvider>,
   );
-  const settings = await screen.findByRole('button', { name: /^Agent settings:/ });
-  expect(settings).toHaveTextContent('gpt-6');
+  const chip = await screen.findByRole('button', { name: /^Model and reasoning effort:/ });
+  expect(chip).toHaveTextContent('gpt-6');
   expect(readModels).not.toHaveBeenCalled();
-  fireEvent.click(settings);
+  const permission = screen.getByRole('button', { name: 'Permission mode' });
+  fireEvent.click(permission);
+  expect(screen.getByRole('menu', { name: 'Permission mode' })).toBeVisible();
+  expect(readModels).not.toHaveBeenCalled();
+  fireEvent.click(chip);
   await waitFor(() => expect(readModels).toHaveBeenCalledOnce());
   const signal = readModels.mock.calls[0]?.[1]?.signal;
   expect(signal?.aborted).toBe(false);
-  fireEvent.click(settings);
+  fireEvent.click(chip);
   expect(signal?.aborted).toBe(true);
 });
 
@@ -57,10 +61,12 @@ it('offers a retry when the settings themselves cannot be read', async () => {
     screen.queryByRole('button', { name: /^Model and reasoning effort/ }),
   ).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Retry settings' }));
-  await user.click(
-    await screen.findByRole('button', { name: /^Agent settings:/ }, { timeout: 2500 }),
+  const chip = await screen.findByRole(
+    'button',
+    { name: /^Model and reasoning effort:/ },
+    { timeout: 2500 },
   );
-  expect(
-    await screen.findByRole('button', { name: /^Model and reasoning effort/ }),
-  ).toHaveTextContent('GPT-6 High');
+  expect(chip).toHaveTextContent('gpt-6 High');
+  await user.click(chip);
+  expect(await screen.findByRole('radio', { name: 'GPT-6', checked: true })).toBeEnabled();
 });

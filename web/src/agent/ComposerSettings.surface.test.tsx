@@ -14,7 +14,7 @@ afterEach(() => {
   sessionStorage.clear();
 });
 
-it('preserves the same draft and uploaded attachment through settings disclosure and sends them unchanged', async () => {
+it('preserves the same draft and uploaded attachment while opening and closing the model dialog and sends them unchanged', async () => {
   const user = userEvent.setup();
   vi.spyOn(connectionClient, 'check').mockResolvedValue({
     owner: 'owner',
@@ -68,18 +68,19 @@ it('preserves the same draft and uploaded attachment through settings disclosure
     dataTransfer: { files: [new File(['notes'], 'notes.txt', { type: 'text/plain' })] },
   });
   await screen.findByText('Ready');
-  const summary = await screen.findByRole('button', { name: /^Agent settings:/ });
-  expect(summary).toHaveTextContent('gpt-6 · High');
+  const chip = await screen.findByRole('button', { name: /^Model and reasoning effort:/ });
+  expect(chip).toHaveTextContent('gpt-6 High');
   expect(models).not.toHaveBeenCalled();
-  expect(summary).toHaveAttribute('aria-expanded', 'false');
-  expect(screen.queryByRole('button', { name: 'Permission mode' })).not.toBeInTheDocument();
-  await user.click(summary);
-  await waitFor(() => expect(summary).toHaveTextContent('GPT-6 · High'));
-  expect(models).toHaveBeenCalledOnce();
-  expect(screen.getByRole('region', { name: 'Agent settings' })).toBeVisible();
+  expect(chip).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByRole('button', { name: /^Agent settings:/ })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Agent settings' })).toBeNull();
   expect(screen.getByRole('button', { name: 'Permission mode' })).toBeEnabled();
-  await user.click(summary);
-  expect(summary).toHaveAttribute('aria-expanded', 'false');
+  await user.click(chip);
+  expect(await screen.findByRole('radio', { name: 'GPT-6', checked: true })).toBeVisible();
+  expect(models).toHaveBeenCalledOnce();
+  expect(chip).toHaveTextContent('GPT-6 High');
+  await user.keyboard('{Escape}');
+  expect(chip).toHaveAttribute('aria-expanded', 'false');
   expect(screen.getByRole('textbox', { name: 'Message' })).toBe(field);
   expect(field).toHaveValue('Keep this draft\nand its attachment.');
   expect(screen.getByText('notes.txt')).toBeVisible();
@@ -137,11 +138,8 @@ it('keeps Responses selected after applying compact settings and describes queue
   await waitFor(() => expect(transport.streaming).toBe(true));
   const field = screen.getByRole('textbox', { name: 'Message' });
   fireEvent.change(field, { target: { value: 'Next message stays on Responses' } });
-  const summary = await screen.findByRole('button', { name: /^Agent settings:/ });
-  await user.click(summary);
-  await user.click(screen.getByRole('button', { name: 'Permission mode' }));
+  await user.click(await screen.findByRole('button', { name: 'Permission mode' }));
   await user.click(screen.getByRole('menuitemradio', { name: 'Guarded' }));
-  await user.click(summary);
   await user.click(screen.getByRole('button', { name: 'Apply settings' }));
   await screen.findByText('Settings applied to this Agent.');
   expect(update).toHaveBeenCalledWith(

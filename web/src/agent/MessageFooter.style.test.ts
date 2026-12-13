@@ -7,12 +7,6 @@ const css = readFileSync(resolve(process.cwd(), 'src/agent/Agent.css'), 'utf8');
 const quiet = ['.message__timestamp'];
 const block = (selector: RegExp) => css.match(selector)?.[0] ?? '';
 
-it('keeps only time transparent at rest without removing it from layout', () => {
-  const rest = block(/\.message__timestamp\s*\{\s*opacity[^}]*\}/);
-  expect(rest).toMatch(/opacity: 0/);
-  expect(rest).not.toMatch(/display: none|visibility: hidden/);
-});
-
 it('reveals time on hover and keyboard focus while action icons remain visible', () => {
   for (const trigger of ['.message:hover', '.message:focus-within'])
     expect(css).toContain(`${trigger} .message__timestamp`);

@@ -158,23 +158,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.workspace-stopped {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  color: var(--dsw-alias-workspace-secondary);
-  font-size: 13px;
-}
-.workspace-stopped button {
-  min-height: 32px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--dsw-alias-workspace-link);
-  font: inherit;
-  cursor: pointer;
-}
 .thinking__activity-toggle {
   min-height: 32px;
   padding: 0;

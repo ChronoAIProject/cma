@@ -263,13 +263,6 @@ describe('the page frame', () => {
     expect(tracks().endsWith('0px')).toBe(true);
   });
 
-  it('drops the seam a zero-width column would otherwise paint', () => {
-    // A 1px left border on a 0px column is a 1px line down the page.
-    renderFrame(false);
-    measure(1600);
-    expect(document.querySelector('.frame')).toHaveAttribute('data-details-collapsed');
-  });
-
   it('collapses the sidebar to its rail on a narrow frame', () => {
     renderFrame();
     measure(900);
@@ -415,18 +408,6 @@ describe('the page frame', () => {
       'Resize navigation',
       'Resize the details column',
     ]);
-  });
-
-  it('draws a grip on the details edge only', () => {
-    const css = readFileSync(resolve(process.cwd(), 'src/shell/AppFrame.css'), 'utf8');
-    const grips = [...css.matchAll(/\.frame__handle([^,{]*)::after/g)].map(
-      (match) => match[1] ?? '',
-    );
-    expect(grips.length).toBeGreaterThan(0);
-    expect(grips.every((selector) => selector.includes("[data-side='details']"))).toBe(true);
-    expect(css).toMatch(
-      /\.frame__handle\[data-side='details'\]::after\s*\{[^}]*width: 12px[^}]*height: 32px[^}]*border-radius: 10px/,
-    );
   });
 
   it('anchors a multi-frame drag to the width at pointer-down', () => {

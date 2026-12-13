@@ -2,7 +2,9 @@ import { SectionNavigation } from '../ui/SectionNavigation';
 import type { OperatorClient } from './client';
 import { RuntimeSwitches } from './RuntimeSwitches';
 import { EffectiveConfig } from './EffectiveConfig';
-import { PlatformSettings } from './PlatformSettings';
+import { usePlatformSettings } from '../data/operator';
+import { supportsSetting } from './scalarSettings';
+import { PlatformSettingsView } from './PlatformSettings';
 import {
   settingsItemHref,
   settingsLinkTitle,
@@ -27,6 +29,7 @@ export function PlatformSettingsPage({
   readonly section: SettingsSection;
   readonly item?: SettingsItemId;
 }) {
+  const read = usePlatformSettings(client, section !== 'warm-pools');
   const shows = (id: SettingsItemId) => showsSettingsItem(section, item, id);
   return (
     <section aria-label="Platform settings" className="operator-settings-layout">
@@ -37,11 +40,13 @@ export function PlatformSettingsPage({
           id,
           label,
           href: settingsSectionHref(id),
-          children: settingsSectionItems(id).map((child) => ({
-            ...child,
-            label: settingsLinkTitle(child.label),
-            href: settingsItemHref(child.id),
-          })),
+          children: settingsSectionItems(id)
+            .filter((child) => supportsSetting(child.id, read.data?.settings))
+            .map((child) => ({
+              ...child,
+              label: settingsLinkTitle(child.label),
+              href: settingsItemHref(child.id),
+            })),
         }))}
         onNavigate={navigateAppPath}
       />
@@ -49,7 +54,8 @@ export function PlatformSettingsPage({
         {section === 'warm-pools' ? (
           <WarmPools client={client} />
         ) : (
-          <PlatformSettings
+          <PlatformSettingsView
+            read={read}
             client={client}
             canReadAudit={canReadAudit}
             section={section}
