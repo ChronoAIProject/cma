@@ -6,6 +6,21 @@ use layer2_core::sandbox::{
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires disposable failpoint Mongo"]
+async fn targeted_interrupt_fixture_shuts_down_both_clients() {
+    let f = Fixture::new().await;
+    let probes = [&f.store.client, &f.admin].map(|client| client.database(&f.name));
+    f.cleanup().await;
+    for db in probes {
+        let err = db.run_command(doc! {"ping": 1}).await.unwrap_err();
+        assert!(matches!(
+            err.kind.as_ref(),
+            mongodb::error::ErrorKind::Shutdown
+        ));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires disposable failpoint Mongo"]
 async fn normal_completion_closes_late_stop_after_restart() {
     for checked in [Some(true), Some(false), None] {
         let f = Fixture::new().await;
