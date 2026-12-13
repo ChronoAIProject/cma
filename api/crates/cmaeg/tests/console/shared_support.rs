@@ -133,7 +133,7 @@ pub struct Replica {
 }
 
 impl Replica {
-    async fn start(
+    pub(super) async fn start(
         nyxid: &str,
         backend: Arc<dyn SessionBackend>,
         keys: Arc<MasterKeyRing>,
