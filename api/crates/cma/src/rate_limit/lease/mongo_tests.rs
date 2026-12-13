@@ -175,10 +175,17 @@ async fn two_replicas_never_admit_unpaid_requests_at_the_boundary_over_100_round
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI disposable replica set"]
 async fn batch_refusal_falls_back_to_exact_single_request_and_retry_after() {
-    let fixture = Fixture::new().await;
+    let mut fixture = Fixture::new().await;
+    // Leave exactly one credit, even if storage pauses across a refill.
+    Arc::get_mut(&mut fixture.store)
+        .unwrap()
+        .set_test_clock_millis(mongodb::bson::DateTime::now().timestamp_millis());
+    assert_eq!(
+        fixture.store.charge("default:near", 40, 39).await.unwrap(),
+        None
+    );
     let table = LeaseTable::default();
     history(&table, "default:near", 2).await;
-    fixture.boundary("default:near", 58_500).await;
     assert_eq!(
         table
             .check(fixture.store.as_ref(), "default:near", 40)
