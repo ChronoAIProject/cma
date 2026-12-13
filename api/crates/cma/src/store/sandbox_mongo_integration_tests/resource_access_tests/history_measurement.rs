@@ -105,7 +105,7 @@ async fn measure(rows: u64) {
                         "head_active" => 5,
                         _ => 0,
                     };
-                    let auth_per_snapshot = if access_session { 2 } else { 3 };
+                    let auth_per_snapshot = if access_session { 1 } else { 2 };
                     let log_commands =
                         baseline_log_commands - u64::from(single_fence && route != "head_idle");
                     assert_eq!(stats.auth_commands, snapshots * auth_per_snapshot);

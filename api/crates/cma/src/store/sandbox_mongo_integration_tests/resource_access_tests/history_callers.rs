@@ -116,7 +116,7 @@ async fn verify(organization_owned: bool) {
                     _ => 5,
                 };
                 let snapshots = if mode >= 2 { 4 } else { baseline_snapshots };
-                let per_snapshot = if mode % 2 == 1 { 2 } else { 3 };
+                let per_snapshot = if mode % 2 == 1 { 1 } else { 2 };
                 let baseline_log = match route {
                     "snapshot" if page == 0 => 6,
                     "snapshot" => 4,
