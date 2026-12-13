@@ -1,5 +1,78 @@
 use super::*;
 
+#[path = "resource_access_tests/service_tests/reads/response_observation_fixture.rs"]
+mod snapshots;
+
+#[tokio::test(start_paused = true)]
+async fn paired_interruption_rechecks_both_permissions_on_one_committed_snapshot() {
+    for revoke in [true, false] {
+        let (store, _, authority, target) = Box::pin(fixture()).await;
+        let entered = Arc::new(Notify::new());
+        let resume = Arc::new(Notify::new());
+        let counted = Arc::new(snapshots::CountedAccess {
+            inner: store.clone(),
+            calls: AtomicUsize::new(0),
+            gate: Some((entered.clone(), resume.clone())),
+            delays: Mutex::new(vec![Duration::from_millis(100); 4]),
+        });
+        let access = Arc::new(ResourceAccessService::new(
+            counted.clone(),
+            authority.clone(),
+        ));
+        let service = AgentCommandService::new(store.clone(), access, authority);
+        let caller = context("owner");
+        let submission = InterruptingMessageSubmission {
+            agent_id: target.agent_id,
+            target: target.target,
+            expected_agent_revision: target.expected_agent_revision,
+            text: "Replacement".into(),
+            idempotency_key: "paired-committed-snapshot".into(),
+        };
+        let submit = || {
+            Box::pin(service.interrupt_with_message(
+                &caller,
+                "selected-credential",
+                CommandSubmissionSource::Api,
+                submission.clone(),
+            ))
+        };
+        let started = tokio::time::Instant::now();
+        let mut pending = submit();
+        tokio::select! {
+            result = &mut pending => panic!("returned before the closing fence: {result:?}"),
+            arrived = tokio::time::timeout(Duration::from_secs(2), entered.notified()) =>
+                arrived.expect("committed pair needs a closing fence"),
+        }
+        let page = PageRequest::default();
+        let commands = || store.command_work_page(&page);
+        assert_eq!(commands().await.unwrap().items.len(), 3);
+        if revoke {
+            share(&store, None).await;
+        }
+        resume.notify_one();
+        let result = pending.await;
+        if revoke {
+            assert!(
+                matches!(
+                    result,
+                    Err(TargetedControlError::Admission(
+                        CommandAdmissionError::Access(ResourceAccessError::Store(
+                            ResourceAccessStoreError::Conflict
+                        ))
+                    ))
+                ),
+                "{result:?}"
+            );
+        } else {
+            let accepted = result.unwrap();
+            assert_eq!(counted.calls.load(Ordering::SeqCst), 3);
+            assert!(started.elapsed() < Duration::from_millis(400));
+            assert_eq!(submit().await.unwrap(), accepted);
+        }
+        assert_eq!(commands().await.unwrap().items.len(), 3);
+    }
+}
+
 #[tokio::test]
 async fn paired_interruption_verifies_one_current_custody_per_request() {
     let (store, service, authority, target) = fixture().await;

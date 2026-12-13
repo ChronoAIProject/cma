@@ -115,14 +115,29 @@ impl AgentCommandService {
                 ),
             )
             .await;
-        self.fence(
-            &control_authority,
-            &target,
-            ResourceCapability::OperateAgent,
-        )
-        .await?;
-        self.fence(&message_authority, &target, ResourceCapability::Interact)
-            .await?;
+        // The pair has one commit and one target. Read its current policy
+        // once, then check both permissions under their original deadlines.
+        let operate = ResourceCapability::OperateAgent;
+        let interact = ResourceCapability::Interact;
+        self.with_authority_bound(&control_authority, operate, async {
+            let current = self
+                .access
+                .current_read_snapshot(&control_authority, &target, operate)
+                .await?;
+            self.with_authority_bound(
+                &message_authority,
+                interact,
+                self.access.validate_current_read_snapshot(
+                    &message_authority,
+                    &target,
+                    interact,
+                    &current,
+                ),
+            )
+            .await??;
+            Ok::<_, CommandAdmissionError>(())
+        })
+        .await??;
         let result = result???;
         let result = request.replay(result.control, result.message)?;
         self.notify_new_cancel(&request.control.command.envelope, &result.control.record)
