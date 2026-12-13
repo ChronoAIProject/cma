@@ -1,4 +1,4 @@
-import type { AuthProvider, AuthState, Capability, User } from './types';
+import type { AuthProvider, AuthState, Capability, User } from '../auth/types';
 
 const DAILY_USE: readonly Capability[] = [
   'create_sandbox',

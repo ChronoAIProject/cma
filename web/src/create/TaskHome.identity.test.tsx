@@ -4,7 +4,12 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { AuthContextProvider } from '../auth/context';
 import { WIRE_AGENT, WIRE_SANDBOX_DETAIL } from '../test/rest';
 import { TaskHome } from './TaskHome';
-import { AuthenticatedTask, computerOption, identity, taskClient } from './taskHomeTestSupport';
+import {
+  AuthenticatedTask,
+  computerOption,
+  identity,
+  taskClient,
+} from '../test/taskHomeTestSupport';
 
 afterEach(() => {
   vi.restoreAllMocks();
