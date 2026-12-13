@@ -203,6 +203,12 @@ async fn workspace_setup_checkpoint_loss_does_not_repeat_commands() {
         .join(&request.rt_op_id);
     let checkout = directory.join("checkout").join(&request.workspace.name);
     let executions = checkout.join("executions");
+    // Recovery must retain the stage while a process outside its custody is live.
+    let mut bystander = tokio::process::Command::new("cat")
+        .stdin(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
     assert!(staging::prepare(&fixture.config, &request).await.is_err());
     assert_eq!(std::fs::read(&executions).unwrap(), b"run");
     std::fs::remove_file(directory.join("stage.json")).unwrap();
@@ -218,6 +224,8 @@ async fn workspace_setup_checkpoint_loss_does_not_repeat_commands() {
     assert!(!directory.join("stage.json").exists());
     assert!(!directory.join("discarded.json").exists());
     assert_eq!(std::fs::read(marker).unwrap(), setup);
+    drop(bystander.stdin.take());
+    assert!(bystander.wait().await.unwrap().success());
 }
 
 #[cfg(not(target_os = "linux"))]
