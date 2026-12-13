@@ -1,0 +1,444 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Environments V4 · CMA</title>
+  <link rel="stylesheet" href="../../src/styles/design-platform.css">
+  <!-- Standalone reference. App controls use React Aria Components (version as in web/package.json) and CSS Modules. -->
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    html { scrollbar-gutter: stable; }
+    [hidden] { display: none !important; }
+    body {
+      display: grid;
+      grid-template-columns: 286px minmax(0, 1fr);
+      min-height: 100dvh;
+      margin: 0;
+      font: 400 14px/1.5 system-ui, sans-serif;
+      color: var(--dsw-alias-label-primary);
+      background: var(--dsw-alias-bg-base);
+    }
+    body { color-scheme: light; }
+    body[data-ds-dark-theme] { color-scheme: dark; }
+    button, input { font: inherit; color: inherit; }
+    ::placeholder { color: var(--dsw-alias-label-secondary); opacity: 1; }
+    :focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+    h1, h2, h3, p { margin: 0; }
+    h1 { font-size: 20px; line-height: 26px; font-weight: 600; }
+    h2 { font-size: 15px; line-height: 20px; font-weight: 600; }
+    h3 { font-size: 13px; font-weight: 600; }
+    svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+    .muted, small { color: var(--dsw-alias-label-secondary); font-size: 13px; }
+    .row { display: flex; align-items: center; gap: 8px; }
+    .spread { justify-content: space-between; }
+    .wrap { flex-wrap: wrap; }
+    .stack { display: grid; gap: 8px; }
+    .button, input {
+      min-height: 36px;
+      padding: 6px 12px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      border-radius: 8px;
+      background: var(--dsw-alias-bg-layer-1);
+    }
+    .button, summary { cursor: pointer; }
+    button:disabled { cursor: default; color: var(--dsw-alias-label-secondary); }
+    .button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-weight: 550; }
+    .button:hover { background: var(--dsw-alias-bg-layer-2); border-color: var(--dsw-alias-border-l3); }
+    .primary, .primary:hover { color: var(--dsw-alias-button-primary-foreground); background: var(--dsw-alias-button-primary-fill); border-color: transparent; }
+    .primary:hover { background: var(--dsw-alias-button-primary-hover); }
+    .danger { color: var(--dsw-alias-state-error-primary); }
+    .icon { width: 36px; padding: 0; }
+    .plain { border-color: transparent; background: transparent; }
+    .rail {
+      position: sticky;
+      top: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      height: 100dvh;
+      overflow: auto;
+      padding: 16px 12px;
+      background: var(--dsw-specific-sidebar-fill);
+      border-inline-end: 1px solid var(--dsw-alias-border-l1);
+    }
+    .brand { padding: 2px 5px 8px; font-size: 25px; font-weight: 750; letter-spacing: -.04em; }
+    .mark { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 7px; background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-button-primary-foreground); }
+    .rail input { width: 100%; }
+    .rail-label { padding: 4px 8px; border-bottom: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-label-secondary); }
+    .rail details { padding: 4px; }
+    .rail summary { margin-bottom: 6px; padding-inline-start: 4px; color: var(--dsw-alias-label-secondary); font-weight: 600; }
+    .rail .attention { color: var(--dsw-alias-state-error-primary); }
+    .rail a { display: flex; gap: 2px; flex-direction: column; padding: 9px 10px; border: 1px solid transparent; border-radius: 9px; color: inherit; text-decoration: none; }
+    .rail a:hover { background: var(--dsw-alias-interactive-bg-hover); }
+    .rail a[aria-current] {
+      border-color: var(--dsw-alias-border-l2);
+      box-shadow: inset 3px 0 var(--dsw-alias-brand-primary);
+      background: var(--dsw-alias-bg-layer-1);
+      font-weight: 600;
+    }
+    .rail-footer { margin-top: auto; padding: 12px 4px 0; border-top: 1px solid var(--dsw-alias-border-l1); }
+    .mobile { display: none; }
+    main { min-width: 0; padding: 26px 36px 56px; }
+    .column { max-width: 840px; margin-inline: auto; }
+    .page-head { min-height: 82px; align-items: flex-start; gap: 16px; padding-bottom: 18px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
+    .page-head h1 { margin-bottom: 8px; }
+    .tabs { display: flex; gap: 4px; margin-top: 14px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
+    .tabs a {
+      min-height: 38px;
+      padding: 8px 12px;
+      border-bottom: 2px solid transparent;
+      color: var(--dsw-alias-label-secondary);
+      text-decoration: none;
+    }
+    .tabs a[aria-current] { color: var(--dsw-alias-label-primary); font-weight: 600; border-color: var(--dsw-alias-brand-primary); }
+    section { margin-top: 24px; }
+    .heading { min-height: 32px; margin-bottom: 10px; }
+    .card { border: 1px solid var(--dsw-alias-border-l2); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); }
+    .card-row { min-height: 64px; padding: 12px 15px; }
+    .card-row + .card-row { border-top: 1px solid var(--dsw-alias-border-l1); }
+    .glyph { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 7px; color: var(--dsw-alias-brand-text); background: var(--dsw-alias-state-business-tertiary); }
+    .fill { flex: 1; min-width: 0; }
+    .pill { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 999px; background: var(--dsw-alias-bg-sunken); font-size: 12px; }
+    .live { color: var(--dsw-alias-brand-text); background: var(--dsw-alias-state-business-tertiary); }
+    .warn { color: var(--dsw-alias-state-warn-label); background: var(--dsw-alias-state-warn-tertiary); }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+    .machine-link { min-height: 44px; margin-top: 18px; background: var(--dsw-alias-bg-sunken); }
+    a { color: var(--dsw-alias-brand-text); text-underline-offset: 3px; }
+    .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr)); gap: 8px; padding: 14px 16px; }
+    .tile { padding: 9px 11px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; }
+    .tree { padding: 14px 16px; background: var(--dsw-alias-bg-layer-2); }
+    .branch { display: grid; gap: 7px; margin: 12px 0 4px 8px; padding-left: 13px; border-left: 1px solid var(--dsw-alias-border-l2); }
+    .branch .card-row { min-height: 56px; }
+    .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .metrics > div { display: grid; gap: 4px; padding: 12px 15px; }
+    .metrics > div + div { border-inline-start: 1px solid var(--dsw-alias-border-l2); }
+    .metrics strong { font-size: 15px; font-variant-numeric: tabular-nums; }
+    dialog { width: min(440px, calc(100% - 32px)); padding: 20px; color: inherit; }
+    pre { margin: 0; white-space: pre-wrap; }
+    dialog::backdrop { background: var(--dsw-alias-bg-mask-2); }
+    .notice:not(:empty) {
+      position: fixed;
+      z-index: 2;
+      inset: auto 16px 16px auto;
+      max-width: calc(100% - 32px);
+      padding: 10px 14px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      border-radius: 8px;
+      background: var(--dsw-alias-bg-layer-1);
+    }
+    @media (max-width: 860px) {
+      body { display: block; }
+      .rail { display: none; }
+      .rail[data-open] { display: flex; position: relative; height: auto; }
+      .mobile { display: flex; min-height: 52px; padding: 4px 16px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
+      main { padding: 18px 16px 40px; }
+      .page-head { flex-direction: column; gap: 12px; }
+      .button, .tabs a, .rail a { min-height: 44px; }
+      .icon { width: 44px; }
+      .tabs a { padding-inline: 8px; }
+      .heading { align-items: flex-start; }
+      .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .metrics > div:nth-child(3) { border-inline-start: 0; }
+      .metrics > div:nth-child(n+3) { border-top: 1px solid var(--dsw-alias-border-l2); }
+    }
+  </style>
+</head>
+<body>
+  <svg aria-hidden="true" width="0" height="0" style="position:absolute;width:0;height:0">
+    <symbol id="mark" viewBox="0 0 16 16"><path d="M2 13V7h2V4h8v3h2v6h-3v-2H5v2zM6 7v1m4-1v1"/></symbol>
+    <symbol id="plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+    <symbol id="pause-icon" viewBox="0 0 16 16"><path d="M6 4v8m4-8v8"/></symbol>
+    <symbol id="terminal-icon" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="m5 6 2 2-2 2m4 0h2"/></symbol>
+    <symbol id="delete-icon" viewBox="0 0 16 16"><path d="M3 5h10M6 5V3h4v2m2 0-1 8H5L4 5"/></symbol>
+    <symbol id="folder" viewBox="0 0 16 16"><path d="M2 4h5l2 2h5v7H2z"/></symbol>
+  </svg>
+  <header class="mobile row spread">
+    <button class="button plain icon" id="menu" type="button" aria-label="Environments menu" aria-expanded="false" aria-controls="rail">☰</button>
+    <strong>Environments</strong>
+    <button class="button plain icon" type="button" data-theme aria-label="Switch theme">◐</button>
+  </header>
+  <aside class="rail" id="rail" aria-label="Environments">
+    <div class="brand row"><span class="mark"><svg aria-hidden="true"><use href="#mark"/></svg></span>CMA</div>
+    <button class="button" type="button" data-dialog="new-environment"><svg aria-hidden="true"><use href="#plus"/></svg>New agent</button>
+    <input type="search" id="search" aria-label="Search environments" placeholder="Search environments">
+    <strong class="rail-label">Environments</strong>
+    <details open>
+      <summary class="attention">Needs attention</summary>
+      <a href="#overview" data-environment="Draft workspace">Draft workspace<small>Unavailable</small></a>
+    </details>
+    <details open id="active">
+      <summary>Active</summary>
+      <a href="#overview" data-environment="Website redesign" aria-current="true">Website redesign<small>Running · 1 task</small></a>
+      <a href="#overview" data-environment="Release notes">Release notes<small>Running · 1 task</small></a>
+      <a href="#overview" data-environment="Research library">Research library<small>Running · 1 task</small></a>
+    </details>
+    <details>
+      <summary>Idle · No tasks</summary>
+      <a href="#overview" data-environment="Workshop">Workshop<small>Idle</small></a>
+    </details>
+    <details>
+      <summary>Paused</summary>
+      <a href="#overview" data-environment="Archive">Archive<small>Paused</small></a>
+    </details>
+    <div class="rail-footer row spread"><span>Demo workspace</span><button type="button" class="button plain icon" data-theme aria-label="Switch theme">◐</button></div>
+  </aside>
+  <main>
+    <div class="column">
+      <header class="page-head row spread">
+        <div>
+          <h1 id="environment">Website redesign</h1>
+          <div class="row"><span id="state" class="pill live"><span class="dot" aria-hidden="true"></span><span>Running</span></span><small>Created 1 hour ago</small></div>
+        </div>
+        <div class="row wrap">
+          <button type="button" class="button" id="pause"><svg aria-hidden="true"><use href="#pause-icon"/></svg><span>Pause</span></button>
+          <button type="button" class="button" data-dialog="terminal"><svg aria-hidden="true"><use href="#terminal-icon"/></svg>Terminal</button>
+          <button type="button" class="button danger" data-dialog="delete"><svg aria-hidden="true"><use href="#delete-icon"/></svg>Delete</button>
+        </div>
+      </header>
+      <nav class="tabs" aria-label="Environment details">
+        <a href="#overview" aria-current="page">Overview</a><a href="#tools">Tools &amp; Skills</a><a href="#machine">Machine</a>
+      </nav>
+
+      <div id="overview" data-view>
+        <section>
+          <div class="heading row spread wrap"><div class="row"><h2>Tasks</h2><small id="task-count">1 in this environment</small></div><button class="button" type="button" data-dialog="new-task">+ New task</button></div>
+          <div class="card" id="tasks">
+            <div class="card-row row"><span class="glyph"><svg aria-hidden="true"><use href="#mark"/></svg></span><div class="fill"><strong>Build a one-page portfolio</strong><br><small>Ready · 59 min</small></div><button class="button plain" type="button" data-dialog="task">Open →</button></div>
+          </div>
+        </section>
+        <section>
+          <div class="heading row"><h2>Tools &amp; Skills</h2></div>
+          <div class="card">
+            <div class="card-row stack"><h3>Connected tools</h3><div class="row wrap"><span class="pill live">Lark</span><a class="pill warn" href="#tools" data-access-label>GitHub · Access needed</a><a class="pill" href="#tools">+ Add tool</a></div></div>
+            <div class="card-row row wrap spread"><div class="stack"><div class="row wrap"><h3>Skills</h3><small data-skill-count>2 ready · 1 waiting on tool access</small></div><div class="row wrap"><span class="pill">Visual review</span><span class="pill">Website builder</span><a class="pill warn" href="#tools" data-locked>1 locked</a></div></div><a href="#tools">Skill tree →</a></div>
+          </div>
+        </section>
+        <div class="card machine-link card-row row spread wrap"><small>Running 59 min · Default workspace</small><a href="#machine">Machine details →</a></div>
+      </div>
+
+      <div id="tools" data-view hidden>
+        <section>
+          <div class="heading row wrap spread"><div class="row wrap"><h2>Connected tools</h2><small>Shared by tasks in this environment</small></div><button class="button" type="button" data-dialog="add-tool">+ Add tool</button></div>
+          <div class="card tiles" id="tools-list">
+            <div class="tile row warn" id="github-tile"><span class="glyph">GH</span><div class="fill"><strong>GitHub</strong><br><small id="github-status">Required by 1 skill</small></div><button class="button primary" type="button" data-grant>Grant</button></div>
+            <div class="tile row live"><span class="glyph">LK</span><div><strong>Lark</strong><br><small>Docs and chats</small></div></div>
+          </div>
+        </section>
+        <section>
+          <div class="heading row wrap"><h2>Skills by workspace</h2><small>Default workspace</small></div>
+          <div class="card tree">
+            <div class="row wrap spread"><h3>Workspace skill tree</h3><button class="button primary" type="button" data-dialog="add-skill">+ Add skill</button></div>
+            <div class="branch" id="skills">
+              <small>Code &amp; engineering</small>
+              <div class="card card-row row wrap"><span class="glyph">✓</span><div class="fill"><strong>Website builder</strong><br><small>Scaffold and preview a static website.</small></div></div>
+              <div class="card card-row row wrap"><span class="glyph" id="triage-mark">↗</span><div class="fill"><strong>Issue triage</strong><br><small id="triage-status">Needs access to GitHub.</small></div><button class="button primary" type="button" data-grant>Grant GitHub</button></div>
+              <small>Design</small>
+              <div class="card card-row row"><span class="glyph">✓</span><div><strong>Visual review</strong><br><small>Check alignment and responsive layouts.</small></div></div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div id="machine" data-view hidden>
+        <section>
+          <div class="heading row spread wrap"><div class="row wrap"><h2>Workspaces</h2><small>1 default workspace</small></div><button class="button" type="button" data-dialog="add-workspace">+ Add workspace</button></div>
+          <div class="card" id="workspaces">
+            <div class="card-row row wrap"><span class="glyph"><svg aria-hidden="true"><use href="#folder"/></svg></span><div class="fill"><strong>Default workspace</strong><br><small>1 task</small></div><button class="button" type="button" data-dialog="files">Browse files</button></div>
+          </div>
+        </section>
+        <section>
+          <div class="heading row"><h2>Resources &amp; runtime</h2></div>
+          <div class="card metrics">
+            <div><small>Uptime</small><strong>59 min</strong><small>Created 1 hour ago</small></div>
+            <div><small>CPU</small><strong>0.6 / 4 vCPU</strong><small>Usage</small></div>
+            <div><small>Memory</small><strong>1.4 / 8 GiB</strong><small>Container limit</small></div>
+            <div><small>Runtime</small><strong>Up to date</strong><small>Stable image</small></div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <dialog class="card" id="detail" aria-labelledby="dialog-title">
+    <form class="stack" method="dialog">
+      <h2 id="dialog-title"></h2>
+      <p id="dialog-copy" class="muted"></p>
+      <pre id="terminal-output" hidden>Workspace ready.
+Portfolio draft and image assets are available.</pre>
+      <div class="stack" id="field-wrap" hidden><label for="name">Name</label><input id="name" maxlength="48"></div>
+      <div class="row spread"><button class="button" value="cancel" formnovalidate>Close</button><button class="button primary" id="apply" value="apply" hidden>Save</button></div>
+    </form>
+  </dialog>
+  <div class="notice" role="status"></div>
+
+  <script>
+    document.body.toggleAttribute('data-ds-dark-theme', matchMedia('(prefers-color-scheme: dark)').matches);
+    for (const button of document.querySelectorAll('[data-theme]')) {
+      button.addEventListener('click', () => document.body.toggleAttribute('data-ds-dark-theme'));
+    }
+
+    const rail = document.querySelector('#rail');
+    const menu = document.querySelector('#menu');
+    const heading = document.querySelector('#environment');
+    const tabs = [...document.querySelectorAll('.tabs a')];
+    const status = document.querySelector('#state span:last-child');
+    const notice = document.querySelector('.notice');
+    const pause = document.querySelector('#pause');
+    let feedback;
+
+    function announce(message) {
+      notice.textContent = message;
+      clearTimeout(feedback);
+      feedback = setTimeout(() => { notice.textContent = ''; }, 4000);
+    }
+
+    function setTab() {
+      const current = tabs.find(link => link.hash === location.hash) ?? tabs[0];
+      for (const tab of tabs) {
+        if (tab === current) tab.setAttribute('aria-current', 'page');
+        else tab.removeAttribute('aria-current');
+        document.querySelector(tab.hash).hidden = tab !== current;
+      }
+    }
+
+    function setState(value) {
+      status.textContent = value;
+      status.parentElement.classList.toggle('live', value === 'Running');
+      pause.disabled = value === 'Unavailable';
+      document.querySelector('[data-dialog="new-task"]').disabled = value !== 'Running';
+      document.querySelector('[data-dialog="terminal"]').disabled = value !== 'Running';
+      pause.querySelector('span').textContent = value === 'Paused' ? 'Resume' : 'Pause';
+    }
+
+    function selectEnvironment(link) {
+      rail.querySelector('[aria-current]')?.removeAttribute('aria-current');
+      link.setAttribute('aria-current', 'true');
+      heading.textContent = link.dataset.environment;
+      setState(link.querySelector('small').textContent.split(' · ')[0]);
+      const menuWasOpen = rail.hasAttribute('data-open');
+      rail.removeAttribute('data-open');
+      if (menuWasOpen) menu.focus({preventScroll: true});
+      menu.setAttribute('aria-expanded', 'false');
+    }
+
+    for (const link of document.querySelectorAll('a[href^="#"]')) {
+      if (link.hasAttribute('data-environment')) continue;
+      link.addEventListener('click', event => {
+        event.preventDefault();
+        if (location.hash !== link.hash) history.pushState(null, '', link.hash);
+        setTab();
+        if (!link.closest('.tabs')) tabs.find(tab => tab.hash === link.hash)?.focus();
+      });
+    }
+    addEventListener('popstate', setTab);
+    addEventListener('hashchange', setTab);
+    setTab();
+    menu.addEventListener('click', () => menu.setAttribute('aria-expanded', rail.toggleAttribute('data-open')));
+    rail.addEventListener('click', event => {
+      const link = event.target.closest('[data-environment]');
+      if (!link) return;
+      event.preventDefault();
+      selectEnvironment(link);
+      if (location.hash !== '#overview') history.pushState(null, '', '#overview');
+      setTab();
+    });
+    rail.querySelector('input').addEventListener('input', event => {
+      const query = event.target.value.trim().toLowerCase();
+      for (const group of rail.querySelectorAll('details')) {
+        const links = [...group.querySelectorAll('[data-environment]')];
+        for (const link of links) link.hidden = !link.dataset.environment.toLowerCase().includes(query);
+        group.hidden = links.every(link => link.hidden);
+        if (query && !group.hidden) group.open = true;
+      }
+    });
+    pause.addEventListener('click', () => {
+      const next = status.textContent === 'Paused' ? 'Running' : 'Paused';
+      setState(next);
+      rail.querySelector('[aria-current] small').textContent = next;
+      announce(next === 'Paused' ? 'Environment paused.' : 'Environment resumed.');
+    });
+    for (const button of document.querySelectorAll('[data-grant]')) {
+      button.addEventListener('click', () => {
+        document.querySelector('#github-tile').classList.replace('warn', 'live');
+        document.querySelector('#github-status').textContent = 'Connected';
+        document.querySelector('#triage-status').textContent = 'Sort incoming issues.';
+        document.querySelector('#triage-mark').textContent = '✓';
+        document.querySelector('[data-access-label]').textContent = 'GitHub';
+        document.querySelector('[data-access-label]').classList.replace('warn', 'live');
+        document.querySelector('[data-locked]').hidden = true;
+        document.querySelector('[data-skill-count]').textContent = '3 ready';
+        for (const action of document.querySelectorAll('[data-grant]')) action.hidden = true;
+        announce('GitHub access granted in this example.');
+      });
+    }
+
+    const dialog = document.querySelector('#detail');
+    const input = dialog.querySelector('input');
+    const apply = document.querySelector('#apply');
+    const examples = {
+      'new-environment': ['New agent', '', '#active'],
+      'new-task': ['New task', '', '#tasks'],
+      'add-workspace': ['Add workspace', '', '#workspaces'],
+      'add-skill': ['Add skill', '', '#skills'],
+      'add-tool': ['Add tool', '', '#tools-list'],
+      task: ['Build a one-page portfolio', 'Ready to begin.'],
+      files: ['Default workspace', 'Portfolio draft and image assets'],
+      terminal: ['Terminal', 'Sample workspace output'],
+      delete: ['Delete environment?', 'Remove this environment from the example.']
+    };
+    let action;
+
+    document.addEventListener('click', event => {
+      const trigger = event.target.closest('[data-dialog]');
+      if (!trigger) return;
+      action = trigger.dataset.dialog;
+      const [title, copy, target] = examples[action];
+      dialog.querySelector('h2').textContent = title;
+      dialog.querySelector('p').textContent = copy;
+      dialog.querySelector('p').hidden = !copy;
+      document.querySelector('#terminal-output').hidden = action !== 'terminal';
+      input.value = '';
+      input.required = Boolean(target);
+      document.querySelector('#field-wrap').hidden = !target;
+      apply.hidden = !target && action !== 'delete';
+      apply.textContent = action === 'delete' ? 'Delete' : 'Add';
+      dialog.returnValue = '';
+      dialog.showModal();
+      if (target) input.focus();
+    });
+
+    dialog.addEventListener('close', () => {
+      if (dialog.returnValue !== 'apply') return;
+      const name = input.value.trim();
+      const target = examples[action][2];
+      if (action === 'delete') {
+        const link = rail.querySelector('[aria-current]');
+        if (rail.querySelectorAll('[data-environment]').length === 1) {
+          announce('Keep one environment in the example.');
+          return;
+        }
+        link.remove();
+        selectEnvironment(rail.querySelector('[data-environment]'));
+        location.hash = 'overview';
+        announce('Environment deleted from the example.');
+        return;
+      }
+      if (!name) return;
+      const row = document.createElement(action === 'new-environment' ? 'a' : 'div');
+      row.textContent = name;
+      if (action === 'new-environment') {
+        row.href = '#overview';
+        row.dataset.environment = name;
+        row.append(Object.assign(document.createElement('small'), { textContent: 'Running' }));
+      } else {
+        row.className = target === '#tools-list' ? 'tile' : 'card-row';
+      }
+      document.querySelector(target).append(row);
+      if (target === '#tasks') document.querySelector('#task-count').textContent = document.querySelector('#tasks').children.length + ' in this environment';
+      announce('Added ' + name + '.');
+    });
+  </script>
+</body>
+</html>
