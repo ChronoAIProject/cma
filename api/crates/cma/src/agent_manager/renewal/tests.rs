@@ -622,12 +622,21 @@ async fn membership_expiry_precedes_a_simultaneous_batch_error_without_stop() {
             let (batch, held_batch) = oneshot::channel();
             *store.held_heartbeat.lock().unwrap() = Some(heartbeat);
             *store.held_batch.lock().unwrap() = Some(batch);
+            let owner_until = owner.established_deadline().unwrap();
             let running = spawn(&manager);
-            let (mut receipt, release) = held_heartbeat.await.unwrap();
-            receipt.members[0].expires_at_ms = receipt.now_ms + 500;
+            let (mut receipt, release) = tokio::time::timeout_at(owner_until, held_heartbeat)
+                .await
+                .expect("heartbeat must start while the owner is live")
+                .unwrap();
+            // Leave room to start the batch before containment reserves the
+            // final 500 ms for a member heartbeat.
+            receipt.members[0].expires_at_ms = receipt.now_ms + 1_000;
             release.send(receipt).unwrap();
 
-            let release = held_batch.await.unwrap();
+            let release = tokio::time::timeout_at(owner_until, held_batch)
+                .await
+                .expect("batch renewal must start while the owner is live")
+                .unwrap();
             let member_until = confirmed_membership_view(&coord.subscribe_membership()).1;
             assert!(coord.is_ready());
             assert!(owner.established_deadline().unwrap() > member_until);
@@ -636,7 +645,11 @@ async fn membership_expiry_precedes_a_simultaneous_batch_error_without_stop() {
             release.send(response).unwrap();
             tokio::time::advance(member_until - Instant::now()).await;
 
-            assert_eq!(running.await.unwrap(), Err(()));
+            let result = tokio::time::timeout_at(owner_until, running)
+                .await
+                .expect("membership expiry must end renewal before owner expiry")
+                .unwrap();
+            assert_eq!(result, Err(()));
             assert_eq!(store.calls.lock().unwrap()["held batch returned"].len(), 1);
             assert!(!coord.is_draining());
             assert!(coord.membership_expired());
