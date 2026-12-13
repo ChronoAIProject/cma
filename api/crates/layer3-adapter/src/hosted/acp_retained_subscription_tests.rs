@@ -3,7 +3,7 @@ use crate::hosted::{
     subscriptions::HostedSubscriptionBinding, HostedSubscriptionCredential,
     HostedSubscriptionSource,
 };
-use crate::{ConversationSendOutcome, RuntimeCredential};
+use crate::{ConversationSendOutcome, RuntimeCredential, TurnStopReason};
 
 #[derive(Default)]
 struct Source {
@@ -92,6 +92,15 @@ async fn revoked_subscription_cannot_publish_the_retained_prefix_or_authenticate
 
 #[tokio::test]
 async fn subscription_recovery_holds_new_work_until_native_login_but_allows_stop() {
+    // A retained v4 runtime already owns these prompt IDs for "retained", generation 19.
+    // Deriving both ends with the current adapter would hide a change in replay identity.
+    const PRIOR: &str =
+        "cma-prompt-v1-037444251d6ae85790b07eff9df2667877d71f469bab7c42cff9169f49cea02b";
+    const ACTIVE: &str =
+        "cma-prompt-v1-b6eeec110d78dbb8a68ba5adf548117a178fc6a20ce6e0672c99bc22de38a28b";
+    const NEXT: &str =
+        "cma-prompt-v1-ffffe46ce09d45d9e0cf0d579c3b91bf63b41fe281256cd6156b92be99f29aff";
+
     for refused in [false, true] {
         let (client, mut server) = socket_pair().await;
         let authority = TestAuthority::new(7);
@@ -110,21 +119,29 @@ async fn subscription_recovery_holds_new_work_until_native_login_but_allows_stop
             .send(ConversationInput::Cancel)
             .await
             .unwrap();
-        assert_eq!(receive_json(&mut server).await["method"], "session/cancel");
-        for (cursor, turn) in [(41, 157), (42, 158)] {
+        assert_eq!(
+            receive_json(&mut server).await,
+            serde_json::json!({
+                "jsonrpc":"2.0", "method":"session/cancel", "params":{"sessionId":"retained"}
+            })
+        );
+        for (cursor, turn, id, reason, expected) in [
+            (41, 157, PRIOR, "end_turn", TurnStopReason::EndTurn),
+            (42, 158, ACTIVE, "cancelled", TurnStopReason::Cancelled),
+        ] {
             let prompt = crate::PromptIdentity::new("retained", 19, turn);
             retained(
                 &mut server,
                 cursor,
                 serde_json::json!({
-                    "jsonrpc":"2.0","id":prompt.as_str(),"result":{"stopReason":"end_turn"}
+                    "jsonrpc":"2.0","id":id,"result":{"stopReason":reason}
                 }),
             )
             .await;
             let (receipt, update) = next_update(&mut receiver).await;
             assert!(matches!(update.as_deref(), Some(
-                ConversationUpdate::TurnEndedForPrompt { prompt_id, .. }
-            ) if prompt_id == &prompt));
+                ConversationUpdate::TurnEndedForPrompt { prompt_id, response }
+            ) if prompt_id == &prompt && response.stop_reason == expected));
             assert_eq!(receipt.source.cursor, cursor);
             receipt.acknowledge().await.unwrap();
             ack(&mut server, cursor).await;
@@ -186,13 +203,31 @@ async fn subscription_recovery_holds_new_work_until_native_login_but_allows_stop
             sending.await,
             ConversationSendOutcome::WriteConfirmed
         ));
-        let message = receive_json(&mut server).await;
-        assert_eq!(message["method"], "session/prompt");
-        assert_eq!(message["id"], successor.as_str());
+        assert_eq!(
+            receive_json(&mut server).await,
+            serde_json::json!({
+                "jsonrpc":"2.0", "id":NEXT, "method":"session/prompt",
+                "params":{"sessionId":"retained","prompt":[{"type":"text","text":"next"}]}
+            })
+        );
         let (receipt, update) = next_update(&mut receiver).await;
         assert!(update.is_none());
         receipt.acknowledge().await.unwrap();
         ack(&mut server, 44).await;
+        retained(
+            &mut server,
+            45,
+            serde_json::json!({"jsonrpc":"2.0","id":NEXT,"result":{"stopReason":"end_turn"}}),
+        )
+        .await;
+        let (receipt, update) = next_update(&mut receiver).await;
+        assert!(matches!(update.as_deref(), Some(
+            ConversationUpdate::TurnEndedForPrompt { prompt_id, response }
+        ) if prompt_id == &successor && response.stop_reason == TurnStopReason::EndTurn));
+        assert_eq!(receipt.source.native_conversation_id, "retained");
+        assert_eq!(receipt.source.cursor, 45);
+        receipt.acknowledge().await.unwrap();
+        ack(&mut server, 45).await;
         stop(opened).await;
     }
 }
