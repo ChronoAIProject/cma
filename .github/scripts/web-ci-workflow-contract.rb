@@ -306,6 +306,7 @@ WEB_JOB_MUTATIONS = [
   ->(d) { d['ci-web-preview']['jobs']['preview']['strategy']['matrix']['include'].first['html'] = 'true' },
   ->(d) { d['ci-web-preview']['jobs']['preview']['steps'].pop },
   ->(d) { d['ci-web-browser']['jobs']['browser']['steps'].find { |s| s['id'] == 'retry-preview' }.delete('timeout-minutes') },
+  ->(d) { d['ci-web-browser']['jobs']['browser']['steps'].find { |s| s['id'] == 'download-preview' }['if'] = 'false' },
   ->(d) { d['ci-web']['jobs']['web-regressions']['needs'].clear },
   ->(d) { d['ci-web-required']['jobs']['web-result']['needs'] << 'web-journeys' },
   ->(d) { d['ci-web-required']['jobs']['web-design'] = d['ci-web']['jobs'].delete('web-design') },
@@ -404,8 +405,8 @@ def check_web_preview(documents)
   require_check(first && retry_step && first['with'] == retry_step['with'] &&
     first['with'] == {'name' => 'web-preview-${{ inputs.profile }}', 'path' => 'web/dist'} &&
     first['timeout-minutes'] == 2 && retry_step['timeout-minutes'] == 2 &&
-    retry_step['if'] == "inputs.profile != 'source' && steps.download-preview.outcome == 'failure'" &&
-    !retry_step.key?('continue-on-error'), 'browser preview retry must fetch the same profile within the deadline')
+    !first.key?('if') && retry_step['if'] == "steps.download-preview.outcome == 'failure'" &&
+    !retry_step.key?('continue-on-error'), 'browser shards must download the matching preview within the deadline')
 end
 
 if $PROGRAM_NAME == __FILE__

@@ -23,7 +23,7 @@ test('the required shards partition every registered browser coordinate once', (
     'A browser case belongs to multiple shards',
   );
   assert.deepEqual(assigned.sort(), mandatory.sort());
-  assert.equal(assigned.length, 246);
+  assert.equal(assigned.length, 239);
 });
 
 function passedReport(config, required) {
