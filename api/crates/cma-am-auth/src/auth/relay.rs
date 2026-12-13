@@ -25,6 +25,7 @@ pub struct ReuseFilePreviewIdentity;
 #[derive(Clone)]
 pub struct BrowserRelayProof {
     login: SecretDigest,
+    verified_at: tokio::time::Instant,
     key: cookie_authorization::VerificationKey,
     verification: Arc<VerifiedSubject>,
     target: Option<(Method, SecretDigest)>,
@@ -37,6 +38,7 @@ impl BrowserRelayProof {
     ) -> Self {
         Self {
             login,
+            verified_at: tokio::time::Instant::now(),
             key: receipt.key,
             verification: receipt.evidence,
             target: None,
@@ -54,11 +56,15 @@ impl BrowserRelayProof {
         })
     }
 
-    pub(super) async fn current_for_receipt(
+    pub(super) fn recent(&self) -> bool {
+        self.verified_at.elapsed() < cookie_authorization::PROVIDER_VERIFICATION_TIMEOUT
+    }
+
+    pub(super) async fn current_session(
         &self,
         auth: &AuthState,
         context: &CallerContext,
-    ) -> Result<(), StatusCode> {
+    ) -> Result<SubjectAuthState, StatusCode> {
         valid(context)?;
         let subject = &context.caller.subject;
         let (login, state) = auth
@@ -67,13 +73,22 @@ impl BrowserRelayProof {
             .await
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
             .ok_or(StatusCode::UNAUTHORIZED)?;
+        let state = state.ok_or(StatusCode::UNAUTHORIZED)?;
         if !live_login_matches(&login, &self.login, subject)
-            || !state.is_some_and(|current| subject_matches(&current, subject, &self.key))
+            || !subject_matches(&state, subject, &self.key)
             || !identity_lifetime::current(auth, &self.verification)
         {
             return Err(StatusCode::UNAUTHORIZED);
         }
-        valid(context)
+        valid(context)?;
+        Ok(state)
+    }
+
+    pub(super) fn authorizes(&self, context: &CallerContext) -> bool {
+        matches!(&self.verification.permissions, super::permissions::PermissionEvidence::Active(permissions)
+            if self.verification.subject == context.caller.subject
+            && crate::permissions::capabilities_from_permissions(permissions.iter().cloned())
+                == context.caller.authorization)
     }
 
     fn target_digest(uri: &Uri) -> SecretDigest {
@@ -146,16 +161,9 @@ impl RelayCaller {
         if let Some(proof) = browser_proof {
             let (login, state) = browser.as_ref().ok_or(StatusCode::UNAUTHORIZED)?;
             let tokens = state.tokens.as_ref().ok_or(StatusCode::UNAUTHORIZED)?;
-            let super::permissions::PermissionEvidence::Active(permissions) =
-                &proof.verification.permissions
-            else {
-                return Err(StatusCode::UNAUTHORIZED);
-            };
             if login != &proof.login
                 || cookie_authorization::VerificationKey::new(state, tokens) != proof.key
-                || proof.verification.subject != context.caller.subject
-                || crate::permissions::capabilities_from_permissions(permissions.iter().cloned())
-                    != context.caller.authorization
+                || !proof.authorizes(context)
                 || !identity_lifetime::current(&auth, &proof.verification)
             {
                 return Err(StatusCode::UNAUTHORIZED);

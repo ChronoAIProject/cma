@@ -58,6 +58,17 @@ impl ResponsesHarness {
     pub(super) fn with_read_only_input_receipts(
         enabled: bool,
     ) -> Pin<Box<dyn Future<Output = (Self, SubjectAuthState)>>> {
+        Self::configured(enabled, false)
+    }
+
+    pub(super) fn with_runtime() -> Pin<Box<dyn Future<Output = (Self, SubjectAuthState)>>> {
+        Self::configured(false, true)
+    }
+
+    fn configured(
+        enabled: bool,
+        runtime: bool,
+    ) -> Pin<Box<dyn Future<Output = (Self, SubjectAuthState)>>> {
         Box::pin(async move {
             let auth_fixture = DeferredFixture::new().await;
             let state = auth_fixture.seed().await;
@@ -100,6 +111,13 @@ impl ResponsesHarness {
             );
             agent.conversation.conversation_id = Some("conv_fixture".into());
             agent.conversation.runtime_generation = Some(1);
+            if runtime {
+                agent.conversation.last_seq = 0;
+                agent.capabilities = layer2_core::RuntimeCapabilities::new([
+                    layer2_core::RuntimeCapability::Conversation,
+                    layer2_core::RuntimeCapability::Interrupt,
+                ]);
+            }
             sandbox_store.create_agent(agent).await.unwrap();
             let access = Arc::new(ResourceAccessService::new(
                 sandbox_store.clone(),

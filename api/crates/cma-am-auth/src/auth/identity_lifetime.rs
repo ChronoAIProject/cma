@@ -310,6 +310,7 @@ impl PostAuthDeferred {
 /// middleware and dropped when the single request finishes; never cached across requests.
 pub(super) struct RequestEvidence {
     auth: std::sync::Weak<AuthState>,
+    browser: Option<super::relay::BrowserRelayProof>,
     bearer: Option<(TokenHash, Arc<VerifiedSubject>)>,
     api_bearer_custody: Option<Arc<PrefetchedApiBearerCustody>>,
     opening_standing: Arc<OnceLock<layer2_core::account_deletion::OpeningAccountStanding>>,
@@ -317,10 +318,17 @@ pub(super) struct RequestEvidence {
 }
 
 impl RequestEvidence {
+    fn owner(&self, auth: &AuthState) -> Option<Arc<AuthState>> {
+        self.auth
+            .upgrade()
+            .filter(|owner| std::ptr::eq(Arc::as_ptr(owner), auth))
+    }
+
     pub(super) fn capture(
         auth: &Arc<AuthState>,
         resolved: &super::RequestAuth,
         receipts: &[Arc<VerifiedSubject>],
+        browser: Option<super::relay::BrowserRelayProof>,
         opening_standing: Option<layer2_core::account_deletion::OpeningAccountStanding>,
         deferred: PostAuthDeferred,
     ) -> Option<Self> {
@@ -347,7 +355,11 @@ impl RequestEvidence {
         };
         let api_bearer_custody = deferred.api_bearer_custody.filter(|_| bearer.is_some());
         let deferred_standing = deferred.standing;
-        if bearer.is_none() && opening_standing.is_none() && deferred_standing.is_none() {
+        if browser.is_none()
+            && bearer.is_none()
+            && opening_standing.is_none()
+            && deferred_standing.is_none()
+        {
             return None;
         }
         let opening_lock = Arc::new(OnceLock::new());
@@ -356,6 +368,7 @@ impl RequestEvidence {
         }
         Some(Self {
             auth: Arc::downgrade(auth),
+            browser,
             bearer,
             api_bearer_custody,
             opening_standing: opening_lock,
@@ -400,6 +413,13 @@ pub(super) async fn run_with_request_evidence(
     }
 }
 
+pub(super) fn request_browser_command(auth: &AuthState) -> Option<super::relay::BrowserRelayProof> {
+    REQUEST_EVIDENCE
+        .try_with(|entry| entry.owner(auth).and(entry.browser.clone()))
+        .ok()
+        .flatten()
+}
+
 pub(super) fn request_bearer_evidence(
     auth: &AuthState,
     credential: &str,
@@ -407,10 +427,7 @@ pub(super) fn request_bearer_evidence(
     let key = auth.identity_store.key(credential);
     REQUEST_EVIDENCE
         .try_with(|entry| {
-            let owner = entry.auth.upgrade()?;
-            if !std::ptr::eq(Arc::as_ptr(&owner), auth) {
-                return None;
-            }
+            entry.owner(auth)?;
             let (stored_key, evidence) = entry.bearer.as_ref()?;
             (*stored_key == key && current(auth, evidence)).then(|| evidence.clone())
         })
@@ -424,10 +441,7 @@ pub(super) async fn request_api_bearer_custody(
 ) -> Option<super::persistence::ApiBearerCustody> {
     let (evidence, prefetched) = REQUEST_EVIDENCE
         .try_with(|entry| {
-            let owner = entry.auth.upgrade()?;
-            if !std::ptr::eq(Arc::as_ptr(&owner), auth) {
-                return None;
-            }
+            entry.owner(auth)?;
             let (_, evidence) = entry.bearer.as_ref()?;
             if !current(auth, evidence) {
                 return None;
@@ -452,10 +466,7 @@ pub(super) fn request_direct_api_bearer(
     let key = auth.identity_store.key(credential);
     REQUEST_EVIDENCE
         .try_with(|entry| {
-            let owner = entry.auth.upgrade()?;
-            if !std::ptr::eq(Arc::as_ptr(&owner), auth) {
-                return None;
-            }
+            let owner = entry.owner(auth)?;
             let (stored_key, evidence) = entry.bearer.as_ref()?;
             if *stored_key != key || !current(auth, evidence) {
                 return None;
@@ -477,10 +488,7 @@ pub(super) fn request_opening_standing_covers(
 ) -> bool {
     REQUEST_EVIDENCE
         .try_with(|entry| {
-            let Some(owner) = entry.auth.upgrade() else {
-                return false;
-            };
-            std::ptr::eq(Arc::as_ptr(&owner), auth)
+            entry.owner(auth).is_some()
                 && entry
                     .opening_standing
                     .get()

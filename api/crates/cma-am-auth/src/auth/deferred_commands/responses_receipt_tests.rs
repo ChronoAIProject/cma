@@ -14,6 +14,224 @@ use super::*;
 use crate::auth::persistence::{AuthStore, SecretValue};
 
 #[test]
+fn browser_command_verification() {
+    run_on_large_stack(browser_command_verification_inner);
+}
+
+async fn browser_command_verification_inner() {
+    use layer2_core::sandbox::{
+        agent_io::*, AgentOperationService, AgentRuntimeConnection, AgentRuntimeError,
+        AgentRuntimeRegistry, AgentRuntimeTarget,
+    };
+    use layer2_core::{AgentId, RuntimeCapabilities, RuntimeCapability};
+    use std::sync::{atomic::Ordering, Arc};
+
+    struct Runtime;
+    #[async_trait::async_trait]
+    impl AgentRuntimeRegistry for Runtime {
+        async fn resolve(
+            &self,
+            _: &AgentRuntimeTarget,
+        ) -> Result<AgentRuntimeConnection, AgentRuntimeError> {
+            Ok(AgentRuntimeConnection {
+                capabilities: RuntimeCapabilities::new([
+                    RuntimeCapability::Conversation,
+                    RuntimeCapability::Interrupt,
+                ]),
+                input: layer2_core::sandbox::AgentRuntimeInputSender::spawn(4, |_| async {
+                    Ok(())
+                }),
+            })
+        }
+        async fn fence(&self, _: &AgentId, _: u64) -> Result<(), AgentRuntimeError> {
+            Ok(())
+        }
+    }
+
+    for action in ["controls", "interrupt"] {
+        let (h, _) = ResponsesHarness::with_runtime().await;
+        let calls = || h.auth_fixture.provider.requests.swap(0, Ordering::SeqCst);
+        let body = json!({"stream": true, "input": "first"});
+        let (response, command) = h.admit_ids("first", &body).await;
+        let submit = calls();
+        let now = SystemTime::now();
+        let claimed = h
+            .sandbox_store
+            .claim_next_command(CommandClaimRequest {
+                agent_id: AgentId("agt_fixture".into()),
+                holder: "test-worker".into(),
+                now: layer2_core::rfc3339_at(now),
+                expires_at: layer2_core::rfc3339_at(now + Duration::from_secs(30)),
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        AgentOperationService::new(h.sandbox_store.clone(), Arc::new(Runtime))
+            .execute_claimed_command(&caller(), &claimed)
+            .await
+            .unwrap();
+        h.sandbox_store
+            .release_command_claim(
+                &claimed.work.lease.as_ref().unwrap().claim,
+                layer2_core::now_rfc3339(),
+            )
+            .await
+            .unwrap();
+        let base = format!("/api/v2/agents/agt_fixture/responses/{response}");
+        for path in [
+            format!("/api/v2/commands/{command}"),
+            "/api/v2/agents/agt_fixture/queued-inputs".into(),
+            "/api/v2/agents/agt_fixture/command-reviews".into(),
+        ] {
+            let (http, _) = h.json(Method::GET, &path, None, None).await;
+            assert_eq!(http, StatusCode::OK);
+            assert_eq!(calls(), 2, "read {path}");
+        }
+        let (http, observed) = h
+            .json(Method::GET, &format!("{base}/controls"), None, None)
+            .await;
+        assert_eq!(http, StatusCode::OK);
+        assert_eq!(calls(), 2);
+        let mut body = json!({"turn_sequence":observed["target"]["turn_sequence"],
+            "expected_agent_revision":observed["agent_revision"]});
+        if action == "interrupt" {
+            body["text"] = json!("next");
+        } else {
+            body["command"] = json!({"type":"cancel"});
+        }
+        let (http, _) = h
+            .json(
+                Method::POST,
+                &format!("{base}/{action}"),
+                Some("action"),
+                Some(body),
+            )
+            .await;
+        assert_eq!(http, StatusCode::ACCEPTED);
+        // One userinfo and one introspection per independent browser request.
+        assert_eq!([submit, calls()], [2, 2], "send and {action}");
+    }
+}
+
+#[test]
+fn browser_command_verification_does_not_survive_admission() {
+    run_on_large_stack(|| async {
+        use std::sync::atomic::Ordering;
+        let (h, _) = ResponsesHarness::new().await;
+        let body = json!({"stream": true, "input": "pending"});
+        h.admit_ids("pending", &body).await;
+        let record = h.queued_head().await;
+        h.auth_fixture.set_introspection(StatusCode::OK, &[]).await;
+        let calls = &h.auth_fixture.provider.requests;
+        calls.store(0, Ordering::SeqCst);
+        let deferred = h
+            .auth_fixture
+            .auth
+            .authorize_resource_command(&h.access, &record.receipt.envelope)
+            .await;
+        assert!(deferred.is_err());
+        assert_eq!(calls.swap(0, Ordering::SeqCst), 2);
+        let denied = h
+            .send(h.request(
+                Method::POST,
+                "/api/v2/agents/agt_fixture/responses",
+                Some("later"),
+                Some(body),
+            ))
+            .await;
+        assert!(!denied.status().is_success());
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    });
+}
+
+#[test]
+fn browser_command_verification_checks_custody_after_waiting_for_input() {
+    run_on_large_stack(|| async {
+        use crate::auth::persistence::SecretDigest;
+        use layer2_core::sandbox::{agent_io::AgentCommandWorkerStore, store::PageRequest};
+        use std::sync::atomic::Ordering;
+        for change in [
+            "logout",
+            "rotate",
+            "relogin",
+            "invalidate",
+            "wait",
+            "revoke",
+        ] {
+            let (h, mut state) = ResponsesHarness::new().await;
+            let mut request = h.request(
+                Method::POST,
+                "/api/v2/agents/agt_fixture/responses",
+                Some("admit"),
+                Some(json!({})),
+            );
+            // Body extraction starts after ingress authentication and before admission.
+            let gate = std::sync::Arc::new(Gate::default());
+            let body = gate.clone();
+            *request.body_mut() = Body::from_stream(futures_util::stream::once(async move {
+                body.reached.notify_one();
+                body.release.notified().await;
+                Ok::<_, std::convert::Infallible>(
+                    json!({"stream":true,"input":"start"}).to_string(),
+                )
+            }));
+            let pending = tokio::spawn(h.send(request));
+            reached(&gate).await;
+            let f = &h.auth_fixture;
+            assert_eq!(f.provider.requests.load(Ordering::SeqCst), 2);
+            match change {
+                "logout" => f
+                    .store
+                    .delete_browser_login(&SecretDigest::identify(
+                        crate::auth::AUTH_COOKIE_DOMAIN,
+                        h.cookie.split_once('=').unwrap().1,
+                    ))
+                    .await
+                    .unwrap(),
+                "rotate" => {
+                    advance(&mut state, ROTATED);
+                    f.store.put_subject(state).await.unwrap();
+                }
+                "relogin" => {
+                    state.incarnation = "new-login".into();
+                    state.revision += 1;
+                    f.store.put_subject(state).await.unwrap();
+                }
+                "invalidate" => f.auth.identity_store.invalidate_token(INITIAL),
+                "wait" | "revoke" => {
+                    tokio::time::pause();
+                    tokio::time::advance(cookie_authorization::PROVIDER_VERIFICATION_TIMEOUT).await;
+                    tokio::time::resume();
+                    if change == "revoke" {
+                        f.set_introspection(StatusCode::OK, &[]).await;
+                    }
+                }
+                _ => unreachable!(),
+            }
+            gate.release.notify_one();
+            let response = pending.await.unwrap();
+            let accepted = change == "wait";
+            assert_eq!(response.status().is_success(), accepted, "{change}");
+            assert_eq!(
+                f.provider.requests.load(Ordering::SeqCst),
+                if matches!(change, "wait" | "revoke") {
+                    4
+                } else {
+                    2
+                },
+                "{change}"
+            );
+            let work = h
+                .sandbox_store
+                .command_work_page(&PageRequest::default())
+                .await
+                .unwrap();
+            assert_eq!(work.items.len(), usize::from(accepted), "{change}");
+        }
+    });
+}
+
+#[test]
 fn browser_receipt_and_exact_retry_reconcile_across_renewal_rotation_and_relogin() {
     run_on_large_stack(
         browser_receipt_and_exact_retry_reconcile_across_renewal_rotation_and_relogin_inner,

@@ -111,6 +111,21 @@ async fn attach_subject_inner(
     let mut observation = crate::request_observation::Resolution::start(&request, "ambient");
     let personal_inventory = is_personal_inventory(&request);
     let mut browser_proof = None;
+    let browser_command = request.method() == axum::http::Method::POST
+        && matches!(
+            request
+                .extensions()
+                .get::<axum::extract::MatchedPath>()
+                .map(|path| path.as_str()),
+            Some(
+                "/api/v2/responses"
+                    | "/api/v2/agents/{agent_id}/responses"
+                    | "/api/v2/agents/{agent_id}/responses/{response_id}/controls"
+                    | "/api/v2/agents/{agent_id}/responses/{response_id}/interrupt"
+                    | "/api/v2/agents/{agent_id}/responses/{response_id}/queued-cancellation"
+                    | "/api/v2/agents/{agent_id}/responses/{response_id}/queued-input"
+            )
+        );
     let capture_relay = request
         .extensions()
         .get::<axum::extract::MatchedPath>()
@@ -127,7 +142,7 @@ async fn attach_subject_inner(
     let resolution = Box::pin(auth.resolve_request_with_proxy_inventory(
         request.headers(),
         personal_inventory,
-        (capture_relay || lookup).then_some(&mut browser_proof),
+        (capture_relay || lookup || browser_command).then_some(&mut browser_proof),
         lookup,
         need_profile,
     ));
@@ -221,6 +236,7 @@ async fn attach_subject_inner(
             &auth,
             &resolved,
             &receipts,
+            browser_proof.take_if(|_| browser_command),
             post_auth.opening_standing,
             post_auth.api_bearer_custody,
         );
@@ -312,8 +328,8 @@ async fn attach_subject_inner(
         let Some(context) = context else {
             return layer1_public::responses::v2::authentication_required();
         };
-        return match proof.current_for_receipt(&auth, &context).await {
-            Ok(()) => response,
+        return match proof.current_session(&auth, &context).await {
+            Ok(_) => response,
             Err(StatusCode::SERVICE_UNAVAILABLE) => {
                 layer1_public::responses::v2::control_receipt_unavailable()
             }
