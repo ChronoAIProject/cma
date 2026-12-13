@@ -8,6 +8,40 @@ use layer2_core::agent_ownership::PROTOCOL_VERSION;
 #[path = "acquisition_fence_tests.rs"]
 mod fencing;
 
+#[tokio::test]
+#[ignore = "requires the disposable Mongo replica-set runner"]
+async fn observation_rounds_do_not_contend_with_member_writes() {
+    let (db, first, _) = setup().await;
+    let member = doc! {"_id": &first.coordinator.instance_id};
+    let read_member = || first.members.find_one(member.clone());
+    let before = read_member().await.unwrap().unwrap();
+    let second = MongoAgentObservation::open(first.source.clone(), first.coordinator.clone())
+        .await
+        .unwrap();
+    let deadline = || Instant::now() + Duration::from_secs(2);
+    let (one, two) = tokio::join!(
+        first.allocate_refresh_round(deadline()),
+        second.allocate_refresh_round(deadline())
+    );
+    let (one, two) = (one.unwrap(), two.unwrap());
+    assert_ne!(one, two);
+    let later = first.allocate_refresh_round(deadline()).await.unwrap();
+    assert!(one > 0 && two > 0 && later > one.max(two));
+    assert_eq!(read_member().await.unwrap().unwrap(), before);
+    for change in [
+        doc! {"draining": true},
+        doc! {"draining": false, "expires_at": mongodb::bson::DateTime::from_millis(0)},
+    ] {
+        first
+            .members
+            .update_one(member.clone(), doc! {"$set": change})
+            .await
+            .unwrap();
+        assert!(second.allocate_refresh_round(deadline()).await.is_err());
+    }
+    db.drop().await.unwrap();
+}
+
 async fn register_observer(db: &mongodb::Database, instance_id: &str) -> Arc<OwnershipCoordinator> {
     OwnershipCoordinator::register(
         Arc::new(
