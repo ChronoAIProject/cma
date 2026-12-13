@@ -140,7 +140,7 @@ export function ConsoleContent({
     client,
     (target) => {
       if (affectsCurrentDetail(target, route)) refresh();
-      else navigation.refresh();
+      else navigation.refreshFromEvent();
       if (affectsCurrentAgent(target, agent.state)) agent.refreshDetail();
     },
     onCreate,
@@ -189,7 +189,7 @@ export function ConsoleContent({
         shareId={route.shareId}
         owner={user.id}
         onScope={setNavigationScope}
-        onRefresh={navigation.refresh}
+        onRefresh={navigation.refreshFromEvent}
         onNavigate={onNavigate}
       />
     ) : route.kind === 'inventory' ? (

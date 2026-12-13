@@ -83,7 +83,7 @@ export function useNavigation(
   visible = true,
   settlements?: object,
   selectedSandboxId?: string,
-): NavigationState & { refresh: () => void } {
+): NavigationState & { refresh: () => void; refreshFromEvent: () => void } {
   const authority = useResourceAuthority();
   const runtime = useReadRuntime();
   const { subject, epoch, session } = authority;
@@ -170,6 +170,7 @@ export function useNavigation(
       return { value };
     },
   });
+  const refreshFromEvent = useCallback(() => refresh('event'), [refresh]);
   const revision = useRef({ hierarchyRevision, settlements });
   useEffect(() => {
     if (
@@ -178,14 +179,15 @@ export function useNavigation(
     )
       return;
     revision.current = { hierarchyRevision, settlements };
-    refresh('event');
-  }, [hierarchyRevision, settlements, refresh]);
+    refreshFromEvent();
+  }, [hierarchyRevision, settlements, refreshFromEvent]);
 
   const manualRefresh = useCallback(() => {
     if (!enabled) return;
     retry.current = retryScope;
     refresh('user');
   }, [enabled, refresh, retryScope]);
+  const refreshActions = { refresh: manualRefresh, refreshFromEvent };
   if (observation.kind === 'ready')
     return {
       status: 'ready',
@@ -193,22 +195,22 @@ export function useNavigation(
       ...(observation.result.value.hasRefusal && {
         refreshError: 'Some Environments could not be loaded. Try again.',
       }),
-      refresh: manualRefresh,
+      ...refreshActions,
     };
   if (observation.kind === 'error' && observation.retained)
     return {
       status: 'ready',
       items: observation.retained.value.items,
       refreshError: 'Sandbox status could not be refreshed. Try again.',
-      refresh: manualRefresh,
+      ...refreshActions,
     };
   if (observation.kind === 'error')
     return {
       status: 'error',
       message: 'Couldn’t load your Environments. Try again.',
-      refresh: manualRefresh,
+      ...refreshActions,
     };
-  return { status: 'loading', refresh: manualRefresh };
+  return { status: 'loading', ...refreshActions };
 }
 
 export function useConsoleNavigation(
@@ -227,7 +229,7 @@ export function useConsoleNavigation(
   );
   const [revision, setRevision] = useState(0);
   const revise = useCallback(() => setRevision((value) => value + 1), []);
-  const refreshNavigation = navigation.refresh;
+  const refreshNavigation = navigation.refreshFromEvent;
   const refresh = useCallback(() => {
     refreshNavigation();
     revise();
