@@ -53,7 +53,7 @@ export function useAccessRequests(
       overrides && result && overrides.source === result
         ? requests.map((request) => overrides.values.get(request.id) ?? request)
         : requests,
-    error: ready && observation.kind === 'error' ? observation.message : undefined,
+    error: ready && observation.kind === 'error' ? ('unavailable' as const) : undefined,
     refresh: () => refresh('user'),
     update: (value: AgentAccessRequest) => {
       if (!result) return;

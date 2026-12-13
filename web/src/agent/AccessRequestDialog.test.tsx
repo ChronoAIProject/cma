@@ -1,5 +1,5 @@
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, expectTypeOf, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { accessRequests, AgentAccessError, type AgentAccessRequest } from './accessRequests';
 import { AgentAccessRequests } from './AccessRequestDialog';
@@ -44,6 +44,28 @@ function show() {
     />,
   );
 }
+it('shows approved copy when the access request list returns an internal error', async () => {
+  expectTypeOf<ReturnType<typeof useAccessRequests>['error']>().toEqualTypeOf<
+    'unavailable' | undefined
+  >();
+
+  const internalDetail = 'Synthetic internal failure for fixture resource A1.';
+  vi.mocked(accessRequests.list).mockRestore();
+  const fetch = vi
+    .spyOn(globalThis, 'fetch')
+    .mockResolvedValue(Response.json({ detail: internalDetail }, { status: 503 }));
+
+  show();
+
+  const alert = await screen.findByRole('alert');
+  expect(fetch).toHaveBeenCalledWith(
+    '/api/agent-manager/v1/agents/agent-one/access-requests',
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  );
+  expect(alert.textContent).toBe('Service access could not be loaded.');
+  expect(screen.queryByText(internalDetail)).not.toBeInTheDocument();
+});
+
 it('keeps the server retry floor across turn changes and live events', async () => {
   vi.useFakeTimers();
   vi.spyOn(Math, 'random').mockReturnValue(0);
