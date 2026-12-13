@@ -1,13 +1,13 @@
 import { ComputerContext } from './environment/context';
 import { SuggestedReplies } from './SuggestedReplies';
 import { useAgentSuggestions } from './useAgentSuggestions';
-import { useCallback, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useConnectionGate } from '../connections/useConnectionGate';
 import { subscriptionService } from '../connections/client';
 import type { AgentResourceState } from './controller';
 import type { AgentSurfaceProps } from './AgentSurfaceProps';
 import { Composer } from './Composer';
-import { SessionSettings } from './SessionSettings';
+import { SessionSettings, useSettingsBeforeSend } from './SessionSettings';
 import { composerUsage } from './usage';
 import { settingsApplyBlock } from './settingsApplyBlock';
 import { modelCatalogReady } from './modelReadiness';
@@ -80,10 +80,7 @@ export function ActiveAgentSurface({
   onAgentAction,
 }: AgentSurfaceProps & { readonly lifecycleFeedback?: ReactNode }) {
   const [selectedMode, setSteeringMode] = useState<SteeringMode>('queue');
-  const [beforeSend, setBeforeSend] = useState<(() => Promise<boolean>) | null>(null);
-  const registerBeforeSend = useCallback((wait: (() => Promise<boolean>) | null) => {
-    setBeforeSend(() => wait);
-  }, []);
+  const { beforeSend, registerBeforeSend } = useSettingsBeforeSend();
   const surfaceRef = useComposerViewport();
   const state: AgentResourceState =
     controller.state.status === 'ready' && controller.state.detail.id !== agentId

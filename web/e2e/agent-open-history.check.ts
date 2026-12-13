@@ -108,8 +108,11 @@ test('LOCAL an idle live head applies the selected model before the next history
       .poll(() => patches, { message: 'Idle head admits the PATCH while older history is pending' })
       .toEqual([selected]);
     await page.getByRole('button', { name: 'Send message', exact: true }).click();
+    const prompt = page.getByRole('article').getByText(draft, { exact: true });
+    await expect(prompt).toBeVisible({ timeout: 1000 });
+    await expect(prompt).toHaveCount(1);
+    await expect(input).toHaveValue('');
     expect(history.fixture.writes).toEqual([]);
-    await expect(input).toHaveValue(draft);
     confirm();
     await expect
       .poll(() => history.fixture.writes.map((write) => write.body.input))

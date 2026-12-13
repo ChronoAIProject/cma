@@ -60,6 +60,14 @@ const applyBlockMessage: Record<SettingsApplyBlock, string> = {
 const sameSettings = (left: AgentSettingsView, right: AgentSettingsView) =>
   settingsFields.every((field) => left[field] === right[field]);
 
+export function useSettingsBeforeSend() {
+  const [beforeSend, setBeforeSend] = useState<(() => Promise<boolean>) | null>(null);
+  const registerBeforeSend = useCallback((wait: (() => Promise<boolean>) | null) => {
+    setBeforeSend(() => wait);
+  }, []);
+  return { beforeSend, registerBeforeSend };
+}
+
 export function SessionSettings(props: SessionSettingsProps) {
   return <SessionSettingsForm key={JSON.stringify([props.viewerId, props.agentId])} {...props} />;
 }
