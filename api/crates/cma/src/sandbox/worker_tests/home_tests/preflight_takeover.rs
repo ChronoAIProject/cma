@@ -16,17 +16,17 @@ struct PvcApi {
     disk: Mutex<Option<Value>>,
 }
 
-fn error(code: StatusCode) -> (StatusCode, Json<Value>) {
+fn error(code: StatusCode, reason: &str) -> (StatusCode, Json<Value>) {
     (
         code,
         Json(json!({"apiVersion":"v1","kind":"Status","status":"Failure",
-        "reason":code.canonical_reason(),"message":"fixture","code":code.as_u16()})),
+        "reason":reason,"message":"fixture","code":code.as_u16()})),
     )
 }
 
 async fn template(State(api): State<Arc<PvcApi>>) -> (StatusCode, Json<Value>) {
     if api.fail_template.load(Ordering::SeqCst) {
-        return error(StatusCode::INTERNAL_SERVER_ERROR);
+        return error(StatusCode::INTERNAL_SERVER_ERROR, "InternalError");
     }
     (
         StatusCode::OK,
@@ -40,11 +40,11 @@ async fn template(State(api): State<Arc<PvcApi>>) -> (StatusCode, Json<Value>) {
 
 async fn lookup(State(api): State<Arc<PvcApi>>) -> (StatusCode, Json<Value>) {
     if api.fail_pvc.load(Ordering::SeqCst) {
-        return error(StatusCode::INTERNAL_SERVER_ERROR);
+        return error(StatusCode::INTERNAL_SERVER_ERROR, "InternalError");
     }
     match api.disk.lock().unwrap().clone() {
         Some(claim) => (StatusCode::OK, Json(claim)),
-        None => error(StatusCode::NOT_FOUND),
+        None => error(StatusCode::NOT_FOUND, "NotFound"),
     }
 }
 
@@ -59,7 +59,7 @@ async fn allocate(
     }
     let mut disk = api.disk.lock().unwrap();
     if disk.is_some() {
-        return error(StatusCode::CONFLICT);
+        return error(StatusCode::CONFLICT, "AlreadyExists");
     }
     claim["metadata"]["uid"] = "original-pvc".into();
     claim["metadata"]["resourceVersion"] = "1".into();
