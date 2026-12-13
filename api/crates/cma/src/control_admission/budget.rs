@@ -33,7 +33,7 @@ impl ResourceBudget {
         })
     }
 
-    pub(crate) fn try_stage(
+    pub(crate) async fn stage(
         self: &Arc<Self>,
         caller: &str,
         target: &str,
@@ -43,6 +43,26 @@ impl ResourceBudget {
         if demand != 1 {
             return Err(Refusal::Capacity);
         }
+        // Bound the FIFO wait by distinct callers and reject duplicates before
+        // they join it. Dropping a waiter releases both identities immediately.
+        let registration = self.register(caller, target, class)?;
+        let permit = self.lifecycle[class.index()]
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| Refusal::Capacity)?;
+        Ok(StagePermit {
+            _registration: registration,
+            _permit: permit,
+        })
+    }
+
+    fn register(
+        self: &Arc<Self>,
+        caller: &str,
+        target: &str,
+        class: Class,
+    ) -> Result<Registration, Refusal> {
         let caller = identity(caller);
         let target = identity(target);
         let mut held = self.held.lock().unwrap();
@@ -57,33 +77,46 @@ impl ResourceBudget {
         if !held.callers.contains_key(&caller) && held.callers.len() >= self.max_callers {
             return Err(Refusal::Capacity);
         }
-        let permit = self.lifecycle[class.index()]
-            .clone()
-            .try_acquire_many_owned(demand)
-            .map_err(|_| Refusal::Capacity)?;
         held.callers.entry(caller).or_default()[class.index()] = true;
         held.targets.insert((target, class));
-        Ok(StagePermit {
+        Ok(Registration {
             budget: self.clone(),
             caller,
             target,
             class,
-            _permit: permit,
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn try_stage(
+        self: &Arc<Self>,
+        caller: &str,
+        target: &str,
+        class: Class,
+        demand: u32,
+    ) -> Result<StagePermit, Refusal> {
+        use futures_util::FutureExt;
+        self.stage(caller, target, class, demand)
+            .now_or_never()
+            .ok_or(Refusal::Capacity)?
     }
 }
 
 /// Keep the permit with its executing future until that future is joined.
 /// Dropping only an HTTP observer must not release a still-running stage.
 pub(crate) struct StagePermit {
+    _registration: Registration,
+    _permit: OwnedSemaphorePermit,
+}
+
+struct Registration {
     budget: Arc<ResourceBudget>,
     caller: Identity,
     target: Identity,
     class: Class,
-    _permit: OwnedSemaphorePermit,
 }
 
-impl Drop for StagePermit {
+impl Drop for Registration {
     fn drop(&mut self) {
         let mut held = self.budget.held.lock().unwrap();
         let classes = held
