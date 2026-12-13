@@ -36,6 +36,8 @@ jobs:
       - run: npm ci
       - name: "Install the lockfile-pinned browser"
         env:
+          # Firefox requires a home owned by the container's root user.
+          HOME: /root
           BROWSER: "${{ inputs.browser }}"
         run: node scripts/ci-pinned-browser.mjs "$BROWSER"
       - name: "Download matching compiled preview"
@@ -62,6 +64,7 @@ jobs:
           exit 1
       - name: "Execute and verify browser shard"
         env:
+          HOME: /root
           WEB_SHARD: "${{ inputs.shard }}"
           WEB_PREVIEW_PROFILE: "${{ inputs.profile }}"
           WEB_CONFIG: "${{ inputs.config }}"

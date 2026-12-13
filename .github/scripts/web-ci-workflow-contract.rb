@@ -171,6 +171,8 @@ WEB_JOB_MUTATIONS = [
   ->(d) { d['ci-web-polling']['jobs']['observations']['strategy']['matrix']['browser'].pop },
   ->(d) { d['ci-web-browser']['jobs']['browser']['steps'].find { |s| s['name'] == 'Execute and verify browser shard' }['if'] = 'false' },
   ->(d) { d['ci-web-browser']['jobs']['browser']['container']['image'] = 'mcr.microsoft.com/playwright:v1.58.2-noble' },
+  ->(d) { d['ci-web-browser']['jobs']['browser']['steps'].find { |s| s['name'] == 'Install the lockfile-pinned browser' }['env'].delete('HOME') },
+  ->(d) { d['ci-web-browser']['jobs']['browser']['steps'].find { |s| s['name'] == 'Execute and verify browser shard' }['env']['HOME'] = '/github/home' },
   ->(d) { d['ci-web-preview']['jobs']['preview']['steps'].find { |s| s['name'] == 'Build compiled preview' }['env'].delete('CHRONO_BUILD_SHA') },
   ->(d) { d['ci-web-preview']['jobs']['preview']['strategy']['matrix']['include'].first['html'] = 'true' },
   ->(d) { d['ci-web-preview']['jobs']['preview']['steps'].pop },
@@ -183,6 +185,9 @@ def check_web_matrix(documents)
   matrix = ->(workflow, id) { job.call(workflow, id).fetch('strategy').fetch('matrix') }
   consumer = job.call('browser', 'browser')
   execute = consumer.fetch('steps').last(2).first
+  install = consumer.fetch('steps').find { |step| step['name'] == 'Install the lockfile-pinned browser' }
+  require_check(install&.dig('env', 'HOME') == '/root' && execute.dig('env', 'HOME') == '/root',
+    'browser setup and execution must give Firefox a home owned by the container user')
   require_check(consumer['name'] == 'Web browser (${{ inputs.shard }})' &&
     !consumer.key?('if') && !consumer.key?('continue-on-error') &&
     execute['run'] == 'node scripts/ci-browser.mjs' && !execute.key?('if') &&
