@@ -90,7 +90,7 @@ impl AuthState {
         .await;
         if verification
             .as_ref()
-            .is_err_and(|error| !matches!(error, CustodyError::PublicationChanged(_)))
+            .is_err_and(|error| !matches!(error, CustodyError::PublicationChanged))
         {
             return Err(HumanVerifyError::Unavailable);
         }

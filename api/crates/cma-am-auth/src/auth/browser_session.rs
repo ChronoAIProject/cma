@@ -79,12 +79,12 @@ impl AuthState {
             Err(CustodyError::Store(error)) => return Err(error),
             Err(
                 error @ (CustodyError::Changed
-                | CustodyError::PublicationChanged(_)
+                | CustodyError::PublicationChanged
                 | CustodyError::ConsumptionChanged),
             ) => {
                 let counter = if matches!(
                     error,
-                    CustodyError::PublicationChanged(_) | CustodyError::ConsumptionChanged
+                    CustodyError::PublicationChanged | CustodyError::ConsumptionChanged
                 ) {
                     "cma_browser_cookie_publication_recovery_total"
                 } else {
@@ -159,7 +159,7 @@ impl AuthState {
             ));
         }
         let eligible = usable_successor(previous, &state)
-            || (unchanged && matches!(cause, CustodyError::PublicationChanged(_)));
+            || (unchanged && matches!(cause, CustodyError::PublicationChanged));
         if !eligible {
             return Ok(None);
         }

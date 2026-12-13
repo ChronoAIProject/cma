@@ -219,7 +219,7 @@ impl RelayCaller {
                     cookie_authorization::CustodyError::Changed => StatusCode::UNAUTHORIZED,
                     cookie_authorization::CustodyError::Store(_)
                     | cookie_authorization::CustodyError::ConsumptionChanged
-                    | cookie_authorization::CustodyError::PublicationChanged(_) => {
+                    | cookie_authorization::CustodyError::PublicationChanged => {
                         StatusCode::SERVICE_UNAVAILABLE
                     }
                 })?;

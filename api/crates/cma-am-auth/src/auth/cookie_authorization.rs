@@ -221,7 +221,7 @@ async fn verify(
         identity::verification_failure("cookie_evidence", failure.reason(), failure.status());
     }) {
         Err(failure) if failure.cause == VerificationCause::PublicationEpochChanged => {
-            return Err(CustodyError::PublicationChanged(failure.error));
+            return Err(CustodyError::PublicationChanged);
         }
         Ok(verified) => verified,
         Err(failure) => match failure.error {
@@ -279,7 +279,7 @@ pub(super) async fn require_current_custody(
 
 pub(super) enum CustodyError {
     Changed,
-    PublicationChanged(ProviderVerificationError),
+    PublicationChanged,
     ConsumptionChanged,
     Store(StoreError),
 }
@@ -287,9 +287,11 @@ pub(super) enum CustodyError {
 impl CustodyError {
     pub(super) fn into_store(self) -> StoreError {
         match self {
-            Self::Changed | Self::ConsumptionChanged => unavailable(),
-            Self::PublicationChanged(error) => {
-                error.record_unavailable();
+            Self::Changed => unavailable(),
+            Self::PublicationChanged | Self::ConsumptionChanged => {
+                use layer2_core::dependency_diagnostics::{Dependency, Failure, Reason};
+                // A browser can recover a changed epoch before reaching this final refusal.
+                Failure::new(Dependency::Local, Reason::AuthorityChanged).record();
                 unavailable()
             }
             Self::Store(error) => error,

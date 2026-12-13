@@ -149,16 +149,15 @@ async fn shared_failure_is_retained_in_each_callers_own_context(cookie: bool, ma
     }
     gate.release.notify_one();
     let (first, second) = tokio::join!(first, second);
+    let expected_failure = if malformed {
+        Failure::new(Dependency::IdentityProvider, Reason::InvalidEvidence)
+    } else {
+        Failure::new(Dependency::Local, Reason::AuthorityChanged)
+    };
     for ((result, failure, hash), expected) in [(first, "leader-hash"), (second, "waiter-hash")] {
         assert!(matches!(result, Err(StoreError::Unavailable(_))));
         assert_eq!(hash.as_ref(), expected);
-        assert_eq!(
-            failure,
-            Some(Failure::new(
-                Dependency::IdentityProvider,
-                Reason::InvalidEvidence
-            ))
-        );
+        assert_eq!(failure.as_ref(), Some(&expected_failure));
     }
     assert_verifications(&f, before, cookie, 1);
     f.control.introspection.write().await.gate = None;
