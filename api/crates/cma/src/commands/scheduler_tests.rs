@@ -382,6 +382,51 @@ async fn deferred_messages_release_slots_for_a_later_page_interrupt() {
 mod pacing;
 
 #[tokio::test(start_paused = true)]
+async fn seven_slow_interrupts_leave_room_for_an_ordinary_command() {
+    check_mixed_progress(8).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_hundred_mixed_commands_progress_across_pages_without_duplicate_dispatch() {
+    check_mixed_progress(100).await;
+}
+
+async fn check_mixed_progress(total: usize) {
+    let probe = Arc::new(Probe::default());
+    let release = Arc::new(Notify::new());
+    let mut ids = Vec::new();
+    for index in 0..total {
+        let behavior = if index < 7 {
+            Behavior::Wait(release.clone())
+        } else {
+            Behavior::Complete
+        };
+        let id = probe.put(&format!("cmd_{index:03}"), behavior);
+        if index < 7 || index % 2 == 0 {
+            probe.interrupts.lock().unwrap().insert(id.clone());
+        }
+        ids.push(id);
+    }
+    let (shutdown, signal) = watch::channel(false);
+    let scheduler = probe.scheduler(8).spawn(signal);
+    settle().await;
+    for _ in 0..10 {
+        tokio::time::advance(POLL_INTERVAL).await;
+        settle().await;
+    }
+    assert_eq!(probe.active.load(Ordering::SeqCst), 7);
+    assert_eq!(probe.peak.load(Ordering::SeqCst), 8);
+    for id in &ids {
+        assert_eq!(probe.count(id), 1, "{id}");
+    }
+    release.notify_waiters();
+    settle().await;
+    assert!(probe.jobs.lock().unwrap().is_empty());
+    shutdown.send(true).unwrap();
+    scheduler.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
 async fn later_page_interrupt_runs_while_all_ordinary_workers_are_busy() {
     let probe = Arc::new(Probe::default());
     let gates: Vec<_> = (0..8).map(|_| Arc::new(Notify::new())).collect();

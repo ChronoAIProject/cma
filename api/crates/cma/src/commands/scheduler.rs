@@ -331,10 +331,15 @@ impl ScheduledWork {
 
     fn fill_slots(&mut self) {
         while self.in_flight.len() < self.concurrency {
-            // A slow execution can occupy a slot for the whole attempt.
-            // Reserve the last slot for an undelivered interrupt when at
-            // least two ordinary commands can still run independently.
-            let next = if self.concurrency > 2 && self.in_flight.len() + 1 == self.concurrency {
+            // An interrupt in flight already occupies its reserved slot.
+            // Otherwise keep one slot free for it behind slow ordinary work.
+            let next = if self.concurrency > 2
+                && self.in_flight.len() + 1 == self.concurrency
+                && !self
+                    .kinds
+                    .values()
+                    .any(|kind| matches!(kind, TaskKind::Command(item, _) if item.interrupt))
+            {
                 self.queued.iter().position(|item| item.interrupt)
             } else {
                 Some(0)
