@@ -338,7 +338,7 @@ function SessionSettingsForm({
           <ModelEffortPicker
             open={modelOpen}
             onOpenChange={setModelOpen}
-            value={draft}
+            value={busy && !modelOpen ? saved : draft}
             saved={saved}
             models={models}
             modelsLoading={modelsLoading}
