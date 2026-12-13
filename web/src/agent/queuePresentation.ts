@@ -14,11 +14,29 @@ export function queuePresentation(
     conversation.activeRunId === String(conversation.responseBinding?.turnSequence)
       ? conversation.responseBinding?.commandId
       : undefined;
-  const delivered = new Set(
+  const delivered = new Map(
     conversation.messages
       .filter((message) => message.role === 'user')
-      .map((message) => message.commandId),
+      .map((message) => [message.commandId, message]),
   );
+  const hasFinalAnswer = (commandId: string, responseId: string) => {
+    const input = delivered.get(commandId);
+    return (
+      input?.responseId === responseId &&
+      !input.liveOnly &&
+      input.status === 'complete' &&
+      input.runId !== undefined &&
+      conversation.turnOutcomes?.[input.runId] === 'completed' &&
+      conversation.messages.some(
+        (reply) =>
+          reply.runId === input.runId &&
+          reply.role === 'assistant' &&
+          reply.finalAnswer &&
+          !reply.liveOnly &&
+          reply.status === 'complete',
+      )
+    );
+  };
   const rows = queue?.items ?? [];
   const recovering = new Set(
     rows.filter((item) => item.needsRecovery).map((item) => item.commandId),
@@ -53,6 +71,7 @@ export function queuePresentation(
     (outcome) =>
       !items.some((item) => item.commandId === outcome.commandId) &&
       !recovering.has(outcome.commandId) &&
+      !(outcome.kind === 'failed' && hasFinalAnswer(outcome.commandId, outcome.responseId)) &&
       (outcome.kind === 'review' ||
         (outcome.terminal && outcome.kind !== 'completed') ||
         (!delivered.has(outcome.commandId) &&
