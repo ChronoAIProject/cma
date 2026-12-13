@@ -150,6 +150,50 @@ it.each(['replay first', 'receipt first', 'backoff'] as const)(
   },
 );
 
+it.each(['admitted', 'unknown'] as const)(
+  'checks a restored Stop receipt without resubmitting before offering recovery (%s)',
+  async (outcome) => {
+    const { h, target, mount } = fixture(1);
+    h.control.mockRejectedValueOnce(new TypeError('connection closed'));
+    const first = mount();
+    await clickStop(h);
+    expect(h.control).toHaveBeenCalledOnce();
+    const request = h.control.mock.calls[0]![1]!;
+    first.unmount();
+
+    const lookup = deferred<Response>();
+    h.controlLookup.mockReturnValueOnce(lookup.promise);
+    const second = mount();
+    await act(async () => {});
+    expect(screen.queryByRole('button', { name: 'Try stopping again' })).toBeNull();
+    expect(screen.queryByText('Recover pending request')).toBeNull();
+    expect(h.controlLookup).toHaveBeenCalledOnce();
+    const [responseId, read] = h.controlLookup.mock.calls[0]!;
+    expect(responseId).toBe(target.response_id);
+    expect(read?.body).toBe(request.body);
+    expect(new Headers(read?.headers).get('Idempotency-Key')).toBe(
+      new Headers(request.headers).get('Idempotency-Key'),
+    );
+    const receipt = controlReceipt(target.response_id, JSON.parse(String(request.body)));
+    await act(async () =>
+      lookup.resolve(
+        json(outcome === 'admitted' ? { state: outcome, control: receipt } : { state: outcome }),
+      ),
+    );
+    expect(h.control).toHaveBeenCalledOnce();
+    if (outcome === 'admitted') {
+      expect(screen.queryByRole('button', { name: 'Try stopping again' })).toBeNull();
+      expect(status('Stopping…')).toHaveLength(1);
+      await act(async () => h.durable(2, { type: 'turn_cancelled', turn_sequence: 1 }));
+      expect(status('Stopping…')).toHaveLength(0);
+    } else {
+      expect(screen.getByRole('button', { name: 'Try stopping again' })).toBeEnabled();
+    }
+    expect(h.controlLookup).toHaveBeenCalledOnce();
+    second.unmount();
+  },
+);
+
 it('shows each phase of a busy follow-up Stop and offers original-request recovery after exhaustion', async () => {
   const { h, target, mount } = fixture();
   const retry = deferred<Response>();

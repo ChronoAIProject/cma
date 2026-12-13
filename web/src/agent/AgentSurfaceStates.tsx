@@ -126,7 +126,7 @@ export function AgentCommandNotices({
   stopRetry,
 }: {
   readonly controller: React.ComponentProps<typeof PendingRequestPanel>['controller'] &
-    Pick<AgentController, 'initialSendPending' | 'controlNotice'>;
+    Pick<AgentController, 'initialSendPending' | 'controlNotice' | 'checkingStopReceipt'>;
   readonly unavailable: boolean;
   readonly starting: boolean;
   readonly stopRetry?: AgentController['stopRetry'];
@@ -136,6 +136,7 @@ export function AgentCommandNotices({
   // The active request still owns recovery even without a displayed target.
   const showPendingControl =
     controller.pendingControl &&
+    !controller.checkingStopReceipt &&
     controller.pending !== 'interrupt' &&
     controller.pending !== 'send' &&
     (stopRetry === undefined || stopRetry.phase === 'needs-recovery');

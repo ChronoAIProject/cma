@@ -143,6 +143,38 @@ export async function observeCancelTarget(
   }
 }
 
+function retainsControl(session: AgentV2Session, intent: ControlRecord) {
+  const retained = session.journal.readControl();
+  return (
+    retained?.key === intent.key &&
+    retained.responseId === intent.responseId &&
+    retained.commandId === intent.commandId &&
+    JSON.stringify(retained.body) === JSON.stringify(intent.body)
+  );
+}
+
+/** Reopening a view may confirm its saved Stop, but must never submit one. */
+export async function checkRestoredStop(
+  session: AgentV2Session,
+  intent: ControlRecord,
+  signal: AbortSignal,
+) {
+  const { key, responseId, body } = intent;
+  if (body.command.type !== 'cancel' || intent.commandId !== null) return;
+  await session.authorizeCancel(signal);
+  if (!retainsControl(session, intent)) return;
+  const receipt = await session.responses.lookupControlReceipt(
+    session.journal.agentId,
+    responseId,
+    { ...body, command: body.command },
+    { idempotencyKey: key, signal, timeoutMs: 5000 },
+  );
+  if (receipt.state !== 'admitted') return;
+  await session.authorizeCancel(signal);
+  if (retainsControl(session, intent))
+    session.journal.acceptedControl(key, receipt.control.control.receipt.command_id);
+}
+
 export async function recoverV2Control(
   session: AgentV2Session,
   signal: AbortSignal,
@@ -202,19 +234,11 @@ async function send(
   let lookupReceipt = options.lookupReceipt;
   let busy = false;
   let accepted: V2ResponseControl | undefined;
-  const requireRetained = () => {
-    const retained = session.journal.readControl();
-    if (
-      retained?.key !== intent.key ||
-      retained.responseId !== intent.responseId ||
-      JSON.stringify(retained.body) !== JSON.stringify(intent.body)
-    )
-      throw new Error('The retained control changed while its receipt was being recovered.');
-  };
   const authorizeRetained = async () => {
     await authorize(session, body.command, signal);
     recovery.checkDeadline();
-    requireRetained();
+    if (!retainsControl(session, intent))
+      throw new Error('The retained control changed while its receipt was being recovered.');
   };
   const sendAttempt = async () => {
     if (accepted === undefined) {

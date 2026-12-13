@@ -53,6 +53,7 @@ export interface AgentController {
   readonly stopPresentation?: StopPresentation;
   readonly stopRetry?: StopRetryPhase;
   readonly stopRetryElsewhere?: boolean;
+  readonly checkingStopReceipt?: boolean;
   readonly controlBaselineReady?: boolean;
   readonly recoverPending?: () => Promise<void>;
   readonly state: AgentResourceState;
