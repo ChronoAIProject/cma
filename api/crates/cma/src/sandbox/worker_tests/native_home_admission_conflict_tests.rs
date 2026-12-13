@@ -15,7 +15,12 @@ use layer2_core::{AgentId, AgentProfileId, RuntimeCapabilities, RuntimeCapabilit
 
 use crate::sandbox::worker_tests::execution_tests::k1_cold::ColdFixture;
 
-async fn admit_early_agent(fixture: &ColdFixture, parent: &Sandbox, at: String) {
+async fn admit_early_agent(
+    fixture: &ColdFixture,
+    parent: &Sandbox,
+    at: String,
+    prompt: Option<&str>,
+) -> layer2_core::sandbox::Agent {
     let store = &fixture.mongo.store;
     let (_, workspace_id, profile) = store
         .read_cold_create_workspace(&fixture.context)
@@ -61,10 +66,19 @@ async fn admit_early_agent(fixture: &ColdFixture, parent: &Sandbox, at: String) 
     let origin = AgentOrigin::Lifecycle {
         operation_id: "bootstrap-home-race".into(),
     };
+    let creation_key = format!("lifecycle:{}", content_digest(&origin).unwrap());
+    let first_message = prompt.map(|text| {
+        let mut first =
+            layer2_core::sandbox::FirstMessageRecord::new(&creation_key, text, &at).unwrap();
+        first.purpose = Some(layer2_core::sandbox::FirstMessagePurpose::Task);
+        first
+    });
     let result = store
         .admit_agent(AgentAdmission {
             binding: None,
-            created_by: None,
+            created_by: prompt.map(|_| layer2_core::resource_access::ResourceActor::Human {
+                subject: parent.owner.clone(),
+            }),
             owner: parent.owner.clone(),
             workspace_id: workspace.id.clone(),
             agent_id: AgentId::generate(),
@@ -77,8 +91,8 @@ async fn admit_early_agent(fixture: &ColdFixture, parent: &Sandbox, at: String) 
             },
             capabilities: RuntimeCapabilities::new([RuntimeCapability::Conversation]),
             title: None,
-            first_message: None,
-            creation_key: format!("lifecycle:{}", content_digest(&origin).unwrap()),
+            first_message,
+            creation_key,
             origin,
             event_at: at,
         })
@@ -95,6 +109,7 @@ async fn admit_early_agent(fixture: &ColdFixture, parent: &Sandbox, at: String) 
     assert!(creation.worktree.base_commit.is_empty());
     let current = store.get_workspace(&workspace.id).await.unwrap().unwrap();
     assert_eq!(current.status, WorkspaceStatus::Preparing);
+    creation.agent.clone()
 }
 
 #[tokio::test]
@@ -134,7 +149,7 @@ async fn native_home_receipt_survives_concurrent_early_agent_admission_without_r
             .unwrap();
         assert!(reservation.claim.is_none());
         admission_at = rfc3339_at(SystemTime::now() + Duration::from_secs(1));
-        admit_early_agent(&fixture, &before, admission_at.clone()).await;
+        admit_early_agent(&fixture, &before, admission_at.clone(), None).await;
         let admitted = fixture.read().await;
         assert!(admitted.revision > before.revision);
         assert_eq!(admitted.last_activity_at, admission_at);
@@ -166,6 +181,174 @@ async fn native_home_receipt_survives_concurrent_early_agent_admission_without_r
         assert_eq!(calls.iter().filter(|call| **call == "adopt").count(), 1);
         assert!(!calls.contains(&"reclaim") && !calls.contains(&"cleanup"));
     }
+    fixture.mongo.drop_database().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn cold_create_rollback_settles_early_agent_and_first_command_atomically() {
+    use crate::sandbox::worker::fenced_timeout::{
+        Confirmed, FencedTimeoutGuard, Outcome, PhaseBError,
+    };
+    use layer2_core::sandbox::agent_io::{
+        AdmissionReceipt, AgentCommandStore, AgentResponseStatus,
+    };
+    use layer2_core::sandbox::store::{AgentLogStore, AgentStore, WorktreeStore};
+    use layer2_core::sandbox::AgentLogKind;
+    use mongodb::bson::{doc, Document};
+
+    let fixture =
+        ColdFixture::open_for_route_and_origin(Vec::new(), None, None, Some("bootstrap-home-race"))
+            .await;
+    let store = &fixture.mongo.store;
+    let at = layer2_core::now_rfc3339();
+    let agent = admit_early_agent(
+        &fixture,
+        &fixture.read().await,
+        at.clone(),
+        Some("Synthetic task"),
+    )
+    .await;
+    let database = fixture
+        .mongo
+        .client
+        .database(&fixture.mongo.rows.namespace().db);
+    let agents = database.collection::<Document>("agents");
+    let filter = doc! {"_id": agent.id.as_str()};
+    let row = agents.find_one(filter.clone()).await.unwrap().unwrap();
+    let first: AdmissionReceipt = mongodb::bson::deserialize_from_document(
+        row.get_document("startup_command").unwrap().clone(),
+    )
+    .unwrap();
+    let command_id = &first.envelope.command_id;
+    let before = store.get_command(command_id).await.unwrap().unwrap();
+    assert_eq!(before.status, AgentResponseStatus::Queued);
+    let worker = &fixture.harness.worker;
+    let phases = store.sandbox_phases("provisioning");
+    let clock = || mongodb::bson::DateTime::now().timestamp_millis();
+    let guard = FencedTimeoutGuard::new(&phases, &clock);
+    let result = guard
+        .run(
+            &fixture.context,
+            async { Err(PhaseBError::Fatal) },
+            async |fenced| {
+                let proof = worker
+                    .fence_create_allocation(store, fenced)
+                    .await?
+                    .unwrap();
+                let result = worker.capture_create_rollback(store, fenced, proof).await?;
+                Ok(result.map(|(proof, receipt)| (proof, (fenced.clone(), receipt))))
+            },
+            async |()| panic!("failed Create cannot publish success"),
+            async |(proof, (fenced, receipt)), cause| {
+                let commit = || {
+                    store.commit_create_rollback(
+                        &fenced,
+                        proof.clone(),
+                        cause,
+                        receipt.clone(),
+                        &at,
+                    )
+                };
+                agents
+                    .update_one(
+                        filter.clone(),
+                        doc! {"$set": {"op_lease.op_id": "foreign-startup"}},
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(commit().await, Err(SandboxStoreError::Conflict));
+                assert_eq!(fixture.read().await.status, SandboxStatus::Provisioning);
+                assert_eq!(
+                    store
+                        .get_workspace(&agent.workspace_id)
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .status,
+                    WorkspaceStatus::Preparing
+                );
+                assert_eq!(
+                    store.get_agent(&agent.id).await.unwrap().unwrap().status,
+                    AgentStatus::Starting
+                );
+                assert_eq!(
+                    store.get_command(command_id).await.unwrap().unwrap(),
+                    before
+                );
+                agents
+                    .replace_one(filter.clone(), row.clone())
+                    .await
+                    .unwrap();
+                let original = commit().await?;
+                assert_eq!(original, Confirmed::Applied(()));
+                assert_eq!(commit().await?, Confirmed::Replayed(()));
+                Ok(original)
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(result, Outcome::RolledBack);
+    let reopened = crate::store::MongoSandboxStore::open(&fixture.mongo.client, database.name())
+        .await
+        .unwrap();
+    assert_eq!(
+        reopened
+            .get_sandbox(&agent.sandbox_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        SandboxStatus::Failed
+    );
+    assert_eq!(
+        reopened
+            .get_workspace(&agent.workspace_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        WorkspaceStatus::Failed
+    );
+    assert_eq!(
+        reopened
+            .get_worktree(&agent.worktree_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        WorktreeStatus::Failed
+    );
+    let failed = reopened.get_agent(&agent.id).await.unwrap().unwrap();
+    assert_eq!(failed.status, AgentStatus::Failed);
+    assert_eq!(
+        failed.failure.as_ref().unwrap().class,
+        "agent_parent_failed"
+    );
+    assert!(failed.operation_lease().is_none());
+    assert!(failed.has_no_runtime_effects());
+    assert_eq!(
+        failed.conversation.first_message.as_ref().unwrap().state,
+        layer2_core::sandbox::FirstMessageDelivery::Failed
+    );
+    let logs = reopened.agent_log(&agent.id, 0, 100).await.unwrap();
+    assert_eq!(
+        logs.iter()
+            .filter(|entry| matches!(
+                entry.kind,
+                AgentLogKind::StatusChanged {
+                    from: AgentStatus::Starting,
+                    to: AgentStatus::Failed,
+                }
+            ))
+            .count(),
+        1
+    );
+    let terminal = reopened.get_command(command_id).await.unwrap().unwrap();
+    assert_eq!(terminal.status, AgentResponseStatus::Failed);
+    assert_eq!(terminal.revision, before.revision + 1);
+    assert_eq!(terminal.receipt, first);
+    assert!(terminal.work.dispatch.is_none());
     fixture.mongo.drop_database().await;
 }
 
