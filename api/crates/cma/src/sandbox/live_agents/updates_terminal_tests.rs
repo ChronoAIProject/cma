@@ -123,6 +123,12 @@ async fn terminal_observation_preserves_flush_retry_and_ack_order() {
             .with_writer(move || writer.clone())
             .finish(),
     );
+    // A parallel caller may reach the DEBUG callsite first. Register both
+    // dispatches so its disabled interest cannot suppress our capture.
+    let unobserved = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    tracing::dispatcher::with_default(&unobserved, || {
+        assert!(terminal_observation::active().is_none());
+    });
     for wrapped in [false, true] {
         logs.0.lock().unwrap().clear();
         let (send, mut ack) = mpsc::channel(1);
