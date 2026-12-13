@@ -12,7 +12,10 @@ async fn personal_agent_list_keeps_missing_sandbox_and_deleted_rows_paginated() 
         .agents
         .update_many(
             doc! {"_id":{"$in":[orphan, healthy_deleted]}},
-            doc! {"$set":{"status":"deleted","record.status":"deleted","record.deleted_at":NOW}},
+            doc! {"$set":{
+                "status":"deleted","work_pending":false,
+                "record.status":"deleted","record.deleted_at":NOW
+            }},
         )
         .await
         .unwrap();

@@ -260,42 +260,34 @@ fn plan_with_shares<'a>(
             ],
             "as": "shares",
         } },
-        ResourceTarget::Agent { agent_id } => doc! { "$lookup": {
-            "from": store.resource_shares.name(),
-            "localField": "sandbox._id",
-            "foreignField": "sandbox_id",
-            "let": { "sbx_id": "$sandbox._id" },
-            "pipeline": [
-                { "$match": {
-                    "sandbox_id": { "$ne": Bson::Null },
-                    "revoked": false,
-                    "$or": [
-                        { "selector_kind": "agent", "selector_id": agent_id.as_str() },
-                        { "selector_kind": "sandbox", "$expr": scalar_or_array_eq("$selector_id", "$$sbx_id") },
-                    ],
-                } },
-                { "$sort": { "_id": 1 } },
-                { "$limit": share_limit },
-            ],
-            "as": "shares",
-        } },
-        ResourceTarget::Workspace { .. } | ResourceTarget::Worktree { .. } => doc! { "$lookup": {
-            "from": store.resource_shares.name(),
-            "localField": "sandbox._id",
-            "foreignField": "sandbox_id",
-            "let": { "sbx_id": "$sandbox._id" },
-            "pipeline": [
-                { "$match": {
-                    "sandbox_id": { "$ne": Bson::Null },
-                    "revoked": false,
-                    "selector_kind": "sandbox",
-                    "$expr": scalar_or_array_eq("$selector_id", "$$sbx_id"),
-                } },
-                { "$sort": { "_id": 1 } },
-                { "$limit": share_limit },
-            ],
-            "as": "shares",
-        } },
+        ResourceTarget::Agent { .. }
+        | ResourceTarget::Workspace { .. }
+        | ResourceTarget::Worktree { .. } => {
+            let sandbox = doc! {
+                "selector_kind": "sandbox",
+                "$expr": scalar_or_array_eq("$selector_id", "$$sbx_id"),
+            };
+            let selector = if let ResourceTarget::Agent { agent_id } = target {
+                doc! { "$or": [sandbox, { "selector_kind": "agent", "selector_id": agent_id.as_str() }] }
+            } else {
+                sandbox
+            };
+            // Guard the joined parent. Filtering the foreign field with $ne:null
+            // would hide malformed [null, id] shares from the record decoder.
+            doc! { "$lookup": {
+                "from": store.resource_shares.name(),
+                "localField": "sandbox._id",
+                "foreignField": "sandbox_id",
+                "let": { "sbx_id": "$sandbox._id" },
+                "pipeline": [
+                    { "$match": { "revoked": false, "$expr": { "$eq": [{ "$type": "$$sbx_id" }, "string"] } } },
+                    { "$match": selector },
+                    { "$sort": { "_id": 1 } },
+                    { "$limit": share_limit },
+                ],
+                "as": "shares",
+            } }
+        }
     };
     pipeline.push(shares_lookup);
     let documents: Vec<Document> = FIELDS
