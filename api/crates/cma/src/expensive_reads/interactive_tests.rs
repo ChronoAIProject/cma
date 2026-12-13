@@ -1,0 +1,137 @@
+use super::*;
+use futures_util::future::join_all;
+
+const TRANSCRIPT: &str = "/api/v1/agents/{id}/transcript";
+const CHAT: &str = "/api/v1/agents/a/transcript";
+
+async fn read(agent: axum::extract::Path<String>) -> String {
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    agent.0
+}
+
+#[tokio::test(start_paused = true)]
+async fn stalled_downloads_do_not_block_one_hundred_agents_or_stop() {
+    let budget = ReadBudget::new(true);
+    let router = protected(
+        Router::new()
+            .route(
+                HISTORY,
+                get(|| async {
+                    Body::from_stream(stream::pending::<Result<&'static str, Infallible>>())
+                }),
+            )
+            .route(TRANSCRIPT, get(read))
+            .route("/api/v1/agents/{id}/events", get(read))
+            .route("/api/v1/agents/{id}/usage", get(read))
+            .route(
+                "/api/v1/agents/{id}/stop",
+                axum::routing::post(|| async { StatusCode::ACCEPTED }),
+            ),
+        budget.clone(),
+    );
+    let mut downloads = ["/api/v1/agents/x/history", "/api/v1/agents/y/history"]
+        .map(|url| Box::pin(request(&router, Method::GET, url)));
+    for pending in &mut downloads {
+        assert!(futures_util::poll!(pending).is_pending());
+    }
+    assert_eq!(budget.slots.available_permits(), 0);
+    let started = Instant::now();
+    let app = &router;
+    let mut reads = Box::pin(join_all((0..100).map(|id| async move {
+        join_all(["transcript", "events", "usage"].map(|kind| async move {
+            let agent = format!("agent-{id}");
+            let url = format!("/api/v1/agents/{agent}/{kind}");
+            let response = request(app, Method::GET, &url).await;
+            assert_eq!(response.status(), StatusCode::OK, "{url}");
+            assert_eq!(to_bytes(response.into_body(), 32).await.unwrap(), agent);
+        }))
+        .await;
+    })));
+    assert!(futures_util::poll!(&mut reads).is_pending());
+    let stop = request(&router, Method::POST, "/api/v1/agents/a/stop").await;
+    assert_eq!(stop.status(), StatusCode::ACCEPTED);
+    assert_eq!(started.elapsed(), Duration::ZERO);
+    reads.await;
+    assert!(started.elapsed() <= Duration::from_secs(2));
+    assert_eq!(budget.slots.available_permits(), 0);
+    drop(downloads);
+    assert_eq!(budget.slots.available_permits(), CONCURRENT_READS);
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancelling_queued_and_active_reads_returns_their_own_capacity() {
+    let mut budget = ReadBudget::new(true);
+    let settings = Arc::get_mut(&mut budget).unwrap();
+    settings.interactive_waiters = Semaphore::new(1);
+    settings.conversations = Arc::new(Semaphore::new(1));
+    let router = protected(Router::new().route(TRANSCRIPT, get(read)), budget.clone());
+    let fetch = || Box::pin(request(&router, Method::GET, CHAT));
+    let mut in_flight = fetch();
+    assert!(futures_util::poll!(&mut in_flight).is_pending());
+    let mut waiting = fetch();
+    assert!(futures_util::poll!(&mut waiting).is_pending());
+    let now = Instant::now();
+    assert_eq!(fetch().await.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(now.elapsed(), Duration::ZERO);
+    assert_eq!(
+        budget.conversation_bytes.available_permits(),
+        CONVERSATION_BYTES - MIN_CONVERSATION_CHARGE
+    );
+    drop(waiting);
+    assert_eq!(budget.interactive_waiters.available_permits(), 1);
+    let mut next = fetch();
+    assert!(futures_util::poll!(&mut next).is_pending());
+    drop(in_flight);
+    assert_eq!(
+        budget.conversation_bytes.available_permits(),
+        CONVERSATION_BYTES
+    );
+    assert_eq!(next.await.status(), StatusCode::OK);
+    assert_eq!(budget.conversations.available_permits(), 1);
+    assert_eq!(budget.interactive_waiters.available_permits(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn streams_and_retained_slices_cannot_exceed_the_conversation_budget() {
+    const SIZE: usize = MIN_CONVERSATION_CHARGE + 1;
+    let mut budget = ReadBudget::new(true);
+    let settings = Arc::get_mut(&mut budget).unwrap();
+    settings.conversation_bytes = Arc::new(Semaphore::new(2 * SIZE));
+    settings.response_bytes = SIZE;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    let router = protected(
+        Router::new()
+            .route(
+                TRANSCRIPT,
+                get(move || {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    async { vec![1_u8; SIZE] }
+                }),
+            )
+            .route(
+                "/api/v1/agents/{id}/events",
+                get(|| async {
+                    Body::from_stream(stream::pending::<Result<&'static str, Infallible>>())
+                }),
+            ),
+        budget.clone(),
+    );
+    let fetch = || request(&router, Method::GET, CHAT);
+    let mut events = Box::pin(request(&router, Method::GET, "/api/v1/agents/b/events"));
+    assert!(futures_util::poll!(&mut events).is_pending());
+    assert_eq!(budget.conversation_bytes.available_permits(), SIZE);
+    let bytes = to_bytes(fetch().await.into_body(), SIZE).await.unwrap();
+    assert_eq!(bytes.len(), SIZE);
+    let slice = bytes.slice(0..1);
+    drop(bytes);
+    assert_eq!(budget.conversations.available_permits(), CONVERSATION_READS);
+    assert_eq!(budget.conversation_bytes.available_permits(), 0);
+    assert_eq!(fetch().await.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    drop(events);
+    assert_eq!(budget.conversation_bytes.available_permits(), SIZE);
+    assert_eq!(fetch().await.status(), StatusCode::OK);
+    drop(slice);
+    assert_eq!(budget.conversation_bytes.available_permits(), 2 * SIZE);
+}

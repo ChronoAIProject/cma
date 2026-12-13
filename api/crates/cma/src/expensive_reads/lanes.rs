@@ -22,6 +22,7 @@ pub(super) fn small_file_read(uri: &Uri) -> Option<(AgentFileQuery, usize)> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Lane {
     Bulk,
+    Conversation,
     Observation,
     Report,
 }
@@ -30,13 +31,14 @@ impl Lane {
     pub(super) fn name(self) -> &'static str {
         match self {
             Self::Bulk => "bulk",
+            Self::Conversation => "agent_conversation",
             Self::Observation => "agent_observation",
             Self::Report => "report_descriptor",
         }
     }
     pub(super) fn bytes(self) -> usize {
         match self {
-            Self::Bulk => RESPONSE_BYTES,
+            Self::Bulk | Self::Conversation => RESPONSE_BYTES,
             Self::Observation => 64 * 1024,
             Self::Report => 1024 * 1024,
         }
@@ -64,6 +66,12 @@ pub(super) fn classify(request: &Request) -> Option<Lane> {
         .get::<MatchedPath>()
         .map(MatchedPath::as_str)
         .unwrap_or_else(|| request.uri().path());
+    if matches!(
+        path,
+        "/api/v1/agents/{id}/events" | "/api/v1/agents/{id}/transcript"
+    ) {
+        return Some(Lane::Conversation);
+    }
     // Usage has a fixed small response but its historical fallback still reads
     // the log. Keep admission bounded without consuming transcript capacity.
     if matches!(
@@ -90,8 +98,6 @@ pub(super) fn classify(request: &Request) -> Option<Lane> {
         path,
         "/api/v1/account/privacy-export"
             | "/api/v1/account/privacy-export/agents/{id}/transcript"
-            | "/api/v1/agents/{id}/events"
-            | "/api/v1/agents/{id}/transcript"
             | "/api/v1/agents/{id}/history"
             | "/api/v1/agents/{id}/artifacts"
             | "/api/v1/agents/{id}/artifacts/{artifact_id}"

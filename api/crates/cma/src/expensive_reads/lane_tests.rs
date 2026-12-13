@@ -3,7 +3,7 @@ use super::*;
 const USAGE: &str = "/api/v1/agents/{id}/usage";
 const VIEW: &str = "/api/v1/usage/metrics/view";
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn small_observations_and_reports_cannot_starve_history_or_each_other() {
     let budget = ReadBudget::new(false);
     let router = protected(
@@ -14,8 +14,12 @@ async fn small_observations_and_reports_cannot_starve_history_or_each_other() {
         budget.clone(),
     );
     let mut held = Vec::new();
-    for (url, retry) in [("/api/v1/agents/a/usage", "1"), (VIEW, "2"), (URL, "1")] {
-        for _ in 0..2 {
+    for (url, retry, slots) in [
+        ("/api/v1/agents/a/usage", "1", OBSERVATIONS),
+        (VIEW, "2", 2),
+        (URL, "1", 2),
+    ] {
+        for _ in 0..slots {
             let response = request(&router, Method::GET, url).await;
             assert_eq!(response.status(), StatusCode::OK);
             held.push(response);
@@ -29,8 +33,7 @@ async fn small_observations_and_reports_cannot_starve_history_or_each_other() {
         assert_eq!(problem["code"], "buffered_read_capacity_exhausted");
     }
     drop(held);
-    assert_eq!(budget.observations.available_permits(), OBSERVATION_WEIGHT);
-    assert_eq!(budget.reserved_observation.available_permits(), 1);
+    assert_eq!(budget.observations.available_permits(), OBSERVATIONS);
     for slot in [&budget.slots, &budget.reports] {
         assert_eq!(slot.available_permits(), 2);
     }
@@ -184,7 +187,7 @@ async fn small_lane_body_deadline_and_retained_frames_keep_independent_ownership
     let body = request(&router, Method::GET, VIEW).await.into_body();
     let bytes = to_bytes(body, 1024).await.unwrap();
     assert_eq!(budget.reports.available_permits(), 1);
-    assert_eq!(budget.observations.available_permits(), OBSERVATION_WEIGHT);
+    assert_eq!(budget.observations.available_permits(), OBSERVATIONS);
     assert_eq!(budget.slots.available_permits(), 2);
     drop(bytes);
     assert_eq!(budget.reports.available_permits(), 2);
@@ -217,7 +220,7 @@ fn charged_preview_bytes_cover_maximum_escaped_file_and_content() {
         assert!(serde_json::to_vec(&body).unwrap().len() <= preview_limit(uri));
     }
     assert!(preview_limit(SMALL_FILE) <= 8192);
-    assert!(preview_limit(WEB_FILE) * OBSERVATION_WEIGHT <= 11 * 1024 * 1024);
+    assert!(preview_limit(WEB_FILE) * PREVIEWS <= 11 * 1024 * 1024);
 }
 
 #[tokio::test(start_paused = true)]
@@ -253,7 +256,7 @@ async fn web_preview_caps_chunked_responses_and_returns_failed_permits() {
                 "request_budget_unavailable"
             );
         }
-        assert_eq!(budget.observations.available_permits(), OBSERVATION_WEIGHT);
+        assert_eq!(budget.previews.available_permits(), PREVIEWS);
     }
 }
 
@@ -293,16 +296,12 @@ async fn preview_limit_changes_wake_waiters_without_revoking_retained_bytes() {
     assert_eq!(second.status(), StatusCode::OK);
     assert_eq!(read().await.status(), StatusCode::TOO_MANY_REQUESTS);
     settings.send_replace((4, limit(None)));
-    assert_eq!(
-        usize::from(DEFAULT_FILE_PREVIEW_CONCURRENCY),
-        OBSERVATION_WEIGHT
-    );
-    for _ in 2..OBSERVATION_WEIGHT {
+    for _ in 2..PREVIEWS {
         held.push(to_bytes(read().await.into_body(), 4).await.unwrap());
     }
-    assert_eq!(budget.observations.available_permits(), 0);
+    assert_eq!(budget.previews.available_permits(), 0);
     drop((held, second));
-    assert_eq!(budget.observations.available_permits(), OBSERVATION_WEIGHT);
+    assert_eq!(budget.previews.available_permits(), PREVIEWS);
     settings.send_replace((5, limit(Some(1))));
     drop(settings);
     let _held = read().await;
@@ -346,9 +345,9 @@ async fn a_hundred_previews_share_one_lightweight_payload_budget() {
     let usage = request(&router, Method::GET, "/api/v1/agents/a/usage").await;
     assert_eq!(usage.status(), StatusCode::OK);
     previews.await;
-    assert_eq!(peak.load(Ordering::SeqCst), OBSERVATION_WEIGHT);
+    assert_eq!(peak.load(Ordering::SeqCst), PREVIEWS);
     assert_eq!(active.load(Ordering::SeqCst), 0);
-    assert_eq!(budget.observations.available_permits(), OBSERVATION_WEIGHT);
+    assert_eq!(budget.previews.available_permits(), PREVIEWS);
 }
 
 #[tokio::test(start_paused = true)]
@@ -380,14 +379,14 @@ async fn bounded_file_read_can_finish_with_both_bulk_frames_held() {
     assert_eq!(
         file.status(),
         StatusCode::OK,
-        "a bounded file can use idle observation capacity"
+        "a bounded file can use preview capacity"
     );
     let bytes = to_bytes(file.into_body(), 4).await.unwrap();
     let held = bytes.slice(1..);
     drop(bytes);
     assert_eq!(held, "ile");
     let mut during = Vec::new();
-    for _ in 1..OBSERVATION_WEIGHT {
+    for _ in 1..PREVIEWS {
         let response = request(&router, Method::GET, SMALL_FILE).await;
         assert_eq!(response.status(), StatusCode::OK);
         during.push(response);
@@ -400,7 +399,7 @@ async fn bounded_file_read_can_finish_with_both_bulk_frames_held() {
     assert_eq!(
         usage.status(),
         StatusCode::OK,
-        "one observation stays available while file bytes are held"
+        "observations stay available while file bytes are held"
     );
     drop(held);
     assert_eq!(
@@ -433,11 +432,7 @@ async fn only_explicit_bounded_preview_queries_use_small_reads_and_always_cap_th
                     ]))
                 }),
             )
-            .route("/api/v1/agents/{id}/events", get(|| async { "events" }))
-            .route(
-                "/api/v1/agents/{id}/transcript",
-                get(|| async { "transcript" }),
-            ),
+            .route(HISTORY, get(|| async { "history" })),
         budget.clone(),
     );
     let bulk = budget.slots.clone().try_acquire_many_owned(2).unwrap();
@@ -459,13 +454,16 @@ async fn only_explicit_bounded_preview_queries_use_small_reads_and_always_cap_th
             "{query}"
         );
     }
-    for suffix in ["events", "transcript"] {
-        let url = format!("/api/v1/agents/a/{suffix}?path=file&max_bytes=1");
-        assert_eq!(
-            request(&router, Method::GET, &url).await.status(),
-            StatusCode::TOO_MANY_REQUESTS
-        );
-    }
+    assert_eq!(
+        request(
+            &router,
+            Method::GET,
+            &format!("{URL}?path=file&max_bytes=1")
+        )
+        .await
+        .status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
     let denied = request(&router, Method::GET, SMALL_FILE).await;
     assert_eq!(
         denied.status(),
@@ -498,12 +496,12 @@ async fn cancelling_a_small_file_body_returns_its_permit_and_preserves_denials()
     let mut pending = Box::pin(request(&router, Method::GET, WEB_FILE));
     assert!(futures_util::poll!(&mut pending).is_pending());
     assert_eq!(
-        budget.observations.available_permits(),
-        OBSERVATION_WEIGHT - 1,
+        budget.previews.available_permits(),
+        PREVIEWS - 1,
         "only one slot is charged while the file body is pending"
     );
     drop(pending);
-    assert_eq!(budget.observations.available_permits(), OBSERVATION_WEIGHT);
+    assert_eq!(budget.previews.available_permits(), PREVIEWS);
 
     let denied = protected(
         Router::new().route(

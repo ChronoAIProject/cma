@@ -14,18 +14,12 @@ const HISTORY: &str = "/api/v1/agents/{id}/history";
 const URL: &str = "/api/v1/agents/a/history";
 
 fn budget(slots: usize, bytes: usize) -> Arc<ReadBudget> {
-    Arc::new(ReadBudget {
-        concurrency: None,
-        policy: None,
-        bulk_waiters: Semaphore::new(CONCURRENT_READS),
-        observations: Arc::new(Semaphore::new(OBSERVATION_WEIGHT)),
-        reserved_observation: Arc::new(Semaphore::new(1)),
-        reports: Arc::new(Semaphore::new(2)),
-        retain_frames: false,
-        slots: Arc::new(Semaphore::new(slots)),
-        response_bytes: bytes,
-        timeout: Duration::from_secs(2),
-    })
+    let mut budget = ReadBudget::new(false);
+    let settings = Arc::get_mut(&mut budget).unwrap();
+    settings.slots = Arc::new(Semaphore::new(slots));
+    settings.response_bytes = bytes;
+    settings.timeout = Duration::from_secs(2);
+    budget
 }
 
 fn protected(router: Router, budget: Arc<ReadBudget>) -> Router {
@@ -164,13 +158,10 @@ async fn actual_route_matching_covers_get_and_head_with_encoded_ids() {
         ),
     ] {
         let budget = budget(1, 32);
-        let reserve = budget
-            .reserved_observation
-            .clone()
-            .try_acquire_owned()
-            .unwrap();
         let slots = if template.ends_with("/usage") || template.ends_with("/resources") {
             &budget.observations
+        } else if template.ends_with("/transcript") || template.ends_with("/events") {
+            &budget.conversations
         } else {
             &budget.slots
         };
@@ -190,7 +181,6 @@ async fn actual_route_matching_covers_get_and_head_with_encoded_ids() {
             );
         }
         drop(permit);
-        drop(reserve);
         assert_eq!(
             request(&router, Method::GET, url).await.status(),
             StatusCode::OK
@@ -385,9 +375,11 @@ mod lanes;
 #[path = "descriptor_tests.rs"]
 mod descriptor;
 
+#[path = "interactive_tests.rs"]
+mod interactive;
+
 #[tokio::test(start_paused = true)]
 async fn bulk_polls_wait_for_retained_frames_with_bounded_overflow_and_cancellation() {
-    const EVENTS: &str = "/api/v1/agents/a/events";
     let budget = ReadBudget::new(true);
     let calls = Arc::new(AtomicUsize::new(0));
     let observed = calls.clone();
@@ -398,7 +390,7 @@ async fn bulk_polls_wait_for_retained_frames_with_bounded_overflow_and_cancellat
                 get(|| async { "file" }),
             )
             .route(
-                "/api/v1/agents/{id}/events",
+                HISTORY,
                 get(move || {
                     observed.fetch_add(1, Ordering::SeqCst);
                     async { StatusCode::FORBIDDEN }
@@ -411,7 +403,7 @@ async fn bulk_polls_wait_for_retained_frames_with_bounded_overflow_and_cancellat
         let file = request(&router, Method::GET, "/api/v1/agents/a/files/content").await;
         frames.push(to_bytes(file.into_body(), 4).await.unwrap());
     }
-    let poll = || Box::pin(request(&router, Method::GET, EVENTS));
+    let poll = || Box::pin(request(&router, Method::GET, URL));
     let before_timeout = tokio::time::Instant::now();
     let timed_out = poll().await;
     assert_eq!(timed_out.status(), StatusCode::TOO_MANY_REQUESTS);
@@ -421,7 +413,7 @@ async fn bulk_polls_wait_for_retained_frames_with_bounded_overflow_and_cancellat
     let mut cancelled = poll();
     assert!(
         futures_util::poll!(&mut first).is_pending(),
-        "event read must wait for a bulk permit"
+        "history read must wait for a bulk permit"
     );
     assert!(futures_util::poll!(&mut cancelled).is_pending());
     let now = tokio::time::Instant::now();
@@ -443,8 +435,7 @@ async fn bulk_polls_wait_for_retained_frames_with_bounded_overflow_and_cancellat
 }
 
 #[tokio::test(start_paused = true)]
-async fn overlapping_bulk_handlers_release_capacity_to_the_event_page_within_its_deadline() {
-    const EVENTS: &str = "/api/v1/agents/a/events";
+async fn overlapping_bulk_handlers_release_capacity_to_history_within_its_deadline() {
     let release = Arc::new(tokio::sync::Notify::new());
     let router = protected(
         Router::new()
@@ -461,7 +452,7 @@ async fn overlapping_bulk_handlers_release_capacity_to_the_event_page_within_its
                     }
                 }),
             )
-            .route("/api/v1/agents/{id}/events", get(|| async { "page" })),
+            .route(HISTORY, get(|| async { "page" })),
         ReadBudget::new(true),
     );
     let file = || {
@@ -474,13 +465,13 @@ async fn overlapping_bulk_handlers_release_capacity_to_the_event_page_within_its
     let (mut first, mut second) = (file(), file());
     assert!(futures_util::poll!(&mut first).is_pending());
     assert!(futures_util::poll!(&mut second).is_pending());
-    let mut events = Box::pin(request(&router, Method::GET, EVENTS));
-    assert!(futures_util::poll!(&mut events).is_pending());
+    let mut history = Box::pin(request(&router, Method::GET, URL));
+    assert!(futures_util::poll!(&mut history).is_pending());
     tokio::time::advance(Duration::from_millis(1100)).await;
     release.notify_waiters();
     drop(first.await);
     drop(second.await);
-    let response = events.await;
+    let response = history.await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(to_bytes(response.into_body(), 4).await.unwrap(), "page");
 }

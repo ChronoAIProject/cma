@@ -41,7 +41,7 @@ async fn request(router: &Router, path: &str, subject: &str) -> Response {
         .insert(AuthenticatedSubject(SubjectId::new(subject)));
     tokio::time::timeout(Duration::from_secs(5), router.clone().oneshot(request))
         .await
-        .expect("read admission must not queue")
+        .expect("read admission must finish within its deadline")
         .unwrap()
 }
 
@@ -86,6 +86,18 @@ async fn prove(retain_frames: bool) {
     }
     let mut held_left = Vec::new();
     let mut held_right = Vec::new();
+    // Leave two slots per lane on each router for the shared-credit proof.
+    for index in 2..expensive_reads::OBSERVATIONS {
+        let subject = format!("observation-holder-{index}");
+        for (router, held) in [
+            (&routers[0], &mut held_left),
+            (&routers[1], &mut held_right),
+        ] {
+            let response = request(router, "/api/v1/agents/a/usage", &subject).await;
+            assert_eq!(response.status(), StatusCode::OK);
+            held.push(response);
+        }
+    }
     for (index, (_, path, retry)) in ROUTES.iter().enumerate() {
         let subject = format!("read-lane-{index}");
         let started = tokio::time::Instant::now();

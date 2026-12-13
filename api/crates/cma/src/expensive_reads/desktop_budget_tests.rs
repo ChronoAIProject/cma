@@ -1,18 +1,18 @@
 use super::*;
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn busy_read_capacity_is_distinct_from_a_caller_budget_and_does_not_block_desktop() {
     let budget = budget(2, 1024);
     let held = budget.slots.clone().try_acquire_many_owned(2).unwrap();
-    let reserve = budget
-        .reserved_observation
+    let conversation = budget
+        .conversations
         .clone()
-        .try_acquire_owned()
+        .try_acquire_many_owned(CONVERSATION_READS as u32)
         .unwrap();
     let observations = budget
         .observations
         .clone()
-        .try_acquire_many_owned(OBSERVATION_WEIGHT as u32)
+        .try_acquire_many_owned(OBSERVATIONS as u32)
         .unwrap();
     let router = protected(
         Router::new()
@@ -53,7 +53,7 @@ async fn busy_read_capacity_is_distinct_from_a_caller_budget_and_does_not_block_
     }
     drop(held);
     drop(observations);
-    drop(reserve);
+    drop(conversation);
     let response = request(&router, Method::GET, "/api/v1/agents/a/transcript").await;
     assert_eq!(response.status(), StatusCode::OK);
     drop(response);
