@@ -123,6 +123,7 @@ pub(super) async fn exercise(
         response = &mut stop => panic!("Stop returned {} while the Agent row was locked", response.status()),
         _ = tokio::time::sleep(Duration::from_millis(300)) => {}
     }
+    budget.assert_held(&harness.store).await;
     writer.commit_transaction().await.unwrap();
     let stop = tokio::time::timeout(Duration::from_secs(5), stop)
         .await
@@ -134,12 +135,19 @@ pub(super) async fn exercise(
     assert_eq!(admitted.op_kind, MajorOpKind::StopAgent);
     assert_eq!(pending.requested_stop_reason, Some(AgentStopReason::Owner));
 
-    budget.assert_held(&harness.store).await;
+    assert!(pending.conversation.active_turn.is_none());
+    let history = peer
+        .agent_log(&working.id, working.conversation.last_seq, 100)
+        .await
+        .unwrap();
+    let interrupted = AgentLogKind::TurnInterrupted {
+        turn_sequence: working.conversation.active_turn.unwrap(),
+    };
+    assert!(history.iter().any(|entry| entry.kind == interrupted));
+    budget.assert_settled_once(&harness.store).await;
     let routing = fixture_routing(&coordinator.instance_id);
     fail_first_publication(database, harness, &pending, admitted, fault, &routing).await;
-    if matches!(fault, Fault::OwnershipConflict) {
-        budget.assert_held(&harness.store).await;
-    }
+    budget.assert_settled_once(&harness.store).await;
 
     let maintenance_owner = coordinator.clone();
     let maintenance = tokio::spawn(async move {
