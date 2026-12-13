@@ -38,6 +38,7 @@ impl Default for Gate {
 }
 
 struct Control {
+    discovery_calls: AtomicUsize,
     userinfo_calls: AtomicUsize,
     introspection_calls: AtomicUsize,
     status: AtomicU16,
@@ -127,6 +128,7 @@ impl Fixture {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let control = Arc::new(Control {
+            discovery_calls: AtomicUsize::new(0),
             userinfo_calls: AtomicUsize::new(0),
             introspection_calls: AtomicUsize::new(0),
             status: AtomicU16::new(200),
@@ -137,7 +139,22 @@ impl Fixture {
             userinfo_body: RwLock::new(None),
             introspection_body: RwLock::new(None),
         });
+        let discovery = json!({
+            "authorization_endpoint":format!("{base}/authorize"),
+            "token_endpoint":format!("{base}/token"),
+            "userinfo_endpoint":format!("{base}/userinfo"),
+            "introspection_endpoint":format!("{base}/introspect"),
+        });
+        let metadata = serde_json::from_value(discovery.clone()).unwrap();
         let router = Router::new()
+            .route(
+                "/.well-known/openid-configuration",
+                get(move |State(control): State<Arc<Control>>| {
+                    control.discovery_calls.fetch_add(1, Ordering::SeqCst);
+                    let body = discovery.clone();
+                    async move { Json(body) }
+                }),
+            )
             .route("/userinfo", get(userinfo))
             .route("/introspect", post(introspection))
             .with_state(control.clone());
@@ -151,13 +168,6 @@ impl Fixture {
             },
             None,
         );
-        let metadata = serde_json::from_value(json!({
-            "authorization_endpoint":format!("{base}/authorize"),
-            "token_endpoint":format!("{base}/token"),
-            "userinfo_endpoint":format!("{base}/userinfo"),
-            "introspection_endpoint":format!("{base}/introspect"),
-        }))
-        .unwrap();
         *auth.metadata.write().await = Some(metadata);
         let metadata = auth.metadata().await.unwrap();
         Self {

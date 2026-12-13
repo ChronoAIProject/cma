@@ -1,6 +1,69 @@
 use super::*;
 
 #[tokio::test]
+async fn cold_discovery_is_shared_across_one_hundred_independently_verified_subjects() {
+    let f = Fixture::new().await;
+    *f.auth.metadata.write().await = None;
+    f.control.token_subjects.store(true, Ordering::SeqCst);
+    let requests = (0..100).map(|i| {
+        let auth = &f.auth;
+        async move {
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                "authorization",
+                format!("Bearer fixture-{i}").parse().unwrap(),
+            );
+            let request = auth
+                .resolve_request_with_proxy_inventory(&headers, false, None, false, i % 2 == 0)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                request.subject.as_str(),
+                format!("fixture-subject-fixture-{i}")
+            );
+            assert!(request
+                .authorization
+                .allows(layer2_core::Capability::UseOwnSandboxes));
+        }
+    });
+    // Poll every caller before the loopback server can complete the first discovery.
+    let mut wave = Box::pin(futures_util::future::join_all(requests));
+    assert!(futures_util::poll!(&mut wave).is_pending());
+    wave.await;
+    assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 100);
+    assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 50);
+    assert_eq!(f.control.discovery_calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn waiting_for_cold_discovery_obeys_the_callers_own_deadline() {
+    let f = Fixture::new().await;
+    let mut initializing = f.auth.metadata.write().await;
+    *initializing = None;
+    tokio::time::pause();
+    let budget = Duration::from_millis(25);
+    let deadline = tokio::time::Instant::now() + budget;
+    let mut waiting = Box::pin(f.auth.verification_metadata_until(deadline));
+    assert!(futures_util::poll!(&mut waiting).is_pending());
+    let result = tokio::time::timeout(budget * 2, waiting)
+        .await
+        .expect("waiting for a different caller must observe the discovery deadline");
+    assert!(matches!(
+        result,
+        Err(ProviderVerificationError::Transient("timeout"))
+    ));
+    assert_eq!(f.control.discovery_calls.load(Ordering::SeqCst), 0);
+    drop(initializing);
+    tokio::time::resume();
+    assert_eq!(
+        f.auth.metadata().await.unwrap().token_endpoint,
+        f.metadata.token_endpoint
+    );
+    assert_eq!(f.control.discovery_calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
 async fn brief_burst_of_distinct_subjects_shares_the_live_verification_limit() {
     for millis in [100, 300, 500, 900] {
         verify_burst(Duration::from_millis(millis)).await;
