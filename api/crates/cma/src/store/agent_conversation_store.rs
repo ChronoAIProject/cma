@@ -38,6 +38,8 @@ pub(in crate::store) mod checkpoint;
 mod checkpoint_authority_tests;
 #[cfg(test)]
 mod checkpoint_tests;
+#[cfg(test)]
+pub(super) use checkpoint_tests::partial as partial_checkpoint;
 mod cleanup_admission;
 mod implementation;
 pub(super) use implementation::validate_mutation;

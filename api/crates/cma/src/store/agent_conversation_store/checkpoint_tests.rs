@@ -91,7 +91,7 @@ fn assembly(content: &str) -> AgentMessageAssembly {
     serde_json::from_value(value).unwrap()
 }
 
-fn partial(current: &Agent, content: &str) -> AgentMessageCheckpoint {
+pub(in crate::store) fn partial(current: &Agent, content: &str) -> AgentMessageCheckpoint {
     AgentMessageCheckpoint {
         version: 1,
         update_id: uuid::Uuid::new_v4().to_string(),

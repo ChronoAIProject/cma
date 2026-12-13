@@ -54,6 +54,15 @@ impl AgentWrites {
         self.lock_for(id).lock_owned().await
     }
 
+    #[cfg(test)]
+    pub(super) fn has_waiting_writer(&self, id: &AgentId) -> bool {
+        self.pending
+            .lock()
+            .unwrap()
+            .get(id)
+            .is_some_and(|lock| lock.strong_count() > 1)
+    }
+
     /// Wait for a local Agent writer only until the caller's existing budget.
     /// Cancelling this wait is safe because `lock_owned` does not retain a
     /// waiter after its future is dropped.

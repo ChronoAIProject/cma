@@ -17,6 +17,8 @@ mod contention;
 mod inspection;
 #[path = "interrupting_message_tests.rs"]
 mod interrupting_message;
+#[path = "targeted_output_contention_tests.rs"]
+mod output_contention;
 #[path = "targeted_control_public_tests.rs"]
 mod public;
 #[path = "targeted_control_receipt_tests.rs"]
