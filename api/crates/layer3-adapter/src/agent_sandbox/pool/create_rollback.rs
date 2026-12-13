@@ -188,7 +188,7 @@ impl AgentSandboxPools {
         claim_name: &str,
         claim_object: &AllocationObject,
     ) -> Result<Option<CreateAllocationFinality>> {
-        if let CleanupObservation::Pending(_) = self.cleanup_compute(next, Some(guard)).await? {
+        if self.cleanup_parents(next, Some(guard)).await?.is_some() {
             return Ok(None);
         }
         let Some(claim_list_version) = self.absent_create_claim(claim_name).await? else {

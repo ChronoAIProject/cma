@@ -181,21 +181,22 @@ impl AgentSandboxPools {
     /// Call only with a durable plan. Pending GC or an unrecorded member causes
     /// a retry; successful return proves claim, owned Sandbox and Pod absence.
     pub async fn cleanup(&self, original: &NativePoolCleanup) -> Result<()> {
-        self.cleanup_compute(original, None)
+        if let Some(reason) = self.cleanup_parents(original, None).await? {
+            return Err(unavailable(reason));
+        }
+        self.observe_cleanup_pods(original)
             .await?
             .require_absence()?;
         self.cleanup_owned_volumes(original).await
     }
 
-    pub(super) async fn cleanup_compute(
+    pub(super) async fn cleanup_parents(
         &self,
         original: &NativePoolCleanup,
         guard: Option<&ClaimRollbackGuard<'_>>,
-    ) -> Result<CleanupObservation> {
+    ) -> Result<Option<&'static str>> {
         if self.plan_cleanup(original).await? != *original {
-            return Ok(CleanupObservation::Pending(
-                "native cleanup identities must be persisted first",
-            ));
+            return Ok(Some("native cleanup identities must be persisted first"));
         }
         if let Some(claim) = &original.claim {
             self.delete_claim_after_confirmation(claim, guard).await?;
@@ -236,9 +237,7 @@ impl AgentSandboxPools {
         // Read again after mutations; a controller racing the initial snapshot
         // cannot be omitted from the next durable plan.
         if self.plan_cleanup(original).await? != *original {
-            return Ok(CleanupObservation::Pending(
-                "native cleanup discovered another member",
-            ));
+            return Ok(Some("native cleanup discovered another member"));
         }
         let desired = match &original.claim {
             Some(recorded) => model::claim_for_receipt(&self.config, recorded)?,
@@ -251,18 +250,14 @@ impl AgentSandboxPools {
             .map_err(api_error)?
             .is_some()
         {
-            return Ok(CleanupObservation::Pending(
-                "native claim deletion remains pending",
-            ));
+            return Ok(Some("native claim deletion remains pending"));
         }
         if let Some(claim) = &original.claim {
             if !self.cleanup_members(claim).await?.is_empty() {
-                return Ok(CleanupObservation::Pending(
-                    "native member deletion remains pending",
-                ));
+                return Ok(Some("native member deletion remains pending"));
             }
         }
-        self.observe_cleanup_pods(original).await
+        Ok(None)
     }
 
     async fn cleanup_owned_volumes(&self, original: &NativePoolCleanup) -> Result<()> {
