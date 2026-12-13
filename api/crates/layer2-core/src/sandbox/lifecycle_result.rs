@@ -11,6 +11,50 @@ pub use admission::SandboxLifecycleAdmission;
 pub const LIFECYCLE_RESULT_SECONDS: u64 = 90;
 
 impl super::SandboxService {
+    /// Resolve only the caller's own durable commands on this authorized page.
+    pub async fn inventory_command_results(
+        &self,
+        caller: &crate::Caller,
+        sandboxes: &[&Sandbox],
+    ) -> Result<
+        std::collections::BTreeMap<crate::SandboxId, SandboxLifecycleResult>,
+        super::SandboxServiceError,
+    > {
+        let commands: Vec<_> = sandboxes
+            .iter()
+            .copied()
+            .filter(|sandbox| {
+                sandbox.owner == caller.subject
+                    && SandboxLifecycleAdmission::uses_command_receipt(sandbox)
+            })
+            .collect();
+        if commands.is_empty() {
+            return Ok(Default::default());
+        }
+        let admissions = self
+            .store
+            .lifecycle_result_admissions(&commands)
+            .await
+            .map_err(|_| {
+                super::SandboxServiceError::Unavailable("lifecycle admission unavailable".into())
+            })?;
+        let now = SystemTime::now();
+        let can_retire = caller.require(crate::Capability::DeleteOwnSandbox).is_ok();
+        Ok(commands
+            .into_iter()
+            .filter_map(|sandbox| {
+                SandboxLifecycleResult::observe_with_admission(
+                    sandbox,
+                    None,
+                    admissions.get(&sandbox.id),
+                    now,
+                    can_retire,
+                )
+                .map(|result| (sandbox.id.clone(), result))
+            })
+            .collect())
+    }
+
     /// Rotations need no additional admission reads for the owner's inventory.
     pub fn rotation_lifecycle_result(
         &self,

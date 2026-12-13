@@ -154,6 +154,17 @@ async fn check_queued_deadline(command: SandboxControl) {
     assert_eq!(result.operation_id, before.operation_id);
     assert_eq!(result.started_at, before.started_at);
     assert_eq!(result.result_due_at, before.result_due_at);
+    let listed = public
+        .inventory_command_results(&owner.caller, &[&root, &parent])
+        .await
+        .unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed.get(&root.id), Some(&result));
+    assert!(public
+        .inventory_command_results(&context("other").caller, &[&root])
+        .await
+        .unwrap()
+        .is_empty());
     assert_eq!(
         result.state,
         SandboxLifecycleResultState::RecoverablePending
