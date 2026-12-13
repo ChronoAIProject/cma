@@ -5,6 +5,8 @@ use layer3_adapter::provider::PersistentHomeVolumes;
 use mongodb::bson::{doc, Document};
 use serde_json::{json, Value};
 
+mod unresolved;
+
 #[derive(Default)]
 struct PvcApi {
     fail_template: AtomicBool,
@@ -13,6 +15,7 @@ struct PvcApi {
     arrived: Notify,
     release: Notify,
     sends: AtomicUsize,
+    deletes: AtomicUsize,
     disk: Mutex<Option<Value>>,
 }
 
@@ -48,6 +51,32 @@ async fn lookup(State(api): State<Arc<PvcApi>>) -> (StatusCode, Json<Value>) {
     }
 }
 
+async fn inventory(State(api): State<Arc<PvcApi>>) -> Json<Value> {
+    let items: Vec<_> = api.disk.lock().unwrap().clone().into_iter().collect();
+    Json(json!({"apiVersion":"v1","kind":"PersistentVolumeClaimList","metadata":{},"items":items}))
+}
+
+async fn delete(
+    State(api): State<Arc<PvcApi>>,
+    axum::extract::Path(name): axum::extract::Path<String>,
+    Json(options): Json<Value>,
+) -> (StatusCode, Json<Value>) {
+    let mut disk = api.disk.lock().unwrap();
+    let Some(claim) = disk
+        .as_ref()
+        .filter(|claim| claim["metadata"]["name"] == name)
+    else {
+        return error(StatusCode::NOT_FOUND, "NotFound");
+    };
+    if options["preconditions"]["uid"] != claim["metadata"]["uid"]
+        || options["preconditions"]["resourceVersion"] != claim["metadata"]["resourceVersion"]
+    {
+        return error(StatusCode::CONFLICT, "Conflict");
+    }
+    api.deletes.fetch_add(1, Ordering::SeqCst);
+    (StatusCode::OK, Json(disk.take().unwrap()))
+}
+
 async fn allocate(
     State(api): State<Arc<PvcApi>>,
     Json(mut claim): Json<Value>,
@@ -76,11 +105,11 @@ async fn with_provider(api: Arc<PvcApi>) -> (ColdHomeFixture, tokio::task::JoinH
         )
         .route(
             "/api/v1/namespaces/runtime/persistentvolumeclaims/{name}",
-            get(lookup),
+            get(lookup).delete(delete),
         )
         .route(
             "/api/v1/namespaces/runtime/persistentvolumeclaims",
-            axum::routing::post(allocate),
+            get(inventory).post(allocate),
         )
         .with_state(api);
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))

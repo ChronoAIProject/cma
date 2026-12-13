@@ -17,7 +17,7 @@ pub(super) fn cold_home_adapter(harness: &Harness, homes: Arc<Homes>) -> Arc<dyn
 pub(super) struct ColdHomeFixture {
     pub(super) database: mongodb::Database,
     pub(super) store: Arc<MongoSandboxStore>,
-    custody: Arc<MongoSandboxCredentialStore>,
+    pub(super) custody: Arc<MongoSandboxCredentialStore>,
     pub(super) provider: RoutedCredentialProvider,
     pub(super) harness: Harness,
     pub(super) homes: Arc<Homes>,
@@ -117,7 +117,7 @@ impl ColdHomeFixture {
         }
     }
 
-    fn worker(&self, claim: &OperationContext) -> Arc<SandboxWorker> {
+    pub(super) fn worker(&self, claim: &OperationContext) -> Arc<SandboxWorker> {
         SandboxWorker::new(
             self.harness.worker_dependencies(
                 self.store.clone(),
