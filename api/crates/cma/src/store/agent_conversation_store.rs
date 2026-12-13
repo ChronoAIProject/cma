@@ -42,7 +42,9 @@ mod checkpoint_tests;
 pub(super) use checkpoint_tests::partial as partial_checkpoint;
 mod cleanup_admission;
 mod implementation;
+mod interrupt_timing;
 pub(super) use implementation::validate_mutation;
+use interrupt_timing::{Stage, Timing};
 #[cfg(test)]
 mod mongo_contracts {
     #[tokio::test]
@@ -124,12 +126,18 @@ fn commit_conversation(
     store: &MongoSandboxStore,
     mutation: AgentConversationMutation,
 ) -> impl std::future::Future<Output = Result<Vec<AgentLogEntry>, SandboxStoreError>> + '_ {
-    Box::pin(commit_conversation_inner(store, mutation))
+    Box::pin(async move {
+        let mut timing = Timing::new(mutation.command_claim.as_ref(), mutation.agent_logs.first());
+        let result = commit_conversation_inner(store, &mutation, &mut timing).await;
+        timing.finish(&result);
+        result
+    })
 }
 
 async fn commit_conversation_inner(
     store: &MongoSandboxStore,
-    mutation: AgentConversationMutation,
+    mutation: &AgentConversationMutation,
+    timing: &mut Timing<'_>,
 ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
     let conversation = &mutation.agent.conversation;
     let writer = if mutation
@@ -150,13 +158,19 @@ async fn commit_conversation_inner(
     };
     ensure_append_batch_size(mutation.agent_logs.len())?;
     store.prepare_fleet_log(&mutation.agent.id).await;
+    timing.enter(Stage::AgentWrites);
     let _writer = store.agent_writes.lock(&mutation.agent.id).await;
-    let _platform = store.conversation_platform_guard(&mutation).await;
-    let adoption = scoped::adoption::prepare_boxed(store, &mutation, None).await?;
+    timing.enter(Stage::PlatformGuard);
+    let _platform = store.conversation_platform_guard(mutation).await;
+    timing.enter(Stage::Adoption);
+    let adoption = scoped::adoption::prepare_boxed(store, mutation, None).await?;
+    timing.enter(Stage::MemberAdmission);
     let member = store.admitted_owner_member(&mutation.agent.id);
     let mut last_transient = None;
     for attempt in 0..TRANSACTION_ATTEMPTS {
+        timing.enter(Stage::Backoff);
         contention::backoff(attempt).await;
+        timing.enter(Stage::MemberAdmission);
         let (mut session, admission) = match store
             .open_admitted_session(member.as_deref(), store_deadline(), "agent_conversation")
             .await
@@ -168,26 +182,33 @@ async fn commit_conversation_inner(
                 ))
             }
             Err(AdmittedOpenError::Driver(error)) if is_transient(&error) => {
+                timing.driver_error(&error);
                 last_transient = Some(error.to_string());
                 continue;
             }
             Err(AdmittedOpenError::Driver(error)) => {
+                timing.driver_error(&error);
                 return Err(SandboxStoreError::Unavailable(error.to_string()));
             }
         };
+        timing.enter(Stage::Transaction);
         let step = run_admitted(admission, || async {
             let mut scope = match TransactionScope::start(&mut session).await {
                 Ok(scope) => scope,
                 Err(error) if is_transient(&error) => {
+                    timing.driver_error(&error);
                     last_transient = Some(error.to_string());
                     return Ok(None);
                 }
-                Err(error) => return Err(SandboxStoreError::Unavailable(error.to_string())),
+                Err(error) => {
+                    timing.driver_error(&error);
+                    return Err(SandboxStoreError::Unavailable(error.to_string()));
+                }
             };
             let applied = scoped::adoption::apply_boxed(
                 scoped::PublicationSource::Conversation,
                 store,
-                &mutation,
+                mutation,
                 None,
                 None,
                 adoption.as_ref(),
@@ -202,6 +223,7 @@ async fn commit_conversation_inner(
                     return Err(error);
                 }
                 Err(ApplyError::Driver(error)) if is_transient(&error) => {
+                    timing.driver_error(&error);
                     let _ = session.abort_guarded().await;
                     if crate::store::driver_code(&error) == Some(112) {
                         let operation = match mutation.agent_logs.as_slice() {
@@ -236,21 +258,25 @@ async fn commit_conversation_inner(
                     return Ok(None);
                 }
                 Err(ApplyError::Driver(error)) => {
+                    timing.driver_error(&error);
                     let _ = session.abort_guarded().await;
                     return Err(SandboxStoreError::Unavailable(error.to_string()));
                 }
             };
-            admission::require_current(&mutation, &mut session).await?;
+            admission::require_current(mutation, &mut session).await?;
             match commit_transaction(&mut session).await {
                 CommitOutcome::Committed => Ok(Some(Ok(receipt))),
                 CommitOutcome::Retry(error) => {
+                    timing.driver_error(&error);
                     last_transient = Some(error.to_string());
                     Ok(None)
                 }
                 CommitOutcome::Unknown(error) => {
+                    timing.driver_error(&error);
                     Ok(Some(Err((receipt, session.operation_time(), error))))
                 }
                 CommitOutcome::Failed(error) => {
+                    timing.driver_error(&error);
                     Err(SandboxStoreError::Unavailable(error.to_string()))
                 }
             }
@@ -270,6 +296,7 @@ async fn commit_conversation_inner(
                 return Ok(receipt.logs);
             }
             Some(Err((receipt, op_time, error))) => {
+                timing.enter(Stage::Reconciliation);
                 let snapshot_time = op_time.ok_or_else(|| {
                     SandboxStoreError::Unavailable(format!(
                         "agent conversation commit remained unknown without an operation time: {error}"
