@@ -337,8 +337,16 @@ impl MongoSandboxStore {
             Completion::Committed(_) => Ok(TransitionOutcome::Applied),
             Completion::Unknown {
                 write: (settled, finality, stopped),
-                ..
+                operation_time,
+                error,
             } => {
+                let at = operation_time.ok_or_else(|| scoped_unavailable(error))?;
+                let mut session = self
+                    .client
+                    .start_session()
+                    .await
+                    .map_err(scoped_unavailable)?;
+                session.advance_operation_time(at);
                 let row = self
                     .agents
                     .find_one(doc! {
@@ -351,6 +359,10 @@ impl MongoSandboxStore {
                         "agent_stop_finality": finality,
                     })
                     .read_concern(mongodb::options::ReadConcern::majority())
+                    .max_time(std::time::Duration::from_millis(
+                        layer2_core::agent_ownership::STORE_DEADLINE_MS,
+                    ))
+                    .session(&mut session)
                     .await
                     .map_err(scoped_unavailable)?;
                 let recorded = row

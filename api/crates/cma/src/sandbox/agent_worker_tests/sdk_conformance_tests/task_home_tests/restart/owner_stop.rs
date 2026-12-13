@@ -80,6 +80,27 @@ async fn exercise_owner_stop_restart(
     let name = format!("cma_owner_stop_restart_{}", uuid::Uuid::new_v4().simple());
     let mut options = mongodb::options::ClientOptions::parse(uri).await.unwrap();
     options.app_name = Some(name.clone());
+    let causal_stop_read = Arc::new(AtomicBool::new(false));
+    if matches!(scheduler_fault, Some(scheduler::Fault::LostCommitReply)) {
+        use mongodb::event::{command::CommandEvent, EventHandler};
+        let observed = causal_stop_read.clone();
+        options.command_event_handler = Some(EventHandler::callback(move |event| {
+            if let CommandEvent::Started(event) = event {
+                if event.command_name == "find"
+                    && event
+                        .command
+                        .get_document("filter")
+                        .is_ok_and(|filter| filter.contains_key("agent_stop_finality"))
+                    && event.command.get_document("readConcern").is_ok_and(|read| {
+                        read.get_str("level").ok() == Some("majority")
+                            && read.get_timestamp("afterClusterTime").is_ok()
+                    })
+                {
+                    observed.store(true, Ordering::SeqCst);
+                }
+            }
+        }));
+    }
     let client = mongodb::Client::with_options(options).unwrap();
     let database = client.database(&name);
     crate::store::MongoOperationStore::open_for_test(&client, database.name())
@@ -227,6 +248,12 @@ async fn exercise_owner_stop_restart(
             fault,
         )
         .await;
+        if matches!(fault, scheduler::Fault::LostCommitReply) {
+            assert!(
+                causal_stop_read.load(Ordering::SeqCst),
+                "lost Stop commit requires a causal majority read"
+            );
+        }
         runtime_boundary.assert_restarted(&harness.runtime, &sandbox, &working, &worktree.path);
         // Confirm the durable interruption is published once after scheduler recovery.
         let history = store.agent_log(&agent.id, 0, 100).await.unwrap();
