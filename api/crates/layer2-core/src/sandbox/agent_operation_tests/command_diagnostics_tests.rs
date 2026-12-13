@@ -61,6 +61,36 @@ async fn interrupt_measurements_accumulate_only_completed_stages_before_one_repo
 }
 
 #[tokio::test]
+async fn only_unbound_claimed_interrupts_report_at_warning_level() {
+    let logs = Logs::default();
+    let subscriber = tracing_subscriber::fmt()
+        .json()
+        .with_max_level(tracing::Level::WARN)
+        .with_writer(logs.clone())
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let claim = CommandClaim {
+        agent_id: crate::AgentId("agt_fixture".into()),
+        command_id: crate::ids::AgentCommandId("cmd_fixture".into()),
+        holder: "private-worker".into(),
+        fence: 1,
+    };
+    for result in [Ok(()), Err("private-conflict")] {
+        let mut timing = InterruptTiming::new(Some(&claim));
+        assert_eq!(timing.bind(async { result }).await, result);
+        assert!(logs.0.lock().unwrap().is_empty());
+    }
+    drop(InterruptTiming::new(None));
+    let output = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+    assert!(!output.contains("private"));
+    let report: serde_json::Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(report["level"], "WARN");
+    assert_eq!(report["fields"]["command_id"], "cmd_fixture");
+    assert_eq!(report["fields"]["bind_attempts"], 1);
+    assert_eq!(report["fields"]["bound"], false);
+}
+
+#[tokio::test]
 async fn claimed_interrupt_logs_once_after_cancel_without_ambient_input() {
     use super::super::ledger_tests::reservation;
     use layer3_adapter::ConversationInput;

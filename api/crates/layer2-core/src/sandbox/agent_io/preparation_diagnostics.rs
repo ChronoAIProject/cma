@@ -21,11 +21,7 @@ pub(in crate::sandbox) struct InterruptTiming<'a> {
 impl<'a> InterruptTiming<'a> {
     pub(in crate::sandbox) fn new(claim: Option<&'a super::CommandClaim>) -> Self {
         Self {
-            command: claim
-                .filter(
-                    |_| tracing::enabled!(target: INTERRUPT_TIMING_TARGET, tracing::Level::DEBUG),
-                )
-                .map(|claim| &claim.command_id),
+            command: claim.map(|claim| &claim.command_id),
             ..Self::default()
         }
     }
@@ -57,11 +53,20 @@ impl<'a> InterruptTiming<'a> {
 impl Drop for InterruptTiming<'_> {
     fn drop(&mut self) {
         if let Some(id) = self.command {
-            tracing::debug!(target: INTERRUPT_TIMING_TARGET, parent: None,
-                event = "interrupt_timing", command_id = %format_args!("{:.128}", id.as_str()),
-                runtime_lookup_us = self.runtime_lookup_us, dispatch_bind_us = self.dispatch_bind_us,
-                bind_attempts = self.bind_attempts, bound = self.bound,
-                "Measured completed interrupt operations");
+            macro_rules! report {
+                ($level:expr) => {
+                    tracing::event!(target: INTERRUPT_TIMING_TARGET, parent: None, $level,
+                        event = "interrupt_timing", command_id = %format_args!("{:.128}", id.as_str()),
+                        runtime_lookup_us = self.runtime_lookup_us, dispatch_bind_us = self.dispatch_bind_us,
+                        bind_attempts = self.bind_attempts, bound = self.bound,
+                        "Measured completed interrupt operations");
+                };
+            }
+            if self.bound {
+                report!(tracing::Level::DEBUG);
+            } else {
+                report!(tracing::Level::WARN);
+            }
         }
     }
 }
