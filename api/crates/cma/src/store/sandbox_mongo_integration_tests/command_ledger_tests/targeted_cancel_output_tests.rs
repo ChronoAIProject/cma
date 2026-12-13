@@ -107,6 +107,9 @@ async fn paired_interrupt_crosses_usage_only_from_the_post_withdrawal_revision()
             .await
             .unwrap(),
     );
+    let mut other = live_request(&agent, &parent, "other");
+    other.queue_capacity = 8;
+    let retained = record(store.reserve_command(other).await.unwrap());
     let mut command = control.command.clone();
     command.key_sha256 = command_key_digest("withdraw").unwrap();
     command.envelope.command_id = layer2_core::ids::AgentCommandId::generate();
@@ -192,6 +195,13 @@ async fn paired_interrupt_crosses_usage_only_from_the_post_withdrawal_revision()
         accepted
     );
     assert_eq!(snapshot(&store).await[2].len(), before[2].len() + 2);
+    assert_eq!(
+        store
+            .get_command(&retained.receipt.envelope.command_id)
+            .await
+            .unwrap(),
+        Some(retained)
+    );
     client.database(&name).drop().await.unwrap();
 }
 
