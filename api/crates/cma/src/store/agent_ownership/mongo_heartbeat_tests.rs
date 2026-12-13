@@ -182,7 +182,6 @@ impl Fixture {
 async fn slow_member_heartbeat_skips_one_tick_without_renewing_or_yielding_the_agent() {
     let fixture = Fixture::new().await;
     let original = fixture.lease().await.unwrap();
-    // The blocked update still commits after the bounded call has ended.
     fixture
         .arm(
             doc! {"times": 1_i32}.into(),
@@ -198,7 +197,7 @@ async fn slow_member_heartbeat_skips_one_tick_without_renewing_or_yielding_the_a
     let ready = fixture.faulted.is_ready();
     let failed = *fixture.faulted.failure_signal().borrow();
     let current = fixture.owner.is_current();
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    // The next scheduled tick is already due after the bounded heartbeat.
     fixture.disarm().await;
     let recovered = fixture.faulted.maintain().await;
     let renewed = fixture.lease().await;
