@@ -92,6 +92,33 @@ it('retains admitted input when discovery omits it without outcome evidence', ()
   ).toEqual([message('b', true)]);
 });
 
+it('keeps status refresh available when a queued message disappears and its read fails', () => {
+  const outcomes = [{ ...row('b'), kind: 'unknown' as const, terminal: false }];
+  const result = queuePresentation(active('a'), [message('b', true)], { ...queue([]), outcomes });
+  expect(result.outcomes).toEqual(outcomes);
+  expect(result.messages).toEqual([]);
+});
+
+it.each(['unknown', 'waiting', 'starting', 'running', 'completed'] as const)(
+  'preserves an accepted queue entry when %s cannot replace its original text',
+  (kind) => {
+    const next = message('b', true);
+    const result = queuePresentation(active('a'), [next], {
+      ...queue([]),
+      outcomes: [
+        {
+          ...row('b'),
+          input: kind === 'unknown' ? undefined : next.content,
+          kind,
+          terminal: kind === 'completed',
+        },
+      ],
+    });
+    expect(result.messages).toEqual([next]);
+    expect(result.outcomes).toEqual([]);
+  },
+);
+
 it.each(['unknown', 'waiting', 'starting', 'running', 'completed'] as const)(
   'keeps an accepted message while its command is %s and the durable frame has not arrived',
   (kind) => {
