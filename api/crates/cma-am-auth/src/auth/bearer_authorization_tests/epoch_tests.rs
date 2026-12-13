@@ -36,6 +36,34 @@ async fn unrelated_sign_in_does_not_revoke_a_pending_bearer_read() {
 }
 
 #[tokio::test]
+async fn fresh_sign_in_does_not_join_an_invalidated_bearer_check() {
+    let f = Fixture::new().await;
+    sign_in(&f.auth, "fixture-owner", "fixture-access")
+        .await
+        .unwrap();
+    let gate = f.block().await;
+    let prior = f.verify("fixture-access");
+    f.arrived(1).await;
+    sign_in(&f.auth, "fixture-owner", "fixture-access")
+        .await
+        .unwrap();
+    *f.control.gate.write().await = None;
+    let fresh = f.verify("fixture-access");
+    let result = tokio::time::timeout(Duration::from_secs(1), fresh).await;
+    gate.release.add_permits(1);
+    assert!(matches!(
+        prior.await.unwrap(),
+        Err(ProviderVerificationError::Unavailable(_))
+    ));
+    assert!(result
+        .expect("fresh sign-in waits for the old check")
+        .unwrap()
+        .is_ok());
+    assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
 async fn sign_in_fences_prior_and_incoming_credentials() {
     for (old, new) in [
         ("fixture-access", "replacement"),

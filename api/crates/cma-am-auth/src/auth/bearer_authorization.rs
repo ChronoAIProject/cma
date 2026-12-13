@@ -23,6 +23,16 @@ pub(super) enum BearerUse {
     Profile,
 }
 
+impl BearerUse {
+    fn key(self, credential: &str) -> SecretDigest {
+        let domain = match self {
+            Self::Profile => "independent-bearer-profile-verification",
+            Self::Inventory | Self::Request => "independent-bearer-verification",
+        };
+        SecretDigest::identify(domain, credential)
+    }
+}
+
 #[derive(Default)]
 struct VerificationFlight {
     result: OnceCell<Result<Arc<VerifiedSubject>, VerificationFailure>>,
@@ -35,6 +45,21 @@ pub(super) struct VerificationFlights {
     entries: std::sync::Mutex<HashMap<SecretDigest, Weak<VerificationFlight>>>,
     #[cfg(test)]
     entries: tokio::sync::Mutex<HashMap<SecretDigest, Weak<VerificationFlight>>>,
+}
+
+impl VerificationFlights {
+    // After sign-in a caller must not join a check fenced by the old login.
+    // Callers already holding it still observe that check's original result.
+    pub(super) async fn detach(&self, credential: &str) {
+        let keys = [BearerUse::Request, BearerUse::Profile].map(|usage| usage.key(credential));
+        #[cfg(not(test))]
+        let mut entries = self.entries.lock().expect("bearer verification flights");
+        #[cfg(test)]
+        let mut entries = self.entries.lock().await;
+        for key in keys {
+            entries.remove(&key);
+        }
+    }
 }
 
 fn acquire_flight(
@@ -166,12 +191,7 @@ async fn verify_optional_metadata(
     timeout: Duration,
     usage: BearerUse,
 ) -> Result<Arc<VerifiedSubject>, VerificationFailure> {
-    let domain = if usage == BearerUse::Profile {
-        "independent-bearer-profile-verification"
-    } else {
-        "independent-bearer-verification"
-    };
-    let key = SecretDigest::identify(domain, credential);
+    let key = usage.key(credential);
     #[cfg(not(test))]
     let flight = auth.bearer_verifications.acquire(&key);
     #[cfg(test)]

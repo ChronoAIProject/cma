@@ -24,6 +24,9 @@ impl AuthState {
                     if self.publish_sign_in(SignInSubject::Unfenced, next).await? {
                         // A legacy replacement cannot identify the prior token.
                         self.identity_store.clear();
+                        self.bearer_verifications
+                            .detach(tokens.access_token.expose())
+                            .await;
                         return Ok(());
                     }
                     return Err(error);
@@ -49,6 +52,9 @@ impl AuthState {
             if replaced {
                 self.identity_store
                     .invalidate_token(tokens.access_token.expose());
+                self.bearer_verifications
+                    .detach(tokens.access_token.expose())
+                    .await;
                 return Ok(());
             }
         }
