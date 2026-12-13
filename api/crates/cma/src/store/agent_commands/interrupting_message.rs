@@ -136,5 +136,9 @@ async fn apply(
         | (true, CommandReservationResult::Existing(message)) => message,
         _ => return Err(CommandLedgerError::IdempotencyConflict.into()),
     };
-    Ok(request.replay(control, *message)?)
+    let pair = request.replay(control, *message)?;
+    if !existing {
+        targeted_control::require_live_cancel(&pair.control.record)?;
+    }
+    Ok(pair)
 }

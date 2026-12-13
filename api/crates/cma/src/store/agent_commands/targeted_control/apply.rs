@@ -180,7 +180,7 @@ pub(super) async fn apply(
                     .ok_or(CommandLedgerError::Invalid)?,
             );
         }
-        Some(command.queue_deadline.clone())
+        Some(command.queue_deadline.as_str())
     } else {
         None
     };
@@ -227,6 +227,9 @@ pub(super) async fn apply(
             "sidecar",
             CommandLedgerError::Conflict.into(),
         ));
+    }
+    if cancel_deadline.is_some() {
+        super::require_live_cancel(&result.record)?;
     }
     Ok((
         TargetedControlInspection::Existing(Box::new(result)),

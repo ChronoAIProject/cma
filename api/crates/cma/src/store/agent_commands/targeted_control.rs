@@ -23,6 +23,15 @@ mod settlement;
 #[cfg(test)]
 pub(in crate::store) use settlement::TurnInterruptPublication;
 
+/// Check the actual capped deadline after the last fresh write. An already
+/// committed receipt is recoverable regardless of how long ago it expired.
+pub(super) fn require_live_cancel(record: &AdmittedAgentCommand) -> Result<(), CommandLedgerError> {
+    if record.queue_expired(&layer2_core::now_rfc3339()) {
+        return Err(CommandLedgerError::Conflict);
+    }
+    Ok(())
+}
+
 pub(super) struct TurnCancelAuthority<'a> {
     operation_key: &'a str,
     runtime_generation: u64,

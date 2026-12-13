@@ -176,7 +176,16 @@ async fn contended(case: Case, inspect: bool) {
         if case == Case::Persistent {
             assert!(started.elapsed() >= Duration::from_secs(4));
             assert!(started.elapsed() < Duration::from_secs(9));
-            let accepted = store.reserve_targeted_control(retry).await.unwrap();
+            let after_contention = snapshot(&store).await;
+            assert_eq!(
+                store.reserve_targeted_control(retry.clone()).await,
+                Err(CommandLedgerError::Conflict)
+            );
+            assert_eq!(snapshot(&store).await, after_contention);
+            // A new API call keeps the key and exact target with a fresh admission.
+            let mut next = retry;
+            next.command.admitted_at = layer2_core::now_rfc3339();
+            let accepted = store.reserve_targeted_control(next).await.unwrap();
             assert_eq!(accepted.record.receipt.agent_order, 2);
             assert_eq!(
                 store
