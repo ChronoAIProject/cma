@@ -7,6 +7,7 @@ import { AGENT_DETAIL, agentClient } from '../test/agent';
 import { sandboxFixture } from '../test/hierarchy';
 import { AgentSurface } from './AgentSurface';
 import { useAgentController } from './controller';
+import { useAgentDraft } from './draft';
 import { accessRequests } from './accessRequests';
 import { binding, cursor, harness, incarnation, json, page } from './transport/controller.fixture';
 
@@ -188,6 +189,7 @@ it.each([
       ...transport.client,
       readAgentSettings: async () => {
         if (!update.mock.calls.length) return settings;
+        if (result === 'leave') return next;
         checks++;
         if (result === 'stale read' && checks > 1) return { ...next, pending: false };
         if (result === 'pending') return { ...next, pending: true };
@@ -199,6 +201,7 @@ it.each([
       updateAgentSettings: update,
     };
     function Agent() {
+      const draft = useAgentDraft(client, 'alice', 'agt_1');
       const controller = useAgentController(client, 'agt_1', {
         viewerId: 'alice',
         authorizedLineage: loadingHistory
@@ -214,6 +217,7 @@ it.each([
           <AgentSurface
             agentId="agt_1"
             viewerId="alice"
+            draft={draft}
             controller={controller}
             onNavigate={() => undefined}
           />
@@ -317,20 +321,43 @@ it.each([
       expect(JSON.parse(String(transport.post.mock.calls[0]![0]?.body)).input).toBe(
         'Use my selected model',
       );
+    } else if (result === 'leave') {
+      render(<Agent />);
+      const restored = await screen.findByRole('textbox', { name: 'Message' });
+      await waitFor(() => expect(restored).toHaveValue('Use my selected model'));
+      expect(
+        screen.queryByText('Use my selected model', { selector: ':not(textarea)' }),
+      ).toBeNull();
+      const send = screen.getByRole('button', { name: sendLabel });
+      await waitFor(() => expect(send).toBeEnabled());
+      expect(transport.post).not.toHaveBeenCalled();
+      await user.click(send);
+      expect(restored).toHaveValue('Use my selected model');
+      expect(transport.post).not.toHaveBeenCalled();
+      expect(update).toHaveBeenCalledOnce();
+      update.mockResolvedValueOnce(next);
+      await user.click(screen.getByRole('button', { name: 'Retry settings update' }));
+      await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
+      expect(update.mock.calls[1]![2].idempotencyKey).toBe(update.mock.calls[0]![2].idempotencyKey);
+      expect(update.mock.calls[1]![1]).toEqual(next);
+      expect(transport.post).not.toHaveBeenCalled();
+      await user.click(screen.getByRole('button', { name: sendLabel }));
+      await waitFor(() => expect(transport.post).toHaveBeenCalledOnce());
+      expect(JSON.parse(String(transport.post.mock.calls[0]![0]?.body)).input).toBe(
+        'Use my selected model',
+      );
     } else {
-      if (result !== 'leave') {
-        expect(await screen.findByRole('alert')).toHaveTextContent(/confirm/i);
-        expect(screen.queryByText(/This update is not yet confirmed/)).toBeNull();
-        if (!queued)
-          expect(screen.getByRole('button', { name: 'Retry settings update' })).toBeEnabled();
-        await waitFor(() => expect(field).toHaveValue('Use my selected model'));
-        expect(
-          screen.queryByText('Use my selected model', { selector: ':not(textarea)' }),
-        ).toBeNull();
-        await user.click(screen.getByRole('button', { name: sendLabel }));
-        await waitFor(() => expect(field).toHaveValue('Use my selected model'));
-        expect(update).toHaveBeenCalledOnce();
-      }
+      expect(await screen.findByRole('alert')).toHaveTextContent(/confirm/i);
+      expect(screen.queryByText(/This update is not yet confirmed/)).toBeNull();
+      if (!queued)
+        expect(screen.getByRole('button', { name: 'Retry settings update' })).toBeEnabled();
+      await waitFor(() => expect(field).toHaveValue('Use my selected model'));
+      expect(
+        screen.queryByText('Use my selected model', { selector: ':not(textarea)' }),
+      ).toBeNull();
+      await user.click(screen.getByRole('button', { name: sendLabel }));
+      await waitFor(() => expect(field).toHaveValue('Use my selected model'));
+      expect(update).toHaveBeenCalledOnce();
       expect(transport.post).not.toHaveBeenCalled();
     }
     if (live) {
