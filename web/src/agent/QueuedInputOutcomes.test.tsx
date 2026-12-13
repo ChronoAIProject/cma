@@ -45,7 +45,19 @@ it('keeps the blocking error visible alongside a cancellation', () => {
   expect(screen.getByText(queuedOutcomeText.setup)).toBeVisible();
 });
 
-it.each(['unknown', 'review', 'expired', 'failed', 'uncertain', 'access', 'setup'] as const)(
+it('keeps an unidentified failure actionable without a duplicate heading or a resend button', () => {
+  const { container } = render(
+    <QueuedInputOutcomes items={[outcome('failed')]} onRefresh={vi.fn()} />,
+  );
+  const message = screen.getByRole('article', { name: 'Previously submitted message' });
+  expect(message).toHaveTextContent('Message failed. Check the chat before retrying.');
+  expect(screen.queryByText('Previously submitted message')).not.toBeInTheDocument();
+  expect(container).not.toHaveTextContent('private-command-id');
+  expect(container).not.toHaveTextContent('private-response-id');
+  expect(screen.queryByRole('button')).not.toBeInTheDocument();
+});
+
+it.each(['unknown', 'review', 'expired', 'uncertain', 'access', 'setup'] as const)(
   'renders safe %s wording without identifiers or write actions',
   (kind) => {
     const refresh = vi.fn();

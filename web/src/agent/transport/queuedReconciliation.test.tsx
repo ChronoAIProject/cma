@@ -144,7 +144,7 @@ it('withdraws a restored send failure only after the same input has a durable fi
   }
   const view = render(<View messages={[]} />);
   await advance();
-  expect(screen.getByText('Previously submitted message')).toBeVisible();
+  expect(screen.getByRole('article', { name: 'Previously submitted message' })).toBeVisible();
   view.rerender(<View messages={[delivered]} turnOutcomes={{ '1': 'failed' }} />);
   expect(screen.getByText(/Message failed/)).toBeVisible();
   for (const messages of [
