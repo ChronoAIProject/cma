@@ -1,5 +1,5 @@
 import { createRoot } from 'react-dom/client';
-import { ContextRing } from '../../src/agent/ContextRing';
+import { ComposerUsage } from '../../src/agent/ComposerUsage';
 import { QuickMessages } from '../../src/agent/QuickMessages';
 import '../../src/styles/tokens.css';
 import '../../src/styles/base.css';
@@ -7,7 +7,7 @@ import '../../src/agent/Agent.css';
 
 createRoot(document.getElementById('tooltip-fixture')!).render(
   <>
-    <ContextRing
+    <ComposerUsage
       usage={{
         agentId: 'fixture',
         throughSeq: 1,
