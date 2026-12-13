@@ -2,7 +2,33 @@ use super::*;
 use std::time::Duration;
 
 #[tokio::test(start_paused = true)]
-async fn uncontested_renewals_do_not_consume_the_next_heartbeat_turn() {
+async fn local_heartbeat_progresses_behind_a_busy_member_but_not_an_unsettled_heartbeat() {
+    let gate = MemberAdmission::new("member".into());
+    let now = Instant::now();
+    let deadline = now + Duration::from_secs(2);
+    let busy = gate
+        .admit_member("member", deadline, "publish_connection")
+        .await
+        .unwrap();
+    let first = gate
+        .admit_member("member", deadline, "heartbeat")
+        .await
+        .unwrap();
+    assert_eq!(Instant::now(), now);
+    let next = gate.admit_member("member", deadline, "heartbeat");
+    let normal = gate.admit_member("member", deadline, "release");
+    tokio::pin!(next, normal);
+    assert!(futures_util::poll!(&mut next).is_pending());
+    assert!(futures_util::poll!(&mut normal).is_pending());
+    drop(first);
+    drop(next.await.unwrap());
+    assert!(futures_util::poll!(&mut normal).is_pending());
+    drop(busy);
+    assert!(normal.await.is_ok());
+}
+
+#[tokio::test(start_paused = true)]
+async fn uncontested_renewals_do_not_consume_the_next_drain_turn() {
     let admission = MemberAdmission::new("member".into());
     let deadline = Instant::now() + Duration::from_secs(2);
     drop(
@@ -16,30 +42,30 @@ async fn uncontested_renewals_do_not_consume_the_next_heartbeat_turn() {
         .await
         .unwrap();
     let normal = admission.admit_member("member", deadline, "start_agent");
-    let heartbeat = admission.admit_member(
+    let drain = admission.admit_member(
         "member",
         Instant::now() + Duration::from_millis(500),
-        "heartbeat",
+        "drain",
     );
-    tokio::pin!(normal, heartbeat);
+    tokio::pin!(normal, drain);
     assert!(futures_util::poll!(&mut normal).is_pending());
-    assert!(futures_util::poll!(&mut heartbeat).is_pending());
+    assert!(futures_util::poll!(&mut drain).is_pending());
     drop(held);
     assert!(futures_util::poll!(&mut normal).is_pending());
-    drop(heartbeat.await.unwrap());
+    drop(drain.await.unwrap());
     assert!(normal.await.is_ok());
 }
 
 #[tokio::test(start_paused = true)]
-async fn overdue_heartbeat_cannot_block_a_live_renewal_before_its_timeout_is_polled() {
+async fn overdue_drain_cannot_block_a_live_renewal_before_its_timeout_is_polled() {
     let gate = MemberAdmission::new("member".into());
     let now = Instant::now();
     let deadline = now + Duration::from_secs(2);
     let held = gate.acquire_for("member", deadline, false).await.unwrap();
-    let heartbeat = gate.admit_member("member", now + Duration::from_millis(100), "heartbeat");
+    let drain = gate.admit_member("member", now + Duration::from_millis(100), "drain");
     let renewal = gate.admit_member("member", deadline, "renew");
-    tokio::pin!(heartbeat, renewal);
-    assert!(futures_util::poll!(&mut heartbeat).is_pending());
+    tokio::pin!(drain, renewal);
+    assert!(futures_util::poll!(&mut drain).is_pending());
     assert!(futures_util::poll!(&mut renewal).is_pending());
     tokio::time::advance(Duration::from_millis(100)).await;
     drop(held);
@@ -47,7 +73,7 @@ async fn overdue_heartbeat_cannot_block_a_live_renewal_before_its_timeout_is_pol
         futures_util::poll!(&mut renewal),
         std::task::Poll::Ready(Ok(_))
     ));
-    assert!(heartbeat.await.is_err());
+    assert!(drain.await.is_err());
 }
 
 #[tokio::test(start_paused = true)]
@@ -57,7 +83,7 @@ async fn an_expired_normal_cannot_block_a_live_normal_or_take_a_fairness_turn() 
         let now = Instant::now();
         let deadline = now + Duration::from_secs(2);
         drop(
-            gate.admit_member("member", deadline, "heartbeat")
+            gate.admit_member("member", deadline, "drain")
                 .await
                 .unwrap(),
         );
@@ -89,7 +115,7 @@ async fn an_unpolled_expiry_cannot_mask_the_next_timeout_wakeup() {
     let now = Instant::now();
     let deadline = now + Duration::from_secs(2);
     let held = gate.acquire_for("member", deadline, false).await.unwrap();
-    let stale = gate.admit_member("member", now + Duration::from_millis(100), "heartbeat");
+    let stale = gate.admit_member("member", now + Duration::from_millis(100), "drain");
     let second = gate.admit_member("member", now + Duration::from_millis(300), "renew_batch");
     tokio::pin!(stale, second);
     assert!(futures_util::poll!(&mut stale).is_pending());
@@ -129,7 +155,7 @@ async fn maintenance_uses_earliest_deadline_then_arrival_while_normals_keep_thei
     let urgent = gate.admit_member(
         "member",
         Instant::now() + Duration::from_millis(500),
-        "heartbeat",
+        "drain",
     );
     let normal = gate.admit_member("member", deadline, "release");
     tokio::pin!(first, later, urgent, normal);
@@ -226,7 +252,7 @@ async fn overlapping_renewals_cannot_starve_queued_normal_waiters() {
     let release = admission.admit_member("member-a", deadline, "release");
     let renew_1 = admission.admit_member("member-a", deadline, "renew");
     let renew_2 = admission.admit_member("member-a", deadline, "renew_batch");
-    let renew_3 = admission.admit_member("member-a", deadline, "heartbeat");
+    let renew_3 = admission.admit_member("member-a", deadline, "renew_lifecycle");
     tokio::pin!(start_agent, release, renew_1, renew_2, renew_3);
     assert!(futures_util::poll!(&mut start_agent).is_pending());
     assert!(futures_util::poll!(&mut release).is_pending());

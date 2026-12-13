@@ -110,6 +110,7 @@ impl MemberQueue {
 
 pub(crate) struct MemberAdmission {
     member: String,
+    heartbeat: Arc<MemberQueue>,
     lanes: Mutex<BTreeMap<String, Arc<MemberQueue>>>,
 }
 
@@ -121,6 +122,7 @@ impl MemberAdmission {
         }
         Self {
             member,
+            heartbeat: Arc::new(MemberQueue::new()),
             lanes: Mutex::new(lanes),
         }
     }
@@ -151,6 +153,7 @@ impl MemberAdmission {
         self.acquire_for(&self.member, deadline, maintenance).await
     }
 
+    #[cfg(test)]
     async fn acquire_for(
         &self,
         member: &str,
@@ -169,8 +172,17 @@ impl MemberAdmission {
     ) -> Result<MemberPermit, tokio::time::error::Elapsed> {
         let started = Instant::now();
         let mut timing = AdmissionTiming::start(member, operation, started, deadline);
-        let maintenance = is_priority_operation(operation);
-        let mut permit = self.acquire_for(member, deadline, maintenance).await;
+        // Only the local heartbeat is a standalone, conditional lease extension.
+        // It must wait for its own ambiguous writes, never for a business permit.
+        // MongoDB still fences it against concurrent drain or expiry on the row.
+        let queue = if operation == "heartbeat" && member == self.member {
+            Arc::clone(&self.heartbeat)
+        } else {
+            self.lane(member)
+        };
+        let mut permit = queue
+            .acquire(member, deadline, is_priority_operation(operation))
+            .await;
         if let Ok(permit) = &mut permit {
             if let Some(timing) = &mut timing {
                 timing.acquired(Instant::now());

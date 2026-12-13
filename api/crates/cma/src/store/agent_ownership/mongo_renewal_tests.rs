@@ -134,7 +134,7 @@ async fn cancelled_admitted_attempt_keeps_its_slot_through_cleanup() {
         _ = &mut transaction => panic!("the transaction should still be open"),
     }
     drop(transaction);
-    let next = store.admit_member_write(MEMBER, deadline, "heartbeat");
+    let next = store.admit_member_write(MEMBER, deadline, "renew");
     tokio::pin!(next);
     assert!(
         futures_util::poll!(&mut next).is_pending(),

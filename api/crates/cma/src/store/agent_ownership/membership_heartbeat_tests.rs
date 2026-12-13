@@ -268,21 +268,45 @@ async fn ambiguous_heartbeat_reply_and_dropped_write_both_end_the_guarded_sessio
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI"]
-async fn exhausted_queue_budget_dispatches_nothing_and_late_confirmation_is_unavailable() {
+async fn local_heartbeat_confirms_while_a_business_permit_is_still_held() {
     let fixture = Fixture::new().await;
-    let permit = fixture
+    let busy = fixture
         .store
         .admit_member_write(
             MEMBER,
-            Instant::now() + Duration::from_secs(1),
+            Instant::now() + Duration::from_secs(2),
             "publish_connection",
         )
         .await
         .unwrap()
         .unwrap();
-    let expired = fixture.heartbeat(80).await;
+    let view = fixture.heartbeat(1200).await.unwrap();
+    let commands = fixture.take_commands();
+    drop(busy);
+    fixture.finish().await;
+
+    assert!(view.members.iter().any(|member| {
+        member.instance_id == MEMBER && !member.draining && member.is_live(view.now_ms)
+    }));
+    assert_eq!(commands.iter().filter(|(name, _)| name == WRITE).count(), 1);
+    assert!(commands.iter().any(|(name, _)| name == "find"));
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI"]
+async fn exhausted_queue_budget_dispatches_nothing_and_late_confirmation_is_unavailable() {
+    let fixture = Fixture::new().await;
+    let permit = fixture
+        .store
+        .admit_member_write(MEMBER, Instant::now() + Duration::from_secs(1), "heartbeat")
+        .await
+        .unwrap()
+        .unwrap();
+    let expired = fixture.heartbeat(550).await;
     let queued_commands = fixture.take_commands();
     drop(permit);
+    fixture.heartbeat(550).await.unwrap();
+    fixture.take_commands();
 
     fixture
         .fault(
