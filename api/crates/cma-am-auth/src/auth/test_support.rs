@@ -61,7 +61,7 @@ impl AuthState {
     }
 
     #[cfg(feature = "test-support")]
-    pub fn fixture_token_epoch(&self, token: &str) -> Option<Arc<()>> {
+    pub fn fixture_token_epoch(&self, token: &str) -> Option<impl Send + Sync + use<>> {
         self.identity_store
             .token_epoch(&self.identity_store.key(token))
     }
