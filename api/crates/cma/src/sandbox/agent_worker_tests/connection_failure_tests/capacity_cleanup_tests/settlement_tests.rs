@@ -1,5 +1,6 @@
 use super::direct_retry_tests::{make_retry_due, pending_stop};
 use super::*;
+use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::agent_worker::ScheduleOutcome;
 use crate::sandbox::agent_worker_tests::connection_recovery_cases::RetainedConnectionFixture;
 use crate::sandbox::agent_worker_tests::ledger_hold_tests::{self as hold, ReceiverEffect};
@@ -19,6 +20,7 @@ async fn full_history_working_reconnect_preserves_dispatched_input_and_active_tu
     let fixture = RetainedConnectionFixture::from_scope(scope);
     let scope = &fixture.scope;
     let h = &scope.harness;
+    h.backend.record_receiver_observations();
     let (agent, command) = pending_startup_command(scope, "capacity-working").await;
     let candidate = scope.candidate(&agent.id).await;
     assert_eq!(scope.run(&candidate).await, ScheduleOutcome::Completed);
@@ -138,6 +140,7 @@ async fn reconnect_case(bytes: bool) {
     let fixture = RetainedConnectionFixture::from_scope(scope);
     let scope = &fixture.scope;
     let h = &scope.harness;
+    h.backend.record_receiver_observations();
     let (agent, command) = pending_startup_command(scope, "capacity-reconnect").await;
     let candidate = scope.candidate(&agent.id).await;
     assert_eq!(scope.run(&candidate).await, ScheduleOutcome::Completed);
@@ -204,8 +207,25 @@ async fn full_history_close_failure_releases_lease_and_retries_original_effect()
     assert_capacity_marker(&h.store, &retry).await;
     assert!(!h.store.has_owner_stop_receipt(&retry).await.unwrap());
     assert!(retry.stopped_at.is_none());
-    assert!(hold::due(&retry).duration_since(SystemTime::now()).unwrap() < Duration::from_secs(60));
-    assert_eq!(scope.run(&candidate).await, ScheduleOutcome::Idle);
+    // A full-log audit may finish after the one-second retry becomes due.
+    let updated = mongodb::bson::DateTime::parse_rfc3339_str(&retry.updated_at)
+        .unwrap()
+        .to_system_time();
+    assert_eq!(hold::due(&retry), updated + Duration::from_secs(1));
+    let snapshot = DispatchRouting::fixture()
+        .snapshot(tokio::time::Instant::now())
+        .unwrap();
+    let early = h
+        .store
+        .due_scoped_agent_controls(
+            &snapshot.work_scope().unwrap(),
+            updated,
+            8,
+            &Default::default(),
+        )
+        .await
+        .unwrap();
+    assert!(early.iter().all(|row| row.id != retry.id));
     make_retry_due(&scope, &full.id).await;
     assert_eq!(scope.run(&candidate).await, ScheduleOutcome::Completed);
     let stopped = h.stored(&full.id).await;
