@@ -83,7 +83,8 @@ export default defineConfig(({ command, mode }) => {
       setupFiles: ['./src/test/setup.ts'],
       coverage: {
         provider: 'v8',
-        // CLAUDE.md and the global engineering rules require >= 80%.
+        // Vitest applies these thresholds when coverage is enabled.
+        // The critical coverage run in scripts/ci-unit.mjs selects its own source files.
         thresholds: { lines: 80, functions: 80, branches: 80, statements: 80 },
         include: ['src/**/*.{ts,tsx}'],
         exclude: ['src/**/*.test.{ts,tsx}', 'src/test/**', 'src/main.tsx'],
