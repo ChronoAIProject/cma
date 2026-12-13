@@ -226,49 +226,72 @@ pub(super) fn worker_with_image(
 }
 
 #[tokio::test]
-async fn lost_allocation_response_restarts_with_the_same_disk_before_install_or_credentials() {
-    let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-    let created = harness.create().await;
-    let now = start_time(&created);
+async fn lost_allocation_response_reuses_the_same_prepared_disk_without_issuing_credentials() {
+    use layer2_core::sandbox::SandboxHome;
+
+    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
     let homes = Homes::new(&harness);
-    homes.lose_response.store(true, Ordering::SeqCst);
-    worker(&harness, homes.clone(), "first")
-        .run_one(&created.id, now)
+    let mut parent = harness.create().await;
+    let mut home = SandboxHome::reserve(&parent.id, home_policy()).unwrap();
+    home.request.scope = homes.allocation_scope();
+    parent.lifecycle.home = Some(Box::new(home.clone()));
+    parent.revision += 1;
+    harness
+        .store
+        .save_sandbox(parent.revision - 1, parent.clone())
         .await
         .unwrap();
-    let interrupted = harness.stored(&created.id).await;
-    assert_eq!(interrupted.status, SandboxStatus::Provisioning);
-    assert!(interrupted
-        .lifecycle
-        .home
-        .as_ref()
-        .unwrap()
-        .receipt
-        .is_none());
-    assert!(harness.actions.snapshot().is_empty());
+    homes.lose_response.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        homes.prepare(&home.request).await,
+        Err(AdapterError::Unavailable(_))
+    ));
+    let interrupted = harness.stored(&parent.id).await;
+    assert_eq!(interrupted, parent);
     let disk = homes.inventory().await.unwrap().pop().unwrap();
-    let restarted = worker(&harness, homes.clone(), "restarted");
-    for _ in 0..5 {
-        restarted
-            .run_one(&created.id, now + Duration::from_secs(31))
-            .await
-            .unwrap();
-    }
-    let active = harness.stored(&created.id).await;
+    let mut restarted = interrupted.lifecycle.home.unwrap();
+    restarted
+        .bind(homes.prepare(&restarted.request).await.unwrap())
+        .unwrap();
+    assert_eq!(restarted.attachment(), Some(disk.clone()));
+    assert_eq!(homes.prepare_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(homes.inventory().await.unwrap(), [disk]);
+    assert!(harness.actions.snapshot().is_empty());
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn lost_allocation_response_restarts_with_the_same_disk_before_install_or_credentials() {
+    let fixture = ColdHomeFixture::new(Vec::new()).await;
+    fixture.homes.lose_response.store(true, Ordering::SeqCst);
+    assert!(fixture.create(&fixture.claim).await.is_err());
+    let interrupted = fixture.parent().await;
+    assert_eq!(interrupted.status, SandboxStatus::Provisioning);
+    assert!(interrupted.lifecycle.home.unwrap().receipt.is_none());
+    assert!(interrupted.runtime.is_none());
+    assert!(!interrupted.credential.delivered);
+    assert!(fixture.harness.actions.snapshot().is_empty());
+    let disk = fixture.homes.inventory().await.unwrap().pop().unwrap();
+
+    // Each create call constructs a fresh worker on the persisted operation.
+    let receipt = fixture.create(&fixture.claim).await.unwrap();
+    let active = fixture.publish(&fixture.claim, receipt).await;
     assert_eq!(active.status, SandboxStatus::Active);
     assert_eq!(
         active.lifecycle.home.unwrap().attachment(),
         Some(disk.clone())
     );
-    assert_eq!(homes.prepare_calls.load(Ordering::SeqCst), 2);
-    assert_eq!(homes.inventory().await.unwrap(), [disk]);
-    let snapshot = harness
+    assert_eq!(fixture.homes.prepare_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(fixture.homes.inventory().await.unwrap(), [disk]);
+    let snapshot = fixture
+        .harness
         .backend
         .snapshot(&RuntimeHandle::new(&active.runtime.unwrap().runtime_id))
         .await
         .unwrap();
     assert_eq!(snapshot.request.volumes.len(), 3);
     assert!(snapshot.credential_delivered);
+    fixture.database.drop().await.unwrap();
 }
 
 #[tokio::test]
