@@ -490,6 +490,13 @@ export function useAgentActions({
         }
         return;
       }
+      const control = v2.journal.readControl();
+      if (
+        control?.commandId === null &&
+        control.body.command.type === 'cancel' &&
+        v2.journal.read()?.state !== 'pending'
+      )
+        actionKindRef.current = 'interrupt';
       if ((await recoverPendingV2Action(v2, controller.signal)) === false) {
         setActionError(
           'The original message is still awaiting confirmation. Check the pending request again.',

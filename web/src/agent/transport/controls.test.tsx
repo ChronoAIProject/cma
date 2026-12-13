@@ -108,15 +108,15 @@ it('retains Stop response when Retry-After is longer than the action budget', as
   unmount();
 });
 
-it.each(['cancel', 'approval'] as const)(
-  'recovers unknown %s on its original response, revision, turn, body and key after reload',
+it.each(['unmatched Stop', 'settled Stop', 'approval'] as const)(
+  'reconciles an unknown %s only against its original response after reload',
   async (kind) => {
     const h = activeHarness();
     h.control.mockRejectedValueOnce(new TypeError('lost receipt'));
     const first = renderHook(() => useAgentController(h.client, 'agt_1'));
     await waitFor(() => expect(first.result.current.inputAvailability.allowed).toBe(true));
     await act(() =>
-      kind === 'cancel'
+      kind !== 'approval'
         ? first.result.current.interrupt()
         : first.result.current.approve('approval_original', 'deny'),
     );
@@ -127,7 +127,11 @@ it.each(['cancel', 'approval'] as const)(
       json(
         page(
           [
-            item(1, { type: 'turn_started', turn_sequence: 1 }, binding),
+            item(
+              1,
+              { type: 'turn_started', turn_sequence: 1 },
+              kind === 'unmatched Stop' ? { ...binding, response_id: 'resp_other' } : binding,
+            ),
             item(2, { type: 'turn_completed', turn_sequence: 1 }),
             item(
               3,
@@ -150,6 +154,17 @@ it.each(['cancel', 'approval'] as const)(
         historyUnavailable: false,
       }),
     );
+    if (kind === 'settled Stop') {
+      expect(second.result.current.pendingControl).toBe(false);
+      expect(second.result.current.actionError).toBeUndefined();
+      expect(h.control).toHaveBeenCalledOnce();
+      expect(second.result.current.state).toMatchObject({
+        conversation: { activeRunId: '3', responseBinding: { responseId: 'resp_new' } },
+      });
+      second.unmount();
+      return;
+    }
+    expect(second.result.current.pendingControl).toBe(true);
     await act(() => second.result.current.recoverPending!());
     expect(h.control).toHaveBeenCalledTimes(2);
     const [originalTarget, original] = h.control.mock.calls[0]!;
@@ -174,6 +189,27 @@ it.each(['cancel', 'approval'] as const)(
     second.unmount();
   },
 );
+
+it.each([401, 403])('preserves an access error (%i) when a Stop target closes', async (status) => {
+  const h = activeHarness();
+  h.control.mockResolvedValueOnce(
+    json(
+      {
+        error: { type: 'invalid_request_error', code: 'denied', message: 'No access', param: null },
+      },
+      status,
+    ),
+  );
+  const view = renderHook(() => useAgentController(h.client, 'agt_1'));
+  await waitFor(() => expect(h.streaming).toBe(true));
+  await act(() => view.result.current.interrupt());
+  const error = view.result.current.actionError;
+  expect(error).toMatch(/sign-in has expired|do not have access/);
+  await act(async () => h.durable(2, { type: 'turn_completed', turn_sequence: 1 }));
+  expect(view.result.current.pendingControl).toBe(false);
+  expect(view.result.current.actionError).toBe(error);
+  view.unmount();
+});
 
 it('re-observes once and retries a stale revision while the same turn is active', async () => {
   const h = activeHarness();
