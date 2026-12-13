@@ -8,6 +8,59 @@ pub(super) enum Cutoff {
     Successor,
     Deferred,
     Parked,
+    Finished,
+    FinishedSuccessor,
+}
+
+impl Cutoff {
+    pub(super) fn finished(self) -> bool {
+        matches!(self, Self::Finished | Self::FinishedSuccessor)
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn normal_completion_closes_late_stop_and_releases_its_replacement() {
+    with_mongo(Scenario::Replacement(Cutoff::Finished)).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn normal_completion_closes_late_stop_without_releasing_a_newer_claim() {
+    with_mongo(Scenario::Replacement(Cutoff::FinishedSuccessor)).await;
+}
+
+pub(super) async fn assert_finished(
+    db: &mongodb::Database,
+    store: &MongoSandboxStore,
+    dispatched: &AdmittedAgentCommand,
+    replacement: &AgentCommandId,
+    successor: Option<CommandLease>,
+) {
+    use layer2_core::sandbox::agent_io::CommandFailureCode;
+    let id = &dispatched.receipt.envelope.command_id;
+    let settled = store.get_command(id).await.unwrap().unwrap();
+    assert_eq!(settled.status, AgentResponseStatus::Failed);
+    assert_eq!(
+        settled.work.failure.as_ref().unwrap().code,
+        CommandFailureCode::TargetTurnChanged
+    );
+    assert_eq!(settled.work.dispatch, dispatched.work.dispatch);
+    assert!(settled.work.lease.is_none());
+    let row = db
+        .collection::<mongodb::bson::Document>("agent_commands")
+        .find_one(doc! {"_id":id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!row.contains_key("turn_cancel_outcome"));
+    assert_eq!(
+        lease(db, &settled.receipt.envelope.agent_id).await,
+        successor
+    );
+    if successor.is_none() {
+        assert_claimable(db, store, &settled, replacement).await;
+    }
 }
 
 pub(super) async fn lease(db: &mongodb::Database, id: &AgentId) -> Option<CommandLease> {

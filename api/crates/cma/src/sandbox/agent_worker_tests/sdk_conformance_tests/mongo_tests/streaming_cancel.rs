@@ -172,12 +172,12 @@ async fn exercise(
 
         replacement::mark(&db, &dispatched, mode).await;
         let before = atomicity::snapshot(&db).await;
-        let successor = if matches!(mode, Cutoff::Successor) {
+        let successor = if matches!(mode, Cutoff::Successor | Cutoff::FinishedSuccessor) {
             Some(replacement::install_successor(&db, &dispatched).await)
         } else {
             None
         };
-        if matches!(mode, Cutoff::Abort | Cutoff::LostAck) {
+        if matches!(mode, Cutoff::Abort | Cutoff::LostAck) || mode.finished() {
             atomicity::record(
                 &db,
                 &harness,
@@ -188,6 +188,28 @@ async fn exercise(
                 &before,
             )
             .await;
+            if mode.finished() {
+                replacement::assert_finished(
+                    &db,
+                    &harness.store,
+                    &dispatched,
+                    &replacement,
+                    successor,
+                )
+                .await;
+                worker.run_one(command_id).await.unwrap();
+                assert_eq!(
+                    harness
+                        .store
+                        .get_command(command_id)
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .status,
+                    AgentResponseStatus::Completed
+                );
+                return;
+            }
         } else {
             probe.release_reply();
         }
