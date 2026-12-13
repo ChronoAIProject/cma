@@ -1,7 +1,7 @@
-import type { CommandOptions, PageOptions, ReadOptions } from '../../api/client';
+import type { PageOptions, ReadOptions } from '../../api/client';
 import type { ProfileReference, ResourcePage } from '../../api/types';
 import type { ProfileKind } from '../../routing/routes';
-import type { ProfileContents, ProfileDocument, ProfileRevision } from '../client';
+import type { ProfileContents, ProfileRevision } from '../client';
 
 export interface MarketplaceSummary {
   readonly kind: ProfileKind;
@@ -49,12 +49,6 @@ export interface MarketplaceClient {
     options?: PageOptions,
   ): Promise<ResourcePage<MarketplaceSummary>>;
   readMarketplace(kind: ProfileKind, id: string, options?: ReadOptions): Promise<MarketplaceEntry>;
-  forkProfile(
-    kind: ProfileKind,
-    id: string,
-    input: { readonly revision: number },
-    options: CommandOptions,
-  ): Promise<ProfileDocument<ProfileContents[ProfileKind]>>;
 }
 
 export interface ProfileUse {

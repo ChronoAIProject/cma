@@ -7,7 +7,6 @@ import { Documents } from './documents.js';
 import { TaskExperiencePolicy } from './task-experience.js';
 import { SandboxUsage } from './usage.js';
 import { SandboxMetrics } from './usage-metrics/index.js';
-import { EventWorkerProfiles } from './event-worker-profiles.js';
 import { ProviderBindings } from './provider-bindings.js';
 import { GatewayRecords } from './gateway-records.js';
 import { Bots } from './bots.js';
@@ -67,7 +66,6 @@ export class Cma {
   readonly botSetups: BotSetups;
   readonly agentDelegations: AgentDelegations;
   readonly gatewayInteractions: GatewayInteractions;
-  readonly eventWorkerProfiles: EventWorkerProfiles;
   readonly agents: Agents;
   readonly agentAttachments: AgentAttachments;
   readonly agentFiles: AgentFiles;
@@ -118,7 +116,6 @@ export class Cma {
     this.botSetups = new BotSetups(this.#config);
     this.agentDelegations = new AgentDelegations(this.#config);
     this.gatewayInteractions = new GatewayInteractions(this.#config);
-    this.eventWorkerProfiles = new EventWorkerProfiles(this.#config);
     this.agents = new Agents(this.#config);
     this.agentAttachments = new AgentAttachments(this.#config);
     this.agentFiles = new AgentFiles(this.#config);

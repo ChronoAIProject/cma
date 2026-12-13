@@ -1,8 +1,5 @@
 import { lazyRoute } from './routing/lazyRoute';
 
-export const ProfileViews = lazyRoute(() =>
-  import('./profiles/ProfileViews').then((module) => ({ default: module.ProfileViews })),
-);
 export const Operations = lazyRoute(() =>
   import('./operator/Operations').then((module) => ({ default: module.Operations })),
 );
