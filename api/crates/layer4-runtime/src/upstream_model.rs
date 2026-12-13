@@ -88,7 +88,7 @@ async fn production_connector_refuses_plaintext_before_connecting() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/", listener.local_addr().unwrap());
     let request = reqwest::Request::new(reqwest::Method::GET, url.parse().unwrap());
-    let err = execute(&client(), request).await.unwrap_err();
+    let err = execute(&client(), request, false).await.unwrap_err();
     assert!(err
         .downcast_ref::<hyper_util::client::legacy::Error>()
         .unwrap()
@@ -103,6 +103,7 @@ async fn production_connector_refuses_plaintext_before_connecting() {
 pub(super) async fn execute(
     client: &Model,
     request: reqwest::Request,
+    retry_unprocessed: bool,
 ) -> Result<reqwest::Response, Failure> {
     let deadline = Instant::now() + Duration::from_secs(600);
     let mut attempts = 0;
@@ -114,13 +115,16 @@ pub(super) async fn execute(
         match result {
             Ok(response) => break response,
             Err(error) => {
-                // Preserve reqwest's bounded retries only for known unprocessed HTTP/2 streams.
+                // A platform mutation must never be replayed, even after a stream refusal.
+                if !retry_unprocessed || attempts >= 2 {
+                    return Err(Box::new(error));
+                }
                 let safe = super::causes(&error).1.is_some_and(|e| {
                     e.is_remote()
                         && ((e.is_reset() && e.reason() == Some(h2::Reason::REFUSED_STREAM))
                             || (e.is_go_away() && e.reason() == Some(h2::Reason::NO_ERROR)))
                 });
-                if !safe || attempts >= 2 {
+                if !safe {
                     return Err(Box::new(error));
                 }
                 attempts += 1;

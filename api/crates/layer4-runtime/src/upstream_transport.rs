@@ -8,18 +8,18 @@ mod model;
 #[derive(Clone)]
 pub(super) enum Client {
     Default(reqwest::Client),
-    Model(std::sync::Arc<model::Model>),
+    ManagedHttps(std::sync::Arc<model::Model>),
 }
 
 impl Client {
     #[cfg(test)]
-    pub(super) fn test_model_h2() -> Self {
-        Self::Model(std::sync::Arc::new(model::test_h2_client()))
+    pub(super) fn test_h2() -> Self {
+        Self::ManagedHttps(std::sync::Arc::new(model::test_h2_client()))
     }
 
     pub(super) fn new(target: &TargetBase, model: bool) -> Self {
-        if cfg!(target_os = "linux") && model && target.is_https() {
-            Self::Model(std::sync::Arc::new(model::client()))
+        if cfg!(target_os = "linux") && target.is_https() {
+            Self::ManagedHttps(std::sync::Arc::new(model::client()))
         } else {
             Self::Default(super::proxy_client(reqwest::Client::builder(), model))
         }
@@ -36,7 +36,10 @@ pub(super) async fn execute(
     let prepare_ms = (started - received_at).as_millis() as u64;
     let result = match &state.client {
         Client::Default(client) => client.execute(request).await.map_err(Into::into),
-        Client::Model(client) => model::execute(client, request).await,
+        Client::ManagedHttps(client) => {
+            let retry_unprocessed = state.model_proxy || request.method().is_safe();
+            model::execute(client, request, retry_unprocessed).await
+        }
     };
     let upstream_ms = started.elapsed().as_millis() as u64;
     match result {

@@ -61,13 +61,14 @@ impl H2Peer {
         // Cleartext prior knowledge selects real H2 framing; all proxy policy is shared.
         let client =
             transport::Client::Default(proxy_client(builder.http2_prior_knowledge(), true));
-        self.with_client(credential, client, model_credit_required)
+        self.with_client(credential, client, true, model_credit_required)
     }
 
-    pub async fn model_router(&self) -> Router {
+    pub async fn bounded_router(&self, model_proxy: bool) -> Router {
         self.with_client(
             credential().await,
-            transport::Client::test_model_h2(),
+            transport::Client::test_h2(),
+            model_proxy,
             false,
         )
     }
@@ -76,6 +77,7 @@ impl H2Peer {
         &self,
         credential: CredentialHolder,
         client: transport::Client,
+        model_proxy: bool,
         model_credit_required: bool,
     ) -> Router {
         let state = ProxyState {
@@ -85,7 +87,7 @@ impl H2Peer {
             client,
             github_client: None,
             allowed_host: None,
-            model_proxy: true,
+            model_proxy,
             model_credit_required,
         };
         Router::new().fallback(any(forward)).with_state(state)

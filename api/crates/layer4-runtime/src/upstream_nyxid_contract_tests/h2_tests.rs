@@ -1,9 +1,92 @@
 use super::{h2_peer::*, *};
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn platform_https_bounds_segments_before_the_tls_handshake() {
+    use tokio::io::AsyncReadExt as _;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let target = TargetBase::parse(&format!("https://{}", listener.local_addr().unwrap())).unwrap();
+    let task = send(proxy_router(target, credential().await, None, false, false));
+    let mss = tokio::time::timeout(Duration::from_secs(2), async {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mss = socket2::SockRef::from(&socket).tcp_mss().unwrap();
+        let mut header = [0; 5];
+        socket.read_exact(&mut header).await.unwrap();
+        assert_eq!(header[0], 22, "expected a TLS handshake");
+        mss
+    })
+    .await
+    .expect("platform proxy starts TLS");
+    assert_failed(task).await;
+    assert!((1..=1024).contains(&mss), "negotiated MSS: {mss}");
+}
+
+#[tokio::test]
+async fn platform_post_never_replays_a_refused_stream() {
+    let mut peer = H2Peer::start().await;
+    let task = send(peer.bounded_router(false).await);
+    let mut exchange = peer.next().await;
+    assert_request(&exchange.request);
+    exchange.reply.send_reset(h2::Reason::REFUSED_STREAM);
+    tokio::select! {
+        () = assert_failed(task) => (),
+        _ = peer.next() => panic!("platform POST was replayed"),
+    }
+    assert_eq!(peer.stream_count(), 1);
+    peer.stop().await;
+}
+
+#[tokio::test]
+async fn platform_preserves_upstream_status_and_body_without_redirect_or_retry() {
+    for status in [307, 429, 503] {
+        let mut peer = H2Peer::start().await;
+        let task = send(peer.bounded_router(false).await);
+        let mut exchange = peer.next().await;
+        assert_request(&exchange.request);
+        let mut stream = exchange
+            .reply
+            .send_response(
+                axum::http::Response::builder()
+                    .status(status)
+                    .header(header::LOCATION, "/redirect")
+                    .header(header::RETRY_AFTER, "2")
+                    .body(())
+                    .unwrap(),
+                false,
+            )
+            .unwrap();
+        let body = Bytes::from(vec![b'x'; 4096]);
+        stream.send_data(body.clone(), true).unwrap();
+        let response = finish(task).await;
+        assert_eq!(response.status(), status);
+        assert_eq!(response.headers()[header::RETRY_AFTER], "2");
+        let received = tokio::time::timeout(
+            Duration::from_secs(2),
+            to_bytes(response.into_body(), body.len()),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(received, body);
+        assert_eq!(peer.stream_count(), 1);
+        peer.stop().await;
+    }
+}
+
 #[tokio::test]
 async fn model_stream_bounds_initial_burst_and_delivers_the_full_response() {
+    assert_stream_window(true).await;
+}
+
+#[tokio::test]
+async fn platform_stream_bounds_initial_burst_and_delivers_the_full_response() {
+    assert_stream_window(false).await;
+}
+
+async fn assert_stream_window(model_proxy: bool) {
     let mut peer = H2Peer::start().await;
-    let task = send(peer.model_router().await);
+    let task = send(peer.bounded_router(model_proxy).await);
     let mut exchange = peer.next().await;
     assert_request(&exchange.request);
     let mut stream = exchange
@@ -42,7 +125,7 @@ async fn model_stream_bounds_initial_burst_and_delivers_the_full_response() {
 async fn model_retries_only_explicitly_unprocessed_streams() {
     for (reason, attempts) in [(h2::Reason::CANCEL, 1), (h2::Reason::REFUSED_STREAM, 3)] {
         let mut peer = H2Peer::start().await;
-        let task = send(peer.model_router().await);
+        let task = send(peer.bounded_router(true).await);
         for _ in 0..attempts {
             let mut exchange = peer.next().await;
             assert_request(&exchange.request);
@@ -56,8 +139,17 @@ async fn model_retries_only_explicitly_unprocessed_streams() {
 
 #[tokio::test]
 async fn model_deadline_applies_after_response_headers_without_replay() {
+    assert_body_deadline(true).await;
+}
+
+#[tokio::test]
+async fn platform_deadline_applies_after_response_headers_without_replay() {
+    assert_body_deadline(false).await;
+}
+
+async fn assert_body_deadline(model_proxy: bool) {
     let mut peer = H2Peer::start().await;
-    let task = send(peer.model_router().await);
+    let task = send(peer.bounded_router(model_proxy).await);
     let mut exchange = peer.next().await;
     let held = exchange
         .reply
