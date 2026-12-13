@@ -92,6 +92,30 @@ it('retains admitted input when discovery omits it without outcome evidence', ()
   ).toEqual([message('b', true)]);
 });
 
+it.each(['unknown', 'waiting', 'starting', 'running', 'completed'] as const)(
+  'keeps an accepted message while its command is %s and the durable frame has not arrived',
+  (kind) => {
+    const next = { ...message('b'), source: 'interrupt' as const };
+    const result = queuePresentation(active('a'), [next], {
+      ...queue([]),
+      outcomes: [{ ...row('b'), kind, terminal: kind === 'completed' }],
+    });
+    expect(result.messages).toEqual([next]);
+    expect(result.outcomes).toEqual([]);
+  },
+);
+
+it.each(['review', 'uncertain', 'failed'] as const)(
+  'shows a %s outcome for an accepted interruption that needs attention',
+  (kind) => {
+    const next = { ...message('b'), source: 'interrupt' as const };
+    const outcomes = [{ ...row('b'), kind, terminal: kind === 'failed' }];
+    const result = queuePresentation(active('a'), [next], { ...queue([]), outcomes });
+    expect(result.messages).toEqual([]);
+    expect(result.outcomes).toEqual(outcomes);
+  },
+);
+
 it('does not hide uncertain queue mutations behind an active input', () => {
   const control = queue(['b']);
   const recovery = { ...control, items: [{ ...row('b'), needsRecovery: true }] };

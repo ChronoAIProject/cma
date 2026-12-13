@@ -67,6 +67,9 @@ export function queuePresentation(
         item.commandId !== active &&
         !delivered.has(item.commandId)),
   );
+  // A background status read cannot retract a receipt before its durable
+  // user frame arrives. Only an actionable outcome may replace that message.
+  const accepted = new Set(messages.filter((message) => message.state === 'accepted').map(command));
   const outcomes = (queue?.outcomes ?? []).filter(
     (outcome) =>
       !items.some((item) => item.commandId === outcome.commandId) &&
@@ -76,7 +79,8 @@ export function queuePresentation(
         (outcome.terminal && outcome.kind !== 'completed') ||
         (!delivered.has(outcome.commandId) &&
           (outcome.commandId !== active || outcome.input === undefined) &&
-          !ordinary.has(outcome.commandId))),
+          !ordinary.has(outcome.commandId) &&
+          (outcome.kind === 'uncertain' || !accepted.has(outcome.commandId)))),
   );
   const represented = new Set([...items, ...outcomes].map((entry) => entry.commandId));
   const visible = messages
