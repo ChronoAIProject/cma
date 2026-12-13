@@ -84,10 +84,20 @@ async fn verification_counts_led_and_shared_without_sensitive_fields() {
         .with_max_level(tracing::Level::DEBUG)
         .with_writer(move || writer.clone())
         .finish();
+    // Keep both dispatches registered so first use by an unobserved caller
+    // cannot cache this DEBUG callsite as disabled for the capturing caller.
+    let unobserved = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     async {
         let fixture = Fixture::new().await;
         let state = fixture.seed().await;
         fixture.auth.metadata().await.unwrap();
+        assert!(
+            request_for_browser_cookie(&fixture.auth, &state.subject, state.clone())
+                .with_subscriber(unobserved.clone())
+                .await
+                .unwrap()
+                .is_some()
+        );
         let gate = Arc::new(Gate::default());
         fixture.control.introspection.write().await.gate = Some(gate.clone());
         let (a, b, ()) = tokio::join!(
