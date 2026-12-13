@@ -8,12 +8,26 @@ pub(super) async fn assert_early_rollback(
     original: layer2_core::sandbox::Agent,
 ) {
     use crate::sandbox::worker::fenced_timeout::{FencedTimeoutGuard, Outcome};
-    use layer2_core::sandbox::store::WorktreeStore;
+    use layer2_core::sandbox::agent_io::{AgentCommandStore, AgentResponseStatus};
+    use layer2_core::sandbox::store::{AgentLogStore, WorktreeStore};
     use layer2_core::sandbox::{FirstMessageDelivery, WorktreeStatus};
     let phases = store.sandbox_phases("provisioning");
     let clock = || mongodb::bson::DateTime::now().timestamp_millis();
     let guard = FencedTimeoutGuard::new(&phases, &clock);
     let at = layer2_core::now_rfc3339();
+    let receipt = original
+        .conversation
+        .first_message
+        .as_ref()
+        .unwrap()
+        .common_binding
+        .as_ref()
+        .unwrap()
+        .receipt()
+        .clone();
+    let command_id = &receipt.envelope.command_id;
+    let before = store.get_command(command_id).await.unwrap().unwrap();
+    assert_eq!(before.status, AgentResponseStatus::Queued);
     let outcome = guard
         .run(
             ctx,
@@ -94,6 +108,38 @@ pub(super) async fn assert_early_rollback(
                     SandboxStatus::Provisioning
                 );
                 trees.replace_one(tree_id, old).await.unwrap();
+                let agents = database.collection::<Document>("agents");
+                let agent_id = doc! {"_id": original.id.as_str()};
+                let old = agents.find_one(agent_id.clone()).await.unwrap().unwrap();
+                agents
+                    .update_one(
+                        agent_id.clone(),
+                        doc! {
+                            "$set": {"op_lease.owner_member": "successor"},
+                        },
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    store
+                        .commit_create_rollback(&fenced, proof.clone(), cause, receipt.clone(), &at)
+                        .await,
+                    Err(SandboxStoreError::Conflict)
+                );
+                assert_eq!(
+                    store.get_command(command_id).await.unwrap().unwrap(),
+                    before
+                );
+                assert_eq!(
+                    store
+                        .get_worktree(&original.worktree_id)
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .status,
+                    WorktreeStatus::Creating
+                );
+                agents.replace_one(agent_id, old).await.unwrap();
                 let first = store
                     .commit_create_rollback(&fenced, proof.clone(), cause, receipt.clone(), &at)
                     .await?;
@@ -112,6 +158,30 @@ pub(super) async fn assert_early_rollback(
     assert_eq!(outcome, Outcome::RolledBack);
     let failed = store.get_agent(&original.id).await.unwrap().unwrap();
     assert_eq!(failed.status, AgentStatus::Failed);
+    assert_eq!(
+        failed.failure.as_ref().unwrap().class,
+        "agent_parent_failed"
+    );
+    assert!(failed.operation_lease().is_none());
+    assert!(failed.has_no_runtime_effects());
+    let logs = store.agent_log(&original.id, 0, 100).await.unwrap();
+    assert_eq!(
+        logs.iter()
+            .filter(|entry| matches!(
+                entry.kind,
+                layer2_core::sandbox::AgentLogKind::StatusChanged {
+                    from: AgentStatus::Starting,
+                    to: AgentStatus::Failed,
+                }
+            ))
+            .count(),
+        1
+    );
+    let terminal = store.get_command(command_id).await.unwrap().unwrap();
+    assert_eq!(terminal.status, AgentResponseStatus::Failed);
+    assert_eq!(terminal.receipt, receipt);
+    assert_eq!(terminal.revision, before.revision + 1);
+    assert!(terminal.work.dispatch.is_none());
     assert_eq!(
         failed.conversation.last_seq,
         original.conversation.last_seq + 1

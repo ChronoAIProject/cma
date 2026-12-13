@@ -40,6 +40,12 @@ pub(super) async fn fail_cold_reservation(
         || !crate::store::agent_control_transaction::undispatched::no_open_record(&row, &agent)
         || agent.requested_stop_reason.is_some()
         || agent.work.lease.is_some()
+        || ["runtime_attachment", "startup_receiver_epoch"]
+            .iter()
+            .any(|key| {
+                row.get(*key)
+                    .is_some_and(|value| *value != mongodb::bson::Bson::Null)
+            })
     {
         return Err(conflict());
     }
@@ -124,23 +130,13 @@ pub(super) async fn fail_agent(
     command_failure: &CommandFailure,
 ) -> Result<(), ApplyError> {
     let conflict = || ApplyError::Domain(SandboxStoreError::Conflict);
-    let corrupt = |e: layer2_core::sandbox::SandboxModelError| {
-        ApplyError::Domain(SandboxStoreError::Corrupt(e.to_string()))
-    };
-    let lease = startup.agent_guard(parent)?;
     let current = &startup.agent;
-    let mut agent = current.clone();
     let at = &command_failure.at;
-    if let Some(first) = &mut agent.conversation.first_message {
-        first.fail_startup(at.clone()).map_err(corrupt)?;
-    }
-    agent.work.settle(at.clone());
-    agent.fail(failure.clone(), at.clone()).map_err(corrupt)?;
-    agent.conversation.last_seq = agent
-        .conversation
-        .last_seq
-        .checked_add(1)
-        .ok_or_else(conflict)?;
+    let agent = startup
+        .failed_child(parent, failure, at)
+        .map_err(ApplyError::Domain)?;
+    let lease = mongodb::bson::serialize_to_document(&startup.lease)
+        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
     let log = AgentLogEntry {
         agent_id: agent.id.clone(),
         seq: agent.conversation.last_seq,

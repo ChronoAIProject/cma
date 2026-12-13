@@ -81,7 +81,12 @@ async fn guard_rollback_snapshot(
 }
 
 impl CreateStartup {
-    fn agent_guard(&self, parent: &Sandbox) -> Result<Document, ApplyError> {
+    pub(crate) fn failed_child(
+        &self,
+        parent: &Sandbox,
+        failure: &TypedFailure,
+        at: &str,
+    ) -> Result<layer2_core::sandbox::Agent, SandboxStoreError> {
         let agent = &self.agent;
         if agent.sandbox_id != parent.id
             || agent.owner != parent.owner
@@ -96,10 +101,35 @@ impl CreateStartup {
                 .is_some_and(|receipt| receipt.envelope.agent_id != agent.id)
             || (self.receipt.is_none() && self.hold.is_some())
         {
-            return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+            return Err(SandboxStoreError::Conflict);
         }
-        mongodb::bson::serialize_to_document(&self.lease)
-            .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))
+        let corrupt = |error: layer2_core::sandbox::SandboxModelError| {
+            SandboxStoreError::Corrupt(error.to_string())
+        };
+        let mut failed = agent.clone();
+        let mut reason = failure.clone();
+        if parent
+            .operation_lease()
+            .is_some_and(|lease| lease.op_kind == MajorOpKind::ProvisionSandbox)
+        {
+            if self.lease.owner_member != crate::store::agents::STARTUP_UNCLAIMED
+                || !agent.has_no_runtime_effects()
+            {
+                return Err(SandboxStoreError::Conflict);
+            }
+            reason.class = "agent_parent_failed".into();
+        }
+        if let Some(first) = &mut failed.conversation.first_message {
+            first.fail_startup(at.into()).map_err(corrupt)?;
+        }
+        failed.work.settle(at.into());
+        failed.fail(reason, at.into()).map_err(corrupt)?;
+        failed.conversation.last_seq = failed
+            .conversation
+            .last_seq
+            .checked_add(1)
+            .ok_or(SandboxStoreError::SequenceConflict)?;
+        Ok(failed)
     }
 }
 
