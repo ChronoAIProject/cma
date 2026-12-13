@@ -82,6 +82,7 @@ pub struct OwnershipCoordinator {
     acquired_wake: std::sync::OnceLock<AcquiredWake>,
     pause_lookup: std::sync::OnceLock<Arc<dyn ReceiverPauseLookup>>,
     cancelled_cursor: AtomicUsize,
+    handoff_cursor: AtomicUsize,
     member_deadline: std::sync::Mutex<Instant>,
     membership_updates: watch::Sender<MembershipUpdate>,
     membership_sample_started: std::sync::Mutex<Instant>,
@@ -330,24 +331,7 @@ impl OwnershipCoordinator {
             }
             return Err(self.maintenance_error("member_completion", None, OwnershipError::Stale));
         }
-        let mut handoffs = Vec::new();
-        for authority in owned {
-            if handoffs.len() == 4 {
-                break;
-            }
-            if authority.receiver_cancelled() {
-                continue;
-            }
-            if authority.retiring.load(Ordering::Acquire) {
-                continue;
-            }
-            if self.handoff_preferred_elsewhere(&authority, membership)? {
-                handoffs.push(authority);
-            }
-            if handoffs.len() == 4 {
-                break;
-            }
-        }
+        let handoffs = self.handoff_hints(owned, membership)?;
         if !self.is_ready() {
             if self.unexpired_planned_stop() {
                 return Ok(None);
@@ -361,7 +345,34 @@ impl OwnershipCoordinator {
         Ok(Some(handoffs))
     }
 
-    pub(super) fn handoff_preferred_elsewhere(
+    // The consumer may defer busy turns. Resume after the last offered
+    // authority so those same turns cannot monopolize every heartbeat.
+    fn handoff_hints(
+        &self,
+        owned: Vec<Arc<Authority>>,
+        membership: &Membership,
+    ) -> Result<Vec<Arc<Authority>>, OwnershipError> {
+        let mut hints = Vec::new();
+        let count = owned.len();
+        let start = self.handoff_cursor.load(Ordering::Relaxed) % count.max(1);
+        for offset in 0..count {
+            let index = (start + offset) % count;
+            let authority = &owned[index];
+            if !authority.is_current() || authority.is_retiring() {
+                continue;
+            }
+            if self.handoff_preferred_elsewhere(authority, membership)? {
+                hints.push(authority.clone());
+                if hints.len() == 4 {
+                    self.handoff_cursor.store(index + 1, Ordering::Relaxed);
+                    break;
+                }
+            }
+        }
+        Ok(hints)
+    }
+
+    fn handoff_preferred_elsewhere(
         &self,
         authority: &Authority,
         membership: &Membership,

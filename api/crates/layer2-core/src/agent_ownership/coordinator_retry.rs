@@ -193,24 +193,4 @@ impl OwnershipCoordinator {
         }
         Ok(member.expires_at_ms)
     }
-
-    fn handoff_hints(
-        &self,
-        owned: Vec<Arc<Authority>>,
-        membership: &Membership,
-    ) -> Result<Vec<Arc<Authority>>, OwnershipError> {
-        let mut hints = Vec::new();
-        for authority in owned {
-            if !authority.is_current() {
-                continue;
-            }
-            if self.handoff_preferred_elsewhere(&authority, membership)? {
-                hints.push(authority);
-                if hints.len() == 4 {
-                    break;
-                }
-            }
-        }
-        Ok(hints)
-    }
 }

@@ -56,6 +56,7 @@ impl OwnershipCoordinator {
             acquired_wake: std::sync::OnceLock::new(),
             pause_lookup: std::sync::OnceLock::new(),
             cancelled_cursor: AtomicUsize::new(0),
+            handoff_cursor: AtomicUsize::new(0),
             // Already passed: nothing is ready until registration sets it.
             member_deadline: std::sync::Mutex::new(Instant::now()),
             membership_updates: watch::channel(MembershipUpdate::Unavailable {
