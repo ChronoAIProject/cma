@@ -259,9 +259,12 @@ pub(crate) async fn admit(
         .as_ref()
         .filter(|_| is_anonymous_public_route(request.uri().path()))
     {
-        match budget.try_admit() {
+        match budget.admit().await {
             Ok(permit) => Some(permit),
-            Err(retry_after_seconds) => {
+            Err(anonymous::Refusal::Draining) => {
+                return crate::startup::admission::unavailable("draining")
+            }
+            Err(anonymous::Refusal::Limited(retry_after_seconds)) => {
                 return limited_response(
                     &limiters,
                     &request,

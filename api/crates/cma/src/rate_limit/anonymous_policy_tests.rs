@@ -229,3 +229,7 @@ fn malformed_or_unrelated_paths_are_outside_the_anonymous_policy() {
         assert!(!is_anonymous_public_route(path), "{path}");
     }
 }
+
+#[cfg(test)]
+#[path = "anonymous_queue_tests.rs"]
+mod queue;
