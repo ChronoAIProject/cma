@@ -134,3 +134,60 @@ async fn inventory_admission_leaves_the_live_verification_budget_intact() {
     );
     assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 9);
 }
+
+#[tokio::test]
+async fn inventory_waiter_verifies_on_the_first_returned_slot() {
+    let f = Fixture::new().await;
+    let gate = f.block().await;
+    let mut requests = (0..8)
+        .map(|i| request(&f, &format!("active-{i}"), true))
+        .collect::<Vec<_>>();
+    f.arrived(8).await;
+    requests.push(request(&f, "waiting-list", true));
+    f.callers("waiting-list", 1).await;
+    assert!(
+        tokio::time::timeout(Duration::from_millis(40), f.control.arrivals.acquire())
+            .await
+            .is_err()
+    );
+    gate.release.add_permits(1);
+    tokio::time::timeout(Duration::from_millis(400), f.control.arrivals.acquire())
+        .await
+        .expect("a returned capacity slot wakes a list verification")
+        .unwrap()
+        .forget();
+    gate.release.add_permits(8);
+    for task in requests {
+        assert!(task.await.unwrap().unwrap().is_some());
+    }
+    assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 9);
+}
+
+#[tokio::test]
+async fn long_provider_throttle_on_one_hundred_lists_never_retries_upstream() {
+    let f = Fixture::new().await;
+    f.control.status.store(429, Ordering::SeqCst);
+    let requests: Vec<_> = (0..100)
+        .map(|i| request(&f, &format!("throttled-list-{i}"), true))
+        .collect();
+    for req in requests {
+        assert!(matches!(
+            req.await.unwrap(),
+            Err(layer2_core::StoreError::Unavailable(_))
+        ));
+    }
+    assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 100);
+    assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 0);
+
+    f.control.status.store(200, Ordering::SeqCst);
+    assert!(request(&f, "throttled-list-0", true)
+        .await
+        .unwrap()
+        .is_err());
+    assert!(request(&f, "independent-control", false)
+        .await
+        .unwrap()
+        .unwrap()
+        .is_some());
+    assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 101);
+}
