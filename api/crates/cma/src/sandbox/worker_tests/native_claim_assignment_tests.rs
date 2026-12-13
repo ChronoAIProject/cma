@@ -376,12 +376,13 @@ async fn cancelling_assignment_wait_retains_original_claim_without_detached_work
     let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
     let created = harness.create().await;
     let pools = pools(&harness, &[]);
-    pools.pending_claim.store(true, Ordering::SeqCst);
-    let worker = worker(&harness, pools.clone());
-    let id = created.id.clone();
-    let now = start_time(&created);
-    let task = tokio::spawn(async move { worker.run_one(&id, now).await });
-    pools.observed.notified().await;
+    let (adapter, parent) = pending_assignment(&harness, &created, pools.clone()).await;
+    let task = tokio::spawn(async move {
+        crate::sandbox::home_native::next(&adapter, parent.lifecycle.home.as_deref().unwrap()).await
+    });
+    tokio::time::timeout(Duration::from_secs(1), pools.observed.notified())
+        .await
+        .expect("the persisted Claim must reach observation");
     assert!(!task.is_finished());
     task.abort();
     assert!(task.await.unwrap_err().is_cancelled());
@@ -400,6 +401,10 @@ async fn cancelling_assignment_wait_retains_original_claim_without_detached_work
     pools.pending_claim.store(false, Ordering::SeqCst);
     tokio::time::advance(Duration::from_secs(10)).await;
     assert_eq!(call_count(&pools, "observe"), observed);
+    assert_eq!(
+        harness.stored(&created.id).await.lifecycle.home,
+        Some(original)
+    );
     assert_eq!(pools.claim.lock().unwrap().as_ref(), Some(&claim));
     assert_eq!(call_count(&pools, "claim"), 1);
     assert_eq!(call_count(&pools, "adopt"), 0);

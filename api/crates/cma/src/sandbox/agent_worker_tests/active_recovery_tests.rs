@@ -273,6 +273,15 @@ async fn start_recovery(
     agent: &Agent,
     fence: u64,
 ) -> tokio::task::JoinHandle<Result<(), String>> {
+    start_recovery_before_publish(h, agent, fence, std::future::ready(())).await
+}
+
+async fn start_recovery_before_publish(
+    h: &Harness,
+    agent: &Agent,
+    fence: u64,
+    before_publish: impl std::future::Future<Output = ()> + Send + 'static,
+) -> tokio::task::JoinHandle<Result<(), String>> {
     let target = Harness::target(agent);
     let (request, mut identity) = attachment_request(h, agent, fence).await;
     identity.stream_id = Some(uuid::Uuid::parse_str(transport::STREAM).unwrap());
@@ -308,6 +317,7 @@ async fn start_recovery(
             if let Some(settings) = settings {
                 channel.input.send(settings.runtime_input()).await?;
             }
+            before_publish.await;
             Ok::<_, AdapterError>(channel)
         };
         let channel = tokio::select! {
@@ -503,7 +513,13 @@ async fn active_recovery_cancellation_and_fence_leave_output_for_the_successor()
     for cancel in [true, false] {
         let (mut h, original, backend, journal, server) = fixture(600, true, Legacy, false).await;
         let gate = recorder::install(&mut h, 1, 1);
-        let run = start_recovery(&h, &original, recovery_fence(&original)).await;
+        let run = start_recovery_before_publish(
+            &h,
+            &original,
+            recovery_fence(&original),
+            std::future::pending(),
+        )
+        .await;
         tokio::time::timeout(Duration::from_secs(5), gate.entered.notified())
             .await
             .unwrap();
