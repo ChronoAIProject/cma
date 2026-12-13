@@ -151,6 +151,23 @@ fn frame(bytes: &[u8]) -> Option<(u64, serde_json::Value)> {
 }
 
 async fn exercise(reason: TurnStopReason, indexed: bool, shared: bool) {
+    exercise_reader(reason, indexed, shared, true).await;
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable Mongo replica set"]
+async fn legacy_reader_outside_bounded_cohort_keeps_concurrent_output_and_replay() {
+    for reason in [TurnStopReason::EndTurn, TurnStopReason::Cancelled] {
+        tokio::time::timeout(
+            Duration::from_secs(25),
+            exercise_reader(reason, false, false, false),
+        )
+        .await
+        .unwrap();
+    }
+}
+
+async fn exercise_reader(reason: TurnStopReason, indexed: bool, shared: bool, enrolled: bool) {
     use axum::http::Method;
     use serde_json::json;
     let (client, name) = database("response_capture_advance").await;
@@ -159,12 +176,13 @@ async fn exercise(reason: TurnStopReason, indexed: bool, shared: bool) {
         &name,
         Arc::new(FixedSandboxCredentialPrerequisite::Ready),
         active_sandbox("sbx_commands"),
-        Some((100, true)),
+        Some((100, enrolled)),
     )
     .await;
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
     let writer_client = Client::with_uri_str(uri).await.unwrap();
     let reader = Arc::new((*store).clone().with_bounded_response_reads(true));
+    assert_eq!(reader.bounded_log_enabled(&agent.id), enrolled);
     let source = Arc::new(CaptureBarrier {
         store: reader.clone(),
         indexed,
@@ -279,7 +297,7 @@ async fn exercise(reason: TurnStopReason, indexed: bool, shared: bool) {
     let before = captured.await.unwrap();
     let turn = before.conversation.active_turn.unwrap();
     let generation = before.conversation.runtime_generation.unwrap();
-    let retained = if indexed {
+    let retained = if indexed || !enrolled {
         None
     } else {
         Some(
@@ -315,18 +333,22 @@ async fn exercise(reason: TurnStopReason, indexed: bool, shared: bool) {
             .store
             .agent_output_reader(&before, Some(turn))
             .await
-            .err()
+            .map(|reader| reader.is_some())
     } else {
         source
             .store
             .agent_response_log_window(&before, Some(turn))
             .await
-            .err()
+            .map(|window| window.is_some())
     };
-    assert!(
-        matches!(advanced, Some(SandboxStoreError::CaptureAdvanced)),
-        "{advanced:?}"
-    );
+    if enrolled {
+        assert!(
+            matches!(advanced, Err(SandboxStoreError::CaptureAdvanced)),
+            "{advanced:?}"
+        );
+    } else {
+        assert_eq!(advanced, Ok(false));
+    }
     resume.send(()).unwrap();
     let (mut body, mut frames) = reader.await.unwrap();
     let first_delta = frames.last().unwrap();

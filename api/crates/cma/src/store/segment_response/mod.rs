@@ -147,7 +147,10 @@ impl MongoSandboxStore {
         allow_advance: bool,
         binding: Option<&CommandOutputBinding>,
     ) -> Result<AgentResponseCapture<Option<AgentResponseLogWindow>>, SandboxStoreError> {
-        if !self.bounded_response_reads {
+        // A legacy window is never trusted outside the bounded log cohort.
+        // Read the authorized prefix directly, including its command proof,
+        // instead of treating an append between snapshots as corruption.
+        if !self.bounded_response_reads || !self.bounded_log_enabled(&agent.id) {
             return Ok(AgentResponseCapture::exact(None));
         }
         let mut attempt = Attempt::new();
