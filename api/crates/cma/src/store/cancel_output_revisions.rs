@@ -118,6 +118,39 @@ fn usage_progress(before: &Agent, after: &Agent) -> Option<AgentLogKind> {
 const PRESENTATION: &str = "agent_control_presentation_v1";
 pub(super) const PRESENTATION_FENCE: &str = "agent_control_presentation_v1.admission_fence";
 
+/// A successful withdrawal is a user intent boundary. Give controls read
+/// afterwards a distinct version, without inserting a conversation event.
+pub(super) fn withdrawal_update(row: &Document, agent: &Agent, replay: bool) -> Option<Document> {
+    let mut increments = doc! { "agent_command_admission_fence": 1_i64 };
+    let Some(turn) = agent.conversation.active_turn else {
+        return Some(doc! { "$inc": increments });
+    };
+    if replay {
+        if presentation_floor(row, agent, turn).is_some() {
+            increments.insert(PRESENTATION_FENCE, 1_i64);
+        }
+        return Some(doc! { "$inc": increments });
+    }
+    let revision = i64::try_from(agent.revision).ok()?.checked_add(1)?;
+    let fence = i64::try_from(super::agent_failure_pacing::command_generation(row)?)
+        .ok()?
+        .checked_add(1)?;
+    let generation = i64::try_from(agent.conversation.runtime_generation?).ok()?;
+    let turn = i64::try_from(turn).ok()?;
+    let mut anchor = doc! {
+        "from": revision, "through": revision, "turn": turn, "generation": generation,
+        "agent_created_at": &agent.created_at, "admission_fence": fence,
+    };
+    if let Some(mode) = runtime_observation(row, agent, PRESENTATION)
+        .and_then(|proof| proof.get_str("mode_digest").ok())
+    {
+        anchor.insert("mode_digest", mode);
+    }
+    Some(doc! { "$inc": increments, "$set": {
+        "revision": revision, "record.revision": revision, PRESENTATION: anchor,
+    }})
+}
+
 fn runtime_observation<'a>(row: &'a Document, agent: &Agent, field: &str) -> Option<&'a Document> {
     let proof = row.get_document(field).ok()?;
     (proof.get_str("agent_created_at").ok()? == agent.created_at

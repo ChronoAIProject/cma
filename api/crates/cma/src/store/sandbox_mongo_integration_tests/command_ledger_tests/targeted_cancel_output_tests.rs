@@ -84,7 +84,114 @@ async fn queued_withdrawal_fences_the_command_while_foreground_output_advances()
     assert!(receipt.response.work.dispatch.is_none());
     assert_eq!(receipt.response.target_turn, None);
     assert_eq!(store.cancel_queued_response(request).await.unwrap(), result);
-    assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(current));
+    let mut withdrawn = current;
+    withdrawn.revision += 1;
+    assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(withdrawn));
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn paired_interrupt_crosses_usage_only_from_the_post_withdrawal_revision() {
+    use super::super::super::work_tests::live_request;
+    use layer2_core::sandbox::agent_io::ControlRevisionPolicy;
+    use layer3_adapter::{ConversationUpdate, ConversationUsage};
+
+    let (client, name) = database("withdraw_interrupt").await;
+    let (store, agent, mut control, _) = composed(&name, &client).await;
+    let store = Arc::new(store);
+    let parent = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
+    let queued = record(
+        store
+            .reserve_command(live_request(&agent, &parent, "queued"))
+            .await
+            .unwrap(),
+    );
+    let mut command = control.command.clone();
+    command.key_sha256 = command_key_digest("withdraw").unwrap();
+    command.envelope.command_id = layer2_core::ids::AgentCommandId::generate();
+    let withdrawal = QueuedCancellationReservation {
+        command,
+        target: QueuedCancellationTarget {
+            response_id: queued.receipt.response_id.clone().unwrap(),
+            source_command_id: queued.receipt.envelope.command_id.clone(),
+            expected_command_revision: queued.revision,
+        },
+        observed_agent: agent.clone().into(),
+    };
+    let cancelled = store
+        .cancel_queued_response(withdrawal.clone())
+        .await
+        .unwrap();
+    assert!(matches!(&cancelled, QueuedCancellationOutcome::Applied(_)));
+    let mut observed = agent.clone();
+    observed.revision += 1;
+    assert_eq!(store.get_agent(&agent.id).await.unwrap().unwrap(), observed);
+    assert_eq!(
+        store.cancel_queued_response(withdrawal).await.unwrap(),
+        cancelled
+    );
+    assert_eq!(store.get_agent(&agent.id).await.unwrap().unwrap(), observed);
+    control.revision_policy = ControlRevisionPolicy::PairedInterrupt;
+    let stale = super::super::interrupting_message::pair(control.clone());
+    let before = snapshot(&store).await;
+    assert!(store
+        .reserve_interrupting_message(stale.clone())
+        .await
+        .is_err());
+    assert_eq!(snapshot(&store).await, before);
+
+    DurableAgentUpdateRecorder::new(store.clone())
+        .record_update(
+            &agent.id,
+            agent.conversation.runtime_generation.unwrap(),
+            &mut AgentMessageAssembly::default(),
+            &ConversationUpdate::Usage(ConversationUsage {
+                turn_id: "source".into(),
+                input_tokens: 15,
+                output_tokens: 3,
+                last_input_tokens: 15,
+                last_output_tokens: 3,
+                context_used: 18,
+                context_window: None,
+                counters_reset: false,
+            }),
+            layer2_core::now_rfc3339(),
+        )
+        .await
+        .unwrap();
+    let current = store.get_agent(&agent.id).await.unwrap().unwrap();
+    assert_eq!(current.revision, observed.revision + 1);
+    assert_eq!(
+        current.conversation.active_turn,
+        observed.conversation.active_turn
+    );
+    let before = snapshot(&store).await;
+    assert!(store.reserve_interrupting_message(stale).await.is_err());
+    assert_eq!(snapshot(&store).await, before);
+    control.command.expected_agent_revision = observed.revision;
+    control.observed_agent_revision = observed.revision;
+    let fresh = super::super::interrupting_message::pair(control);
+    let accepted = store
+        .reserve_interrupting_message(fresh.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        accepted.control.binding.expected_agent_revision,
+        observed.revision
+    );
+    assert_eq!(
+        accepted.control.binding.turn_sequence,
+        observed.conversation.active_turn.unwrap()
+    );
+    assert_eq!(snapshot(&store).await[2].len(), before[2].len() + 2);
+    let mut recovery = fresh;
+    recovery.control.observed_agent_revision = current.revision;
+    assert_eq!(
+        store.reserve_interrupting_message(recovery).await.unwrap(),
+        accepted
+    );
+    assert_eq!(snapshot(&store).await[2].len(), before[2].len() + 2);
     client.database(&name).drop().await.unwrap();
 }
 

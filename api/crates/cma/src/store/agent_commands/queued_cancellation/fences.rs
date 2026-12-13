@@ -4,7 +4,7 @@ use layer2_core::sandbox::agent_io::{
 };
 use layer2_core::sandbox::{Agent, Sandbox};
 use mongodb::{
-    bson::{doc, Bson},
+    bson::{doc, Bson, Document},
     ClientSession,
 };
 
@@ -17,21 +17,18 @@ pub(in crate::store::agent_commands) async fn current_with_observation(
     request: &QueuedCancellationReservation,
     session: &mut ClientSession,
     matches: impl FnOnce(&Agent, &Sandbox) -> bool,
-) -> Result<Option<(Agent, Sandbox)>, ApplyError> {
+) -> Result<Option<(Agent, Sandbox, Document)>, ApplyError> {
     store
         .bindings
         .conversation_authority(request.command.binding.as_ref(), session)
         .await?;
-    let agent = store
+    let row = store
         .agents
         .find_one(doc! {"_id": request.command.envelope.agent_id.as_str()})
         .session(&mut *session)
         .await?
-        .as_ref()
-        .map(read_agent)
-        .transpose()
-        .map_err(|_| CommandLedgerError::Corrupt)?
         .ok_or(CommandLedgerError::NotFound)?;
+    let agent = read_agent(&row).map_err(|_| CommandLedgerError::Corrupt)?;
     let parent = store
         .sandboxes
         .find_one(doc! {"_id": agent.sandbox_id.as_str()})
@@ -56,24 +53,27 @@ pub(in crate::store::agent_commands) async fn current_with_observation(
         .transpose()
         .map_err(|_| CommandLedgerError::Corrupt)?;
     validate_command_reservation_policy(&request.command, &parent, policy.as_ref())?;
-    Ok(Some((agent, parent)))
+    Ok(Some((agent, parent, row)))
 }
 
 pub(in crate::store::agent_commands) async fn resources(
     store: &MongoSandboxStore,
     agent: &Agent,
     parent: &Sandbox,
+    agent_update: Option<Document>,
     session: &mut ClientSession,
 ) -> Result<(), ApplyError> {
     // Both supported Agent envelopes were decoded in this same transaction.
     // The Sandbox retains its own format; adoption must not disable cancellation.
-    for (collection, id, revision, created_at, version_filter) in [
+    let fence = || doc! { "$inc": { "agent_command_admission_fence": 1_i64 } };
+    for (collection, id, revision, created_at, version_filter, update) in [
         (
             &store.agents,
             agent.id.as_str(),
             agent.revision,
             &agent.created_at,
             Bson::Document(doc! { "$in": [1_i64, 2_i64] }),
+            agent_update.unwrap_or_else(fence),
         ),
         (
             &store.sandboxes,
@@ -81,6 +81,7 @@ pub(in crate::store::agent_commands) async fn resources(
             parent.revision,
             &parent.created_at,
             Bson::Int64(DOCUMENT_SCHEMA_VERSION),
+            fence(),
         ),
     ] {
         let revision =
@@ -95,10 +96,7 @@ pub(in crate::store::agent_commands) async fn resources(
             },
         );
         let changed = collection
-            .update_one(
-                filter,
-                doc! { "$inc": { "agent_command_admission_fence": 1_i64 } },
-            )
+            .update_one(filter, update)
             .session(&mut *session)
             .await?;
         if changed.matched_count != 1 {

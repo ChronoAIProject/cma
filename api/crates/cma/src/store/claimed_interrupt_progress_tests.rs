@@ -34,6 +34,56 @@ fn usage(agent: &Agent, turn: u64, tokens: u64) -> (AgentUsageCheckpoint, AgentL
 }
 
 #[test]
+fn withdrawal_opens_a_new_exact_presentation_interval_only_once() {
+    let mut agent = ready_agent(&active_sandbox("sbx_boundary"), "agt_boundary");
+    let mut row = doc! { "agent_command_admission_fence": 5_i64 };
+    let idle = withdrawal_update(&row, &agent, false).unwrap();
+    assert_eq!(
+        idle,
+        doc! { "$inc": { "agent_command_admission_fence": 1_i64 } }
+    );
+    agent.status = AgentStatus::Working;
+    let turn = agent.conversation.last_seq;
+    agent.conversation.active_turn = Some(turn);
+    let stale = agent.revision;
+    let fresh = withdrawal_update(&row, &agent, false).unwrap();
+    let fields = fresh.get_document("$set").unwrap();
+    agent.revision += 1;
+    assert_eq!(fields.get_i64("revision").unwrap(), agent.revision as i64);
+    assert_eq!(
+        fields.get_i64("record.revision").unwrap(),
+        agent.revision as i64
+    );
+    row.extend(fields.clone());
+    row.insert("agent_command_admission_fence", 6_i64);
+    assert_eq!(presentation_floor(&row, &agent, turn), Some(agent.revision));
+    assert_eq!(presentation_floor(&row, &agent, turn + 1), None);
+    let replay = withdrawal_update(&row, &agent, true).unwrap();
+    assert_eq!(
+        replay,
+        doc! {
+            "$inc": { "agent_command_admission_fence": 1_i64, PRESENTATION_FENCE: 1_i64 }
+        }
+    );
+    let mut next = agent.clone();
+    next.revision += 1;
+    next.conversation.last_seq += 1;
+    let (checkpoint, event) = usage(&agent, turn, 22);
+    next.conversation.observations.usage = Some(checkpoint);
+    let mut update = Document::new();
+    record(&row, &agent, &next, &[event], &mut update);
+    row.extend(update);
+    let first = presentation_floor(&row, &next, turn).unwrap();
+    assert_eq!(first, agent.revision);
+    assert!(!(first..next.revision).contains(&stale));
+    row.insert("agent_command_admission_fence", 7_i64);
+    assert_eq!(presentation_floor(&row, &next, turn), None);
+    assert_eq!(withdrawal_update(&row, &next, true).unwrap(), idle);
+    row.insert("agent_command_admission_fence", i64::MAX);
+    assert!(withdrawal_update(&row, &next, false).is_none());
+}
+
+#[test]
 fn only_matching_same_turn_usage_advances_presentation() {
     let mut agent = ready_agent(&active_sandbox("sbx_counter"), "agt_counter");
     agent.status = AgentStatus::Working;
