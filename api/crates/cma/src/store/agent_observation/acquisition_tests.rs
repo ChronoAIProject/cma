@@ -24,9 +24,13 @@ async fn observation_rounds_do_not_contend_with_member_writes() {
         first.allocate_refresh_round(deadline()),
         second.allocate_refresh_round(deadline())
     );
-    let (one, two) = (one.unwrap(), two.unwrap());
+    let (one, two) = (one.unwrap().unwrap(), two.unwrap().unwrap());
     assert_ne!(one, two);
-    let later = first.allocate_refresh_round(deadline()).await.unwrap();
+    let later = first
+        .allocate_refresh_round(deadline())
+        .await
+        .unwrap()
+        .unwrap();
     assert!(one > 0 && two > 0 && later > one.max(two));
     assert_eq!(read_member().await.unwrap().unwrap(), before);
     for change in [
@@ -39,7 +43,10 @@ async fn observation_rounds_do_not_contend_with_member_writes() {
             .update_one(member.clone(), doc! {"$set": change})
             .await
             .unwrap();
-        assert!(second.allocate_refresh_round(deadline()).await.is_err());
+        assert_eq!(
+            second.allocate_refresh_round(deadline()).await.unwrap(),
+            None
+        );
     }
     db.drop().await.unwrap();
 }
@@ -118,6 +125,8 @@ async fn next_destination(
     assert!(successor.fresh(std::slice::from_ref(&next)).await.unwrap()[0].is_ok());
     assert!(old.fresh(std::slice::from_ref(previous)).await.unwrap()[0].is_err());
     let old_refresh = old.refresh(std::slice::from_ref(previous)).await.unwrap();
+    assert_eq!(old_refresh.len(), 1);
+    assert_eq!(&old_refresh[0].token, previous);
     assert!(old_refresh[0].snapshot.is_none());
     assert!(old_refresh[0].until <= Instant::now());
 }

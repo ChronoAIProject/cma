@@ -212,9 +212,18 @@ impl MongoAgentObservation {
         let started = Instant::now();
         // Member incarnations are single-use. Allocate each refresh round under
         // the same live incarnation that its per-Agent observation tokens name.
-        let round = self
+        let expired = |token: &AgentObservationToken| AgentObservationRefresh {
+            token: token.clone(),
+            until: started,
+            snapshot: None,
+        };
+        let Some(round) = self
             .allocate_refresh_round(started + Duration::from_secs(2))
-            .await?;
+            .await?
+        else {
+            // Confirmed loss of membership expires this reader's entire cohort.
+            return Ok(tokens.iter().map(expired).collect());
+        };
         let prior_round =
             doc! {"$convert": {"input": "$round", "to": "long", "onError": 0, "onNull": 0}};
         let round_text = round.to_string();
@@ -291,11 +300,7 @@ impl MongoAgentObservation {
             .iter()
             .map(|token| {
                 let Some((lease, now, claimed)) = retained.remove(token.agent_id.as_str()) else {
-                    return Ok(AgentObservationRefresh {
-                        token: token.clone(),
-                        until: started,
-                        snapshot: None,
-                    });
+                    return Ok(expired(token));
                 };
                 let remaining = lease.expires.saturating_sub(now).max(0) as u64;
                 let snapshot = if claimed {

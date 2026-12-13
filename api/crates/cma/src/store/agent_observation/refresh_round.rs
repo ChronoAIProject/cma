@@ -6,7 +6,7 @@ impl MongoAgentObservation {
     pub(super) async fn allocate_refresh_round(
         &self,
         deadline: Instant,
-    ) -> Result<i64, AgentReadError> {
+    ) -> Result<Option<i64>, AgentReadError> {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.as_millis() == 0 {
             return Err(unavailable("observation refresh round timed out"));
@@ -35,8 +35,7 @@ impl MongoAgentObservation {
         tokio::time::timeout_at(deadline, async { read.await })
             .await
             .map_err(|_| unavailable("observation refresh round timed out"))?
-            .map_err(unavailable)?
-            .ok_or_else(|| unavailable("observation member has expired"))?;
-        Ok(round)
+            .map_err(unavailable)
+            .map(|member| member.map(|_| round))
     }
 }

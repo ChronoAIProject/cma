@@ -244,6 +244,9 @@ async fn observation_reselection_preserves_a_committed_refresh_then_fences_the_o
         .refresh(std::slice::from_ref(&token))
         .await
         .unwrap();
+    assert_eq!(old_refresh.len(), 1);
+    assert_eq!(old_refresh[0].token, token);
+    assert!(old_refresh[0].until <= Instant::now());
     assert!(old_refresh[0].snapshot.is_none());
     assert_eq!(
         observer
