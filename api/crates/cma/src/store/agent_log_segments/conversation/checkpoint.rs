@@ -195,12 +195,25 @@ pub(in crate::store) async fn apply(
         }
         if matches!(authority, Authority::Live) && next.outcome.turn_closed {
             use crate::store::agent_commands::{self, targeted_control};
-            Box::pin(targeted_control::settle_published_interrupt(
-                store,
-                current,
-                &receipt,
-                scope.session(),
-            ))
+            Box::pin(async {
+                targeted_control::settle_published_interrupt(
+                    store,
+                    current,
+                    &receipt,
+                    scope.session(),
+                )
+                .await?;
+                if let Some(turn) = next.outcome.completed_turn(current) {
+                    agent_commands::reconcile::settle_published_response(
+                        store,
+                        current,
+                        turn,
+                        scope.session(),
+                    )
+                    .await?;
+                }
+                Ok(())
+            })
             .await
             .map_err(|error| match error {
                 agent_commands::ApplyError::Driver(error) => ApplyError::Driver(error),

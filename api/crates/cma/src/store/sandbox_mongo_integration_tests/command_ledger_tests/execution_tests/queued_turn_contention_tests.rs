@@ -53,6 +53,11 @@ async fn ordinary_appends_wait_for_the_durable_turn_with_two_managers_and_five_a
             working,
             record(store.reserve_command(reservation).await.unwrap()),
             owner,
+            store
+                .get_command(&original.receipt.envelope.command_id)
+                .await
+                .unwrap()
+                .unwrap(),
         ));
     }
 
@@ -62,7 +67,7 @@ async fn ordinary_appends_wait_for_the_durable_turn_with_two_managers_and_five_a
         AgentCommandWorker::new(successor.clone(), second_execution.clone(), "second".into())
             .unwrap()
             .with_ownership(Some(second_owner.clone()));
-    for (agent, queued, owner) in &pending {
+    for (agent, queued, owner, _) in &pending {
         let id = &queued.receipt.envelope.command_id;
         assert_eq!(
             first_execution.check_queued(queued).await,
@@ -105,7 +110,7 @@ async fn ordinary_appends_wait_for_the_durable_turn_with_two_managers_and_five_a
 
     first_owner.begin_drain().await;
     let recorder = DurableAgentUpdateRecorder::new(successor.clone());
-    for (working, queued, old_owner) in pending {
+    for (working, queued, old_owner, original) in pending {
         let id = &queued.receipt.envelope.command_id;
         let generation = working.conversation.runtime_generation.unwrap();
         first_owner
@@ -114,6 +119,22 @@ async fn ordinary_appends_wait_for_the_durable_turn_with_two_managers_and_five_a
             .unwrap();
         let owner = second_owner.acquire(&working.id).await.unwrap().unwrap();
         assert!(owner.token.epoch > old_owner.token.epoch);
+        let original_id = &original.receipt.envelope.command_id;
+        let stale = owner
+            .run(recorder.record_update(
+                &working.id,
+                generation + 1,
+                &mut AgentMessageAssembly::default(),
+                &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
+                layer2_core::now_rfc3339(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(stale, Err(AgentConversationError::StaleGeneration));
+        assert_eq!(
+            successor.get_command(original_id).await.unwrap().as_ref(),
+            Some(&original)
+        );
         let (ack, _receiver) = tokio::sync::mpsc::channel(1);
         let source = RuntimeOutputSource {
             stream_id: uuid::Uuid::new_v4().to_string(),
@@ -143,6 +164,25 @@ async fn ordinary_appends_wait_for_the_durable_turn_with_two_managers_and_five_a
             .await
             .unwrap()
             .unwrap();
+        // Observe both commands immediately after the successor commits native output,
+        // before either manager runs another reconciliation or dispatch.
+        let completed = successor.get_command(original_id).await.unwrap().unwrap();
+        assert_eq!(original.status, AgentResponseStatus::InProgress);
+        assert_eq!(completed.status, AgentResponseStatus::Completed);
+        assert_eq!(completed.receipt, original.receipt);
+        assert_eq!(completed.work.dispatch, original.work.dispatch);
+        assert_eq!(
+            completed.work.observation.as_ref().unwrap().event_cursor,
+            outcome.appended.last().unwrap().seq
+        );
+        assert_eq!(
+            successor.get_command(id).await.unwrap().as_ref(),
+            Some(&queued)
+        );
+        assert_eq!(
+            successor.reconcile_command(original_id).await.unwrap(),
+            completed
+        );
         let ready = successor.get_agent(&working.id).await.unwrap().unwrap();
         assert_eq!(ready.status, AgentStatus::Ready);
         assert!(ready.conversation.active_turn.is_none());

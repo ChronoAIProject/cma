@@ -18,6 +18,8 @@ use super::{lane_records, records, worker_apply, ApplyError};
 
 #[path = "reconcile_legacy.rs"]
 mod legacy;
+mod published_response;
+pub(in crate::store) use published_response::settle_published_response;
 
 #[cfg(test)]
 pub(in crate::store) async fn apply(
@@ -113,7 +115,16 @@ pub(super) async fn apply_observed(
         .session(&mut *session)
         .await?
         .ok_or(CommandLedgerError::NotFound)?;
-    let mut command = records::read(&document)?;
+    let command = records::read(&document)?;
+    reconcile_record(store, document, command, session).await
+}
+
+async fn reconcile_record(
+    store: &MongoSandboxStore,
+    document: mongodb::bson::Document,
+    mut command: AdmittedAgentCommand,
+    session: &mut ClientSession,
+) -> Result<(AdmittedAgentCommand, Outcome), ApplyError> {
     let cancel =
         targeted_control::checked_cancel(store, &document, &command, Some(&mut *session)).await?;
     let recheck_target_loss = reconcile_park::stop_response_recheck(&document);

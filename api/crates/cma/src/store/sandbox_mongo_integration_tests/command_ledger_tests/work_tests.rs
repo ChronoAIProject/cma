@@ -32,6 +32,40 @@ pub(in crate::store) fn live_request(
     value
 }
 
+/// Reproduce an older publisher committing its real output while leaving the
+/// pre-publication command and lane for the next worker to reconcile.
+pub(super) async fn with_legacy_command_rows(
+    store: &MongoSandboxStore,
+    id: &AgentCommandId,
+    publish: impl std::future::Future<Output = ()>,
+) {
+    let command_key = doc! {"_id": id.as_str()};
+    let command = store
+        .agent_commands
+        .find_one(command_key.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let lane_key = doc! {"_id":command.get_str("agent_id").unwrap()};
+    let lane = store
+        .agent_command_orders
+        .find_one(lane_key.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    publish.await;
+    store
+        .agent_commands
+        .replace_one(command_key, command)
+        .await
+        .unwrap();
+    store
+        .agent_command_orders
+        .replace_one(lane_key, lane)
+        .await
+        .unwrap();
+}
+
 pub(super) fn message_mutation(
     agent: &Agent,
     parent: &Sandbox,
