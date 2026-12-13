@@ -1,5 +1,9 @@
 import { act, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createClient, RequestAborted } from '@cma/client';
+import { createAgentTransport } from './client';
+import { QueuedCommandTracker } from './queuedCommandTracker';
+import { IdentityChangedError } from './identity';
 import { useQueuedInputs } from './queuedInputsStatus';
 import { json } from './controller.fixture';
 import {
@@ -273,6 +277,87 @@ it('discards a late status after the session is replaced or access is disabled',
   expect(hook.result.current.outcomes).toEqual([]);
   expect(next.command).not.toHaveBeenCalled();
   hook.unmount();
+});
+
+it.each([1, 2, 8])('uses adjacent read proofs to reconcile %i commands', async (count) => {
+  const h = reconciliationHarness();
+  const session = await createAgentTransport(createClient({ fetch: h.fetch }), {
+    storage: sessionStorage,
+    currentUser: h.currentUser,
+  }).open('agt_1');
+  h.currentUser.mockClear();
+  h.journal.queuedInputs.remember(Array.from({ length: count }, (_, i) => `cmd_${i + 1}`));
+  const tracker = new QueuedCommandTracker(session!);
+  await tracker.observe(new AbortController().signal, false, identity);
+  expect(h.list).toHaveBeenCalledOnce();
+  expect(h.command).toHaveBeenCalledTimes(count);
+  expect(tracker.snapshot().outcomes).toHaveLength(count);
+  // One opening check, one after discovery, then one after each concurrent pair.
+  expect(h.currentUser).toHaveBeenCalledTimes(2 + Math.ceil(count / 2));
+});
+
+it.each(['expired', 'invalidated'] as const)(
+  'refuses the next command read with an %s proof and a changed account',
+  async (change) => {
+    const h = reconciliationHarness();
+    h.journal.queuedInputs.remember(['cmd_1']);
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1000);
+    vi.spyOn(h.journal.queuedInputs, 'remember').mockImplementation(() => {
+      if (change === 'expired') {
+        now.mockReturnValue(1251);
+        h.currentUser.mockResolvedValue('bob');
+      } else h.journal.invalidate();
+    });
+    const tracker = new QueuedCommandTracker(h.session);
+    await expect(
+      tracker.observe(
+        new AbortController().signal,
+        false,
+        (error) => error instanceof IdentityChangedError,
+      ),
+    ).rejects.toBeInstanceOf(IdentityChangedError);
+    expect(h.command).not.toHaveBeenCalled();
+  },
+);
+
+it('rechecks identity after a failed read while another worker is still waiting', async () => {
+  const h = reconciliationHarness();
+  h.journal.queuedInputs.remember(['cmd_1', 'cmd_2', 'cmd_3']);
+  const delayed = deferred<Response>();
+  h.command
+    .mockImplementationOnce(async () => {
+      h.currentUser.mockResolvedValue('bob');
+      return unavailable(503);
+    })
+    .mockReturnValueOnce(delayed.promise);
+  const tracker = new QueuedCommandTracker(h.session);
+  await expect(
+    tracker.observe(
+      new AbortController().signal,
+      false,
+      (error) => error instanceof IdentityChangedError,
+    ),
+  ).rejects.toBeInstanceOf(IdentityChangedError);
+  delayed.resolve(json(status(2, 'completed')));
+  await advance();
+  expect(h.command.mock.calls.map(([id]) => id)).toEqual([1, 2]);
+  expect(tracker.snapshot().outcomes).toEqual([]);
+});
+
+it('stops an adjacent batch if the first command read aborts observation', async () => {
+  const h = reconciliationHarness();
+  h.journal.queuedInputs.remember(['cmd_1', 'cmd_2']);
+  const request = new AbortController();
+  h.command.mockImplementationOnce(async () => {
+    request.abort();
+    return json(status(1, 'completed'));
+  });
+  const tracker = new QueuedCommandTracker(h.session);
+  await expect(tracker.observe(request.signal, false, identity)).rejects.toBeInstanceOf(
+    RequestAborted,
+  );
+  expect(h.command).toHaveBeenCalledOnce();
+  expect(tracker.snapshot().outcomes).toEqual([]);
 });
 
 it('requires authorization after reading a restored command before publishing its outcome', async () => {
