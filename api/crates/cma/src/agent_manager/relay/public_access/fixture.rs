@@ -178,7 +178,7 @@ pub(in crate::agent_manager::relay) async fn router_with_policy(
     (router, store)
 }
 
-pub(super) async fn relay_with_policy(
+pub(in crate::agent_manager::relay) async fn relay_with_policy(
     f: &Fixture,
     policy: Arc<dyn PublicAuthorization>,
 ) -> (Arc<super::super::Relay>, Arc<CountedStore>) {

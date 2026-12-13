@@ -328,7 +328,10 @@ async fn route_request_inner(
         // One admission covers the owner response body, including live streams.
         return retain(response, slot);
     }
-    if private || local_settings {
+    if local_settings {
+        return unavailable_with(diagnostic.as_ref(), Refusal::OwnerNotLocal);
+    }
+    if private {
         // A retryable typed refusal: the caller may land on the owner next.
         return peer_live_refusal(diagnostic.as_ref(), Refusal::OwnerNotLocal, unavailable());
     }
