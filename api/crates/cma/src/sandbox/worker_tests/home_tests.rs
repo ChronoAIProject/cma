@@ -450,13 +450,16 @@ async fn control_plane_restart_adopts_exact_persistent_process_and_status_failur
     assert_eq!(adopted, handle);
     let observed = replacement.runtime_status(&handle).await.unwrap();
     assert_eq!(Some(observed.generation), binding.provision_generation);
-    assert_eq!(Some(observed.boot_id), binding.boot_id);
-    fixture.harness.backend.fail_next(
-        WireOperation::RuntimeStatus,
-        "observation_failed",
-        "status could not be read",
-    );
-    assert!(reconciler.initialize(now).await.is_err());
+    assert_eq!(Some(&observed.boot_id), binding.boot_id.as_ref());
+    fixture
+        .harness
+        .backend
+        .lose_next_response(WireOperation::RuntimeStatus);
+    assert!(matches!(
+        reconciler.initialize(now).await,
+        Err(SandboxStoreError::Unavailable(_))
+    ));
+    assert!(reconciler.binding_is_held(&active.id));
     assert_eq!(
         replacement_store.get_sandbox(&active.id).await.unwrap(),
         Some(active)
@@ -464,6 +467,7 @@ async fn control_plane_restart_adopts_exact_persistent_process_and_status_failur
     let inventory = replacement.runtime_inventory().await.unwrap();
     assert_eq!(inventory.len(), 1);
     assert_eq!(inventory[0].handle, handle);
+    assert_eq!(replacement.runtime_status(&handle).await.unwrap(), observed);
     fixture.database.drop().await.unwrap();
 }
 
