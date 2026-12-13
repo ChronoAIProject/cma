@@ -83,10 +83,33 @@ jobs:
           path: "${{ runner.temp }}/web-unit-report/"
           if-no-files-found: "error"
           retention-days: 7
+  web-quality:
+    name: "Web lint and types"
+    runs-on: "ubuntu-latest"
+    defaults: *web_defaults
+    timeout-minutes: 15
+    steps:
+      - *web_checkout
+      - *web_node
+      - *web_locate_npm_cache
+      - *web_restore_npm_cache
+      -
+        name: "Install (lockfile integrity)"
+        id: npm-install
+        run: "npm ci"
+      -
+        name: "Lint"
+        timeout-minutes: 5
+        run: "npm run lint"
+      -
+        name: "Type check"
+        if: "!cancelled() && steps.npm-install.outcome == 'success'"
+        timeout-minutes: 5
+        run: "npm run typecheck"
   web-result:
     name: "Required Web test result"
     if: "always()"
-    needs: [web-units, web-critical-coverage]
+    needs: [web-units, web-critical-coverage, web-quality]
     runs-on: "ubuntu-latest"
     timeout-minutes: 5
     steps:
@@ -112,7 +135,7 @@ jobs:
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100" > "$RUNNER_TEMP/web-unit-jobs.json"
           gh run download "$GITHUB_RUN_ID" --pattern 'web-unit-report-*' --dir "$RUNNER_TEMP/web-unit-reports"
       -
-        name: "Require Web unit and coverage evidence"
+        name: "Require Web execution evidence"
         if: "always()"
         env:
           NEEDS: "${{ toJSON(needs) }}"

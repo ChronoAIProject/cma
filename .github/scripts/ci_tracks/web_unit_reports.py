@@ -4,8 +4,6 @@ import json
 from collections import Counter
 from pathlib import Path
 
-from web_job_evidence import successful_attempts
-
 SHARDS = (1, 2, 3, 4)
 CRITICAL_SOURCES = {"src/auth/context.tsx", "src/agent/transport/projection.ts"}
 METRICS = ("lines", "branches", "functions", "statements")
@@ -61,12 +59,6 @@ def read_test_files(folder, revision):
             or any(result["status"] != "passed" or not result["assertionResults"] for result in results)):
         raise ValueError("Web test report is incomplete or contains failures")
     return files, root, excluded
-
-
-def report_attempts(pages, run_id, current_attempt):
-    """Find the latest execution of each job, including jobs retained on a rerun."""
-    attempts = successful_attempts(pages, run_id, current_attempt, WORK_STEPS)
-    return {receipt: attempts[name] for name, receipt in REPORT_JOBS.items()}
 
 
 def require_reports(folder, attempts, revision):

@@ -480,13 +480,11 @@ owner to manually restart an Agent after deployment.
 - Dependency audit — `cargo deny check` (advisories, licenses, banned crates)
 
 **Frontend** (`web/`)
-- Format — Prettier (or Biome for format + lint in one pass)
-- Lint — ESLint with `--max-warnings=0`
-- Type check — `tsc --noEmit`, as its own gate; the bundler strips types without checking them
-- Tests — Vitest
-- Production build — `npm run build`; build failures and type failures are different things
-- Dependency audit — `npm audit --audit-level=high`
-- Lockfile integrity — `npm ci`, never `npm install`
+- `CI / Web` checks path selection and applies the existing Web image policy. For selected Web changes, it also requires the six executions below.
+- Four Vitest shards cover the complete discovered unit test inventory without overlap. A separate critical coverage job verifies both designated sources and requires at least 80% aggregate lines, branches, functions and statements.
+- `Web lint and types` runs `npm run lint` (ESLint with `--max-warnings=0`) and `npm run typecheck` (`tsc --noEmit`). Both named steps must succeed. The required jobs install dependencies with `npm ci`.
+- The required result verifies the latest execution of all six jobs and checks the five unit and coverage receipts against the tested revision.
+- The separate Web qualification track reports formatting, migration counts, dependency audit, CSS collision checking, browser tests, screenshots and preview builds. These suites have their own summary and can be promoted individually after review.
 
 **Cross-cutting**
 - Secret scanning — **gitleaks**. No credential, secret, or sensitive value may exist anywhere in the repository, including tests and fixtures. **Nothing may be allowlisted or bypassed.** If a test string trips gitleaks, change the string — never add an exception.

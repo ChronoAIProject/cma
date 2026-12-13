@@ -55,12 +55,6 @@ jobs:
         name: "Format"
         run: "npx prettier --check ."
       -
-        name: "Lint"
-        run: "npm run lint"
-      -
-        name: "Type check"
-        run: "npm run typecheck"
-      -
         name: "Anonymous readiness proxy regressions"
         timeout-minutes: 5
         working-directory: "."

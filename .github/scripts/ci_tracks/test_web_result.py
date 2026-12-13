@@ -45,6 +45,7 @@ class WebResultTests(unittest.TestCase):
         self.root = self.temp / "checkout" / "web"
         self.required = needs(web_result.JOBS)
         self.jobs = [execution(name, steps) for name, steps in WORK_STEPS.items()]
+        self.jobs.append(execution("Web lint and types", ("Lint", "Type check")))
         self.files = [self.root / f"file{i}.test.ts" for i in range(1, 5)]
         self.coverage = self.write_receipt("coverage", self.files[0])
         self.write(self.coverage / "coverage-selection.json", [self.files[0].name])
@@ -102,10 +103,10 @@ class WebResultTests(unittest.TestCase):
         self.assertIn(pattern, output)
 
     def test_required_job_results_and_discovery(self):
-        self.assertEqual(web_result.JOBS, ("web-units", "web-critical-coverage"))
+        self.assertEqual(web_result.JOBS, ("web-units", "web-critical-coverage", "web-quality"))
         status, output = self.run_result()
         self.assertEqual(status, 0)
-        self.assertIn("PASS required Web units and critical coverage: 4 discovered files", output)
+        self.assertIn("PASS required Web lint, typecheck, units and critical coverage: 4 discovered files", output)
         for name in self.required:
             for result in ("failure", "cancelled", "skipped", "timed_out", None):
                 with self.subTest(job=name, outcome=result):
@@ -130,16 +131,25 @@ class WebResultTests(unittest.TestCase):
                 with self.subTest(job=original["name"], change=result):
                     rerun = dict(original, conclusion=result, run_attempt=2)
                     self.rejects("did not succeed", attempt=2, jobs=[rerun, *self.jobs])
-            step = original["steps"][0]
-            for steps in ([], [dict(step, conclusion="skipped")], [step, step]):
-                with self.subTest(job=original["name"], steps=steps):
-                    rerun = dict(original, steps=steps, run_attempt=2)
-                    self.rejects("Required work did not succeed", attempt=2, jobs=[rerun, *self.jobs])
+            for step in original["steps"]:
+                others = [item for item in original["steps"] if item != step]
+                changes = [[], [step, step]]
+                changes.extend([dict(step, conclusion=result)]
+                               for result in ("skipped", "failure", "cancelled", "timed_out"))
+                for change in changes:
+                    with self.subTest(job=original["name"], step=step["name"], entries=change):
+                        rerun = dict(original, steps=[*others, *change], run_attempt=2)
+                        self.rejects("Required work did not succeed", attempt=2, jobs=[rerun, *self.jobs])
             with self.subTest(job=original["name"], change="wrong run"):
                 wrong_run = dict(original, run_id=RUN_ID + 1)
                 self.rejects("Unexpected Web execution", jobs=[wrong_run, *self.jobs])
             with self.subTest(job=original["name"], change="duplicate attempt"):
                 self.rejects("Unexpected Web execution", jobs=[original, *self.jobs])
+
+    def test_latest_quality_attempt_can_recover_without_a_test_receipt(self):
+        old = dict(self.jobs[-1], conclusion="failure")
+        new = dict(old, conclusion="success", run_attempt=2)
+        self.assertEqual(self.run_result(attempt=2, jobs=[old, new, *self.jobs[:-1]])[0], 0)
 
     def test_every_required_execution_needs_its_current_report_and_revision(self):
         for name, receipt in REPORT_JOBS.items():
@@ -148,9 +158,9 @@ class WebResultTests(unittest.TestCase):
                 original = file.read_bytes()
                 try:
                     file.unlink()
-                    self.rejects("Web reports incomplete")
+                    self.rejects("Web execution evidence incomplete")
                     file.write_text("{", encoding="utf-8")
-                    self.rejects("Web reports incomplete")
+                    self.rejects("Web execution evidence incomplete")
                 finally:
                     file.write_bytes(original)
             environment = file.with_name("environment.json")
@@ -282,14 +292,14 @@ class WebResultTests(unittest.TestCase):
                 incomplete = [*self.jobs, *jobs[:index], *jobs[index + 1:]]
                 self.assertEqual(self.run_result(jobs=incomplete)[0], 0)
                 with self.assertRaisesRegex(ValueError, "Missing Web execution"):
-                    successful_attempts([{"jobs": incomplete}], RUN_ID, 1, {**WORK_STEPS, **promoted})
+                    successful_attempts([{"jobs": incomplete}], RUN_ID, 1, {**web_result.REQUIRED_STEPS, **promoted})
         self.assertEqual(len(successful_attempts([{"jobs": required_stage1}], RUN_ID, 1,
-                                                 {**WORK_STEPS, **promoted})), 8)
+                                                 {**web_result.REQUIRED_STEPS, **promoted})), 9)
         failed = dict(jobs[1], conclusion="failure")
         stage1_jobs = [*self.jobs, jobs[0], failed, jobs[2]]
         self.assertEqual(self.run_result(jobs=stage1_jobs)[0], 0)
         with self.assertRaisesRegex(ValueError, "html-chromium.*did not succeed"):
-            successful_attempts([{"jobs": stage1_jobs}], RUN_ID, 1, {**WORK_STEPS, **promoted})
+            successful_attempts([{"jobs": stage1_jobs}], RUN_ID, 1, {**web_result.REQUIRED_STEPS, **promoted})
 
 
 class OuterWebGateTests(unittest.TestCase):

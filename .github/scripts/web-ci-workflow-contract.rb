@@ -6,7 +6,8 @@ WEB_SETUP = 5
 WEB_BROWSER_SETUP = ['Production build', 'Install pinned local browser'].freeze
 
 WEB_BROWSER_AND_CHECK_JOBS = %w[web web-journeys web-lifecycle web-design web-conversation].freeze
-WEB_REQUIRED_JOBS = %w[web-units web-critical-coverage].freeze
+WEB_TEST_JOBS = %w[web-units web-critical-coverage].freeze
+WEB_REQUIRED_JOBS = (WEB_TEST_JOBS + ['web-quality']).freeze
 WEB_JOBS = (%w[web] + WEB_REQUIRED_JOBS + WEB_BROWSER_AND_CHECK_JOBS.drop(1) + %w[web-screenshots web-preview web-regressions web-polling]).freeze
 
 WEB_QUALIFICATION_JOBS = (WEB_JOBS - WEB_REQUIRED_JOBS).freeze
@@ -76,13 +77,13 @@ def check_web_result(documents)
     BASH
   }
   gate = {
-    'name' => 'Require Web unit and coverage evidence',
+    'name' => 'Require Web execution evidence',
     'if' => 'always()',
     'env' => {'NEEDS' => '${{ toJSON(needs) }}'},
     'run' => 'python3 -B .github/scripts/ci_tracks/web_result.py'
   }
   require_check(result.fetch('steps') == [required.fetch('web-units').fetch('steps').first, setup_node, contracts, downloads, gate] &&
-    !result.key?('continue-on-error'), 'web-result must run the Stage-1 contracts and verify the required unit evidence')
+    !result.key?('continue-on-error'), 'web-result must run the Stage-1 contracts and verify the required execution evidence')
   listed = File.read(File.join(__dir__, 'ci_tracks', 'web_result.py'))[/^JOBS = \((.*?)\)$/, 1].to_s.scan(/"([^"]+)"/).flatten
   require_check(listed == WEB_REQUIRED_JOBS, 'web_result.py must list exactly the required Web jobs')
 end
@@ -172,7 +173,7 @@ def check_web_jobs(documents)
   jobs = job_map.values_at(*WEB_BROWSER_AND_CHECK_JOBS, *WEB_REQUIRED_JOBS)
   setup = jobs.first.fetch('steps').take(WEB_SETUP)
   require_check(setup.last&.fetch('name', nil) == 'Install (lockfile integrity)', 'Web setup prefix differs')
-  require_check(job_map.all? { |name, job|
+  require_check(job_map.reject { |name, _| name == 'web-quality' }.all? { |name, job|
     runner = browser_names.include?(name) ? 'ubuntu-24.04' : 'ubuntu-latest'
     job.fetch('steps').take(WEB_SETUP) == setup && job['runs-on'] == runner &&
       job['defaults'] == {'run' => {'working-directory' => 'web'}} && job['timeout-minutes'] == 60 &&
@@ -183,6 +184,10 @@ def check_web_jobs(documents)
   owned = names - WEB_BROWSER_SETUP
   require_check(names.none?(&:nil?) && owned.uniq.size == owned.size, 'a Web step must run in exactly one job')
   check_web_units(job_map)
+  check_web_quality(job_map.fetch('web-quality'), setup)
+  require_check(job_map.fetch('web').fetch('steps').none? { |step|
+    ['npm run lint', 'npm run typecheck'].include?(step['run'])
+  }, 'Web qualification must not repeat the required lint or typecheck command')
   check_web_preview(documents)
   browser_jobs = job_map.values_at(*browser_names)
   other_jobs = job_map.values_at('web', *WEB_REQUIRED_JOBS)
@@ -221,6 +226,38 @@ def check_web_units(jobs)
   end
 end
 
+def check_web_quality(job, setup)
+  install = setup.last.merge('id' => 'npm-install')
+  lint = {'name' => 'Lint', 'timeout-minutes' => 5, 'run' => 'npm run lint'}
+  types = {'name' => 'Type check', 'if' => "!cancelled() && steps.npm-install.outcome == 'success'",
+    'timeout-minutes' => 5, 'run' => 'npm run typecheck'}
+  require_check(job == {
+    'name' => 'Web lint and types', 'runs-on' => 'ubuntu-latest',
+    'defaults' => {'run' => {'working-directory' => 'web'}}, 'timeout-minutes' => 15,
+    'steps' => setup.take(WEB_SETUP - 1) + [install, lint, types]
+  }, 'Web lint and types must run both bounded checks after the shared locked setup')
+  scripts = JSON.parse(File.read(File.join(__dir__, '../../web/package.json'))).fetch('scripts')
+  require_check(scripts.values_at('lint', 'typecheck') == ['eslint . --max-warnings=0', 'tsc --noEmit'],
+    'required Web lint and typecheck scripts must enforce their advertised commands')
+end
+
+WEB_QUALITY_MUTATIONS = [
+  ->(job) { job.delete('timeout-minutes') },
+  ->(job) { job['continue-on-error'] = true },
+  ->(job) { job['needs'] = ['web-units'] },
+  ->(job) { job['steps'][1]['with']['node-version'] = '26' },
+  ->(job) { job['steps'][3]['uses'] = 'actions/cache@v4' },
+  ->(job) { job['steps'][4]['run'] = 'npm install' },
+  ->(job) { job['steps'][-2]['run'] = 'true' },
+  ->(job) { job['steps'][-2]['if'] = 'false' },
+  ->(job) { job['steps'][-2]['continue-on-error'] = true },
+  ->(job) { job['steps'][-1]['run'] = 'true' },
+  ->(job) { job['steps'][-1]['if'] = 'success()' },
+  ->(job) { job['steps'][-1]['continue-on-error'] = true },
+  ->(job) { job['steps'].delete_at(-2) },
+  ->(job) { job['steps'].pop },
+].freeze
+
 WEB_JOB_MUTATIONS = [
   ->(d) { d['ci-web']['jobs']['web']['steps'].find { |s| s['name'] == 'Restore npm download cache' }['uses'] = 'actions/cache@v4' },
   ->(d) { d['ci-web']['jobs']['web-conversation']['steps'].find { |s| s['name'] == 'Restore npm download cache' }['uses'] = 'actions/cache@v4' },
@@ -241,6 +278,10 @@ WEB_JOB_MUTATIONS = [
   ->(d) { d['ci-web-screenshots']['jobs']['screenshot-regression']['steps'].find { |s| s['name'] == 'Generate baseline candidates' }['if'] = 'true' },
   ->(d) { d['ci-web']['jobs']['web-qualification-result']['needs'].delete('web-design') },
   ->(d) { d['ci-web-required']['jobs']['web-result']['if'] = 'success()' },
+  ->(d) { d['ci-web-required']['jobs']['web-result']['needs'].delete('web-quality') },
+  ->(d) { d['ci-web-required']['jobs'].delete('web-quality') },
+  ->(d) { d['ci-web']['jobs']['web']['steps'] << {'name' => 'Lint', 'run' => 'npm run lint'} },
+  ->(d) { d['ci-web']['jobs']['web']['steps'] << {'name' => 'Advisory typecheck', 'run' => 'npm run typecheck'} },
   ->(d) { d['ci-web-required']['jobs'].delete('web-result') },
   ->(d) { d['ci-web-required']['jobs']['web-result']['continue-on-error'] = true },
   ->(d) { d['ci-web-required']['jobs']['web-result']['steps'].last['run'] = 'true' },
@@ -277,7 +318,9 @@ WEB_JOB_MUTATIONS = [
   ->(d) { d['ci-web']['jobs']['web-qualification-result']['if'] = 'success()' },
   ->(d) { d['ci-web']['jobs']['web-qualification-result']['steps'].last['run'] = 'true' },
   ->(d) { d['ci-web-required']['jobs']['web-result']['steps'].find { |s| s['name'] == 'Validate Stage-1 Web contracts' }['if'] = 'success()' },
-].freeze
+].concat(WEB_QUALITY_MUTATIONS.map do |mutate|
+  ->(documents) { mutate.call(documents.fetch('ci-web-required').fetch('jobs').fetch('web-quality')) }
+end).freeze
 
 def check_web_matrix(documents)
   job = ->(workflow, id) { documents.fetch("ci-web-#{workflow}").fetch('jobs').fetch(id) }
