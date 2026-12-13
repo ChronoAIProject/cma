@@ -24,13 +24,15 @@ async fn failed_home_debt_and_physical_slot_settle_together_after_reopen() {
     let sibling = SandboxId::generate();
     for id in [&original.id, &sibling] {
         parents.insert_one(doc! {
-            "_id":id.as_str(), "owner":original.owner.as_str(), "status":"failed",
+            "document_schema_version":1_i64, "_id":id.as_str(), "owner":original.owner.as_str(), "status":"failed",
             "record":{"name":"same-name","owner":original.owner.as_str(),"status":"failed"},
             "owner_slot_released":true, "revision":1_i64,
             "op_lease":{"op_id":&origin.op_id,"op_kind":"provision_sandbox","phase":"fencing_rollback",
                         "op_fence":2_i64,"admitted_fence":1_i64},
         }).await.unwrap();
     }
+    let charged = MongoSandboxStore::physical_slot_filter_for_test(&original.owner);
+    assert_eq!(parents.count_documents(charged.clone()).await.unwrap(), 2);
     let writer = OutboxDebtStore::new(&database);
     let home = original.lifecycle.home.as_deref().unwrap();
     let targets = crate::sandbox::home::original_home_targets(home).unwrap();
@@ -81,6 +83,7 @@ async fn failed_home_debt_and_physical_slot_settle_together_after_reopen() {
         "a failed physical-slot write must leave the original debt payable"
     );
     assert!(first.is_err());
+    assert_eq!(parents.count_documents(charged.clone()).await.unwrap(), 2);
     assert_eq!(
         parents
             .count_documents(doc! {"op_home_released":true})
@@ -126,6 +129,7 @@ async fn failed_home_debt_and_physical_slot_settle_together_after_reopen() {
             .unwrap(),
         1
     );
+    assert_eq!(parents.count_documents(charged).await.unwrap(), 1);
     assert_eq!(provider.delete_count(), deletes);
     database.drop().await.unwrap();
 }
