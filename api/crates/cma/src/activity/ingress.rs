@@ -56,16 +56,22 @@ impl Admission {
         &self,
         operation: impl std::future::Future<Output = Result<(), StoreError>>,
     ) -> Result<(), StoreError> {
-        tokio::time::timeout(STORAGE_TIMEOUT, async {
+        let deadline = tokio::time::Instant::now() + STORAGE_TIMEOUT;
+        let timed_out = || StoreError::Unavailable("activity write timed out".into());
+        tokio::time::timeout_at(deadline, async {
             let _slot = self
                 .slots
                 .acquire()
                 .await
                 .map_err(|_| StoreError::Unavailable("activity storage closed".into()))?;
+            // A released slot and the deadline can both be ready on this poll.
+            if tokio::time::Instant::now() >= deadline {
+                return Err(timed_out());
+            }
             operation.await
         })
         .await
-        .map_err(|_| StoreError::Unavailable("activity write timed out".into()))?
+        .map_err(|_| timed_out())?
     }
 
     fn occurrence_id(&self) -> String {

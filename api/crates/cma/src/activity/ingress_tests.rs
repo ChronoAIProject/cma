@@ -188,6 +188,50 @@ async fn waiting_and_writing_share_one_deadline() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_expired_reservation_leaves_storage_and_dispatch_to_the_next_request() {
+    let store = Arc::new(Store::default());
+    let admission = Admission::new(
+        &ActivityRecorder::new(ActivityService::new(store.clone())),
+        None,
+    );
+    let held = admission.slots.try_acquire_many(IN_FLIGHT as u32).unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let app = Router::new()
+        .route(
+            "/fixture",
+            post({
+                let calls = calls.clone();
+                move || async move {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    StatusCode::ACCEPTED
+                }
+            }),
+        )
+        .layer(axum::middleware::from_fn_with_state(
+            admission.clone(),
+            audit,
+        ));
+    let request = || Request::post("/fixture").body(Body::empty()).unwrap();
+    let mut expired = Box::pin(app.clone().oneshot(request()));
+    assert!(futures_util::poll!(&mut expired).is_pending());
+    tokio::time::advance(STORAGE_TIMEOUT + Duration::from_millis(1)).await;
+    drop(held);
+    assert_eq!(
+        expired.await.unwrap().status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert!(store.rows.lock().unwrap().is_empty());
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        app.oneshot(request()).await.unwrap().status(),
+        StatusCode::ACCEPTED
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(store.rows.lock().unwrap().len(), 1);
+    assert_eq!(admission.slots.available_permits(), IN_FLIGHT);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_reservation_outliving_the_read_budget_never_starts_authentication() {
     let store = Arc::new(Store::default());
     let admission = Admission::new(
