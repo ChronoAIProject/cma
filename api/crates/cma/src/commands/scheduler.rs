@@ -231,7 +231,7 @@ enum TaskKind {
     Command(ScheduledAgentCommand, bool),
 }
 enum TaskOutput {
-    Discovered(Page<ScheduledAgentCommand>),
+    Discovered(Page<ScheduledAgentCommand>, bool),
     Completed(Duration),
 }
 type TaskResult = Result<TaskOutput, CommandLedgerError>;
@@ -249,6 +249,7 @@ struct ScheduledWork {
     polling: bool,
     discovery_empty: bool,
     cursor: Option<String>,
+    interrupt_cursor: Option<String>,
     next_cancel_scan: Instant,
 }
 
@@ -271,12 +272,15 @@ impl ScheduledWork {
             polling: false,
             discovery_empty: false,
             cursor: None,
+            interrupt_cursor: None,
             next_cancel_scan: Instant::now(),
         }
     }
 
     fn can_poll(&self) -> bool {
-        !self.polling && self.queued.is_empty() && self.in_flight.len() < self.concurrency
+        !self.polling
+            && self.in_flight.len() < self.concurrency
+            && !self.queued.iter().any(|item| item.interrupt)
     }
 
     fn poll(&mut self) {
@@ -287,9 +291,16 @@ impl ScheduledWork {
             return;
         }
         let worker = self.worker.clone();
+        // Ordinary work can fill its slots before the next page is reached.
+        // Look ahead for interrupts without consuming the ordinary cursor.
+        let interrupts_only = !self.queued.is_empty();
         let page = PageRequest {
             limit: PAGE_SIZE,
-            cursor: self.cursor.clone(),
+            cursor: if interrupts_only {
+                self.interrupt_cursor.clone()
+            } else {
+                self.cursor.clone()
+            },
         };
         let activity = self.activity.clone();
         let task = self.tasks.spawn(async move {
@@ -299,7 +310,7 @@ impl ScheduledWork {
                 CommandLedgerError::Unavailable,
             )
             .await
-            .map(TaskOutput::Discovered)
+            .map(|page| TaskOutput::Discovered(page, interrupts_only))
         });
         self.kinds.insert(task.id(), TaskKind::Discover);
         self.polling = true;
@@ -320,7 +331,15 @@ impl ScheduledWork {
 
     fn fill_slots(&mut self) {
         while self.in_flight.len() < self.concurrency {
-            let Some(item) = self.queued.pop_front() else {
+            // A slow execution can occupy a slot for the whole attempt.
+            // Reserve the last slot for an undelivered interrupt when at
+            // least two ordinary commands can still run independently.
+            let next = if self.concurrency > 2 && self.in_flight.len() + 1 == self.concurrency {
+                self.queued.iter().position(|item| item.interrupt)
+            } else {
+                Some(0)
+            };
+            let Some(item) = next.and_then(|index| self.queued.remove(index)) else {
                 break;
             };
             let id = &item.id;
@@ -399,30 +418,35 @@ impl ScheduledWork {
             None => {}
         }
         match result {
-            Ok((_, Ok(TaskOutput::Discovered(page)))) => {
-                self.discovery_empty =
-                    self.cursor.is_none() && page.next.is_none() && page.items.is_empty();
+            Ok((_, Ok(TaskOutput::Discovered(page, interrupts_only)))) => {
+                self.interrupt_cursor = page.next.clone();
                 // Advance even when all rows remain blocked. Return to the
                 // beginning only at the end of a successful scan; IO errors
                 // retain the cursor for retry without starving later pages.
-                self.cursor = page.next;
-                self.queued = page
-                    .items
-                    .into_iter()
-                    .filter(|item| {
-                        !self.in_flight.contains(&item.id)
-                            && !self.not_before.contains_key(&item.id)
-                    })
-                    .filter(|item| {
-                        let skip = item.dispatched
-                            && item.reconcile_current
-                            && self.reconciliation.current(&item.id, Instant::now());
-                        if skip {
-                            crate::telemetry::command_reconcile::Outcome::SkippedCurrent.record();
-                        }
-                        !skip
-                    })
-                    .collect();
+                if !interrupts_only {
+                    self.discovery_empty =
+                        self.cursor.is_none() && page.next.is_none() && page.items.is_empty();
+                    self.cursor = page.next;
+                }
+                self.queued.extend(
+                    page.items
+                        .into_iter()
+                        .filter(|item| !interrupts_only || item.interrupt)
+                        .filter(|item| {
+                            !self.in_flight.contains(&item.id)
+                                && !self.not_before.contains_key(&item.id)
+                        })
+                        .filter(|item| {
+                            let skip = item.dispatched
+                                && item.reconcile_current
+                                && self.reconciliation.current(&item.id, Instant::now());
+                            if skip {
+                                crate::telemetry::command_reconcile::Outcome::SkippedCurrent
+                                    .record();
+                            }
+                            !skip
+                        }),
+                );
             }
             Ok((_, Ok(TaskOutput::Completed(_)))) => {}
             Ok((_, Err(CommandLedgerError::StaleClaim | CommandLedgerError::Conflict))) => {}

@@ -96,6 +96,7 @@ enum Behavior {
 
 #[derive(Default)]
 struct Probe {
+    interrupts: Mutex<BTreeSet<AgentCommandId>>,
     dispatched: Mutex<BTreeMap<AgentCommandId, bool>>,
     turn_waits: Mutex<BTreeMap<AgentCommandId, AgentId>>,
     jobs: Mutex<BTreeMap<AgentCommandId, Behavior>>,
@@ -174,6 +175,7 @@ impl CommandScheduleWork for Probe {
                 .map(|id| {
                     let dispatched = self.dispatched.lock().unwrap();
                     ScheduledAgentCommand {
+                        interrupt: self.interrupts.lock().unwrap().contains(&id),
                         turn_wait_agent: self.turn_waits.lock().unwrap().get(&id).cloned(),
                         dispatched: dispatched.contains_key(&id),
                         reconcile_current: dispatched.get(&id).copied().unwrap_or(false),
@@ -378,3 +380,70 @@ async fn deferred_messages_release_slots_for_a_later_page_interrupt() {
 
 #[path = "scheduler_pacing_tests.rs"]
 mod pacing;
+
+#[tokio::test(start_paused = true)]
+async fn later_page_interrupt_runs_while_all_ordinary_workers_are_busy() {
+    let probe = Arc::new(Probe::default());
+    let gates: Vec<_> = (0..8).map(|_| Arc::new(Notify::new())).collect();
+    let mut ordinary = Vec::new();
+    for index in 0..99 {
+        let behavior = gates
+            .get(index)
+            .cloned()
+            .map(Behavior::Wait)
+            .unwrap_or(Behavior::Complete);
+        ordinary.push(probe.put(&format!("cmd_{index:03}"), behavior));
+    }
+    let wake = Arc::new(Notify::new());
+    let (shutdown, signal) = watch::channel(false);
+    let scheduler = probe
+        .scheduler(8)
+        .with_cancel_wake(Some(wake.clone()))
+        .spawn(signal);
+    settle().await;
+    let interrupt = probe.put("cmd_stop", Behavior::Complete);
+    probe.interrupts.lock().unwrap().insert(interrupt.clone());
+    wake.notify_one();
+    settle().await;
+    assert_eq!(probe.count(&interrupt), 1);
+    assert_eq!(probe.active.load(Ordering::SeqCst), 7);
+    assert_eq!(probe.peak.load(Ordering::SeqCst), 8);
+    for gate in gates {
+        gate.notify_one();
+    }
+    for _ in 0..6 {
+        tokio::time::advance(POLL_INTERVAL).await;
+        settle().await;
+    }
+    assert!(ordinary.iter().all(|id| probe.count(id) == 1));
+    assert_eq!(probe.count(&interrupt), 1);
+    assert_eq!(probe.peak.load(Ordering::SeqCst), 8);
+    shutdown.send(true).unwrap();
+    scheduler.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn remote_interrupt_scan_retries_and_keeps_paging_when_ordinary_work_is_full() {
+    let probe = Arc::new(Probe::default());
+    let release = Arc::new(Notify::new());
+    for index in 0..100 {
+        probe.put(&format!("cmd_{index:03}"), Behavior::Wait(release.clone()));
+    }
+    let interrupt = probe.put("cmd_stop", Behavior::Complete);
+    probe.interrupts.lock().unwrap().insert(interrupt.clone());
+    let (shutdown, signal) = watch::channel(false);
+    let scheduler = probe.scheduler(8).spawn(signal);
+    settle().await;
+    probe.fail_poll.store(true, Ordering::SeqCst);
+    for scan in 1..=3 {
+        tokio::time::advance(POLL_INTERVAL).await;
+        settle().await;
+        assert_eq!(probe.discovery_calls.lock().unwrap().len(), scan + 1);
+        assert_eq!(probe.count(&interrupt), usize::from(scan == 3));
+    }
+    assert_eq!(probe.active.load(Ordering::SeqCst), 7);
+    assert_eq!(probe.peak.load(Ordering::SeqCst), 8);
+    shutdown.send(true).unwrap();
+    release.notify_waiters();
+    scheduler.await.unwrap();
+}
