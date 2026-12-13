@@ -61,6 +61,68 @@ fn start_recording(
     (send, stopped)
 }
 
+#[tokio::test]
+async fn idle_recorder_allows_handoff_only_after_the_durable_write() {
+    use layer2_core::agent_ownership::{Authority, OwnershipToken, PROTOCOL_VERSION};
+    use tokio::time::{timeout, Instant};
+
+    let owner = Authority::new(
+        OwnershipToken {
+            agent_id: AgentId(AGENT.into()),
+            instance_id: "original".into(),
+            epoch: 1,
+            protocol: PROTOCOL_VERSION,
+        },
+        Instant::now() + Duration::from_secs(30),
+    );
+    let writer = Arc::new(tokio::sync::Mutex::new(()));
+    let locked = writer.lock().await;
+    let recorder = Arc::new(ReplayRecorder {
+        writer: Some(writer.clone()),
+        ..Default::default()
+    });
+    let (send, stopped) = owner
+        .run(async { start_recording(recorder.clone(), 1) })
+        .await
+        .unwrap();
+    let (ack, mut received) = mpsc::channel(1);
+    send.send(output(1, ack.clone())).await.unwrap();
+    timeout(Duration::from_secs(2), recorder.entered.notified())
+        .await
+        .unwrap();
+    assert!(
+        owner.has_active_work(),
+        "a pending journal write must block transfer"
+    );
+    assert!(received.try_recv().is_err());
+    drop(locked);
+    assert_eq!(
+        timeout(Duration::from_secs(2), received.recv())
+            .await
+            .unwrap()
+            .unwrap()
+            .cursor,
+        1
+    );
+    assert!(!send.is_closed());
+    assert!(
+        !owner.has_active_work(),
+        "waiting for another update must permit handoff"
+    );
+    owner
+        .run(async { assert!(owner.has_active_work()) })
+        .await
+        .unwrap();
+    owner.revoke();
+    timeout(Duration::from_secs(2), stopped)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(send.send(output(2, ack)).await.is_err());
+    assert!(received.try_recv().is_err());
+    assert_eq!(*recorder.committed.lock().unwrap(), [1]);
+}
+
 fn output(cursor: u64, ack: mpsc::Sender<RuntimeOutputSource>) -> ConversationUpdate {
     ConversationUpdate::RuntimeOutput {
         receipt: RuntimeOutputReceipt::new(
