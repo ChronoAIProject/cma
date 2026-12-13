@@ -11,18 +11,21 @@ for (const byteBound of [false, true]) {
     const recordBinding = await bindOpeningBuild(page);
     const history = await openingHistory(page, baseURL!, byteBound);
     const observed = new PerformanceObserver(page);
+    const loadingActivity = page
+      .getByRole('main')
+      .getByText('Loading conversation activity.', { exact: true });
     try {
       await observed.delay();
       observed.begin('open');
       await page.goto('/agents/agt_contract', { waitUntil: 'domcontentloaded' });
       await history.waiting;
       await expect(page.getByText('Previous recorded answer', { exact: true })).toBeVisible();
-      await expect(page.locator('.agent-surface__history-notice')).toBeVisible();
+      await expect(loadingActivity).toBeVisible();
       expect(history.pages).toHaveLength(1);
       expect(history.pages[0]!.count).toBe(byteBound ? 7 : 200);
       observed.mark('previewWhileHistoryPending');
       history.release();
-      await expect(page.locator('.agent-surface__history-notice')).toHaveCount(0);
+      await expect(loadingActivity).toHaveCount(0);
       await expect(page.getByText('Recorded history request', { exact: true })).toBeVisible();
       await expect(page.getByText('Previous recorded answer', { exact: true })).toBeVisible();
       const input = page.getByRole('textbox', { name: 'Message', exact: true });
@@ -34,7 +37,7 @@ for (const byteBound of [false, true]) {
             requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
           ),
       );
-      await expect(page.locator('.agent-surface__history-notice')).toHaveCount(0);
+      await expect(loadingActivity).toHaveCount(0);
       await expect(page.getByText('Previous recorded answer', { exact: true })).toBeVisible();
       await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeEnabled();
       observed.mark('openingComplete');
@@ -69,3 +72,63 @@ for (const byteBound of [false, true]) {
     }
   });
 }
+
+test('LOCAL an idle live head applies the selected model before the next history page', async ({
+  page,
+  baseURL,
+}) => {
+  const history = await openingHistory(page, baseURL!, false);
+  const selected = { model: 'fast', reasoning_effort: 'high', permission_mode: 'autonomous' };
+  const draft = 'Use the selected model.';
+  const patches: unknown[] = [];
+  let confirm!: () => void;
+  const confirmation = new Promise<void>((resolve) => {
+    confirm = resolve;
+  });
+  try {
+    await page.route('**/api/v1/agents/agt_contract/models', (route) =>
+      route.fulfill({
+        json: { models: [{ id: selected.model, label: 'Fast model', available: true }] },
+      }),
+    );
+    await page.route('**/api/agent-manager/v1/agents/agt_contract/settings', async (route) => {
+      if (route.request().method() === 'PATCH') {
+        patches.push(route.request().postDataJSON());
+        await confirmation;
+        return route.fulfill({ json: { ...selected, pending: false } });
+      }
+      return route.fulfill({ json: { ...selected, model: 'gpt-6', pending: false } });
+    });
+    await page.goto('/agents/agt_contract', { waitUntil: 'domcontentloaded' });
+    await history.waiting;
+    await expect.poll(() => history.fixture.streams.size).toBe(1);
+    const input = page.getByRole('textbox', { name: 'Message', exact: true });
+    await input.fill(draft);
+    await page.getByRole('button', { name: /^Model and reasoning effort:/ }).click();
+    await page.getByRole('radio', { name: 'Fast model' }).check();
+    await page.keyboard.press('Escape');
+    await expect
+      .poll(() => patches, { message: 'Idle head admits the PATCH while older history is pending' })
+      .toEqual([selected]);
+    await page.getByRole('button', { name: 'Send message', exact: true }).click();
+    expect(history.fixture.writes).toEqual([]);
+    await expect(input).toHaveValue(draft);
+    confirm();
+    await expect
+      .poll(() => history.fixture.writes.map((write) => write.body.input))
+      .toEqual([draft]);
+    expect(history.pages).toHaveLength(1);
+    history.release();
+    await expect(page.getByText('Previous recorded answer', { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole('main').getByText('Loading conversation activity.', { exact: true }),
+    ).toHaveCount(0);
+    expect(history.pages.reduce((sum, page) => sum + page.count, 0)).toBe(history.through);
+    expect(patches).toEqual([selected]);
+    expect(history.fixture.writes).toHaveLength(1);
+  } finally {
+    confirm();
+    history.release();
+    await history.fixture.close(page);
+  }
+});
