@@ -54,7 +54,7 @@ pub(super) async fn exercise(
     caller: &Caller,
     sandbox: &Sandbox,
     coordinator: &Arc<OwnershipCoordinator>,
-    restart_supported: &AtomicBool,
+    runtime_boundary: &RuntimeBoundary,
     budget: &OwnerStopBudgetFixture,
     fault: Fault,
 ) {
@@ -196,7 +196,9 @@ pub(super) async fn exercise(
         working.conversation.conversation_id.as_deref()
     );
 
-    restart_supported.store(true, Ordering::SeqCst);
+    runtime_boundary
+        .restart_supported
+        .store(true, Ordering::SeqCst);
     let restart = request(&router, &working.id, "restart", "restart-on-peer").await;
     assert_eq!(restart.status(), StatusCode::ACCEPTED);
     let replay = request(&router, &working.id, "restart", "restart-on-peer").await;
@@ -207,6 +209,7 @@ pub(super) async fn exercise(
     );
 
     let resumed = wait_for(harness, &working.id, AgentStatus::Ready).await;
+    runtime_boundary.wait_for_restart_replay().await;
     assert_eq!(resumed.sandbox_id, working.sandbox_id);
     assert_eq!(resumed.worktree_id, working.worktree_id);
     assert_eq!(

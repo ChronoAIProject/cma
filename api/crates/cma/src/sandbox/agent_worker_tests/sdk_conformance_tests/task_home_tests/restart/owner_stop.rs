@@ -9,7 +9,6 @@ mod history;
 mod replay;
 #[path = "owner_stop_scheduler.rs"]
 mod scheduler;
-pub(super) use replay::replay_retained_history;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at an isolated local replica set"]
@@ -218,7 +217,7 @@ async fn exercise_owner_stop_restart(
             &caller,
             &sandbox,
             &coordinator,
-            &restart_supported,
+            &runtime_boundary,
             &budget,
             fault,
         )
@@ -453,6 +452,7 @@ async fn exercise_owner_stop_restart(
             ready.conversation.last_seq,
             stopped.conversation.last_seq + 2
         );
+        runtime_boundary.wait_for_restart_replay().await;
         let checkpoint = store
             .agent_message_checkpoint(&agent.id)
             .await
