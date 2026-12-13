@@ -11,8 +11,7 @@
     "metric": "focus",
     "anchor": "focusTarget ( inputRef . current , { preventScroll : true } )",
     "owner": "caller",
-    "reason": "The composer focuses its input when it becomes usable and focus is unclaimed, and returns focus to it when the owner activates Stop.",
-    "count": 2
+    "reason": "The composer restores its input after a submitted message."
   },
   {
     "path": "agent/ComposerCommands.tsx",
