@@ -215,9 +215,19 @@ function isDefinitiveRefusal(error: unknown): error is ApiError {
   );
 }
 
-export function busyResponseControl(error: unknown): boolean {
+function busyResponseControl(error: unknown): boolean {
   return (
     error instanceof ApiError && error.status === 503 && error.code === 'response_control_busy'
+  );
+}
+
+export function retryResponseControl(error: unknown, allowConflict = true): boolean {
+  return (
+    busyResponseControl(error) ||
+    (allowConflict &&
+      error instanceof ApiError &&
+      error.status === 409 &&
+      error.code === 'response_control_conflict')
   );
 }
 
@@ -287,7 +297,9 @@ async function send(
   try {
     const result = await recovery.retry(
       sendAttempt,
-      (error) => intent.body.command.type === 'cancel' && busyResponseControl(error),
+      // A fresh Stop can recover one conflict through the original receipt.
+      // An explicit recovery already checked it and must not replay in a loop.
+      (error) => cancel !== undefined && retryResponseControl(error, !options.lookupReceipt),
       (retryAt) => {
         if (busy) observe?.({ phase: 'waiting-to-retry', retryAt });
       },

@@ -286,9 +286,9 @@ it('retains an unknown control when a fresh observation conflict prevents receip
   second.unmount();
 });
 
-it('treats a generic conflict on the first JS invocation as uncertain because browsers may retry transport', async () => {
+it('retains the exact Stop after both automatic attempts conflict', async () => {
   const h = activeHarness();
-  h.control.mockResolvedValueOnce(
+  const conflict = () =>
     json(
       {
         error: {
@@ -299,20 +299,26 @@ it('treats a generic conflict on the first JS invocation as uncertain because br
         },
       },
       409,
-    ),
-  );
+    );
+  h.control.mockResolvedValueOnce(conflict()).mockResolvedValueOnce(conflict());
   const { result, unmount } = renderHook(() => useAgentController(h.client, 'agt_1'));
   await waitFor(() => expect(result.current.inputAvailability.allowed).toBe(true));
   await act(() => result.current.interrupt());
   expect(result.current.pendingControl).toBe(true);
+  expect(h.controlLookup).toHaveBeenCalledOnce();
+  expect(h.control).toHaveBeenCalledTimes(2);
   await act(() => result.current.recoverPending!());
   expect(result.current.pendingControl).toBe(false);
+  expect(h.controlLookup).toHaveBeenCalledTimes(2);
+  expect(h.control).toHaveBeenCalledTimes(3);
   const first = h.control.mock.calls[0]![1]!;
-  const second = h.control.mock.calls[1]![1]!;
-  expect(second.body).toBe(first.body);
-  expect(new Headers(second.headers).get('idempotency-key')).toBe(
-    new Headers(first.headers).get('idempotency-key'),
-  );
+  for (const [responseId, retry] of h.control.mock.calls.slice(1)) {
+    expect(responseId).toBe('resp_1');
+    expect(retry?.body).toBe(first.body);
+    expect(new Headers(retry?.headers).get('idempotency-key')).toBe(
+      new Headers(first.headers).get('idempotency-key'),
+    );
+  }
   expect(h.observe).toHaveBeenCalledOnce();
   unmount();
 });

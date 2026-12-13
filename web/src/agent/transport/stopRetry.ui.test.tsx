@@ -5,7 +5,7 @@ import { AgentSurface } from '../AgentSurface';
 import { useAgentController } from '../controller';
 import { CmaClientProvider } from '../../api/context';
 import { binding, harness, item, json, page } from './controller.fixture';
-import { controlReceipt, observation } from './controls.fixture';
+import { commandStatus, controlReceipt, observation } from './controls.fixture';
 import { deferred } from './load.test.fixture';
 import { stopStatusText } from './stopPresentation';
 
@@ -221,6 +221,70 @@ it.each(['admitted', 'unknown'] as const)(
     }
     expect(h.controlLookup).toHaveBeenCalledOnce();
     second.unmount();
+  },
+);
+
+it.each(['admitted', 'unknown', 'absent', 'conflict', 'failed delivery'] as const)(
+  'checks an uncertain Stop conflict before offering manual recovery (%s)',
+  async (outcome) => {
+    const { h, target, mount } = fixture();
+    const conflict = () =>
+      json(
+        {
+          error: {
+            type: 'invalid_request_error',
+            code: 'response_control_conflict',
+            message: 'Control conflict',
+            param: null,
+          },
+        },
+        409,
+      );
+    h.control.mockResolvedValueOnce(conflict());
+    if (outcome === 'conflict') h.control.mockResolvedValueOnce(conflict());
+    const view = mount();
+    await clickStop(h);
+    const retry = () => screen.queryByRole('button', { name: 'Try stopping again' });
+    expect(retry()).toBeNull();
+    const original = h.control.mock.calls[0]![1]!;
+    const admitted = outcome === 'admitted' || outcome === 'failed delivery';
+    if (outcome === 'failed delivery') {
+      h.command.mockResolvedValueOnce(
+        json({
+          ...commandStatus(null, 3),
+          status: 'failed',
+          failure: 'runtime_lost',
+          delivery: 'runtime_lost',
+        }),
+      );
+    }
+    if (admitted) {
+      const control = controlReceipt(target.response_id, JSON.parse(String(original.body)));
+      h.controlLookup.mockResolvedValueOnce(json({ state: 'admitted', control }));
+    } else if (outcome !== 'unknown') {
+      h.controlLookup.mockResolvedValueOnce(new Response(null, { status: 404 }));
+    }
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(h.controlLookup).toHaveBeenCalledOnce();
+    const [responseId, lookup] = h.controlLookup.mock.calls[0]!;
+    expect(responseId).toBe(target.response_id);
+    expect(lookup?.body).toBe(original.body);
+    expect(new Headers(lookup?.headers).get('Idempotency-Key')).toBe(
+      new Headers(original.headers).get('Idempotency-Key'),
+    );
+    if (admitted) expect(h.control).toHaveBeenCalledOnce();
+    else assertSamePost(h, target.response_id, 3);
+    if (outcome === 'conflict') {
+      expect(retry()).toBeEnabled();
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      expect(h.control).toHaveBeenCalledTimes(2);
+    } else {
+      expect(retry()).toBeNull();
+      const label =
+        outcome === 'failed delivery' ? 'The Stop request could not be delivered.' : 'Stopping…';
+      expect(status(label)).toHaveLength(1);
+    }
+    view.unmount();
   },
 );
 

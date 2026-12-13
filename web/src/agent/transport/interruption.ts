@@ -3,7 +3,7 @@ import { isModelBudgetRefusal } from '../../vocabulary/limits';
 import type { AgentResourceState } from '../controllerTypes';
 import type { ConversationState } from '../model';
 import type { AgentV2Session } from './client';
-import { busyResponseControl, observeCancelTarget } from './controls';
+import { observeCancelTarget, retryResponseControl } from './controls';
 import type { InterruptionRecord } from './interruptionJournal';
 import type { RequestRecovery } from './requestRecovery';
 
@@ -210,22 +210,15 @@ async function send(
   };
   // A conflict can follow a committed pair. Only replay the original request
   // until the server confirms that neither command was admitted.
-  const result = await recovery.retry(
-    async () => {
-      await authorize();
-      return session.responses.interruptWithInput(
-        session.journal.agentId,
-        intent.responseId,
-        intent.body,
-        { idempotencyKey: intent.key, signal, timeoutMs: recovery.timeoutMs },
-      );
-    },
-    (error) =>
-      busyResponseControl(error) ||
-      (error instanceof ApiError &&
-        error.status === 409 &&
-        error.code === 'response_control_conflict'),
-  );
+  const result = await recovery.retry(async () => {
+    await authorize();
+    return session.responses.interruptWithInput(
+      session.journal.agentId,
+      intent.responseId,
+      intent.body,
+      { idempotencyKey: intent.key, signal, timeoutMs: recovery.timeoutMs },
+    );
+  }, retryResponseControl);
   await recovery.retry(authorize);
   session.journal.interruption.accepted(intent.key, {
     controlId: result.control.receipt.command_id,
