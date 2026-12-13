@@ -2,24 +2,25 @@
 mod settlement_tests;
 
 use super::*;
+use crate::dependency_test_support::on_test_stack;
 use layer2_core::sandbox::{SandboxLifecycleResult, SandboxLifecycleResultState};
 
-#[tokio::test]
+#[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn queued_pause_deadline_survives_application_and_store_restart() {
-    check_queued_deadline(SandboxControl::Pause).await;
+fn queued_pause_deadline_survives_application_and_store_restart() {
+    on_test_stack(|| check_queued_deadline(SandboxControl::Pause));
 }
 
-#[tokio::test]
+#[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn queued_revive_deadline_survives_application_and_store_restart() {
-    check_queued_deadline(SandboxControl::Revive).await;
+fn queued_revive_deadline_survives_application_and_store_restart() {
+    on_test_stack(|| check_queued_deadline(SandboxControl::Revive));
 }
 
-#[tokio::test]
+#[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn queued_retirement_deadline_survives_application_and_store_restart() {
-    check_queued_deadline(SandboxControl::Retire).await;
+fn queued_retirement_deadline_survives_application_and_store_restart() {
+    on_test_stack(|| check_queued_deadline(SandboxControl::Retire));
 }
 
 async fn check_queued_deadline(command: SandboxControl) {
