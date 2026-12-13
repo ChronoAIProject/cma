@@ -152,9 +152,11 @@ async fn commit_inner(
 ) -> Result<AgentUpdateOutcome, SandboxStoreError> {
     next.validate()?;
     let owner = layer2_core::agent_ownership::execution_owner();
-    let _writer = store.agent_writes.lock(&current.id).await;
-    let _platform = match &mutation {
-        Some(mutation) => store.conversation_platform_guard(mutation).await,
+    let publication_guards = match &mutation {
+        Some(mutation) => Some((
+            store.agent_writes.lock(&current.id).await,
+            store.conversation_platform_guard(mutation).await,
+        )),
         None => None,
     };
     if let Some(mutation) = &mutation {
@@ -181,6 +183,13 @@ async fn commit_inner(
     commit_started();
     for attempt in 0..TRANSACTION_ATTEMPTS {
         contention::backoff(attempt).await;
+        // A quiet checkpoint has no prepared publication. After a confirmed
+        // abort, let a waiting control run before opening the next snapshot.
+        let _checkpoint_writer = if publication_guards.is_none() {
+            Some(store.agent_writes.lock(&current.id).await)
+        } else {
+            None
+        };
         let (mut session, admission) = match store
             .open_admitted_session(member.as_deref(), store_deadline(), "agent_checkpoint")
             .await
