@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../api/context';
@@ -7,6 +7,7 @@ import { accessRequests } from './accessRequests';
 import { AgentSurface } from './AgentSurface';
 import { useAgentController } from './controller';
 import { binding, harness, item, json, page } from './transport/controller.fixture';
+import { renderWatchingCancellations } from './transport/cancellationNotice.fixture';
 import { agentTransportJournal } from './transport/journal';
 import { commandStatus, observation } from './transport/controls.fixture';
 
@@ -50,7 +51,8 @@ it.each([false, true])(
         </CmaClientProvider>
       );
     }
-    const view = render(<Agent />);
+    const flashes: string[] = [];
+    const view = renderWatchingCancellations(<Agent />, flashes, 'live');
     await waitFor(() => expect(h.streaming).toBe(true));
     const field = screen.getByRole('textbox', { name: 'Message' });
     await userEvent.click(screen.getByRole('button', { name: 'Steering mode: Queue' }));
@@ -75,7 +77,7 @@ it.each([false, true])(
     const request = h.interrupt.mock.calls[0]![1]!;
     if (reload) {
       view.unmount();
-      render(<Agent />);
+      renderWatchingCancellations(<Agent />, flashes, 'reopen');
       await screen.findByText('Awaiting confirmation', { selector: '.message__delivery' });
       expect(screen.getAllByText('Adjust the approach', { selector: 'p' })).toHaveLength(1);
     }
@@ -124,6 +126,7 @@ it.each([false, true])(
         .getAllByRole('article', { name: 'You' })
         .filter((article) => within(article).queryByText('Adjust the approach')),
     ).toHaveLength(1);
+    expect(flashes).toEqual([]);
   },
 );
 
@@ -151,7 +154,8 @@ it.each([false, true])(
         </CmaClientProvider>
       );
     }
-    const view = render(<Agent />);
+    const flashes: string[] = [];
+    const view = renderWatchingCancellations(<Agent />, flashes, 'live');
     await waitFor(() => expect(h.streaming).toBe(true));
     await userEvent.click(screen.getByRole('button', { name: 'Steering mode: Queue' }));
     await userEvent.click(screen.getByRole('menuitemradio', { name: /Interrupt/ }));
@@ -174,7 +178,7 @@ it.each([false, true])(
     const original = h.post.mock.calls[0]![0]!;
     if (reload) {
       view.unmount();
-      render(<Agent />);
+      renderWatchingCancellations(<Agent />, flashes, 'reopen');
       await screen.findByText('Awaiting confirmation', { selector: '.message__delivery' });
       expect(screen.getAllByText('Start after the finished turn', { selector: 'p' })).toHaveLength(
         1,
@@ -197,5 +201,6 @@ it.each([false, true])(
     );
     expect(h.observe).toHaveBeenCalledOnce();
     expect(h.interrupt).not.toHaveBeenCalled();
+    expect(flashes).toEqual([]);
   },
 );
