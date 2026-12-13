@@ -35,16 +35,10 @@ it('restores the reader position for a revisited Agent instead of jumping to its
   const positions = new AgentViewPositions();
   const viewPosition = positions.forAgent('one')!;
   const draw = () => (
-    <div className="agent-surface__conversation" data-testid="scroller">
-      <MessageStream
-        conversation={conversation()}
-        onApproval={vi.fn()}
-        viewPosition={viewPosition}
-      />
-    </div>
+    <MessageStream conversation={conversation()} onApproval={vi.fn()} viewPosition={viewPosition} />
   );
   const first = render(draw());
-  const scroller = screen.getByTestId('scroller');
+  const scroller = first.container.querySelector<HTMLElement>('.agent-surface__conversation')!;
   Object.defineProperties(scroller, {
     scrollHeight: { value: 2000 },
     clientHeight: { value: 400 },
@@ -56,8 +50,8 @@ it('restores the reader position for a revisited Agent instead of jumping to its
   first.unmount();
   expect(positions.forAgent('two')).toEqual({ top: 0, pinned: true });
   expect(positions.forAgent('one')).toBe(viewPosition);
-  render(draw());
-  expect(screen.getByTestId('scroller').scrollTop).toBe(300);
+  const second = render(draw());
+  expect(second.container.querySelector('.agent-surface__conversation')!.scrollTop).toBe(300);
 });
 
 it('renders messages and Agent activity in their original stream order', () => {
@@ -94,13 +88,9 @@ it('follows new content only while the reader stays at the end', () => {
     },
   );
   try {
-    const draw = () => (
-      <div className="agent-surface__conversation" data-testid="scroller">
-        <MessageStream conversation={conversation()} onApproval={vi.fn()} />
-      </div>
-    );
-    const { rerender, unmount } = render(draw());
-    const scroller = screen.getByTestId('scroller');
+    const draw = () => <MessageStream conversation={conversation()} onApproval={vi.fn()} />;
+    const { rerender, unmount, container } = render(draw());
+    const scroller = container.querySelector<HTMLElement>('.agent-surface__conversation')!;
     let height = 1000;
     Object.defineProperties(scroller, {
       scrollHeight: { get: () => height },

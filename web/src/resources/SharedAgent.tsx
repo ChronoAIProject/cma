@@ -14,6 +14,7 @@ import {
   SharedAgentAccessChangedError,
 } from './loadSharedAgent';
 import { MessageStream } from '../agent/MessageStream';
+import timeline from '../agent/TurnLayout.module.css';
 import { Composer } from '../agent/Composer';
 import { ComposerUsage } from '../agent/ComposerUsage';
 import { composerUsage } from '../agent/usage';
@@ -414,7 +415,7 @@ export function SharedAgent({
         ) : null}
         {error === undefined ? null : <Alert tone="error">{error}</Alert>}
       </div>
-      <div className="agent-surface__conversation">
+      <div className={timeline.viewport}>
         {conversation === undefined ? null : (
           <MessageStream
             retainedOutput={

@@ -1,0 +1,47 @@
+.viewport {
+  grid-row: 3;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.history {
+  flex: 1;
+  scrollbar-gutter: stable;
+}
+
+/* Keep the live row on the reading axis, outside the scrolling transcript. */
+.activity {
+  display: flex;
+  flex-direction: column;
+  max-height: max(52px, 50%);
+  padding: 4px max(24px, calc((100% - 768px) / 2));
+}
+
+@container agent-conversation (max-width: 30rem) {
+  .activity {
+    padding-inline: 16px;
+  }
+}
+
+.turn {
+  min-height: 0;
+}
+
+.details {
+  order: -1;
+  min-height: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  scrollbar-gutter: stable;
+}
+
+/* Reserve the longest ordinary phase and clock so their neighbours stay put. */
+.phase {
+  min-width: 7em;
+}
+
+.elapsed {
+  min-width: 4em;
+}
