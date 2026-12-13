@@ -9,6 +9,7 @@ import type { ConnectionReport } from '../connections/client';
 
 export function messageSubmission({
   controller,
+  beforeSend,
   optimistic,
   connection,
   connections,
@@ -19,6 +20,7 @@ export function messageSubmission({
   v2,
 }: {
   readonly controller: AgentController;
+  readonly beforeSend?: (() => Promise<boolean>) | null;
   readonly optimistic: ReturnType<typeof useOptimisticMessages>;
   readonly connection: ReturnType<typeof useAgentConnectionReadiness>;
   readonly connections: ReturnType<typeof useConnectionGate>;
@@ -28,7 +30,7 @@ export function messageSubmission({
   readonly steeringMode: SteeringMode | 'send';
   readonly v2?: AgentV2Session;
 }) {
-  return (
+  return async (
     content: string,
     onAccepted: (receipt?: MessageAcceptance) => void,
     answerContext?: AnswerContext,
@@ -42,6 +44,13 @@ export function messageSubmission({
       steeringMode === 'send' ? undefined : steeringMode,
       controller.queuedInputs?.items.map((item) => item.commandId),
     );
+    // Show the local draft immediately. Only a confirmed selection may reach
+    // the input journal or the network.
+    if (beforeSend && !(await beforeSend())) {
+      message.discard();
+      onRefused?.();
+      return;
+    }
     return new Promise<void>((resolve) => {
       const settled = () => {
         message.settled();

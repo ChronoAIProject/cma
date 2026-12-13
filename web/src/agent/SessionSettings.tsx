@@ -183,23 +183,27 @@ function SessionSettingsForm({
   const [sendIssue, setSendIssue] = useState<'expired' | 'changed'>();
   const requestedModel = draft?.model;
   const requestedEffort = draft?.reasoning_effort;
-  // History can still be loading when an idle Agent accepts its first message.
-  // Only a startup or an active turn intentionally uses the previous settings.
+  // A new turn may defer an unsaved choice, but cannot bypass an in-flight write.
   const sendUsesChoice = applyBlockedBy !== 'turn' && applyBlockedBy !== 'startup';
   const savingChoice =
-    sendUsesChoice && runtimeReady && (choice !== undefined || pending || editor.pending);
+    runtimeReady && ((sendUsesChoice && choice !== undefined) || pending || editor.pending);
   useLayoutEffect(() => {
     if (!beforeSend) return;
     const refused = !active || !runtimeReady || !!error || (!!modelsError && modelChangeUnverified);
-    const unconfirmed = automatic || intent?.phase === 'uncertain';
+    const unconfirmed = (sendUsesChoice && automatic) || intent?.phase === 'uncertain';
     if (refused || !savingChoice) {
-      waitingSend.current?.(!refused && !busy && !automatic && !intent ? saved : undefined);
+      waitingSend.current?.(
+        !refused && (!busy || applyBlockedBy === 'turn') && !automatic && !intent
+          ? saved
+          : undefined,
+      );
       waitingSend.current = undefined;
     }
     if (savingChoice && !refused) {
       beforeSend(
         () =>
           new Promise<boolean>((resolve) => {
+            if (waitingSend.current) return resolve(false);
             setSendIssue(undefined);
             const timer = setTimeout(() => {
               waitingSend.current = undefined;
@@ -216,7 +220,7 @@ function SessionSettingsForm({
             };
           }),
       );
-    } else if (sendUsesChoice && unconfirmed) {
+    } else if (unconfirmed) {
       beforeSend(() => Promise.resolve(false));
     } else if (sendIssue === 'changed') {
       beforeSend(() => {
@@ -229,6 +233,7 @@ function SessionSettingsForm({
     };
   }, [
     active,
+    applyBlockedBy,
     automatic,
     beforeSend,
     busy,
