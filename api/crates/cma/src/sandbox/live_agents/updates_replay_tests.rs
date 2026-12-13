@@ -127,6 +127,35 @@ async fn idle_recorder_allows_handoff_only_after_the_durable_write() {
 }
 
 #[tokio::test]
+async fn recorder_holds_authority_until_the_commit_ack_is_sent() {
+    let owner = owner_epoch(1);
+    let recorder = Arc::new(ReplayRecorder::default());
+    let (send, stopped) = owner
+        .run(async { start_recording(recorder.clone(), 1) })
+        .await
+        .unwrap();
+    let (ack, mut received) = mpsc::channel(1);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        send.send(output(1, ack.clone())).await.unwrap();
+        recorder.entered.notified().await;
+        send.send(output(2, ack)).await.unwrap();
+        recorder.entered.notified().await;
+        assert_eq!(*recorder.committed.lock().unwrap(), [1, 2]);
+        assert!(
+            owner.has_active_work(),
+            "second ACK has no channel capacity"
+        );
+        assert_eq!(received.recv().await.unwrap().cursor, 1);
+        assert_eq!(received.recv().await.unwrap().cursor, 2);
+        assert!(!owner.has_active_work());
+        drop(send);
+        let _ = stopped.await;
+    })
+    .await
+    .expect("a blocked ACK must resume when the receiver drains");
+}
+
+#[tokio::test]
 async fn revoked_recorder_leaves_uncommitted_output_for_the_next_epoch() {
     let original = owner_epoch(1);
     let writer = Arc::new(tokio::sync::Mutex::new(()));

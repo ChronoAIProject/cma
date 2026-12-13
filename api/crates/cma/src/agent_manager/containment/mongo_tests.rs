@@ -79,6 +79,11 @@ async fn actual_housekeeping_recovers_inactive_and_cooperative_retirements_witho
             .await
             .unwrap()
             .unwrap();
+        assert!(!healthy.has_active_work());
+        assert!(manager.cooperative_retirement_eligible(&healthy, Some(&healthy_agent)));
+        let mut active = healthy_agent.clone();
+        active.conversation.active_turn = Some(1);
+        assert!(!manager.cooperative_retirement_eligible(&healthy, Some(&active)));
         let receiver = Arc::new(Receiver {
             acknowledges: AtomicBool::new(false),
             calls: AtomicUsize::new(0),
