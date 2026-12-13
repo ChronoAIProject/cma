@@ -322,17 +322,18 @@ pub(super) async fn make_retry_due(
     lease: &ActiveOpLease,
     at_deadline: bool,
 ) {
-    // Simulate the scheduled time without waiting for the wall clock. The
-    // deadline stays fixed for the retry that crosses worker custody.
-    let now = DateTime::now();
-    let due = layer2_core::now_rfc3339();
+    // Discovery compares against the worker clock, while the fenced claim
+    // checks Mongo's $$NOW. Make the simulated expiry due on both clocks.
+    let now = doc! {"$min": ["$$NOW", DateTime::now()]};
+    let due = doc! {"$dateToString": {"date": now.clone(), "format": "%Y-%m-%dT%H:%M:%SZ"}};
+    let expired = doc! {"$subtract": [{"$toLong": now}, 1_i64]};
     let mut fields = doc! {
         "work_ready_at": &due,
         "record.work.ready_at": &due,
-        "op_lease.lease_until_ms": now.timestamp_millis() - 1,
+        "op_lease.lease_until_ms": expired.clone(),
     };
     if at_deadline {
-        fields.insert("op_lease.deadline_at_ms", now.timestamp_millis() - 1);
+        fields.insert("op_lease.deadline_at_ms", expired);
     }
     let result = fixture
         .database
@@ -345,7 +346,7 @@ pub(super) async fn make_retry_due(
                 "op_lease.lease_until_ms": lease.lease_until_ms,
                 "work_ready_at": &held.work.ready_at,
             },
-            doc! {"$set": fields},
+            vec![doc! {"$set": fields}],
         )
         .await
         .unwrap();
