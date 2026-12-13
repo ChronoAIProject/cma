@@ -46,6 +46,23 @@ pub(super) async fn register(
     .unwrap()
 }
 
+pub(super) fn serve(tasks: &mut tokio::task::JoinSet<()>, coordinator: Arc<OwnershipCoordinator>) {
+    tasks.spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_millis(
+            layer2_core::agent_ownership::HEARTBEAT_INTERVAL_MS,
+        ));
+        loop {
+            tick.tick().await;
+            coordinator.maintain().await.unwrap();
+        }
+    });
+}
+
+pub(super) async fn finish_serving(mut tasks: tokio::task::JoinSet<()>) {
+    tasks.abort_all();
+    assert!(tasks.join_next().await.unwrap().unwrap_err().is_cancelled());
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn exercise(
     database: (&mongodb::Client, &mongodb::Database),
@@ -150,13 +167,8 @@ pub(super) async fn exercise(
     runtime_boundary.assert_stopped(&harness.runtime, sandbox, working);
     budget.assert_settled_once(&harness.store).await;
 
-    let maintenance_owner = coordinator.clone();
-    let maintenance = tokio::spawn(async move {
-        loop {
-            maintenance_owner.maintain().await.unwrap();
-            tokio::time::sleep(Duration::from_secs(2)).await;
-        }
-    });
+    let mut maintenance = tokio::task::JoinSet::new();
+    serve(&mut maintenance, coordinator.clone());
 
     let (shutdown, signal) = watch::channel(false);
     let scheduler = AgentScheduler::new(
@@ -241,8 +253,7 @@ pub(super) async fn exercise(
     );
     shutdown.send(true).unwrap();
     scheduler.await.unwrap();
-    maintenance.abort();
-    assert!(maintenance.await.unwrap_err().is_cancelled());
+    finish_serving(maintenance).await;
     budget.assert_settled_once(&harness.store).await;
 
     let stops = runtime_boundary.stop_receipts.lock().unwrap();

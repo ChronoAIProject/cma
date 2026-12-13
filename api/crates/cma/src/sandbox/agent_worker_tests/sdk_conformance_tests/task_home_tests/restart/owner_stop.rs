@@ -96,6 +96,11 @@ async fn exercise_owner_stop_restart(
             .unwrap(),
     );
     let coordinator = scheduler::register(&store, "stop-worker").await;
+    let mut maintenance = tokio::task::JoinSet::new();
+    // The peer case starts its heartbeat after the targeted transaction failpoint is disarmed.
+    if scheduler_fault.is_none() {
+        scheduler::serve(&mut maintenance, coordinator.clone());
+    }
     let skills = Arc::new(EmptyAgentSkillResolver);
     let mut harness =
         Harness::with_store_services_home(store.clone(), skills.clone(), 1, None, true).await;
@@ -501,5 +506,6 @@ async fn exercise_owner_stop_restart(
     )).count(), 1);
     runtime_boundary.assert_stopped(&harness.runtime, &sandbox, &stopped);
     runtime_boundary.assert_restarted(&harness.runtime, &sandbox, &stopped, &worktree.path);
+    scheduler::finish_serving(maintenance).await;
     database.drop().await.unwrap();
 }
