@@ -79,6 +79,10 @@ async fn access_snapshot_session_joins_shares_in_one_command_for_every_target() 
     ];
     for target in targets {
         let expected = store.resource_access_snapshot(&target).await.unwrap();
+        expected.lineage.validate(&target).unwrap();
+        assert_eq!(expected.lineage.sandbox, original.lineage.sandbox);
+        assert_eq!(expected.policy, original.policy);
+        assert_eq!(expected.shares, original.shares);
         for enabled in [false, true] {
             trace.commands.lock().unwrap().clear();
             trace.snapshot_times.lock().unwrap().clear();
@@ -91,6 +95,7 @@ async fn access_snapshot_session_joins_shares_in_one_command_for_every_target() 
             assert_eq!(commands.len(), if enabled { 1 } else { 2 });
             assert_eq!(commands[0].0, "aggregate");
             let command = &commands[0].1;
+            assert!(command_uses_snapshot_read(command));
             assert!(command.get_array("pipeline").unwrap().iter().any(|stage| {
                 stage
                     .as_document()
@@ -100,14 +105,6 @@ async fn access_snapshot_session_joins_shares_in_one_command_for_every_target() 
             if enabled {
                 assert_eq!(trace.snapshot_times.lock().unwrap().len(), 1);
                 assert!(command.get_document("lsid").is_ok());
-                assert_eq!(
-                    command
-                        .get_document("readConcern")
-                        .unwrap()
-                        .get_str("level")
-                        .unwrap(),
-                    "snapshot"
-                );
                 for field in ["startTransaction", "txnNumber", "autocommit"] {
                     assert!(
                         !command.contains_key(field),
@@ -117,6 +114,16 @@ async fn access_snapshot_session_joins_shares_in_one_command_for_every_target() 
             } else {
                 assert_eq!(commands[1].0, "abortTransaction");
                 assert!(command.get_bool("startTransaction").unwrap());
+                let abort = &commands[1].1;
+                assert_eq!(
+                    abort.get_document("lsid").unwrap(),
+                    command.get_document("lsid").unwrap()
+                );
+                assert_eq!(
+                    abort.get_i64("txnNumber").unwrap(),
+                    command.get_i64("txnNumber").unwrap()
+                );
+                assert!(!abort.get_bool("autocommit").unwrap());
             }
         }
     }
