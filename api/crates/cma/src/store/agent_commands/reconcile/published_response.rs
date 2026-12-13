@@ -6,6 +6,7 @@ pub(in crate::store) async fn settle_published_response(
     store: &MongoSandboxStore,
     previous: &layer2_core::sandbox::Agent,
     turn: u64,
+    publication: &ConversationReceipt,
     session: &mut ClientSession,
 ) -> Result<(), ApplyError> {
     use crate::store::agent_log::{log_id, read_entry};
@@ -33,7 +34,14 @@ pub(in crate::store) async fn settle_published_response(
     };
     let command = records::read(&document)?;
     if command.is_published_response(previous, turn) {
-        Box::pin(reconcile_record(store, document, command, session)).await?;
+        Box::pin(reconcile_record(
+            store,
+            document,
+            command,
+            Some(publication),
+            session,
+        ))
+        .await?;
     }
     Ok(())
 }

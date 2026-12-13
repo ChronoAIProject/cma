@@ -8,6 +8,11 @@ use layer3_adapter::{
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn ordinary_appends_wait_for_the_durable_turn_with_two_managers_and_five_agents() {
+    crate::store::agent_log_telemetry::isolated_test(exercise_five_agents()).await;
+}
+
+async fn exercise_five_agents() {
+    use crate::store::agent_log_telemetry::{snapshot, ScanCaller};
     let (client, name) = database("queued_turn_contention").await;
     let (unowned, initial, parent, _, _, _) = composed(&client, &name).await;
     let (store, first_owner) = super::cancel_wake_tests::replica(&unowned, "first", 5).await;
@@ -143,6 +148,7 @@ async fn ordinary_appends_wait_for_the_durable_turn_with_two_managers_and_five_a
             payload_sha256: "a".repeat(64),
         };
         let runtime_terminal_at = SystemTime::now();
+        let scans = snapshot(ScanCaller::CommandReconciliation, true)[0];
         let outcome = owner
             .run(
                 recorder.record_update(
@@ -164,6 +170,11 @@ async fn ordinary_appends_wait_for_the_durable_turn_with_two_managers_and_five_a
             .await
             .unwrap()
             .unwrap();
+        assert_eq!(
+            snapshot(ScanCaller::CommandReconciliation, true)[0],
+            scans,
+            "a fresh terminal must reuse the publisher's verified history"
+        );
         // Observe both commands immediately after the successor commits native output,
         // before either manager runs another reconciliation or dispatch.
         let completed = successor.get_command(original_id).await.unwrap().unwrap();

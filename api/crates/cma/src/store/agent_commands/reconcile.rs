@@ -8,6 +8,7 @@ use layer2_core::sandbox::AgentOperationDelivery;
 use mongodb::bson::doc;
 use mongodb::ClientSession;
 
+use super::super::agent_conversation_store::ConversationReceipt;
 use super::super::agent_log_integrity::TransactionLogError;
 use super::super::agent_log_segments::command_evidence::{self, ReadError};
 use super::super::agents::read_agent;
@@ -91,7 +92,7 @@ pub(in crate::store) async fn settle_interrupted_first_message(
             .await?
             .ok_or(CommandLedgerError::Conflict)?;
         let agent = read_agent(&row).map_err(domain_error)?;
-        let (evidence, _) = load_evidence(store, &agent, &row, &command, session)
+        let (evidence, _) = load_evidence(store, &agent, &row, &command, None, session)
             .await
             .map_err(|error| match error {
                 EvidenceError::Apply(error) => error,
@@ -116,13 +117,14 @@ pub(super) async fn apply_observed(
         .await?
         .ok_or(CommandLedgerError::NotFound)?;
     let command = records::read(&document)?;
-    reconcile_record(store, document, command, session).await
+    reconcile_record(store, document, command, None, session).await
 }
 
 async fn reconcile_record(
     store: &MongoSandboxStore,
     document: mongodb::bson::Document,
     mut command: AdmittedAgentCommand,
+    publication: Option<&ConversationReceipt>,
     session: &mut ClientSession,
 ) -> Result<(AdmittedAgentCommand, Outcome), ApplyError> {
     let cancel =
@@ -227,7 +229,7 @@ async fn reconcile_record(
         }
         Err(error) => return Err(error.into()),
     };
-    let evidence = load_evidence(store, &agent, &agent_row, &command, session).await;
+    let evidence = load_evidence(store, &agent, &agent_row, &command, publication, session).await;
     let (evidence, legacy) = match evidence {
         Ok(evidence) => evidence,
         Err(EvidenceError::LegacyContradiction(sequence)) => {
@@ -417,12 +419,13 @@ async fn load_evidence(
     agent: &layer2_core::sandbox::Agent,
     row: &mongodb::bson::Document,
     command: &AdmittedAgentCommand,
+    publication: Option<&ConversationReceipt>,
     session: &mut ClientSession,
 ) -> Result<(CommandEvidence, bool), EvidenceError> {
     match command_evidence::read_transaction(store, agent, row, command, session).await {
         Ok(Some(evidence)) => Ok((evidence, false)),
         // The segmented reader returns None exclusively for legacy roots.
-        Ok(None) => legacy::read(store, agent, row, command, session)
+        Ok(None) => legacy::read(store, agent, row, command, publication, session)
             .await
             .map(|evidence| (evidence, true)),
         Err(ReadError::Read(error)) => Err(evidence_error(error)),

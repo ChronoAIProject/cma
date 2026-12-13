@@ -88,6 +88,7 @@ pub(super) async fn read(
     agent: &layer2_core::sandbox::Agent,
     agent_row: &mongodb::bson::Document,
     command: &AdmittedAgentCommand,
+    publication: Option<&super::ConversationReceipt>,
     session: &mut ClientSession,
 ) -> Result<CommandEvidence, EvidenceError> {
     let agent_id = &agent.id;
@@ -101,23 +102,27 @@ pub(super) async fn read(
         .last_seq
         .checked_sub(dispatch.operation_sequence)
         .and_then(|value| value.checked_add(1));
+    // The fresh legacy publication has already proved its prefix in this transaction.
+    let published =
+        publication.is_some_and(|receipt| receipt.segmented.is_none() && &receipt.agent == agent);
     let bounded = matches!(
         command.receipt.envelope.command,
         layer2_core::sandbox::agent_io::AgentCommand::Message { .. }
     ) && !command.receipt.envelope.is_first_message()
         && dispatch.operation_sequence.checked_add(1) == Some(dispatch.turn_sequence)
         && suffix_length.is_some_and(|length| length <= 16)
-        && trusted_summary(
-            store,
-            agent,
-            agent_row,
-            ScanCaller::CommandReconciliation,
-            session,
-            false,
-        )
-        .await
-        .map_err(evidence_error)?
-        .is_some();
+        && (published
+            || trusted_summary(
+                store,
+                agent,
+                agent_row,
+                ScanCaller::CommandReconciliation,
+                session,
+                false,
+            )
+            .await
+            .map_err(evidence_error)?
+            .is_some());
     let mut fold = Fold::new(command, dispatch, bounded)?;
     if bounded {
         use futures_util::TryStreamExt;

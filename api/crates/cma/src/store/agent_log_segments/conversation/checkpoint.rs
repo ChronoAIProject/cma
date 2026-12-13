@@ -208,6 +208,7 @@ pub(in crate::store) async fn apply(
                         store,
                         current,
                         turn,
+                        &receipt,
                         scope.session(),
                     )
                     .await?;
