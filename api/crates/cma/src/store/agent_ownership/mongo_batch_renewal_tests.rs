@@ -904,7 +904,9 @@ async fn assert_lifecycle_bulk_renewal(resource: LifecycleResource, active: &str
 #[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
 async fn containment_and_default_both_use_bulk_renewal() {
     use crate::config::{AgentManagerReplicas, FeatureFlags};
-    use std::sync::Arc;
+    use layer2_core::agent_ownership::{MaintenanceStep, HEARTBEAT_INTERVAL_MS};
+    use std::{sync::Arc, time::Duration};
+    let tick = Duration::from_millis(HEARTBEAT_INTERVAL_MS);
     for contained in [false, true] {
         let (store, commands) = monitored_fixture().await;
         let peer = "batch-policy-peer";
@@ -947,10 +949,7 @@ async fn containment_and_default_both_use_bulk_renewal() {
         let mut acquired = 0;
         for size in [0, 1, 8, 9, settings.max_owned_agents as usize] {
             if contained && size > 0 {
-                tokio::time::sleep(std::time::Duration::from_millis(
-                    layer2_core::agent_ownership::HEARTBEAT_INTERVAL_MS,
-                ))
-                .await;
+                tokio::time::sleep(tick).await;
             }
             for index in acquired..size {
                 let id = AgentId(format!("batch-policy-{index}"));
@@ -959,7 +958,7 @@ async fn containment_and_default_both_use_bulk_renewal() {
             }
             acquired = size;
             commands.lock().unwrap().clear();
-            let layer2_core::agent_ownership::MaintenanceStep::Confirmed { mut next_at, .. } =
+            let MaintenanceStep::Confirmed { mut next_at, .. } =
                 coordinator.maintain_step().await.unwrap()
             else {
                 panic!("expected a confirmed {label} heartbeat for {size} owners");
@@ -972,15 +971,16 @@ async fn containment_and_default_both_use_bulk_renewal() {
                     .iter()
                     .map(|o| o.established_deadline().unwrap())
                     .collect();
-                let due = *deadlines.iter().min().unwrap()
-                    - std::time::Duration::from_millis(DEFAULT_LEASE_MS / 2);
+                let due =
+                    *deadlines.iter().min().unwrap() - Duration::from_millis(DEFAULT_LEASE_MS / 2);
                 loop {
-                    tokio::time::sleep_until(next_at).await;
-                    let due_now = tokio::time::Instant::now() >= due;
-                    let layer2_core::agent_ownership::MaintenanceStep::Confirmed {
-                        next_at: next,
-                        ..
-                    } = coordinator.maintain_step().await.unwrap()
+                    // Leave a full heartbeat interval between an observation and the
+                    // due boundary, so Mongo command latency cannot race the assertion.
+                    let due_now = next_at + tick >= due;
+                    tokio::time::sleep_until(if due_now { next_at.max(due) } else { next_at })
+                        .await;
+                    let MaintenanceStep::Confirmed { next_at: next, .. } =
+                        coordinator.maintain_step().await.unwrap()
                     else {
                         panic!("unconfirmed scheduled heartbeat for {size} owners");
                     };
@@ -1002,10 +1002,7 @@ async fn containment_and_default_both_use_bulk_renewal() {
         }
         store.register(member(peer)).await.unwrap();
         if contained {
-            tokio::time::sleep(std::time::Duration::from_millis(
-                layer2_core::agent_ownership::HEARTBEAT_INTERVAL_MS,
-            ))
-            .await;
+            tokio::time::sleep(tick).await;
         }
         let hints = coordinator.maintain().await.unwrap();
         assert_eq!(hints.len(), 4);
@@ -1017,7 +1014,7 @@ async fn containment_and_default_both_use_bulk_renewal() {
                 .unwrap()
                 .is_some_and(|preferred| preferred.instance_id == INSTANCE)
         }));
-        for authority in hints {
+        for authority in &hints {
             assert!(authority.is_current());
             let target = authority
                 .placement_target()
@@ -1028,6 +1025,29 @@ async fn containment_and_default_both_use_bulk_renewal() {
                 .unwrap()
                 .unwrap();
             assert_eq!(preferred.instance_id, peer);
+        }
+        if contained {
+            // Transfer a live row to its preferred peer without notifying the old coordinator.
+            let old = &hints[0];
+            let id = &old.token.agent_id;
+            store.release(&old.token).await.unwrap();
+            let successor = store.acquire(id, peer).await.unwrap().unwrap();
+            assert_eq!(successor.token.epoch, old.token.epoch + 1);
+            assert_eq!(successor.token.instance_id, peer);
+            tokio::time::sleep(tick).await;
+            commands.lock().unwrap().clear();
+            coordinator.maintain().await.unwrap();
+            assert_owner_commands(&commands, acquired, "fresh after transfer", false);
+            assert!(old.receiver_cancelled() && !old.is_current());
+            let current = coordinator
+                .owned()
+                .await
+                .into_iter()
+                .filter(|owner| owner.is_current())
+                .count();
+            assert_eq!(current, acquired - 1);
+            assert_eq!(store.renew(&old.token).await, Err(OwnershipError::Stale));
+            assert_eq!(store.owner(id).await.unwrap(), Some(successor));
         }
         store.database.drop().await.unwrap();
     }

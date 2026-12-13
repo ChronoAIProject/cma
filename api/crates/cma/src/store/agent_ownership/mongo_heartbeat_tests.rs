@@ -101,8 +101,8 @@ impl Fixture {
         for index in 0..128 {
             let id = AgentId(format!("heartbeat-agent-{index}"));
             if preferred(&store, &id).await == faulted.instance_id {
-                let target = seed_fixture_agent(&store, &id).await;
-                let owner = faulted.acquire_target(&target).await.unwrap().unwrap();
+                seed_fixture_agent(&store, &id).await;
+                let owner = faulted.acquire(&id).await.unwrap().unwrap();
                 owned = Some((id, owner));
                 break;
             }
@@ -253,7 +253,9 @@ async fn failing_member_heartbeats_end_at_membership_expiry_before_any_takeover(
         tokio::time::sleep(Duration::from_millis(250)).await;
         if started.elapsed() >= scheduled {
             fixture.peer.maintain().await.unwrap();
-            if failed_tick.is_none() {
+            if failed_tick.is_some() {
+                assert!(fixture.faulted.maintain().await.is_err());
+            } else {
                 match fixture.faulted.maintain().await {
                     Ok(handoffs) => {
                         assert!(handoffs.is_empty());
