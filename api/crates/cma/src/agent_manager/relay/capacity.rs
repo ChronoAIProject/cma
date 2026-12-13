@@ -109,14 +109,16 @@ impl Pools {
         self.for_class(class).clone().try_acquire_owned().ok()
     }
 
-    // One extra wave of authenticated stops can wait for short replies. No
-    // request body is collected here. Cancelled and draining waiters do no work.
-    async fn local_stop(
+    // Only authenticated public controls wait, before ownership resolution.
+    // Peers and maintenance never queue behind work that may need them.
+    async fn public(
         &self,
+        class: Class,
         stopped: impl std::future::Future<Output = ()>,
     ) -> Option<OwnedSemaphorePermit> {
-        if let Ok(permit) = self.control.clone().try_acquire_owned() {
-            return Some(permit);
+        let permit = self.try_acquire(class);
+        if permit.is_some() || class != Class::Control {
+            return permit;
         }
         let _waiter = self.control_waiters.try_acquire().ok()?;
         tokio::select! {
@@ -150,12 +152,12 @@ impl Relay {
         Permit::record(class, self.pools.try_acquire(class))
     }
 
-    pub(super) async fn acquire_local_stop(&self) -> Result<Permit, ()> {
+    pub(super) async fn acquire_public(&self, class: Class) -> Result<Permit, ()> {
         let permit = self
             .pools
-            .local_stop(self.coordinator.maintenance_stopped())
+            .public(class, self.coordinator.maintenance_stopped())
             .await;
-        Permit::record(Class::Control, permit)
+        Permit::record(class, permit)
     }
 }
 
@@ -197,6 +199,10 @@ impl Relay {
     pub(super) fn available_slots(&self, class: Class) -> usize {
         self.pools.available(class)
     }
+
+    pub(super) fn available_control_waiters(&self) -> usize {
+        self.pools.control_waiters.available_permits()
+    }
 }
 
 #[cfg(test)]
@@ -205,16 +211,24 @@ mod limit_tests {
     use std::{future::pending, time::Duration};
 
     #[tokio::test(start_paused = true)]
-    async fn one_hundred_local_stops_share_bounded_control_capacity() {
+    async fn one_hundred_public_controls_share_bounded_capacity() {
         let capacity = RelayCapacityConfig::default();
         let pools = Pools::new(capacity, None);
         let started = tokio::time::Instant::now();
         let mut clients = Box::pin(futures_util::future::join_all((0..100).map(|id| {
             let pools = &pools;
             async move {
-                let path = format!("/api/v1/agents/agent_{id}/stop");
-                assert!(local_stop(&path, &axum::http::Method::POST));
-                let slot = pools.local_stop(pending()).await.unwrap();
+                let path = match id % 4 {
+                    0 => format!("/api/v1/agents/agent_{id}/stop"),
+                    1 => {
+                        format!("/api/v2/agents/agent_{id}/responses/resp_{id}/queued-cancellation")
+                    }
+                    2 => format!("/api/v1/agents/agent_{id}/skills"),
+                    _ => format!("/api/v1/agents/agent_{id}/recover-worktree"),
+                };
+                let class = class(&path, &axum::http::Method::POST);
+                assert_eq!(class, Class::Control);
+                let slot = pools.public(class, pending()).await.unwrap();
                 tokio::time::sleep(Duration::from_millis(200)).await;
                 drop(slot);
             }
@@ -236,7 +250,28 @@ mod limit_tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn full_stop_queue_cancellation_deadline_and_drain_leave_active_calls_intact() {
+    async fn saturated_public_reads_and_peer_controls_do_not_join_the_control_queue() {
+        let pools = Pools::new(
+            RelayCapacityConfig {
+                ordinary_limit: 1,
+                observer_limit: 1,
+                control_limit: 1,
+            },
+            None,
+        );
+        let _active = pools.try_acquire(Class::Control).unwrap();
+        let started = tokio::time::Instant::now();
+        for class in [Class::Ordinary, Class::Observer] {
+            let _held = pools.try_acquire(class).unwrap();
+            assert!(pools.public(class, pending()).await.is_none());
+        }
+        assert!(pools.try_acquire(Class::Control).is_none());
+        assert_eq!(pools.control_waiters.available_permits(), 1);
+        assert_eq!(started.elapsed(), Duration::ZERO);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn full_control_queue_cancellation_deadline_and_drain_leave_active_calls_intact() {
         let pools = Pools::new(
             RelayCapacityConfig {
                 control_limit: 1,
@@ -244,18 +279,19 @@ mod limit_tests {
             },
             None,
         );
-        let active = pools.local_stop(pending()).await.unwrap();
-        let mut waiting = Box::pin(pools.local_stop(pending()));
+        let active = pools.public(Class::Control, pending()).await.unwrap();
+        let mut waiting = Box::pin(pools.public(Class::Control, pending()));
         assert!(futures_util::poll!(&mut waiting).is_pending());
         let started = tokio::time::Instant::now();
-        assert!(pools.local_stop(pending()).await.is_none());
+        assert!(pools.try_acquire(Class::Control).is_none());
+        assert!(pools.public(Class::Control, pending()).await.is_none());
         assert_eq!(started.elapsed(), Duration::ZERO);
         drop(waiting);
         assert_eq!(pools.control_waiters.available_permits(), 1);
-        assert!(pools.local_stop(pending()).await.is_none());
+        assert!(pools.public(Class::Control, pending()).await.is_none());
         assert_eq!(started.elapsed(), Duration::from_millis(500));
         let (drain, signal) = tokio::sync::oneshot::channel();
-        let mut retiring = Box::pin(pools.local_stop(async { signal.await.unwrap() }));
+        let mut retiring = Box::pin(pools.public(Class::Control, async { signal.await.unwrap() }));
         assert!(futures_util::poll!(&mut retiring).is_pending());
         drain.send(()).unwrap();
         assert!(retiring.await.is_none());

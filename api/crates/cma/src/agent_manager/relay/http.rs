@@ -81,7 +81,7 @@ async fn route_request_inner(
         {
             return next.run(request).await;
         }
-        let Ok(permit) = relay.acquire_local_stop().await else {
+        let Ok(permit) = relay.acquire_public(capacity::Class::Control).await else {
             return capacity::refused(false);
         };
         return retain(next.run(request).await, permit);
@@ -178,7 +178,12 @@ async fn route_request_inner(
         }
         _ => None,
     };
-    let Ok(slot) = relay.acquire(class) else {
+    let admission = if private || peer.is_some() || file_owner.is_some() {
+        relay.acquire(class)
+    } else {
+        relay.acquire_public(class).await
+    };
+    let Ok(slot) = admission else {
         let response = capacity::refused(observer);
         return if observer {
             peer_live_refusal(

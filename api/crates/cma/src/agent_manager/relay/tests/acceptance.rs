@@ -356,7 +356,29 @@ async fn audited_cancel_handoff_preserves_ordinary_and_control_capacity() {
                 .unwrap()
         })
         .collect();
-    let mut response = request().send().await.unwrap();
+    // A short burst at the authenticated source should wait without occupying
+    // the owner or buffering another copy of the cancellation body.
+    let occupied = peer.relay.acquire(capacity::Class::Control).unwrap();
+    let release = async {
+        while peer.relay.available_control_waiters() != 0 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(
+            instances[owner]
+                .relay
+                .available_slots(capacity::Class::Control),
+            1
+        );
+        assert_eq!(peer.relay.control_body_budget.available_permits(), 0);
+        drop(occupied);
+    };
+    let (response, ()) = tokio::time::timeout(Duration::from_secs(2), async {
+        tokio::join!(request().send(), release)
+    })
+    .await
+    .unwrap();
+    let mut response = response.unwrap();
+    assert_eq!(peer.relay.available_control_waiters(), 1);
     drop(pressure);
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(

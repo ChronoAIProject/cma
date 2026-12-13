@@ -104,7 +104,7 @@ async fn forward_to_owner(
 ) -> Response {
     // The local handler already proved resource authorization and the exact target.
     // The owner repeats both with the original credentials.
-    let Ok(permit) = relay.acquire(capacity::Class::Control) else {
+    let Ok(permit) = relay.acquire_public(capacity::Class::Control).await else {
         return capacity::refused(false);
     };
     let Ok(destination) = relay.destination(id).await else {
