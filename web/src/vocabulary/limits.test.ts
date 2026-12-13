@@ -26,7 +26,14 @@ it('extracts the server reset from daily quota guidance and keeps billing separa
     'owner_budget_exhausted',
   );
   const message = limitMessage(budget);
-  expect(message).toMatch(/daily model budget.*Dec 3.*14:30:00.*UTC/);
+  const resetDate = new Intl.DateTimeFormat(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  }).format(new Date('2026-12-03T14:30:00Z'));
+  expect(message).toContain(resetDate);
+  expect(message).toMatch(/daily model budget.*14:30:00.*UTC/);
   expect(message).not.toContain('Untrusted trailing detail');
   expect(isModelBudgetRefusal(budget)).toBe(true);
   const credits = new ApiError(

@@ -13,6 +13,7 @@ import { settingsApplyBlock } from './settingsApplyBlock';
 import { modelCatalogReady } from './modelReadiness';
 import { useMessageFeedback } from './useMessageFeedback';
 import { OwnerMessageStream } from './OwnerMessageStream';
+import timeline from './TurnLayout.module.css';
 import { ToolCallLine } from './ToolCallRows';
 import { toolOutcome } from './toolStatus';
 import './Agent.css';
@@ -335,7 +336,7 @@ export function ActiveAgentSurface({
           />
           {lifecycleFeedback}
         </div>
-        <div className="agent-surface__conversation">
+        <div className={timeline.viewport}>
           <OwnerMessageStream
             taskAcceptance={accessUncertain ? undefined : detail.taskAcceptance}
             onTaskDeliveryConfirmed={controller.refreshDetail}

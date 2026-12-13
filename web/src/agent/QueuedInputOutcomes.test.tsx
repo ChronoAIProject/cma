@@ -15,7 +15,7 @@ const outcome = (kind: QueuedInputOutcome['kind'], terminal = true): QueuedInput
   kind,
   terminal,
 });
-const silent = ['waiting', 'starting', 'running', 'completed', 'cancelled'] as const;
+const silent = ['waiting', 'starting', 'running', 'completed', 'cancelled', 'delivered'] as const;
 
 it.each(silent)('does not show a second message or notification for %s', (kind) => {
   const { container } = render(
@@ -45,16 +45,55 @@ it('keeps the blocking error visible alongside a cancellation', () => {
   expect(screen.getByText(queuedOutcomeText.setup)).toBeVisible();
 });
 
-it('keeps an unidentified failure actionable without a duplicate heading or a resend button', () => {
+it('can dismiss an unresolved notice without a resend or a refresh', () => {
+  const refresh = vi.fn();
   const { container } = render(
-    <QueuedInputOutcomes items={[outcome('failed')]} onRefresh={vi.fn()} />,
+    <QueuedInputOutcomes items={[outcome('failed')]} onRefresh={refresh} />,
   );
   const message = screen.getByRole('article', { name: 'Previously submitted message' });
-  expect(message).toHaveTextContent('Message failed. Check the chat before retrying.');
+  expect(message).toHaveTextContent(queuedOutcomeText.failed);
   expect(screen.queryByText('Previously submitted message')).not.toBeInTheDocument();
   expect(container).not.toHaveTextContent('private-command-id');
   expect(container).not.toHaveTextContent('private-response-id');
-  expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss message notice' }));
+  expect(container).toBeEmptyDOMElement();
+  expect(refresh).not.toHaveBeenCalled();
+});
+
+it('keeps a separate blocking issue visible when a notice is dismissed', () => {
+  render(
+    <QueuedInputOutcomes
+      items={[
+        { ...outcome('failed'), input: 'Earlier message' },
+        { ...outcome('setup'), commandId: 'other' },
+      ]}
+      onRefresh={vi.fn()}
+    />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss message notice' }));
+  expect(screen.queryByText('Earlier message')).not.toBeInTheDocument();
+  expect(screen.getByText(queuedOutcomeText.setup)).toBeVisible();
+});
+
+it('lets a user restore an unsent message after an explicit failure before write', () => {
+  const result = commandOutcome(
+    v2CommandStatus({
+      ...status(1, 'expired'),
+      failure: 'runtime_unavailable',
+      delivery: 'pre_write_failed',
+      turn_sequence: 1,
+    }),
+  );
+  const restore = vi.fn();
+  render(
+    <QueuedInputOutcomes
+      items={[{ ...outcome('failed'), ...result, input: 'Keep this text' }]}
+      onRestore={restore}
+      onRefresh={vi.fn()}
+    />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Restore to draft' }));
+  expect(restore).toHaveBeenCalledExactlyOnceWith('Keep this text');
 });
 
 it.each(['unknown', 'review', 'expired', 'uncertain', 'access', 'setup'] as const)(

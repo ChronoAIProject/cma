@@ -1,6 +1,148 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { binding, LocalAgentV2 } from './agent-v2.fixture';
 import { commandStatus } from './agent-v2-command.fixture';
+
+const original = 'Compare the two estimates';
+const commandPath = '/api/v2/commands/cmd_1';
+
+async function queueAndFail(page: Page, fixture: LocalAgentV2, delivered: boolean) {
+  fixture.queued.enabled = true;
+  fixture.append(
+    { type: 'turn_started', turn_sequence: 1 },
+    { response_id: 'resp_active', command_id: 'cmd_active', turn_sequence: 1 },
+  );
+  await page.goto('/agents/agt_contract');
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill(original);
+  await page.getByRole('button', { name: 'Queue message', exact: true }).click();
+  const row = page.getByRole('article', { name: 'Queued message 1', exact: true });
+  await expect(row.getByText(original)).toBeVisible();
+
+  fixture.queued.enabled = false;
+  const turn = fixture.items.length + 2;
+  await page.route('**' + commandPath, (route) =>
+    route.fulfill({
+      json: {
+        ...commandStatus(fixture.started),
+        status: 'failed',
+        failure: 'execution_failed',
+        delivery: delivered ? 'execution_observed' : null,
+        turn_sequence: delivered ? turn : null,
+        observed_cursor: delivered ? turn : null,
+      },
+    }),
+  );
+  const checked = page.waitForResponse('**' + commandPath);
+  fixture.append({ type: 'turn_completed', turn_sequence: 1 });
+  if (delivered) {
+    fixture.append(
+      { type: 'turn_started', turn_sequence: turn },
+      { ...binding, turn_sequence: turn },
+    );
+    fixture.append({ type: 'message', role: 'user', content: original });
+    fixture.append({
+      type: 'turn_failed',
+      turn_sequence: turn,
+      failure: { class: 'insufficient_credits', detail: 'Synthetic provider detail' },
+    });
+  }
+  await (await checked).finished();
+  await expect(row).toHaveCount(0);
+}
+
+test('LOCAL: a queued billing failure stays in the transcript across follow-up and reload', async ({
+  page,
+  baseURL,
+}) => {
+  const fixture = new LocalAgentV2();
+  const followUp = 'Use the revised estimates';
+  const reply = 'The updated total is lower.';
+  const checkTranscript = async () => {
+    await expect(page.getByText(/model billing account has insufficient credits/)).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Message status' })).toHaveCount(0);
+    await expect(page.getByRole('article', { name: 'Previously submitted message' })).toHaveCount(
+      0,
+    );
+    await expect(page.getByText(/Message failed|Synthetic provider detail/)).toHaveCount(0);
+    await expect(page.getByText(original, { exact: true })).toHaveCount(1);
+  };
+  try {
+    await fixture.route(page, baseURL!);
+    await queueAndFail(page, fixture, true);
+    await checkTranscript();
+    const next = {
+      response_id: 'resp_2',
+      command_id: 'cmd_2',
+      turn_sequence: fixture.items.length + 1,
+    };
+    const endpoint = '/api/v2/agents/agt_contract/responses';
+    await page.route('**' + endpoint, (route) => {
+      const request = route.request();
+      fixture.writes.push({
+        path: endpoint,
+        key: request.headers()['idempotency-key'],
+        body: request.postDataJSON(),
+      });
+      return route.fulfill({
+        headers: {
+          'content-type': 'text/event-stream',
+          'x-cma-response-id': next.response_id,
+          'x-cma-command-id': next.command_id,
+        },
+        body: ': accepted\n\n',
+      });
+    });
+    await page.getByRole('textbox', { name: 'Message', exact: true }).fill(followUp);
+    await page.getByRole('button', { name: 'Send message', exact: true }).click();
+    await expect.poll(() => fixture.writes.length).toBe(2);
+    fixture.append({ type: 'turn_started', turn_sequence: next.turn_sequence }, next);
+    fixture.append({ type: 'message', role: 'user', content: followUp });
+    fixture.append({ type: 'message', role: 'assistant', content: reply });
+    fixture.append({ type: 'turn_completed', turn_sequence: next.turn_sequence });
+    await expect(page.getByText(reply, { exact: true })).toBeVisible();
+    await checkTranscript();
+
+    const restored = page.waitForResponse('**' + commandPath);
+    await page.reload();
+    await (await restored).finished();
+    await expect(page.getByText(reply, { exact: true })).toBeVisible();
+    await expect(page.getByText(followUp, { exact: true })).toHaveCount(1);
+    await checkTranscript();
+    expect(fixture.writes.map((write) => write.body.input)).toEqual([original, followUp]);
+    expect(fixture.errors).toEqual([]);
+    expect(fixture.boundary.unexpected).toEqual([]);
+  } finally {
+    await fixture.close(page);
+  }
+});
+
+test('LOCAL: dismissing a failed message notice with no matching turn is local', async ({
+  page,
+  baseURL,
+}) => {
+  const fixture = new LocalAgentV2();
+  try {
+    await fixture.route(page, baseURL!);
+    await queueAndFail(page, fixture, false);
+    const notice = page.getByRole('region', { name: 'Message status', exact: true });
+    const field = page.getByRole('textbox', { name: 'Message', exact: true });
+    await expect(notice.getByText(original, { exact: true })).toBeVisible();
+    await field.fill('Keep this draft');
+    const changes: string[] = [];
+    page.on('request', (request) => {
+      if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method())) changes.push(request.method());
+    });
+    await notice.getByRole('button', { name: 'Dismiss message notice' }).click();
+    await expect(notice).toHaveCount(0);
+    await expect(field).toHaveValue('Keep this draft');
+    expect(changes).toEqual([]);
+    expect(fixture.writes.map((write) => write.body.input)).toEqual([original]);
+    expect(fixture.receiptReads).toEqual([]);
+    expect(fixture.errors).toEqual([]);
+    expect(fixture.boundary.unexpected).toEqual([]);
+  } finally {
+    await fixture.close(page);
+  }
+});
 
 for (const outcome of ['delivered', 'cancelled'] as const) {
   test(`LOCAL: server resolves a queued ${outcome} message after switching input mode`, async ({

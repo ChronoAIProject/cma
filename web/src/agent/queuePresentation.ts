@@ -19,14 +19,19 @@ export function queuePresentation(
       .filter((message) => message.role === 'user')
       .map((message) => [message.commandId, message]),
   );
-  const hasFinalAnswer = (commandId: string, responseId: string) => {
+  const hasTurnResult = (commandId: string, responseId: string) => {
     const input = delivered.get(commandId);
+    if (
+      input?.responseId !== responseId ||
+      input.liveOnly ||
+      input.status !== 'complete' ||
+      input.runId === undefined
+    )
+      return false;
+    const result = conversation.turnOutcomes?.[input.runId];
+    if (result === 'failed' || result === 'interrupted') return true;
     return (
-      input?.responseId === responseId &&
-      !input.liveOnly &&
-      input.status === 'complete' &&
-      input.runId !== undefined &&
-      conversation.turnOutcomes?.[input.runId] === 'completed' &&
+      result === 'completed' &&
       conversation.messages.some(
         (reply) =>
           reply.runId === input.runId &&
@@ -67,20 +72,29 @@ export function queuePresentation(
         item.commandId !== active &&
         !delivered.has(item.commandId)),
   );
-  // A background status read cannot retract a receipt before its durable
-  // user frame arrives. Only an actionable outcome may replace that message.
-  const accepted = new Set(messages.filter((message) => message.state === 'accepted').map(command));
+  // Keep immediate sends visible until their user frame arrives. An omitted
+  // queue entry still needs its own status refresh when its command is unknown.
+  const accepted = new Map(
+    messages
+      .filter((message) => message.state === 'accepted')
+      .map((message) => [command(message), message]),
+  );
   const outcomes = (queue?.outcomes ?? []).filter(
     (outcome) =>
       !items.some((item) => item.commandId === outcome.commandId) &&
       !recovering.has(outcome.commandId) &&
-      !(outcome.kind === 'failed' && hasFinalAnswer(outcome.commandId, outcome.responseId)) &&
+      outcome.kind !== 'delivered' &&
+      !(outcome.kind === 'failed' && hasTurnResult(outcome.commandId, outcome.responseId)) &&
       (outcome.kind === 'review' ||
         (outcome.terminal && outcome.kind !== 'completed') ||
         (!delivered.has(outcome.commandId) &&
           (outcome.commandId !== active || outcome.input === undefined) &&
           !ordinary.has(outcome.commandId) &&
-          (outcome.kind === 'uncertain' || !accepted.has(outcome.commandId)))),
+          (outcome.kind === 'uncertain' ||
+            !accepted.has(outcome.commandId) ||
+            (outcome.kind === 'unknown' &&
+              outcome.input !== undefined &&
+              accepted.get(outcome.commandId)?.queued === true)))),
   );
   const represented = new Set([...items, ...outcomes].map((entry) => entry.commandId));
   const visible = messages
