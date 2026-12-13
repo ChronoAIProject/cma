@@ -75,6 +75,8 @@
           "default_config_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
           "machine_image": "registry/desktop@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
           "machine_config_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "default_selectable_pool_id": "wp_contract",
+          "machine_selectable_pool_id": "wp_contract_desktop",
           "default_claim_pool_id": null,
           "machine_claim_pool_id": "wp_contract_desktop",
           "default_capacity_pool_id": null,
@@ -200,7 +202,8 @@
           "resource_name": null,
           "error": null,
           "config_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-          "machine": false
+          "machine": false,
+          "disabled_pool": null
         },
         "bodyKind": "json"
       },
