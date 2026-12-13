@@ -4,7 +4,31 @@ set -euo pipefail
 scratch=$(mktemp -d "${RUNNER_TEMP:?}/web-native-replay.XXXXXXXX")
 native_pid=
 public_pid=
+phase=prepare
 cleanup() {
+  local status=$?
+  trap - EXIT
+  if (( status != 0 )); then
+    local receipt="$RUNNER_TEMP/web-native-replay-failure"
+    mkdir -p "$receipt"
+    printf 'phase=%s\nexit=%s\n' "$phase" "$status" > "$receipt/result.txt"
+    for component in native public browser; do
+      log="$scratch/$component.log"
+      [ -f "$log" ] || continue
+      # Keep only fixed diagnostic labels, never arbitrary fixture output.
+      awk '
+        /Native tools deadline/ {seen["bridge timeout"]++}
+        /Native stdout must report operation/ {seen["native output missing"]++}
+        /Browser replay proof did not finish/ {seen["browser completion missing"]++}
+        /assertion .* failed|AssertionError/ {seen["assertion failure"]++}
+        /Test timeout|TimeoutError/ {seen["test timeout"]++}
+        END {
+          printf "lines=%d\n", NR
+          for (label in seen) printf "%s=%d\n", label, seen[label]
+        }
+      ' "$log" > "$receipt/$component.log"
+    done
+  fi
   for worker in "$native_pid" "$public_pid"; do
     if [ -n "$worker" ]; then
       if kill -0 "$worker" 2>/dev/null; then kill -TERM "$worker"; fi
@@ -12,6 +36,7 @@ cleanup() {
     fi
   done
   find "$scratch" -depth -delete
+  exit "$status"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -48,7 +73,7 @@ python3 -B "$runtime/image/install-codex-package.py" "$scratch/codex.tar.gz" \
   "$(pin CODEX_NATIVE_SHA256_AMD64)" "$(pin CODEX_FORK_CODE_MODE_SHA256_AMD64)" \
   "$(pin CODEX_FORK_BWRAP_SHA256_AMD64)" "$(pin CODEX_FORK_RG_SHA256_AMD64)"
 export CMA_CODEX_TEST_BINARY="$scratch/vendor/bin/codex"
-export CMA_ACP_TEST_BRIDGE="$PWD/api/target/debug/cma-codex-acp"
+export CMA_ACP_TEST_BRIDGE="$PWD/web/scripts/ci-native-replay-bridge.mjs"
 export CMA_REPLAY_NATIVE_FILE="$scratch/native.json"
 export CMA_REPLAY_PUBLIC_FILE="$scratch/public.json"
 export CMA_REPLAY_ADDRESS_FILE="$scratch/address"
@@ -68,10 +93,12 @@ wait_for_file() {
   done
 }
 
+phase=native-capture
 timeout --kill-after=10s 7m node --test api/crates/layer3-adapter/src/codex/operation_replay.test.cjs \
   > "$scratch/native.log" 2>&1 &
 native_pid=$!
 wait_for_file "$CMA_REPLAY_NATIVE_FILE" "$native_pid" 240
+phase=public-startup
 (
   cd api
   exec timeout --kill-after=10s 4m cargo test --locked -p layer1-public \
@@ -83,11 +110,13 @@ wait_for_file "$CMA_REPLAY_ADDRESS_FILE" "$public_pid" 45
 read -r address < "$CMA_REPLAY_ADDRESS_FILE" || test -n "$address"
 [[ "$address" =~ ^http://127\.0\.0\.1:[0-9]+$ ]]
 
+phase=browser
 (
   cd web
   node node_modules/playwright/cli.js test --config e2e/operation-output.config.ts \
     --workers=1 --global-timeout=120000 --output "$CMA_REPLAY_BROWSER_OUTPUT"
-)
+) > "$scratch/browser.log" 2>&1
+phase=completion
 test -e "$CMA_REPLAY_BROWSER_RELEASE"
 echo 'Browser finished the public replay checks'
 wait "$public_pid"

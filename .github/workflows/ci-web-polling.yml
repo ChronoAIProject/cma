@@ -19,6 +19,5 @@ jobs:
       server: preview
       port: 4367
       specs: hierarchy-polling
-      instances: 2
       # Two serial 12-minute observations, with headroom for each 13-minute test.
       minutes: 30

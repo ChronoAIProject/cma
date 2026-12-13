@@ -88,4 +88,3 @@ jobs:
       port: 4367
       specs: ui-performance,agent-polling,agent-requests
       focus: "${{ matrix.slice }}"
-      instances: ${{ matrix.slice != 'other' && 2 || 0 }}

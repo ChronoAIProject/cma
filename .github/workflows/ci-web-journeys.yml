@@ -3,6 +3,7 @@ on:
   workflow_call: {}
 permissions:
   contents: "read"
+  actions: "read"
 jobs:
   web-journeys:
     name: "Web browser: harness and journeys"
@@ -41,8 +42,11 @@ jobs:
         run: "npm ci"
       -
         name: "Production build"
-        uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"
-        with: {name: "web-preview-default", path: "web/dist"}
+        timeout-minutes: 4
+        env:
+          GH_TOKEN: "${{ github.token }}"
+          WEB_PREVIEW_PROFILE: default
+        run: "bash scripts/ci-preview-download.sh"
       -
         name: "Typecheck every harness entry point"
         working-directory: "web"
@@ -60,7 +64,7 @@ jobs:
           DEBUG: "pw:install"
         run: |
           node --test ../.github/scripts/install-contract-browser.test.mjs
-          node ../.github/scripts/install-contract-browser.mjs
+          node scripts/ci-pinned-browser.mjs chromium --install
           node --test ../.github/scripts/install-contract-video.test.mjs
           node ../.github/scripts/install-contract-video.mjs
       -
@@ -100,14 +104,10 @@ jobs:
       -
         name: "Compiled web build identity"
         timeout-minutes: 5
-        env:
-          CMA_E2E_BROWSER_PATH: "/usr/bin/google-chrome"
         run: "npx playwright test --config e2e/build-identity.config.ts"
       -
         name: "Desktop and conversation browser layout"
         timeout-minutes: 5
-        env:
-          CMA_E2E_BROWSER_PATH: "/usr/bin/google-chrome"
         run: "npx playwright test --config e2e/desktop-conversation.config.ts"
       -
         name: "Local row menu pointer and keyboard contracts"

@@ -46,6 +46,7 @@ function verify(workflow, suite) {
   );
   assert.ok(install >= 0 && install < steps.indexOf(agent[0]));
   assert.equal(steps[install].id, "browser_install");
+  assert.match(steps[install].run, /node scripts\/ci-pinned-browser\.mjs chromium --install/);
   assert.equal(job["continue-on-error"], undefined);
   for (const [index, step] of agent.entries()) {
     const commands = step.run.trim().split("\n");
@@ -65,7 +66,7 @@ function verify(workflow, suite) {
   }
   for (const [index, step] of usage.entries()) {
     assert.equal(step.run, usageInvocation + " --shard=" + (index + 1) + "/2");
-    assert.equal(step.env.CMA_E2E_BROWSER_PATH, "/usr/bin/google-chrome");
+    assert.equal(step.env?.CMA_E2E_BROWSER_PATH, undefined);
   }
   for (const step of [...agent, ...usage]) {
     assert.equal(step["timeout-minutes"], 8);

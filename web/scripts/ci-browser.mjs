@@ -4,40 +4,10 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { runBounded } from '../../.github/scripts/install-contract-browser.mjs';
-import { verifyAttempt } from './ui-contracts/browser-report.mjs';
+import { verifyBrowserReport } from './ui-contracts/browser-report.mjs';
+import { browserShardCases, focusArgs } from './ci-browser-inventory.mjs';
 
 const browserConfig = 'node_modules/playwright/cli.js';
-
-const readiness = 'twelve-Agent idle tree after management=false|readiness, idle and visibility';
-const composer = 'twelve-Agent idle tree after management=true|slow composer refresh';
-const focusArgs = {
-  '': [],
-  readiness: ['--grep', readiness],
-  composer: ['--grep', composer],
-  other: ['--grep-invert', readiness + '|' + composer],
-};
-
-function cases(report, run) {
-  const found = new Set();
-  function collect(suite, parents) {
-    const groups = [...parents, suite.title];
-    for (const spec of suite.specs ?? []) {
-      for (const test of spec.tests) {
-        const name = JSON.stringify([suite.file, groups, spec.title, test.projectName]);
-        assert.ok(!found.has(name), 'Duplicate browser case: ' + name);
-        assert.equal(test.expectedStatus, 'passed', 'Disabled browser case: ' + name);
-        if (run) verifyAttempt(test, name);
-        found.add(name);
-      }
-    }
-    for (const child of suite.suites ?? []) collect(child, groups);
-  }
-  assert.deepEqual(report.errors, [], 'Playwright reported errors');
-  assert.ok(report.config.workers > 0 && report.config.workers <= 2, 'Invalid worker count');
-  for (const suite of report.suites) collect(suite, []);
-  assert.ok(found.size, 'No browser cases discovered');
-  return found;
-}
 
 async function requireResponse(url, type, deadline, server) {
   while (Date.now() < deadline && server.exitCode === null && server.signalCode === null) {
@@ -79,7 +49,6 @@ async function main() {
   } = process.env;
   const port = Number(process.env.WEB_PORT);
   const minutes = Number(process.env.WEB_MINUTES);
-  const instances = Number(process.env.WEB_INSTANCES);
   const names = (process.env.WEB_SPECS || '').split(',').filter(Boolean);
   const focus = process.env.WEB_FOCUS || '';
   assert.ok(Object.hasOwn(focusArgs, focus), 'Unknown browser focus');
@@ -89,10 +58,26 @@ async function main() {
   assert.ok(['', 'preview', 'dev:fixtures'].includes(serverType));
   assert.ok(serverType ? Number.isInteger(port) && port >= 1024 && port <= 65535 : port === 0);
   assert.ok(Number.isInteger(minutes) && minutes >= 1 && minutes <= 30);
-  assert.ok(Number.isInteger(instances) && instances >= 0);
+  const { config: requiredConfig, required } = browserShardCases(shard);
+  assert.equal(`e2e/${config}.config.ts`, requiredConfig, 'Wrong config for the required shard');
+  const verification = {
+    root: process.cwd(),
+    config: requiredConfig,
+    expected: required,
+    exact: true,
+  };
   assert.equal(process.env.CMA_REQUEST_BASELINE, undefined, 'Use the required polling budget');
   const folder = join(process.env.RUNNER_TEMP, 'web-browser-' + shard);
   await mkdir(folder, { recursive: true });
+  if (process.env.WEB_PREVIEW_PROFILE !== 'source') {
+    assert.match(process.env.GITHUB_SHA, /^[0-9a-f]{40}$/, 'Missing candidate revision');
+    const identity = JSON.parse(await readFile('dist/build-info.json', 'utf8'));
+    assert.equal(
+      identity.revision,
+      process.env.GITHUB_SHA,
+      'Downloaded preview must match this checkout',
+    );
+  }
 
   const origin = 'http://127.0.0.1:' + port;
   const settings = {
@@ -162,15 +147,14 @@ async function main() {
       return JSON.parse(await readFile(path, 'utf8'));
     }
 
-    const discovery = cases(await report('discovery', ['--list'], 30_000), false);
-    if (instances) assert.equal(discovery.size, instances, 'Unexpected browser case count');
+    verifyBrowserReport(await report('discovery', ['--list'], 30_000), verification);
     const run = await report(
       'run',
       ['--global-timeout=' + minutes * 60_000],
       minutes * 60_000 + 10_000,
     );
-    assert.deepEqual(cases(run, true), discovery, 'Browser results differ from discovery');
-    console.log(shard + ': ' + discovery.size + ' browser cases passed');
+    const count = verifyBrowserReport(run, { ...verification, run: true });
+    console.log(shard + ': ' + count + ' browser cases passed');
   } finally {
     stop();
     process.removeListener('exit', stop);

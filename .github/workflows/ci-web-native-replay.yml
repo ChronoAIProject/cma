@@ -5,6 +5,7 @@ on:
     paths:
       - ".github/workflows/ci-web-native-replay.yml"
       - "web/scripts/ci-native-replay.sh"
+      - "web/scripts/ci-native-replay-bridge*.mjs"
       - "web/e2e/operation-output.config.ts"
       - "web/e2e/operation-output.check.ts"
   workflow_dispatch: {}
@@ -31,7 +32,8 @@ jobs:
         run: |
           npm ci
           npm run build
-          node ../.github/scripts/install-contract-browser.mjs
+          node scripts/ci-pinned-browser.mjs chromium --install
+      - run: node --test web/scripts/ci-native-replay-bridge.test.mjs
       - name: "Compile the candidate bridge and replay producer"
         working-directory: api
         timeout-minutes: 40
@@ -41,3 +43,10 @@ jobs:
       - name: "Run native, public and browser replay"
         timeout-minutes: 10
         run: bash web/scripts/ci-native-replay.sh
+      - name: "Upload native replay failure receipt"
+        if: "failure()"
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: web-native-replay-failure-${{ github.run_attempt }}
+          path: "${{ runner.temp }}/web-native-replay-failure/"
+          retention-days: 1

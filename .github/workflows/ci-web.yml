@@ -77,6 +77,8 @@ jobs:
           python3 .github/scripts/web-image-smoke-tests.py
           python3 .github/scripts/web-image-processes-tests.py
           python3 .github/scripts/web-image-evidence-tests.py
+          node --test web/scripts/ci-browser-inventory.test.mjs
+          ruby .github/scripts/web-ci-workflow-contract.rb
           ruby .github/scripts/web-build-contract.rb
         working-directory: "."
     timeout-minutes: 60
@@ -161,8 +163,11 @@ jobs:
       - *web_install
       -
         name: "Production build"
-        uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"
-        with: {name: "web-preview-default", path: "web/dist"}
+        timeout-minutes: 4
+        env: &web_preview_access
+          GH_TOKEN: "${{ github.token }}"
+          WEB_PREVIEW_PROFILE: default
+        run: "bash scripts/ci-preview-download.sh"
       - &web_install_browser
         name: "Install pinned local browser"
         id: browser_install
@@ -172,7 +177,7 @@ jobs:
           DEBUG: "pw:install"
         run: |
           node --test ../.github/scripts/install-contract-browser.test.mjs
-          node ../.github/scripts/install-contract-browser.mjs
+          node scripts/ci-pinned-browser.mjs chromium --install
           node --test ../.github/scripts/install-contract-video.test.mjs
           node ../.github/scripts/install-contract-video.mjs
       -
@@ -278,8 +283,9 @@ jobs:
       - *web_install
       -
         name: "Production build"
-        uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"
-        with: {name: "web-preview-default", path: "web/dist"}
+        timeout-minutes: 4
+        env: *web_preview_access
+        run: "bash scripts/ci-preview-download.sh"
       - *web_install_browser
       -
         name: "Local identity refresh recovery contracts"
@@ -389,8 +395,9 @@ jobs:
       - *web_install
       -
         name: "Production build"
-        uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"
-        with: {name: "web-preview-default", path: "web/dist"}
+        timeout-minutes: 4
+        env: *web_preview_access
+        run: "bash scripts/ci-preview-download.sh"
       - *web_install_browser
       -
         name: "Local Agent v2 contracts (1/2)"
@@ -423,21 +430,17 @@ jobs:
         name: "Usage browser layouts and states (1/2)"
         if: *web_browser_ready
         timeout-minutes: 8
-        env: &web_system_chrome
-          CMA_E2E_BROWSER_PATH: "/usr/bin/google-chrome"
         run: "npx playwright test --config e2e/usage.config.ts --shard=1/2"
       -
         name: "Usage browser layouts and states (2/2)"
         if: *web_browser_ready
         timeout-minutes: 8
-        env: *web_system_chrome
         run: "npx playwright test --config e2e/usage.config.ts --shard=2/2"
       -
         name: "Measured Usage browser layouts and states"
         if: *web_browser_ready
         timeout-minutes: 5
         env:
-          CMA_E2E_BROWSER_PATH: "/usr/bin/google-chrome"
           CMA_E2E_MEASURED_USAGE: "true"
         run: "npx playwright test --config e2e/usage.config.ts account-usage.check.ts operations-usage.check.ts"
       -
@@ -446,25 +449,19 @@ jobs:
         timeout-minutes: 5
         env: { CMA_E2E_BROWSERS: "firefox" }
         run: |
-          npx playwright install --with-deps firefox
+          node scripts/ci-pinned-browser.mjs firefox --install
           npx playwright test --config e2e/usage.config.ts spend-controls.check.ts -g 'server-advertised timezone'
       -
         name: "Document clipboard round-trip checks"
         timeout-minutes: 5
-        env:
-          CMA_E2E_BROWSER_PATH: "/usr/bin/google-chrome"
         run: "npx playwright test --config e2e/documents.config.ts documents-paste.check.ts"
       -
         name: "Operations accessibility browser checks"
         timeout-minutes: 5
-        env:
-          CMA_E2E_BROWSER_PATH: "/usr/bin/google-chrome"
         run: "npx playwright test --config e2e/operations-a11y-copy.config.ts"
       -
         name: "Document navigation and creation recovery"
         timeout-minutes: 5
-        env:
-          CMA_E2E_BROWSER_PATH: "/usr/bin/google-chrome"
         run: "npx playwright test --config e2e/documents.config.ts documents-unsaved.check.ts documents-legacy-history.check.ts documents-creation.check.ts documents-image-insertion.check.ts documents-markdown-round-trip.check.ts documents-outline.check.ts documents-quota.check.ts documents-editor-validation.check.ts"
     timeout-minutes: 60
   web-screenshots:
