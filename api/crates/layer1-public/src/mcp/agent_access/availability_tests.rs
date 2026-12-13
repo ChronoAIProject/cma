@@ -2,6 +2,34 @@ use super::*;
 use std::io::Write;
 use tracing::{instrument::WithSubscriber, Instrument};
 
+#[tokio::test(start_paused = true)]
+async fn a_hundred_independent_tool_clients_can_authenticate_in_one_burst() {
+    struct SlowSetup;
+    #[async_trait::async_trait]
+    impl AgentAccessToolAuthenticator for SlowSetup {
+        async fn authenticate_setup(&self, _: &str) -> Result<(), AgentAccessError> {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            Ok(())
+        }
+        async fn authenticate(&self, _: &str) -> Result<AgentAccessRequester, AgentAccessError> {
+            unreachable!()
+        }
+    }
+
+    let app = agent_access_router(Arc::new(SlowSetup), Stub::new(true));
+    let requests = (0..100).map(|_| {
+        let client = Stub::new(true);
+        app.clone()
+            .oneshot(request(&client, &rpc("ping", json!({}))))
+    });
+    let results = futures_util::future::join_all(requests).await;
+    let successful = results
+        .into_iter()
+        .filter(|result| result.as_ref().unwrap().status() == StatusCode::OK)
+        .count();
+    assert_eq!(successful, 100);
+}
+
 struct UnavailableAuth {
     timeout: bool,
 }
