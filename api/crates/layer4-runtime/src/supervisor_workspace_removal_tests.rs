@@ -348,7 +348,7 @@ impl WorkspaceFixture {
         slot: &str,
     ) -> Value {
         let program = r#"
-            printf 'writer alive' > sentinel
+            printf 'writer alive' > "$HOME/sentinel"
             while IFS= read -r packet; do
                 case "$packet" in
                     *'"method":"initialize"'*)
@@ -420,7 +420,7 @@ impl WorkspaceFixture {
         let agents = self.supervisor().agents.read().await;
         let process = agents.get(&AgentSlot::new(slot)).unwrap();
         assert!(!process.bridge.is_ended());
-        let sentinel = PathBuf::from(&process.launch.cwd).join("sentinel");
+        let sentinel = PathBuf::from(&process.launch.home).join("sentinel");
         assert_eq!(std::fs::read(&sentinel).unwrap(), b"writer alive");
         sentinel
     }
