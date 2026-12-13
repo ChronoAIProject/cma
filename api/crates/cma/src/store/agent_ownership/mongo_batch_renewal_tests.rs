@@ -465,6 +465,19 @@ async fn batch_commit_timeout_fences_all_owners_and_reacquires_each_exact_epoch(
         originals.push(coordinator.acquire(&agent).await.unwrap().unwrap());
     }
     let admin = client.database("admin");
+    // Recovery must confirm every owner with a fenced write, even for fresh leases.
+    let heartbeat_fault = admin
+        .run_command(doc! {
+            "configureFailPoint": "failCommand", "mode": {"times": 1},
+            "data": {"appName": &database, "failCommands": ["findAndModify"], "errorCode": 50},
+        })
+        .await
+        .unwrap();
+    let layer2_core::agent_ownership::MaintenanceStep::RetryAt(retry_at) =
+        coordinator.maintain_step().await.unwrap()
+    else {
+        panic!("the failed membership heartbeat must enter bounded retry");
+    };
     let armed = admin
         .run_command(doc! {
             "configureFailPoint": "failCommand", "mode": {"times": 1},
@@ -473,6 +486,11 @@ async fn batch_commit_timeout_fences_all_owners_and_reacquires_each_exact_epoch(
         })
         .await
         .unwrap();
+    assert_eq!(
+        failpoint_count(&armed),
+        failpoint_count(&heartbeat_fault) + 1
+    );
+    tokio::time::sleep_until(retry_at).await;
     let maintenance = coordinator.maintain_step().await;
     let disarmed = admin
         .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
@@ -549,16 +567,20 @@ async fn monitored_fixture() -> (MongoAgentOwnership, Commands) {
     )
 }
 
-fn assert_owner_commands(commands: &Commands, size: usize, policy: &str) {
+fn assert_owner_commands(commands: &Commands, size: usize, policy: &str, writes: bool) {
     let trace = std::mem::take(&mut *commands.lock().unwrap());
-    eprintln!("policy={policy} owner_count={size} mongo_commands={trace:?}");
-    let updates: Vec<_> = trace
+    let owner_commands: Vec<_> = trace
         .iter()
-        .filter_map(|(command, collection, multi)| {
-            (command == "update" && collection == OWNERS).then_some(*multi)
-        })
+        .filter(|(_, collection, _)| collection == OWNERS)
+        .map(|(command, _, multi)| (command.as_str(), *multi))
         .collect();
-    assert_eq!(updates, vec![true; usize::from(size != 0)], "{trace:?}");
+    eprintln!("policy={policy} owner_count={size} owner_commands={owner_commands:?}");
+    let expected: &[(&str, bool)] = match (size, writes) {
+        (0, _) => &[],
+        (_, true) => &[("update", true), ("find", false)],
+        (_, false) => &[("find", false)],
+    };
+    assert_eq!(owner_commands, expected, "{trace:?}");
 }
 
 #[tokio::test]
@@ -568,8 +590,18 @@ async fn one_owner_update_many_for_1_8_9_and_full_capacity() {
     let full = member(INSTANCE).max_owned_agents as usize;
     store.register(member(INSTANCE)).await.unwrap();
     let mut tokens = Vec::new();
+    let tick =
+        std::time::Duration::from_millis(layer2_core::agent_ownership::HEARTBEAT_INTERVAL_MS);
+    let mut last_heartbeat = tokio::time::Instant::now();
     for size in [1, 8, 9, full] {
         for index in tokens.len()..size {
+            if last_heartbeat.elapsed() >= tick {
+                store.heartbeat(INSTANCE, false).await.unwrap();
+                assert!(
+                    matches!(store.renew_batch(&tokens).await.unwrap(), RenewalBatch::Committed(ref renewed) if renewed.len() == tokens.len())
+                );
+                last_heartbeat = tokio::time::Instant::now();
+            }
             let id = AgentId(format!("batch-count-{index}"));
             seed_agent(&store, &id, &SandboxId("batch-count-parent".into())).await;
             tokens.push(store.acquire(&id, INSTANCE).await.unwrap().unwrap().token);
@@ -578,7 +610,7 @@ async fn one_owner_update_many_for_1_8_9_and_full_capacity() {
         let RenewalBatch::Committed(leases) = store.renew_batch(&tokens).await.unwrap() else {
             panic!("all exact tokens should match");
         };
-        assert_owner_commands(&commands, size, "store");
+        assert_owner_commands(&commands, size, "store", true);
         assert_eq!(leases.len(), size);
         let now_ms = store.server_now().await.unwrap();
         for (lease, token) in leases.iter().zip(&tokens) {
@@ -586,6 +618,12 @@ async fn one_owner_update_many_for_1_8_9_and_full_capacity() {
             assert!(lease.expires_at_ms > now_ms);
         }
     }
+    let extra = AgentId("batch-count-overflow".into());
+    seed_agent(&store, &extra, &SandboxId("batch-count-parent".into())).await;
+    store.heartbeat(INSTANCE, false).await.unwrap();
+    assert!(store.acquire(&extra, INSTANCE).await.unwrap().is_none());
+    let membership = store.membership().await.unwrap();
+    assert_eq!(membership.members[0].owned_agents as usize, full);
     store.database.drop().await.unwrap();
 }
 
@@ -921,8 +959,46 @@ async fn containment_and_default_both_use_bulk_renewal() {
             }
             acquired = size;
             commands.lock().unwrap().clear();
-            coordinator.maintain().await.unwrap();
-            assert_owner_commands(&commands, size, label);
+            let layer2_core::agent_ownership::MaintenanceStep::Confirmed { mut next_at, .. } =
+                coordinator.maintain_step().await.unwrap()
+            else {
+                panic!("expected a confirmed {label} heartbeat for {size} owners");
+            };
+            assert_owner_commands(&commands, size, label, !contained);
+            if contained && size > 0 {
+                let owners = coordinator.owned().await;
+                assert_eq!(owners.len(), size);
+                let deadlines: Vec<_> = owners
+                    .iter()
+                    .map(|o| o.established_deadline().unwrap())
+                    .collect();
+                let due = *deadlines.iter().min().unwrap()
+                    - std::time::Duration::from_millis(DEFAULT_LEASE_MS / 2);
+                loop {
+                    tokio::time::sleep_until(next_at).await;
+                    let due_now = tokio::time::Instant::now() >= due;
+                    let layer2_core::agent_ownership::MaintenanceStep::Confirmed {
+                        next_at: next,
+                        ..
+                    } = coordinator.maintain_step().await.unwrap()
+                    else {
+                        panic!("unconfirmed scheduled heartbeat for {size} owners");
+                    };
+                    assert_owner_commands(&commands, size, label, due_now);
+                    if due_now {
+                        assert!(owners
+                            .iter()
+                            .zip(&deadlines)
+                            .all(|(owner, old)| owner.established_deadline().unwrap() > *old));
+                        break;
+                    }
+                    assert!(owners
+                        .iter()
+                        .zip(&deadlines)
+                        .all(|(owner, old)| owner.established_deadline() == Some(*old)));
+                    next_at = next;
+                }
+            }
         }
         store.register(member(peer)).await.unwrap();
         if contained {
