@@ -27,6 +27,18 @@ pub(super) async fn pending_assignment(
     created: &Sandbox,
     pools: Arc<Pools>,
 ) -> (CodexAdapter, Sandbox) {
+    let (adapter, mut parent) = reserved_assignment(h, created, pools).await;
+    save_assignment_claim(&h.store, &adapter, &mut parent)
+        .await
+        .unwrap();
+    (adapter, parent)
+}
+
+pub(super) async fn reserved_assignment(
+    h: &Harness,
+    created: &Sandbox,
+    pools: Arc<Pools>,
+) -> (CodexAdapter, Sandbox) {
     use crate::sandbox::home_native;
     use layer3_adapter::{HomeVolumeMode, HomeVolumePolicy, RuntimeProvisionRequest, SandboxSpec};
 
@@ -85,21 +97,29 @@ pub(super) async fn pending_assignment(
         .save_sandbox(parent.revision - 1, parent.clone())
         .await
         .unwrap();
+    (adapter, parent)
+}
+
+pub(super) async fn save_assignment_claim(
+    store: &InMemorySandboxStore,
+    adapter: &CodexAdapter,
+    parent: &mut Sandbox,
+) -> Result<(), SandboxStoreError> {
+    use crate::sandbox::home_native;
+
     let claim = home_native::COLD_CREATE_ALLOCATION
         .scope(
             (),
-            home_native::next(&adapter, parent.lifecycle.home.as_deref().unwrap()),
+            home_native::next(adapter, parent.lifecycle.home.as_deref().unwrap()),
         )
         .await
         .unwrap()
         .unwrap();
     parent.lifecycle.home = Some(Box::new(claim));
     parent.revision += 1;
-    h.store
+    store
         .save_sandbox(parent.revision - 1, parent.clone())
         .await
-        .unwrap();
-    (adapter, parent)
 }
 
 pub(super) fn mongo_native_worker(
