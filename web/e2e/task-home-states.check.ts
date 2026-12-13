@@ -1,6 +1,10 @@
 import { test, expect, type Page } from '@playwright/test';
 import { LocalStartup, localTime } from './agent-startup-fixtures';
-import { expectRepositoryTooltip, expectTaskToolbarFits } from './helpers/task-toolbar';
+import {
+  expectRepositoryTooltip,
+  expectTaskToolbarFits,
+  expectTaskToolbarFocusClearance,
+} from './helpers/task-toolbar';
 async function settle(page: Page, width: number) {
   const right = () =>
     page.locator('.frame__center').evaluate((node) => node.getBoundingClientRect().right);
@@ -148,7 +152,10 @@ for (const theme of ['light', 'dark'] as const) {
         const composer = page.locator('.task-home__composer');
         const cloud = await composer.getByRole('button', { name: /^Cloud computer/ }).boundingBox();
         const repo = await composer.getByRole('button', { name: 'Add git repo' }).boundingBox();
-        const model = await composer.getByText('Default model', { exact: true }).boundingBox();
+        const model = await composer
+          .getByText('Default model', { exact: true })
+          .filter({ visible: true })
+          .boundingBox();
         const start = await composer.getByRole('button', { name: 'Start task' }).boundingBox();
         expect(repo!.y).toBe(cloud!.y);
         expect(start).toMatchObject({ y: cloud!.y, width: 44, height: 44 });
@@ -325,7 +332,7 @@ for (const theme of ['light', 'dark'] as const) {
       await task.focus();
       await page.keyboard.press('Tab');
       await expect(cloud).toBeFocused();
-      await expect(cloud).not.toHaveCSS('box-shadow', 'none');
+      await expectTaskToolbarFocusClearance(cloud);
       await page.keyboard.press('Shift+Tab');
       await expect(task).toBeFocused();
       await page.keyboard.press('Tab');
@@ -335,11 +342,11 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(cloud).toBeFocused();
       await page.keyboard.press('Tab');
       await expect(add).toBeFocused();
-      await expect(add).not.toHaveCSS('box-shadow', 'none');
+      await expectTaskToolbarFocusClearance(add);
       await page.keyboard.press('Tab');
       await expect(start).toBeFocused();
       await expect(start).toBeInViewport({ ratio: 1 });
-      await expect(start).not.toHaveCSS('box-shadow', 'none');
+      await expectTaskToolbarFocusClearance(start);
       await page.keyboard.press('Shift+Tab');
       await expect(add).toBeFocused();
       await add.press('Enter');
@@ -350,7 +357,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(dialog).toHaveCount(0);
       await expect(page.locator('.task-home__divider')).toBeHidden();
       const edit = page.getByRole('button', { name: repoName, exact: true });
-      await expect(edit).toBeFocused();
+      await expectTaskToolbarFocusClearance(edit);
       expect(await fits('with-repository', 4)).toEqual(before);
       await expectRepositoryTooltip(page, repoName, repoRef);
       await edit.press('Enter');
@@ -363,10 +370,10 @@ for (const theme of ['light', 'dark'] as const) {
       await page.keyboard.press('Tab');
       const remove = page.getByRole('button', { name: 'Remove repository' });
       await expect(remove).toBeFocused();
-      await expect(remove).not.toHaveCSS('box-shadow', 'none');
+      await expectTaskToolbarFocusClearance(remove);
       expect(await fits('attached-remove-focus', 4)).toEqual(before);
       await page.keyboard.press('Tab');
-      await expect(start).toBeFocused();
+      await expectTaskToolbarFocusClearance(start);
       await page.keyboard.press('Shift+Tab');
       await expect(remove).toBeFocused();
       await remove.press('Enter');

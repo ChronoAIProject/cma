@@ -13,7 +13,9 @@
 }
 
 .composerModel {
-  display: block;
+  position: absolute;
+  inset-block-end: 100%;
+  inset-inline: 0;
 }
 
 .composer,
@@ -35,6 +37,10 @@
 }
 
 .composerFooter {
+  /* Reserve one line for the label above the action row. */
+  position: relative;
+  font: var(--dsw-font-xs-13);
+  margin-block-start: 1lh;
   flex-wrap: wrap;
   min-height: 40px;
 }
@@ -102,45 +108,82 @@ button.composerRemove {
   overflow-wrap: anywhere;
 }
 
-@media (min-width: 601px) {
-  [data-overview] .composerFooter > .composerRepo {
+[data-overview] .composerPanel {
+  container: task-composer / inline-size;
+}
+
+[data-overview] .composerFooter {
+  flex-wrap: nowrap;
+}
+
+@container task-composer (width >= 640px) {
+  .composerFooter {
+    margin-block-start: 0;
+  }
+  .composerModel {
+    position: static;
+    flex: none;
+    margin-inline-start: auto;
+  }
+  .composerSubmit {
+    margin-inline-start: 0;
+  }
+  .composerRunTarget {
+    white-space: nowrap;
+  }
+  .composerFooter > .composerRepo {
+    flex: 0 1 auto;
     max-inline-size: 50%;
+  }
+  .composerRepoDetails > .composerRepoName {
+    min-inline-size: 72px;
+  }
+  .composerRepoDetails > .composerRepoRef {
+    min-inline-size: 56px;
   }
 }
 
-@media (max-width: 600px) {
-  [data-overview] .composerModel {
-    padding-inline: 8px;
+@container task-composer (width < 640px) {
+  .composerModel {
+    margin-block-end: var(--space-3);
   }
-  [data-overview] .composerFooter {
-    flex-wrap: nowrap;
+  .composerFooter {
+    margin-block-start: calc(1lh + var(--space-3));
     gap: var(--space-1);
     min-block-size: 44px;
   }
-  [data-overview] .composerFooter > * {
+  .composerFooter > * {
     flex-shrink: 0;
   }
-  [data-overview] .composerFooter .composerTool {
+  .composerFooter .composerTool,
+  .composerFooter .composerRepoName,
+  .composerFooter .composerRemove,
+  .composerSubmit > button {
+    min-block-size: 44px;
+    min-inline-size: 44px;
+  }
+  .composerFooter .composerTool {
     padding-inline: 8px;
   }
+  .composerShortcut,
   .composerRunTarget[data-compact] > :not(:first-child) {
     display: none;
   }
-  [data-overview] .composerFooter > .composerRepo,
-  [data-overview] .composerRepo > .composerRepoDetails {
+  .composerFooter > .composerRepo,
+  .composerRepo > .composerRepoDetails {
     flex: 1 1 0;
     gap: var(--space-1);
   }
-  [data-overview] .composerFooter > .composerRepo {
+  .composerFooter > .composerRepo {
     padding-inline: 0;
   }
-  [data-overview] .composerRepoDetails > .composerRepoName {
+  .composerRepoDetails > .composerRepoName {
     flex: 0 1 auto;
     min-inline-size: 68px;
     max-inline-size: 180px;
     gap: var(--space-1);
   }
-  [data-overview] .composerRepoDetails > .composerRepoRef {
+  .composerRepoDetails > .composerRepoRef {
     flex: 1 0 52px;
     min-inline-size: 52px;
     max-inline-size: 180px;
@@ -148,11 +191,17 @@ button.composerRemove {
   }
 }
 
+@media (max-width: 600px) {
+  [data-overview] .composerModel {
+    padding-inline: 8px;
+  }
+}
+
 @media (max-width: 340px) {
   .composerFooter:not([data-repository-controls]) {
     column-gap: var(--space-1);
   }
-  .composerFooter:not([data-repository-controls]) .composerRunTarget {
+  [data-overview] .composerFooter:not([data-repository-controls]) .composerRunTarget {
     padding-inline-end: 0;
   }
   .composerFooter:not([data-repository-controls]) .composerRunTarget > svg {

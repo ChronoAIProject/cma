@@ -92,7 +92,6 @@ export function TaskComposer({
         )}
         {capacity}
         {repositoryNotice}
-        <span className={`task-home__model ${styles.composerModel}`}>Default model</span>
         <div
           className={`task-home__footer ${styles.composerFooter}`}
           data-repository-controls={repositoryControls || undefined}
@@ -103,6 +102,7 @@ export function TaskComposer({
               Write a task without a template
             </Button>
           ) : null}
+          <span className={`task-home__model ${styles.composerModel}`}>Default model</span>
           <div className={styles.composerSubmit}>
             {!template || canSubmit ? (
               <span className={`task-home__shortcut ${styles.composerShortcut}`}>
