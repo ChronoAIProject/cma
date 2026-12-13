@@ -19,14 +19,19 @@ export function queuePresentation(
       .filter((message) => message.role === 'user')
       .map((message) => [message.commandId, message]),
   );
-  const hasFinalAnswer = (commandId: string, responseId: string) => {
+  const hasTurnResult = (commandId: string, responseId: string) => {
     const input = delivered.get(commandId);
+    if (
+      input?.responseId !== responseId ||
+      input.liveOnly ||
+      input.status !== 'complete' ||
+      input.runId === undefined
+    )
+      return false;
+    const result = conversation.turnOutcomes?.[input.runId];
+    if (result === 'failed' || result === 'interrupted') return true;
     return (
-      input?.responseId === responseId &&
-      !input.liveOnly &&
-      input.status === 'complete' &&
-      input.runId !== undefined &&
-      conversation.turnOutcomes?.[input.runId] === 'completed' &&
+      result === 'completed' &&
       conversation.messages.some(
         (reply) =>
           reply.runId === input.runId &&
@@ -74,7 +79,8 @@ export function queuePresentation(
     (outcome) =>
       !items.some((item) => item.commandId === outcome.commandId) &&
       !recovering.has(outcome.commandId) &&
-      !(outcome.kind === 'failed' && hasFinalAnswer(outcome.commandId, outcome.responseId)) &&
+      outcome.kind !== 'delivered' &&
+      !(outcome.kind === 'failed' && hasTurnResult(outcome.commandId, outcome.responseId)) &&
       (outcome.kind === 'review' ||
         (outcome.terminal && outcome.kind !== 'completed') ||
         (!delivered.has(outcome.commandId) &&

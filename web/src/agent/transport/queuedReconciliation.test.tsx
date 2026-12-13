@@ -14,6 +14,7 @@ import {
 } from './queuedReconciliation.fixture';
 import { queuePresentation } from '../queuePresentation';
 import { QueuedInputOutcomes } from '../QueuedInputOutcomes';
+import { queuedOutcomeText } from './queuedCommandOutcomes';
 import type { ConversationState } from '../model';
 
 beforeEach(() => {
@@ -111,11 +112,35 @@ it.each(['queued', 'starting'] as const)(
   },
 );
 
-it('withdraws a restored send failure only after the same input has a durable final answer', async () => {
+it('does not repeat a failed run in the queue before or after a follow-up', async () => {
   const h = reconciliationHarness();
   h.journal.queuedInputs.remember(['cmd_1']);
   h.command.mockImplementation(async (id) =>
     json({ ...status(id, 'completed'), status: 'failed', failure: 'execution_failed' }),
+  );
+  const hook = renderHook(() => useQueuedInputs(h.session, true, false, '0', identity));
+  await advance();
+  const queue = hook.result.current;
+  expect(queue.outcomes).toContainEqual(
+    expect.objectContaining({ kind: 'delivered', terminal: true }),
+  );
+  for (const input of [undefined, 'Earlier message']) {
+    const restored = { ...queue, outcomes: queue.outcomes.map((item) => ({ ...item, input })) };
+    for (const activeRunId of [undefined, '2']) {
+      const { outcomes } = queuePresentation({ ...empty, activeRunId }, [], restored);
+      expect(outcomes).toEqual([]);
+    }
+  }
+  expect(h.command).toHaveBeenCalledOnce();
+  expect(h.fetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0);
+  hook.unmount();
+});
+
+it('retires an unresolved send notice only for the matching durable turn result', async () => {
+  const h = reconciliationHarness();
+  h.journal.queuedInputs.remember(['cmd_1']);
+  h.command.mockImplementation(async (id) =>
+    json({ ...status(id, 'starting'), status: 'failed', failure: 'execution_failed' }),
   );
   const delivered = {
     id: 'event:2',
@@ -146,7 +171,9 @@ it('withdraws a restored send failure only after the same input has a durable fi
   await advance();
   expect(screen.getByRole('article', { name: 'Previously submitted message' })).toBeVisible();
   view.rerender(<View messages={[delivered]} turnOutcomes={{ '1': 'failed' }} />);
-  expect(screen.getByText(/Message failed/)).toBeVisible();
+  expect(screen.queryByRole('region', { name: 'Message status' })).not.toBeInTheDocument();
+  view.rerender(<View messages={[delivered]} turnOutcomes={{ '1': 'interrupted' }} />);
+  expect(screen.queryByRole('region', { name: 'Message status' })).not.toBeInTheDocument();
   for (const messages of [
     [{ ...delivered, commandId: 'cmd_2' }, reply],
     [{ ...delivered, responseId: 'resp_2' }, reply],
@@ -157,10 +184,10 @@ it('withdraws a restored send failure only after the same input has a durable fi
     [delivered, { ...reply, runId: '2' }],
   ]) {
     view.rerender(<View messages={messages} />);
-    expect(screen.getByText(/Message failed/)).toBeVisible();
+    expect(screen.getByText(queuedOutcomeText.failed)).toBeVisible();
   }
   view.rerender(<View messages={[delivered, reply]} turnOutcomes={{ '1': 'failed' }} />);
-  expect(screen.getByText(/Message failed/)).toBeVisible();
+  expect(screen.queryByRole('region', { name: 'Message status' })).not.toBeInTheDocument();
   view.rerender(<View messages={[delivered, reply]} />);
   expect(screen.queryByRole('region', { name: 'Message status' })).not.toBeInTheDocument();
   expect(h.command).toHaveBeenCalledOnce();
