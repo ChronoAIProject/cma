@@ -320,6 +320,72 @@ async fn extended_wait_refuses_loss_expiry_drain_and_a_healthy_successor() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_hundred_simultaneous_lists_share_capacity_without_refusing_the_second_wave() {
+    let read = get(|| async {
+        sleep(Duration::from_millis(200)).await;
+        StatusCode::OK
+    });
+    let fixture = Fixture::new(
+        Router::new()
+            .route(AGENTS_PATH, read.clone())
+            .route(SANDBOX_PATH, read.clone())
+            .route(PROVENANCE_PATH, read),
+    );
+    let started = Instant::now();
+    let results = futures_util::future::join_all(
+        [AGENTS_PAGE, SANDBOX_PAGE, PROVENANCE_PAGE]
+            .into_iter()
+            .cycle()
+            .take(100)
+            .map(|path| fixture.request(Method::GET, path)),
+    )
+    .await;
+    assert_eq!(
+        results
+            .iter()
+            .filter(|response| response.status().is_success())
+            .count(),
+        100
+    );
+    assert_eq!(started.elapsed(), Duration::from_millis(400));
+    assert_eq!(
+        fixture.gate.inventory.available_permits(),
+        inventory::REQUEST_LIMIT
+    );
+    assert_eq!(fixture.gate.bounded.available_permits(), BOUNDED_REQUESTS);
+}
+
+#[tokio::test(start_paused = true)]
+async fn queued_lists_hold_no_shared_slot_and_cannot_start_after_disconnect_or_withdrawal() {
+    let started = Arc::new(AtomicBool::new(false));
+    let observed = started.clone();
+    let fixture = Fixture::new(Router::new().route(
+        AGENTS_PATH,
+        get(move || async move {
+            observed.store(true, std::sync::atomic::Ordering::SeqCst);
+            StatusCode::OK
+        }),
+    ));
+    let all = fixture
+        .gate
+        .inventory
+        .acquire_many(inventory::REQUEST_LIMIT as u32)
+        .await
+        .unwrap();
+    let mut cancelled = Box::pin(fixture.request(Method::GET, AGENTS_PATH));
+    assert!(futures_util::poll!(&mut cancelled).is_pending());
+    drop(cancelled);
+    let mut waiting = Box::pin(fixture.request(Method::GET, AGENTS_PATH));
+    assert!(futures_util::poll!(&mut waiting).is_pending());
+    assert_eq!(fixture.gate.bounded.available_permits(), BOUNDED_REQUESTS);
+    fixture.gate.withdraw();
+    drop(all);
+    assert_unavailable(waiting.await, "startup").await;
+    fixture.generation.join(Instant::now()).await.unwrap();
+    assert!(!started.load(std::sync::atomic::Ordering::SeqCst));
+}
+
+#[tokio::test(start_paused = true)]
 async fn mixed_inventory_saturation_and_disconnect_leave_shared_capacity_for_other_requests() {
     let started = Arc::new(Semaphore::new(0));
     let complete = Arc::new(Notify::new());
@@ -366,12 +432,15 @@ async fn mixed_inventory_saturation_and_disconnect_leave_shared_capacity_for_oth
         (Method::GET, PROVENANCE_PAGE),
         (Method::GET, SANDBOX_PAGE),
     ] {
+        let started = Instant::now();
+        fixture.dependency.checked(started, true);
         assert_unavailable_for(
             &method,
             fixture.request(method.clone(), path).await,
             "capacity",
         )
         .await;
+        assert_eq!(started.elapsed(), HEADER_BUDGET);
     }
     for (method, path) in [
         (Method::POST, AGENTS_PATH),

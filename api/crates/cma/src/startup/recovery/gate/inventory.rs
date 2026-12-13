@@ -1,4 +1,4 @@
-use super::{unavailable, Gate, Generation, Service};
+use super::{unavailable, Gate, Generation, OwnedSemaphorePermit, Service};
 use axum::{extract::Request, http::Method, response::Response};
 use std::{sync::Arc, time::Duration};
 use tokio::{
@@ -44,6 +44,27 @@ fn unavailability(gate: &Gate, admitted: &Arc<Generation>) -> Option<&'static st
         Service::Draining(_) => Some("draining"),
         _ => Some("startup"),
     }
+}
+
+pub(super) async fn reserve(
+    gate: &Gate,
+    generation: &Arc<Generation>,
+    started: Instant,
+) -> Result<OwnedSemaphorePermit, &'static str> {
+    // Queue short list bursts before taking shared capacity. Withdrawal must
+    // wake queued readers even when all running handlers are still settling.
+    let mut drain = generation.draining.subscribe();
+    let until = started + super::HEADER_BUDGET;
+    let slot = tokio::select! {
+        biased;
+        _ = drain.wait_for(|draining| *draining) => None,
+        _ = time::sleep_until(until) => None,
+        permit = gate.inventory.clone().acquire_owned() => permit.ok(),
+    };
+    if let Some(reason) = unavailability(gate, generation) {
+        return Err(reason);
+    }
+    slot.ok_or("capacity")
 }
 
 pub(super) async fn wait_for_headers(

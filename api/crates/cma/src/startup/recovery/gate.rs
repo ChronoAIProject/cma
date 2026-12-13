@@ -293,10 +293,10 @@ async fn dispatch(State(gate): State<Gate>, mut request: Request) -> Response {
         return dispatch_admitted(generation, request, permit).await;
     }
     let inventory_slot = if let Some(route) = inventory_route {
-        let Ok(slot) = gate.inventory.clone().try_acquire_owned() else {
-            return inventory::refuse(route, "capacity");
-        };
-        Some(slot)
+        match inventory::reserve(&gate, &generation, started).await {
+            Ok(slot) => Some(slot),
+            Err(reason) => return inventory::refuse(route, reason),
+        }
     } else {
         None
     };
