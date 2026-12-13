@@ -53,8 +53,7 @@ async function submitV2ControlAttempt(
     intent = retained;
   } else {
     const observed = await recovery.retry(async (retry) => {
-      if (command.type === 'cancel')
-        return observeCancelTarget(session, target.responseId, recovery);
+      if (command.type === 'cancel') return observeCancelTarget(session, target, recovery);
       if (retry > 0) await authorize(session, command, signal);
       return session.responses.observeControls(session.journal.agentId, target.responseId, {
         signal,
@@ -92,6 +91,7 @@ async function submitV2ControlAttempt(
       error.code === 'response_control_not_admitted'
     ) {
       session.journal.refusedControl(intent.key);
+      session.takeFirstReplyControls();
       return submitV2ControlAttempt(session, target, command, retryKey(), recovery, false);
     }
     if (isDefinitiveRefusal(error)) session.journal.refusedControl(intent.key);
@@ -101,9 +101,18 @@ async function submitV2ControlAttempt(
 
 export async function observeCancelTarget(
   session: AgentV2Session,
-  responseId: string,
+  target: NonNullable<ConversationState['responseBinding']>,
   recovery: RequestRecovery,
 ) {
+  const prior = session.takeFirstReplyControls();
+  if (
+    prior?.target?.response_id === target.responseId &&
+    prior.target.turn_sequence === target.turnSequence &&
+    prior.response.receipt.command_id === target.commandId
+  ) {
+    await session.authorizeCancel(recovery.signal);
+    return prior;
+  }
   const attempt = new AbortController();
   const abort = () => attempt.abort(recovery.signal.reason);
   recovery.signal.throwIfAborted();
@@ -114,7 +123,7 @@ export async function observeCancelTarget(
     const [, observed] = await Promise.all([
       session.authorizeCancel(attempt.signal),
       Promise.resolve().then(() =>
-        session.responses.observeControls(session.journal.agentId, responseId, {
+        session.responses.observeControls(session.journal.agentId, target.responseId, {
           signal: attempt.signal,
           timeoutMs: recovery.timeoutMs,
         }),
@@ -122,6 +131,10 @@ export async function observeCancelTarget(
     ]);
     attempt.signal.throwIfAborted();
     session.journal.read();
+    if (observed.response.receipt.command_id !== target.commandId)
+      throw new Error(
+        'The response target changed. Review the conversation before sending another input.',
+      );
     return observed;
   } finally {
     recovery.signal.removeEventListener('abort', abort);

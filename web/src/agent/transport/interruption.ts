@@ -71,6 +71,8 @@ async function submitV2InterruptionAttempt(
       error.code === 'response_interrupt_not_admitted'
     ) {
       session.journal.interruption.refused(intent.key);
+      // A retained request can bypass the first-reply observation entirely.
+      session.takeFirstReplyControls();
       return submitV2InterruptionAttempt(session, target, text, retryKey(), recovery, false);
     }
     if (isInterruptionRefusal(error)) session.journal.interruption.refused(intent.key);
@@ -102,7 +104,7 @@ async function prepare(
       throw new Error('Recover your pending interruption before sending another input.');
     intent = previous;
   } else {
-    const observed = await observeCancelTarget(session, target.responseId, recovery);
+    const observed = await observeCancelTarget(session, target, recovery);
     if (
       observed.target?.response_id !== target.responseId ||
       observed.target.turn_sequence !== target.turnSequence

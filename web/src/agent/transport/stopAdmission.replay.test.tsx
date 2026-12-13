@@ -4,7 +4,12 @@ import { bubbles, optimisticSetup, setup } from '../AgentSurface.optimistic.fixt
 import { ApiError } from '@cma/client';
 import { useAgentController } from '../controller';
 import { binding, cursor, harness, item, json, page } from './controller.fixture';
-import { commandStatus, controlReceipt, interruptionReceipt } from './controls.fixture';
+import {
+  commandStatus,
+  controlReceipt,
+  interruptionReceipt,
+  observation,
+} from './controls.fixture';
 import { deferred } from './load.test.fixture';
 
 optimisticSetup();
@@ -14,6 +19,14 @@ afterEach(() => {
 });
 
 const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+function originalReply(h: ReturnType<typeof harness>) {
+  const original = { ...binding, response_id: 'resp_original', command_id: 'cmd_original' };
+  h.observe.mockResolvedValueOnce(
+    json(observation(original.response_id, 1, 10, original.command_id)),
+  );
+  return original;
+}
 
 async function active() {
   const h = harness();
@@ -145,7 +158,7 @@ it.each(['Queue', 'Interrupt'] as const)(
     const { h, view, field } = await setup();
     const button = (name: string) => screen.getByRole('button', { name });
     const type = (value: string) => fireEvent.change(field, { target: { value } });
-    const original = { ...binding, response_id: 'resp_original', command_id: 'cmd_original' };
+    const original = originalReply(h);
     type('');
     await act(async () => h.durable(1, { type: 'turn_started', turn_sequence: 1 }, original));
     if (mode === 'Interrupt') {
@@ -239,7 +252,7 @@ it.each(['Stop', 'Interrupt + Send'])(
     const type = (value: string) => fireEvent.change(field, { target: { value } });
     const next = 'One successor';
     type('');
-    const original = { ...binding, response_id: 'resp_original', command_id: 'cmd_original' };
+    const original = originalReply(h);
     await act(async () => h.durable(1, { type: 'turn_started', turn_sequence: 1 }, original));
     if (action !== 'Stop') {
       fireEvent.click(button('Steering mode: Queue'));

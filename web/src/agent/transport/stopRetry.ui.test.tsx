@@ -57,7 +57,9 @@ function fixture(turn = 3) {
       page([...prefix, item(turn, { type: 'turn_started', turn_sequence: turn }, target)], turn),
     ),
   );
-  h.observe.mockImplementation(async (responseId) => json(observation(responseId, turn)));
+  h.observe.mockImplementation(async (responseId) =>
+    json(observation(responseId, turn, 10, target.command_id)),
+  );
   function View() {
     const controller = useAgentController(h.client, 'agt_1');
     return (
