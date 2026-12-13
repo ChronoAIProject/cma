@@ -344,9 +344,9 @@ for (const failed of [false, true]) {
       await expect.poll(() => fixture.streams.size).toBe(1);
       fixture.gap(1);
       await expect(
-        page.getByText('Live reply may be incomplete. Waiting for recorded output.', {
-          exact: true,
-        }),
+        page
+          .locator('.agent-surface')
+          .getByText('Live reply may be incomplete. Waiting for recorded output.', { exact: true }),
       ).toBeVisible();
       await stopButton(page).click();
       await expect.poll(() => submitted).toBe(true);

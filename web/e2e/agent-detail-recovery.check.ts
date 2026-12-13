@@ -112,7 +112,7 @@ test('LOCAL a failed Agent render can be retried without losing Agent Manager', 
   await page.addInitScript(() => {
     const observe = ResizeObserver.prototype.observe;
     ResizeObserver.prototype.observe = function (target, options) {
-      if (target instanceof HTMLTextAreaElement && target.closest('.agent-surface')) {
+      if (target.matches('.agent-surface__conversation')) {
         if (sessionStorage.getItem('fixture-agent-render-recovered') === null)
           throw new Error('Synthetic Agent detail setup failure');
       }
