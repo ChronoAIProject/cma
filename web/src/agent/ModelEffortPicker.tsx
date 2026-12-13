@@ -68,6 +68,7 @@ export function ModelEffortPicker({
 }) {
   const group = useId();
   const model = modelLabel(models, value.model);
+  const entries = modelEntries(models, value.model, !modelsLoading && modelsError === undefined);
   const effort = effortLabel(value.reasoning_effort);
   const matchesSaved =
     saved === undefined ||
@@ -99,7 +100,7 @@ export function ModelEffortPicker({
       )}
     >
       <div className="model-effort__list" role="radiogroup" aria-label="Model">
-        {modelEntries(models, value.model).map((option, index) => (
+        {entries.map((option, index) => (
           <label className="model-effort__model" key={option.id}>
             <input
               type="radio"
