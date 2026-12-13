@@ -14,3 +14,25 @@ impl RetainedReviveBatch {
         ))
     }
 }
+
+impl super::RetainedReviveRollback {
+    pub(in crate::sandbox) fn fixture_paused_after_refusal(
+        current: &layer2_core::sandbox::Sandbox,
+        operation: super::OperationContext,
+        at: &str,
+    ) -> Result<layer2_core::sandbox::Sandbox, SandboxStoreError> {
+        let source = current.retained_runtime_binding().unwrap().clone();
+        let rollback = Self {
+            suspended_generation: source.provision_generation.unwrap(),
+            home_identity: current
+                .retained_home_recovery()
+                .unwrap()
+                .home_identity
+                .clone(),
+            operation,
+            source,
+        };
+        assert!(rollback.quiescence_proof(&rollback.operation).is_some());
+        rollback.prepare_publication(current, at)
+    }
+}
