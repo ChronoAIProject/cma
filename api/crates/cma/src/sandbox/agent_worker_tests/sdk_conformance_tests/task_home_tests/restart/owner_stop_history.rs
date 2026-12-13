@@ -203,6 +203,16 @@ async fn exercise_receipt_transaction(segmented: bool) {
         boundary
     })))
     .await;
+    let owner = fixture.coordinator.clone();
+    let maintenance = tokio::spawn(async move {
+        let mut ticks = tokio::time::interval(Duration::from_millis(
+            layer2_core::agent_ownership::HEARTBEAT_INTERVAL_MS,
+        ));
+        loop {
+            ticks.tick().await;
+            owner.maintain().await.unwrap();
+        }
+    });
     let receiver = receiver.get().expect("fixture installs the typed receiver");
     let harness = &fixture.harness;
     let store = harness.store.clone();
@@ -374,5 +384,7 @@ async fn exercise_receipt_transaction(segmented: bool) {
         1
     );
     budget.assert_settled_once(&store).await;
+    maintenance.abort();
+    assert!(maintenance.await.unwrap_err().is_cancelled());
     fixture.database.drop().await.unwrap();
 }

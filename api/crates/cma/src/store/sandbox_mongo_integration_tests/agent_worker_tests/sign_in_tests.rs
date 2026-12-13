@@ -50,6 +50,16 @@ async fn startup_sign_in_notice_and_completion_are_atomic_with_parent_state() {
     };
     let mut forged = notice.clone();
     forged.fence += 1;
+    let admitted = store.agent_log(&current.id, 0, 10).await.unwrap();
+    assert_eq!(admitted.len(), 1);
+    assert_eq!(admitted[0].seq, current.conversation.last_seq);
+    assert_eq!(
+        admitted[0].kind,
+        AgentLogKind::Created {
+            workspace_id: current.workspace_id.clone(),
+            worktree_id: current.worktree_id.clone(),
+        }
+    );
     assert_eq!(
         store.commit_agent_work(forged).await,
         Err(SandboxStoreError::Conflict)
@@ -58,11 +68,8 @@ async fn startup_sign_in_notice_and_completion_are_atomic_with_parent_state() {
         store.get_sandbox(&parent.id).await.unwrap(),
         Some(parent.clone())
     );
-    assert!(store
-        .agent_log(&current.id, 0, 10)
-        .await
-        .unwrap()
-        .is_empty());
+    assert_eq!(store.agent_log(&current.id, 0, 10).await.unwrap(), admitted);
+    let expected_notice = notice.agent_logs[0].clone();
     store.commit_agent_work(notice.clone()).await.unwrap();
     assert_eq!(
         store.commit_agent_work(notice).await,
@@ -71,7 +78,11 @@ async fn startup_sign_in_notice_and_completion_are_atomic_with_parent_state() {
     let waiting = store.get_sandbox(&parent.id).await.unwrap().unwrap();
     assert_eq!(waiting.credential.sign_in, SandboxSignInState::Required);
     assert_eq!(waiting.revision, parent.revision + 1);
-    assert_eq!(store.agent_log(&current.id, 0, 10).await.unwrap().len(), 1);
+    let logs = store.agent_log(&current.id, 0, 10).await.unwrap();
+    assert_eq!(logs.len(), 2);
+    assert_eq!(logs[0], admitted[0]);
+    assert_eq!(logs[1].seq, next.conversation.last_seq);
+    assert_eq!(logs[1].kind, expected_notice);
     let mut pausing = client.start_session().await.unwrap();
     start_transaction(&mut pausing).await.unwrap();
     let pause_snapshot = store

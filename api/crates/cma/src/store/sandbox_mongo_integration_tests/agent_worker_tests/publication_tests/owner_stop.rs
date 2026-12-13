@@ -223,6 +223,7 @@ async fn check_owner_stop_fences(
         agent = store.get_agent(&agent.id).await.unwrap().unwrap();
     }
     let budget = OwnerStopBudgetFixture::reserve(&store, &agent, 3).await;
+    budget.assert_held(&store).await;
 
     if workspace_removing {
         let removing = store
@@ -236,11 +237,26 @@ async fn check_owner_stop_fences(
         .schedule_agent_stop(AgentStopRequest {
             target: AgentControlTarget::from(&agent),
             reason: AgentStopReason::Owner,
-            requested_at: NOW.into(),
+            requested_at: layer2_core::now_rfc3339(),
         })
         .await
         .unwrap()
         .into_agent();
+    assert_eq!(stopping.conversation.active_turn, None);
+    budget.assert_settled_once(&store).await;
+    if incremental {
+        history.push(AgentLogKind::AgentMessage {
+            content: "partial response".into(),
+        });
+    }
+    history.push(AgentLogKind::TurnInterrupted { turn_sequence: 3 });
+    if bootstrap {
+        history.push(AgentLogKind::FirstMessageChanged {
+            state: layer2_core::sandbox::FirstMessageDelivery::Failed,
+            recovery_generation: 0,
+        });
+    }
+    assert_eq!(stopping.conversation.last_seq, history.len() as u64);
     let started_at = SystemTime::now();
     let claimed_at = layer2_core::rfc3339_at(started_at);
     let lease_duration = Duration::from_secs(if expire { 2 } else { 60 });
@@ -343,7 +359,7 @@ async fn check_owner_stop_fences(
             .map(|entry| entry.kind)
             .collect();
         assert_eq!(actual, history);
-        budget.assert_held(&store).await;
+        budget.assert_settled_once(&store).await;
         client.database(&name).drop().await.unwrap();
         return;
     }
@@ -374,9 +390,6 @@ async fn check_owner_stop_fences(
         assert!(uncertain_replies.load(Ordering::SeqCst) > 0);
     }
     assert_eq!(published.unwrap(), AgentWorkPublication::Published);
-    if incremental {
-        stopped.conversation.last_seq += 1;
-    }
     assert_eq!(
         store.get_agent(&agent.id).await.unwrap(),
         Some(stopped.clone())
@@ -395,22 +408,9 @@ async fn check_owner_stop_fences(
     let actual: Vec<_> = entries.iter().map(|entry| entry.kind.clone()).collect();
     assert_eq!(&actual[..history.len()], history);
     budget.assert_settled_once(&store).await;
-    let mut terminal = vec![];
-    if incremental {
-        terminal.push(AgentLogKind::AgentMessage {
-            content: "partial response".into(),
-        });
-    }
-    terminal.push(AgentLogKind::TurnInterrupted { turn_sequence: 3 });
-    if bootstrap {
-        terminal.push(AgentLogKind::FirstMessageChanged {
-            state: layer2_core::sandbox::FirstMessageDelivery::Failed,
-            recovery_generation: 0,
-        });
-    }
-    terminal.push(AgentLogKind::Stopped {
+    let terminal = [AgentLogKind::Stopped {
         reason: "owner".into(),
-    });
+    }];
     assert_eq!(&actual[history.len()..], terminal);
     let mut projection = layer2_core::sandbox::AgentLogProjectionState::default();
     for entry in &entries {
