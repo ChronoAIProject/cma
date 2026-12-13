@@ -149,10 +149,14 @@ async fn exact_interrupts_reserve_once_without_separate_inspection_or_source_rea
                 .await
                 .map(|accepted| accepted.control);
             }
-            service
-                .admit_response_control(&caller, "selected-credential", source, request)
-                .await
-                .map(|accepted| accepted.control)
+            Box::pin(service.admit_response_control(
+                &caller,
+                "selected-credential",
+                source,
+                request,
+            ))
+            .await
+            .map(|accepted| accepted.control)
         };
         let mut wrong = submission.clone();
         wrong.target.response_id = crate::ids::AgentResponseId::generate();
