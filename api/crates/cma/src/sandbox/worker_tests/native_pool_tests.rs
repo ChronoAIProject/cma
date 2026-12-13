@@ -126,8 +126,8 @@ impl NativePoolControl for Pools {
         Ok(self.claim.lock().unwrap().iter().cloned().collect())
     }
     async fn reclaim_claim(&self, claim: &NativePoolClaim) -> layer3_adapter::Result<()> {
-        let home = self.home(&claim.request.home).await;
-        assert!(home.released);
+        let id = SandboxId(claim.request.home.sandbox_id.clone());
+        assert!(self.store.get_sandbox(&id).await.unwrap().is_none());
         assert_eq!(self.claim.lock().unwrap().as_ref(), Some(claim));
         *self.claim.lock().unwrap() = None;
         self.lose("reclaim")

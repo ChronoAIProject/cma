@@ -1,5 +1,4 @@
 use super::*;
-use layer2_core::sandbox::store::SandboxStore;
 
 mod dispatch;
 
