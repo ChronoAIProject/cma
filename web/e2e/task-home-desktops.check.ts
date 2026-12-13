@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { LocalStartup, localTime } from './agent-startup-fixtures';
+import { checkHeldHomeReply, previewCases } from './task-home-reply-preview.fixture';
 
 type CapacityMeasurement = { cls: number; drift: number; anchors: string[] };
 const capacityDraft = 'Keep this task while checking capacity.';
@@ -405,4 +406,10 @@ for (const width of [1440, 390]) {
     await expect(page.getByRole('button', { name: 'Create agent', exact: true })).toBeVisible();
     expect(boundary.writes).toEqual([]);
   });
+}
+
+for (const variant of previewCases) {
+  const { width, theme, outcome } = variant;
+  test(`LOCAL held Home reply ${width} ${theme} ${outcome}`, ({ page, baseURL }, info) =>
+    checkHeldHomeReply(page, baseURL!, info, variant));
 }
