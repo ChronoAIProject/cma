@@ -48,7 +48,10 @@ beforeEach(() => {
   vi.setSystemTime(0);
   vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
     const deadline = new AbortController();
-    setTimeout(() => deadline.abort(new DOMException('The operation timed out', 'TimeoutError')), ms);
+    setTimeout(
+      () => deadline.abort(new DOMException('The operation timed out', 'TimeoutError')),
+      ms,
+    );
     return deadline.signal;
   });
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);

@@ -40,7 +40,10 @@ export class QueuedCommandTracker {
   private discoveryError?: string;
   private storageError?: string;
 
-  constructor(private readonly session: AgentV2Session, readonly epoch: number) {}
+  constructor(
+    private readonly session: AgentV2Session,
+    readonly epoch: number,
+  ) {}
 
   private retain(commandId: string, responseId?: string, input?: string) {
     let entry = this.known.get(commandId);

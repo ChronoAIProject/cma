@@ -34,7 +34,16 @@ it('keeps matching command reviews isolated across Responses clients', async () 
   const firstAccept = vi.fn();
   const secondAccept = vi.fn();
   const reject = vi.fn();
-  const stopFirst = watchCommandReview(runtime, first, 1, 'review', args, firstRead, firstAccept, reject);
+  const stopFirst = watchCommandReview(
+    runtime,
+    first,
+    1,
+    'review',
+    args,
+    firstRead,
+    firstAccept,
+    reject,
+  );
   const stopSecond = watchCommandReview(
     runtime,
     second,

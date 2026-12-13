@@ -6,7 +6,11 @@ import { SessionSettings } from './SessionSettings';
 
 it('loads composer settings independently of optional creation provenance', async () => {
   const readAgentProvenance = vi.fn().mockRejectedValue(new Error('Denied'));
-  const settings = { model: 'gpt-6', reasoning_effort: 'high', permission_mode: 'autonomous' } as const;
+  const settings = {
+    model: 'gpt-6',
+    reasoning_effort: 'high',
+    permission_mode: 'autonomous',
+  } as const;
   let resolveCancelled!: (value: typeof settings) => void;
   const readAgentSettings = vi
     .fn()

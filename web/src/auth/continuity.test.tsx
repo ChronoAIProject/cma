@@ -268,7 +268,9 @@ it.each([
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Sign out' })));
 
   expect(screen.getByRole('heading', { name: 'Sign-out did not complete' })).toBeVisible();
-  expect(screen.getByText('Your sign-in may still be active. Try signing out again.')).toBeVisible();
+  expect(
+    screen.getByText('Your sign-in may still be active. Try signing out again.'),
+  ).toBeVisible();
   expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   expect(sessionStorage.getItem(key)).toBe(saved);
   expect(readUsageReturn(signedIn.user.id)).toBe('range=30d');

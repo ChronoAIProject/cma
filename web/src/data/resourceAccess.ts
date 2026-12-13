@@ -62,7 +62,11 @@ function reportHierarchyDenial<Value>(
     try {
       return await read(signal);
     } catch (error) {
-      if (!signal.aborted && error instanceof ApiError && [401, 403, 404, 409].includes(error.status))
+      if (
+        !signal.aborted &&
+        error instanceof ApiError &&
+        [401, 403, 404, 409].includes(error.status)
+      )
         onAccessChanged?.();
       throw error;
     }
@@ -95,7 +99,10 @@ export function useWorkspaceHierarchy(
     resourceClass: 'hierarchy',
     key: ['workspace-hierarchy', id, sandboxId ?? null],
     read: enabled
-      ? reportHierarchyDenial((signal) => loadWorkspace(client, id, signal, sandboxId), onAccessChanged)
+      ? reportHierarchyDenial(
+          (signal) => loadWorkspace(client, id, signal, sandboxId),
+          onAccessChanged,
+        )
       : undefined,
   });
 }

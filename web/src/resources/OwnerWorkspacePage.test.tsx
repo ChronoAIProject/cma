@@ -325,7 +325,9 @@ it('rechecks a refused Sandbox parent when the user retries the Workspace', asyn
     .fn<CmaWebClient['readSandbox']>()
     .mockRejectedValueOnce(new ApiError(403, 'Synthetic refusal'))
     .mockResolvedValue(sandboxFixture());
-  const readWorkspace = vi.fn<CmaWebClient['readWorkspace']>().mockResolvedValue(workspaceFixture());
+  const readWorkspace = vi
+    .fn<CmaWebClient['readWorkspace']>()
+    .mockResolvedValue(workspaceFixture());
   show(agentClient({ readWorkspace, readSandbox }));
   expect(await screen.findByRole('heading', { name: 'Workspace unavailable' })).toBeVisible();
   expect(readSandbox.mock.calls.map(([id]) => id)).toEqual(['sbx_1']);

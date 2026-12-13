@@ -33,7 +33,8 @@ it.each([false, true])(
     expect(exportAgentHistory).toHaveBeenCalledExactlyOnceWith('agt_1', {
       signal: expect.any(AbortSignal),
     });
-    if (fails) expect(view.result.current.error).toBe('Couldn’t export the conversation. Try again.');
+    if (fails)
+      expect(view.result.current.error).toBe('Couldn’t export the conversation. Try again.');
     else expect(downloadAgentHistory).toHaveBeenCalledWith('agt_1', expect.any(Blob));
   },
 );

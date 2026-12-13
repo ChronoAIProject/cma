@@ -42,7 +42,13 @@ it('checks a replacement client after the previous wizard completed', async () =
   const onReady = vi.fn();
   const target = { type: 'sandbox', id: 'sandbox' } as const;
   const wizard = (api: ConnectionClient) => (
-    <ConnectionWizard target={target} client={api} onReady={onReady} passive presentation="dialog" />
+    <ConnectionWizard
+      target={target}
+      client={api}
+      onReady={onReady}
+      passive
+      presentation="dialog"
+    />
   );
   const first = client(true);
   const replacement = client(false);

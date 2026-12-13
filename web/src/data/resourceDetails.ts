@@ -63,7 +63,10 @@ export function useChannelHistory(
           });
           signal.throwIfAborted();
           const current = await client.resourceAccess.effective('agent', id, { signal });
-          const finalDeadline = Math.min(expires, accessDeadline(current, started, 'manage_bridge'));
+          const finalDeadline = Math.min(
+            expires,
+            accessDeadline(current, started, 'manage_bridge'),
+          );
           if (current.policy_revision !== initial.policy_revision || finalDeadline <= Date.now())
             throw new Error('Channel access changed. Refresh to check your current access.');
           return { value, revalidateAt: new Date(finalDeadline).toISOString() };

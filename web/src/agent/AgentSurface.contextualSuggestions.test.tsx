@@ -233,9 +233,13 @@ it('shows a saved generated result after a pending read, reopens it, and recover
   await waitFor(() => expect(read).toHaveBeenCalledOnce());
   await act(async () => pending({ status: 'pending', set: null }));
   expect(screen.queryByText('Suggested follow-ups')).not.toBeInTheDocument();
-  const button = await screen.findByRole('button', { name: saved.set.items[0]!.text }, {
-    timeout: 3500,
-  });
+  const button = await screen.findByRole(
+    'button',
+    { name: saved.set.items[0]!.text },
+    {
+      timeout: 3500,
+    },
+  );
   expect(read).toHaveBeenCalledTimes(2);
   expect(button).toBeEnabled();
   expect(read.mock.calls[0]?.slice(0, 2)).toEqual(['agt_1', saved.set.scope]);
