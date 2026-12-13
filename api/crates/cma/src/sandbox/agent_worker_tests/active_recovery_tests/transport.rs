@@ -31,9 +31,7 @@ pub(super) struct Journal {
     pub acked: Mutex<Vec<u64>>,
     pub requests: Mutex<Vec<String>>,
     pub fail_settings: std::sync::atomic::AtomicBool,
-    pub initialized: Notify,
-    pub release: Notify,
-    pub hold_handshake: std::sync::atomic::AtomicBool,
+    pub hold_ready: std::sync::atomic::AtomicBool,
     pub closed: Notify,
 }
 
@@ -114,7 +112,7 @@ pub(super) async fn start(
     chunks: u64,
     bounded: bool,
     policy: Policy,
-    hold_handshake: bool,
+    hold_ready: bool,
 ) -> (Arc<Backend>, Arc<Journal>, tokio::task::JoinHandle<()>) {
     let journal = Arc::new(Journal {
         agent,
@@ -122,9 +120,7 @@ pub(super) async fn start(
         acked: Mutex::new(vec![]),
         requests: Mutex::new(vec![]),
         fail_settings: std::sync::atomic::AtomicBool::new(false),
-        initialized: Notify::new(),
-        release: Notify::new(),
-        hold_handshake: std::sync::atomic::AtomicBool::new(hold_handshake),
+        hold_ready: std::sync::atomic::AtomicBool::new(hold_ready),
         closed: Notify::new(),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -193,24 +189,23 @@ impl Drop for Closed {
 async fn serve(mut socket: WebSocket, journal: Arc<Journal>) {
     let _closed = Closed(journal.clone());
     let agent = &journal.agent;
+    if journal.hold_ready.swap(false, Ordering::SeqCst) {
+        // Hold the opening at the same Ready boundary that the runtime controls.
+        assert!(!matches!(socket.recv().await, Some(Ok(Message::Binary(_)))));
+        return;
+    }
     socket
         .send(Message::Text(
             json!({"t":"ready","wireVersion":1,"lanes":["ctl","conv"],"agentId":agent.id,
         "outputAcknowledgement":{"version":1,"streamId":STREAM},
         "reattachedOutput":{"boundary":{"stream_id":STREAM,"acknowledged_through":0,
-            "first_retained":1,"observed_through":journal.chunks+2},
+            "first_retained":1,"observed_through":journal.chunks+1},
             "acknowledgedPayloadSha256":null}})
             .to_string()
             .into(),
         ))
         .await
         .unwrap();
-    let Some(Ok(Message::Binary(frame))) = socket.recv().await else {
-        return;
-    };
-    assert_eq!(frame[0], 2);
-    let initialize: Value = serde_json::from_slice(&frame[1..]).unwrap();
-    assert_eq!(initialize["method"], "initialize");
     let conversation = agent.conversation.conversation_id.as_ref().unwrap();
     for cursor in 1..=journal.chunks {
         if !retained(&mut socket, cursor, json!({"jsonrpc":"2.0","method":"session/update","params":{
@@ -231,28 +226,7 @@ async fn serve(mut socket: WebSocket, journal: Arc<Journal>) {
     {
         return;
     }
-    journal.initialized.notify_one();
-    if journal.hold_handshake.swap(false, Ordering::SeqCst) {
-        tokio::select! {
-            _ = journal.release.notified() => {},
-            frame = socket.recv() => {
-                assert!(!matches!(frame, Some(Ok(Message::Binary(_)))), "nothing may ACK before handshake");
-                return;
-            }
-        }
-    }
-    if !retained(
-        &mut socket,
-        journal.chunks + 2,
-        json!({"jsonrpc":"2.0","id":initialize["id"],"error":{
-            "code":-32603,"message":"Internal error","data":{"details":"Already initialized"}
-        }}),
-    )
-    .await
-    {
-        return;
-    }
-    let mut cursor = journal.chunks + 2;
+    let mut cursor = journal.chunks + 1;
     let mut refused_settings = None;
     while let Some(Ok(message)) = socket.recv().await {
         match message {
