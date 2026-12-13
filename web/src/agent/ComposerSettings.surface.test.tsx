@@ -3,11 +3,12 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../api/context';
 import { connectionClient } from '../connections/client';
-import { agentClient } from '../test/agent';
+import { AGENT_DETAIL, agentClient } from '../test/agent';
+import { sandboxFixture } from '../test/hierarchy';
 import { AgentSurface } from './AgentSurface';
 import { useAgentController } from './controller';
 import { accessRequests } from './accessRequests';
-import { binding, harness } from './transport/controller.fixture';
+import { binding, harness, json, page } from './transport/controller.fixture';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -99,9 +100,25 @@ it('preserves the same draft and uploaded attachment while opening and closing t
   expect(client.updateAgentSettings).not.toHaveBeenCalled();
 });
 
-it.each(['confirm', 'reject', 'leave', 'wrong model', 'wrong effort', 'late', 'pending'])(
-  'orders an immediate send behind the model update (%s)',
-  async (result) => {
+const modelUpdateOutcomes = [
+  'confirm',
+  'reject',
+  'leave',
+  'wrong model',
+  'wrong effort',
+  'late',
+  'pending',
+  'stale read',
+  'superseded model',
+  'superseded effort',
+];
+it.each([
+  ...modelUpdateOutcomes.map((result) => ({ result, loadingHistory: false })),
+  { result: 'confirm', loadingHistory: true },
+  { result: 'reject', loadingHistory: true },
+])(
+  'orders an immediate send behind the model update ($result, history loading: $loadingHistory)',
+  async ({ result, loadingHistory }) => {
     const user = userEvent.setup();
     vi.spyOn(connectionClient, 'check').mockResolvedValue({
       owner: 'alice',
@@ -111,12 +128,27 @@ it.each(['confirm', 'reject', 'leave', 'wrong model', 'wrong effort', 'late', 'p
     });
     vi.spyOn(accessRequests, 'list').mockResolvedValue([]);
     const transport = harness();
+    let finishHistory!: () => void;
+    if (loadingHistory) {
+      vi.spyOn(transport.client, 'readSandbox').mockResolvedValue({
+        ...sandboxFixture(),
+        owner: 'alice',
+      });
+      transport.snapshot.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishHistory = () => resolve(json(page([], 0)));
+        }),
+      );
+    }
     const settings = {
       model: 'first',
       reasoning_effort: 'high',
       permission_mode: 'guarded',
     } as const;
     const next = { ...settings, model: 'second' };
+    const superseded = result.startsWith('superseded');
+    const recheck = superseded || result === 'stale read';
+    let checks = 0;
     let finish!: () => void;
     const update = vi.fn().mockImplementation(
       () =>
@@ -125,19 +157,35 @@ it.each(['confirm', 'reject', 'leave', 'wrong model', 'wrong effort', 'late', 'p
             if (result === 'reject') return reject(new Error('Lost reply'));
             if (result === 'wrong model') return resolve(settings);
             if (result === 'wrong effort') return resolve({ ...next, reasoning_effort: 'low' });
-            resolve({ ...next, pending: result === 'pending' });
+            resolve({ ...next, pending: result === 'pending' || recheck });
           };
         }),
     );
     const client = {
       ...transport.client,
-      readAgentSettings: async () =>
-        result === 'pending' && update.mock.calls.length ? { ...next, pending: true } : settings,
+      readAgentSettings: async () => {
+        if (!update.mock.calls.length) return settings;
+        checks++;
+        if (result === 'stale read' && checks > 1) return { ...next, pending: false };
+        if (result === 'pending') return { ...next, pending: true };
+        if (result === 'superseded effort')
+          return { ...next, reasoning_effort: 'low' as const, pending: false };
+        return { ...settings, pending: false };
+      },
       readAgentModels: async () => [{ id: 'second', label: 'Second', available: true }],
       updateAgentSettings: update,
     };
     function Agent() {
-      const controller = useAgentController(client, 'agt_1', { viewerId: 'alice' });
+      const controller = useAgentController(client, 'agt_1', {
+        viewerId: 'alice',
+        authorizedLineage: loadingHistory
+          ? {
+              agentId: AGENT_DETAIL.id,
+              workspaceId: AGENT_DETAIL.workspace.id,
+              sandboxId: AGENT_DETAIL.sandbox.id,
+            }
+          : undefined,
+      });
       return (
         <CmaClientProvider client={client}>
           <AgentSurface
@@ -150,17 +198,27 @@ it.each(['confirm', 'reject', 'leave', 'wrong model', 'wrong effort', 'late', 'p
       );
     }
     const view = render(<Agent />);
-    await waitFor(() => expect(transport.streaming).toBe(true));
-    const field = screen.getByRole('textbox', { name: 'Message' });
+    if (!loadingHistory) await waitFor(() => expect(transport.streaming).toBe(true));
+    const field = await screen.findByRole('textbox', { name: 'Message' });
     fireEvent.change(field, { target: { value: 'Use my selected model' } });
     await user.click(await screen.findByRole('button', { name: /^Model and reasoning effort:/ }));
     await user.click(await screen.findByRole('radio', { name: 'Second' }));
+    await user.keyboard('{Escape}');
+    if (loadingHistory) {
+      const send = screen.getByRole('button', { name: 'Send message' });
+      await waitFor(() => expect(send).toBeEnabled());
+      await user.click(send);
+      expect(update).not.toHaveBeenCalled();
+      expect(field).toHaveValue('Use my selected model');
+      await act(async () => finishHistory());
+      await waitFor(() => expect(transport.streaming).toBe(true));
+    }
     await waitFor(() =>
       expect(update).toHaveBeenCalledExactlyOnceWith('agt_1', next, expect.any(Object)),
     );
-    await user.keyboard('{Escape}');
-    if (result === 'late' || result === 'pending') vi.useFakeTimers({ shouldAdvanceTime: true });
-    await user.click(screen.getByRole('button', { name: 'Send message' }));
+    if (result === 'late' || result === 'pending' || recheck)
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+    if (!loadingHistory) await user.click(screen.getByRole('button', { name: 'Send message' }));
     expect(transport.post).not.toHaveBeenCalled();
     if (result === 'late' || result === 'pending') {
       if (result === 'pending') await act(async () => finish());
@@ -168,12 +226,45 @@ it.each(['confirm', 'reject', 'leave', 'wrong model', 'wrong effort', 'late', 'p
       expect(field).toHaveValue('Use my selected model');
       expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
       expect(screen.getByRole('alert')).toHaveTextContent('Your message was not sent');
+      expect(screen.queryByText(/Waiting for .*settings/i)).toBeNull();
+      expect(screen.getByRole('button', { name: 'Refresh current settings' })).toHaveAttribute(
+        'title',
+        'Refresh current settings',
+      );
       if (result === 'late') await act(async () => finish());
       expect(transport.post).not.toHaveBeenCalled();
       return;
     }
     if (result === 'leave') view.unmount();
     await act(async () => finish());
+    if (recheck) {
+      await act(async () => vi.advanceTimersByTimeAsync(500));
+      expect(checks).toBe(1);
+      expect(transport.post).not.toHaveBeenCalled();
+      await act(async () => vi.advanceTimersByTimeAsync(2000));
+      expect(checks).toBe(2);
+      if (!superseded) {
+        await waitFor(() => expect(transport.post).toHaveBeenCalledOnce());
+        return;
+      }
+    }
+    if (superseded) {
+      const retry = await screen.findByRole('button', { name: 'Retry settings update' });
+      expect(retry).toBeEnabled();
+      expect(field).toHaveValue('Use my selected model');
+      expect(transport.post).not.toHaveBeenCalled();
+      expect(update).toHaveBeenCalledOnce();
+      update.mockResolvedValueOnce(next);
+      await user.click(retry);
+      await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
+      expect(update.mock.calls[1]![2].idempotencyKey).not.toBe(
+        update.mock.calls[0]![2].idempotencyKey,
+      );
+      expect(transport.post).not.toHaveBeenCalled();
+      await user.click(screen.getByRole('button', { name: 'Send message' }));
+      await waitFor(() => expect(transport.post).toHaveBeenCalledOnce());
+      return;
+    }
     if (result === 'confirm') {
       await waitFor(() => expect(transport.post).toHaveBeenCalledOnce());
       expect(JSON.parse(String(transport.post.mock.calls[0]![0]?.body)).input).toBe(
@@ -181,7 +272,9 @@ it.each(['confirm', 'reject', 'leave', 'wrong model', 'wrong effort', 'late', 'p
       );
     } else {
       if (result !== 'leave') {
-        await screen.findByRole('alert');
+        expect(await screen.findByRole('alert')).toHaveTextContent(/confirm/i);
+        expect(screen.queryByText(/This update is not yet confirmed/)).toBeNull();
+        expect(screen.getByRole('button', { name: 'Retry settings update' })).toBeEnabled();
         await waitFor(() => expect(field).toHaveValue('Use my selected model'));
         await user.click(screen.getByRole('button', { name: 'Send message' }));
         await waitFor(() => expect(field).toHaveValue('Use my selected model'));

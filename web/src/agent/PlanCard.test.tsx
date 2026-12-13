@@ -164,21 +164,34 @@ it.each(['in_progress', 'completed'])(
   },
 );
 
-it('still reports an interrupted task that needs attention', () => {
-  render(
+it('keeps interrupted tasks quiet unless an output still needs verification', () => {
+  const plan = { id: 'plan:1', entries: [{ title: 'Verify output', status: 'pending' }] };
+  const task = {
+    task_id: 'cmd_1',
+    turn_sequence: 1,
+    verdict: { status: 'needs_attention', reason: 'interrupted' } as const,
+  };
+  const { rerender } = render(
     <PlanCard
       active={false}
       outcome="interrupted"
-      plan={{ id: 'plan:1', entries: [{ title: 'Verify output', status: 'pending' }] }}
+      plan={plan}
+      taskAcceptance={{ ...task, unconfirmed_outputs: [] }}
+    />,
+  );
+  expect(screen.getByRole('status').textContent).toBe('Completed 0/1 steps');
+  rerender(
+    <PlanCard
+      active={false}
+      outcome="interrupted"
+      plan={plan}
       taskAcceptance={{
-        task_id: 'cmd_1',
-        turn_sequence: 1,
-        verdict: { status: 'needs_attention', reason: 'interrupted' },
-        unconfirmed_outputs: [],
+        ...task,
+        unconfirmed_outputs: [{ kind: 'live_file', path: 'output.csv' }],
       }}
     />,
   );
   expect(screen.getByRole('status')).toHaveTextContent(
-    'Needs attention · The required work was interrupted.',
+    'Needs attention · Required outputs still need verification.',
   );
 });

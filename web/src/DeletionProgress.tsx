@@ -46,17 +46,19 @@ export function DeletionProgress({
             <li key={request.key}>
               <strong>{label}</strong>
               <p>
-                {deletionTarget(action)}{' '}
                 {isStopped(request)
-                  ? 'deletion stopped.'
+                  ? `${deletionTarget(action)} deletion stopped.`
                   : !request.accepted
-                    ? 'delete request is not confirmed.'
-                    : action.kind === 'delete_sandbox'
-                      ? 'delete request accepted. Open the receipt to check the current cleanup status.'
-                      : 'delete request accepted. Cleanup continues in the background.'}
+                    ? 'We couldn’t confirm the deletion request. Select View deletion status to check what happened.'
+                    : 'Your deletion request was accepted. Select View deletion status to check progress.'}
               </p>
-              <Button size="sm" placement={styles.control} onClick={() => onViewStatus(request)}>
-                View {deletionTarget(action)} deletion status ({index + 1})
+              <Button
+                size="sm"
+                aria-label={`View deletion status for ${deletionTarget(action)} ${index + 1}`}
+                placement={styles.control}
+                onClick={() => onViewStatus(request)}
+              >
+                View deletion status
               </Button>
             </li>
           );

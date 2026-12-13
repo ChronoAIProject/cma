@@ -232,7 +232,10 @@ export function useResourceActions(
           id: toastScope.resource,
           scope: toastScope,
           tone: 'warning',
-          message: 'Sandbox request is not confirmed. Check progress or retry the action.',
+          message:
+            sandboxAction.kind === 'pause_sandbox'
+              ? 'We couldn’t confirm the pause request. Check Sandbox status before trying again.'
+              : 'We couldn’t confirm the resume request. Check Sandbox status before trying again.',
           action: onNavigate
             ? {
                 label: 'View Sandbox progress',

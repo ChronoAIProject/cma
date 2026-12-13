@@ -83,7 +83,7 @@ async function openReceipt(
   await actor.click(screen.getByRole('button', { name: 'View deletion receipts' }));
   const progress = screen.getByRole('dialog', { name: 'Deletion progress' });
   const opener = within(progress).getByRole('button', {
-    name: 'View Sandbox deletion status (1)',
+    name: 'View deletion status for Sandbox 1',
   });
   await actor.click(opener);
   return opener;

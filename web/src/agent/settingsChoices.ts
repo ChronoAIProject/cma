@@ -41,7 +41,11 @@ export function modelLabel(models: readonly AgentModelOption[], model: string): 
  * The model list's rows: the catalog, plus the current model when the
  * catalog no longer lists it, each unavailable row keeping its reason (§12.3).
  */
-export function modelEntries(models: readonly AgentModelOption[], current: string) {
+export function modelEntries(
+  models: readonly AgentModelOption[],
+  current: string,
+  catalogReady: boolean,
+) {
   const names = modelNames(models);
   return [
     ...(names.has(current)
@@ -54,7 +58,9 @@ export function modelEntries(models: readonly AgentModelOption[], current: strin
             reason:
               current === ''
                 ? 'The runtime chooses the model.'
-                : 'Current model is not in the available catalog.',
+                : catalogReady
+                  ? 'Current model is not in the available catalog.'
+                  : undefined,
           },
         ]),
     ...models.map((model) => ({

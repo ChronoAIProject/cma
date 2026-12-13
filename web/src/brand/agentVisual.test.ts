@@ -36,7 +36,7 @@ it.each([
   ['not_started', 'ready', 'Ready to start', false],
   ['completed', 'ready', 'Turn ended', false],
   ['failed', 'failed', 'This turn failed', true],
-  ['interrupted', 'rest', 'Response interrupted', false],
+  ['interrupted', 'ready', 'Ready', false],
 ] satisfies [TaskStatus, AgentVisualAction, string, boolean][])(
   'presents %s independently of the Ready resource lifecycle',
   (task, action, label, canAnimate) => {
@@ -204,7 +204,7 @@ it.each([
 it('preserves the distinction between a stopped turn and a stopped Agent', () => {
   const row = { ...workspaceFixture().agents[0]!, taskStatus: 'stopped' as const };
   const task = observedTaskStatus(row, undefined);
-  expect(agentVisual({ status: row.status, task }).label).toBe('Response interrupted');
+  expect(agentVisual({ status: row.status, task }).label).toBe('Ready');
   expect(agentVisual({ status: 'stopped', task }).label).toBe('Agent stopped');
 });
 

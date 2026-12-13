@@ -118,6 +118,13 @@ it('preserves a model proposal and its label while the catalog refreshes after a
   await user.keyboard('{ArrowLeft}');
   expect(effort).toHaveAttribute('aria-valuetext', 'Medium');
 
+  await user.keyboard('{Escape}');
+  expect(chip).toHaveAccessibleName('Model and reasoning effort: GPT-6, High');
+  expect(chip).toHaveTextContent('GPT-6 High');
+  await user.click(chip);
+  expect(screen.getByRole('radio', { name: astra.label })).toBeChecked();
+  expect(screen.getByRole('slider')).toHaveAttribute('aria-valuetext', 'Medium');
+
   rerender(draw());
   await waitFor(() => expect(readModels).toHaveBeenCalledTimes(2));
   rerender(draw(true));

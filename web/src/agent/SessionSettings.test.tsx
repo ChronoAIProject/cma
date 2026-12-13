@@ -77,7 +77,7 @@ it('loads actual settings and retains the same update body and key after an unce
   await chooseEffort(user, 'Medium');
   expect(within(card()).getByText('Medium', { selector: 'p' })).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Apply settings' })).toBeNull();
-  await screen.findByText('The update outcome is unconfirmed. Retry the same request to check it.');
+  await screen.findByText('Settings not confirmed.');
   await openCard(user);
   expect(within(card()).getByRole('radio', { checked: true })).toBeDisabled();
   expect(slider()).toHaveAttribute('aria-disabled', 'true');
@@ -227,7 +227,7 @@ it('waits for runtime confirmation when the server reports pending settings', as
     ),
   );
   await act(() => vi.advanceTimersByTimeAsync(0));
-  expect(screen.getByText('Waiting for the runtime to confirm these settings.')).toBeVisible();
+  expect(screen.getByText('Waiting for settings to be confirmed.')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Permission mode' })).toBeDisabled();
   fireEvent.click(chip());
   expect(within(card()).getByRole('radio', { checked: true })).toBeDisabled();
@@ -236,17 +236,21 @@ it('waits for runtime confirmation when the server reports pending settings', as
   );
   expect(screen.queryByText('Settings applied to this Agent.')).not.toBeInTheDocument();
   await act(() => vi.advanceTimersByTimeAsync(2000));
-  expect(
-    screen.queryByText('Waiting for the runtime to confirm these settings.'),
-  ).not.toBeInTheDocument();
+  expect(screen.queryByText('Waiting for settings to be confirmed.')).not.toBeInTheDocument();
   expect(within(card()).getByRole('radio', { name: 'GPT-6' })).toBeEnabled();
 });
 
 it('loads the scoped model catalog, preserves an unavailable current model, and never invents choices', async () => {
   const user = userEvent.setup();
+  let unavailable!: (error: Error) => void;
   const readModels = vi
     .fn()
-    .mockRejectedValueOnce(new Error('Catalog unavailable'))
+    .mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          unavailable = reject;
+        }),
+    )
     .mockResolvedValue([{ id: 'available-model', label: 'Available model', available: true }]);
   render(
     draw(
@@ -258,8 +262,12 @@ it('loads the scoped model catalog, preserves an unavailable current model, and 
     ),
   );
   await openCard(user);
+  await within(card()).findByText('Loading available models…');
+  expect(within(card()).queryByText('Current model is not in the available catalog.')).toBeNull();
+  await act(async () => unavailable(new Error('Catalog unavailable')));
   await within(card()).findByText('Catalog unavailable');
   expect(within(card()).getByRole('radio', { checked: true })).toBeDisabled();
+  expect(within(card()).queryByText('Current model is not in the available catalog.')).toBeNull();
   await user.click(within(card()).getByRole('button', { name: 'Retry models' }));
   const missing = model('gpt-6');
   expect(missing).toBeDisabled();

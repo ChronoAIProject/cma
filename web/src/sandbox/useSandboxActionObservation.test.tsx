@@ -102,7 +102,9 @@ it('preserves a longer retry floor and stops after refusal', async () => {
     </>,
   );
   await tick();
-  expect(screen.getByRole('status')).toHaveTextContent('Completion is unconfirmed');
+  expect(screen.getByRole('status')).toHaveTextContent(
+    'We couldn’t confirm whether the Sandbox paused',
+  );
   expect(screen.queryByText(/synthetic raw/)).not.toBeInTheDocument();
   await tick(11999);
   expect(readSandbox).toHaveBeenCalledTimes(1);
