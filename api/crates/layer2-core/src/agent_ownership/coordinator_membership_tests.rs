@@ -95,8 +95,7 @@ async fn concurrent_short_grants_share_the_newly_confirmed_placement() {
     let heartbeat = store.enqueue();
     let mut requests = Vec::new();
     for _ in 0..100 {
-        let mut grant =
-            Box::pin(coordinator.refresh_placement_for_grant(Duration::from_secs(2)));
+        let mut grant = Box::pin(coordinator.refresh_placement_for_grant(Duration::from_secs(2)));
         assert!(futures_util::poll!(&mut grant).is_pending());
         requests.push(grant);
     }
