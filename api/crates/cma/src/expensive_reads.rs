@@ -34,7 +34,9 @@ const CONCURRENT_READS: usize = 2;
 pub(crate) const REPORTS: usize = 32; // 32 x 64 KiB = two 1 MiB descriptors.
 const PREVIEWS: usize = DEFAULT_FILE_PREVIEW_CONCURRENCY as usize;
 pub(crate) const OBSERVATIONS: usize = 16; // 16 x 64 KiB
-const CONVERSATION_READS: usize = 32;
+
+// Large replies still share the byte ceiling before encoding.
+const CONVERSATION_READS: usize = 100;
 const ADMISSION_WAIT: Duration = Duration::from_secs(2);
 const RESPONSE_BYTES: usize = 64 * 1024 * 1024;
 const CONVERSATION_BYTES: usize = 2 * RESPONSE_BYTES;

@@ -5,6 +5,40 @@ const TRANSCRIPT: &str = "/api/v1/agents/{id}/transcript";
 const CHAT: &str = "/api/v1/agents/a/transcript";
 
 #[tokio::test(start_paused = true)]
+async fn a_hundred_conversations_can_read_together_when_the_store_is_slow() {
+    let budget = ReadBudget::new(true);
+    let read = |axum::extract::Path(id): axum::extract::Path<String>| async move {
+        tokio::time::sleep(ADMISSION_WAIT + Duration::from_secs(1)).await;
+        id
+    };
+    let router = protected(
+        Router::new()
+            .route(TRANSCRIPT, get(read))
+            .route("/api/v1/agents/{id}/events", get(read)),
+        budget.clone(),
+    );
+    join_all((0..100).map(|i| {
+        let app = &router;
+        async move {
+            let route = if i % 2 == 0 { "transcript" } else { "events" };
+            let url = format!("/api/v1/agents/{i}/{route}");
+            let response = request(app, Method::GET, &url).await;
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(
+                to_bytes(response.into_body(), 32).await.unwrap(),
+                i.to_string()
+            );
+        }
+    }))
+    .await;
+    assert_eq!(budget.conversations.available_permits(), CONVERSATION_READS);
+    assert_eq!(
+        budget.conversation_bytes.available_permits(),
+        CONVERSATION_BYTES
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_hundred_readers_make_progress_without_expanding_download_or_preview_limits() {
     let budget = ReadBudget::new(true);
     for (route, query, seconds) in [
