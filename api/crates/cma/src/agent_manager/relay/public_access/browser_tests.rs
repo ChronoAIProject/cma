@@ -37,7 +37,7 @@ struct OwnerFixture {
 }
 
 async fn browser_relay(
-    store: Arc<MemoryOwnershipStore>,
+    store: Arc<dyn layer2_core::agent_ownership::OwnershipStore>,
     resources: &Fixture,
     instance: &str,
     address: String,

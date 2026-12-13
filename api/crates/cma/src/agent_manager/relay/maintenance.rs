@@ -63,23 +63,30 @@ impl Relay {
     }
 
     pub(super) async fn control_destination(&self, id: &AgentId) -> Result<Destination, ()> {
-        if let Ok(destination) = self.destination(id).await {
-            return Ok(destination);
+        match self.destination(id).await {
+            Ok(destination) => Ok(destination),
+            Err(reason) => self.claim_destination(id, reason).await,
         }
-        self.claim_destination(id).await
     }
 
-    async fn claim_destination(&self, id: &AgentId) -> Result<Destination, ()> {
+    async fn claim_destination(&self, id: &AgentId, previous: Refusal) -> Result<Destination, ()> {
+        let started = tokio::time::Instant::now();
         let membership = bounded(self.coordinator.store.membership())
             .await
             .map_err(|_| ())?;
         membership.require_compatible().map_err(|_| ())?;
-        if bounded(self.coordinator.store.owner(id))
+        if let Some(owner) = bounded(self.coordinator.store.owner(id))
             .await
             .map_err(|_| ())?
-            .is_some_and(|owner| owner.expires_at_ms > membership.now_ms)
+            .filter(|owner| owner.expires_at_ms > membership.now_ms)
         {
-            return Err(());
+            if previous != Refusal::OwnerMissing || !self.coordinator.is_ready() {
+                return Err(());
+            }
+            return self
+                .destination_for_owner(id, owner, membership, started, None)
+                .await
+                .map_err(|_| ());
         }
         let target = bounded(self.coordinator.store.placement_target(id))
             .await
@@ -138,7 +145,7 @@ impl Relay {
         }
 
         let destination = self
-            .claim_destination(id)
+            .claim_destination(id, Refusal::OwnerMissing)
             .await
             .map_err(|_| Refusal::AuthorityChanged(AuthorityCheck::ControlDestination))?;
         if destination.token.epoch != 0 {

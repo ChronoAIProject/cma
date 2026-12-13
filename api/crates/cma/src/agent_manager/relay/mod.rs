@@ -32,7 +32,7 @@ pub(crate) use queued_cancellation::{
 };
 
 use layer2_core::agent_ownership::{
-    bounded, Authority, Member, OwnershipCoordinator, OwnershipToken,
+    bounded, Authority, Member, Membership, OwnershipCoordinator, OwnershipLease, OwnershipToken,
 };
 use layer2_core::sandbox::DurableAgentUpdateRecorder;
 use layer2_core::AgentId;
@@ -223,6 +223,18 @@ impl Relay {
             .await
             .map_err(|_| Refusal::OwnerLookupUnavailable)?
             .ok_or(Refusal::OwnerMissing)?;
+        self.destination_for_owner(id, owner, membership, started, peer_live_id)
+            .await
+    }
+
+    async fn destination_for_owner(
+        &self,
+        id: &AgentId,
+        owner: OwnershipLease,
+        membership: Membership,
+        started: tokio::time::Instant,
+        peer_live_id: Option<uuid::Uuid>,
+    ) -> Result<Destination, Refusal> {
         let member = membership
             .members
             .into_iter()
