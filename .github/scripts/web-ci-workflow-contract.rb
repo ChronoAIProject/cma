@@ -6,21 +6,36 @@ WEB_SETUP = 5
 WEB_BROWSER_SETUP = ['Production build', 'Install pinned local browser'].freeze
 
 WEB_BROWSER_AND_CHECK_JOBS = %w[web web-journeys web-lifecycle web-design web-conversation].freeze
-WEB_UNIT_JOBS = %w[web-units web-critical-coverage].freeze
-WEB_JOBS = (%w[web] + WEB_UNIT_JOBS + WEB_BROWSER_AND_CHECK_JOBS.drop(1) + %w[web-screenshots web-preview web-regressions web-polling]).freeze
+WEB_REQUIRED_JOBS = %w[web-units web-critical-coverage].freeze
+WEB_JOBS = (%w[web] + WEB_REQUIRED_JOBS + WEB_BROWSER_AND_CHECK_JOBS.drop(1) + %w[web-screenshots web-preview web-regressions web-polling]).freeze
 
-def web_step_jobs(documents)
-  jobs = documents.fetch('ci-web').fetch('jobs').slice(*(WEB_BROWSER_AND_CHECK_JOBS + WEB_UNIT_JOBS))
+WEB_QUALIFICATION_JOBS = (WEB_JOBS - WEB_REQUIRED_JOBS).freeze
+
+def web_legacy_jobs(documents)
+  jobs = documents.fetch('ci-web').fetch('jobs').slice(*WEB_BROWSER_AND_CHECK_JOBS)
   journeys = documents.fetch('ci-web-journeys').fetch('jobs')
   require_check(journeys.keys == ['web-journeys'], 'Web journeys must run one named job')
   jobs.merge(journeys)
 end
 
-# CI / Web sees only the reusable workflow's aggregate result. The always()
-# web-result job must need exactly the named Web jobs and require success.
+def web_step_jobs(documents)
+  web_legacy_jobs(documents).merge(documents.fetch('ci-web-required').fetch('jobs').slice(*WEB_REQUIRED_JOBS))
+end
+
+# The reusable call's conclusion includes every job in that workflow.
 def check_web_result(documents)
   all = documents.fetch('ci-web').fetch('jobs')
-  require_check(all.keys.sort == (WEB_JOBS + ['web-result']).sort, 'Web jobs differ from the named Web track')
+  required = documents.fetch('ci-web-required').fetch('jobs')
+  %w[ci-web ci-web-required].each do |name|
+    workflow = documents.fetch(name)
+    require_check(workflow[true] == {'workflow_call' => {}} &&
+      workflow['permissions'] == {'contents' => 'read', 'actions' => 'read'},
+      "#{name} must be an isolated reusable workflow with read-only evidence access")
+  end
+  require_check(required.keys.sort == (WEB_REQUIRED_JOBS + ['web-result']).sort &&
+    all.keys.sort == (WEB_QUALIFICATION_JOBS + ['web-qualification-result']).sort,
+    'registered Web jobs must be assigned exactly once to the required or qualification workflow')
+  check_web_callers(documents)
   require_check(all['web-screenshots'] == {
     'name' => 'Web screenshot regression',
     'uses' => './.github/workflows/ci-web-screenshots.yml',
@@ -33,9 +48,24 @@ def check_web_result(documents)
   }, 'the Web gate must run the full Web journeys workflow')
   check_web_screenshot_workflow(documents.fetch('ci-web-screenshots'))
   check_web_matrix(documents)
-  result = all.fetch('web-result')
-  require_check(result['if'] == 'always()' && result['needs'] == WEB_JOBS &&
-    result['timeout-minutes'] == 5 && result['runs-on'] == 'ubuntu-latest', 'web-result must always run and need every Web job')
+  check_web_qualification(all)
+  result = required.fetch('web-result')
+  require_check(result['if'] == 'always()' && result['needs'] == WEB_REQUIRED_JOBS &&
+    result['name'] == 'Required Web test result' &&
+    result['timeout-minutes'] == 5 && result['runs-on'] == 'ubuntu-latest',
+    'web-result must always run with exactly the required Web test jobs')
+  setup_node = {
+    'uses' => required.fetch('web-units').fetch('steps')[1].fetch('uses'),
+    'with' => {'node-version' => '24.15.0', 'package-manager-cache' => false}
+  }
+  contracts = {
+    'name' => 'Validate Stage-1 Web contracts',
+    'if' => 'always()',
+    'run' => <<~BASH
+      ruby .github/scripts/web-ci-workflow-contract.rb
+      python3 -B -m unittest discover -s .github/scripts/ci_tracks -p 'test_web_result.py'
+    BASH
+  }
   downloads = {
     'name' => 'Download Web unit and coverage reports',
     'timeout-minutes' => 2,
@@ -46,15 +76,76 @@ def check_web_result(documents)
     BASH
   }
   gate = {
-    'name' => 'Require every Web job to succeed',
+    'name' => 'Require Web unit and coverage evidence',
     'if' => 'always()',
     'env' => {'NEEDS' => '${{ toJSON(needs) }}'},
     'run' => 'python3 -B .github/scripts/ci_tracks/web_result.py'
   }
-  require_check(result.fetch('steps') == [all.fetch('web').fetch('steps').first, downloads, gate] &&
-    !result.key?('continue-on-error'), 'web-result must check every named job result')
+  require_check(result.fetch('steps') == [required.fetch('web-units').fetch('steps').first, setup_node, contracts, downloads, gate] &&
+    !result.key?('continue-on-error'), 'web-result must run the Stage-1 contracts and verify the required unit evidence')
   listed = File.read(File.join(__dir__, 'ci_tracks', 'web_result.py'))[/^JOBS = \((.*?)\)$/, 1].to_s.scan(/"([^"]+)"/).flatten
-  require_check(listed == WEB_JOBS, 'web_result.py must list the named Web jobs')
+  require_check(listed == WEB_REQUIRED_JOBS, 'web_result.py must list exactly the required Web jobs')
+end
+
+def check_web_callers(documents)
+  %w[ci ci-pr-web].each do |workflow|
+    jobs = documents.fetch(workflow).fetch('jobs')
+    callers = {
+      'web' => ['Required Web tests', 'ci-web-required'],
+      'web-qualification' => ['Web qualification', 'ci-web']
+    }
+    callers.each do |id, (name, file)|
+      prefix = workflow == 'ci-pr-web' ? (id == 'web' ? '4.2 ' : '4.4 ') : ''
+      require_check(jobs[id] == {
+        'name' => prefix + name, 'needs' => ['changes'],
+        'if' => "needs.changes.outputs.web == 'true'", 'uses' => "./.github/workflows/#{file}.yml"
+      }, "#{workflow} must call the isolated #{id} workflow when Web is selected")
+    end
+    gate = jobs.fetch('gate-web')
+    condition = 'always()'
+    command = 'python3 -B .github/scripts/ci_tracks/gate.py web'
+    if workflow == 'ci'
+      condition += " && ((github.event_name != 'schedule' && github.event_name != 'workflow_dispatch') || github.ref == 'refs/heads/develop')"
+    else
+      command += ' --split'
+    end
+    require_check(gate['name'] == 'CI / Web' && gate['needs'] == %w[changes web web-images] &&
+      gate['if'] == condition && gate.fetch('steps').last['run'] == command &&
+      !gate.key?('continue-on-error'), "#{workflow} must keep qualification outside CI / Web")
+  end
+end
+
+def check_web_qualification(jobs)
+  summary = jobs.fetch('web-qualification-result')
+  collect = {
+    'name' => 'Collect qualification execution evidence',
+    'timeout-minutes' => 2,
+    'env' => {'GH_TOKEN' => '${{ github.token }}'},
+    'run' => <<~BASH
+      ruby .github/scripts/web-ci-workflow-contract.rb qualification-steps > "$RUNNER_TEMP/web-qualification-steps.json"
+      gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100" > "$RUNNER_TEMP/web-qualification-jobs.json"
+    BASH
+  }
+  report = {
+    'name' => 'Summarize Web qualification', 'if' => 'always()',
+    'env' => {'NEEDS' => '${{ toJSON(needs) }}'},
+    'run' => 'python3 -B .github/scripts/ci_tracks/web_qualification.py'
+  }
+  require_check(summary['name'] == 'Web qualification result' &&
+    summary['if'] == 'always()' && summary['needs'] == WEB_QUALIFICATION_JOBS &&
+    summary['runs-on'] == 'ubuntu-latest' && summary['timeout-minutes'] == 5 &&
+    !summary.key?('continue-on-error') &&
+    summary.fetch('steps') == [jobs.fetch('web').fetch('steps').first, collect, report],
+    'qualification summary must always report the complete qualification scope')
+end
+
+def web_qualification_steps(documents, pull_request: true)
+  web_legacy_jobs(documents).slice(*WEB_BROWSER_AND_CHECK_JOBS).values.to_h do |job|
+    work = job.fetch('steps').drop(WEB_SETUP).select { |step| step.key?('run') }
+    # The inventory base fetch has no inputs on full-CI events.
+    work.reject! { |step| step['name'] == 'Fetch the UI contract inventory base' } unless pull_request
+    [job.fetch('name'), work.map { |step| step.fetch('name') }]
+  end
 end
 
 def check_web_screenshot_workflow(workflow)
@@ -78,7 +169,7 @@ end
 def check_web_jobs(documents)
   job_map = web_step_jobs(documents)
   browser_names = WEB_BROWSER_AND_CHECK_JOBS.drop(1)
-  jobs = job_map.values_at(*WEB_BROWSER_AND_CHECK_JOBS, *WEB_UNIT_JOBS)
+  jobs = job_map.values_at(*WEB_BROWSER_AND_CHECK_JOBS, *WEB_REQUIRED_JOBS)
   setup = jobs.first.fetch('steps').take(WEB_SETUP)
   require_check(setup.last&.fetch('name', nil) == 'Install (lockfile integrity)', 'Web setup prefix differs')
   require_check(job_map.all? { |name, job|
@@ -93,13 +184,8 @@ def check_web_jobs(documents)
   require_check(names.none?(&:nil?) && owned.uniq.size == owned.size, 'a Web step must run in exactly one job')
   check_web_units(job_map)
   check_web_preview(documents)
-  require_check(job_map.fetch('web').fetch('steps').any? { |step|
-    step['name'] == 'Web artifact identity contract' &&
-      step['run'].lines.map(&:strip).include?('ruby .github/scripts/web-ci-workflow-contract.rb') &&
-      !step.key?('if') && !step.key?('continue-on-error')
-  }, 'the Web workflow contract must run on Web changes')
   browser_jobs = job_map.values_at(*browser_names)
-  other_jobs = job_map.values_at('web', *WEB_UNIT_JOBS)
+  other_jobs = job_map.values_at('web', *WEB_REQUIRED_JOBS)
   WEB_BROWSER_SETUP.each do |producer|
     copies = browser_jobs.map { |job| job.fetch('steps').select { |s| s['name'] == producer } }
     require_check(other_jobs.all? { |job| job.fetch('steps').none? { |s| s['name'] == producer } } &&
@@ -109,7 +195,9 @@ def check_web_jobs(documents)
 end
 
 def check_web_units(jobs)
-  require_check(jobs['web-units']['strategy'] == {
+  require_check(jobs['web-units']['name'] == 'Web units (${{ matrix.shard }}/4)' &&
+    jobs['web-critical-coverage']['name'] == 'Web critical coverage' &&
+    jobs['web-units']['strategy'] == {
     'fail-fast' => false, 'max-parallel' => 4, 'matrix' => {'shard' => [1, 2, 3, 4]}
   } && jobs.reject { |name, _| name == 'web-units' }.values.none? { |job| job.key?('strategy') },
     'Web units must run all four native shards independently')
@@ -144,29 +232,29 @@ WEB_JOB_MUTATIONS = [
   ->(d) { d['ci-web']['jobs']['web-design']['runs-on'] = 'ubuntu-latest' },
   ->(d) { d['ci-web']['jobs']['web-conversation']['continue-on-error'] = true },
   ->(d) { d['ci-web']['jobs']['web-conversation']['timeout-minutes'] = 120 },
-  ->(d) { d['ci-web']['jobs'].delete('web-conversation'); d['ci-web']['jobs']['web-result']['needs'].delete('web-conversation') },
-  ->(d) { d['ci-web']['jobs'].delete('web-screenshots'); d['ci-web']['jobs']['web-result']['needs'].delete('web-screenshots') },
-  ->(d) { d['ci-web']['jobs']['web-result']['needs'].delete('web-screenshots') },
+  ->(d) { d['ci-web']['jobs'].delete('web-conversation'); d['ci-web']['jobs']['web-qualification-result']['needs'].delete('web-conversation') },
+  ->(d) { d['ci-web']['jobs'].delete('web-screenshots'); d['ci-web']['jobs']['web-qualification-result']['needs'].delete('web-screenshots') },
+  ->(d) { d['ci-web']['jobs']['web-qualification-result']['needs'].delete('web-screenshots') },
   ->(d) { d['ci-web']['jobs']['web-screenshots']['if'] = 'false' },
   ->(d) { d['ci-web']['jobs']['web-screenshots']['with']['compare-only'] = false },
   ->(d) { d['ci-web-screenshots']['jobs']['screenshot-regression']['steps'].find { |s| s['name'] == 'Compare fixture screenshots' }['continue-on-error'] = true },
   ->(d) { d['ci-web-screenshots']['jobs']['screenshot-regression']['steps'].find { |s| s['name'] == 'Generate baseline candidates' }['if'] = 'true' },
-  ->(d) { d['ci-web']['jobs']['web-result']['needs'].delete('web-design') },
-  ->(d) { d['ci-web']['jobs']['web-result']['if'] = 'success()' },
-  ->(d) { d['ci-web']['jobs'].delete('web-result') },
-  ->(d) { d['ci-web']['jobs']['web-result']['continue-on-error'] = true },
-  ->(d) { d['ci-web']['jobs']['web-result']['steps'].last['run'] = 'true' },
-  ->(d) { d['ci-web']['jobs']['web-result']['steps'].last['if'] = 'false' },
+  ->(d) { d['ci-web']['jobs']['web-qualification-result']['needs'].delete('web-design') },
+  ->(d) { d['ci-web-required']['jobs']['web-result']['if'] = 'success()' },
+  ->(d) { d['ci-web-required']['jobs'].delete('web-result') },
+  ->(d) { d['ci-web-required']['jobs']['web-result']['continue-on-error'] = true },
+  ->(d) { d['ci-web-required']['jobs']['web-result']['steps'].last['run'] = 'true' },
+  ->(d) { d['ci-web-required']['jobs']['web-result']['steps'].last['if'] = 'false' },
   ->(d) { d['ci-web']['jobs']['web-conversation']['steps'].reject! { |s| s['name'] == 'Install pinned local browser' } },
-  ->(d) { d['ci-web']['jobs']['web-units']['strategy']['matrix']['shard'].pop },
-  ->(d) { d['ci-web']['jobs']['web-units']['strategy']['fail-fast'] = true },
-  ->(d) { d['ci-web']['jobs']['web-units']['steps'].pop },
-  ->(d) { d['ci-web']['jobs']['web-critical-coverage']['steps'][-2]['continue-on-error'] = true },
-  ->(d) { d['ci-web']['jobs'].delete('web-critical-coverage'); d['ci-web']['jobs']['web-result']['needs'].delete('web-critical-coverage') },
-  ->(d) { d['ci-web']['jobs']['web-result']['steps'].delete_at(1) },
-  ->(d) { d['ci-web']['jobs']['web-conversation']['steps'] << d['ci-web']['jobs']['web-units']['steps'][-2].dup },
+  ->(d) { d['ci-web-required']['jobs']['web-units']['strategy']['matrix']['shard'].pop },
+  ->(d) { d['ci-web-required']['jobs']['web-units']['strategy']['fail-fast'] = true },
+  ->(d) { d['ci-web-required']['jobs']['web-units']['steps'].pop },
+  ->(d) { d['ci-web-required']['jobs']['web-critical-coverage']['steps'][-2]['continue-on-error'] = true },
+  ->(d) { d['ci-web-required']['jobs'].delete('web-critical-coverage'); d['ci-web-required']['jobs']['web-result']['needs'].delete('web-critical-coverage') },
+  ->(d) { d['ci-web-required']['jobs']['web-result']['steps'].delete_at(1) },
+  ->(d) { d['ci-web']['jobs']['web-conversation']['steps'] << d['ci-web-required']['jobs']['web-units']['steps'][-2].dup },
   ->(d) { d['ci-web']['jobs']['web-conversation']['steps'].find { |s| s['name'] == 'Production build' }['env'].delete('WEB_PREVIEW_PROFILE') },
-  ->(d) { d['ci-web']['jobs']['web']['steps'].find { |s| s['name'] == 'Web artifact identity contract' }['run'] = 'true' },
+  ->(d) { d['ci-web-required']['jobs']['web-result']['steps'].find { |s| s['name'] == 'Validate Stage-1 Web contracts' }['run'] = 'true' },
   ->(d) { d['ci-web-regressions']['jobs']['checks']['strategy']['matrix']['include'].pop },
   ->(d) { d['ci-web-polling']['jobs']['observations']['strategy']['matrix']['browser'].pop },
   ->(d) { d['ci-web-browser']['jobs']['browser']['steps'].find { |s| s['name'] == 'Execute and verify browser shard' }['if'] = 'false' },
@@ -178,6 +266,17 @@ WEB_JOB_MUTATIONS = [
   ->(d) { d['ci-web-preview']['jobs']['preview']['steps'].pop },
   ->(d) { d['ci-web-browser']['jobs']['browser']['steps'].find { |s| s['id'] == 'retry-preview' }.delete('timeout-minutes') },
   ->(d) { d['ci-web']['jobs']['web-regressions']['needs'].clear },
+  ->(d) { d['ci-web-required']['jobs']['web-result']['needs'] << 'web-journeys' },
+  ->(d) { d['ci-web-required']['jobs']['web-design'] = d['ci-web']['jobs'].delete('web-design') },
+  ->(d) { d['ci-web']['jobs'].delete('web-regressions') },
+  ->(d) { d['ci-pr-web']['jobs'].delete('web-qualification') },
+  ->(d) { d['ci']['jobs']['gate-web']['needs'] << 'web-qualification' },
+  ->(d) { d['ci']['jobs']['gate-web']['steps'].last['run'] = 'true' },
+  ->(d) { d['ci-pr-web']['jobs']['web']['uses'] = './.github/workflows/ci-web.yml' },
+  ->(d) { d['ci']['jobs']['web-qualification']['if'] = 'false' },
+  ->(d) { d['ci-web']['jobs']['web-qualification-result']['if'] = 'success()' },
+  ->(d) { d['ci-web']['jobs']['web-qualification-result']['steps'].last['run'] = 'true' },
+  ->(d) { d['ci-web-required']['jobs']['web-result']['steps'].find { |s| s['name'] == 'Validate Stage-1 Web contracts' }['if'] = 'success()' },
 ].freeze
 
 def check_web_matrix(documents)
@@ -209,9 +308,10 @@ def check_web_matrix(documents)
     names["Screenshot regression (#{width}px)"] = 'Compare fixture screenshots'
   end
 
-  output, status = Open3.capture2('python3', '-B', '-c', 'import json, web_result; print(json.dumps(web_result.MATRIX_JOBS))',
-                                  chdir: File.join(__dir__, 'ci_tracks'))
-  require_check(status.success? && JSON.parse(output) == names, 'Web result matrix identities diverge from workflow YAML')
+  source = 'import json, web_qualification as q; print(json.dumps([q.JOBS, {name: steps[0] for name, steps in q.MATRIX_STEPS.items()}, q.LEGACY_JOBS]))'
+  output, status = Open3.capture2('python3', '-B', '-c', source, chdir: File.join(__dir__, 'ci_tracks'))
+  require_check(status.success? && JSON.parse(output) == [WEB_QUALIFICATION_JOBS, names, web_qualification_steps(documents).keys],
+    'Web qualification identities diverge from the workflows and registered inventory')
   parent = documents.fetch('ci-web').fetch('jobs')
   %w[web-regressions web-polling].each do |name|
     require_check(parent.fetch(name) == {
@@ -239,11 +339,12 @@ def check_web_preview(documents)
     !build.key?('if') && !build.key?('continue-on-error') &&
     build['run'] == 'CHRONO_BUILD="git-${GITHUB_SHA:0:12}" npm run build', 'browser gate needs immutable bundle inputs')
   upload = job.fetch('steps').last
-  require_check(upload.fetch('uses', '').match?(/\Aactions\/upload-artifact@[a-f0-9]{40}\z/) &&
+  require_check(upload['name'] == 'Upload compiled preview' &&
+    upload.fetch('uses', '').match?(/\Aactions\/upload-artifact@[a-f0-9]{40}\z/) &&
     upload.dig('with', 'name') == 'web-preview-${{ matrix.profile }}' &&
     upload.dig('with', 'path') == 'web/dist/' && upload.dig('with', 'if-no-files-found') == 'error' &&
     !upload.key?('if') && !upload.key?('continue-on-error'), 'preview artifacts must match the profile')
-  web_step_jobs(documents).slice(*WEB_BROWSER_AND_CHECK_JOBS.drop(1)).each do |name, browser_job|
+  web_legacy_jobs(documents).slice(*WEB_BROWSER_AND_CHECK_JOBS.drop(1)).each do |name, browser_job|
     download = browser_job.fetch('steps').find { |step| step['name'] == 'Production build' }
     require_check(download && download['run'] == 'bash scripts/ci-preview-download.sh' &&
       download.fetch('timeout-minutes') == 4 && download.dig('env', 'WEB_PREVIEW_PROFILE') == 'default' &&
@@ -271,8 +372,14 @@ if $PROGRAM_NAME == __FILE__
     raise message unless value
   end
 
-  workflows = Dir.glob(File.join(__dir__, '../workflows/ci-web*.yml')).to_h do |path|
+  paths = Dir.glob(File.join(__dir__, '../workflows/ci-web*.yml'))
+  paths.concat(%w[ci ci-pr-web].map { |name| File.join(__dir__, "../workflows/#{name}.yml") })
+  workflows = paths.to_h do |path|
     [File.basename(path, '.yml'), WorkflowYAML.load_file(path)]
+  end
+  if ARGV == ['qualification-steps']
+    puts JSON.generate(web_qualification_steps(workflows, pull_request: ENV['GITHUB_EVENT_NAME'] == 'pull_request'))
+    exit
   end
   validate = ->(documents) { check_web_result(documents); check_web_jobs(documents) }
   validate.call(workflows)

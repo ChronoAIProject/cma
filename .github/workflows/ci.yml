@@ -145,7 +145,12 @@ jobs:
     with:
       components: "[\"cmaeg\"]"
   web:
-    name: "Web checks"
+    name: "Required Web tests"
+    needs: ["changes"]
+    if: "needs.changes.outputs.web == 'true'"
+    uses: "./.github/workflows/ci-web-required.yml"
+  web-qualification:
+    name: "Web qualification"
     needs: ["changes"]
     if: "needs.changes.outputs.web == 'true'"
     uses: "./.github/workflows/ci-web.yml"

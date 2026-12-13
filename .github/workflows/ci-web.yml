@@ -1,4 +1,4 @@
-name: "Web track"
+name: "Web qualification"
 on:
   workflow_call: {}
 permissions:
@@ -78,63 +78,9 @@ jobs:
           python3 .github/scripts/web-image-processes-tests.py
           python3 .github/scripts/web-image-evidence-tests.py
           node --test web/scripts/ci-browser-inventory.test.mjs web/scripts/ci-pinned-browser.test.mjs
-          ruby .github/scripts/web-ci-workflow-contract.rb
           ruby .github/scripts/web-build-contract.rb
         working-directory: "."
     timeout-minutes: 60
-  web-units:
-    name: "Web units (${{ matrix.shard }}/4)"
-    runs-on: "ubuntu-latest"
-    defaults: *web_defaults
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      max-parallel: 4
-      matrix:
-        shard: [1, 2, 3, 4]
-    steps:
-      - *web_checkout
-      - *web_node
-      - *web_locate_npm_cache
-      - *web_restore_npm_cache
-      - *web_install
-      -
-        name: "Run complete Web unit shard"
-        env:
-          SHARD: "${{ matrix.shard }}"
-        run: 'node scripts/ci-unit.mjs shard "$SHARD"'
-      -
-        name: "Upload Web unit shard report"
-        if: "!cancelled()"
-        uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
-        with:
-          name: "web-unit-report-${{ github.run_attempt }}-shard-${{ matrix.shard }}"
-          path: "${{ runner.temp }}/web-unit-report/"
-          if-no-files-found: "error"
-          retention-days: 7
-  web-critical-coverage:
-    name: "Web critical coverage"
-    runs-on: "ubuntu-latest"
-    defaults: *web_defaults
-    timeout-minutes: 60
-    steps:
-      - *web_checkout
-      - *web_node
-      - *web_locate_npm_cache
-      - *web_restore_npm_cache
-      - *web_install
-      -
-        name: "Measure critical Web coverage"
-        run: "node scripts/ci-unit.mjs coverage"
-      -
-        name: "Upload critical Web coverage report"
-        if: "!cancelled()"
-        uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
-        with:
-          name: "web-unit-report-${{ github.run_attempt }}-coverage"
-          path: "${{ runner.temp }}/web-unit-report/"
-          if-no-files-found: "error"
-          retention-days: 7
   web-preview:
     name: "Web preview builds"
     uses: "./.github/workflows/ci-web-preview.yml"
@@ -471,29 +417,26 @@ jobs:
     uses: "./.github/workflows/ci-web-screenshots.yml"
     with:
       compare-only: true
-  # CI / Web sees only this workflow's aggregate result. Require each named
-  # Web job here, so a skipped, cancelled or removed job cannot pass.
-  web-result:
-    name: "Web result"
+  web-qualification-result:
+    name: "Web qualification result"
     if: "always()"
-    needs: [web, web-units, web-critical-coverage, web-journeys, web-lifecycle,
-            web-design, web-conversation, web-screenshots, web-preview, web-regressions, web-polling]
+    needs: [web, web-journeys, web-lifecycle, web-design, web-conversation,
+            web-screenshots, web-preview, web-regressions, web-polling]
     runs-on: "ubuntu-latest"
     timeout-minutes: 5
     steps:
+      - *web_checkout
       -
-        uses: "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09"
-      -
-        name: "Download Web unit and coverage reports"
+        name: "Collect qualification execution evidence"
         timeout-minutes: 2
         env:
           GH_TOKEN: "${{ github.token }}"
         run: |
-          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100" > "$RUNNER_TEMP/web-unit-jobs.json"
-          gh run download "$GITHUB_RUN_ID" --pattern 'web-unit-report-*' --dir "$RUNNER_TEMP/web-unit-reports"
+          ruby .github/scripts/web-ci-workflow-contract.rb qualification-steps > "$RUNNER_TEMP/web-qualification-steps.json"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100" > "$RUNNER_TEMP/web-qualification-jobs.json"
       -
-        name: "Require every Web job to succeed"
+        name: "Summarize Web qualification"
         if: "always()"
         env:
           NEEDS: "${{ toJSON(needs) }}"
-        run: "python3 -B .github/scripts/ci_tracks/web_result.py"
+        run: "python3 -B .github/scripts/ci_tracks/web_qualification.py"

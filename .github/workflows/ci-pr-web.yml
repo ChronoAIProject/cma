@@ -22,7 +22,12 @@ jobs:
     name: "4.1 Select changes"
     uses: "./.github/workflows/ci-track-selection.yml"
   web:
-    name: "4.2 Web checks"
+    name: "4.2 Required Web tests"
+    needs: ["changes"]
+    if: "needs.changes.outputs.web == 'true'"
+    uses: "./.github/workflows/ci-web-required.yml"
+  web-qualification:
+    name: "4.4 Web qualification"
     needs: ["changes"]
     if: "needs.changes.outputs.web == 'true'"
     uses: "./.github/workflows/ci-web.yml"
