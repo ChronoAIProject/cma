@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::{
     agent_manager::relay::{ChargedQueuedCancellation, DeferQueuedCancellationActivity},
-    startup::admission::{unavailable, HEADER_BUDGET},
+    startup::admission::{unavailable, PostDispatch, HEADER_BUDGET},
 };
 use axum::{
     extract::{MatchedPath, Request, State},
@@ -145,6 +145,9 @@ pub async fn record(
     request: Request,
     next: Next,
 ) -> Response {
+    if let Some(dispatch) = request.extensions().get::<PostDispatch>() {
+        dispatch.started();
+    }
     if cma_am_auth::request_audit::active()
         || request
             .extensions()

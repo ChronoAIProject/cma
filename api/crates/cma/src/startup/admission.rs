@@ -136,6 +136,27 @@ async fn gate(
 
 pub(crate) const HEADER_BUDGET: std::time::Duration = std::time::Duration::from_millis(1500);
 
+/// The outer gate can stop waiting for POST headers while the admitted write settles.
+#[derive(Clone)]
+pub(crate) struct PostDispatch(watch::Sender<tokio::time::Instant>);
+
+impl PostDispatch {
+    pub(crate) fn track(
+        request: &mut axum::extract::Request,
+        until: tokio::time::Instant,
+    ) -> watch::Receiver<tokio::time::Instant> {
+        let (sender, receiver) = watch::channel(until);
+        request.extensions_mut().insert(Self(sender));
+        receiver
+    }
+
+    pub(crate) fn started(&self) {
+        self.0.send_modify(|until| {
+            *until = (*until).min(tokio::time::Instant::now() + HEADER_BUDGET);
+        });
+    }
+}
+
 pub(crate) fn unavailable(reason: &'static str) -> Response {
     (
         StatusCode::SERVICE_UNAVAILABLE,

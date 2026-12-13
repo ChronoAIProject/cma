@@ -1,7 +1,7 @@
 //! Publish a router and take request custody under the same process-drain latch.
 use crate::{
     agent_manager::{relay::Relay, shard_router::ShardRouter, AgentManager, DrainCause},
-    startup::admission::{unavailable, HEADER_BUDGET},
+    startup::admission::{unavailable, PostDispatch, HEADER_BUDGET},
 };
 use axum::{
     body::{Body, Bytes},
@@ -321,13 +321,16 @@ async fn dispatch(
         }
         return unavailable("capacity");
     };
-    let mut until = started + HEADER_BUDGET;
-    if inventory_route.is_none() && matches!(*request.method(), Method::GET | Method::HEAD) {
-        // The header deadline covers both identity verification and the bounded read.
-        until += verification_budget;
-        request
-            .extensions_mut()
-            .insert(crate::activity::ReadDeadline(until));
+    let until = started + verification_budget + HEADER_BUDGET;
+    let mut post_dispatch = None;
+    if inventory_route.is_none() {
+        if matches!(*request.method(), Method::GET | Method::HEAD) {
+            request
+                .extensions_mut()
+                .insert(crate::activity::ReadDeadline(until));
+        } else if !verification_budget.is_zero() {
+            post_dispatch = Some(PostDispatch::track(&mut request, until));
+        }
     }
     // Retain generation custody through a disconnect so durable writes can settle.
     let inventory_generation = inventory_route.map(|route| (route, generation.clone()));
@@ -338,6 +341,17 @@ async fn dispatch(
     });
     if let Some((route, generation)) = inventory_generation {
         return inventory::wait_for_headers(&gate, &generation, route, started, request).await;
+    }
+    // Re-arm the POST header wait once the authenticated handler starts. Dropping
+    // the wait leaves the generation-owned task and its audit in custody.
+    let mut until = until;
+    if let Some(mut post) = post_dispatch {
+        tokio::select! {
+            biased;
+            _ = tokio::time::sleep_until(until) => return unavailable("deadline"),
+            Ok(()) = post.changed() => until = *post.borrow(),
+            result = &mut request => return result.unwrap_or_else(|_| unavailable("request")),
+        }
     }
     match tokio::time::timeout_at(until, &mut request).await {
         Ok(Ok(response)) => response,
