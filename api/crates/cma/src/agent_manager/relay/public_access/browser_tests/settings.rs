@@ -322,3 +322,5 @@ async fn forwarded_settings_patch_uses_owner_committed_during_history_lookup_onc
     assert_eq!(owner_browser.provider_calls(), (before.0 + 1, before.1 + 1));
     server.abort();
 }
+
+mod drain;

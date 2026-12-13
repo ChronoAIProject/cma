@@ -94,6 +94,7 @@ pub(in crate::agent_manager::relay) fn context(subject: &str) -> CallerContext {
 pub(in crate::agent_manager::relay) struct CountedStore {
     pub inner: test_support::MemoryOwnershipStore,
     pub calls: AtomicUsize,
+    pub owner_read: Option<Arc<tokio::sync::Notify>>,
     pub history_barrier: Option<Arc<tokio::sync::Barrier>>,
 }
 impl CountedStore {
@@ -125,7 +126,11 @@ impl OwnershipStore for CountedStore {
     }
     async fn owner(&self, id: &AgentId) -> Result<Option<OwnershipLease>, OwnershipError> {
         self.touched();
-        self.inner.owner(id).await
+        let owner = self.inner.owner(id).await?;
+        if let Some(observed) = &self.owner_read {
+            observed.notify_one();
+        }
+        Ok(owner)
     }
     async fn has_owner_history(&self, id: &AgentId) -> Result<bool, OwnershipError> {
         self.touched();

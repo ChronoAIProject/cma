@@ -209,6 +209,15 @@ impl Relay {
         id: &AgentId,
         peer_live_id: Option<uuid::Uuid>,
     ) -> Result<Destination, Refusal> {
+        let (started, membership, owner) = self.read_owner(id).await?;
+        self.destination_for_owner(id, owner, membership, started, peer_live_id)
+            .await
+    }
+
+    async fn read_owner(
+        &self,
+        id: &AgentId,
+    ) -> Result<(tokio::time::Instant, Membership, OwnershipLease), Refusal> {
         if !self.coordinator.is_ready() {
             return Err(Refusal::CoordinatorNotReady);
         }
@@ -223,8 +232,7 @@ impl Relay {
             .await
             .map_err(|_| Refusal::OwnerLookupUnavailable)?
             .ok_or(Refusal::OwnerMissing)?;
-        self.destination_for_owner(id, owner, membership, started, peer_live_id)
-            .await
+        Ok((started, membership, owner))
     }
 
     async fn destination_for_owner(

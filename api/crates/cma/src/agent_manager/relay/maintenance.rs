@@ -128,15 +128,65 @@ impl Relay {
         })
     }
 
+    async fn settings_destination(
+        &self,
+        id: &AgentId,
+        deadline: tokio::time::Instant,
+    ) -> Result<Destination, Refusal> {
+        use layer2_core::agent_ownership::{MembershipUpdate, STORE_DEADLINE_MS};
+        let (started, membership, owner) = self.read_owner(id).await?;
+        let Some(draining) = membership
+            .members
+            .iter()
+            .find(|member| member.instance_id == owner.token.instance_id)
+            .filter(|member| member.draining && member.is_live(membership.now_ms))
+        else {
+            return self
+                .destination_for_owner(id, owner, membership, started, None)
+                .await;
+        };
+
+        // A membership update can wake the request. Only the ensuing read of
+        // this Agent's committed owner can address its first and only PATCH.
+        let mut updates = self.coordinator.subscribe_membership();
+        let progress = updates.wait_for(|update| match update {
+            MembershipUpdate::Unavailable { .. } => true,
+            MembershipUpdate::Confirmed(view) => {
+                view.sample_started_at >= started
+                    && view
+                        .membership
+                        .members
+                        .iter()
+                        .find(|member| member.instance_id == draining.instance_id)
+                        .is_none_or(|member| member.owned_agents < draining.owned_agents)
+            }
+        });
+        let until = deadline.min(started + Duration::from_millis(STORE_DEADLINE_MS));
+        let confirmed = matches!(
+            &*tokio::time::timeout_at(until, progress)
+                .await
+                .map_err(|_| Refusal::OwnerMemberUnavailable)?
+                .map_err(|_| Refusal::MembershipUnavailable)?,
+            MembershipUpdate::Confirmed(_)
+        );
+        if !confirmed {
+            return Err(Refusal::MembershipUnavailable);
+        }
+        self.destination(id).await
+    }
+
     pub(super) async fn ingress_destination(
         &self,
         id: &AgentId,
         settings_deadline: Option<tokio::time::Instant>,
     ) -> Result<Destination, Refusal> {
-        let deadline = match (self.destination(id).await, settings_deadline) {
-            (Err(Refusal::OwnerMissing), Some(deadline)) => deadline,
-            (result, _) => return result,
+        let Some(deadline) = settings_deadline else {
+            return self.destination(id).await;
         };
+        match self.settings_destination(id, deadline).await {
+            Err(Refusal::OwnerMissing) => {}
+            result => return result,
+        }
         if !bounded(self.coordinator.store.has_owner_history(id))
             .await
             .map_err(|_| Refusal::OwnerLookupUnavailable)?
