@@ -21,6 +21,9 @@ use layer2_core::{
     AgentId,
 };
 use serde::Deserialize;
+#[path = "conversation_json.rs"]
+pub(super) mod conversation_json;
+use conversation_json::json;
 const DEFAULT_EVENT_LIMIT: u16 = 200;
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -66,7 +69,7 @@ pub(crate) async fn events(
     Path(id): Path<String>,
     headers: HeaderMap,
     params: Result<Query<EventParams>, axum::extract::rejection::QueryRejection>,
-) -> Result<Json<AgentEventPageView>, InstanceProblem> {
+) -> Result<Response, InstanceProblem> {
     let params = params.map_err(|_| InstanceProblem::InvalidQuery)?.0;
     let limit = params.limit.unwrap_or(DEFAULT_EVENT_LIMIT);
     if limit == 0 || limit > DEFAULT_EVENT_LIMIT {
@@ -114,7 +117,7 @@ pub(crate) async fn events(
             public_event(entry)
         })
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(Json(AgentEventPageView { items, next }))
+    Ok(json(AgentEventPageView { items, next }))
 }
 
 #[utoipa::path(
@@ -137,7 +140,7 @@ pub(crate) async fn transcript(
     resource: Option<AuthenticatedResourceCaller>,
     Path(id): Path<String>,
     Query(params): Query<TranscriptParams>,
-) -> Result<Json<AgentTranscriptView>, InstanceProblem> {
+) -> Result<Response, InstanceProblem> {
     let id = AgentId(id);
     if params.limit.is_some()
         || params.turn.is_some()
@@ -169,7 +172,7 @@ pub(crate) async fn transcript(
             .next
             .map(|next| serde_json::to_value(next).map_err(|_| InstanceProblem::Unavailable))
             .transpose()?;
-        return Ok(Json(value));
+        return Ok(json(value));
     }
 
     let value = if let Some(resource) = resource {
@@ -187,7 +190,7 @@ pub(crate) async fn transcript(
     value
         .map_err(InstanceProblem::from)
         .and_then(public_transcript)
-        .map(Json)
+        .map(json)
 }
 
 /// Download personal native history, retaining authority across the runtime IO.

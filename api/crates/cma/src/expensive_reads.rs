@@ -8,7 +8,7 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use layer1_public::rest::HttpProblem;
+use layer1_public::rest::{ConversationBytes, HttpProblem};
 use layer2_core::platform::{
     ConcurrencySettings, DEFAULT_FILE_PREVIEW_CONCURRENCY, DEFAULT_ORDINARY_RELAY_REQUESTS,
 };
@@ -31,7 +31,7 @@ const CONVERSATION_READS: usize = 32;
 const ADMISSION_WAIT: Duration = Duration::from_secs(2);
 const RESPONSE_BYTES: usize = 64 * 1024 * 1024;
 const CONVERSATION_BYTES: usize = 2 * RESPONSE_BYTES;
-const MIN_CONVERSATION_CHARGE: usize = 64 * 1024;
+const MIN_CONVERSATION_CHARGE: usize = ConversationBytes::INLINE;
 const METADATA_BYTES: usize = 256 * 1024;
 const READ_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -202,15 +202,21 @@ pub(crate) async fn enforce(
     let Ok(response) = tokio::time::timeout_at(deadline, next.run(request)).await else {
         return private(HttpProblem::RequestBudgetUnavailable.into_response());
     };
-    let (parts, body) = response.into_parts();
+    let (mut parts, body) = response.into_parts();
     let (permit, byte_limit) = if let Some(mut bytes) = reservation {
-        // Axum JSON knows its encoded size. Unknown streams must reserve the
-        // full response, and to_bytes enforces the charge even for lying hints.
-        let limit = body
-            .size_hint()
-            .upper()
-            .unwrap_or(u64::MAX)
-            .min(byte_limit as u64) as usize;
+        // Charge before encoding large JSON. Unknown streams reserve the
+        // full response and to_bytes enforces the charge even for false hints.
+        let limit = if let Some(ConversationBytes(length)) = parts.extensions.remove() {
+            if length > byte_limit {
+                return private(HttpProblem::RequestBudgetUnavailable.into_response());
+            }
+            length
+        } else {
+            body.size_hint()
+                .upper()
+                .unwrap_or(u64::MAX)
+                .min(byte_limit as u64) as usize
+        };
         if limit > MIN_CONVERSATION_CHARGE {
             let extra = limit - MIN_CONVERSATION_CHARGE;
             let Ok(added) = budget

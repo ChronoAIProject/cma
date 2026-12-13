@@ -135,3 +135,39 @@ async fn streams_and_retained_slices_cannot_exceed_the_conversation_budget() {
     drop(slice);
     assert_eq!(budget.conversation_bytes.available_permits(), 2 * SIZE);
 }
+
+#[tokio::test]
+async fn a_full_budget_or_oversized_json_never_polls_the_encoder() {
+    for size in [MIN_CONVERSATION_CHARGE + 1, RESPONSE_BYTES + 1] {
+        let mut budget = ReadBudget::new(true);
+        Arc::get_mut(&mut budget).unwrap().conversation_bytes =
+            Arc::new(Semaphore::new(MIN_CONVERSATION_CHARGE));
+        let router = protected(
+            Router::new().route(
+                TRANSCRIPT,
+                get(move || async move {
+                    let mut response =
+                        Response::new(Body::from_stream(stream::poll_fn::<
+                            Result<&'static str, Infallible>,
+                            _,
+                        >(|_| {
+                            panic!("encoder polled without response memory");
+                        })));
+                    response.extensions_mut().insert(ConversationBytes(size));
+                    response
+                }),
+            ),
+            budget.clone(),
+        );
+        let expected = if size > RESPONSE_BYTES {
+            StatusCode::SERVICE_UNAVAILABLE
+        } else {
+            StatusCode::TOO_MANY_REQUESTS
+        };
+        assert_eq!(request(&router, Method::GET, CHAT).await.status(), expected);
+        assert_eq!(
+            budget.conversation_bytes.available_permits(),
+            MIN_CONVERSATION_CHARGE
+        );
+    }
+}
