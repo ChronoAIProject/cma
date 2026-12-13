@@ -71,9 +71,11 @@ async fn run_previews() {
         "{}/api/v1/agents/{}/files/content",
         peer.instance.address, agent.id
     );
-    let http = client();
-    let first = tokio::spawn(get_file(http.clone(), url.clone(), 32 * 1024 * 1024));
-    let second = tokio::spawn(get_file(http.clone(), url.clone(), 32 * 1024 * 1024));
+    // Bulk requests deliberately span all three preview waves. Bound arrival
+    // and completion separately so their own hold time cannot cancel them.
+    let bulk_http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let first = tokio::spawn(get_file(bulk_http.clone(), url.clone(), 32 * 1024 * 1024));
+    let second = tokio::spawn(get_file(bulk_http, url.clone(), 32 * 1024 * 1024));
     tokio::time::timeout(Duration::from_secs(2), async {
         while owner.runtime.reads.load(SeqCst) != 2 {
             tokio::time::sleep(Duration::from_millis(1)).await;
@@ -81,6 +83,7 @@ async fn run_previews() {
     })
     .await
     .unwrap();
+    let http = client();
     let mut total = 0;
     for (count, cap) in [
         (2usize, 1024),
@@ -118,7 +121,11 @@ async fn run_previews() {
         );
     }
     gate.add_permits(2);
-    let bulk = [first.await.unwrap(), second.await.unwrap()];
+    let bulk = tokio::time::timeout(Duration::from_secs(5), async {
+        [first.await.unwrap(), second.await.unwrap()]
+    })
+    .await
+    .expect("both held reads must complete promptly after release");
     db.drop().await.unwrap();
     assert_eq!(total, 202);
     assert_eq!(owner.runtime.reads.load(SeqCst), 204);
