@@ -2,6 +2,7 @@ import type { AgentResourceState } from './controllerTypes';
 import { transientReadFailure } from './loadAgent';
 import { ApiError } from '@cma/client';
 import { IdentityChangedError, isIdentityChanged } from './transport/identity';
+import { unsupportedTurnCondition } from './transport/inputRefusal';
 import { isInterruptionRefusal } from './transport/interruption';
 import { approvalBaselineMessage } from './transport/approvalBaseline';
 import { isModelBudgetRefusal, limitMessage } from '../vocabulary/limits';
@@ -87,6 +88,8 @@ export function errorMessage(error: unknown): string {
   if (error instanceof WorkspaceReadUnavailable) return `${error.message} Check again shortly.`;
   if (error instanceof ApiError && error.code === 'sandbox_checkpoint_in_progress')
     return 'Progress is being saved. Your input was not accepted. Try again after saving finishes.';
+  if (unsupportedTurnCondition(error))
+    return 'This server cannot check the previous turn. Your message is still a draft.';
   const limit = error instanceof ApiError ? limitMessage(error) : undefined;
   return limit ?? readableError(error, 'The Agent operation did not complete.');
 }
@@ -102,7 +105,8 @@ export function isLegacySuggestionRefusal(error: unknown): error is ApiError {
 }
 
 export function isV2InputRefusal(error: unknown, interrupting: boolean): boolean {
-  if (interrupting && isInterruptionRefusal(error)) return true;
+  if (interrupting && (isInterruptionRefusal(error) || unsupportedTurnCondition(error)))
+    return true;
   return (
     error instanceof ApiError &&
     ((error.status === 422 &&
