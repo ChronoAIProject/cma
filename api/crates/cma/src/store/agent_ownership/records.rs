@@ -1,5 +1,46 @@
 use super::*;
 
+impl MongoAgentOwnership {
+    pub(super) async fn read_reconciliation_owners(
+        &self,
+        ids: &[&AgentId],
+    ) -> Result<Vec<ReconciliationOwner>, OwnershipError> {
+        let ids: Vec<_> = ids.iter().map(|id| id.as_str()).collect();
+        let mut rows = self
+            .owners
+            .aggregate([
+                doc! {"$match": {
+                    "_id": {"$in": &ids}, "instance_id": {"$type": "string"},
+                    "expires_at": {"$type": "date"},
+                    "$expr": {"$gt": ["$expires_at", "$$NOW"]},
+                }},
+                doc! {"$project": {
+                    "document_schema_version": 1, "instance_id": 1, "epoch": 1, "protocol": 1,
+                    "expires_at": 1, "remaining_ms": {"$subtract": ["$expires_at", "$$NOW"]},
+                }},
+            ])
+            .batch_size(ids.len() as u32 + 1)
+            .await
+            .map_err(unavailable)?;
+        let mut owners = Vec::new();
+        while let Some(row) = rows.try_next().await.map_err(unavailable)? {
+            let (Ok(lease), Some(remaining_ms)) = (
+                owner_from(&row),
+                row.get_i64("remaining_ms")
+                    .ok()
+                    .and_then(|millis| u64::try_from(millis).ok()),
+            ) else {
+                continue;
+            };
+            owners.push(ReconciliationOwner {
+                token: lease.token,
+                remaining_ms,
+            });
+        }
+        Ok(owners)
+    }
+}
+
 pub(in crate::store) fn member_from(row: &Document) -> Result<Member, OwnershipError> {
     super::super::sandbox_mongo::require_version(row).map_err(invalid)?;
     let member = Member {
