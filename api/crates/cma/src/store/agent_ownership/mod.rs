@@ -427,6 +427,10 @@ impl OwnershipStore for MongoAgentOwnership {
         self.renew_owner_batch(tokens, Some(until)).await
     }
 
+    fn supports_batch_observation(&self) -> bool {
+        true
+    }
+
     async fn observe_renewal_batch(
         &self,
         tokens: &[OwnershipToken],

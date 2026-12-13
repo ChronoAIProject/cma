@@ -208,6 +208,10 @@ impl OwnershipStore for Store {
         self.batch_supported.load(Ordering::SeqCst)
     }
 
+    fn supports_batch_observation(&self) -> bool {
+        true
+    }
+
     async fn observe_renewal_batch(
         &self,
         tokens: &[OwnershipToken],
@@ -218,6 +222,10 @@ impl OwnershipStore for Store {
             .push(RenewalEvent::Observe(
                 tokens.iter().map(|token| token.agent_id.clone()).collect(),
             ));
+        if self.gate.load(Ordering::SeqCst) {
+            self.entered.notify_one();
+            self.resume.notified().await;
+        }
         let mut leases = Vec::with_capacity(tokens.len());
         for token in tokens {
             if let Some(lease) = self.inner.owner(&token.agent_id).await? {

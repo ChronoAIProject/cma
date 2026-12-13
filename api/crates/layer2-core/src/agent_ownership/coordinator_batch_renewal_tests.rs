@@ -4,6 +4,121 @@ use super::*;
 use std::cell::Cell;
 
 #[tokio::test(start_paused = true)]
+async fn fresh_batches_check_every_owner_each_tick_without_rewriting_live_leases() {
+    let fixture =
+        Fixture::with_batch_policy(12, true, true, MaintenancePolicy::ContainFailures).await;
+    let original = fixture.owners[0].established_deadline();
+    let leases = fixture.leases().await;
+    let ids: Vec<_> = leases.iter().map(|l| l.token.agent_id.clone()).collect();
+    for _ in 0..15 {
+        tokio::time::advance(Duration::from_secs(1)).await;
+        fixture.manager.maintain_step().await.unwrap();
+        assert!(fixture.owners.iter().all(|owner| owner.is_current()));
+    }
+    assert!(fixture.owners[0].established_deadline() > original);
+    let events = fixture.store.batch_events.lock().unwrap();
+    assert_eq!(events.len(), 30);
+    let mut writes = 0;
+    for tick in events.chunks_exact(2) {
+        assert_eq!(tick[0], RenewalEvent::Heartbeat);
+        match &tick[1] {
+            RenewalEvent::Batch(batch) => {
+                assert_eq!(batch, &ids);
+                writes += 1;
+            }
+            RenewalEvent::Observe(batch) => assert_eq!(batch, &ids),
+            other => panic!("unexpected event {other:?}"),
+        }
+    }
+    assert_eq!(writes, 1, "wrote {writes} batches in 15 ticks");
+}
+
+#[tokio::test(start_paused = true)]
+async fn fresh_batches_retire_only_the_replaced_epoch_without_extending_peers() {
+    let fixture =
+        Fixture::with_batch_policy(2, true, true, MaintenancePolicy::ContainFailures).await;
+    let replaced = &fixture.owners[0].token;
+    let peer = &fixture.owners[1];
+    let deadline = peer.established_deadline();
+    let old_peer = fixture.leases().await.pop().unwrap();
+    fixture.store.release(replaced).await.unwrap();
+    let replacement = fixture
+        .store
+        .acquire(&replaced.agent_id, &replaced.instance_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_ne!(replacement.token.epoch, replaced.epoch);
+    tokio::time::advance(Duration::from_secs(1)).await;
+    fixture.manager.maintain_step().await.unwrap();
+    assert!(fixture.manager.is_ready());
+    assert!(fixture.owners[0].receiver_cancelled());
+    assert_eq!(peer.established_deadline(), deadline);
+    assert_eq!(fixture.leases().await, [replacement, old_peer]);
+    assert!(fixture.store.batch_deadlines.lock().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_due_owner_requires_a_fenced_batch_without_readback_on_uncertainty() {
+    let fixture =
+        Fixture::with_batch_policy(2, true, true, MaintenancePolicy::ContainFailures).await;
+    let due = Instant::now() + Duration::from_millis(1500);
+    fixture.owners[0].renew_until(due).unwrap();
+    *fixture.store.batch_reply.lock().unwrap() =
+        BatchReply::Failure(OwnershipError::Unavailable("uncertain commit".into()));
+    fixture.manager.maintain_step().await.unwrap();
+    assert!(fixture.manager.is_ready());
+    assert!(fixture
+        .owners
+        .iter()
+        .all(|owner| owner.receiver_cancelled()));
+    assert_eq!(*fixture.store.batch_deadlines.lock().unwrap(), [due]);
+    assert!(matches!(
+        fixture.store.batch_events.lock().unwrap().as_slice(),
+        [RenewalEvent::Heartbeat, RenewalEvent::Batch(ids)] if ids.len() == 2
+    ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_timed_out_observation_cannot_replay_or_extend_any_owner() {
+    let fixture =
+        Fixture::with_batch_policy(2, true, true, MaintenancePolicy::ContainFailures).await;
+    let leases = fixture.leases().await;
+    fixture.store.gate.store(true, Ordering::SeqCst);
+    fixture.manager.maintain_step().await.unwrap();
+    assert!(fixture.manager.is_ready());
+    assert!(fixture
+        .owners
+        .iter()
+        .all(|owner| owner.receiver_cancelled()));
+    assert_eq!(fixture.leases().await, leases);
+    assert!(matches!(
+        fixture.store.batch_events.lock().unwrap().as_slice(),
+        [RenewalEvent::Heartbeat, RenewalEvent::Observe(ids)] if ids.len() == 2
+    ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_recovered_heartbeat_renews_even_a_fresh_batch() {
+    let fixture =
+        Fixture::with_batch_policy(2, true, true, MaintenancePolicy::ContainFailures).await;
+    fixture.store.heartbeat_mode.store(7, Ordering::SeqCst);
+    let crate::agent_ownership::MaintenanceStep::RetryAt(next) =
+        fixture.manager.maintain_step().await.unwrap()
+    else {
+        panic!("expected a transient heartbeat failure");
+    };
+    tokio::time::sleep_until(next).await;
+    fixture.store.heartbeat_mode.store(0, Ordering::SeqCst);
+    fixture.manager.maintain_step().await.unwrap();
+    assert!(fixture.owners.iter().all(|owner| owner.is_current()));
+    assert!(matches!(
+        fixture.store.batch_events.lock().unwrap().as_slice(),
+        [RenewalEvent::Heartbeat, RenewalEvent::Heartbeat, RenewalEvent::Batch(ids)] if ids.len() == 2
+    ));
+}
+
+#[tokio::test(start_paused = true)]
 async fn slow_heartbeat_and_partial_retry_share_one_admission_deadline() {
     let fixture =
         Fixture::with_batch_policy(2, true, true, MaintenancePolicy::ContainFailures).await;

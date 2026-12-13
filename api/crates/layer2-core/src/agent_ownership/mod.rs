@@ -266,7 +266,11 @@ pub trait OwnershipStore: Send + Sync {
     ) -> Result<RenewalBatch, OwnershipError> {
         self.renew_batch(tokens).await
     }
-    /// Observe the surviving exact tokens after a positively aborted renewal.
+    /// Can check the entire live set without issuing a renewal transaction.
+    fn supports_batch_observation(&self) -> bool {
+        false
+    }
+    /// Observe live exact tokens without extending any lease.
     async fn observe_renewal_batch(
         &self,
         _tokens: &[OwnershipToken],

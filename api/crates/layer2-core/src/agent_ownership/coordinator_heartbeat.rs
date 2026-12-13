@@ -10,6 +10,12 @@ pub(super) struct RenewalHeartbeat {
     pub(super) membership: Membership,
 }
 
+impl RenewalHeartbeat {
+    pub(super) fn lease_deadline(&self, lease: &OwnershipLease) -> Result<Instant, OwnershipError> {
+        deadline(self.started, self.membership.now_ms, lease.expires_at_ms)
+    }
+}
+
 impl OwnershipCoordinator {
     /// Run one legacy maintenance tick, distinguishing a confirmed renewal
     /// (`Ok(Some(hints))`) from a skipped heartbeat tick (`Ok(None)`).
