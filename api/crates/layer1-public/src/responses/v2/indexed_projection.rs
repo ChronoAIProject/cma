@@ -12,7 +12,9 @@ mod metadata;
 #[path = "indexed_projection/output.rs"]
 mod output;
 
+#[track_caller]
 pub(in crate::responses) fn corrupt() -> AgentReadError {
+    layer2_core::dependency_diagnostics::response_integrity::Branch::Projection.record();
     AgentReadError::Corrupt("certified output does not match its original source".into())
 }
 

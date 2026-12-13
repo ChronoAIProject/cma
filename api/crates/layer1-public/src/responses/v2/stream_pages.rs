@@ -288,7 +288,7 @@ impl Open {
     async fn refresh(&mut self) -> Result<bool, ReadFailure> {
         let deadline = self.authorization.read_deadline();
         let grant_deadline = self.authorization.revalidation_deadline();
-        let page = read_cycle(
+        let cycle = read_cycle(
             self,
             deadline,
             grant_deadline,
@@ -336,13 +336,17 @@ impl Open {
                     open.next,
                     diagnostic,
                     custody,
-                    retry.then_some(if failure.advanced() { "recapture" } else { "durable" }),
+                    retry.then_some(if failure.advanced() {
+                        "recapture"
+                    } else {
+                        "durable"
+                    }),
                     Some((deadline, grant_deadline)),
                 );
                 retry
             },
-        )
-        .await?;
+        );
+        let page = layer2_core::dependency_diagnostics::response_integrity::scope(cycle).await?;
         let Some(page) = page else { return Ok(false) };
         self.pending = page.pending;
         self.buffered_binding = page.binding;

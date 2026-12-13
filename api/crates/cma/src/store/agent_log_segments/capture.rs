@@ -108,6 +108,7 @@ pub(in crate::store) async fn capture(
     let (row, at) = snapshot::agent(store, current, session).await?;
     let actual = crate::store::agents::read_agent(&row)?;
     if &actual != current {
+        layer2_core::dependency_diagnostics::response_integrity::Branch::Snapshot.record();
         return Err(SandboxStoreError::SequenceConflict.into());
     }
     let context = SourceContext::Snapshot {
