@@ -36,6 +36,14 @@ pub trait AgentRuntimeRegistry: Send + Sync {
         target: &AgentRuntimeTarget,
     ) -> Result<AgentRuntimeConnection, AgentRuntimeError>;
 
+    /// Resolve the idle configuration target before admitting a settings change.
+    async fn resolve_for_settings(
+        &self,
+        target: &AgentRuntimeTarget,
+    ) -> Result<AgentRuntimeConnection, AgentRuntimeError> {
+        self.resolve(target).await
+    }
+
     /// Request recovery before a claimed command binds any runtime input.
     /// Implementations that own runtime attachments can schedule durable work.
     async fn recover_missing_attachment(&self, _target: &AgentRuntimeTarget) {}

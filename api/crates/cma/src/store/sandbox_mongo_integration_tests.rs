@@ -110,7 +110,7 @@ mod agent_log_read_tests;
 mod agent_segment_tests;
 mod agent_title_tests;
 pub(super) mod agent_transaction_tests;
-mod agent_worker_tests;
+pub(in crate::store) mod agent_worker_tests;
 mod checkpoint_capture_tests;
 mod execution_tests;
 mod launch_command_tests;

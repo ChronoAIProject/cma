@@ -66,6 +66,10 @@ impl Relay {
         if let Ok(destination) = self.destination(id).await {
             return Ok(destination);
         }
+        self.claim_destination(id).await
+    }
+
+    async fn claim_destination(&self, id: &AgentId) -> Result<Destination, ()> {
         let membership = bounded(self.coordinator.store.membership())
             .await
             .map_err(|_| ())?;
@@ -115,6 +119,57 @@ impl Relay {
             token,
             authority,
         })
+    }
+
+    pub(super) async fn ingress_destination(
+        &self,
+        id: &AgentId,
+        retained_settings: bool,
+        deadline: tokio::time::Instant,
+    ) -> Result<Destination, Refusal> {
+        match self.destination(id).await {
+            Err(Refusal::OwnerMissing) if retained_settings => {}
+            result => return result,
+        }
+        if !bounded(self.coordinator.store.has_owner_history(id))
+            .await
+            .map_err(|_| Refusal::OwnerLookupUnavailable)?
+        {
+            return Err(Refusal::OwnerMissing);
+        }
+
+        let destination = self
+            .claim_destination(id)
+            .await
+            .map_err(|_| Refusal::AuthorityChanged(AuthorityCheck::ControlDestination))?;
+        if destination.token.epoch != 0 {
+            return Ok(destination);
+        }
+
+        // Invite the preferred member to acquire. Only a subsequent durable owner
+        // observation can address the signed public mutation.
+        let request = axum::http::Request::head(format!("{PREFIX}/control/{id}"))
+            .body(axum::body::Body::empty())
+            .map_err(|_| Refusal::InvalidAgent)?;
+        let until = destination
+            .authority
+            .established_deadline()
+            .ok_or(Refusal::OwnerMissing)?;
+        let response = forward::send(
+            self,
+            destination,
+            &request,
+            &[],
+            None,
+            deadline.min(until),
+            None,
+        )
+        .await
+        .map_err(|_| Refusal::AuthorityChanged(AuthorityCheck::ControlDestination))?;
+        if response.status() != axum::http::StatusCode::NO_CONTENT {
+            return Err(Refusal::OwnerMissing);
+        }
+        self.destination(id).await
     }
 
     async fn check_lineage(&self, id: &AgentId, handle: &RuntimeHandle) -> Result<bool, ()> {
@@ -264,6 +319,17 @@ impl OwnerControlRouter for Relay {
             ),
             Err(()) => Some(Err(unavailable())),
         }
+    }
+}
+
+pub(super) async fn confirm_owner(
+    State(relay): State<Arc<Relay>>,
+    Extension(_): Extension<http::VerifiedPeer>,
+) -> axum::http::StatusCode {
+    if relay.settings_owner_routing.get().is_some() {
+        axum::http::StatusCode::NO_CONTENT
+    } else {
+        axum::http::StatusCode::FORBIDDEN
     }
 }
 

@@ -23,7 +23,8 @@ mod transport_migration_tests;
 mod validation_reuse_tests;
 
 #[derive(Default)]
-struct ReconnectAdapter {
+pub(crate) struct ReconnectAdapter {
+    pub(crate) inputs: Arc<Mutex<Vec<layer3_adapter::ConversationInput>>>,
     streams: Mutex<Vec<tokio::sync::mpsc::Sender<layer3_adapter::ConversationUpdate>>>,
     fail_once: Mutex<Option<(String, layer3_adapter::AdapterError)>>,
     missing_status: Option<String>,
@@ -121,8 +122,12 @@ impl layer3_adapter::SandboxAdapter for ReconnectAdapter {
             return Err(error);
         }
         self.streams.lock().unwrap().push(updates);
+        let inputs = self.inputs.clone();
         Ok(layer3_adapter::ConversationChannel {
-            input: ConversationInputSender::spawn(1, |_| async { Ok(()) }),
+            input: ConversationInputSender::spawn(1, move |input| {
+                inputs.lock().unwrap().push(input);
+                async { Ok(()) }
+            }),
             conversation_id: Some(conversation_id.into()),
         })
     }
@@ -139,7 +144,7 @@ impl layer3_adapter::SandboxAdapter for ReconnectAdapter {
     }
 }
 
-async fn retained_connection_agent(
+pub(crate) async fn retained_connection_agent(
     store: &MongoSandboxStore,
     suffix: &str,
     status: AgentStatus,

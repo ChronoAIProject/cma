@@ -185,6 +185,7 @@ async fn route_request_inner(
             response
         };
     };
+    let deadline = forward::deadline();
     let (destination, reports_handoff) = if let Some(file_identity::VerifiedOwner(destination)) =
         file_owner
     {
@@ -286,7 +287,10 @@ async fn route_request_inner(
         // has to match its addressed owner during a mixed-version rollout.
         return retain(next.run(request).await, slot);
     } else {
-        match relay.destination(&id).await {
+        match relay
+            .ingress_destination(&id, settings && !local_settings, deadline)
+            .await
+        {
             Ok(value) => (value, false),
             Err(reason @ (Refusal::OwnerMissing | Refusal::OwnerMemberUnavailable)) => {
                 match (request.method(), public_operation(request.uri().path())) {
@@ -340,7 +344,6 @@ async fn route_request_inner(
         Ok(claim) => claim,
         Err(refusal) => return refusal,
     };
-    let deadline = forward::deadline();
     let forwarded = forward::send(
         &relay,
         destination,

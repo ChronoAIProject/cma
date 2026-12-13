@@ -9,7 +9,7 @@ use layer2_core::SkillId;
 use std::time::{Duration, UNIX_EPOCH};
 
 mod empty_discovery_tests;
-mod reconciliation_context_tests;
+pub(in crate::store) mod reconciliation_context_tests;
 mod retirement_stop_wake_tests;
 mod work_retry_policy_tests;
 

@@ -175,7 +175,13 @@ impl AgentOperationService {
             }
             let target = runtime_target(&current)?;
             let required = vec![RuntimeCapability::Conversation];
-            self.require_runtime(&target, &required).await?;
+            self.runtimes
+                .resolve_for_settings(&target)
+                .await
+                .map_err(|error| AgentOperationError::RuntimeUnavailable(error.to_string()))?
+                .capabilities
+                .require(required.iter().copied())
+                .map_err(|capability| AgentOperationError::CapabilityUnsupported { capability })?;
             if settings.system_prompt != current.settings().system_prompt
                 && !self.system_prompt_supported(&current).await
             {

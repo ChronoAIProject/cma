@@ -92,6 +92,14 @@ pub(crate) trait LiveAgentConnectionLossHandler: Send + Sync {
     ) {
     }
 
+    async fn await_missing_attachment(
+        &self,
+        _target: &AgentRuntimeTarget,
+        _registry: &LiveAgentRegistry,
+        _owner: &layer2_core::agent_ownership::OwnershipToken,
+    ) {
+    }
+
     async fn publication_lost(&self, attachment: LiveAgentAttachmentIdentity, _next_fence: u64) {
         self.connection_lost(attachment).await;
     }
@@ -101,6 +109,7 @@ pub(crate) struct DurableAgentConnectionLossHandler {
     store: Arc<dyn AgentLifecycleStore>,
     capacity_restart: Arc<OnceLock<Arc<dyn CapacityRecoveryReconnect>>>,
     on_demand: Option<Arc<OnDemandAttachments>>,
+    command_wake: Option<tokio::sync::broadcast::Sender<AgentId>>,
 }
 
 impl DurableAgentConnectionLossHandler {
@@ -109,18 +118,20 @@ impl DurableAgentConnectionLossHandler {
         store: Arc<dyn AgentLifecycleStore>,
         capacity_restart: Arc<OnceLock<Arc<dyn CapacityRecoveryReconnect>>>,
     ) -> Arc<Self> {
-        Self::with_capacity_and_on_demand(store, capacity_restart, None)
+        Self::with_capacity_and_on_demand(store, capacity_restart, None, None)
     }
 
     pub(crate) fn with_capacity_and_on_demand(
         store: Arc<dyn AgentLifecycleStore>,
         capacity_restart: Arc<OnceLock<Arc<dyn CapacityRecoveryReconnect>>>,
         on_demand: Option<Arc<OnDemandAttachments>>,
+        command_wake: Option<tokio::sync::broadcast::Sender<AgentId>>,
     ) -> Arc<Self> {
         Arc::new(Self {
             store,
             capacity_restart,
             on_demand,
+            command_wake,
         })
     }
 }
@@ -144,6 +155,40 @@ impl LiveAgentConnectionLossHandler for DurableAgentConnectionLossHandler {
         }
         tracing::info!(agent_id = %target.agent_id, outcome = ?result,
             "Claimed command attachment recovery decision");
+    }
+
+    async fn await_missing_attachment(
+        &self,
+        target: &AgentRuntimeTarget,
+        registry: &LiveAgentRegistry,
+        owner: &layer2_core::agent_ownership::OwnershipToken,
+    ) {
+        let (Some(demand), Some(wake)) = (&self.on_demand, &self.command_wake) else {
+            return;
+        };
+        let mut events = wake.subscribe();
+        if self.schedule_missing(target, registry).await
+            != missing::MissingRecovery::ReconciliationPending
+        {
+            return;
+        }
+        demand.request(&target.agent_id);
+        let live_target = super::LiveAgentTarget {
+            agent_id: target.agent_id.clone(),
+            conversation_id: target.conversation_id.clone(),
+            runtime_generation: target.runtime_generation,
+        };
+        // A wake only prompts a recheck. Subscribe before scheduling so an
+        // immediately published receiver cannot be missed.
+        loop {
+            if registry.owned_target_is_recording(&live_target, owner) {
+                return;
+            }
+            match events.recv().await {
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+            }
+        }
     }
 }
 

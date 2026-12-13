@@ -250,6 +250,7 @@ impl AgentWorker {
                 dependencies.store.clone(),
                 capacity_restart.clone(),
                 config.lazy_idle_attachments.clone(),
+                config.command_wake.clone(),
             ),
         );
         Arc::new(Self {
