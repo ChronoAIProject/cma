@@ -6,7 +6,7 @@ mod snapshots;
 #[tokio::test(start_paused = true)]
 async fn paired_interruption_rechecks_both_permissions_on_one_committed_snapshot() {
     for revoke in [true, false] {
-        let (store, _, authority, target) = Box::pin(fixture()).await;
+        let (store, _, authority, target) = fixture().await;
         let entered = Arc::new(Notify::new());
         let resume = Arc::new(Notify::new());
         let counted = Arc::new(snapshots::CountedAccess {
@@ -214,7 +214,7 @@ impl crate::account_deletion::AccountStanding for SecondOpening {
 async fn interruption_recovers_the_exact_pair_or_proves_refusal_after_authorization_races() {
     for accepted in [false, true] {
         for advance_at in [1, 2] {
-            let (store, service, authority, target) = Box::pin(fixture()).await;
+            let (store, service, authority, target) = fixture().await;
             let submission = InterruptingMessageSubmission {
                 agent_id: target.agent_id.clone(),
                 target: target.target,
@@ -299,7 +299,7 @@ async fn interruption_recovers_the_exact_pair_or_proves_refusal_after_authorizat
 
 #[tokio::test]
 async fn paired_interruption_replays_both_receipts_after_interrupt_support_is_lost() {
-    let (store, service, _, target) = Box::pin(fixture()).await;
+    let (store, service, _, target) = fixture().await;
     let caller = context("owner");
     let mut pair = InterruptingMessageSubmission {
         agent_id: target.agent_id,

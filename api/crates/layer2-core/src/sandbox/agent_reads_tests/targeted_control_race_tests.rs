@@ -132,7 +132,7 @@ async fn stop_recovers_only_the_original_intent_after_an_admission_race() {
         Race::Expired,
         Race::Output,
     ] {
-        let (store, service, authority, submission) = Box::pin(fixture()).await;
+        let (store, service, authority, submission) = fixture().await;
         let access = Arc::new(ResourceAccessService::new(store.clone(), authority.clone()));
         let observed = Arc::new(AdvanceOnReserve {
             inner: store.clone(),

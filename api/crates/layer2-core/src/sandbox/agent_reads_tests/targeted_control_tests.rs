@@ -39,12 +39,20 @@ fn capabilities() -> RuntimeCapabilities {
     ])
 }
 
-async fn fixture() -> (
+type Fixture = (
     Arc<InMemorySandboxStore>,
     Arc<AgentCommandService>,
     Arc<Authority>,
     TargetedControlSubmission,
-) {
+);
+
+// Poll setup separately so its admission and execution frames do not nest
+// inside each test's own admission paths on the default worker stack.
+async fn fixture() -> Fixture {
+    tokio::spawn(start_response()).await.unwrap()
+}
+
+async fn start_response() -> Fixture {
     let (store, service, authority, mut agent) = setup(Authority::new()).await;
     let previous = agent.revision;
     agent.status = AgentStatus::Ready;
