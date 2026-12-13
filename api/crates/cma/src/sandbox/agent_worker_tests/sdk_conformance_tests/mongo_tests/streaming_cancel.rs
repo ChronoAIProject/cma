@@ -156,7 +156,7 @@ async fn exercise(
     if let Scenario::Replacement(mode) = scenario {
         let db = client.database(name);
         let (control, replacement) =
-            replacement::submit(&router, &agent.id, response_id, turn, revision).await;
+            replacement::submit(&router, &agent.id, response_id, turn, revision, mode).await;
         worker.run_one(&control).await.unwrap();
         let dispatched = harness.store.get_command(&control).await.unwrap().unwrap();
         let dispatch = dispatched

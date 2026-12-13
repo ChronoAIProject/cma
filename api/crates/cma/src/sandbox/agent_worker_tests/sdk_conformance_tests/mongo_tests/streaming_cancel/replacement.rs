@@ -10,11 +10,15 @@ pub(super) enum Cutoff {
     Parked,
     Finished,
     FinishedSuccessor,
+    FinishedQueued,
 }
 
 impl Cutoff {
     pub(super) fn finished(self) -> bool {
-        matches!(self, Self::Finished | Self::FinishedSuccessor)
+        matches!(
+            self,
+            Self::Finished | Self::FinishedSuccessor | Self::FinishedQueued
+        )
     }
 }
 
@@ -22,6 +26,12 @@ impl Cutoff {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn normal_completion_closes_late_stop_and_releases_its_replacement() {
     with_mongo(Scenario::Replacement(Cutoff::Finished)).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn normal_completion_closes_late_stop_before_an_independently_queued_message() {
+    with_mongo(Scenario::Replacement(Cutoff::FinishedQueued)).await;
 }
 
 #[tokio::test]
@@ -203,7 +213,46 @@ pub(super) async fn submit(
     response_id: &layer2_core::ids::AgentResponseId,
     turn: u64,
     revision: u64,
+    mode: Cutoff,
 ) -> (AgentCommandId, AgentCommandId) {
+    if matches!(mode, Cutoff::FinishedQueued) {
+        let (status, submitted) = submit_cancel(
+            router,
+            &format!("/api/v2/agents/{agent}/responses/{response_id}/controls"),
+            &json!({
+                "turn_sequence": turn,
+                "expected_agent_revision": revision,
+                "command": {"type": "cancel"},
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{submitted}");
+        let queued = router
+            .clone()
+            .oneshot(super::super::request(
+                Route::ResponsesV2,
+                agent,
+                "independent-queued-message",
+                "Continue with the next message.",
+            ))
+            .await
+            .unwrap();
+        assert_eq!(queued.status(), StatusCode::OK);
+        return (
+            AgentCommandId(
+                submitted["control"]["receipt"]["command_id"]
+                    .as_str()
+                    .unwrap()
+                    .into(),
+            ),
+            AgentCommandId(
+                queued.headers()["x-cma-command-id"]
+                    .to_str()
+                    .unwrap()
+                    .into(),
+            ),
+        );
+    }
     let path = format!("/api/v2/agents/{}/responses/{response_id}/interrupt", agent);
     let (status, pair) = submit_cancel(
         router,
