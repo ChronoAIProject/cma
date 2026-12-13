@@ -29,7 +29,7 @@ import { Button } from '../ui/Button';
 import { sameAgent } from '../agent/status';
 import type { ActivityStatus } from '../agent/activityStatus';
 import { Tree, type TreeAction, type TreePermissions } from './Tree';
-import type { NavigationState } from './navigation';
+import type { NavigationState, useNavigation } from './navigation';
 import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { NavigationFilters, type NavigationView } from './NavigationFilters';
 import { TreeCreationScope } from './treeCreationScope';
@@ -127,7 +127,7 @@ function ViewerNavigation({
   readonly choices?: NavigationScopeChoices;
   readonly route: AppRoute;
   readonly viewerId: string;
-  readonly navigation: NavigationState & { refresh: () => void };
+  readonly navigation: ReturnType<typeof useNavigation>;
   readonly currentAgent?: AgentDetail;
   readonly currentActivity?: ActivityStatus;
   readonly currentTurnId?: string;
@@ -235,7 +235,7 @@ function ViewerNavigation({
     const request = `${currentAgent.id}:${currentAgent.updatedAt}`;
     if (refreshRequestedFor.current === request) return;
     refreshRequestedFor.current = request;
-    navigation.refresh();
+    navigation.refreshFromEvent();
   }, [currentAgent, navigation]);
   useLayoutEffect(() => {
     if (!modeChanged.current || sidebar?.collapsed) return;
