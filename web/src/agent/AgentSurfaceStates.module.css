@@ -12,7 +12,7 @@
 }
 
 .historyFeedback,
-.conversationScroll {
+.conversationViewport {
   --history-feedback-height: 1.5rem;
 }
 
@@ -24,10 +24,9 @@
   padding-inline: max(24px, calc((100% - 768px) / 2));
 }
 
-.conversationScroll {
+.conversationViewport {
   grid-column: 1;
   margin-block-start: var(--history-feedback-height);
-  scrollbar-gutter: stable;
 }
 
 @container agent-conversation (max-width: 30rem) {

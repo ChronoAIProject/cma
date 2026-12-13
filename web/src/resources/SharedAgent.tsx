@@ -14,6 +14,7 @@ import {
   SharedAgentAccessChangedError,
 } from './loadSharedAgent';
 import { MessageStream } from '../agent/MessageStream';
+import timeline from '../agent/TurnLayout.module.css';
 import { Composer } from '../agent/Composer';
 import { ComposerUsage } from '../agent/ComposerUsage';
 import { composerUsage } from '../agent/usage';
@@ -25,7 +26,7 @@ import { AgentHeader } from '../agent/AgentHeader';
 import type { AgentComputerObservation } from '../agent/environment/observation';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import { Alert } from '../ui/Alert';
-import { SessionSettings } from '../agent/SessionSettings';
+import { SessionSettings, useSettingsBeforeSend } from '../agent/SessionSettings';
 import { settingsApplyBlock } from '../agent/settingsApplyBlock';
 import { agentInitialized } from '../agent/modelReadiness';
 import type { UploadAttachment } from '../agent/attachments';
@@ -101,6 +102,7 @@ export function SharedAgent({
     readonly historyLoaded: boolean;
   }>();
   const [hydrationRevision, setHydrationRevision] = useState(0);
+  const { beforeSend, registerBeforeSend } = useSettingsBeforeSend();
   const conversation = basis !== undefined && live?.basis === basis ? live.conversation : undefined;
   const observedLoaded = live?.basis === basis && live?.historyLoaded === true;
   useLayoutEffect(() => {
@@ -413,7 +415,7 @@ export function SharedAgent({
         ) : null}
         {withdrawn || error === undefined ? null : <Alert tone="error">{error}</Alert>}
       </div>
-      <div className="agent-surface__conversation">
+      <div className={timeline.viewport}>
         {conversation === undefined ? null : (
           <MessageStream
             retainedOutput={
@@ -453,11 +455,12 @@ export function SharedAgent({
       {ready === undefined ? null : can('interact') ? (
         <div className="agent-surface__input">
           <Composer
+            beforeSend={beforeSend}
             settings={
               can('operate_agent')
-                ? (statusSlot, beforeSend) => (
+                ? (statusSlot) => (
                     <SessionSettings
-                      beforeSend={beforeSend}
+                      beforeSend={registerBeforeSend}
                       statusSlot={statusSlot}
                       usage={composerUsage(conversation)}
                       agentId={agentId}

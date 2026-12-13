@@ -28,8 +28,19 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-async function setup(legacy = false, suggestedReplies?: SuggestedReplySet) {
+async function setup(legacy = false, suggestedReplies?: SuggestedReplySet, lostSettings = false) {
   const fixture = harness();
+  if (lostSettings) {
+    Object.assign(fixture.client, {
+      readAgentSettings: async () => ({
+        model: 'first',
+        reasoning_effort: 'high',
+        permission_mode: 'guarded',
+      }),
+      readAgentModels: async () => [{ id: 'second', label: 'Second', available: true }],
+      updateAgentSettings: vi.fn().mockRejectedValue(new Error('Lost reply')),
+    });
+  }
   if (legacy) {
     fixture.eligibility.mockResolvedValue(
       json({
@@ -148,6 +159,20 @@ async function setup(legacy = false, suggestedReplies?: SuggestedReplySet) {
     },
   };
 }
+
+it('unlocks a suggestion blocked by an unconfirmed model and keeps the manual draft', async () => {
+  const user = userEvent.setup();
+  const { fixture, field, suggestion } = await setup(false, undefined, true);
+  await user.click(await screen.findByRole('button', { name: /^Model and reasoning effort:/ }));
+  await user.click(await screen.findByRole('radio', { name: 'Second' }));
+  await user.keyboard('{Escape}');
+  await screen.findByRole('button', { name: 'Retry settings update' });
+  await user.click(suggestion);
+  expect(fixture.post).not.toHaveBeenCalled();
+  expect(field).toHaveValue('Keep the budget limit.');
+  expect(suggestion).toBeEnabled();
+  expect(screen.getByText('Suggestion not sent. Try again.')).toBeVisible();
+});
 
 it('recovers a double-clicked suggestion with its original request while retaining the manual draft', async () => {
   const { fixture, field, suggestion } = await setup();

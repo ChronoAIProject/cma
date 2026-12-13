@@ -7,6 +7,7 @@ import { AGENT_DETAIL, agentClient } from '../test/agent';
 import { sandboxFixture } from '../test/hierarchy';
 import { AgentSurface } from './AgentSurface';
 import { useAgentController } from './controller';
+import { useAgentDraft } from './draft';
 import { accessRequests } from './accessRequests';
 import { binding, cursor, harness, incarnation, json, page } from './transport/controller.fixture';
 
@@ -111,6 +112,10 @@ const modelUpdateOutcomes = [
   'stale read',
   'superseded model',
   'superseded effort',
+  'queue confirm',
+  'queue reject',
+  'effort confirm',
+  'effort reject',
 ];
 it.each([
   ...modelUpdateOutcomes.map((result) => ({ result, loadingHistory: false })),
@@ -160,7 +165,11 @@ it.each([
       reasoning_effort: 'high',
       permission_mode: 'guarded',
     } as const;
-    const next = { ...settings, model: 'second' };
+    const effort = result.startsWith('effort');
+    const next = effort
+      ? { ...settings, reasoning_effort: 'medium' as const }
+      : { ...settings, model: 'second' };
+    const queued = result.startsWith('queue');
     const superseded = result.startsWith('superseded');
     const recheck = superseded || result === 'stale read';
     let checks = 0;
@@ -169,7 +178,7 @@ it.each([
       () =>
         new Promise((resolve, reject) => {
           finish = () => {
-            if (result === 'reject') return reject(new Error('Lost reply'));
+            if (result.endsWith('reject')) return reject(new Error('Lost reply'));
             if (result === 'wrong model') return resolve(settings);
             if (result === 'wrong effort') return resolve({ ...next, reasoning_effort: 'low' });
             resolve({ ...next, pending: result === 'pending' || recheck });
@@ -180,6 +189,7 @@ it.each([
       ...transport.client,
       readAgentSettings: async () => {
         if (!update.mock.calls.length) return settings;
+        if (result === 'leave') return next;
         checks++;
         if (result === 'stale read' && checks > 1) return { ...next, pending: false };
         if (result === 'pending') return { ...next, pending: true };
@@ -191,6 +201,7 @@ it.each([
       updateAgentSettings: update,
     };
     function Agent() {
+      const draft = useAgentDraft(client, 'alice', 'agt_1');
       const controller = useAgentController(client, 'agt_1', {
         viewerId: 'alice',
         authorizedLineage: loadingHistory
@@ -206,6 +217,7 @@ it.each([
           <AgentSurface
             agentId="agt_1"
             viewerId="alice"
+            draft={draft}
             controller={controller}
             onNavigate={() => undefined}
           />
@@ -217,14 +229,20 @@ it.each([
     const field = await screen.findByRole('textbox', { name: 'Message' });
     fireEvent.change(field, { target: { value: 'Use my selected model' } });
     await user.click(await screen.findByRole('button', { name: /^Model and reasoning effort:/ }));
-    await user.click(await screen.findByRole('radio', { name: 'Second' }));
+    if (effort) {
+      const slider = await screen.findByRole('slider', { name: 'Reasoning effort' });
+      slider.focus();
+      await user.keyboard('{ArrowLeft}');
+      expect(slider).toHaveAttribute('aria-valuetext', 'Medium');
+    } else await user.click(await screen.findByRole('radio', { name: 'Second' }));
     await user.keyboard('{Escape}');
     if (loadingHistory) {
       const send = screen.getByRole('button', { name: 'Send message' });
       await waitFor(() => expect(send).toBeEnabled());
       await user.click(send);
       if (!live) expect(update).not.toHaveBeenCalled();
-      expect(field).toHaveValue('Use my selected model');
+      expect(field).toHaveValue('');
+      expect(screen.getByText('Use my selected model')).toBeVisible();
       if (!live) {
         await act(async () => finishHistory());
         await waitFor(() => expect(transport.streaming).toBe(true));
@@ -235,12 +253,25 @@ it.each([
     );
     if (result === 'late' || result === 'pending' || recheck)
       vi.useFakeTimers({ shouldAdvanceTime: true });
-    if (!loadingHistory) await user.click(screen.getByRole('button', { name: 'Send message' }));
+    if (queued) {
+      await act(async () =>
+        transport.durable(1, { type: 'turn_started', turn_sequence: 1 }, binding),
+      );
+    }
+    const sendLabel = queued ? 'Queue message' : 'Send message';
+    if (!loadingHistory) await user.click(screen.getByRole('button', { name: sendLabel }));
+    expect(screen.getByText('Use my selected model', { selector: ':not(textarea)' })).toBeVisible();
+    expect(field).toHaveValue('');
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(screen.getAllByText('Use my selected model')).toHaveLength(1);
     expect(transport.post).not.toHaveBeenCalled();
     if (result === 'late' || result === 'pending') {
       if (result === 'pending') await act(async () => finish());
       await act(async () => vi.advanceTimersByTimeAsync(15000));
       expect(field).toHaveValue('Use my selected model');
+      expect(
+        screen.queryByText('Use my selected model', { selector: ':not(textarea)' }),
+      ).toBeNull();
       expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
       expect(screen.getByRole('alert')).toHaveTextContent('Your message was not sent');
       expect(screen.queryByText(/Waiting for .*settings/i)).toBeNull();
@@ -269,6 +300,9 @@ it.each([
       const retry = await screen.findByRole('button', { name: 'Retry settings update' });
       expect(retry).toBeEnabled();
       expect(field).toHaveValue('Use my selected model');
+      expect(
+        screen.queryByText('Use my selected model', { selector: ':not(textarea)' }),
+      ).toBeNull();
       expect(transport.post).not.toHaveBeenCalled();
       expect(update).toHaveBeenCalledOnce();
       update.mockResolvedValueOnce(next);
@@ -282,21 +316,48 @@ it.each([
       await waitFor(() => expect(transport.post).toHaveBeenCalledOnce());
       return;
     }
-    if (result === 'confirm') {
+    if (result.endsWith('confirm')) {
+      await waitFor(() => expect(transport.post).toHaveBeenCalledOnce());
+      expect(JSON.parse(String(transport.post.mock.calls[0]![0]?.body)).input).toBe(
+        'Use my selected model',
+      );
+    } else if (result === 'leave') {
+      render(<Agent />);
+      const restored = await screen.findByRole('textbox', { name: 'Message' });
+      await waitFor(() => expect(restored).toHaveValue('Use my selected model'));
+      expect(
+        screen.queryByText('Use my selected model', { selector: ':not(textarea)' }),
+      ).toBeNull();
+      const send = screen.getByRole('button', { name: sendLabel });
+      await waitFor(() => expect(send).toBeEnabled());
+      expect(transport.post).not.toHaveBeenCalled();
+      await user.click(send);
+      expect(restored).toHaveValue('Use my selected model');
+      expect(transport.post).not.toHaveBeenCalled();
+      expect(update).toHaveBeenCalledOnce();
+      update.mockResolvedValueOnce(next);
+      await user.click(screen.getByRole('button', { name: 'Retry settings update' }));
+      await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
+      expect(update.mock.calls[1]![2].idempotencyKey).toBe(update.mock.calls[0]![2].idempotencyKey);
+      expect(update.mock.calls[1]![1]).toEqual(next);
+      expect(transport.post).not.toHaveBeenCalled();
+      await user.click(screen.getByRole('button', { name: sendLabel }));
       await waitFor(() => expect(transport.post).toHaveBeenCalledOnce());
       expect(JSON.parse(String(transport.post.mock.calls[0]![0]?.body)).input).toBe(
         'Use my selected model',
       );
     } else {
-      if (result !== 'leave') {
-        expect(await screen.findByRole('alert')).toHaveTextContent(/confirm/i);
-        expect(screen.queryByText(/This update is not yet confirmed/)).toBeNull();
+      expect(await screen.findByRole('alert')).toHaveTextContent(/confirm/i);
+      expect(screen.queryByText(/This update is not yet confirmed/)).toBeNull();
+      if (!queued)
         expect(screen.getByRole('button', { name: 'Retry settings update' })).toBeEnabled();
-        await waitFor(() => expect(field).toHaveValue('Use my selected model'));
-        await user.click(screen.getByRole('button', { name: 'Send message' }));
-        await waitFor(() => expect(field).toHaveValue('Use my selected model'));
-        expect(update).toHaveBeenCalledOnce();
-      }
+      await waitFor(() => expect(field).toHaveValue('Use my selected model'));
+      expect(
+        screen.queryByText('Use my selected model', { selector: ':not(textarea)' }),
+      ).toBeNull();
+      await user.click(screen.getByRole('button', { name: sendLabel }));
+      await waitFor(() => expect(field).toHaveValue('Use my selected model'));
+      expect(update).toHaveBeenCalledOnce();
       expect(transport.post).not.toHaveBeenCalled();
     }
     if (live) {

@@ -130,7 +130,6 @@ export class QueuedCommandTracker {
           ...entry.outcome,
         });
       else unresolvedIdentity = true;
-      if (entry.outcome.kind === 'unknown') unresolvedIdentity = true;
     }
     return {
       items,
