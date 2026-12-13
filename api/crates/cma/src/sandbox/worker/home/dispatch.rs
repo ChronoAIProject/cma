@@ -27,10 +27,12 @@ impl SandboxWorker {
             .await
             .map_err(|_| retry(ctx))?
             .ok_or(PhaseBError::CustodyLost)?;
-        let (receipt, ack) = match dispatch {
-            HomeDispatch::First => preparation.finish().await.map_err(failure)?,
-            HomeDispatch::Observe => (preparation.observed().map_err(failure)?, None),
-            HomeDispatch::Accepted(ack) => {
+        let (receipt, ack) = match (dispatch, preparation) {
+            (HomeDispatch::First, preparation) => preparation.finish().await.map_err(failure)?,
+            (HomeDispatch::Observe, preparation) => {
+                (preparation.observed().map_err(failure)?, None)
+            }
+            (HomeDispatch::Accepted(ack), preparation) => {
                 match preparation {
                     layer3_adapter::HomePreparation::Existing(current)
                         if current == ack.home().receipt => {}
