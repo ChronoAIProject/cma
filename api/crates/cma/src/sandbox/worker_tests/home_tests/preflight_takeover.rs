@@ -176,6 +176,8 @@ async fn outstanding_home_post_and_scoped_absence_never_grant_a_second_post() {
     let api = Arc::new(PvcApi::default());
     api.hold_post.store(true, Ordering::SeqCst);
     let (fixture, server) = with_provider(api.clone()).await;
+    // A takeover with an unresolved credential dispatch independently fences the Create.
+    fixture.accept_managed_key().await;
     let mut original = Box::pin(fixture.create(&fixture.claim));
     tokio::select! {
         _ = api.arrived.notified() => (),
@@ -202,6 +204,7 @@ async fn outstanding_home_post_and_scoped_absence_never_grant_a_second_post() {
         "original-pvc"
     );
     assert_eq!(api.sends.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.provider.mint_requests().len(), 1);
     server.abort();
     fixture.database.drop().await.unwrap();
 }
