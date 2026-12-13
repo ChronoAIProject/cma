@@ -145,7 +145,17 @@ pub(super) async fn verify_request(
 ) -> Result<Arc<VerifiedSubject>, ProviderVerificationError> {
     verify_optional_metadata(auth, None, credential, PROVIDER_VERIFICATION_TIMEOUT, usage)
         .await
-        .inspect_err(VerificationFailure::record_local_cause)
+        .inspect_err(|failure| {
+            use layer2_core::dependency_diagnostics::{Dependency, Failure, Reason};
+            let reason = match failure.cause {
+                VerificationCause::PublicationEpochChanged
+                | VerificationCause::ConsumptionEpochChanged => Reason::AuthorityChanged,
+                VerificationCause::ConsumptionExpired => Reason::CredentialExpired,
+                VerificationCause::ExpiryClockBounds => Reason::InvalidEvidence,
+                _ => return failure.record_local_cause(),
+            };
+            Failure::new(Dependency::Local, reason).record();
+        })
         .map_err(|failure| failure.error)
 }
 

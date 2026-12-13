@@ -48,6 +48,52 @@ fn assert_refusal(result: Result<Option<RequestAuth>, StoreError>) {
         if message == "bearer authorization could not be verified"));
 }
 
+#[tokio::test]
+async fn invalidation_before_and_after_publication_preserves_local_failure_attribution() {
+    use layer2_core::dependency_diagnostics::{
+        capture as attribution, Dependency, Failure, Reason,
+    };
+
+    for published in [false, true] {
+        let f = Fixture::new().await;
+        let gate = f.block().await;
+        let auth = f.auth.clone();
+        let token = "fixture-access";
+        let pending = tokio::spawn(async move {
+            attribution(identity::request_for_bearer(&auth, token.into())).await
+        });
+        f.arrived(1).await;
+        // Hold the normal release point so a completed proof cannot yet be used.
+        let entries = f.auth.bearer_verifications.entries.lock().await;
+        if published {
+            let key = SecretDigest::identify("independent-bearer-verification", token);
+            let flight = entries[&key].upgrade().unwrap();
+            gate.release.add_permits(1);
+            tokio::time::timeout(Duration::from_secs(2), async {
+                while !flight.result.initialized() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            assert!(flight.result.get().unwrap().is_ok());
+        }
+        f.auth.identity_store.invalidate_token(token);
+        drop(entries);
+        if !published {
+            gate.release.add_permits(1);
+        }
+        let (result, failure) = pending.await.unwrap();
+        assert_refusal(result);
+        assert_eq!(
+            failure,
+            Some(Failure::new(Dependency::Local, Reason::AuthorityChanged))
+        );
+        assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 0);
+    }
+}
+
 fn assert_admission(events: &[Value], reason: &str) {
     assert_eq!(events.len(), 1, "{events:?}");
     let fields = &events[0]["fields"];
