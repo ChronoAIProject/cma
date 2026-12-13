@@ -16,10 +16,20 @@ pub(super) async fn reject_changed_inputs(router: &Router, agent: &AgentId) {
         let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
         assert_eq!(
             status,
-            StatusCode::CONFLICT,
+            StatusCode::UNPROCESSABLE_ENTITY,
             "{route:?}: {}",
             String::from_utf8_lossy(&body)
         );
+        let problem: Value = serde_json::from_slice(&body).unwrap();
+        match route {
+            Route::Responses | Route::Agui => {
+                assert_eq!(problem["code"], "idempotency_key_reused", "{route:?}")
+            }
+            Route::ResponsesV2 => {
+                assert_eq!(problem["error"]["code"], "agent_command_key_conflict");
+                assert_eq!(problem["error"]["param"], "Idempotency-Key");
+            }
+        }
     }
 }
 

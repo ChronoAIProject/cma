@@ -103,6 +103,8 @@ async fn exercise(
         assert!(command.work.dispatch.is_none());
     }
     proof::reject_changed_inputs(&router, &agent.id).await;
+    assert_eq!(commands(&harness.store, original.len()).await, original);
+    assert!(probe.inputs().is_empty());
     // A duplicate queued v2 request recovers the same persisted receipt before
     // any command worker has been run, without consuming another queue order.
     let (route, key, input) = INPUTS[2];
