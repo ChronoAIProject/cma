@@ -133,6 +133,9 @@ it('edits only the advertised small file preview limit and preserves the relay o
   });
   render(<PlatformSettings client={client} />);
   const card = await screen.findByRole('region', { name: previewLabel });
+  expect(
+    within(card).getByText('Limits how many small files each Agent Manager can preview at once.'),
+  ).toBeVisible();
   expect(within(card).getByText('8 (startup default)')).toBeVisible();
   await userEvent.click(within(card).getByRole('button', { name: 'Edit ' + previewLabel }));
   await userEvent.click(within(card).getByRole('checkbox', { name: 'Use startup default' }));

@@ -40,7 +40,7 @@ export const scalarDefinitions = [
   {
     id: 'file_preview_concurrency',
     label: 'Small file previews per Agent Manager',
-    description: 'Maximum concurrent file previews of up to 1,024 bytes per Agent Manager.',
+    description: 'Limits how many small files each Agent Manager can preview at once.',
     category: 'service-configuration',
     path: ['concurrency', 'file_preview_concurrency'],
     type: 'integer',
