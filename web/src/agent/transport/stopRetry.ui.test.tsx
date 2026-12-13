@@ -1,11 +1,11 @@
 import '../../test/connectedAccounts';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { AgentSurface } from '../AgentSurface';
 import { useAgentController } from '../controller';
 import { CmaClientProvider } from '../../api/context';
 import { binding, harness, item, json, page } from './controller.fixture';
-import { controlReceipt, observation } from './controls.fixture';
+import { commandStatus, controlReceipt, observation } from './controls.fixture';
 import { deferred } from './load.test.fixture';
 import { stopStatusText } from './stopPresentation';
 
@@ -57,7 +57,9 @@ function fixture(turn = 3) {
       page([...prefix, item(turn, { type: 'turn_started', turn_sequence: turn }, target)], turn),
     ),
   );
-  h.observe.mockImplementation(async (responseId) => json(observation(responseId, turn)));
+  h.observe.mockImplementation(async (responseId) =>
+    json(observation(responseId, turn, 10, target.command_id)),
+  );
   function View() {
     const controller = useAgentController(h.client, 'agt_1');
     return (
@@ -103,6 +105,188 @@ function assertSamePost(h: ReturnType<typeof harness>, responseId: string, turn:
   expect(key).toBeTruthy();
   expect(new Headers(retry?.headers).get('Idempotency-Key')).toBe(key);
 }
+
+it.each(['replay first', 'receipt first', 'backoff'] as const)(
+  'never asks the user to retry a successful Stop (%s)',
+  async (order) => {
+    const { h, target, mount } = fixture(1);
+    const response = deferred<Response>();
+    if (order === 'backoff') h.control.mockResolvedValueOnce(busy());
+    else h.control.mockReturnValueOnce(response.promise);
+    const view = mount();
+    const notices: string[] = [];
+    const watcher = new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          const text = node.textContent ?? '';
+          if (
+            /Try stopping again|Recover pending request|We can’t confirm this response action/.test(
+              text,
+            )
+          )
+            notices.push(text);
+        }
+      }
+    });
+    watcher.observe(view.container, { subtree: true, childList: true });
+    await clickStop(h);
+    const request = h.control.mock.calls[0]![1]!;
+    const receipt = controlReceipt(target.response_id, JSON.parse(String(request.body)));
+    const acknowledge = async () => {
+      if (order === 'backoff') {
+        h.controlLookup.mockResolvedValueOnce(json({ state: 'admitted', control: receipt }));
+        await act(() => vi.advanceTimersByTimeAsync(1000));
+      } else await act(async () => response.resolve(json(receipt, 202)));
+    };
+    if (order === 'receipt first') await acknowledge();
+    await act(async () => h.durable(2, { type: 'turn_cancelled', turn_sequence: 1 }));
+    if (order !== 'receipt first') await acknowledge();
+    watcher.disconnect();
+    expect(notices).toEqual([]);
+    expect(h.control).toHaveBeenCalledOnce();
+    expect(status('Stopping…')).toHaveLength(0);
+    expect(screen.queryByText(/Try stopping again|Recover pending request/)).toBeNull();
+    view.unmount();
+  },
+);
+
+it('keeps a pending Stop on its original reply when a new turn starts before the receipt', async () => {
+  const { h, target, mount } = fixture(1);
+  const response = deferred<Response>();
+  h.control.mockReturnValueOnce(response.promise);
+  const view = mount();
+  await clickStop(h);
+  const banner = within(screen.getByRole('banner'));
+  expect(banner.getByText('Stopping')).toBeVisible();
+  const [responseId, request] = h.control.mock.calls[0]!;
+  expect(responseId).toBe(target.response_id);
+  const body = JSON.parse(String(request!.body));
+  expect(body).toMatchObject({ turn_sequence: 1, command: { type: 'cancel' } });
+  await act(async () => {
+    h.durable(2, { type: 'turn_completed', turn_sequence: 1 });
+    h.durable(
+      3,
+      { type: 'turn_started', turn_sequence: 3 },
+      { turn_sequence: 3, response_id: 'resp_next', command_id: 'cmd_next' },
+    );
+  });
+  expect(banner.getByText('Working')).toBeVisible();
+  expect(status('Stopping…')).toHaveLength(0);
+  await act(async () => response.resolve(json(controlReceipt(responseId, body), 202)));
+  expect(banner.getByText('Working')).toBeVisible();
+  expect(h.control).toHaveBeenCalledOnce();
+  expect(h.interrupt).not.toHaveBeenCalled();
+  expect(h.post).not.toHaveBeenCalled();
+  view.unmount();
+});
+
+it.each(['admitted', 'unknown'] as const)(
+  'checks a restored Stop receipt without resubmitting before offering recovery (%s)',
+  async (outcome) => {
+    const { h, target, mount } = fixture(1);
+    h.control.mockRejectedValueOnce(new TypeError('connection closed'));
+    const first = mount();
+    await clickStop(h);
+    expect(h.control).toHaveBeenCalledOnce();
+    const request = h.control.mock.calls[0]![1]!;
+    first.unmount();
+
+    const lookup = deferred<Response>();
+    h.controlLookup.mockReturnValueOnce(lookup.promise);
+    const second = mount();
+    await act(async () => {});
+    expect(screen.queryByRole('button', { name: 'Try stopping again' })).toBeNull();
+    expect(screen.queryByText('Recover pending request')).toBeNull();
+    expect(h.controlLookup).toHaveBeenCalledOnce();
+    const [responseId, read] = h.controlLookup.mock.calls[0]!;
+    expect(responseId).toBe(target.response_id);
+    expect(read?.body).toBe(request.body);
+    expect(new Headers(read?.headers).get('Idempotency-Key')).toBe(
+      new Headers(request.headers).get('Idempotency-Key'),
+    );
+    const receipt = controlReceipt(target.response_id, JSON.parse(String(request.body)));
+    await act(async () =>
+      lookup.resolve(
+        json(outcome === 'admitted' ? { state: outcome, control: receipt } : { state: outcome }),
+      ),
+    );
+    expect(h.control).toHaveBeenCalledOnce();
+    if (outcome === 'admitted') {
+      expect(screen.queryByRole('button', { name: 'Try stopping again' })).toBeNull();
+      expect(status('Stopping…')).toHaveLength(1);
+      await act(async () => h.durable(2, { type: 'turn_cancelled', turn_sequence: 1 }));
+      expect(status('Stopping…')).toHaveLength(0);
+    } else {
+      expect(screen.getByRole('button', { name: 'Try stopping again' })).toBeEnabled();
+    }
+    expect(h.controlLookup).toHaveBeenCalledOnce();
+    second.unmount();
+  },
+);
+
+it.each(['admitted', 'unknown', 'absent', 'conflict', 'failed delivery'] as const)(
+  'checks an uncertain Stop conflict before offering manual recovery (%s)',
+  async (outcome) => {
+    const { h, target, mount } = fixture();
+    const conflict = () =>
+      json(
+        {
+          error: {
+            type: 'invalid_request_error',
+            code: 'response_control_conflict',
+            message: 'Control conflict',
+            param: null,
+          },
+        },
+        409,
+      );
+    h.control.mockResolvedValueOnce(conflict());
+    if (outcome === 'conflict') h.control.mockResolvedValueOnce(conflict());
+    const view = mount();
+    await clickStop(h);
+    const retry = () => screen.queryByRole('button', { name: 'Try stopping again' });
+    expect(retry()).toBeNull();
+    const original = h.control.mock.calls[0]![1]!;
+    const admitted = outcome === 'admitted' || outcome === 'failed delivery';
+    if (outcome === 'failed delivery') {
+      h.command.mockResolvedValueOnce(
+        json({
+          ...commandStatus(null, 3),
+          status: 'failed',
+          failure: 'runtime_lost',
+          delivery: 'runtime_lost',
+        }),
+      );
+    }
+    if (admitted) {
+      const control = controlReceipt(target.response_id, JSON.parse(String(original.body)));
+      h.controlLookup.mockResolvedValueOnce(json({ state: 'admitted', control }));
+    } else if (outcome !== 'unknown') {
+      h.controlLookup.mockResolvedValueOnce(new Response(null, { status: 404 }));
+    }
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(h.controlLookup).toHaveBeenCalledOnce();
+    const [responseId, lookup] = h.controlLookup.mock.calls[0]!;
+    expect(responseId).toBe(target.response_id);
+    expect(lookup?.body).toBe(original.body);
+    expect(new Headers(lookup?.headers).get('Idempotency-Key')).toBe(
+      new Headers(original.headers).get('Idempotency-Key'),
+    );
+    if (admitted) expect(h.control).toHaveBeenCalledOnce();
+    else assertSamePost(h, target.response_id, 3);
+    if (outcome === 'conflict') {
+      expect(retry()).toBeEnabled();
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      expect(h.control).toHaveBeenCalledTimes(2);
+    } else {
+      expect(retry()).toBeNull();
+      const label =
+        outcome === 'failed delivery' ? 'The Stop request could not be delivered.' : 'Stopping…';
+      expect(status(label)).toHaveLength(1);
+    }
+    view.unmount();
+  },
+);
 
 it('shows each phase of a busy follow-up Stop and offers original-request recovery after exhaustion', async () => {
   const { h, target, mount } = fixture();

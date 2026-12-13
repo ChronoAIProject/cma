@@ -46,29 +46,27 @@ export function queuePresentation(
   const recovering = new Set(
     rows.filter((item) => item.needsRecovery).map((item) => item.commandId),
   );
-  const ordinary = new Set(
-    messages
-      // Missing metadata belongs to recovered input: retain its existing queue/recovery UI.
-      .filter((message) => message.queued === false && message.source === undefined)
-      .map(command),
-  );
+  // A paired interrupt may briefly appear in queue discovery during handoff.
+  // Its receipt identifies an immediate input even after the tab is reopened.
+  const immediate = (message: OptimisticMessage) =>
+    message.source === 'interrupt' || (message.queued === false && message.source === undefined);
+  const direct = new Set(messages.filter(immediate).map(command));
   // Discovery may beat the Send receipt. Hold only newly discovered rows until
-  // that ordinary request settles; never correlate different inputs by their text.
-  const pendingOrdinary = messages.find(
+  // that request settles. Never correlate different inputs by their text.
+  const pending = messages.find(
     (message) =>
-      message.queued === false &&
-      message.source === undefined &&
+      immediate(message) &&
       (message.state === 'sending' || message.state === 'unconfirmed') &&
       command(message) === undefined &&
       message.queueBeforeSend !== undefined,
   );
-  const awaitingReceipt = pendingOrdinary?.state === 'sending' ? pendingOrdinary : undefined;
+  const awaitingReceipt = pending?.state === 'sending' ? pending : undefined;
   const items = rows.filter(
     (item) =>
       item.needsRecovery ||
       ((awaitingReceipt === undefined ||
         awaitingReceipt.queueBeforeSend!.includes(item.commandId)) &&
-        !ordinary.has(item.commandId) &&
+        !direct.has(item.commandId) &&
         item.commandId !== active &&
         !delivered.has(item.commandId)),
   );
@@ -89,12 +87,12 @@ export function queuePresentation(
         (outcome.terminal && outcome.kind !== 'completed') ||
         (!delivered.has(outcome.commandId) &&
           (outcome.commandId !== active || outcome.input === undefined) &&
-          !ordinary.has(outcome.commandId) &&
           (outcome.kind === 'uncertain' ||
-            !accepted.has(outcome.commandId) ||
-            (outcome.kind === 'unknown' &&
-              outcome.input !== undefined &&
-              accepted.get(outcome.commandId)?.queued === true)))),
+            (!direct.has(outcome.commandId) &&
+              (!accepted.has(outcome.commandId) ||
+                (outcome.kind === 'unknown' &&
+                  outcome.input !== undefined &&
+                  accepted.get(outcome.commandId)?.queued === true)))))),
   );
   const represented = new Set([...items, ...outcomes].map((entry) => entry.commandId));
   const visible = messages
@@ -115,8 +113,7 @@ export function queuePresentation(
   if (
     starting &&
     !represented.has(starting.commandId) &&
-    (pendingOrdinary === undefined ||
-      pendingOrdinary.queueBeforeSend!.includes(starting.commandId)) &&
+    (pending === undefined || pending.queueBeforeSend!.includes(starting.commandId)) &&
     !delivered.has(active) &&
     !visible.some((message) => command(message) === active)
   )

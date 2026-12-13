@@ -5,6 +5,95 @@ import { commandStatus } from './agent-v2-command.fixture';
 const original = 'Compare the two estimates';
 const commandPath = '/api/v2/commands/cmd_1';
 
+test('LOCAL: interrupt handoff never presents the replacement as a queued draft', async ({
+  page,
+  baseURL,
+}) => {
+  const fixture = new LocalAgentV2();
+  const text = 'Use the revised estimate';
+  const current = commandStatus(fixture.started);
+  const receipt = {
+    ...current.receipt,
+    command_id: 'cmd_next',
+    response_id: 'resp_next',
+    agent_order: 2,
+  };
+  const response = {
+    ...current,
+    receipt,
+    status: 'queued',
+    turn_sequence: null,
+    observed_cursor: null,
+    delivery: null,
+  };
+  const target = { response_id: 'resp_1', turn_sequence: 1 };
+  let requests = 0;
+  let discovered = false;
+  try {
+    fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
+    await fixture.route(page, baseURL!);
+    await page.route('**/responses/resp_1/interrupt', (route) => {
+      requests++;
+      const body = route.request().postDataJSON();
+      expect(body).toMatchObject({ text, turn_sequence: 1 });
+      return route.fulfill({
+        status: 202,
+        json: {
+          object: 'cma.response.interruption',
+          target,
+          control: commandStatus(fixture.started, true),
+          expected_agent_revision: body.expected_agent_revision,
+          response,
+        },
+      });
+    });
+    await page.route('**/api/v2/commands/cmd_next', (route) => route.fulfill({ json: response }));
+    await page.route('**/api/v2/agents/agt_contract/queued-inputs*', (route) => {
+      if (!requests) return route.fallback();
+      discovered = true;
+      return route.fulfill({
+        json: {
+          object: 'cma.agent.queued_inputs',
+          agent_id: 'agt_contract',
+          data: [{ response, command_revision: 7, text, editable: true }],
+          next_after: null,
+        },
+      });
+    });
+    await page.goto('/agents/agt_contract');
+    await page.getByRole('button', { name: 'Steering mode: Queue' }).click();
+    await page.getByRole('menuitemradio', { name: /Interrupt/ }).click();
+    await page.getByRole('textbox', { name: 'Message' }).fill(text);
+    const flashes = await page.evaluateHandle(() => {
+      const found = new Set<string>();
+      new MutationObserver((changes) => {
+        for (const change of changes) {
+          for (const node of change.addedNodes) {
+            const match = /Queued\s*·|Try stopping again|Recover pending request/.exec(
+              node.textContent ?? '',
+            );
+            if (match) found.add(match[0]);
+          }
+        }
+      }).observe(document.body, { childList: true, subtree: true });
+      return found;
+    });
+    await page.getByRole('button', { name: 'Interrupt with message' }).click();
+    await expect.poll(() => discovered).toBe(true);
+    await expect(
+      page.locator('[data-agent-toolbar]').getByText('Stopping', { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: /^Stopping…$/ })).toBeVisible();
+    await expect(page.getByText(text, { exact: true })).toHaveCount(1);
+    await expect(page.getByRole('button', { name: 'Remove queued message 1' })).toHaveCount(0);
+    expect(await flashes.evaluate((found) => [...found])).toEqual([]);
+    expect(requests).toBe(1);
+    expect(fixture.errors).toEqual([]);
+  } finally {
+    await fixture.close(page);
+  }
+});
+
 async function queueAndFail(page: Page, fixture: LocalAgentV2, delivered: boolean) {
   fixture.queued.enabled = true;
   fixture.append(

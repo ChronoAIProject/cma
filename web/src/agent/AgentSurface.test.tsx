@@ -237,6 +237,35 @@ it('holds approval and Stop response controls during history hydration', async (
   expect(screen.getByRole('button', { name: 'Stop response' })).toBeDisabled();
 });
 
+it('shows the same Stop in the header and active reply until the next turn', () => {
+  const draw = (stopping: boolean) => (
+    <AgentSurface
+      agentId="agt_1"
+      controller={controller(
+        {
+          status: 'ready',
+          detail: { ...AGENT_DETAIL, status: 'working' },
+          workspace: workspaceFixture(),
+          conversation: {
+            ...conversationFromTranscript(AGENT_TRANSCRIPT),
+            activeRunId: stopping ? 'first' : 'next',
+          },
+        },
+        undefined,
+        { stopRequest: stopping ? 'stopping' : undefined },
+      )}
+      onNavigate={vi.fn()}
+    />
+  );
+  const { rerender } = render(draw(true));
+  const banner = within(screen.getByRole('banner'));
+  expect(banner.queryByText('Working')).not.toBeInTheDocument();
+  expect(banner.getByText('Stopping')).toBeVisible();
+  rerender(draw(false));
+  expect(banner.getByText('Working')).toBeVisible();
+  expect(banner.queryByText('Stopping')).not.toBeInTheDocument();
+});
+
 it('holds approvals while saving and distinguishes pending admission from an actual active turn', async () => {
   const conversation: ConversationState = {
     ...conversationFromTranscript(AGENT_TRANSCRIPT),
