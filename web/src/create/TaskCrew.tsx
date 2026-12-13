@@ -74,22 +74,24 @@ export function TaskCrew({
                 {presentation.parentNotice}
               </span>
             ) : null}
-            {!navigation.refreshError && previews[agent.id] ? (
-              <>
-                <span className={`task-crew__description ${styles.crewDescription}`}>
-                  {previews[agent.id]!.text}
-                </span>
-                <time
-                  className={`task-crew__meta ${styles.crewMeta}`}
-                  dateTime={previews[agent.id]!.appendedAt}
-                >
-                  Replied{' '}
-                  {activityLabel(previews[agent.id]!.appendedAt) === 'Now'
-                    ? 'just now'
-                    : `${activityLabel(previews[agent.id]!.appendedAt)} ago`}
-                </time>
-              </>
-            ) : null}
+            <span className={styles.crewReply}>
+              {!navigation.refreshError && previews[agent.id] ? (
+                <>
+                  <span className={`task-crew__description ${styles.crewDescription}`}>
+                    {previews[agent.id]!.text}
+                  </span>
+                  <time
+                    className={`task-crew__meta ${styles.crewMeta}`}
+                    dateTime={previews[agent.id]!.appendedAt}
+                  >
+                    Replied{' '}
+                    {activityLabel(previews[agent.id]!.appendedAt) === 'Now'
+                      ? 'just now'
+                      : `${activityLabel(previews[agent.id]!.appendedAt)} ago`}
+                  </time>
+                </>
+              ) : null}
+            </span>
           </button>
         ))}
       </div>

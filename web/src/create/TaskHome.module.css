@@ -58,23 +58,29 @@
   justify-content: space-between;
   gap: var(--space-2);
 }
-.crewDescription,
-.crewMeta {
+.crewReply {
+  grid-column: 2 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--space-3);
+  min-width: 0;
+  min-block-size: 1lh;
   color: var(--dsw-alias-label-tertiary);
   font: 12px/16px var(--dsw-font-family);
 }
-.crewDescription,
 .crewNotice {
   grid-column: 2;
 }
-.crewDescription {
+.crewDescription,
+.crewMeta {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .crewMeta {
-  grid-column: 3;
   justify-self: end;
+  max-width: 100%;
 }
 
 @media (max-width: 600px) {
@@ -87,9 +93,15 @@
   .crewCards > .crewCard {
     grid-template-columns: 32px minmax(0, 1fr);
   }
-  .crewTop > :nth-child(2),
-  .crewMeta {
+  .crewTop > :nth-child(2) {
     grid-area: auto / 2;
+    justify-self: start;
+  }
+  .crewReply {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 1lh 1lh;
+  }
+  .crewMeta {
     justify-self: start;
   }
 }
