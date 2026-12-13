@@ -2,7 +2,7 @@ import type { ConversationState } from './model';
 import { Thinking } from './Thinking';
 import { isPendingTool } from './toolStatus';
 import { Presence } from '../ui/Presence';
-import { useThinkingPlacement } from './thinkingPlacement';
+import timeline from './TurnLayout.module.css';
 import { useMemo } from 'react';
 import { thinkingProgressKey, recordedTurnActivity, useTurnClock } from './ThinkingProgress';
 import { turnShowsStop, turnStatus, type TurnStatus } from './turnPresentation';
@@ -18,7 +18,6 @@ export function ActiveThinking({
   readonly stopPresentation?: StopDisplay;
 }) {
   const runId = conversation.activeRunId;
-  const placement = useThinkingPlacement(conversation);
   const progressKey = useMemo(
     () =>
       runId === undefined
@@ -36,33 +35,31 @@ export function ActiveThinking({
   return (
     <Presence>
       {activity === undefined ? null : (
-        <div className="active-thinking" ref={placement} aria-live="off">
-          <div className="active-thinking__content">
-            <Thinking
-              key={runId}
-              status={status}
-              stopPresentation={
-                turnShowsStop(status, stopPresentation) ? stopPresentation : undefined
-              }
-              {...clock}
-              startedAt={conversation.activeRunStartedAt}
-              recordedActivity={activity}
-              text={conversation.reasoning
-                .filter((item) => item.runId === runId)
-                .map((item) => item.content)
-                .join('\n')}
-              activities={conversation.toolCalls
-                .filter((item) => item.runId === runId && isPendingTool(item))
-                .map((item) => ({
-                  id: item.id,
-                  kind: item.kind ?? 'Tool',
-                  target: item.title,
-                  status: item.status,
-                  detail:
-                    item.detail === undefined ? undefined : { text: item.detail, truncated: false },
-                }))}
-            />
-          </div>
+        <div className={`active-thinking ${timeline.activity}`}>
+          <Thinking
+            key={runId}
+            status={status}
+            stopPresentation={
+              turnShowsStop(status, stopPresentation) ? stopPresentation : undefined
+            }
+            {...clock}
+            startedAt={conversation.activeRunStartedAt}
+            recordedActivity={activity}
+            text={conversation.reasoning
+              .filter((item) => item.runId === runId)
+              .map((item) => item.content)
+              .join('\n')}
+            activities={conversation.toolCalls
+              .filter((item) => item.runId === runId && isPendingTool(item))
+              .map((item) => ({
+                id: item.id,
+                kind: item.kind ?? 'Tool',
+                target: item.title,
+                status: item.status,
+                detail:
+                  item.detail === undefined ? undefined : { text: item.detail, truncated: false },
+              }))}
+          />
         </div>
       )}
     </Presence>

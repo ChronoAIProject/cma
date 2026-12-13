@@ -6,6 +6,7 @@ import { relativeMessageTime } from './relativeTime';
 import type { TurnStatus } from './turnPresentation';
 import { stopStatusText, type StopDisplay } from './transport/stopPresentation';
 import './Thinking.css';
+import timeline from './TurnLayout.module.css';
 
 export interface ThinkingActivityBody {
   readonly text: string;
@@ -94,9 +95,9 @@ export function Thinking({
   }, [activities, text, open]);
 
   return (
-    <section className="thinking" aria-label="What the agent is working through">
+    <section className={`thinking ${timeline.turn}`} aria-label="What the agent is working through">
       <div className="thinking__key">
-        <span className="thinking__phase">
+        <span className={timeline.phase}>
           <AsyncStatus as="span" live="polite">
             {stopStatusText(stopPresentation, status === 'stopping') ?? label}
           </AsyncStatus>
@@ -116,7 +117,7 @@ export function Thinking({
         {showElapsed ? (
           <>
             <span aria-hidden="true">·</span>
-            <span className="thinking__elapsed" aria-live="off">
+            <span className={`thinking__elapsed ${timeline.elapsed}`} aria-live="off">
               {elapsedTime(seconds * 1000)}
             </span>
           </>
@@ -133,7 +134,7 @@ export function Thinking({
         </button>
       </div>
       {open ? (
-        <div id={bodyId}>
+        <div id={bodyId} className={timeline.details}>
           {admittedStop?.delivered ? (
             <p className="message__delivery">
               The Stop request was delivered; the reply has not ended yet.

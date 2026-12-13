@@ -1,7 +1,7 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { useRetainedOutput, type RetainedOutputAccess } from './useRetainedOutput';
 import { useMemo, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import type { TaskAcceptance } from '@cma/client';
 import type { ApprovalDecision } from './controller';
 import type { ConversationState } from './conversation';
@@ -16,6 +16,7 @@ import { presentUserMessage } from './attachments';
 import { messageAuthor, type MessageUser } from './MessageIdentity';
 import { useMessageArrival } from './messageArrival';
 import { ActiveThinking } from './ActiveThinking';
+import timeline from './TurnLayout.module.css';
 import { MessageFooter } from './MessageFooter';
 import type { MessageFeedbackControls } from './useMessageFeedback';
 import { Button } from '../ui/Button';
@@ -137,7 +138,7 @@ export function MessageStream({
 
   return (
     <MessageResources media={mediaAccess} deliverables={deliveryAccess}>
-      <div className="message-stream" aria-live="polite" ref={streamRef}>
+      <Transcript historyOnly={historyOnly} streamRef={streamRef}>
         {!historyLoading &&
         items.length === 0 &&
         !optimisticMessages?.length &&
@@ -223,17 +224,6 @@ export function MessageStream({
             />
           ))}
         </div>
-        {historyOnly ? null : (
-          <ActiveThinking
-            conversation={conversation}
-            status={turnStatus(
-              conversation,
-              turnAvailability,
-              stopping || stopPresentation !== undefined,
-            )}
-            stopPresentation={stopPresentation}
-          />
-        )}
         {optimisticMessages?.map((message) => {
           const presentation = presentUserMessage(message.content);
           return (
@@ -282,11 +272,44 @@ export function MessageStream({
         ) : null}
         {children}
         <div ref={endRef} />
-      </div>
+      </Transcript>
+      {historyOnly ? null : (
+        <ActiveThinking
+          conversation={conversation}
+          status={turnStatus(
+            conversation,
+            turnAvailability,
+            stopping || stopPresentation !== undefined,
+          )}
+          stopPresentation={stopPresentation}
+        />
+      )}
       {!historyOnly && turnCompleted ? (
         <AsyncStatus as="span" className="sr-only" kind="complete" message="Turn completed." />
       ) : null}
     </MessageResources>
+  );
+}
+
+function Transcript({
+  historyOnly,
+  streamRef,
+  children,
+}: {
+  readonly historyOnly: boolean;
+  readonly streamRef: Ref<HTMLDivElement>;
+  readonly children: ReactNode;
+}) {
+  const messages = (
+    <div className="message-stream" aria-live="polite" ref={streamRef}>
+      {children}
+    </div>
+  );
+  // The retired view already owns the scrollport for its loading and error states.
+  return historyOnly ? (
+    messages
+  ) : (
+    <div className={`agent-surface__conversation ${timeline.history}`}>{messages}</div>
   );
 }
 

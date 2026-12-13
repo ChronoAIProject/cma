@@ -89,8 +89,17 @@ it.each([false, true])(
         /Interruption reply lost|response_control_conflict|Recover pending request/,
       ),
     ).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    });
+    await waitFor(() =>
+      expect(h.fetch.mock.calls.map(([url]) => String(url))).toContain(
+        '/api/v2/commands/cmd_interrupted_next',
+      ),
+    );
     await screen.findByText('Sent', { selector: '.message__delivery' });
+    expect(screen.getAllByText('Adjust the approach', { selector: 'p' })).toHaveLength(1);
+    expect(screen.queryByText(/Message status could not be confirmed/)).not.toBeInTheDocument();
     expect(
       screen.queryByText('Awaiting confirmation', { selector: '.message__delivery' }),
     ).not.toBeInTheDocument();

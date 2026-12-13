@@ -7,12 +7,13 @@ import { subscriptionService } from '../connections/client';
 import type { AgentResourceState } from './controller';
 import type { AgentSurfaceProps } from './AgentSurfaceProps';
 import { Composer } from './Composer';
-import { SessionSettings } from './SessionSettings';
+import { SessionSettings, useSettingsBeforeSend } from './SessionSettings';
 import { composerUsage } from './usage';
 import { settingsApplyBlock } from './settingsApplyBlock';
 import { modelCatalogReady } from './modelReadiness';
 import { useMessageFeedback } from './useMessageFeedback';
 import { OwnerMessageStream } from './OwnerMessageStream';
+import timeline from './TurnLayout.module.css';
 import { RunningCommandRows } from './ToolCallRows';
 import './Agent.css';
 import { OwnerAgentHeader } from './OwnerAgentHeader';
@@ -79,6 +80,7 @@ export function ActiveAgentSurface({
   onAgentAction,
 }: AgentSurfaceProps & { readonly lifecycleFeedback?: ReactNode }) {
   const [selectedMode, setSteeringMode] = useState<SteeringMode>('queue');
+  const { beforeSend, registerBeforeSend } = useSettingsBeforeSend();
   const surfaceRef = useComposerViewport();
   const state: AgentResourceState =
     controller.state.status === 'ready' && controller.state.detail.id !== agentId
@@ -191,6 +193,7 @@ export function ActiveAgentSurface({
   const settingsPending = controller.pending !== undefined || !controlReady;
   const submitMessage = messageSubmission({
     controller,
+    beforeSend,
     optimistic,
     connection,
     connections,
@@ -334,7 +337,7 @@ export function ActiveAgentSurface({
           {lifecycleFeedback}
         </div>
         <AgentHistoryRetry issue={historyRetry} />
-        <div className={`agent-surface__conversation ${styles.conversationScroll}`}>
+        <div className={`${timeline.viewport} ${styles.conversationViewport}`}>
           <OwnerMessageStream
             taskAcceptance={accessUncertain ? undefined : detail.taskAcceptance}
             onTaskDeliveryConfirmed={controller.refreshDetail}
@@ -418,9 +421,9 @@ export function ActiveAgentSurface({
             settings={
               ownerMismatch || (readOnly && !keepSettings)
                 ? undefined
-                : (statusSlot, beforeSend) => (
+                : (statusSlot) => (
                     <SessionSettings
-                      beforeSend={beforeSend}
+                      beforeSend={registerBeforeSend}
                       statusSlot={statusSlot}
                       usage={composerUsage(conversation)}
                       key={`settings:${viewerId}:${agentId}`}

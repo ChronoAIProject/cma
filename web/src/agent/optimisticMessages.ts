@@ -117,6 +117,9 @@ export function useOptimisticMessages(
       },
     ]);
     return {
+      discard() {
+        update((current) => current.filter((row) => row.id !== id));
+      },
       ordinaryInput() {
         // Only a conclusive inactive-target read can switch before submission.
         // Future receipt/recovery callbacks must now read the ordinary journal.
