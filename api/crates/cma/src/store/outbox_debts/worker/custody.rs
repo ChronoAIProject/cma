@@ -113,9 +113,13 @@ async fn stage(
     };
     let debt = candidate(&row)?;
     if matches!(debt.payload, DebtPayload::Invalid(_)) {
-        return Err(WriterError::Invalid(
-            "claimed debt changed before settlement",
-        ));
+        let reason = match debt.kind {
+            CompensationDebtKind::HomeStorageRelease => {
+                "claimed Home debt changed before settlement"
+            }
+            _ => "claimed credential debt changed before settlement",
+        };
+        return Err(WriterError::Invalid(reason));
     }
     let parents = database.collection::<Document>("sandboxes");
     if debt.kind == CompensationDebtKind::HomeStorageRelease {
