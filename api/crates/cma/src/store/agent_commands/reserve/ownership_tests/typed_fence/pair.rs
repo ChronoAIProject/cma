@@ -383,7 +383,11 @@ pub(super) async fn exercise_lost_interrupt_target() {
         Target::SettledSource,
     ] {
         let f = Fixture::new().await;
-        let (prior, control) = acknowledge_targeted_interrupt(&f.store).await;
+        let (prior, control) = if matches!(target, Target::Completed) {
+            dispatch_targeted_interrupt(&f.store).await
+        } else {
+            acknowledge_targeted_interrupt(&f.store).await
+        };
         let source_filter = doc! {"_id": control.binding.response_command_id.as_str()};
         let agent_filter = doc! {"_id": prior.id.as_str()};
         let budget_filter =

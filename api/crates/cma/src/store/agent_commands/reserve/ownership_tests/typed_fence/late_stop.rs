@@ -1,5 +1,8 @@
 use super::*;
 use crate::store::agent_commands::reconcile_park::FIELD;
+use layer2_core::sandbox::{
+    AgentLogEntry, AgentLogKind, AgentOperationDelivery, AgentOperationKind,
+};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires disposable failpoint Mongo"]
@@ -23,6 +26,9 @@ async fn replay(store: &MongoSandboxStore, checked: Option<bool>) {
     let id = &control.binding.command_id;
     let source_id = &control.binding.response_command_id;
     let pending = store.get_command(id).await.unwrap().unwrap();
+    if checked.is_none() {
+        assert_ordered_proof(store, &prior, &pending).await;
+    }
     let filter = doc! {"_id": id.as_str()};
     if let Some(checked) = checked {
         seed_predecessor_park(store, &pending, "stop_response_turn_changed").await;
@@ -83,4 +89,53 @@ async fn replay(store: &MongoSandboxStore, checked: Option<bool>) {
         store.reconcile_command(source_id).await.unwrap().status,
         AgentResponseStatus::Completed
     );
+}
+
+async fn assert_ordered_proof(
+    store: &MongoSandboxStore,
+    prior: &Agent,
+    pending: &AdmittedAgentCommand,
+) {
+    let agent = store.get_agent(&prior.id).await.unwrap().unwrap();
+    let dispatch = pending.work.dispatch.as_ref().unwrap();
+    let logs = store.agent_log(&prior.id, 0, 100).await.unwrap();
+    let proven = |entries: &[AgentLogEntry]| {
+        let mut evidence = CommandEvidence::new(pending).unwrap();
+        for entry in entries {
+            evidence.observe(entry).unwrap();
+        }
+        evidence
+            .verified_missed_interrupt(pending, &agent)
+            .is_some()
+    };
+    assert!(proven(&logs));
+    let write = prior.conversation.last_seq as usize - 1;
+    let end = write + 1;
+    let mut late = logs.clone();
+    late[write].kind = logs[end].kind.clone();
+    late[end].kind = logs[write].kind.clone();
+    assert!(!proven(&late));
+    for (operation_sequence, state) in [
+        (
+            dispatch.operation_sequence + 1,
+            AgentOperationDelivery::WriteConfirmed,
+        ),
+        (
+            dispatch.operation_sequence,
+            AgentOperationDelivery::ExecutionObserved,
+        ),
+    ] {
+        let mut wrong = logs.clone();
+        wrong[write].kind = AgentLogKind::OperationDeliveryChanged {
+            operation_sequence,
+            operation: AgentOperationKind::Interrupt,
+            state,
+        };
+        assert!(!proven(&wrong));
+    }
+    let mut other_turn = logs;
+    other_turn[end].kind = AgentLogKind::TurnCompleted {
+        turn_sequence: dispatch.turn_sequence + 1,
+    };
+    assert!(!proven(&other_turn));
 }

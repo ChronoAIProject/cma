@@ -18,6 +18,7 @@ mod apply;
 pub(super) use apply::binding;
 mod fences;
 mod publication;
+pub(super) use publication::recover_missed_interrupt;
 pub(in crate::store) use publication::settle_published_interrupt;
 mod settlement;
 #[cfg(test)]

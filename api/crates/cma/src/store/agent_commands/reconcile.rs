@@ -240,6 +240,16 @@ pub(super) async fn apply_observed(
         }
         Err(EvidenceError::Apply(error)) => return Err(error),
     };
+    if cancel.is_some() {
+        if let Some(cutoff) = evidence.verified_missed_interrupt(&command, &agent) {
+            if let Some(settled) =
+                targeted_control::recover_missed_interrupt(store, &agent, cutoff, &command, session)
+                    .await?
+            {
+                return Ok((settled, Outcome::Settled));
+            }
+        }
+    }
     let source_deferred = evidence.has_source_deferred();
     let retry_proof = if source_deferred {
         // The ledger fold can run anywhere. Only this branch writes the Agent,
@@ -319,8 +329,7 @@ pub(super) async fn apply_observed(
             });
     if let Some(original) = recheck_target_loss.filter(|_| !definitive_failure) {
         let outcome = if reconcile_park::unchecked_predecessor_park(&document) {
-            reconcile_park::confirm_stop_response_failure_checked(store, &document, session)
-                .await?;
+            reconcile_park::confirm_stop_response_checked(store, &document, session).await?;
             Outcome::Unchanged
         } else {
             Outcome::Blocked(

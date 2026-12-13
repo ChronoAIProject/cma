@@ -30,6 +30,7 @@ pub struct CommandEvidence {
     prewrite_marker: Option<(u64, String)>,
     deferred_expected: Option<String>,
     deferred: Option<(u64, String)>,
+    missed_interrupt: Option<Box<AgentLogEntry>>,
     sealed: bool,
 }
 
@@ -75,6 +76,7 @@ impl CommandEvidence {
                 )
             }),
             deferred: None,
+            missed_interrupt: None,
             prewrite_marker: None,
             dispatch,
             trigger_first: command.receipt.envelope.is_first_message(),
@@ -153,6 +155,8 @@ impl CommandEvidence {
                 if *operation != self.kind {
                     return Err(CommandLedgerError::Corrupt);
                 }
+                // Match the certified reader, which uses the last delivery.
+                self.missed_interrupt = None;
                 self.delivery(*state, &entry.appended_at)?;
                 if *state == AgentOperationDelivery::PreWriteFailed {
                     self.prewrite_marker = Some((entry.seq, entry.appended_at.clone()));
@@ -162,6 +166,14 @@ impl CommandEvidence {
                 if self.message && *turn_sequence == self.dispatch.turn_sequence =>
             {
                 self.finish(AgentResponseStatus::Completed, None)?;
+            }
+            AgentLogKind::TurnCompleted { turn_sequence }
+                if self.kind == crate::sandbox::AgentOperationKind::Interrupt
+                    && *turn_sequence == self.dispatch.turn_sequence
+                    && self.turn == Some(*turn_sequence)
+                    && self.delivery == AgentOperationDelivery::WriteConfirmed =>
+            {
+                self.missed_interrupt = Some(Box::new(entry.clone()));
             }
             AgentLogKind::TurnInterrupted { turn_sequence }
                 if self.message && *turn_sequence == self.dispatch.turn_sequence =>
@@ -353,6 +365,20 @@ impl CommandEvidence {
     ) -> Result<bool, CommandLedgerError> {
         self.apply_with_continuation_retry(command, lane, agent, false)
     }
+    /// A normal end after this exact write can close a scoped Stop as failed.
+    /// Never infer it from a write that arrived after the turn had ended.
+    pub fn verified_missed_interrupt(
+        &self,
+        command: &AdmittedAgentCommand,
+        agent: &Agent,
+    ) -> Option<&AgentLogEntry> {
+        let end = self.missed_interrupt.as_deref()?;
+        (self.delivery == AgentOperationDelivery::WriteConfirmed
+            && agent.conversation.active_turn != Some(self.dispatch.turn_sequence)
+            && self.verified_status(command, agent) == Ok(AgentResponseStatus::Completed))
+        .then_some(end)
+    }
+
     /// A targeted Stop retains its claim until the output publisher settles its cutoff.
     /// Transport success alone cannot advance the receipt or release the lane.
     pub fn apply_pending_interrupt(
