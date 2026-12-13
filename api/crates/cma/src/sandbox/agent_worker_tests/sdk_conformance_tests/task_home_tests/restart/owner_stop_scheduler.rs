@@ -147,6 +147,7 @@ pub(super) async fn exercise(
     budget.assert_settled_once(&harness.store).await;
     let routing = fixture_routing(&coordinator.instance_id);
     fail_first_publication(database, harness, &pending, admitted, fault, &routing).await;
+    runtime_boundary.assert_stopped(&harness.runtime, sandbox, working);
     budget.assert_settled_once(&harness.store).await;
 
     let maintenance_owner = coordinator.clone();
@@ -243,6 +244,14 @@ pub(super) async fn exercise(
     maintenance.abort();
     assert!(maintenance.await.unwrap_err().is_cancelled());
     budget.assert_settled_once(&harness.store).await;
+
+    let stops = runtime_boundary.stop_receipts.lock().unwrap();
+    let (first, replays) = stops.split_first().unwrap();
+    let expected_replays = match fault {
+        Fault::OwnershipConflict => std::slice::from_ref(first),
+        Fault::LostCommitReply => &[],
+    };
+    assert_eq!(replays, expected_replays);
 }
 
 fn fixture_routing(member: &str) -> DispatchRouting {

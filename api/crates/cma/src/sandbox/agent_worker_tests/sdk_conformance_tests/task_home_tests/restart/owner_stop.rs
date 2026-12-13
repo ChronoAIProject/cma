@@ -222,10 +222,16 @@ async fn exercise_owner_stop_restart(
             fault,
         )
         .await;
-        runtime_boundary.assert_stopped(&harness.runtime, &sandbox, &working);
         runtime_boundary.assert_restarted(&harness.runtime, &sandbox, &working, &worktree.path);
         // Confirm the durable interruption is published once after scheduler recovery.
         let history = store.agent_log(&agent.id, 0, 100).await.unwrap();
+        assert_eq!(
+            history
+                .iter()
+                .filter(|row| matches!(row.kind, AgentLogKind::Stopped { .. }))
+                .count(),
+            1,
+        );
         assert_eq!(
             history.iter().filter(|row| matches!(
                 row.kind, AgentLogKind::TurnInterrupted { turn_sequence, .. } if turn_sequence == turn

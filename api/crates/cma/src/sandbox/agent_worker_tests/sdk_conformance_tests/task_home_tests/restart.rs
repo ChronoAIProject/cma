@@ -23,6 +23,7 @@ struct RuntimeBoundary {
     restarted_sessions: Arc<Mutex<Vec<RestartedSession>>>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
 struct ObservedStop {
     runtime: RuntimeHandle,
     receipt: DurableAgentControlReceipt,
