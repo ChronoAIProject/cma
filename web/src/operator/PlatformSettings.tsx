@@ -31,6 +31,7 @@ import { SpendStatus } from './SpendStatus';
 import { budgetChanged, spendBudget } from './spendBudget';
 import { updateSpendErrors, validateSpendBudget, type SpendErrors } from './spendValidation';
 import { SettingCard, SettingsOverview } from './SettingCard';
+import { RuntimeCapacity } from './RuntimeCapacity';
 import { isStoredSetting, settingsSections, showsSettingsItem } from './settingsSections';
 import type { SettingsItemId, SettingsSection } from './settingsSections';
 import {
@@ -139,7 +140,7 @@ function SettingsEditor({
   const authority = useContext(QueryIdentity);
   const reads = useOperatorReadActions(client);
   const [availability, setAvailability] = useState<
-    SpendAvailability & Pick<StoredPlatformSettings, 'concurrency_defaults'>
+    SpendAvailability & Pick<StoredPlatformSettings, 'concurrency_defaults' | 'runtime_capacity'>
   >(initial);
   const { owner_day_timezones: ownerDayTimezones, concurrency_defaults: defaults } = availability;
   const form = useForm<{ settings: Settings }>({
@@ -413,6 +414,9 @@ function SettingsEditor({
         ) : null}
       </Presence>
       <div className="operator-setting-cards">
+        {!item && visible('ordinary_relay_requests') && availability.runtime_capacity && (
+          <RuntimeCapacity capacity={availability.runtime_capacity} />
+        )}
         {inventory.map((setting) => {
           const editor = spend[setting.id] ?? editors[setting.id];
           return (

@@ -92,9 +92,8 @@ for (const theme of ['light', 'dark']) {
           await page.keyboard.press('Escape');
           await expect(card).toHaveCount(0);
           await expect(chip).toHaveText(`${selected.label} High`);
-          await apply.click();
-          await expect(chip).toHaveText(`${selected.label} High`);
-          expect(updates).toEqual([{ ...originalSettings, model: selected.id }]);
+          await expect(apply).toHaveCount(0);
+          await expect.poll(() => updates).toEqual([{ ...originalSettings, model: selected.id }]);
           expect(fixture.writes).toEqual([]);
           await expect(chip).toHaveAttribute('aria-expanded', 'false');
 

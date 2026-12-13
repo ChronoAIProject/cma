@@ -1,5 +1,6 @@
 import { ApiError, type V2CommandStatus } from '@cma/client';
 import type { AgentV2Session } from './client';
+import { createIdentityHandoff } from './identityGate';
 import type { QueuedInputRow } from './queuedInputsStatus';
 import {
   commandOutcome,
@@ -206,6 +207,7 @@ export class QueuedCommandTracker {
       }
     }
     const discoveryAfter = Math.max(this.discoveryRetryAt, this.discoveryPollAt);
+    let discoveryProof: (() => boolean) | undefined;
     if (Date.now() >= discoveryAfter) {
       const generation = this.generation;
       const refreshRevision = this.refreshRevision;
@@ -215,6 +217,7 @@ export class QueuedCommandTracker {
           signal,
         });
         await this.session.authorize(signal);
+        discoveryProof = createIdentityHandoff();
         signal.throwIfAborted();
         if (generation === this.generation) {
           // Validate all identities before changing any queue membership.
@@ -270,6 +273,7 @@ export class QueuedCommandTracker {
         if (refreshRevision === this.refreshRevision)
           this.discoveryPollAt = idle ? 0 : this.discoveryNext;
       } catch (error) {
+        discoveryProof = undefined;
         if (signal.aborted || identityChanged(error)) throw error;
         if (error instanceof ApiError && error.status === 404) {
           this.discoveryRetryAt = Date.now() + 2000;
@@ -287,7 +291,7 @@ export class QueuedCommandTracker {
       this.discoveryNext = Math.min(this.discoveryNext, discoveryAfter);
     }
     this.remember();
-    await this.reconcile(signal, identityChanged, removals, resolved, isCurrent);
+    await this.reconcile(signal, identityChanged, removals, resolved, isCurrent, discoveryProof);
     signal.throwIfAborted();
     return this.schedule(removals);
   }
@@ -314,6 +318,7 @@ export class QueuedCommandTracker {
     removals: readonly PendingRemoval[],
     resolved: ((responseId: string) => void) | undefined,
     isCurrent: () => boolean,
+    discoveryProof?: () => boolean,
   ) {
     const entries = [...this.known.values()];
     const batch: KnownCommand[] = [];
@@ -323,14 +328,22 @@ export class QueuedCommandTracker {
       if (this.needsRead(entry, removals) && entry.due <= Date.now()) batch.push(entry);
     }
     let index = 0;
+    // Both workers start synchronously as one read batch. Later reads can
+    // only follow the same worker's own successful post-read identity check.
+    const firstBatch = batch.length > 0 && discoveryProof?.();
     const worker = async () => {
+      let admitted = firstBatch;
       while (index < batch.length && Date.now() >= this.throttleUntil) {
         const entry = batch[index++]!;
         const revision = entry.revision;
         try {
-          await this.session.authorize(signal);
+          if (!admitted) await this.session.authorize(signal);
+          admitted = false;
+          signal.throwIfAborted();
+          this.session.journal.read();
           const status = await this.session.responses.readCommand(entry.commandId, { signal });
           await this.session.authorize(signal);
+          const nextRead = createIdentityHandoff();
           if (!isCurrent()) return;
           if (entry.revision !== revision || entry.mutating) continue;
           entry.responseId = this.validate(entry, status);
@@ -353,6 +366,7 @@ export class QueuedCommandTracker {
             !removals.some((intent) => intent.commandId === entry.commandId)
               ? Infinity
               : Date.now() + 10000;
+          admitted = index < batch.length && removals.length === 0 && nextRead();
         } catch (error) {
           if (signal.aborted || identityChanged(error)) throw error;
           if (entry.revision !== revision || entry.mutating) continue;

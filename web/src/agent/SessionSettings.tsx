@@ -184,7 +184,11 @@ function SessionSettingsForm({
   const [sendIssue, setSendIssue] = useState<'expired' | 'changed'>();
   const requestedModel = draft?.model;
   const requestedEffort = draft?.reasoning_effort;
-  const savingChoice = !busy && runtimeReady && (choice !== undefined || pending || editor.pending);
+  // History can still be loading when an idle Agent accepts its first message.
+  // Only a startup or an active turn intentionally uses the previous settings.
+  const sendUsesChoice = applyBlockedBy !== 'turn' && applyBlockedBy !== 'startup';
+  const savingChoice =
+    sendUsesChoice && runtimeReady && (choice !== undefined || pending || editor.pending);
   useLayoutEffect(() => {
     if (!beforeSend) return;
     const refused = !active || !runtimeReady || !!error || (!!modelsError && modelChangeUnverified);
@@ -213,7 +217,7 @@ function SessionSettingsForm({
             };
           }),
       );
-    } else if (!busy && unconfirmed) {
+    } else if (sendUsesChoice && unconfirmed) {
       beforeSend(() => Promise.resolve(false));
     } else if (sendIssue === 'changed') {
       beforeSend(() => {
@@ -239,6 +243,7 @@ function SessionSettingsForm({
     saved,
     savingChoice,
     sendIssue,
+    sendUsesChoice,
   ]);
   useLayoutEffect(() => () => waitingSend.current?.(), []);
   const update = async () => {
@@ -360,7 +365,7 @@ function SessionSettingsForm({
           <ModelEffortPicker
             open={modelOpen}
             onOpenChange={setModelOpen}
-            value={busy && !modelOpen ? saved : draft}
+            value={!sendUsesChoice && !modelOpen ? saved : draft}
             saved={saved}
             models={models}
             modelsLoading={modelsLoading}
