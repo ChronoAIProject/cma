@@ -259,6 +259,8 @@ async fn lost_allocation_response_restarts_with_the_same_disk_before_install_or_
     assert!(fixture.harness.actions.snapshot().is_empty());
     let disk = fixture.homes.inventory().await.unwrap().pop().unwrap();
 
+    assert_eq!(fixture.homes.prepare_calls.load(Ordering::SeqCst), 1);
+
     // Each create call constructs a fresh worker on the persisted operation.
     let receipt = fixture.create(&fixture.claim).await.unwrap();
     let active = fixture.publish(&fixture.claim, receipt).await;
@@ -267,7 +269,11 @@ async fn lost_allocation_response_restarts_with_the_same_disk_before_install_or_
         active.lifecycle.home.unwrap().attachment(),
         Some(disk.clone())
     );
-    assert_eq!(fixture.homes.prepare_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        fixture.homes.prepare_calls.load(Ordering::SeqCst),
+        1,
+        "recovery must only observe the original disk"
+    );
     assert_eq!(fixture.homes.inventory().await.unwrap(), [disk]);
     let snapshot = fixture
         .harness
