@@ -78,7 +78,7 @@ async fn exercise_owner_stop_restart(
     })
     .unwrap();
     let name = format!("cma_owner_stop_restart_{}", uuid::Uuid::new_v4().simple());
-    let mut options = mongodb::options::ClientOptions::parse(uri).await.unwrap();
+    let mut options = mongodb::options::ClientOptions::parse(&uri).await.unwrap();
     options.app_name = Some(name.clone());
     let causal_stop_read = Arc::new(AtomicBool::new(false));
     if matches!(scheduler_fault, Some(scheduler::Fault::LostCommitReply)) {
@@ -116,7 +116,14 @@ async fn exercise_owner_stop_restart(
             .await
             .unwrap(),
     );
-    let coordinator = scheduler::register(&store, "stop-worker").await;
+    let coordinator = if matches!(scheduler_fault, Some(scheduler::Fault::LostCommitReply)) {
+        // Confine lost commit replies to the Stop writer. Releasing ownership
+        // after the causal read is a separate transaction on the same database.
+        let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
+        scheduler::register(&store.with_isolated_client(&client), "stop-worker").await
+    } else {
+        scheduler::register(&store, "stop-worker").await
+    };
     let mut maintenance = tokio::task::JoinSet::new();
     // The peer case starts its heartbeat after the targeted transaction failpoint is disarmed.
     if scheduler_fault.is_none() {
