@@ -208,9 +208,13 @@ impl OwnershipStore for DelayedStore {
             self.record("held batch returned");
             return result;
         }
-        let mut leases = Vec::new();
+        // One store call renews the full batch, including at maximum capacity.
+        tokio::time::sleep(self.delay).await;
+        self.record("batch");
+        let mut leases = Vec::with_capacity(tokens.len());
         for token in tokens {
-            leases.push(self.renew(token).await?);
+            self.record(token.agent_id.as_str());
+            leases.push(self.inner.renew(token).await?);
         }
         Ok(RenewalBatch::Committed(leases))
     }
@@ -288,7 +292,14 @@ async fn heartbeat_observation_requires_the_renewed_member() {
 async fn stalled_housekeeping_does_not_delay_member_or_owner_renewals_at_capacity() {
     for count in [1, 10, 50, DEFAULT_MAX_OWNED_AGENTS] {
         let store = DelayedStore::new(Duration::from_millis(25));
-        let coordinator = coordinator(store.clone()).await;
+        let coordinator = OwnershipCoordinator::prepare_with_policy_options(
+            store.clone(),
+            test_member(),
+            false,
+            MaintenancePolicy::Legacy,
+            true,
+        );
+        coordinator.activate().await.unwrap();
         let mut owners = Vec::new();
         for index in 0..count {
             owners.push(
@@ -317,7 +328,10 @@ async fn stalled_housekeeping_does_not_delay_member_or_owner_renewals_at_capacit
         assert!(owners.iter().all(|owner| owner.is_current()));
         let max_gap = {
             let calls = store.calls.lock().unwrap();
-            assert_eq!(calls.len(), count as usize + 1);
+            assert_eq!(calls.len(), count as usize + 2);
+            for owner in &owners {
+                assert_eq!(calls[owner.token.agent_id.as_str()], calls["batch"]);
+            }
             let mut max_gap = Duration::ZERO;
             for samples in calls.values() {
                 assert!(samples.len() >= 9);
