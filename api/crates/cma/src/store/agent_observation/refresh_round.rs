@@ -1,82 +1,42 @@
 use super::*;
-use crate::store::{
-    agent_ownership::admission::{admit_session, AdmittedOpenError},
-    contention::backoff,
-    member_write_diagnostics::{driver_code, MemberWrite},
-    transaction_terminal::with_member_permit,
-};
-use mongodb::options::ReturnDocument;
-use tokio::time::timeout_at;
+use mongodb::options::{ReadConcern, ReadPreference};
+use std::sync::atomic::{AtomicI64, Ordering};
 
 impl MongoAgentObservation {
-    /// Allocate the next monotonic refresh round on this replica's member row.
-    /// Routes through member write admission when enabled and retries confirmed
-    /// WriteConflict (112) aborts within the caller's deadline.
     pub(super) async fn allocate_refresh_round(
         &self,
         deadline: Instant,
     ) -> Result<i64, AgentReadError> {
-        let member = &self.coordinator.instance_id;
-        let ownership = self.source.agent_ownership.as_deref();
-        let filter = doc! {
-            "_id": member, "draining": false, "protocol": i64::from(PROTOCOL_VERSION),
-            "$expr": {"$gt": ["$expires_at", "$$NOW"]},
-        };
-        let update = doc! {"$inc": {"observation_refresh_round": 1_i64}};
-        let mut attempt = 0usize;
-        loop {
-            if timeout_at(deadline, backoff(attempt)).await.is_err() || Instant::now() >= deadline {
-                return Err(unavailable("observation refresh round timed out"));
-            }
-            let (mut session, admission) = admit_session(
-                &self.source.client,
-                ownership,
-                Some(member.as_str()),
-                deadline,
-                "observation_refresh",
-            )
-            .await
-            .map_err(|error| match error {
-                AdmittedOpenError::Timeout => {
-                    unavailable("observation member write admission timed out")
-                }
-                AdmittedOpenError::Driver(error) => unavailable(error),
-            })?;
-            let result = with_member_permit(admission, async {
-                let trace = MemberWrite::start(
-                    "observation_refresh",
-                    member,
-                    None,
-                    None,
-                    Some(session.id()),
-                );
-                trace
-                    .observe_match(
-                        self.members
-                            .find_one_and_update(filter.clone(), update.clone())
-                            .return_document(ReturnDocument::After)
-                            .session(&mut session),
-                        |row| u64::from(row.is_some()),
-                    )
-                    .await
-            })
-            .await;
-            match result {
-                Ok(row) => {
-                    return row
-                        .ok_or_else(|| unavailable("observation member has expired"))?
-                        .get_i64("observation_refresh_round")
-                        .map_err(unavailable);
-                }
-                Err(error) if driver_code(&error) == Some(112) => {
-                    tracing::debug!(
-                        attempt,
-                        "Retryable observation refresh round hit MongoDB WriteConflict (112)"
-                    );
-                    attempt += 1;
-                }
-                Err(error) => return Err(unavailable(error)),
-            }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.as_millis() == 0 {
+            return Err(unavailable("observation refresh round timed out"));
         }
+        // Registration is single-use. All handles for this process share one
+        // sequence, including delayed reads crossing a handle replacement.
+        static NEXT: AtomicI64 = AtomicI64::new(1);
+        let round = NEXT
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+            .map_err(|_| unavailable("observation refresh round exhausted"))?;
+        // Observe completed drains on the primary without queuing a write
+        // against the same member document as the heartbeat.
+        let read = self
+            .members
+            .find_one(doc! {
+                "_id": &self.coordinator.instance_id,
+                "draining": false,
+                "protocol": i64::from(PROTOCOL_VERSION),
+                "expires_at": {"$type": "date"},
+                "$expr": {"$gt": ["$expires_at", "$$NOW"]},
+            })
+            .projection(doc! {"_id": 1})
+            .selection_criteria(ReadPreference::Primary.into())
+            .read_concern(ReadConcern::linearizable())
+            .max_time(remaining);
+        tokio::time::timeout_at(deadline, async { read.await })
+            .await
+            .map_err(|_| unavailable("observation refresh round timed out"))?
+            .map_err(unavailable)?
+            .ok_or_else(|| unavailable("observation member has expired"))?;
+        Ok(round)
     }
 }

@@ -18,6 +18,7 @@ async fn observation_rounds_do_not_contend_with_member_writes() {
     let second = MongoAgentObservation::open(first.source.clone(), first.coordinator.clone())
         .await
         .unwrap();
+    assert!(second.allocate_refresh_round(Instant::now()).await.is_err());
     let deadline = || Instant::now() + Duration::from_secs(2);
     let (one, two) = tokio::join!(
         first.allocate_refresh_round(deadline()),
@@ -29,7 +30,8 @@ async fn observation_rounds_do_not_contend_with_member_writes() {
     assert!(one > 0 && two > 0 && later > one.max(two));
     assert_eq!(read_member().await.unwrap().unwrap(), before);
     for change in [
-        doc! {"draining": true},
+        doc! {"protocol": i64::from(PROTOCOL_VERSION) + 1},
+        doc! {"protocol": i64::from(PROTOCOL_VERSION), "draining": true},
         doc! {"draining": false, "expires_at": mongodb::bson::DateTime::from_millis(0)},
     ] {
         first
