@@ -565,9 +565,10 @@ for (const action of ['button', 'Escape'] as const) {
       });
       await expect(terminal).toHaveCount(0);
       fixture.append({ type: 'turn_cancelled', turn_sequence: 1 });
-      await expect(terminal).toHaveClass('sr-only');
+      await expect(field).toBeEditable();
       await expect(page.getByText(/Review the conversation before sending/)).toHaveCount(0);
       await expect(page.getByRole('button', { name: /Stop.*response/ })).toHaveCount(0);
+      await expect(terminal).toHaveCount(0);
       await page.reload();
       await expect(field).toBeVisible();
       await field.press('Escape');

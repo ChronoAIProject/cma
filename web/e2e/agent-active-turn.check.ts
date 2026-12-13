@@ -138,8 +138,8 @@ test('LOCAL confirmed Stop keeps the same turn active until durable cancellation
     await expect(answer.getByRole('group', { name: 'Message actions' })).toHaveCount(0);
 
     fixture.append({ type: 'turn_cancelled', turn_sequence: 1 });
-    await expect(interrupted).toContainText('Response interrupted');
-    await expect(interrupted).toHaveClass('sr-only');
+    await expect(progress).toHaveCount(0);
+    await expect(interrupted).toHaveCount(0);
     await expect(answer.getByRole('button', { name: 'Copy content' })).toBeEnabled();
     await expect(answer.getByRole('button', { name: 'Helpful' })).toBeDisabled();
     const next = fixture.items.length + 1;

@@ -7,7 +7,9 @@ export function renderWatchingCancellations(ui: ReactElement, flashes: string[],
     <Profiler
       id={phase}
       onRender={() => {
-        for (const notice of screen.queryAllByText(/\bcancell?ed\b/i)) {
+        for (const notice of screen.queryAllByText(
+          /\bcancell?ed\b|response interrupted|work was interrupted/i,
+        )) {
           flashes.push(phase + ': ' + notice.textContent);
         }
       }}

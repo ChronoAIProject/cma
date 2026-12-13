@@ -150,11 +150,8 @@ it.each([1, 3])(
     expect(status('Stopping…')).toHaveLength(1);
     expect(screen.queryByRole('button', { name: 'Try stopping again' })).not.toBeInTheDocument();
     await act(async () => h.durable(turn + 1, { type: 'turn_cancelled', turn_sequence: turn }));
-    expect(
-      screen
-        .getAllByRole('status')
-        .filter((row) => row.textContent?.includes('Response interrupted')),
-    ).toHaveLength(1);
+    expect(status('Stopping…')).toHaveLength(0);
+    expect(screen.queryByText(/Response interrupted/)).not.toBeInTheDocument();
     expect(status(ended)).toHaveLength(0);
     expect(h.control).toHaveBeenCalledTimes(2);
     view.unmount();

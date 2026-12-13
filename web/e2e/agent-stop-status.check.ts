@@ -168,7 +168,8 @@ for (const viewportWidth of [390, 1600]) {
         await expect(ended).toHaveCount(0);
         await expect(statuses.filter({ hasText: /^Stopping…$/ })).toHaveCount(1);
         fixture.append({ type: 'turn_cancelled', turn_sequence: 3 });
-        await expect(statuses.filter({ hasText: /Response interrupted/ })).toHaveClass('sr-only');
+        await expect(statuses.filter({ hasText: /^Stopping…$/ })).toHaveCount(0);
+        await expect(page.getByText(/Response interrupted/)).toHaveCount(0);
         await expect(recover).toHaveCount(0);
         expect(posts).toHaveLength(3);
         expect(fixture.writes).toHaveLength(0);
@@ -287,9 +288,8 @@ test('LOCAL a follow-up Stop recovers busy on its original request and both tabs
     await expect(checkStatus(second)).toHaveCount(0);
     fixture.append({ type: 'turn_cancelled', turn_sequence: 3 });
     for (const tab of [page, second]) {
-      await expect(tab.getByRole('status').filter({ hasText: /Response interrupted/ })).toHaveClass(
-        'sr-only',
-      );
+      await expect(tab.getByRole('button', { name: /Stop.*response/ })).toHaveCount(0);
+      await expect(tab.getByText(/Response interrupted/)).toHaveCount(0);
       await expect(waitingNotice(tab)).toHaveCount(0);
     }
     expect(posts).toHaveLength(2);
