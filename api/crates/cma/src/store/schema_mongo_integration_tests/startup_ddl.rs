@@ -26,6 +26,8 @@ async fn startup_warning_uses_only_fixed_fields_and_excludes_parent_payloads() {
         .with_ansi(false)
         .with_writer(move || writer.clone())
         .finish();
+    // Include the capture subscriber when another test first registers a shared callsite.
+    let _other_dispatch = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     let _subscriber = tracing::subscriber::set_default(subscriber);
     let mut observer = StartupObserver::new(StartupSchemaMode::Observe);
     let span = tracing::info_span!(
