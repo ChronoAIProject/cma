@@ -27,6 +27,10 @@ pub(super) struct ColdHomeFixture {
 
 impl ColdHomeFixture {
     pub(super) async fn new(commands: Vec<String>) -> Self {
+        Self::with_dispatch(commands, false).await
+    }
+
+    pub(super) async fn with_dispatch(commands: Vec<String>, journaled: bool) -> Self {
         let (client, name, store) =
             crate::store::sandbox_maintenance::mongo_integration_tests::database().await;
         let database = client.database(&name);
@@ -77,7 +81,12 @@ impl ColdHomeFixture {
         // The in-memory provider has no cluster router. Persist the routing
         // fixture under the real Create lease before exercising storage.
         assert_eq!(
-            store.begin_cold_create_allocation(&claim).await.unwrap(),
+            if journaled {
+                store.begin_journaled_cold_create_allocation(&claim).await
+            } else {
+                store.begin_cold_create_allocation(&claim).await
+            }
+            .unwrap(),
             cma_am_mongo_primitives::guarded::TransitionOutcome::Applied
         );
         let mut parent = store.read_executing_create(&claim).await.unwrap().unwrap();

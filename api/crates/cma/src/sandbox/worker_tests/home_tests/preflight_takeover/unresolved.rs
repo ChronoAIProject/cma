@@ -64,17 +64,28 @@ async fn hold_original_mint(
 #[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 fn unresolved_mint_and_outstanding_home_post_settle_after_takeover() {
-    crate::dependency_test_support::on_test_stack(|| async {
-        tokio::time::timeout(Duration::from_secs(45), exercise())
+    run(false)
+}
+
+#[test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+fn journaled_create_retains_the_original_home_reply_after_failed_publication() {
+    run(true)
+}
+
+fn run(journaled: bool) {
+    crate::dependency_test_support::on_test_stack(move || async move {
+        tokio::time::timeout(Duration::from_secs(45), exercise(journaled))
             .await
             .expect("the original Create and its debts must settle");
     });
 }
 
-async fn exercise() {
+async fn exercise(journaled: bool) {
     let api = Arc::new(PvcApi::default());
     api.hold_post.store(true, Ordering::SeqCst);
-    let (mut fixture, server) = with_provider(api.clone()).await;
+    api.hold_reply.store(journaled, Ordering::SeqCst);
+    let (mut fixture, server) = provider_fixture(api.clone(), journaled).await;
     let mut peer = Peer::start().await;
     let issuer = Arc::new(KeyIssuer::new(
         reqwest::Client::new(),
@@ -114,26 +125,28 @@ async fn exercise() {
         store.owner_capacity(&parent.owner).await.unwrap().counts,
         [(SandboxStatus::Provisioning, 1)]
     );
+    assert!(
+        !store
+            .confirm_undispatched_create_rollback(&ctx)
+            .await
+            .unwrap(),
+        "a reserved Home POST alone cannot release quota"
+    );
     // Release the one PVC POST. Keep the original credential unresolved through rollback.
     api.release.notify_one();
     let rows = fixture.database.collection::<Document>("sandboxes");
     let id = doc! {"_id": parent.id.as_str()};
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            let row = rows
-                .find_one(id.clone())
-                .projection(doc! {"op_create_home_ack":1})
-                .await
-                .unwrap()
-                .unwrap();
-            if row.contains_key("op_create_home_ack") {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("the superseded Create must retain its original PVC acknowledgement");
+    if journaled {
+        api.reply_held.notified().await;
+        assert!(!rows
+            .find_one(id.clone())
+            .await
+            .unwrap()
+            .unwrap()
+            .contains_key("op_create_home_ack"));
+    } else {
+        await_ack(&rows, &id).await;
+    }
     assert_eq!(
         api.disk.lock().unwrap().as_ref().unwrap()["metadata"]["uid"],
         "original-pvc"
@@ -144,6 +157,9 @@ async fn exercise() {
             .expect("the original Create must establish compute finality after its late PVC acknowledgement");
         worker.capture_create_rollback(store, &ctx, proof).await.unwrap().expect("the original Home must be captured for release")
     }).await;
+    if !journaled {
+        assert_ambiguous_and_bound_refused(&rows, &id, store, &ctx).await;
+    }
     let at = layer2_core::now_rfc3339();
     for expected in [Confirmed::Applied(()), Confirmed::Replayed(())] {
         assert_eq!(
@@ -207,9 +223,32 @@ async fn exercise() {
                 result.expect("the original issuer must retire its mint")
             }
             DebtPayload::Home(_) | DebtPayload::HomeGroup(_) => {
-                settle_claimed_home(&home_release, &debt, &claim, &|| true)
+                if journaled {
+                    assert!(matches!(
+                        settle_claimed_home(&home_release, &debt, &claim, &|| true).await,
+                        Err(crate::outbox::home::HomeReleaseFailure::Retry(_))
+                    ));
+                    assert_eq!(api.deletes.load(Ordering::SeqCst), 0);
+                    api.release_reply.notify_one();
+                    await_ack(&rows, &id).await;
+                }
+                api.disk.lock().unwrap().as_mut().unwrap()["metadata"]["uid"] =
+                    "replacement-pvc".into();
+                assert!(matches!(
+                    settle_claimed_home(&home_release, &debt, &claim, &|| true).await,
+                    Err(crate::outbox::home::HomeReleaseFailure::Retry(_))
+                ));
+                assert_eq!(api.deletes.load(Ordering::SeqCst), 0);
+                api.disk.lock().unwrap().as_mut().unwrap()["metadata"]["uid"] =
+                    "original-pvc".into();
+                let released = settle_claimed_home(&home_release, &debt, &claim, &|| true)
                     .await
-                    .expect("the original ordinary PVC must be released")
+                    .expect("the original ordinary PVC must be released");
+                let replay = settle_claimed_home(&home_release, &debt, &claim, &|| true)
+                    .await
+                    .expect("the retained DELETE receipt must confirm absence again");
+                assert_eq!(released, replay);
+                released
             }
             _ => panic!("unexpected rollback debt"),
         };
@@ -227,6 +266,12 @@ async fn exercise() {
         "issuer retirement fences the outstanding mint"
     );
     assert!(original.await.unwrap().is_err());
+    assert!(fixture
+        .adapter
+        .runtime_inventory()
+        .await
+        .unwrap()
+        .is_empty());
     assert_eq!(peer.count_route("POST", "/api/v1/api-keys"), 1);
     assert!(fixture.custody.get(&parent.id, 1).await.unwrap().is_none());
     assert_eq!(api.sends.load(Ordering::SeqCst), 1);
@@ -250,4 +295,72 @@ async fn exercise() {
     );
     server.abort();
     fixture.database.drop().await.unwrap();
+}
+
+async fn await_ack(rows: &mongodb::Collection<Document>, id: &Document) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let row = rows
+                .find_one(id.clone())
+                .projection(doc! {"op_create_home_ack":1})
+                .await
+                .unwrap()
+                .unwrap();
+            if row.contains_key("op_create_home_ack") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the superseded Create must retain its original PVC acknowledgement");
+}
+
+async fn assert_ambiguous_and_bound_refused(
+    rows: &mongodb::Collection<Document>,
+    id: &Document,
+    store: &MongoSandboxStore,
+    ctx: &OperationContext,
+) {
+    let acknowledged = rows.find_one(id.clone()).await.unwrap().unwrap();
+    let origin = acknowledged
+        .get_document("op_create_home_single_send_origin")
+        .unwrap();
+    let receipt = acknowledged
+        .get_document("op_create_home_ack")
+        .unwrap()
+        .get_document("home")
+        .unwrap()
+        .get_document("receipt")
+        .unwrap();
+    // Replay the original and already-bound row shapes under the same live lease.
+    for (alter, restore) in [
+        (
+            doc! {"$unset":{"op_create_home_single_send_origin":""}},
+            doc! {"$set":{"op_create_home_single_send_origin":origin}},
+        ),
+        (
+            doc! {"$set":{"record.lifecycle.home.receipt":receipt}},
+            doc! {"$unset":{"record.lifecycle.home.receipt":""}},
+        ),
+    ] {
+        assert_eq!(
+            rows.update_one(id.clone(), alter)
+                .await
+                .unwrap()
+                .modified_count,
+            1
+        );
+        assert!(!store
+            .confirm_undispatched_create_rollback(ctx)
+            .await
+            .unwrap());
+        assert_eq!(
+            rows.update_one(id.clone(), restore)
+                .await
+                .unwrap()
+                .modified_count,
+            1
+        );
+    }
 }

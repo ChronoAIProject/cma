@@ -45,7 +45,10 @@ impl MongoSandboxStore {
         let unavailable = |e: mongodb::error::Error| SandboxStoreError::Unavailable(e.to_string());
         if self
             .sandboxes
-            .update_one(first, doc! {"$set":{HOME_DISPATCH:&single}})
+            .update_one(
+                first,
+                doc! {"$set":{HOME_DISPATCH:&single, HOME_SINGLE_SEND_ORIGIN:&single}},
+            )
             .await
             .map_err(unavailable)?
             .matched_count
@@ -89,8 +92,20 @@ impl MongoSandboxStore {
         let marker = single_home_dispatch(cold_home_dispatch(ctx, &ack.home().request)?);
         let fence = signed(ctx.lease.originating_fence(), "origin_fence")
             .map_err(SandboxStoreError::Corrupt)?;
-        let custody = doc! {"_id":ctx.sandbox_id.as_str(),"owner":owner, HOME_DISPATCH:marker,
+        // A journaled compute rollback can publish Failed while the original PVC
+        // response is in flight. Only its already-bound UID may receive that ACK.
+        let bound = serialize_to_document(&ack.home().receipt)
+            .map_err(|e| SandboxStoreError::Corrupt(e.to_string()))?;
+        let custody = doc! {"_id":ctx.sandbox_id.as_str(),"owner":owner, HOME_DISPATCH:&marker,
         "$or":[{"status":"provisioning","op_lease.op_id": &ctx.lease.op_id}, {
+            "status":"failed", "record.status":"failed", "op_lease.op_kind":"provision_sandbox",
+            "op_lease.op_id":&ctx.lease.op_id, "op_lease.phase":"fencing_rollback",
+            HOME_SINGLE_SEND_ORIGIN:&marker, "record.lifecycle.home.receipt":bound,
+            "$expr":{"$and":[
+                {"$eq":["$op_terminal_result.op_fence","$op_lease.op_fence"]},
+                {"$eq":[{"$ifNull":["$op_lease.admitted_fence","$op_lease.op_fence"]},fence]}
+            ]}
+        }, {
             "status":"retiring","op_lease.op_kind":"retire_sandbox",
             "$expr":{"$gt":[{"$ifNull":["$op_lease.admitted_fence","$op_lease.op_fence"]},fence]}
         }]};
@@ -119,6 +134,42 @@ impl MongoSandboxStore {
             return Err(SandboxStoreError::Conflict);
         }
         Ok(TransitionOutcome::Superseded)
+    }
+}
+
+/// Compute follows the majority-acknowledged Home bind. A late POST receipt may
+/// survive the lost executing lease, but cannot by itself advance that bind.
+pub(super) fn unbound_original_ack(
+    row: &Document,
+    ctx: &OperationContext,
+) -> Result<Option<layer3_adapter::HomeProvisionReceipt>, SandboxStoreError> {
+    if !row.contains_key(HOME_ACK) || !row.contains_key(HOME_SINGLE_SEND_ORIGIN) {
+        return Ok(None);
+    }
+    let raw = row
+        .get_document("record")
+        .and_then(|r| r.get_document("lifecycle"))
+        .and_then(|l| l.get_document("home"))
+        .map_err(|_| SandboxStoreError::Conflict)?;
+    let home: SandboxHome = mongodb::bson::deserialize_from_document(raw.clone())
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    if home.released
+        || home.receipt.is_some()
+        || home.native_pool.is_some()
+        || home.request.policy.is_native_vct()
+    {
+        return Ok(None);
+    }
+    let plain = cold_home_dispatch(ctx, &home.request)?;
+    let expected = single_home_dispatch(plain.clone());
+    if row.get_document(HOME_DISPATCH).ok() != Some(&expected)
+        || row.get_document(HOME_SINGLE_SEND_ORIGIN).ok() != Some(&expected)
+    {
+        return Ok(None);
+    }
+    match replay_dispatch(row, &plain, ctx, &home.request)? {
+        HomeDispatch::Accepted(ack) => Ok(Some(*ack)),
+        _ => Ok(None),
     }
 }
 

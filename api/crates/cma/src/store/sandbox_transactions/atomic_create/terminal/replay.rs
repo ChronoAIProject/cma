@@ -263,6 +263,19 @@ pub(super) fn verify_rollback_home(
             .home
             .as_deref()
             .is_some_and(|home| !home.released);
+        if ctx.lease.op_kind == MajorOpKind::ProvisionSandbox {
+            if let Some(ack) = super::super::home_dispatch::unbound_original_ack(persisted, ctx)? {
+                if failed
+                    .lifecycle
+                    .home
+                    .as_deref()
+                    .and_then(|home| home.receipt.as_ref())
+                    != Some(&ack.home().receipt)
+                {
+                    return Err(SandboxStoreError::Conflict);
+                }
+            }
+        }
         let expected = cold_home_dispatch(ctx, &home.request)?;
         if (pending
             && !persisted.get_document(HOME_DISPATCH).is_ok_and(|marker| {

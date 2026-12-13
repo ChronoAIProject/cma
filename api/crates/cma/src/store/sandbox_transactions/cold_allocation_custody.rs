@@ -121,7 +121,7 @@ impl MongoSandboxStore {
         Ok(true)
     }
 
-    async fn has_existing_v2_claim_guard_or_lease(
+    pub(in crate::store) async fn has_existing_v2_claim_guard_or_lease(
         &self,
         ctx: &OperationContext,
         owner_id: &str,

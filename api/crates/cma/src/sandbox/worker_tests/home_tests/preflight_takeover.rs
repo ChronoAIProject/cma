@@ -12,6 +12,9 @@ struct PvcApi {
     fail_template: AtomicBool,
     fail_pvc: AtomicBool,
     hold_post: AtomicBool,
+    hold_reply: AtomicBool,
+    reply_held: Notify,
+    release_reply: Notify,
     arrived: Notify,
     release: Notify,
     sends: AtomicUsize,
@@ -86,18 +89,31 @@ async fn allocate(
         api.arrived.notify_one();
         api.release.notified().await;
     }
-    let mut disk = api.disk.lock().unwrap();
-    if disk.is_some() {
-        return error(StatusCode::CONFLICT, "AlreadyExists");
+    {
+        let mut disk = api.disk.lock().unwrap();
+        if disk.is_some() {
+            return error(StatusCode::CONFLICT, "AlreadyExists");
+        }
+        claim["metadata"]["uid"] = "original-pvc".into();
+        claim["metadata"]["resourceVersion"] = "1".into();
+        *disk = Some(claim.clone());
     }
-    claim["metadata"]["uid"] = "original-pvc".into();
-    claim["metadata"]["resourceVersion"] = "1".into();
-    *disk = Some(claim.clone());
+    if api.hold_reply.swap(false, Ordering::SeqCst) {
+        api.reply_held.notify_one();
+        api.release_reply.notified().await;
+    }
     (StatusCode::CREATED, Json(claim))
 }
 
 async fn with_provider(api: Arc<PvcApi>) -> (ColdHomeFixture, tokio::task::JoinHandle<()>) {
-    let mut fixture = ColdHomeFixture::new(Vec::new()).await;
+    provider_fixture(api, false).await
+}
+
+async fn provider_fixture(
+    api: Arc<PvcApi>,
+    journaled: bool,
+) -> (ColdHomeFixture, tokio::task::JoinHandle<()>) {
+    let mut fixture = ColdHomeFixture::with_dispatch(Vec::new(), journaled).await;
     let routes = Router::new()
         .route(
             "/apis/snapshot.storage.k8s.io/v1/namespaces/runtime/volumesnapshots/seed",

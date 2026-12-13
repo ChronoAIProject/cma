@@ -1,5 +1,7 @@
 use super::*;
-use crate::store::sandbox_admission::atomic_create::{single_home_dispatch, HOME_DISPATCH};
+use crate::store::sandbox_admission::atomic_create::{
+    single_home_dispatch, HOME_DISPATCH, HOME_SINGLE_SEND_ORIGIN,
+};
 use layer3_adapter::{HomeDeleteReceipt, HomeProvisionReceipt};
 
 fn filter(debt: &DebtCandidate, target: &DispatchedHome) -> Result<Document, WriterError> {
@@ -13,15 +15,70 @@ fn filter(debt: &DebtCandidate, target: &DispatchedHome) -> Result<Document, Wri
     {
         return Err(WriterError::Invalid("Home retirement origin mismatch"));
     }
-    Ok(doc! {
-        "_id": &debt.sandbox_id, "owner": debt.owner_id.as_str(), "status": "retiring",
-        "op_lease.op_id":&origin.op_id, "op_lease.op_kind":"retire_sandbox",
+    let marker = single_home_dispatch(target.marker()?);
+    let mut query = doc! {
+        "_id": &debt.sandbox_id, "owner": debt.owner_id.as_str(), "op_lease.op_id":&origin.op_id,
         "$expr":{"$eq":[{"$ifNull":["$op_lease.admitted_fence", "$op_lease.op_fence"]}, signed(origin.op_fence)?]},
-        HOME_DISPATCH: single_home_dispatch(target.marker()?),
-    })
+        HOME_DISPATCH: &marker,
+    };
+    if let DebtPayload::Home(home) = &debt.payload {
+        super::home_state::validate_home(home, origin)?;
+        if target.operation_id != origin.op_id
+            || target.origin_fence != origin.op_fence
+            || target.request != home.home
+            || home.home.policy.is_native_vct()
+            || !matches!(&origin.resource, DebtResource::Sandbox(id) if id == &origin.sandbox_id)
+        {
+            return Err(WriterError::Invalid("failed Create Home origin mismatch"));
+        }
+        let receipt = encode(
+            home.receipt
+                .as_ref()
+                .ok_or(WriterError::Invalid("missing Home receipt"))?,
+        )?;
+        query.extend(doc! {
+            "status":"failed", "record.status":"failed", "op_lease.op_kind":"provision_sandbox",
+            "op_lease.phase":"fencing_rollback", "runtime_generation": signed(target.runtime_generation)?,
+            "record.lifecycle.home.request":encode(&home.home)?, "record.lifecycle.home.receipt":&receipt,
+            "op_create_home_ack.home.receipt": &receipt, HOME_SINGLE_SEND_ORIGIN: marker,
+            "owner_slot_release_origin.op_id":&origin.op_id, "owner_slot_release_origin.op_fence":signed(origin.op_fence)?,
+            "$and":[{"$expr":{"$eq":["$op_terminal_result.op_fence", "$op_lease.op_fence"]}},
+                {"op_terminal_result.op_fence":{"$type":"long"}}],
+        });
+    } else {
+        query.extend(doc! {"status":"retiring", "op_lease.op_kind":"retire_sandbox"});
+    }
+    Ok(query)
 }
 
 impl OutboxDebtStore {
+    /// A confirmed ordinary rollback debt can use only its own acknowledged PVC.
+    pub(crate) async fn failed_create_home_dispatch(
+        &self,
+        debt: &DebtCandidate,
+        home: &HomeTarget,
+    ) -> Result<Option<DispatchedHome>, WriterError> {
+        let origin = debt
+            .origin
+            .as_ref()
+            .ok_or(WriterError::Invalid("missing Create origin"))?;
+        let Some(row) = self
+            .sandboxes
+            .find_one(doc! {"_id": &debt.sandbox_id, "owner":debt.owner_id.as_str()})
+            .projection(doc! {"runtime_generation":1})
+            .await?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(DispatchedHome {
+            request: home.home.clone(),
+            operation_id: origin.op_id.clone(),
+            origin_fence: origin.op_fence,
+            runtime_generation: u64::try_from(integer(&row, "runtime_generation")?)
+                .map_err(|_| WriterError::Invalid("Create runtime generation"))?,
+        }))
+    }
+
     pub(crate) async fn dispatched_home_receipts(
         &self,
         debt: &DebtCandidate,

@@ -27,6 +27,7 @@ use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 
 pub(in crate::store) const CREATE_PUBLICATION_AT: &str = "op_create_publication_at";
 const ALLOCATION_DISPATCH: &str = "op_create_allocation_dispatch";
+pub(in crate::store) const HOME_SINGLE_SEND_ORIGIN: &str = "op_create_home_single_send_origin";
 pub(in crate::store) const HOME_DISPATCH: &str = "op_create_home_dispatch";
 const HOME_ACK: &str = "op_create_home_ack";
 const INVALID_CREATE_AUTHORITY: &str = "invalid initial Sandbox create authority";
