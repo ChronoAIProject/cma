@@ -371,10 +371,16 @@ it('removes the healthy runtime claim after a read fails and retains diagnostic 
 it('resumes observing an admitted owner update after a status connection loss', async () => {
   vi.useFakeTimers();
   const original = { ...sandboxFixture(), owner: 'owner', runtimeUpdate: update };
+  let disconnect!: (error: TypeError) => void;
   const readSandbox = vi
     .fn()
     .mockResolvedValueOnce(original)
-    .mockRejectedValueOnce(new TypeError('Connection lost'))
+    .mockImplementationOnce(
+      () =>
+        new Promise<SandboxDetail>((_resolve, reject) => {
+          disconnect = reject;
+        }),
+    )
     .mockResolvedValue({ ...original, revision: 7, runtimeUpdate: currentRuntime });
   const updateSandboxRuntime = vi.fn().mockResolvedValue({
     revision: 6,
@@ -385,8 +391,10 @@ it('resumes observing an admitted owner update after a status connection loss', 
   fireEvent.click(screen.getByRole('tab', { name: 'Machine' }));
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Update runtime' })));
   expect(screen.getByText('Runtime update queued')).toBeVisible();
+  expect(readSandbox).toHaveBeenCalledTimes(2);
 
   await act(() => vi.advanceTimersByTimeAsync(5000));
+  await act(async () => disconnect(new TypeError('Connection lost')));
   expect(screen.getByText(/Reconnecting to status updates/)).toBeVisible();
   expect(screen.queryByText('Runtime updated')).not.toBeInTheDocument();
 
