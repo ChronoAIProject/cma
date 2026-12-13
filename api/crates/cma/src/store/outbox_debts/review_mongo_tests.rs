@@ -1357,6 +1357,7 @@ async fn d1_outbox_home_group_preserves_each_original_allocation() {
     let finality = targets
         .into_iter()
         .map(|target| HomeReleaseFinality {
+            dispatched: None,
             observed: matches!(target, HomeReleaseTarget::Reservation(_))
                 .then(|| reservation.clone()),
             evidence_id: match &target {

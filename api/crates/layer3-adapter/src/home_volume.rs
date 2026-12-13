@@ -326,6 +326,15 @@ pub trait HomeVolumeStore: Send + Sync {
     fn inventory_cursor(&self) -> Option<Box<dyn crate::InventoryCursor<HomeVolumeAttachment>>> {
         None
     }
+    /// Ordinary recovery may return a matching disk. Only the response to the
+    /// original create can additionally establish creation provenance.
+    async fn prepare_dispatched(
+        &self,
+        request: &HomeVolumeRequest,
+        _operation: &str,
+    ) -> Result<(HomeVolumeReceipt, Option<crate::HomeProvisionReceipt>)> {
+        Ok((self.prepare(request).await?, None))
+    }
     async fn prepare(&self, request: &HomeVolumeRequest) -> Result<HomeVolumeReceipt>;
     async fn verify(&self, attachment: &HomeVolumeAttachment) -> Result<()>;
     /// Release snapshot/export resources after all capture workers have stopped.

@@ -247,6 +247,19 @@ impl HomeVolumeStore for NativeHomeVolumes {
             }
         }
     }
+    async fn prepare_dispatched(
+        &self,
+        request: &HomeVolumeRequest,
+        operation: &str,
+    ) -> Result<(HomeVolumeReceipt, Option<crate::HomeProvisionReceipt>)> {
+        if self.native(request)? {
+            return Err(rejected(
+                "native controller creation has no direct Home POST",
+            ));
+        }
+        self.legacy.prepare_dispatched(request, operation).await
+    }
+
     async fn prepare_receipted(
         &self,
         request: &HomeVolumeRequest,

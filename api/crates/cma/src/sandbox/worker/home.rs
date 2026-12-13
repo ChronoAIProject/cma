@@ -8,6 +8,9 @@ use layer3_adapter::agent_sandbox::with_initial_native_home_readiness_recheck;
 use layer3_adapter::RuntimeProvisionRequest;
 use tokio::time::Instant;
 
+#[path = "home/dispatch.rs"]
+mod dispatch;
+
 use super::fenced_timeout::{OperationContext, PhaseBError};
 use super::initial_runtime::InitialRuntimePurpose;
 use super::native_create::{provider_failure, retry};
@@ -339,10 +342,12 @@ impl SandboxWorker {
                 {
                     return Err(PhaseBError::Fatal);
                 }
-                confirmed_dispatch(
-                    ctx,
-                    store.begin_cold_home_dispatch(ctx, &home.request).await,
-                )?;
+                if self
+                    .prepare_original_home(store, ctx, &mut parent, started)
+                    .await?
+                {
+                    break;
+                }
             }
             let recheck_deadline = if self.initial_home_recheck_enabled(&parent, ctx.attempt) {
                 cold_home_recheck_deadline(store, ctx, &parent).await?

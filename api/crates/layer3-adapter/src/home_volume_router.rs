@@ -210,6 +210,17 @@ impl HomeVolumeStore for RoutedHomeVolumes {
         self.route(request)?.store.remove(request, receipt).await
     }
 
+    async fn prepare_dispatched(
+        &self,
+        request: &HomeVolumeRequest,
+        operation: &str,
+    ) -> Result<(HomeVolumeReceipt, Option<crate::HomeProvisionReceipt>)> {
+        self.route(request)?
+            .store
+            .prepare_dispatched(request, operation)
+            .await
+    }
+
     async fn prepare_receipted(
         &self,
         request: &HomeVolumeRequest,

@@ -408,8 +408,11 @@ impl MongoSandboxStore {
     }
 }
 
+#[path = "atomic_create/home_dispatch.rs"]
+mod home_dispatch;
 #[path = "atomic_create/progress.rs"]
 mod progress;
+pub(in crate::store) use home_dispatch::{home_dispatch_matches, single_home_dispatch};
 #[path = "atomic_create/receiver.rs"]
 mod receiver;
 #[path = "atomic_create/terminal.rs"]
