@@ -200,7 +200,7 @@ for (const width of [390, 1600]) {
         const { path, directory } = route.request().postDataJSON();
         expect(path).toMatch(/(?:^|\/)notes\.txt$/);
         expect(directory).toBe(false);
-        return route.fulfill({ json: { path, size_bytes: 0, sha256 } });
+        return route.fulfill({ json: { path, size_bytes: 0, sha256, deleted: null } });
       });
       await layout(page, width, theme);
       await page.goto('/agents/agt_contract');
