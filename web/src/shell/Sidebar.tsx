@@ -125,7 +125,7 @@ export function Sidebar({
             <>
               <button
                 type="button"
-                className={`sidebar__new ${newAgent.active ? `sidebar__new--active ${styles.sidebarLegacyButtonActive}` : ''}`}
+                className={`sidebar__new ${newAgent.active ? `sidebar__new--active ${styles.sidebarAgentActive}` : ''}`}
                 aria-label={newAgent.label ?? 'New agent'}
                 title={collapsed ? (newAgent.label ?? 'New agent') : undefined}
                 aria-disabled={newAgent.unavailableReason === undefined ? undefined : true}

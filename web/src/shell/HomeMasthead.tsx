@@ -61,7 +61,7 @@ export function NewAgentEntry({
     <IconPlusOutline16 />
   );
   const placement = sidebar
-    ? `sidebar__agent-button ${sidebarStyles.sidebarEntryButton} ${collapsed ? sidebarStyles.sidebarEntryButtonCollapsed : ''}${active ? ' sidebar__new--active' : ''}`
+    ? `sidebar__agent-button ${sidebarStyles.sidebarEntryButton} ${collapsed ? sidebarStyles.sidebarEntryButtonCollapsed : ''}${active ? ` sidebar__new--active ${sidebarStyles.sidebarAgentActive}` : ''}`
     : styles.mastheadEntryButton;
   return (
     <div className={sidebar ? undefined : styles.mastheadEntry}>

@@ -15,7 +15,7 @@
   overflow-wrap: anywhere;
 }
 
-.sidebarLegacyButtonActive {
+button.sidebarAgentActive {
   border-color: var(--dsw-alias-border-l2);
   border-inline-start-color: var(--dsw-alias-button-primary-fill);
 }
