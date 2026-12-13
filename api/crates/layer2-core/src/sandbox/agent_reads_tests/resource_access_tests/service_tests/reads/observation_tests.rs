@@ -471,6 +471,41 @@ async fn observation_commit_hints_wake_before_the_periodic_slot_and_cancel_clean
 }
 
 #[tokio::test]
+async fn observation_release_rechecks_epoch_while_periodic_refresh_is_blocked() {
+    let (store, _, access, _) = setup(Reply::Missing).await;
+    let agent = history(&store).await;
+    let reads = service(store.clone()).with_resource_access(Arc::new(access));
+    let (reads, _, facts) = observer(&reads, store);
+    let mut owner = reads
+        .authorize_event_stream(&context("owner"), None, &agent.id)
+        .await
+        .unwrap();
+    let watch = observation_scope(custody(&agent, 1), async {
+        reads.observe_event_stream(&mut owner).unwrap().unwrap()
+    })
+    .await;
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let resume = Arc::new(tokio::sync::Notify::new());
+    *facts.refresh_gate.lock().await = Some((entered.clone(), resume.clone()));
+    tokio::time::pause();
+    entered.notified().await;
+    let release =
+        || tokio::time::timeout(OBSERVATION_INTERVAL, reads.validate_event_stream(&owner));
+    release()
+        .await
+        .expect("release waited on a periodic refresh")
+        .unwrap();
+    assert!(watch.current());
+    facts.epoch.store(2, Ordering::SeqCst);
+    assert!(matches!(
+        release().await,
+        Ok(Err(AgentReadError::Unavailable(_)))
+    ));
+    assert!(!watch.current());
+    resume.notify_one();
+}
+
+#[tokio::test]
 async fn observation_join_during_periodic_io_is_not_denied_by_an_earlier_cohort() {
     let (store, _, access, _) = setup(Reply::Missing).await;
     let agent = history(&store).await;
