@@ -18,6 +18,7 @@ async fn rejected_reconnect_does_not_block_a_later_requested_attachment() {
     let (client, name) = database("reconnect_refusal").await;
     let fixture = MongoSandboxStore::open(&client, &name).await.unwrap();
     let blocked = retained_connection_agent(&fixture, "001_blocked", AgentStatus::Working).await;
+    let stalled = retained_connection_agent(&fixture, "001_stalled", AgentStatus::Working).await;
     let unverified =
         retained_connection_agent(&fixture, "002_unverified", AgentStatus::Working).await;
     let ready = retained_connection_agent(&fixture, "003_idle", AgentStatus::Ready).await;
@@ -26,6 +27,7 @@ async fn rejected_reconnect_does_not_block_a_later_requested_attachment() {
     registry.install_ownership(owner.clone());
     let adapter = Arc::new(ReconnectAdapter {
         missing_status: Some(format!("runtime-{}", unverified.sandbox_id)),
+        stalled_runtime: Some(format!("runtime-{}", stalled.sandbox_id)),
         ..Default::default()
     });
     let runtime = format!("runtime-{}", blocked.sandbox_id);
@@ -38,6 +40,7 @@ async fn rejected_reconnect_does_not_block_a_later_requested_attachment() {
         .with_ownership(Some(owner.clone()))
         .with_lazy_idle_attachments(demand.clone());
     config.retry_delay = Duration::from_secs(60);
+    config.open_timeout = Duration::from_millis(200);
     let worker = AgentWorker::new(
         AgentWorkerDependencies {
             store: store.clone(),
@@ -82,7 +85,7 @@ async fn rejected_reconnect_does_not_block_a_later_requested_attachment() {
     assert_recording(&registry, &ready);
     assert!(records_under(&registry, &ready, &authority.token));
     assert!(!demand.is_requested(&ready.id));
-    for agent in [&blocked, &unverified] {
+    for agent in [&blocked, &stalled, &unverified] {
         let candidate = AgentConnectionRecoveryCandidate::from_agent(agent).unwrap();
         assert!(matches!(
             store
@@ -130,7 +133,7 @@ async fn rejected_reconnect_does_not_block_a_later_requested_attachment() {
     assert_recording(&registry, &blocked);
     assert!(records_under(&registry, &ready, &authority.token));
     assert_eq!(adapter.streams.lock().unwrap().len(), 2);
-    for agent in [&blocked, &unverified, &ready] {
+    for agent in [&blocked, &stalled, &unverified, &ready] {
         assert_eq!(
             fixture.get_agent(&agent.id).await.unwrap().as_ref(),
             Some(agent)

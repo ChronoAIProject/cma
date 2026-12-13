@@ -27,6 +27,7 @@ pub(crate) struct ReconnectAdapter {
     pub(crate) inputs: Arc<Mutex<Vec<layer3_adapter::ConversationInput>>>,
     streams: Mutex<Vec<tokio::sync::mpsc::Sender<layer3_adapter::ConversationUpdate>>>,
     fail_once: Mutex<Option<(String, layer3_adapter::AdapterError)>>,
+    stalled_runtime: Option<String>,
     missing_status: Option<String>,
 }
 
@@ -113,6 +114,9 @@ impl layer3_adapter::SandboxAdapter for ReconnectAdapter {
             request.resume_conversation.as_deref(),
             Some(conversation_id)
         );
+        if self.stalled_runtime.as_deref() == Some(handle.as_str()) {
+            return std::future::pending().await;
+        }
         if let Some((_, error)) = self
             .fail_once
             .lock()

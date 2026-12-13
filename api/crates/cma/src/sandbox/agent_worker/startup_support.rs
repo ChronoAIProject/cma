@@ -18,6 +18,8 @@ use crate::sandbox::live_agents::{LiveAgentRegistry, LiveAgentTarget};
 use crate::store::MongoSandboxStore;
 
 pub(super) const UPDATE_BUFFER: usize = 256;
+// A retained attachment shares the 30-second sweep with other Agents.
+const RETAINED_ATTACH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 #[cfg(test)]
 pub(super) fn valid_conversation_id(id: Option<String>) -> Result<String, WorkerFailure> {
@@ -197,7 +199,7 @@ impl super::AgentWorker {
         authority: &Authority,
         observed: &crate::store::agent_runtime_attachment::RuntimeAttachmentWitness,
         updates: mpsc::Sender<layer3_adapter::ConversationUpdate>,
-        skip_inspection: bool,
+        startup: bool,
     ) -> Result<layer3_adapter::ConversationChannel, AttachmentFailure> {
         use layer3_adapter::hosted::{with_hosted_attachment_identity, HostedAttachmentIdentity};
 
@@ -211,7 +213,7 @@ impl super::AgentWorker {
                     "startup receiver does not provide admitted capabilities",
                 )
             })?;
-        let runtime = if skip_inspection {
+        let runtime = if startup {
             layer3_adapter::RuntimeHandle(receipt.runtime_id.clone())
         } else {
             let (runtime, _) = crate::sandbox::runtime_attachment::inspect_bound_runtime_after(
@@ -272,10 +274,23 @@ impl super::AgentWorker {
                 updates,
             ),
         );
-        tokio::time::timeout(self.config.open_timeout, attach)
+        let timeout = if startup {
+            self.config.open_timeout
+        } else {
+            self.config.open_timeout.min(RETAINED_ATTACH_TIMEOUT)
+        };
+        tokio::time::timeout(timeout, attach)
             .await
             .map_err(|_| {
-                SandboxStoreError::Unavailable("Startup conversation reattachment timed out".into())
+                if startup {
+                    AttachmentFailure::Store(SandboxStoreError::Unavailable(
+                        "Startup conversation reattachment timed out".into(),
+                    ))
+                } else {
+                    AttachmentFailure::RetryAttachment(SandboxStoreError::Unavailable(
+                        "Retained conversation reattachment timed out".into(),
+                    ))
+                }
             })?
             .map_err(|error| match error {
                 // A refusal belongs to this retained conversation. Preserve the
