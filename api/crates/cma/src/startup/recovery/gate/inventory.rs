@@ -38,7 +38,7 @@ pub(super) fn refuse(route: &'static str, reason: &'static str) -> Response {
 
 fn unavailability(gate: &Gate, admitted: &Arc<Generation>) -> Option<&'static str> {
     match &*gate.state.lock().unwrap() {
-        Service::Serving(current) if Arc::ptr_eq(current, admitted) => {
+        Service::Serving(current, _) if Arc::ptr_eq(current, admitted) => {
             (!admitted.available()).then_some("store")
         }
         Service::Draining(_) => Some("draining"),

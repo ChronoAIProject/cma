@@ -27,6 +27,7 @@ use tower::ServiceExt as _;
 mod inventory;
 #[cfg(test)]
 mod inventory_tests;
+mod prestop;
 
 const BOUNDED_REQUESTS: usize = 128;
 const GENERATION_REQUESTS: u32 = 65_536;
@@ -48,7 +49,7 @@ struct Stop {
 
 enum Service {
     Waiting,
-    Serving(Arc<Generation>),
+    Serving(Arc<Generation>, Option<Instant>),
     Draining(Option<Arc<Relay>>),
 }
 
@@ -101,13 +102,15 @@ impl Gate {
         if !matches!(*state, Service::Waiting) || !generation.available() {
             return false;
         }
-        *state = Service::Serving(generation);
+        *state = Service::Serving(generation, None);
         true
     }
 
     pub(super) fn withdraw(&self) {
         let mut state = self.state.lock().unwrap();
-        if let Service::Serving(generation) = &*state {
+        if let Service::Serving(_, Some(_)) = &*state {
+            self.close_locked(&mut state, DrainCause::PreStop);
+        } else if let Service::Serving(generation, None) = &*state {
             generation.drain_placement();
             *state = Service::Waiting;
         }
@@ -118,24 +121,26 @@ impl Gate {
     }
 
     pub(super) fn close_for(&self, cause: DrainCause) {
-        let mut state = self.state.lock().unwrap();
-        if !matches!(*state, Service::Draining(_)) {
-            let relay = match &*state {
-                Service::Serving(generation) => {
-                    generation.drain_placement();
-                    if let Some(manager) = &generation.manager {
-                        manager.stop_admission();
-                    }
-                    generation.relay.clone()
+        self.close_locked(&mut self.state.lock().unwrap(), cause);
+    }
+
+    fn close_locked(&self, state: &mut Service, cause: DrainCause) {
+        let (relay, announced) = match state {
+            Service::Draining(_) => return,
+            Service::Waiting => (None, None),
+            Service::Serving(generation, announced) => {
+                generation.drain_placement();
+                if let Some(manager) = &generation.manager {
+                    manager.stop_admission();
                 }
-                _ => None,
-            };
-            *state = Service::Draining(relay);
-            self.stop.send_replace(Some(Stop {
-                deadline: Instant::now() + super::PRESTOP_LIMIT,
-                cause,
-            }));
-        }
+                (generation.relay.clone(), *announced)
+            }
+        };
+        *state = Service::Draining(relay);
+        self.stop.send_replace(Some(Stop {
+            deadline: announced.unwrap_or_else(Instant::now) + super::PRESTOP_LIMIT,
+            cause,
+        }));
     }
 
     pub(super) fn stopping(&self) -> bool {
@@ -154,37 +159,34 @@ impl Gate {
         let _ = self.stop.subscribe().wait_for(Option::is_some).await;
     }
 
-    pub(super) async fn drain(&self) -> Result<(), String> {
-        self.close_for(DrainCause::PreStop);
-        let mut done = self.done.subscribe();
-        let confirmed = async {
-            done.wait_for(Option::is_some)
-                .await
-                .is_ok_and(|result| *result == Some(true))
-        };
-        if matches!(
-            tokio::time::timeout(super::PRESTOP_LIMIT, confirmed).await,
-            Ok(true)
-        ) {
-            Ok(())
-        } else {
-            Err("Agent Manager shutdown did not confirm drain".into())
-        }
-    }
-
     pub(super) fn drained(&self, result: &Result<(), String>) {
         self.done.send_replace(Some(result.is_ok()));
     }
 
-    fn admit(&self) -> Result<(Arc<Generation>, OwnedSemaphorePermit), &'static str> {
-        let state = self.state.lock().unwrap();
-        let generation = match &*state {
+    fn admit(
+        &self,
+        readiness: bool,
+    ) -> Result<(Arc<Generation>, OwnedSemaphorePermit), &'static str> {
+        let mut state = self.state.lock().unwrap();
+        let (generation, announced) = match &*state {
             Service::Waiting => return Err("startup"),
             Service::Draining(_) => return Err("draining"),
-            Service::Serving(generation) => generation,
+            Service::Serving(generation, announced) => (generation, announced),
         };
         if !generation.available() {
+            if announced.is_some() {
+                self.close_locked(&mut state, DrainCause::PreStop);
+            }
             return Err("store");
+        }
+        if let Some(at) = announced {
+            if Instant::now() >= *at + prestop::PROPAGATION {
+                self.close_locked(&mut state, DrainCause::PreStop);
+                return Err("draining");
+            }
+            if readiness {
+                return Err("draining");
+            }
         }
         let permit = generation
             .requests
@@ -271,22 +273,30 @@ async fn dispatch(
 ) -> Response {
     let started = Instant::now();
     let inventory_route = inventory::route(&request);
-    let (generation, permit) = match gate.admit() {
+    let readiness = matches!(*request.method(), Method::GET | Method::HEAD)
+        && matches!(request.uri().path(), "/ready" | "/readyz");
+    let (generation, permit) = match gate.admit(readiness) {
         Ok(admitted) => admitted,
         Err(reason) => {
+            let route = if readiness {
+                "readiness"
+            } else if request.uri().path() == "/auth/session" {
+                "session"
+            } else {
+                "other"
+            };
+            metrics::counter!("cma_generation_gate_refusals_total", "route" => route, "reason" => reason).increment(1);
             if let Some(route) = inventory_route {
                 inventory::record_outcome(route, reason);
             }
             return gate.refuse(&request, reason);
         }
     };
-    if matches!(*request.method(), Method::GET | Method::HEAD)
-        && matches!(request.uri().path(), "/ready" | "/readyz")
-    {
+    if readiness {
         let response = dispatch_admitted(generation.clone(), request, permit).await;
         let state = gate.state.lock().unwrap();
         return match &*state {
-            Service::Serving(current)
+            Service::Serving(current, None)
                 if Arc::ptr_eq(current, &generation) && current.available() =>
             {
                 if response.status() == StatusCode::OK {
@@ -300,7 +310,7 @@ async fn dispatch(
                 }
                 response
             }
-            Service::Draining(_) => unavailable("draining"),
+            Service::Draining(_) | Service::Serving(_, Some(_)) => unavailable("draining"),
             _ => unavailable("store"),
         };
     }
