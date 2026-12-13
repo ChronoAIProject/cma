@@ -11,6 +11,27 @@ mod ledger_hold_tests;
 mod removal_retry_tests;
 mod settlement_tests;
 
+fn assert_capacity_retry(before: &Agent, after: &Agent) {
+    use layer2_core::sandbox::store::NORMAL_AGENT_LOG_ENTRIES;
+    let mut expected = before.conversation.clone();
+    assert!((NORMAL_AGENT_LOG_ENTRIES..=NORMAL_AGENT_LOG_ENTRIES + 1).contains(&expected.last_seq));
+    expected.last_seq = NORMAL_AGENT_LOG_ENTRIES + 1;
+    assert_eq!(after.conversation, expected);
+}
+
+async fn assert_capacity_marker(store: &MongoSandboxStore, agent: &Agent) {
+    use layer2_core::sandbox::store::AGENT_LOG_CAPACITY_FAILURE;
+    let tail = store
+        .agent_log_entry(&agent.id, agent.conversation.last_seq)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(tail.kind, AgentLogKind::LifecycleCapacityExhausted { failure }
+        if failure.class == AGENT_LOG_CAPACITY_FAILURE)
+    );
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn full_history_worker_closes_and_deletes_with_original_runtime_effects() {

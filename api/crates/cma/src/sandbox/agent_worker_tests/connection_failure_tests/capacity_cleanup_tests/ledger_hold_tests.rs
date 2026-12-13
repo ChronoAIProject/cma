@@ -41,12 +41,18 @@ async fn ledger_hold_mongo_all_paths_preserve_pending_work_at_full_history_and_t
         let requests_before = receiver.mutations().len();
         let mut last_fence = origin.op_fence;
         for (index, delay) in [30, 60, 120, 240, 300].into_iter().enumerate() {
+            scope.coordinator.maintain().await.unwrap();
             receiver.refuse(effect, ledger_hold());
             assert_eq!(scope.run(&candidate).await, ScheduleOutcome::Completed);
             let held = h.stored(&initial.id).await;
             let lease = scope.lease(&initial.id).await;
             assert_eq!(held.status, full.status);
-            assert_eq!(held.conversation, full.conversation);
+            if operation == MajorOpKind::StartAgent {
+                assert_eq!(held.conversation, full.conversation);
+            } else {
+                assert_capacity_retry(&full, &held);
+                assert_capacity_marker(&h.store, &held).await;
+            }
             assert_eq!(held.work.receipts, full.work.receipts);
             assert_eq!(held.work.cleanup_debt, full.work.cleanup_debt);
             assert_eq!(held.work.attempts, index as u32 + 1);
@@ -227,10 +233,10 @@ async fn ledger_hold_mongo_refuses_unproved_empty_retry_changed_state_and_stale_
     ] {
         assert_eq!(
             fixture.retry(store, &changed).await,
-            Err(SandboxStoreError::SequenceConflict)
+            Ok(TransitionOutcome::Superseded)
         );
+        assert_eq!(fixture.scope.row(&initial.id).await, row);
     }
-    assert_eq!(fixture.scope.row(&initial.id).await, row);
 
     make_retry_due(&fixture.scope, &initial.id).await;
     let replacement = fixture.claim(&initial.id).await;

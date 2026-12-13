@@ -221,7 +221,7 @@ fn assert_retry(current: &Agent, saved: &Agent, delay: u64) {
     assert_eq!(saved.work.attempts, current.work.attempts + 1);
     assert_eq!(saved.work.original_open, current.work.original_open);
     assert_eq!(saved.work.cleanup_debt, current.work.cleanup_debt);
-    assert_eq!(saved.conversation, current.conversation);
+    assert_capacity_retry(current, saved);
     assert_eq!(
         layer2_core::seconds_from_rfc3339(&saved.work.ready_at).unwrap()
             - layer2_core::seconds_from_rfc3339(&saved.updated_at).unwrap(),
@@ -246,18 +246,25 @@ async fn marked_failed_cleanup_keeps_the_selected_retry_to_one_history_scan() {
             assert_eq!(f.scans(), 1, "{kind:?}");
             let saved = f.scope.harness.stored(&initial.id).await;
             assert_retry(&current.agent, &saved, delay);
-            assert_eq!(saved.conversation.last_seq, 10_000);
+            assert_capacity_marker(&f.scope.harness.store, &saved).await;
             let row = f.scope.row(&initial.id).await;
             let retry = row.get_document("agent_control_retry").unwrap();
             assert_eq!(retry.get_str("operation_id").unwrap(), current.lease.op_id);
-            assert_eq!(retry.get_i64("tail_seq").unwrap(), 10_000);
+            assert_eq!(
+                retry.get_i64("tail_seq").unwrap(),
+                current.agent.conversation.last_seq as i64
+            );
+            assert_eq!(
+                retry.get_i64("published_tail_seq").unwrap(),
+                saved.conversation.last_seq as i64
+            );
             make_retry_due(&f.scope, &initial.id).await;
         }
         let candidate = f.scope.candidate(&initial.id).await;
         assert_eq!(f.scope.run(&candidate).await, ScheduleOutcome::Completed);
         let completed = f.scope.harness.stored(&initial.id).await;
         assert!(completed.work.is_settled());
-        assert!(completed.conversation.last_seq > 10_000);
+        assert!(completed.conversation.last_seq > initial.conversation.last_seq + 1);
         f.cleanup().await;
     }
 }
@@ -274,6 +281,7 @@ async fn real_failed_close_runs_the_selected_retry_without_repeating_diagnostics
     let original = scope.lease(&initial.id).await;
     let candidate = scope.candidate(&initial.id).await;
     for attempt in 1..=70 {
+        scope.coordinator.maintain().await.unwrap();
         receiver.refuse(
             ReceiverEffect::Stop,
             AdapterError::Unavailable("fixture unavailable".into()),
@@ -282,7 +290,8 @@ async fn real_failed_close_runs_the_selected_retry_without_repeating_diagnostics
         let saved = scope.harness.stored(&initial.id).await;
         assert_eq!(saved.work.attempts, attempt);
         assert_eq!(saved.status, AgentStatus::Stopping);
-        assert_eq!(saved.conversation.last_seq, initial.conversation.last_seq);
+        assert_capacity_retry(&initial, &saved);
+        assert_capacity_marker(&scope.harness.store, &saved).await;
         assert_eq!(scope.lease(&initial.id).await.op_id, original.op_id);
         make_retry_due(&scope, &initial.id).await;
     }

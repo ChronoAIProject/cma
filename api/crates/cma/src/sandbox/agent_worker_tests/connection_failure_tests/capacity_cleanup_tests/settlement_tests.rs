@@ -42,10 +42,10 @@ async fn full_history_working_reconnect_preserves_dispatched_input_and_active_tu
     let current = h.stored(&agent.id).await;
     assert_eq!(current.status, AgentStatus::Working);
     assert!(current.conversation.active_turn.is_some());
-    assert_eq!(
-        current.conversation.first_message.as_ref().unwrap().attempt,
-        1
-    );
+    let dispatched = h.store.get_command(&command).await.unwrap().unwrap();
+    assert!(dispatched.work.lease.is_none());
+    assert!(dispatched.work.dispatch.is_some());
+    assert_eq!(h.backend.prompt_acceptances().len(), 1);
     let full = crate::store::fill_agent_capacity_fixture(&h.store, current, false).await;
     let fence = fixture.settled_fence(&agent.id).await;
     let target = Harness::target(&full);
@@ -62,6 +62,10 @@ async fn full_history_working_reconnect_preserves_dispatched_input_and_active_tu
     assert_eq!(fixture.settled_fence(&agent.id).await, fence);
     let reopened = reopen(scope.database.name()).await;
     assert_eq!(reopened.get_agent(&agent.id).await.unwrap(), Some(full));
+    assert_eq!(
+        reopened.get_command(&command).await.unwrap(),
+        Some(dispatched)
+    );
     scope.database.drop().await.unwrap();
 }
 
@@ -93,10 +97,12 @@ async fn full_history_startup_settles_without_discarding_effect_intent_or_sendin
         let pending = h.stored(&full.id).await;
         assert_eq!(pending.status, AgentStatus::Starting);
         assert_eq!(pending.conversation, full.conversation);
-        assert_eq!(
-            pending.conversation.first_message.as_ref().unwrap().attempt,
-            0
-        );
+        let commands = scope.database.collection::<Document>("agent_commands");
+        assert!(commands
+            .find_one(doc! {"_id":command.as_str(),"status":"pending_startup"})
+            .await
+            .unwrap()
+            .is_some());
         assert!(pending.stopped_at.is_none());
         assert!(pending.deleted_at.is_none());
         assert!(h.backend.prompt_acceptances().is_empty());
@@ -151,10 +157,8 @@ async fn reconnect_case(bytes: bool) {
     assert_eq!(h.stored(&agent.id).await, full);
     assert_eq!(fixture.settled_fence(&agent.id).await, fence);
     assert!(full.operation_lease().is_none());
-    let first = full.conversation.first_message.as_ref().unwrap();
-    assert_eq!(first.state, FirstMessageDelivery::Queued);
-    assert_eq!(first.attempt, 0);
-    assert!(first.failure.is_none());
+    let queued = h.store.get_command(&command).await.unwrap().unwrap();
+    assert_eq!(queued.status, AgentResponseStatus::Queued);
     assert!(h.backend.prompt_acceptances().is_empty());
     assert_eq!(receiver.count(ReceiverEffect::Attach), 2);
     assert_eq!(receiver.mutations().len(), before);
@@ -167,7 +171,7 @@ async fn reconnect_case(bytes: bool) {
         reopened.get_agent(&agent.id).await.unwrap(),
         Some(full.clone())
     );
-    assert!(reopened.get_command(&command).await.unwrap().is_some());
+    assert_eq!(reopened.get_command(&command).await.unwrap(), Some(queued));
     let tail = reopened
         .agent_log(&agent.id, full.conversation.last_seq - 1, 20)
         .await
@@ -196,7 +200,8 @@ async fn full_history_close_failure_releases_lease_and_retries_original_effect()
     let retry = h.stored(&full.id).await;
     assert_eq!(retry.status, AgentStatus::Stopping);
     assert_eq!(retry.work.attempts, 1);
-    assert_eq!(retry.conversation, full.conversation);
+    assert_capacity_retry(&full, &retry);
+    assert_capacity_marker(&h.store, &retry).await;
     assert!(!h.store.has_owner_stop_receipt(&retry).await.unwrap());
     assert!(retry.stopped_at.is_none());
     assert!(hold::due(&retry).duration_since(SystemTime::now()).unwrap() < Duration::from_secs(60));
