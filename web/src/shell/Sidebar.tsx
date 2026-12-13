@@ -109,7 +109,7 @@ export function Sidebar({
         )}
       </div>
       {newAgent === undefined && onSearch === undefined ? null : (
-        <div className="sidebar__actions">
+        <div className={`sidebar__actions ${styles.sidebarActions}`}>
           {newAgent === undefined ? null : newAgent.label === undefined &&
             newAgent.icon === undefined ? (
             <NewAgentEntry

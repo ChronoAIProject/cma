@@ -198,7 +198,7 @@
   max-height: none;
 }
 @media (max-width: 15rem) and (max-height: 30rem) {
-  .sidebar__navigation {
+  .sidebar__navigation:not([hidden]) {
     overflow-y: auto;
     scroll-padding-block: 4px;
   }
