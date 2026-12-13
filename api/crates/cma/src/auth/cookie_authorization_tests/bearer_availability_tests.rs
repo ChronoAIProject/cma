@@ -14,16 +14,17 @@ fn application(fixture: &Fixture) -> Router {
     }
     Router::new()
         .route("/probe", get(probe))
+        .route("/auth/session", get(probe))
         .layer(axum::middleware::from_fn_with_state(
             fixture.auth.clone(),
             crate::auth::attach_subject,
         ))
 }
 
-async fn request(app: &Router) -> Response {
+async fn request(app: &Router, path: &str) -> Response {
     app.clone()
         .oneshot(
-            Request::get("/probe")
+            Request::get(path)
                 .header(header::AUTHORIZATION, "Bearer independent-fixture-token")
                 .body(Body::empty())
                 .unwrap(),
@@ -34,7 +35,11 @@ async fn request(app: &Router) -> Response {
 
 #[tokio::test]
 async fn bearer_provider_rate_limits_and_outages_return_503_then_recover_without_login() {
-    for stage in ["discovery", "userinfo", "introspection"] {
+    for (stage, path) in [
+        ("discovery", "/probe"),
+        ("introspection", "/probe"),
+        ("userinfo", "/auth/session"),
+    ] {
         for status in [
             StatusCode::TOO_MANY_REQUESTS,
             StatusCode::SERVICE_UNAVAILABLE,
@@ -47,7 +52,7 @@ async fn bearer_provider_rate_limits_and_outages_return_503_then_recover_without
             };
             reply.write().await.status = status;
             let app = application(&fixture);
-            let response = request(&app).await;
+            let response = request(&app, path).await;
             assert_eq!(
                 response.status(),
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -61,7 +66,7 @@ async fn bearer_provider_rate_limits_and_outages_return_503_then_recover_without
             assert_eq!(body["retryable"], true);
             assert!(!String::from_utf8_lossy(&bytes).contains("fixture-token"));
             reply.write().await.status = StatusCode::OK;
-            assert_eq!(request(&app).await.status(), StatusCode::OK);
+            assert_eq!(request(&app, path).await.status(), StatusCode::OK);
         }
     }
 }
@@ -72,18 +77,31 @@ async fn bearer_refusal_stays_unauthenticated_and_missing_permission_stays_forbi
     let app = application(&fixture);
     for status in [StatusCode::UNAUTHORIZED, StatusCode::FORBIDDEN] {
         fixture.control.userinfo.write().await.status = status;
-        assert_eq!(request(&app).await.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            request(&app, "/auth/session").await.status(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(request(&app, "/probe").await.status(), StatusCode::OK);
     }
     fixture.control.userinfo.write().await.status = StatusCode::OK;
     *fixture.control.introspection.write().await = Reply::json(json!({"active": false}));
-    assert_eq!(request(&app).await.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        request(&app, "/probe").await.status(),
+        StatusCode::UNAUTHORIZED
+    );
     *fixture.control.introspection.write().await = Reply::json(json!({
         "active": true, "sub": "owner", "permissions": [],
     }));
-    assert_eq!(request(&app).await.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        request(&app, "/probe").await.status(),
+        StatusCode::FORBIDDEN
+    );
     // Any explicit identity-boundary refusal rejects without retry or fallback.
     fixture.control.introspection.write().await.status = StatusCode::UNAUTHORIZED;
-    assert_eq!(request(&app).await.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        request(&app, "/probe").await.status(),
+        StatusCode::UNAUTHORIZED
+    );
 }
 
 #[tokio::test]
@@ -95,18 +113,18 @@ async fn bearer_transport_failure_and_timeout_return_unavailable() {
             .build()
             .unwrap(),
     );
-    fixture.control.userinfo.write().await.delay = Duration::from_secs(1);
+    fixture.control.introspection.write().await.delay = Duration::from_secs(1);
     let app = application(&fixture);
     assert_eq!(
-        request(&app).await.status(),
+        request(&app, "/probe").await.status(),
         StatusCode::SERVICE_UNAVAILABLE
     );
-    fixture.control.userinfo.write().await.delay = Duration::ZERO;
-    assert_eq!(request(&app).await.status(), StatusCode::OK);
+    fixture.control.introspection.write().await.delay = Duration::ZERO;
+    assert_eq!(request(&app, "/probe").await.status(), StatusCode::OK);
     fixture.server.abort();
     tokio::task::yield_now().await;
     assert_eq!(
-        request(&app).await.status(),
+        request(&app, "/probe").await.status(),
         StatusCode::SERVICE_UNAVAILABLE
     );
 }

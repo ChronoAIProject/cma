@@ -339,7 +339,13 @@ async fn rejection_of_a_replaced_cookie_generation_never_signs_out_the_current_l
 
 #[tokio::test]
 async fn browser_transport_failure_and_body_deadline_do_not_sign_out_or_mutate_credentials() {
-    let fixture = Fixture::new().await;
+    let mut fixture = Fixture::new().await;
+    Arc::get_mut(&mut fixture.auth).unwrap().set_fixture_http(
+        reqwest::Client::builder()
+            .timeout(Duration::from_millis(200))
+            .build()
+            .unwrap(),
+    );
     let retained = fixture.seed().await;
     let browser = Browser::new(&fixture).await;
     let metadata = fixture.auth.metadata().await.unwrap();
@@ -355,7 +361,7 @@ async fn browser_transport_failure_and_body_deadline_do_not_sign_out_or_mutate_c
     *fixture.auth.fixture_metadata().write().await = Some(metadata);
     {
         let mut reply = fixture.control.userinfo.write().await;
-        reply.body = "{".into();
+        reply.body = r#"{"sub":"owner""#.into();
         reply.stream_tail = Some((Duration::from_secs(2), Ok("}".into())));
     }
     let (status, body) = browser.request(Method::GET, "/api/v1/agents").await;
