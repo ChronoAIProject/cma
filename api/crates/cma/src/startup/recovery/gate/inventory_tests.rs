@@ -495,6 +495,150 @@ async fn one_hundred_concurrent_page_opens_and_creates_absorb_a_shared_burst() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn one_hundred_provider_pages_share_the_original_deadline_across_seven_routes() {
+    for verification_ms in [450, 950] {
+        assert_provider_burst(Duration::from_millis(verification_ms)).await;
+    }
+}
+
+async fn assert_provider_burst(delay: Duration) {
+    // Simulate verification and handler time independently. Session, event
+    // head and quota are on the same router but do not consume a shared slot.
+    let handler = || async {
+        sleep(Duration::from_millis(50)).await;
+        StatusCode::OK
+    };
+    let mut fixture = Fixture::new(
+        Router::new()
+            .route("/auth/session", get(handler))
+            .route("/api/v2/agents/{id}/events/head", get(handler))
+            .route("/api/v1/account/quota", get(handler))
+            .route(AGENTS_PATH, get(handler).post(handler))
+            .route("/api/v1/agents/{id}", get(handler))
+            .route("/api/v1/agent-lifecycle/{id}", get(handler))
+            .layer(axum::middleware::from_fn(
+                move |request: Request, next: axum::middleware::Next| async move {
+                    sleep(delay).await;
+                    if !PostDispatch::start_if_live(&request) {
+                        return unavailable("deadline");
+                    }
+                    next.run(request).await
+                },
+            )),
+    );
+    let verification = crate::auth::identity_retry::DEADLINE;
+    fixture.router = Router::new()
+        .fallback(dispatch)
+        .with_state((fixture.gate.clone(), verification));
+    let started = Instant::now();
+    let responses = futures_util::future::join_all((0..100).flat_map(|_| {
+        [
+            fixture.request(Method::GET, "/auth/session"),
+            fixture.request(Method::GET, AGENTS_PAGE),
+            fixture.request(Method::GET, "/api/v2/agents/agt_1/events/head"),
+            fixture.request(Method::GET, "/api/v1/account/quota"),
+            fixture.request(Method::GET, "/api/v1/agents/agt_1"),
+            fixture.request(Method::HEAD, "/api/v1/agent-lifecycle/agt_1"),
+            fixture.request(Method::POST, AGENTS_PATH),
+        ]
+    }))
+    .await;
+    assert_eq!(
+        responses.iter().filter(|r| r.status().is_success()).count(),
+        700
+    );
+    assert!(started.elapsed() <= verification + HEADER_BUDGET);
+    drop(responses);
+    assert_eq!(fixture.gate.bounded.available_permits(), BOUNDED_REQUESTS);
+    assert_eq!(
+        fixture.gate.inventory.available_permits(),
+        inventory::REQUEST_LIMIT
+    );
+    fixture.generation.join(Instant::now()).await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn late_slot_release_cannot_start_a_create_after_its_deadline() {
+    let started = Arc::new(AtomicBool::new(false));
+    let observed = started.clone();
+    let fixture = Fixture::new(Router::new().route(
+        AGENTS_PATH,
+        any(move || async move {
+            observed.store(true, std::sync::atomic::Ordering::SeqCst);
+            StatusCode::OK
+        }),
+    ));
+    let held = fixture
+        .gate
+        .bounded
+        .acquire_many(BOUNDED_REQUESTS as u32)
+        .await
+        .unwrap();
+    let mut queued = Box::pin(fixture.request(Method::POST, AGENTS_PATH));
+    assert!(futures_util::poll!(&mut queued).is_pending());
+    advance(HEADER_BUDGET).await;
+    drop(held);
+    assert_unavailable(queued.await, "capacity").await;
+    fixture.generation.join(Instant::now()).await.unwrap();
+    assert!(!started.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(fixture.gate.bounded.available_permits(), BOUNDED_REQUESTS);
+}
+
+#[tokio::test(start_paused = true)]
+async fn delayed_authorization_cannot_start_an_expired_or_disconnected_create() {
+    for disconnect in [false, true] {
+        let entered = Arc::new(Notify::new());
+        let signal = entered.clone();
+        let created = Arc::new(AtomicBool::new(false));
+        let observed = created.clone();
+        let verification = crate::auth::identity_retry::DEADLINE;
+        let mut fixture = Fixture::new(Router::new().route(
+            AGENTS_PATH,
+            any(move |request: Request| async move {
+                signal.notify_one();
+                sleep(verification).await;
+                if !PostDispatch::start_if_live(&request) {
+                    return unavailable("deadline");
+                }
+                observed.store(true, std::sync::atomic::Ordering::SeqCst);
+                Response::new(Body::empty())
+            }),
+        ));
+        fixture.router = Router::new()
+            .fallback(dispatch)
+            .with_state((fixture.gate.clone(), verification));
+        let started = Instant::now();
+        let all = fixture
+            .gate
+            .bounded
+            .acquire_many(BOUNDED_REQUESTS as u32)
+            .await
+            .unwrap();
+        let mut queued = Box::pin(fixture.request(Method::POST, AGENTS_PATH));
+        assert!(futures_util::poll!(&mut queued).is_pending());
+        if !disconnect {
+            advance(HEADER_BUDGET).await;
+        }
+        drop(all);
+        assert!(futures_util::poll!(&mut queued).is_pending());
+        entered.notified().await;
+        if disconnect {
+            drop(queued);
+        } else {
+            assert_unavailable(queued.await, "deadline").await;
+            assert_eq!(started.elapsed(), verification + HEADER_BUDGET);
+        }
+        fixture
+            .generation
+            .join(started + verification + HEADER_BUDGET + Duration::from_millis(1))
+            .await
+            .unwrap();
+        assert!(!created.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(fixture.gate.bounded.available_permits(), BOUNDED_REQUESTS);
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn queued_creates_do_not_run_after_disconnect_or_withdrawal() {
     let started = Arc::new(AtomicBool::new(false));
     let observed = started.clone();

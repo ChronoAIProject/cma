@@ -150,10 +150,18 @@ impl PostDispatch {
         receiver
     }
 
-    pub(crate) fn started(&self) {
-        self.0.send_modify(|until| {
-            *until = (*until).min(tokio::time::Instant::now() + HEADER_BUDGET);
-        });
+    pub(crate) fn start_if_live(request: &axum::extract::Request) -> bool {
+        let Some(dispatch) = request.extensions().get::<Self>() else {
+            return true;
+        };
+        dispatch.0.send_if_modified(|until| {
+            let now = tokio::time::Instant::now();
+            if dispatch.0.is_closed() || now >= *until {
+                return false;
+            }
+            *until = (*until).min(now + HEADER_BUDGET);
+            true
+        })
     }
 }
 

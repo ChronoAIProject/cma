@@ -317,17 +317,25 @@ async fn dispatch(
     if generation.dependency.is_none() || !(inventory_route.is_some() || covered(&request)) {
         return dispatch_admitted(generation, request, permit).await;
     }
-    let slots =
-        match inventory::reserve(&gate, &generation, started, inventory_route.is_some()).await {
-            Ok(slots) => slots,
-            Err(reason) => {
-                if let Some(route) = inventory_route {
-                    return inventory::refuse(route, reason);
-                }
-                return unavailable(reason);
-            }
-        };
     let until = started + verification_budget + HEADER_BUDGET;
+    // Lists have their own longer response deadline. Other provider routes
+    // leave the handler budget intact even after waiting for a shared slot.
+    let queue_until = if inventory_route.is_some() {
+        until
+    } else {
+        started + verification_budget.max(HEADER_BUDGET)
+    };
+    let slots = match inventory::reserve(&gate, &generation, queue_until, inventory_route.is_some())
+        .await
+    {
+        Ok(slots) => slots,
+        Err(reason) => {
+            if let Some(route) = inventory_route {
+                return inventory::refuse(route, reason);
+            }
+            return unavailable(reason);
+        }
+    };
     let mut post_dispatch = None;
     if inventory_route.is_none() {
         if matches!(*request.method(), Method::GET | Method::HEAD) {

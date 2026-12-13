@@ -145,8 +145,8 @@ pub async fn record(
     request: Request,
     next: Next,
 ) -> Response {
-    if let Some(dispatch) = request.extensions().get::<PostDispatch>() {
-        dispatch.started();
+    if !PostDispatch::start_if_live(&request) {
+        return unavailable("deadline");
     }
     if cma_am_auth::request_audit::active()
         || request

@@ -49,13 +49,12 @@ fn unavailability(gate: &Gate, admitted: &Arc<Generation>) -> Option<&'static st
 pub(super) async fn reserve(
     gate: &Gate,
     generation: &Arc<Generation>,
-    started: Instant,
+    until: Instant,
     list: bool,
 ) -> Result<(OwnedSemaphorePermit, Option<OwnedSemaphorePermit>), &'static str> {
     // Lists queue before competing with detail reads and creates. Both waits
     // share a single deadline and remain cancellable until dispatch.
     let mut drain = generation.draining.subscribe();
-    let until = started + super::HEADER_BUDGET;
     let acquire = async {
         let inventory = if list {
             Some(gate.inventory.clone().acquire_owned().await.ok()?)
@@ -73,7 +72,7 @@ pub(super) async fn reserve(
     if let Some(reason) = unavailability(gate, generation) {
         return Err(reason);
     }
-    slot.ok_or("capacity")
+    slot.filter(|_| Instant::now() < until).ok_or("capacity")
 }
 
 pub(super) async fn wait_for_headers(
