@@ -13,17 +13,20 @@ use tokio::sync::{watch, Notify};
 // These fixtures run only the Agent worker. A missed wake or a retry can
 // outlast the member lease, so keep the owner live as the manager would.
 async fn with_heartbeat<T>(fixture: &Fixture, work: impl std::future::Future<Output = T>) -> T {
-    tokio::pin!(work);
-    let mut heartbeat = tokio::time::interval(Duration::from_millis(
-        layer2_core::agent_ownership::HEARTBEAT_INTERVAL_MS,
-    ));
-    loop {
-        tokio::select! {
-            result = &mut work => return result,
-            _ = heartbeat.tick() => {
-                fixture.coordinator.maintain().await.unwrap();
-            }
+    // The worker can hold the member row needed by a heartbeat. Keep polling
+    // the transaction while maintenance waits for that row.
+    let maintenance = async {
+        let mut heartbeat = tokio::time::interval(Duration::from_millis(
+            layer2_core::agent_ownership::HEARTBEAT_INTERVAL_MS,
+        ));
+        loop {
+            heartbeat.tick().await;
+            fixture.coordinator.maintain().await.unwrap();
         }
+    };
+    tokio::select! {
+        result = work => result,
+        _ = maintenance => unreachable!(),
     }
 }
 

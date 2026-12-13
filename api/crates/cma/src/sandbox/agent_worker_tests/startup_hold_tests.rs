@@ -94,6 +94,7 @@ pub(super) async fn startup_hold_retries_keep_starting_and_cleanup_work_pending_
             &[30, 60, 120, 240, 300, 300]
         };
         for (attempt, &delay) in delays.iter().enumerate() {
+            fixture.coordinator.maintain().await.unwrap();
             let candidate = fixture.candidate(&initial.id).await;
             receiver.refuse(effect, startup_hold());
             let began = DateTime::now().timestamp_millis();
