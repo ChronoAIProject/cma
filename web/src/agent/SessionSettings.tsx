@@ -17,6 +17,7 @@ import { useAgentModels } from '../data/agentDetails/models';
 import { useAgentDetailRequest } from '../data/agentDetails/request';
 import { useQuerySession } from '../data/queryIdentity';
 import { Button } from '../ui/Button';
+import { IconRefreshOutline14 } from '../ui/icons';
 import { useSettingsEditor, type SettingsEditorAdapter } from './useSettingsEditor';
 import { unconfirmedSettingsWarning, useUnconfirmedSettings } from './useUnconfirmedSettings';
 import { parseSettingsIntentBody } from './settingsIntent';
@@ -238,6 +239,9 @@ function SessionSettingsForm({
       </>
     );
   const locked = editor.locked;
+  const alert =
+    error ??
+    (sendExpired && savingChoice ? 'Your message was not sent. Check the model.' : undefined);
   const feedback = (
     <div className="agent-settings__status">
       {(permissionChanged || (automatic && !draft?.model.trim())) && !intent && !pending ? (
@@ -247,9 +251,9 @@ function SessionSettingsForm({
             : `Unapplied changes to ${changedFields.map((field) => settingsFieldLabels[field]).join(', ')}.`}
         </AsyncStatus>
       ) : null}
-      {editor.pending ? (
+      {editor.pending && !alert ? (
         <AsyncStatus as="p" live="polite">
-          Waiting for the runtime to confirm these settings.
+          Waiting for settings to be confirmed.
         </AsyncStatus>
       ) : null}
       {applyBlockedBy && changed ? (
@@ -264,25 +268,25 @@ function SessionSettingsForm({
             : 'Checking model availability before applying.'}
         </AsyncStatus>
       ) : null}
-      {intent && (intent.phase === 'uncertain' || (permissionChanged && !viewerId)) ? (
+      {intent && !viewerId && (intent.phase === 'uncertain' || permissionChanged) ? (
         <AsyncStatus as="p" live="polite">
-          {unconfirmedSettingsWarning(viewerId)}
+          {unconfirmedSettingsWarning()}
         </AsyncStatus>
       ) : null}
-      {editor.waiting ? (
-        <AsyncStatus as="p" live="polite">
-          Waiting before another request is allowed.
+      {alert ? (
+        <AsyncStatus as="p" live="assertive">
+          {alert}
         </AsyncStatus>
       ) : null}
-      {error ? (
-        <p role="alert">{error}</p>
-      ) : sendExpired && savingChoice ? (
-        <p role="alert">Your message was not sent. Check the model and send again.</p>
-      ) : null}
-      {(error || (sendExpired && savingChoice)) && draft ? (
-        <Button size="sm" disabled={editor.busy || editor.waiting} onClick={editor.refresh}>
-          Refresh current settings
-        </Button>
+      {alert && draft ? (
+        <Button
+          size="sm"
+          icon={<IconRefreshOutline14 />}
+          aria-label="Refresh current settings"
+          title="Refresh current settings"
+          disabled={editor.busy || editor.waiting}
+          onClick={editor.refresh}
+        />
       ) : null}
       <Presence>
         {confirmed ? (

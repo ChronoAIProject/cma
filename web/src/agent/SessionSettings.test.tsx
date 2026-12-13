@@ -77,7 +77,7 @@ it('loads actual settings and retains the same update body and key after an unce
   await chooseEffort(user, 'Medium');
   expect(within(card()).getByText('Medium', { selector: 'p' })).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Apply settings' })).toBeNull();
-  await screen.findByText('The update outcome is unconfirmed. Retry the same request to check it.');
+  await screen.findByText('Settings not confirmed.');
   await openCard(user);
   expect(within(card()).getByRole('radio', { checked: true })).toBeDisabled();
   expect(slider()).toHaveAttribute('aria-disabled', 'true');
@@ -227,7 +227,7 @@ it('waits for runtime confirmation when the server reports pending settings', as
     ),
   );
   await act(() => vi.advanceTimersByTimeAsync(0));
-  expect(screen.getByText('Waiting for the runtime to confirm these settings.')).toBeVisible();
+  expect(screen.getByText('Waiting for settings to be confirmed.')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Permission mode' })).toBeDisabled();
   fireEvent.click(chip());
   expect(within(card()).getByRole('radio', { checked: true })).toBeDisabled();
@@ -236,9 +236,7 @@ it('waits for runtime confirmation when the server reports pending settings', as
   );
   expect(screen.queryByText('Settings applied to this Agent.')).not.toBeInTheDocument();
   await act(() => vi.advanceTimersByTimeAsync(2000));
-  expect(
-    screen.queryByText('Waiting for the runtime to confirm these settings.'),
-  ).not.toBeInTheDocument();
+  expect(screen.queryByText('Waiting for settings to be confirmed.')).not.toBeInTheDocument();
   expect(within(card()).getByRole('radio', { name: 'GPT-6' })).toBeEnabled();
 });
 

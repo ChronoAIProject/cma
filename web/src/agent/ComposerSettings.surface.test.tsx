@@ -168,6 +168,11 @@ it.each(['confirm', 'reject', 'leave', 'wrong model', 'wrong effort', 'late', 'p
       expect(field).toHaveValue('Use my selected model');
       expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
       expect(screen.getByRole('alert')).toHaveTextContent('Your message was not sent');
+      expect(screen.queryByText(/Waiting for .*settings/i)).toBeNull();
+      expect(screen.getByRole('button', { name: 'Refresh current settings' })).toHaveAttribute(
+        'title',
+        'Refresh current settings',
+      );
       if (result === 'late') await act(async () => finish());
       expect(transport.post).not.toHaveBeenCalled();
       return;
@@ -181,7 +186,9 @@ it.each(['confirm', 'reject', 'leave', 'wrong model', 'wrong effort', 'late', 'p
       );
     } else {
       if (result !== 'leave') {
-        await screen.findByRole('alert');
+        expect(await screen.findByRole('alert')).toHaveTextContent(/confirm/i);
+        expect(screen.queryByText(/This update is not yet confirmed/)).toBeNull();
+        expect(screen.getByRole('button', { name: 'Retry settings update' })).toBeEnabled();
         await waitFor(() => expect(field).toHaveValue('Use my selected model'));
         await user.click(screen.getByRole('button', { name: 'Send message' }));
         await waitFor(() => expect(field).toHaveValue('Use my selected model'));
