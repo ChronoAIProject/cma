@@ -20,6 +20,108 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Logs {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn interrupt_measurements_accumulate_only_completed_stages_before_one_report() {
+    let logs = Logs::default();
+    let subscriber = tracing_subscriber::fmt()
+        .json()
+        .with_max_level(tracing::Level::DEBUG)
+        .with_writer(logs.clone())
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let claim = CommandClaim {
+        agent_id: crate::AgentId("agt_fixture".into()),
+        command_id: crate::ids::AgentCommandId("cmd_fixture".into()),
+        holder: "private-worker".into(),
+        fence: 1,
+    };
+    let mut timing = InterruptTiming::new(Some(&claim));
+    for result in [Err("private-conflict"), Ok(())] {
+        timing
+            .lookup(tokio::time::advance(Duration::from_millis(7)))
+            .await;
+        let attempted = timing
+            .bind(async {
+                tokio::time::advance(Duration::from_millis(2)).await;
+                result
+            })
+            .await;
+        assert_eq!(attempted, result);
+        assert!(logs.0.lock().unwrap().is_empty());
+    }
+    drop(timing);
+    drop(InterruptTiming::new(None));
+    let output = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+    assert!(!output.contains("private"));
+    let report: serde_json::Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(report["fields"]["runtime_lookup_us"], 14000);
+    assert_eq!(report["fields"]["dispatch_bind_us"], 4000);
+    assert_eq!(report["fields"]["bind_attempts"], 2);
+    assert_eq!(report["fields"]["bound"], true);
+}
+
+#[tokio::test]
+async fn claimed_interrupt_logs_once_after_cancel_without_ambient_input() {
+    use super::super::ledger_tests::reservation;
+    use layer3_adapter::ConversationInput;
+
+    let (store, agent, parent) = fixture(AgentStatus::Ready).await;
+    let (sender, inputs) = recording_sender(Ok(()));
+    let operations = AgentOperationService::new(
+        store.clone(),
+        TestRuntimeRegistry::new(full_capabilities(), sender),
+    );
+    operations
+        .send_message(&owner(), &agent.id, "private-message".into())
+        .await
+        .unwrap();
+    let active = store.get_agent(&agent.id).await.unwrap().unwrap();
+    let mut stop = reservation(&active, &parent, "stop");
+    stop.response_id = None;
+    stop.envelope.command = AgentCommand::Interrupt;
+    stop.envelope.request_fingerprint = AgentCommand::Interrupt.fingerprint().unwrap();
+    stop.admitted_at = crate::now_rfc3339();
+    stop.queue_deadline = "9999-12-31T23:59:59Z".into();
+    store.reserve_command(stop).await.unwrap();
+    let claimed = store
+        .claim_next_command(request(&active, "worker", &crate::now_rfc3339()))
+        .await
+        .unwrap()
+        .unwrap();
+    inputs.lock().unwrap().clear();
+
+    let logs = Logs::default();
+    let writer = logs.clone();
+    let delivered = inputs.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_max_level(tracing::Level::DEBUG)
+        .with_writer(move || {
+            assert!(matches!(
+                delivered.lock().unwrap().as_slice(),
+                [ConversationInput::Cancel]
+            ));
+            writer.clone()
+        })
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let _span = tracing::info_span!("request", input = "private-span").entered();
+    operations
+        .execute_claimed_command(&owner(), &claimed)
+        .await
+        .unwrap();
+    let output = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+    assert_eq!(output.lines().count(), 1);
+    assert!(output.contains("interrupt_timing"));
+    assert!(output.contains(claimed.receipt.envelope.command_id.as_str()));
+    assert!(output.contains("runtime_lookup_us="));
+    assert!(output.contains("dispatch_bind_us="));
+    assert!(output.contains("bind_attempts=1"));
+    assert!(output.contains("bound=true"));
+    assert!(!output.contains("private"));
+}
+
 #[tokio::test]
 async fn preparation_diagnostics_are_bounded_and_never_format_private_errors_or_commands() {
     let (store, agent, parent) = fixture(AgentStatus::Paused).await;

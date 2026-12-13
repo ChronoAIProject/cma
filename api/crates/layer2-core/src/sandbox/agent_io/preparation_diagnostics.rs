@@ -2,6 +2,69 @@
 
 use super::AdmittedAgentCommand;
 use crate::resource_access::{AccessError, ResourceAccessError, ResourceAccessStoreError};
+use std::future::Future;
+use tokio::time::Instant;
+
+pub const INTERRUPT_TIMING_TARGET: &str = "cma_interrupt_timing";
+
+/// Aggregate retries in memory. Never invoke a log sink between the lookup,
+/// transactional bind and guarded send.
+#[derive(Default)]
+pub(in crate::sandbox) struct InterruptTiming<'a> {
+    command: Option<&'a crate::ids::AgentCommandId>,
+    runtime_lookup_us: u64,
+    dispatch_bind_us: u64,
+    bind_attempts: usize,
+    bound: bool,
+}
+
+impl<'a> InterruptTiming<'a> {
+    pub(in crate::sandbox) fn new(claim: Option<&'a super::CommandClaim>) -> Self {
+        Self {
+            command: claim
+                .filter(
+                    |_| tracing::enabled!(target: INTERRUPT_TIMING_TARGET, tracing::Level::DEBUG),
+                )
+                .map(|claim| &claim.command_id),
+            ..Self::default()
+        }
+    }
+
+    pub(in crate::sandbox) async fn lookup<T>(&mut self, work: impl Future<Output = T>) -> T {
+        let start = self.command.map(|_| Instant::now());
+        let result = work.await;
+        if let Some(start) = start {
+            self.runtime_lookup_us += start.elapsed().as_micros() as u64;
+        }
+        result
+    }
+
+    pub(in crate::sandbox) async fn bind<T, E>(
+        &mut self,
+        work: impl Future<Output = Result<T, E>>,
+    ) -> Result<T, E> {
+        let start = self.command.map(|_| Instant::now());
+        let result = work.await;
+        if let Some(start) = start {
+            self.dispatch_bind_us += start.elapsed().as_micros() as u64;
+            self.bind_attempts += 1;
+            self.bound = result.is_ok();
+        }
+        result
+    }
+}
+
+impl Drop for InterruptTiming<'_> {
+    fn drop(&mut self) {
+        if let Some(id) = self.command {
+            tracing::debug!(target: INTERRUPT_TIMING_TARGET, parent: None,
+                event = "interrupt_timing", command_id = %format_args!("{:.128}", id.as_str()),
+                runtime_lookup_us = self.runtime_lookup_us, dispatch_bind_us = self.dispatch_bind_us,
+                bind_attempts = self.bind_attempts, bound = self.bound,
+                "Measured completed interrupt operations");
+        }
+    }
+}
 
 /// Observe a boundary without formatting errors, credentials, actors or input.
 /// Cancellation (including the worker's IO timeout) must also leave evidence.

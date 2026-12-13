@@ -304,6 +304,7 @@ impl AgentOperationService {
         admitted: Option<&super::agent_io::AdmittedAgentCommand>,
     ) -> Result<AgentOperationReceipt, AgentOperationError> {
         self.require_owner_authority(caller)?;
+        let mut timing = super::agent_io::InterruptTiming::new(self.command_claim.as_ref());
         // The first bind validates the issuing snapshot in the transaction.
         // A conflict must fetch a new snapshot. The writer always reauthorizes.
         let mut issued = admitted.and_then(|command| {
@@ -336,7 +337,7 @@ impl AgentOperationService {
             self.require_first_message_dispatch_settled(&current)?;
             self.require_dispatch_available(&current)?;
             let (parent, _) = self.parent_admission(&current, parent_snapshot).await?;
-            match self.fence_interrupt(current, parent).await {
+            match self.fence_interrupt(current, parent, &mut timing).await {
                 Ok(prepared) => return self.dispatch_prepared(prepared).await,
                 // A claimed Interrupt cannot bind once its original queue deadline passes.
                 Err(AgentOperationError::Conflict)

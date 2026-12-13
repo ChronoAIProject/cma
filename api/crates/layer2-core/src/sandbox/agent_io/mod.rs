@@ -88,7 +88,10 @@ pub use execution_authority::{CommandExecutionAuthorization, CommandExecutionFen
 pub use external_event::{external_event_key, ExternalEventContext, MAX_EXTERNAL_EVENT_BYTES};
 pub use input::{AgentAttachmentReference, AgentContent, AgentInput};
 mod preparation_diagnostics;
-pub use preparation_diagnostics::{command_access_error_kind, observe_command_preparation};
+pub(super) use preparation_diagnostics::InterruptTiming;
+pub use preparation_diagnostics::{
+    command_access_error_kind, observe_command_preparation, INTERRUPT_TIMING_TARGET,
+};
 
 pub use lane::{command_ready_for_claim, CommandLane};
 pub use ledger::{
