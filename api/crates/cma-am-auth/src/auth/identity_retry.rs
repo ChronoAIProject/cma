@@ -164,6 +164,7 @@ pub(super) async fn verify_detailed_with_profile(
                     expected_subject,
                     deadline,
                     need_profile,
+                    &token_epoch,
                 )
                 .await
                 .map(|evidence| (evidence, metadata))

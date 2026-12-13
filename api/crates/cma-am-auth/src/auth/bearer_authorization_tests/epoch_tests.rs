@@ -2,6 +2,134 @@
 use super::*;
 
 #[tokio::test]
+async fn profile_waiter_takes_over_cancelled_bearer_lookup_and_obeys_its_own_deadline() {
+    for cancel in [true, false] {
+        let f = Fixture::new().await;
+        let gate = f.block().await;
+        let first = f.verify("fixture-access");
+        f.arrived(1).await;
+        let waiter = crate::auth::identity_retry::verify(
+            &f.auth,
+            Some(&f.metadata),
+            "fixture-access",
+            None,
+            Some("fixture-owner"),
+            if cancel {
+                Duration::from_secs(2)
+            } else {
+                Duration::from_millis(50)
+            },
+        );
+        tokio::pin!(waiter);
+        assert!(futures_util::poll!(&mut waiter).is_pending());
+        if cancel {
+            first.abort();
+            assert!(first.await.is_err_and(|error| error.is_cancelled()));
+            gate.release.add_permits(2);
+            assert!(waiter.await.is_ok());
+            assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 2);
+        } else {
+            assert!(matches!(
+                waiter.await,
+                Err(ProviderVerificationError::Unavailable(_))
+            ));
+            assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 1);
+            gate.release.add_permits(1);
+            // The entire verification expired. A late provider reply cannot
+            // restore the invalidated authority, even for another caller.
+            assert!(matches!(
+                first.await.unwrap(),
+                Err(ProviderVerificationError::Unavailable(_))
+            ));
+            *f.control.gate.write().await = None;
+            assert!(f.verify("fixture-access").await.unwrap().is_ok());
+            assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 2);
+        }
+        assert_eq!(f.auth.verification_slots.available_permits(), 64);
+    }
+}
+
+#[tokio::test]
+async fn caller_timeout_drops_only_its_wait_for_shared_introspection() {
+    let f = Fixture::new().await;
+    let gate = f.block().await;
+    let first = f.verify("fixture-access");
+    f.arrived(1).await;
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), retained(&f))
+            .await
+            .is_err()
+    );
+    assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 1);
+    gate.release.add_permits(1);
+    assert!(first.await.unwrap().is_ok());
+    assert_eq!(f.auth.verification_slots.available_permits(), 64);
+}
+
+#[tokio::test]
+async fn invalidating_a_pending_bearer_forces_a_fresh_profile_lookup() {
+    let f = Fixture::new().await;
+    let gate = f.block().await;
+    let first = f.verify("fixture-access");
+    f.arrived(1).await;
+    f.auth.identity_store.invalidate_token("fixture-access");
+    *f.control.gate.write().await = None;
+    let fresh = retained(&f).await;
+    assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 2);
+    gate.release.add_permits(1);
+    assert!(matches!(
+        first.await.unwrap(),
+        Err(ProviderVerificationError::Unavailable(_))
+    ));
+    assert!(current(&f, &fresh));
+}
+
+#[tokio::test]
+async fn mixed_profile_and_bearer_reads_share_one_introspection_then_recheck_revocation() {
+    for profile_first in [true, false] {
+        let f = Fixture::new().await;
+        let gate = f.block().await;
+        let verify = |profile: bool| {
+            crate::auth::identity_retry::verify_detailed_with_profile(
+                &f.auth,
+                Some(&f.metadata),
+                "fixture-access",
+                None,
+                profile.then_some("fixture-owner"),
+                crate::auth::identity_retry::DEADLINE,
+                profile,
+            )
+        };
+        let first = verify(profile_first);
+        let second = verify(!profile_first);
+        tokio::pin!(first, second);
+        tokio::select! {
+            _ = &mut first => panic!("first verification completed before reply"),
+            _ = f.arrived(1) => {}
+        }
+        assert!(futures_util::poll!(&mut second).is_pending());
+        gate.release.add_permits(2);
+        let (one, two) = tokio::join!(first, second);
+        let (one, two) = (one.unwrap(), two.unwrap());
+        assert_eq!(one.subject, two.subject);
+        assert!(!Arc::ptr_eq(&one, &two));
+        assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 1);
+        *f.control.gate.write().await = None;
+        f.control.active.store(false, Ordering::SeqCst);
+        assert!(matches!(
+            verify(false).await,
+            Err(VerificationFailure {
+                error: ProviderVerificationError::Rejected(_),
+                ..
+            })
+        ));
+        assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 2);
+        assert!(!current(&f, &one) && !current(&f, &two));
+    }
+}
+
+#[tokio::test]
 async fn equivalent_live_success_preserves_receipt_before_bearer_consumption() {
     let f = Fixture::new().await;
     let gate = f.block().await;
