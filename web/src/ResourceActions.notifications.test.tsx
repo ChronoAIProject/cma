@@ -43,8 +43,8 @@ it('delivers a delayed acceptance to the current view callback after navigation'
   let accept!: () => void;
   const pauseSandbox = vi.fn(
     () =>
-      new Promise<void>((resolve) => {
-        accept = resolve;
+      new Promise<number>((resolve) => {
+        accept = () => resolve(6);
       }),
   );
   const client = agentClient({ pauseSandbox });

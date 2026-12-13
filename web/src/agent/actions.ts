@@ -16,7 +16,7 @@ import {
 } from './controllerError';
 import { agentRestartReady } from './controlReadiness';
 import { inputRateLimited } from './transport/submit';
-import { pendingActionRecoveryIssue } from './transport/recoverPending';
+import { pendingActionRecoveryIssue, pendingRecoveryKind } from './transport/recoverPending';
 import { runId } from './transport/runId';
 import { submitV2Control } from './transport/controls';
 import * as interruption from './transport/interruption';
@@ -479,6 +479,7 @@ export function useAgentActions({
     try {
       if (current.status === 'ready' && current.detail.status === 'starting')
         await requireInputAvailability(verifyInput, controller.signal, v2, legacy, 'required');
+      actionKindRef.current = pendingRecoveryKind(v2);
       const issue = await pendingActionRecoveryIssue(v2, legacy, controller.signal);
       if (issue) setActionError(issue);
     } catch (error) {

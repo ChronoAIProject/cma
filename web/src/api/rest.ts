@@ -329,12 +329,8 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
           options,
         ),
       ),
-    pauseSandbox: async (id, options) => {
-      await sdk.sandboxes.pause(id, options);
-    },
-    reviveSandbox: async (id, options) => {
-      await sdk.sandboxes.revive(id, options);
-    },
+    pauseSandbox: async (id, options) => (await sdk.sandboxes.pause(id, options)).revision,
+    reviveSandbox: async (id, options) => (await sdk.sandboxes.revive(id, options)).revision,
     setSandboxAlwaysOn: async (id, alwaysOn, expectedRevision, options) => {
       await sdk.sandboxes.setAlwaysOn(
         id,

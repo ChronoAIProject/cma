@@ -36,6 +36,7 @@ export function useRetainedAgentState(
   client: CmaWebClient,
   viewer: string | undefined,
   agent: string | undefined,
+  onSettledStop: (retired: boolean) => void,
 ) {
   const [scope, setScope] = useState(() => ({
     client,
@@ -62,13 +63,30 @@ export function useRetainedAgentState(
       if (active.current.views !== views || active.current.agent !== agent) return;
       const previous = current.current;
       const next = typeof update === 'function' ? update(previous) : update;
+      if (next.status === 'ready' && next.v2 && next.detail.id === agent) {
+        const closed = next.conversation.lastClosedResponse;
+        if (
+          closed &&
+          (previous.status !== 'ready' ||
+            previous.v2 !== next.v2 ||
+            previous.conversation.lastClosedResponse !== closed)
+        ) {
+          // Clear the old Stop before publishing the terminal turn and enabling its successor.
+          const retired = next.v2.journal.settleStop(closed.responseId, closed.turnSequence);
+          const wasActive =
+            previous.status === 'ready' &&
+            previous.v2 === next.v2 &&
+            previous.conversation.responseBinding === closed;
+          if (retired || wasActive) onSettledStop(retired);
+        }
+      }
       if (previous.status === 'ready' && next.status === 'ready')
         retainTerminalProjections(previous.conversation, next.conversation);
       current.current = next;
       views.put(agent, next);
       render({ views, agent, value: next });
     },
-    [views, agent],
+    [views, agent, onSettledStop],
   );
   return [state, setState, current] as const;
 }

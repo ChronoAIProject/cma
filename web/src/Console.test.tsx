@@ -23,8 +23,8 @@ it('acknowledges pause immediately and refreshes after admission without claimin
   let accept: () => void = () => {};
   const pauseSandbox = vi.fn(
     () =>
-      new Promise<void>((resolve) => {
-        accept = resolve;
+      new Promise<number>((resolve) => {
+        accept = () => resolve(6);
       }),
   );
   const client = agentClient({ pauseSandbox });

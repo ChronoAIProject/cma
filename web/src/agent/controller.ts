@@ -6,7 +6,7 @@ import { usePreparationProgress } from './preparationProgress';
 import { queueObservationRevision } from './queueObservationRevision';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useControllerMode } from './controllerMode';
-import { agentReadRetryAt, errorMessage } from './controllerError';
+import { agentReadRetryAt, errorMessage, isAgentAccessIssue } from './controllerError';
 export { loadAgent, type ReadyAgent } from './loadAgent';
 import { CommandKeys, type CmaWebClient } from '../api/client';
 import type { AgentLiveEvent } from '../api/types';
@@ -45,7 +45,29 @@ export function useAgentController(
   const [replayRevision, setReplayRevision] = useState(0);
   const [requestRevision, setRequestRevision] = useState(0);
   const preparationHint = useRef<(() => void) | undefined>(undefined);
-  const [state, setState, stateRef] = useRetainedAgentState(client, options.viewerId, agentId);
+  const [pending, setPending] = useState<AgentCommand>();
+  const [actionError, setActionError, recoverInputError] = useAgentActionError();
+  const actionAbortRef = useRef<AbortController | undefined>(undefined);
+  const actionKindRef = useRef<AgentCommand | undefined>(undefined);
+  const settleStop = useCallback(
+    (retired: boolean) => {
+      if (actionKindRef.current === 'interrupt') {
+        actionAbortRef.current?.abort();
+        actionAbortRef.current = undefined;
+        actionKindRef.current = undefined;
+        setPending(undefined);
+      }
+      if (retired && actionKindRef.current === undefined)
+        setActionError((current) => (isAgentAccessIssue(current) ? current : undefined));
+    },
+    [setActionError],
+  );
+  const [state, setState, stateRef] = useRetainedAgentState(
+    client,
+    options.viewerId,
+    agentId,
+    settleStop,
+  );
   const { inputAvailability, resourceAvailability, progressObservation, verifyInput } =
     useSandboxInput(
       client,
@@ -70,12 +92,8 @@ export function useAgentController(
     state.status === 'ready' && state.detail.id === agentId ? state.conversation : undefined;
   const activeTurn = conversation?.activeRunId !== undefined;
   const responseTarget = activeTurn ? conversation?.responseBinding : undefined;
-  const [pending, setPending] = useState<AgentCommand>();
-  const [actionError, setActionError, recoverInputError] = useAgentActionError();
   const [streamError, setStreamError] = useState<string>();
   const [keys] = useState(() => new CommandKeys());
-  const actionAbortRef = useRef<AbortController | undefined>(undefined);
-  const actionKindRef = useRef<AgentCommand | undefined>(undefined);
   const replayAbortRef = useRef<AbortController | undefined>(undefined);
   const liveCursor = useRef(0);
   const hydration = useRef(new ConversationHydration());
