@@ -8,7 +8,7 @@ import { sandboxFixture } from '../test/hierarchy';
 import { AgentSurface } from './AgentSurface';
 import { useAgentController } from './controller';
 import { accessRequests } from './accessRequests';
-import { binding, harness, json, page } from './transport/controller.fixture';
+import { binding, cursor, harness, incarnation, json, page } from './transport/controller.fixture';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -116,6 +116,8 @@ it.each([
   ...modelUpdateOutcomes.map((result) => ({ result, loadingHistory: false })),
   { result: 'confirm', loadingHistory: true },
   { result: 'reject', loadingHistory: true },
+  { result: 'confirm', loadingHistory: 'live idle head' },
+  { result: 'reject', loadingHistory: 'live idle head' },
 ])(
   'orders an immediate send behind the model update ($result, history loading: $loadingHistory)',
   async ({ result, loadingHistory }) => {
@@ -129,6 +131,19 @@ it.each([
     vi.spyOn(accessRequests, 'list').mockResolvedValue([]);
     const transport = harness();
     let finishHistory!: () => void;
+    const live = loadingHistory === 'live idle head';
+    if (live) {
+      transport.head.mockResolvedValueOnce(
+        json({
+          object: 'cma.agent.event_head',
+          schema_version: 1,
+          agent_id: 'agt_1',
+          incarnation,
+          through_cursor: cursor(0),
+          active_turn: null,
+        }),
+      );
+    }
     if (loadingHistory) {
       vi.spyOn(transport.client, 'readSandbox').mockResolvedValue({
         ...sandboxFixture(),
@@ -208,10 +223,12 @@ it.each([
       const send = screen.getByRole('button', { name: 'Send message' });
       await waitFor(() => expect(send).toBeEnabled());
       await user.click(send);
-      expect(update).not.toHaveBeenCalled();
+      if (!live) expect(update).not.toHaveBeenCalled();
       expect(field).toHaveValue('Use my selected model');
-      await act(async () => finishHistory());
-      await waitFor(() => expect(transport.streaming).toBe(true));
+      if (!live) {
+        await act(async () => finishHistory());
+        await waitFor(() => expect(transport.streaming).toBe(true));
+      }
     }
     await waitFor(() =>
       expect(update).toHaveBeenCalledExactlyOnceWith('agt_1', next, expect.any(Object)),
@@ -281,6 +298,12 @@ it.each([
         expect(update).toHaveBeenCalledOnce();
       }
       expect(transport.post).not.toHaveBeenCalled();
+    }
+    if (live) {
+      await act(async () => finishHistory());
+      await waitFor(() => expect(transport.streaming).toBe(true));
+      expect(update).toHaveBeenCalledOnce();
+      expect(transport.post).toHaveBeenCalledTimes(result === 'confirm' ? 1 : 0);
     }
   },
 );
