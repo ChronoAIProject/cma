@@ -76,6 +76,8 @@ export default defineConfig(({ command, mode }) => {
         ...configDefaults.exclude,
         'e2e/owner-timing/run.test.mjs',
         'scripts/migration-counts.test.mjs',
+        'scripts/css-boundaries.test.mjs',
+        'scripts/css-collisions.test.mjs',
       ],
       globals: true,
       // Components under test render real DOM and use browser focus behavior.
