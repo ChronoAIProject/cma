@@ -33,6 +33,24 @@ const json = (value: unknown, status = 200) =>
   new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
 
 describe('independent CMAEG client', () => {
+  it('rejects a non-string Telegram bot ID in either source position', () => {
+    const channel = ChannelCreateRequestSchema(sample('ChannelCreateRequest'));
+    const sources = ['first', 'second'].map((bot_id) => ({
+      type: 'telegram',
+      bot_id,
+      admission: { type: 'all' },
+    }));
+    for (const index of [0, 1]) {
+      const input = {
+        ...channel,
+        sources: sources.map((source, position) =>
+          position === index ? { ...source, bot_id: 7 } : source,
+        ),
+      };
+      expect(() => ChannelCreateRequestSchema(input)).toThrow('sources: bot_id: expected a string');
+    }
+  });
+
   it('emits all management and tool methods with opaque IDs, complete bodies and exact versions', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>();
     const client = new Cmaeg({
