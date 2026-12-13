@@ -135,3 +135,34 @@ async fn original_home_foreign_uid_absent_before_ack_and_lost_delete_ack_remain_
         fixture.finish().await;
     }
 }
+
+#[tokio::test]
+async fn ordinary_dispatched_home_recovery_preserves_the_disk_without_minting_post_evidence() {
+    let operation = "create-home";
+    let mut disk = claim("11", "original-claim-uid");
+    disk.metadata.labels.as_mut().unwrap().insert(
+        DISPATCH_LABEL.into(),
+        crate::provider::dispatch_marker(operation).unwrap(),
+    );
+    for (replies, acknowledged) in [
+        (vec![template(), status(404), row(disk.clone())], true),
+        (vec![template(), row(disk.clone())], false),
+        (vec![template(), status(404), status(409), row(disk)], false),
+    ] {
+        let count = replies.len();
+        let fixture = serve(replies).await;
+        let (receipt, evidence) = fixture
+            .store
+            .prepare_dispatched(&request(), operation)
+            .await
+            .unwrap();
+        assert_eq!(receipt.storage_generation, "original-claim-uid");
+        assert_eq!(evidence.is_some(), acknowledged);
+        if let Some(evidence) = evidence {
+            evidence.validate().unwrap();
+            assert_eq!(evidence.home().receipt, receipt);
+            assert_eq!(evidence.operation_id(), operation);
+        }
+        assert_eq!(fixture.finish().await.len(), count);
+    }
+}

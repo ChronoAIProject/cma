@@ -145,28 +145,6 @@ impl MongoSandboxStore {
         .await
     }
 
-    pub(crate) async fn begin_cold_home_dispatch(
-        &self,
-        ctx: &OperationContext,
-        request: &HomeVolumeRequest,
-    ) -> Result<TransitionOutcome, SandboxStoreError> {
-        let encoded = serialize_to_document(request)
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        self.record_cold_dispatch(
-            ctx,
-            HOME_DISPATCH,
-            cold_home_dispatch(ctx, request)?,
-            doc! {"$expr": {"$and": [
-                {"$eq": ["$record.lifecycle.home.request", {"$literal": encoded}]},
-                {"$in": [{"$type": "$record.lifecycle.home.receipt"}, ["missing", "null"]]},
-                {"$in": [{"$type": "$record.lifecycle.home.native_pool"}, ["missing", "null"]]},
-                {"$eq": [{"$type": "$warm_pool_v2_detached_authority"}, "missing"]},
-                {"$eq": [{"$ifNull": ["$record.lifecycle.home.released", false]}, false]},
-            ]}},
-        )
-        .await
-    }
-
     async fn record_cold_dispatch(
         &self,
         ctx: &OperationContext,
