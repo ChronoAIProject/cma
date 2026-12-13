@@ -398,10 +398,12 @@ async fn bounded_file_read_can_finish_with_both_bulk_frames_held() {
         assert_eq!(response.status(), StatusCode::OK);
         during.push(response);
     }
+    let stalled = Instant::now();
     assert_eq!(
         request(&router, Method::GET, SMALL_FILE).await.status(),
         StatusCode::TOO_MANY_REQUESTS
     );
+    assert_eq!(stalled.elapsed(), Duration::from_secs(4));
     let usage = request(&router, Method::GET, "/api/v1/agents/a/usage").await;
     assert_eq!(
         usage.status(),

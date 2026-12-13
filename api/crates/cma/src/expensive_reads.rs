@@ -52,6 +52,7 @@ pub(crate) struct ReadBudget {
     bulk_waiters: Semaphore,
     bulk_progress: AtomicUsize,
     previews: Arc<Semaphore>,
+    preview_progress: AtomicUsize,
     metadata: Arc<Semaphore>,
     observations: Arc<Semaphore>,
     conversations: Arc<Semaphore>,
@@ -72,6 +73,7 @@ impl ReadBudget {
             bulk_waiters: Semaphore::new(usize::from(DEFAULT_ORDINARY_RELAY_REQUESTS) / 2),
             bulk_progress: AtomicUsize::new(0),
             previews: Arc::new(Semaphore::new(PREVIEWS)),
+            preview_progress: AtomicUsize::new(0),
             metadata: Arc::new(Semaphore::new(OBSERVATIONS)),
             observations: Arc::new(Semaphore::new(OBSERVATIONS)),
             conversations: Arc::new(Semaphore::new(CONVERSATION_READS)),
@@ -126,6 +128,30 @@ impl ReadBudget {
         }
     }
 
+    // Preserve FIFO position while the same queue advances. Give up when
+    // clients hold every frame or the overall transfer deadline expires.
+    async fn wait_for_transfer(
+        next: impl std::future::Future<Output = Option<OwnedSemaphorePermit>>,
+        progress: &AtomicUsize,
+        deadline: Instant,
+        stall: Duration,
+    ) -> Option<OwnedSemaphorePermit> {
+        let until = deadline.min(Instant::now() + Duration::from_secs(15));
+        tokio::pin!(next);
+        loop {
+            let observed = progress.load(Ordering::Relaxed);
+            let check = until.min(Instant::now() + stall);
+            if let Ok(permit) = tokio::time::timeout_at(check, &mut next).await {
+                let permit = permit?;
+                progress.fetch_add(1, Ordering::Relaxed);
+                return Some(permit);
+            }
+            if check == until || progress.load(Ordering::Relaxed) == observed {
+                return None;
+            }
+        }
+    }
+
     async fn acquire(
         &self,
         lane: Lane,
@@ -136,12 +162,13 @@ impl ReadBudget {
         if preview {
             // The relay bounds outstanding file calls. No response memory,
             // downstream operation or rate-limit charge is held while queued.
-            return tokio::time::timeout_at(
-                deadline.min(Instant::now() + Duration::from_secs(4)),
+            return Self::wait_for_transfer(
                 self.preview_permit(),
+                &self.preview_progress,
+                deadline,
+                Duration::from_secs(4),
             )
-            .await
-            .ok()?;
+            .await;
         }
         let (slots, waiters) = match lane {
             Lane::Observation => (&self.observations, &self.interactive_waiters),
@@ -156,22 +183,13 @@ impl ReadBudget {
         // Waiters hold no response buffer and do not enter the handler.
         let _waiter = waiters.try_acquire().ok()?;
         if lane == Lane::Bulk {
-            // Keep FIFO position while earlier downloads complete. A stalled
-            // client cannot extend the queue beyond the original deadline.
-            let until = deadline.min(Instant::now() + Duration::from_secs(15));
-            let next = slots.clone().acquire_owned();
-            tokio::pin!(next);
-            loop {
-                let observed = self.bulk_progress.load(Ordering::Relaxed);
-                let check = until.min(Instant::now() + ADMISSION_WAIT);
-                if let Ok(permit) = tokio::time::timeout_at(check, &mut next).await {
-                    self.bulk_progress.fetch_add(1, Ordering::Relaxed);
-                    return permit.ok();
-                }
-                if check == until || self.bulk_progress.load(Ordering::Relaxed) == observed {
-                    return None;
-                }
-            }
+            return Self::wait_for_transfer(
+                async { slots.clone().acquire_owned().await.ok() },
+                &self.bulk_progress,
+                deadline,
+                ADMISSION_WAIT,
+            )
+            .await;
         }
         tokio::time::timeout_at(wait_until, slots.clone().acquire_owned())
             .await

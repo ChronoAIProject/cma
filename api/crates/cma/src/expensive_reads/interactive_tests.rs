@@ -5,6 +5,50 @@ const TRANSCRIPT: &str = "/api/v1/agents/{id}/transcript";
 const CHAT: &str = "/api/v1/agents/a/transcript";
 
 #[tokio::test(start_paused = true)]
+async fn preview_readers_keep_their_place_while_other_users_make_progress() {
+    use layer1_public::AuthenticatedSubject;
+    use layer2_core::SubjectId;
+
+    let budget = ReadBudget::new(false);
+    let router = protected(
+        Router::new().route(
+            "/api/v1/agents/{id}/files/content",
+            get(
+                |axum::Extension(subject): axum::Extension<AuthenticatedSubject>| async move {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    subject.subject().as_str().to_owned()
+                },
+            ),
+        ),
+        budget.clone(),
+    );
+    let start = Instant::now();
+    let results = join_all((0..100).map(|index| {
+        let app = router.clone();
+        async move {
+            let user = format!("reader-{index}");
+            let request = Request::builder()
+                .uri(format!(
+                    "/api/v1/agents/{index}/files/content?path=a&max_bytes=1048576"
+                ))
+                .extension(AuthenticatedSubject(SubjectId::new(&user)))
+                .body(Body::empty())
+                .unwrap();
+            let response = app.oneshot(request).await.unwrap();
+            if response.status() != StatusCode::OK {
+                return false;
+            }
+            assert_eq!(to_bytes(response.into_body(), 32).await.unwrap(), user);
+            true
+        }
+    }))
+    .await;
+    assert_eq!(results.iter().filter(|&&ok| ok).count(), 100);
+    assert!(start.elapsed() <= Duration::from_secs(7));
+    assert_eq!(budget.previews.available_permits(), PREVIEWS);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_hundred_conversations_can_read_together_when_the_store_is_slow() {
     let budget = ReadBudget::new(true);
     let read = |axum::extract::Path(id): axum::extract::Path<String>| async move {
