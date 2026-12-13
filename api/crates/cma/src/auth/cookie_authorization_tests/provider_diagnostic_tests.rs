@@ -30,6 +30,9 @@ async fn capture<F: std::future::Future>(future: F) -> (F::Output, Vec<Value>) {
         request_hash: "safe-request-hash".into(),
         ..DiagnosticContext::default()
     };
+    // A sibling may register the warning first without a subscriber. Keep
+    // both dispatches live so tracing checks the collecting subscriber too.
+    let _other_dispatch = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     let result = context.scope(future).with_subscriber(subscriber).await;
     let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
     let events: Vec<Value> = text
@@ -68,6 +71,34 @@ async fn read(f: &Fixture, deadline: Duration) -> Result<Value, ProviderVerifica
         Endpoint::Userinfo,
     )
     .await
+}
+
+#[tokio::test]
+async fn first_warning_on_an_uninstrumented_thread_leaves_the_caller_observable() {
+    use crate::auth::verification_diagnostics::{record, Reason, Stage};
+
+    fn warn() {
+        record(
+            Endpoint::Verification,
+            Stage::Deadline,
+            Reason::CallerDeadline,
+            None,
+            &ProviderVerificationError::Unavailable("synthetic".into()),
+        );
+    }
+
+    let ((), events) = capture(async {
+        std::thread::spawn(warn).join().unwrap();
+        warn();
+    })
+    .await;
+    assert_event(
+        &events,
+        "verification",
+        "deadline",
+        "caller_deadline",
+        "unavailable",
+    );
 }
 
 #[tokio::test]
