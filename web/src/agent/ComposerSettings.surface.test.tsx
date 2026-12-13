@@ -10,6 +10,7 @@ import { accessRequests } from './accessRequests';
 import { binding, harness } from './transport/controller.fixture';
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   sessionStorage.clear();
 });
@@ -98,7 +99,7 @@ it('preserves the same draft and uploaded attachment while opening and closing t
   expect(client.updateAgentSettings).not.toHaveBeenCalled();
 });
 
-it.each(['confirm', 'reject', 'leave'])(
+it.each(['confirm', 'reject', 'leave', 'wrong model', 'wrong effort', 'late', 'pending'])(
   'orders an immediate send behind the model update (%s)',
   async (result) => {
     const user = userEvent.setup();
@@ -120,12 +121,18 @@ it.each(['confirm', 'reject', 'leave'])(
     const update = vi.fn().mockImplementation(
       () =>
         new Promise((resolve, reject) => {
-          finish = () => (result === 'reject' ? reject(new Error('Lost reply')) : resolve(next));
+          finish = () => {
+            if (result === 'reject') return reject(new Error('Lost reply'));
+            if (result === 'wrong model') return resolve(settings);
+            if (result === 'wrong effort') return resolve({ ...next, reasoning_effort: 'low' });
+            resolve({ ...next, pending: result === 'pending' });
+          };
         }),
     );
     const client = {
       ...transport.client,
-      readAgentSettings: async () => settings,
+      readAgentSettings: async () =>
+        result === 'pending' && update.mock.calls.length ? { ...next, pending: true } : settings,
       readAgentModels: async () => [{ id: 'second', label: 'Second', available: true }],
       updateAgentSettings: update,
     };
@@ -152,8 +159,19 @@ it.each(['confirm', 'reject', 'leave'])(
       expect(update).toHaveBeenCalledExactlyOnceWith('agt_1', next, expect.any(Object)),
     );
     await user.keyboard('{Escape}');
+    if (result === 'late' || result === 'pending') vi.useFakeTimers({ shouldAdvanceTime: true });
     await user.click(screen.getByRole('button', { name: 'Send message' }));
     expect(transport.post).not.toHaveBeenCalled();
+    if (result === 'late' || result === 'pending') {
+      if (result === 'pending') await act(async () => finish());
+      await act(async () => vi.advanceTimersByTimeAsync(15000));
+      expect(field).toHaveValue('Use my selected model');
+      expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
+      expect(screen.getByRole('alert')).toHaveTextContent('Your message was not sent');
+      if (result === 'late') await act(async () => finish());
+      expect(transport.post).not.toHaveBeenCalled();
+      return;
+    }
     if (result === 'leave') view.unmount();
     await act(async () => finish());
     if (result === 'confirm') {
@@ -162,7 +180,8 @@ it.each(['confirm', 'reject', 'leave'])(
         'Use my selected model',
       );
     } else {
-      if (result === 'reject') {
+      if (result !== 'leave') {
+        await screen.findByRole('alert');
         await waitFor(() => expect(field).toHaveValue('Use my selected model'));
         await user.click(screen.getByRole('button', { name: 'Send message' }));
         await waitFor(() => expect(field).toHaveValue('Use my selected model'));

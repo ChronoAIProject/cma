@@ -275,15 +275,10 @@ export function Composer({
     const version = editVersion.current;
     const send = (verified?: ConnectionReport) => {
       const pending = { attachments: submittedAttachments };
-      const submission = quickMessage === undefined ? draft?.beginSubmission?.(message) : undefined;
-      submitted.current = {
-        message,
-        version,
-        clearsDraft: quickMessage === undefined,
-      };
+      let submission:
+        ReturnType<NonNullable<NonNullable<typeof draft>['beginSubmission']>> | undefined;
       sending.current = true;
       setSubmitting(true);
-      if (quickMessage === undefined) setHandoff(pending);
       const finish = () => {
         submission?.settled();
         setHandoff((current) => (current === pending ? undefined : current));
@@ -303,8 +298,14 @@ export function Composer({
             setHandoff((current) => (current === pending ? undefined : current));
           }
         };
-        const submitMessage = () =>
-          verified ? onSend(message, accepted, verified) : onSend(message, accepted);
+        const submitMessage = () => {
+          if (quickMessage === undefined) {
+            submission = draft?.beginSubmission?.(message);
+            setHandoff(pending);
+          }
+          submitted.current = { message, version, clearsDraft: quickMessage === undefined };
+          return verified ? onSend(message, accepted, verified) : onSend(message, accepted);
+        };
         const sendingRequest = beforeSend
           ? beforeSend().then((saved) => (saved ? submitMessage() : undefined))
           : submitMessage();

@@ -418,6 +418,13 @@ export function useSettingsEditor<View, Proposal, Body>(
       return {
         ...previous,
         proposal,
+        failure:
+          previous.failure?.kind === 'invalid' &&
+          !previous.intent &&
+          previous.snapshot !== undefined &&
+          adapter.equal(proposal, adapter.proposal(previous.snapshot))
+            ? undefined
+            : previous.failure,
         editRevision: previous.editRevision + 1,
         editsDuringRead,
         confirmed: false,

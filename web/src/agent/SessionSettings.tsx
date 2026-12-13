@@ -96,9 +96,12 @@ function SessionSettingsForm({
   >(
     () => ({
       update: async (body, options) => {
-        await authorize.current?.(options.signal);
-        options.signal.throwIfAborted();
-        return client.updateAgentSettings!(agentId, body, options);
+        const signal = AbortSignal.any([options.signal, AbortSignal.timeout(15_000)]);
+        await authorize.current?.(signal);
+        signal.throwIfAborted();
+        const next = await client.updateAgentSettings!(agentId, body, { ...options, signal });
+        if (!sameSettings(next, body)) throw new Error('Settings were not confirmed.');
+        return next;
       },
       proposal: settingsProposal,
       body: (_view, proposal) => ({ ...settingsProposal(proposal), model: proposal.model.trim() }),
@@ -165,8 +168,8 @@ function SessionSettingsForm({
   const saveChoice = useEffectEvent(() => {
     if (!choice || !canSaveChoice || !draft || !saved) return;
     setChoice(undefined);
-    if (!automatic || !draft.model.trim()) return;
     editor.edit(draft);
+    if (!automatic || !draft.model.trim()) return;
     // A model selection must never confirm a separate permission change.
     void editor.apply({ ...draft, permission_mode: saved.permission_mode });
   });
@@ -176,6 +179,7 @@ function SessionSettingsForm({
     return () => clearTimeout(timer);
   }, [choice, canSaveChoice]);
   const waitingSend = useRef<((saved: boolean) => void) | undefined>(undefined);
+  const [sendExpired, setSendExpired] = useState(false);
   const savingChoice = !busy && runtimeReady && (choice !== undefined || pending || editor.pending);
   useLayoutEffect(() => {
     if (!beforeSend) return;
@@ -189,7 +193,16 @@ function SessionSettingsForm({
       savingChoice && !refused
         ? () =>
             new Promise<boolean>((resolve) => {
-              waitingSend.current = resolve;
+              setSendExpired(false);
+              const timer = setTimeout(() => {
+                waitingSend.current = undefined;
+                setSendExpired(true);
+                resolve(false);
+              }, 10_000);
+              waitingSend.current = (saved) => {
+                clearTimeout(timer);
+                resolve(saved);
+              };
             })
         : !busy && unconfirmed
           ? () => Promise.resolve(false)
@@ -261,8 +274,12 @@ function SessionSettingsForm({
           Waiting before another request is allowed.
         </AsyncStatus>
       ) : null}
-      {error ? <p role="alert">{error}</p> : null}
-      {error && draft ? (
+      {error ? (
+        <p role="alert">{error}</p>
+      ) : sendExpired && savingChoice ? (
+        <p role="alert">Your message was not sent. Check the model and send again.</p>
+      ) : null}
+      {(error || (sendExpired && savingChoice)) && draft ? (
         <Button size="sm" disabled={editor.busy || editor.waiting} onClick={editor.refresh}>
           Refresh current settings
         </Button>
@@ -274,7 +291,10 @@ function SessionSettingsForm({
           </AsyncStatus>
         ) : null}
       </Presence>
-      {draft && (permissionChanged || intent?.phase === 'uncertain' || (automatic && error)) ? (
+      {draft &&
+      (permissionChanged ||
+        intent?.phase === 'uncertain' ||
+        (automatic && !choice && !intent && !pending)) ? (
         <Button
           size="sm"
           placement="agent-settings__apply"

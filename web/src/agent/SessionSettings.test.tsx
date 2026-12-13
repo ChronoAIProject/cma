@@ -139,7 +139,7 @@ it('allows correction after a definitive rejection without replaying its command
   const update = vi
     .fn()
     .mockRejectedValueOnce(new AgentSettingsError('Invalid model', 422))
-    .mockResolvedValue(defaults);
+    .mockResolvedValue({ ...defaults, model: 'gpt-6-updated' });
   render(
     draw(
       agentClient({
@@ -162,6 +162,54 @@ it('allows correction after a definitive rejection without replaying its command
     update.mock.calls[0]?.[2].idempotencyKey,
   );
 });
+
+it.each(['reset', 'refresh', 'conflict'] as const)(
+  'keeps a rejected model selection recoverable after %s',
+  async (action) => {
+    const user = userEvent.setup();
+    const refusal =
+      action === 'conflict'
+        ? new AgentSettingsError(
+            'Changed',
+            409,
+            undefined,
+            'agent_operation_in_flight',
+            'stale_revision',
+          )
+        : new AgentSettingsError('Invalid model', 422);
+    const next = { ...defaults, model: 'gpt-6-updated' };
+    const update = vi.fn().mockRejectedValueOnce(refusal).mockResolvedValue(next);
+    render(
+      draw(
+        agentClient({
+          readAgentModels: catalog,
+          readAgentSettings: async () => defaults,
+          updateAgentSettings: update,
+        }),
+      ),
+    );
+    await openCard(user);
+    await user.click(await within(card()).findByRole('radio', { name: 'Updated model' }));
+    await screen.findByRole('alert');
+    if (action === 'reset') {
+      await user.click(within(card()).getByRole('button', { name: 'Reset to current settings' }));
+      await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+      expect(chip()).toHaveTextContent('GPT-6 High');
+      expect(update).toHaveBeenCalledOnce();
+    } else {
+      await user.keyboard('{Escape}');
+      await user.click(screen.getByRole('button', { name: 'Refresh current settings' }));
+      await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+      const retry = await screen.findByRole('button', { name: 'Retry settings update' });
+      await user.click(retry);
+      await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
+      expect(update.mock.calls[1]?.[1]).toEqual(next);
+    }
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Retry settings update' })).toBeNull(),
+    );
+  },
+);
 
 it('waits for runtime confirmation when the server reports pending settings', async () => {
   vi.useFakeTimers();
