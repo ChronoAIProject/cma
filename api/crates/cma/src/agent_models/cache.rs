@@ -25,6 +25,7 @@ fn digest(value: &impl serde::Serialize) -> Result<[u8; 32], AgentModelCatalogEr
 pub(crate) struct CachedModelSupport {
     source: Arc<dyn SandboxAdapter>,
     entries: Option<Entries<RuntimeStatus>>,
+    deployment_id: String,
 }
 
 enum SupportProbeError {
@@ -35,10 +36,12 @@ enum SupportProbeError {
 impl CachedModelSupport {
     pub(crate) fn wrap(
         source: Arc<dyn SandboxAdapter>,
+        deployment_id: &str,
         enabled: bool,
     ) -> Arc<dyn AgentModelRuntimeSupport> {
         Arc::new(Self {
             source,
+            deployment_id: deployment_id.to_owned(),
             entries: enabled.then(|| entries(Duration::from_secs(3))),
         })
     }
@@ -63,11 +66,22 @@ impl AgentModelRuntimeSupport for CachedModelSupport {
         };
         let read = || async {
             let started = tokio::time::Instant::now();
-            let observed = tokio::time::timeout(
-                TIMEOUT,
+            let observed = tokio::time::timeout(TIMEOUT, async {
+                if binding.provision_generation.is_some() && sandbox.lifecycle.home.is_some() {
+                    // One bound inspection also works on a replica that has never seen this runtime.
+                    return crate::sandbox::runtime_attachment::inspect_bound_runtime(
+                        self.source.as_ref(),
+                        sandbox,
+                        &self.deployment_id,
+                    )
+                    .await
+                    .map(|(_, status)| status);
+                }
                 self.source
-                    .runtime_status(&RuntimeHandle::new(&binding.runtime_id)),
-            )
+                    .runtime_status(&RuntimeHandle::new(&binding.runtime_id))
+                    .await
+                    .map(Some)
+            })
             .await;
             let (outcome, result) = match observed {
                 Err(_) => ("timeout", Err(SupportProbeError::Unavailable)),
@@ -75,10 +89,13 @@ impl AgentModelRuntimeSupport for CachedModelSupport {
                     Some(capacity) => ("capacity", Err(SupportProbeError::Capacity(capacity))),
                     None => ("unavailable", Err(SupportProbeError::Unavailable)),
                 },
-                Ok(Ok(status)) if !sandbox.runtime_process_matches(&status).unwrap_or(false) => {
+                Ok(Ok(None)) => ("unavailable", Err(SupportProbeError::Unavailable)),
+                Ok(Ok(Some(status)))
+                    if !sandbox.runtime_process_matches(&status).unwrap_or(false) =>
+                {
                     ("invalid", Err(SupportProbeError::Unavailable))
                 }
-                Ok(Ok(status)) => (
+                Ok(Ok(Some(status))) => (
                     if status.agent_model_catalog {
                         "observed"
                     } else {

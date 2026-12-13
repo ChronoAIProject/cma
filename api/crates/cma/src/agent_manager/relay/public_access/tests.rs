@@ -60,7 +60,7 @@ async fn authorized_model_catalogue_without_an_execution_owner_keeps_unknown_sup
     let router = relay.routes(agent_models_router(
         f.policy.reads.clone(),
         Arc::new(Catalog),
-        crate::agent_models::CachedModelSupport::wrap(Arc::new(adapter), false),
+        crate::agent_models::CachedModelSupport::wrap(Arc::new(adapter), "test", false),
     ));
     let owner = context("owner");
     let request = Request::builder()
