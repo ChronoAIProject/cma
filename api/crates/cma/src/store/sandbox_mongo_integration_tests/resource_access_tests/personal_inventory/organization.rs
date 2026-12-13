@@ -147,69 +147,27 @@ async fn organization_public_pages_preserve_redaction_cursors_and_complete_comma
 async fn organization_one_hundred_concurrent_public_readers_meet_budgets() {
     let mut percentiles = Vec::new();
     for distinct in [false, true] {
-        // Match production observation: count actual server commands without
-        // adding eager full-reply BSON decoding to every measured request.
-        let f = owned_with_command_observer(201, distinct, false).await;
-        for reader in 2..101 {
-            f.identity.add_reader(reader).await;
-        }
-        let app = app(&f, true);
-        let expected = request(&app, PATH).await;
-        assert_eq!(expected.0, StatusCode::OK, "{expected:?}");
-        assert_eq!(expected.1["items"].as_array().unwrap().len(), 200);
-        for reader in 1..101 {
-            assert_eq!(
-                public::request_cookie(&app, PATH, &identity::cookie(reader)).await,
-                expected
-            );
-        }
-        profile::server(&f, true).await;
-        f.meter.take();
-        let barrier = Arc::new(tokio::sync::Barrier::new(101));
-        let mut readers = tokio::task::JoinSet::new();
-        for reader in 1..101 {
-            let (app, barrier, expected) = (app.clone(), barrier.clone(), expected.clone());
-            readers.spawn(async move {
-                barrier.wait().await;
-                let start = Instant::now();
-                assert_eq!(
-                    public::request_cookie(&app, PATH, &identity::cookie(reader)).await,
-                    expected
-                );
-                start.elapsed().as_micros()
-            });
-        }
-        barrier.wait().await;
-        let mut times = Vec::new();
-        while let Some(result) = readers.join_next().await {
-            times.push(result.unwrap());
-        }
-        times.sort_unstable();
-        let mut stats = f.meter.take();
-        profile::server(&f, false).await;
-        let server = profile::server_report(&f).await;
-        stats.commands = server.commands;
-        stats.failed = server.failed;
-        println!("ORGANIZATION_CONCURRENT readers=100 limit=200 distinct={distinct} p95_us={} p99_us={} commands={} map={:?}", times[94], times[98], stats.count(), stats.commands);
-        assert!(stats.count() <= 2000, "{stats:?}");
-        assert_eq!(stats.count(), stats.checkouts);
-        assert_eq!(stats.failed, 0);
-        assert_eq!(stats.commands.get("agents/aggregate"), Some(&200));
+        // The server profiler can omit entries under load. Count driver events
+        // separately so decoding replies for the observer never affects timing.
+        let (commands, _, _) = organization_readers(distinct, true).await;
         assert_eq!(
-            stats.commands,
+            commands.commands,
             std::collections::BTreeMap::from([
                 ("activity/insert".into(), 100),
                 ("agents/aggregate".into(), 200),
-                ("auth_browser_logins/find".into(), 200),
-                ("auth_subjects/find".into(), 200),
+                ("auth_browser_logins/find".into(), 100),
+                ("auth_subjects/find".into(), 100),
+                ("auth_browser_logins/aggregate".into(), 100),
                 ("request_rate_limits/findAndModify".into(), 100),
                 ("resource_policies/aggregate".into(), 100),
                 ("resource_policies/getMore".into(), 100),
                 ("resource_shares/aggregate".into(), 200),
             ])
         );
-        percentiles.push((distinct, times[94], times[98]));
-        f.close().await;
+        let (timed, p95, p99) = organization_readers(distinct, false).await;
+        assert_eq!(timed.checkouts, commands.count());
+        println!("ORGANIZATION_CONCURRENT readers=100 limit=200 distinct={distinct} p95_us={p95} p99_us={p99} commands={} map={:?}", commands.count(), commands.commands);
+        percentiles.push((distinct, p95, p99));
     }
     assert!(
         percentiles.iter().all(|(_, p95, _)| *p95 < 1_000_000),
@@ -219,4 +177,51 @@ async fn organization_one_hundred_concurrent_public_readers_meet_budgets() {
         percentiles.iter().all(|(_, _, p99)| *p99 < 2_000_000),
         "p99 target: {percentiles:?}"
     );
+}
+
+async fn organization_readers(distinct: bool, observe: bool) -> (meter::Stats, u128, u128) {
+    let f = owned_with_command_observer(201, distinct, observe).await;
+    for reader in 2..101 {
+        f.identity.add_reader(reader).await;
+    }
+    let app = app(&f, true);
+    let expected = request(&app, PATH).await;
+    assert_eq!(expected.0, StatusCode::OK, "{expected:?}");
+    assert_eq!(expected.1["items"].as_array().unwrap().len(), 200);
+    for reader in 1..101 {
+        assert_eq!(
+            public::request_cookie(&app, PATH, &identity::cookie(reader)).await,
+            expected
+        );
+    }
+    f.meter.take();
+    let barrier = Arc::new(tokio::sync::Barrier::new(101));
+    let mut readers = tokio::task::JoinSet::new();
+    for reader in 1..101 {
+        let (app, barrier, expected) = (app.clone(), barrier.clone(), expected.clone());
+        readers.spawn(async move {
+            barrier.wait().await;
+            let start = Instant::now();
+            assert_eq!(
+                public::request_cookie(&app, PATH, &identity::cookie(reader)).await,
+                expected
+            );
+            start.elapsed().as_micros()
+        });
+    }
+    barrier.wait().await;
+    let mut times = Vec::new();
+    while let Some(result) = readers.join_next().await {
+        times.push(result.unwrap());
+    }
+    times.sort_unstable();
+    let stats = f.meter.take();
+    assert!(stats.checkouts <= 2000, "{stats:?}");
+    assert_eq!(stats.checkout_failed, 0);
+    assert_eq!(stats.failed, 0);
+    if observe {
+        assert_eq!(stats.count(), stats.checkouts);
+    }
+    f.close().await;
+    (stats, times[94], times[98])
 }

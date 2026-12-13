@@ -96,13 +96,14 @@ async fn readers(path: &'static str, provenance: bool, profiling: bool) {
             "AGENT_LIST_CONCURRENT path={path} readers=100 limit=200 distinct={distinct} p95_us={} p99_us={} stats={stats:?}",
             times[94], times[98]
         );
-        // Every successful request requires exactly this complete set of commands;
-        // any retry or getMore makes the total exceed the asserted eight or nine per read.
+        // Initial point reads precede the joined login and token recheck.
+        // Any retry or getMore exceeds the seven or eight commands per read.
         let mut expected_commands = std::collections::BTreeMap::from([
             ("agents/aggregate".into(), 100),
             ("agents/find".into(), 100),
-            ("auth_browser_logins/find".into(), 200),
-            ("auth_subjects/find".into(), 200),
+            ("auth_browser_logins/find".into(), 100),
+            ("auth_subjects/find".into(), 100),
+            ("auth_browser_logins/aggregate".into(), 100),
             ("request_rate_limits/findAndModify".into(), 100),
             ("activity/insert".into(), 100),
         ]);
