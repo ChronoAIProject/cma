@@ -4,6 +4,7 @@ use std::{collections::BTreeSet, sync::Arc, time::Duration};
 use serde::{Deserialize, Serialize};
 
 use super::{
+    retained_admission::{Admission, Operation},
     store::{SandboxStore, SandboxStoreError},
     Agent, AgentStatus, RetainedReopenService, RuntimeBinding, Sandbox, SandboxStatus, Workspace,
 };
@@ -250,7 +251,7 @@ pub enum RetainedRecoveryError {
 pub struct RetainedRecoveryService {
     store: Arc<dyn SandboxStore>,
     inspector: Arc<dyn RetainedRecoveryInspector>,
-    permits: tokio::sync::Semaphore,
+    admission: Admission,
 }
 
 struct AssessmentObservation {
@@ -277,7 +278,7 @@ impl RetainedRecoveryService {
         Self {
             store,
             inspector,
-            permits: tokio::sync::Semaphore::new(1),
+            admission: Admission::new(),
         }
     }
 
@@ -298,10 +299,7 @@ impl RetainedRecoveryService {
         if !caller.authorization.allows(Capability::UseOwnSandboxes) {
             return Err(RetainedRecoveryError::Forbidden);
         }
-        let _permit = self
-            .permits
-            .try_acquire()
-            .map_err(|_| RetainedRecoveryError::Unavailable)?;
+        let admission = reopening.map_or(&self.admission, |service| &service.admission);
         let mut observation = AssessmentObservation {
             started: tokio::time::Instant::now(),
             outcome: "cancelled",
@@ -309,7 +307,12 @@ impl RetainedRecoveryService {
             admission_enabled: false,
         };
         use RetainedRecoveryDisposition as D;
-        let assessment = tokio::time::timeout(Duration::from_secs(20), async {
+        let deadline = observation.started + Duration::from_secs(20);
+        let _permit = admission
+            .acquire(Operation::Assess, &caller.subject, deadline)
+            .await
+            .ok_or(RetainedRecoveryError::Unavailable)?;
+        let assessment = tokio::time::timeout_at(deadline, async {
             // Bound the initial authorization read too. No child/log/native
             // evidence is loaded before ownership has been established.
             self.store

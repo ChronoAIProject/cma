@@ -13,7 +13,15 @@ use std::sync::{
 fn fixture() -> (Arc<InMemorySandboxStore>, crate::Caller, SandboxId) {
     let request = crate::sandbox::retained_reopen_tests::fixture();
     let store = Arc::new(InMemorySandboxStore::default());
-    let parent = request.snapshot.retained.sandbox;
+    let (caller, id) = insert(&store, request.snapshot);
+    (store, caller, id)
+}
+
+fn insert(
+    store: &InMemorySandboxStore,
+    snapshot: RetainedReopenSnapshot,
+) -> (crate::Caller, SandboxId) {
+    let parent = snapshot.retained.sandbox;
     let caller = crate::Caller {
         subject: parent.owner.clone(),
         authorization: crate::Authorization::new([crate::Capability::UseOwnSandboxes]),
@@ -22,7 +30,7 @@ fn fixture() -> (Arc<InMemorySandboxStore>, crate::Caller, SandboxId) {
     {
         let mut state = store.lock();
         state.sandboxes.insert(id.clone(), parent);
-        for mut agent in request.snapshot.retained.agents {
+        for mut agent in snapshot.retained.agents {
             let logs = [
                 AgentLogKind::Created {
                     workspace_id: agent.workspace_id.clone(),
@@ -52,14 +60,14 @@ fn fixture() -> (Arc<InMemorySandboxStore>, crate::Caller, SandboxId) {
             );
             state.agents.insert(agent.id.clone(), agent);
         }
-        for workspace in request.snapshot.retained.workspaces {
+        for workspace in snapshot.retained.workspaces {
             state.workspaces.insert(workspace.id.clone(), workspace);
         }
-        for tree in request.snapshot.worktrees {
+        for tree in snapshot.worktrees {
             state.worktrees.insert(tree.id.clone(), tree);
         }
     }
-    (store, caller, id)
+    (caller, id)
 }
 
 struct Verifier {
@@ -336,3 +344,6 @@ async fn cancelled_and_timed_out_proof_never_admits_and_releases_the_permit() {
     assert!(store.lock().retained_reopen_receipts.is_empty());
     assert!(store.lock().sandbox_events.is_empty());
 }
+
+#[path = "retained_recovery_concurrency_tests.rs"]
+mod concurrency;

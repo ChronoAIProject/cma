@@ -2,6 +2,7 @@
 use std::{sync::Arc, time::Duration};
 
 use super::{
+    retained_admission::{Admission, Operation},
     retained_recovery::{store_error, RetainedRecoverySource},
     store::{SandboxStore, SandboxStoreError},
     AgentStatus, RetainedRecoveryAssessment, RetainedRecoveryDisposition as D,
@@ -34,7 +35,7 @@ pub struct RetainedReopenService {
     enabled: bool,
     suspended_enabled: bool,
     repeat_enabled: bool,
-    permits: tokio::sync::Semaphore,
+    pub(super) admission: Admission,
 }
 
 enum PreparedAdmission {
@@ -60,7 +61,7 @@ impl RetainedReopenService {
             enabled,
             suspended_enabled: false,
             repeat_enabled: false,
-            permits: tokio::sync::Semaphore::new(1),
+            admission: Admission::new(),
         }
     }
 
@@ -224,9 +225,15 @@ impl RetainedReopenService {
         {
             return Err(E::InvalidConsent);
         }
-        let _permit = self.permits.try_acquire().map_err(|_| E::Unavailable)?;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(25);
+        // Keep the permit through transaction settlement, independently of the proof deadline.
+        let _permit = self
+            .admission
+            .acquire(Operation::Reopen, &caller.subject, deadline)
+            .await
+            .ok_or(E::Unavailable)?;
         let key_sha256 = super::retained_reopen::digest(&key).map_err(map_error)?;
-        let prepared = tokio::time::timeout(Duration::from_secs(25), async {
+        let prepared = tokio::time::timeout_at(deadline, async {
             // Owner access precedes all child, receipt and native evidence.
             let parent = self
                 .store
