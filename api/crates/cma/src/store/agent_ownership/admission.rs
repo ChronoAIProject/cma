@@ -275,6 +275,11 @@ pub(crate) struct MemberPermit {
 }
 
 impl MemberPermit {
+    #[cfg(test)]
+    pub(in crate::store) fn waiting_writers(&self) -> usize {
+        self.queue.state.receiver_count()
+    }
+
     pub(in crate::store) fn member(&self) -> &str {
         &self.member
     }

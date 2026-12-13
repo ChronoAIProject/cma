@@ -9,7 +9,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn plain_stop_ack_preserves_immediate_peer_appends_in_fifo_order() {
-    use super::super::super::super::{execution_tests, work_tests::live_request};
+    use super::super::super::super::{
+        execution_tests, work_tests::live_request, worker_permit_tests,
+    };
     use execution_tests::cancel_wake_tests::replica;
     use layer2_core::sandbox::agent_io::ControlRevisionPolicy;
 
@@ -28,7 +30,8 @@ async fn plain_stop_ack_preserves_immediate_peer_appends_in_fifo_order() {
     let agent = store.get_agent(&agent.id).await.unwrap().unwrap();
     let _ = public_service(&Arc::new(store.clone()), &agent).await;
     let other = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let (store, first_owner) = replica(&store, "original", 1).await;
+    let (store, first_owner) = worker_permit_tests::register(store, &client.database(&name)).await;
+    let store = Arc::new(store);
     let (peer, second_owner) = replica(&other, "successor", 1).await;
     let parent = peer.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
     let mut next = live_request(&agent, &parent, "next");
@@ -69,7 +72,32 @@ async fn plain_stop_ack_preserves_immediate_peer_appends_in_fifo_order() {
         .unwrap()
         .with_ownership(Some(second_owner.clone()));
     second.run_scheduled(next_id).await.unwrap();
-    first.run_scheduled(control_id).await.unwrap();
+    // Park an ordinary member writer before the Stop worker enters dispatch.
+    let held = worker_permit_tests::hold_member(&store).await;
+    let mut ordinary = Box::pin(worker_permit_tests::hold_member(&store));
+    assert!(futures_util::poll!(&mut ordinary).is_pending());
+    let inspect_order = async {
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while held.waiting_writers() < 2 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the ordinary writer and the claimed Stop must share the occupied member");
+        let claimed = peer.get_command(control_id).await.unwrap().unwrap();
+        assert!(claimed.work.lease.is_some());
+        assert!(claimed.work.dispatch.is_none());
+        drop(held);
+        let _ordinary = ordinary.await;
+        let bound = peer.get_command(control_id).await.unwrap().unwrap();
+        assert_eq!(
+            bound.work.dispatch.as_ref().map(|d| d.turn_sequence),
+            Some(accepted.binding.turn_sequence),
+            "the Stop must bind its original Turn before the earlier ordinary writer acquires"
+        );
+    };
+    let (stopped, ()) = tokio::join!(first.run_scheduled(control_id), inspect_order);
+    stopped.unwrap();
     assert_eq!(stops.load(Ordering::SeqCst), 1);
     // Runtime accepted Cancel but has not reported the end of the original Turn.
     second.run_scheduled(later_id).await.unwrap();

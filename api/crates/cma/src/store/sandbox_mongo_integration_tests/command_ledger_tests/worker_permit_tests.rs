@@ -11,7 +11,7 @@ use layer2_core::agent_ownership::{
 
 const MEMBER: &str = "command-worker";
 
-async fn register(
+pub(super) async fn register(
     store: MongoSandboxStore,
     db: &mongodb::Database,
 ) -> (MongoSandboxStore, Arc<OwnershipCoordinator>) {
@@ -37,7 +37,7 @@ async fn register(
     (store, coordinator)
 }
 
-async fn hold_member(store: &MongoSandboxStore) -> MemberPermit {
+pub(super) async fn hold_member(store: &MongoSandboxStore) -> MemberPermit {
     store
         .agent_ownership
         .as_ref()
