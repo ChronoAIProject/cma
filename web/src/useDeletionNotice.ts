@@ -112,10 +112,17 @@ export function useDeletionToast({
   const count = pending.length;
   const summary = count
     ? unknown
-      ? `${count} deletion request${count === 1 ? '' : 's'} · ${unknown} unconfirmed`
+      ? `We couldn’t confirm ${unknown} deletion request${unknown === 1 ? '' : 's'}`
       : `Deleting ${count} ${name}${count === 1 ? '' : 's'}`
     : '';
-  const message = [summary, stopped ? `${stopped} needs attention` : '']
+  const message = [
+    summary,
+    stopped
+      ? stopped === 1
+        ? '1 deletion needs attention'
+        : `${stopped} deletions need attention`
+      : '',
+  ]
     .filter(Boolean)
     .join(' · ');
   const stateRevision = JSON.stringify(
@@ -154,7 +161,7 @@ export function useDeletionToast({
       message,
       action: disabled
         ? undefined
-        : { label: 'View status', run: () => callbacks.current.onOpen() },
+        : { label: 'Deletion status', run: () => callbacks.current.onOpen() },
     });
   }, [authorized, eligible, disabled, scope, message, stopped, unknown, viewerId, authEpoch]);
 }

@@ -140,9 +140,9 @@ for (const width of [390, 1600]) {
       const confirm = page.getByRole('dialog', { name: 'Delete Sandbox', exact: true });
       await confirm.getByRole('checkbox').check();
       await confirm.getByRole('button', { name: 'Request deletion', exact: true }).click();
-      await page.getByRole('button', { name: 'View status', exact: true }).click();
+      await page.getByRole('button', { name: 'Deletion status', exact: true }).click();
       await page
-        .getByRole('button', { name: 'View Sandbox deletion status (1)', exact: true })
+        .getByRole('button', { name: 'View deletion status for Sandbox 1', exact: true })
         .click();
       const progress = page.getByRole('dialog', { name: 'Deleting Sandbox', exact: true });
       await expect(progress).toBeVisible();
@@ -343,10 +343,10 @@ for (const width of [1440, 390]) {
       await navigation(page, false);
       await page
         .getByRole('list', { name: 'Current notifications', exact: true })
-        .getByRole('button', { name: 'View status', exact: true })
+        .getByRole('button', { name: 'Deletion status', exact: true })
         .click();
       await page
-        .getByRole('button', { name: `View ${kind} deletion status (1)`, exact: true })
+        .getByRole('button', { name: `View deletion status for ${kind} 1`, exact: true })
         .click();
       const progress = page.getByRole('dialog', { name: `Deleting ${kind}`, exact: true });
       await expect(progress).toBeVisible();
@@ -372,10 +372,10 @@ for (const width of [1440, 390]) {
       await navigation(page, false);
       await page
         .getByRole('list', { name: 'Current notifications' })
-        .getByRole('button', { name: 'View status', exact: true })
+        .getByRole('button', { name: 'Deletion status', exact: true })
         .click();
       await page
-        .getByRole('button', { name: `View ${kind} deletion status (1)`, exact: true })
+        .getByRole('button', { name: `View deletion status for ${kind} 1`, exact: true })
         .click();
       await expect(progress).toBeVisible();
       expect(deletes).toHaveLength(1);
@@ -452,7 +452,7 @@ for (const width of [390, 1600]) {
       await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
       const launcher = page
         .getByRole('list', { name: 'Current notifications' })
-        .getByRole('button', { name: 'View status', exact: true });
+        .getByRole('button', { name: 'Deletion status', exact: true });
       await launcher.focus();
       for (const attempt of [1, 2, 3]) {
         await page.keyboard.press('Enter');
@@ -460,19 +460,19 @@ for (const width of [390, 1600]) {
         const row = queue.getByRole('listitem');
         await expect(row, `queue visit ${attempt}`).toContainText(
           attempt === 1
-            ? 'Sandbox delete request accepted. Open the receipt to check the current cleanup status.'
+            ? 'Your deletion request was accepted. Select View deletion status to check progress.'
             : 'Sandbox deletion stopped.',
         );
         await insideViewport(queue);
-        await row.getByRole('button', { name: 'View Sandbox deletion status (1)' }).press('Enter');
+        await row
+          .getByRole('button', { name: 'View deletion status for Sandbox 1' })
+          .press('Enter');
         const receipt = page.getByRole('dialog', { name: 'Sandbox deletion stopped' });
         await expect(receipt.getByRole('status')).toContainText(
           'Automatic cleanup stopped after repeated failures. Contact support with this request reference.',
         );
-        const reference = receipt.getByText(request.key, { exact: true });
-        await expect(reference).toBeHidden();
-        await receipt.getByText('Technical details', { exact: true }).press('Enter');
-        await expect(reference).toBeVisible();
+        await expect(receipt.getByRole('button', { name: 'Copy support reference' })).toBeVisible();
+        await expect(receipt).not.toContainText(request.key);
         await expect(receipt.getByText(/while deletion finishes/)).toHaveCount(0);
         if (attempt === 3) {
           boundary.sandbox = { ...boundary.sandbox, status: 'retired', lifecycle: undefined };

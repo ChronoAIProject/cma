@@ -379,7 +379,7 @@ for (const { combined, uncertain, sharedDesktop } of [
     const agentDeletion = page.getByRole('list', { name: 'Current notifications', exact: true });
     await expect(agentDeletion).toContainText('Deleting 1 Agent');
     await expect(
-      agentDeletion.getByRole('button', { name: 'View status', exact: true }),
+      agentDeletion.getByRole('button', { name: 'Deletion status', exact: true }),
     ).toBeEnabled();
     if (sharedDesktop) {
       await page.clock.runFor(6_000);
@@ -396,11 +396,11 @@ for (const { combined, uncertain, sharedDesktop } of [
     await page.reload();
     await page
       .getByRole('list', { name: 'Current notifications' })
-      .getByRole('button', { name: 'View status', exact: true })
+      .getByRole('button', { name: 'Deletion status', exact: true })
       .click();
     const reopen = page
       .getByRole('dialog', { name: 'Deletion progress', exact: true })
-      .getByRole('button', { name: 'View Agent deletion status (1)', exact: true });
+      .getByRole('button', { name: 'View deletion status for Agent 1', exact: true });
     await expect(reopen).toBeEnabled();
     if (detailFirst) {
       const browserNow = await page.evaluate(() => Date.now());

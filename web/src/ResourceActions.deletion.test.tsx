@@ -205,7 +205,7 @@ function animatePresence() {
 const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 const click = async (name: string) => {
   if (name.startsWith('View '))
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'View status' })));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Deletion status' })));
   await act(async () => fireEvent.click(screen.getByRole('button', { name })));
 };
 const retained = (id = 'first') => ({
@@ -244,7 +244,7 @@ it.each([false, true])(
     expect(original.accepted).toBe(true);
     expect(readAgentEvents).not.toHaveBeenCalled();
     await tick(100);
-    await click('View Agent deletion status (2)');
+    await click('View deletion status for Agent 2');
     complete = true;
     await tick(1500);
     expect(screen.getByRole('dialog', { name: 'Agent deleted' })).toBeVisible();
@@ -273,14 +273,14 @@ it('aborts each closed observer, ignores late reads and resumes only one poll af
   const held = heldReads();
   const deleteAgent = vi.fn();
   const view = render(<Actions client={client({ readAgent: held.readAgent, deleteAgent })} />);
-  await click('View Agent deletion status (1)');
+  await click('View deletion status for Agent 1');
   await tick(5000);
   expect(held.reads).toHaveLength(1);
   for (let index = 0; index < 3; index++) {
     await act(async () => fireEvent.click(screen.getByText('Close', { selector: 'button' })));
     expect(held.reads[index]!.signal.aborted).toBe(true);
     await tick(100);
-    await click('View Agent deletion status (1)');
+    await click('View deletion status for Agent 1');
     expect(held.reads.filter((read) => !read.signal.aborted)).toHaveLength(1);
     await act(async () => held.reads[index]!.finish(agentState(true)));
     expect(screen.queryByRole('dialog', { name: 'Agent deleted' })).not.toBeInTheDocument();
@@ -321,7 +321,7 @@ it.each(['client', 'owner'] as const)(
     const deleteAgent = vi.fn();
     const oldClient = client({ readAgent: old.readAgent, deleteAgent });
     const view = render(<Actions client={oldClient} />);
-    await click('View Agent deletion status (1)');
+    await click('View deletion status for Agent 1');
     view.rerender(
       <Actions
         viewerId={change === 'owner' ? 'next-owner' : 'owner'}
@@ -366,7 +366,7 @@ it.each([401, 403, 404])(
     const [original] = restoreDeletions('owner');
     await tick(100);
     missing = true;
-    await click('View Agent deletion status (1)');
+    await click('View deletion status for Agent 1');
     expect(screen.getByRole('alert')).toHaveTextContent('could not be verified');
     expect(restoreDeletions('owner')).toEqual([original]);
     expect(screen.queryByRole('button', { name: 'Done' })).not.toBeInTheDocument();

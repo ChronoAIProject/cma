@@ -136,7 +136,9 @@ it('an accepted resume stops fast waiting on the generic parked result without d
   );
   await tick();
   expect(onSettled).toHaveBeenCalledExactlyOnceWith(false);
-  expect(screen.getByRole('alert')).toHaveTextContent('runtime update needs attention');
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'The Sandbox update needs attention. Open Sandbox details to try the update again.',
+  );
   await tick(60_000);
   expect(readSandbox).toHaveBeenCalledTimes(1);
 });
