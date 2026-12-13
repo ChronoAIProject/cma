@@ -37,13 +37,14 @@ pub(crate) struct DispatchedHome {
 
 impl DispatchedHome {
     pub(crate) fn marker(&self) -> Result<Document, WriterError> {
-        Ok(doc! {
-            "op_id": &self.operation_id,
-            "origin_fence": signed(self.origin_fence)?,
-            "allocation_id": layer2_core::DeterministicKeyTree::runtime_allocation_name(&self.request.sandbox_id),
-            "runtime_generation": signed(self.runtime_generation)?,
-            "request_digest": self.request.computed_sha256()
-        })
+        let mut marker = crate::store::sandbox_admission::atomic_create::allocation_marker(
+            &self.operation_id,
+            signed(self.origin_fence)?,
+            &layer2_core::DeterministicKeyTree::runtime_allocation_name(&self.request.sandbox_id),
+            signed(self.runtime_generation)?,
+        );
+        marker.insert("request_digest", self.request.computed_sha256());
+        Ok(marker)
     }
 }
 
@@ -225,10 +226,7 @@ pub(super) fn valid_home_group_finality(
                             && receipt.delete_operation_id() == debt_key
                             && layer3_adapter::provider_request_digest(receipt)
                                 .is_ok_and(|id| id == proof.evidence_id)
-                            && original.operation_id() == home.operation_id
-                            && original.home().request == home.request
-                            && original.home().receipt.native_authority.is_none()
-                            && Some(original.provider_scope()) == home.request.scope.as_ref()
+                            && original.matches_original(&home.request, &home.operation_id)
                     }
                     (HomeReleaseTarget::Reservation(original), Some(observed), None) => {
                         validate_reservation_finality(

@@ -280,6 +280,15 @@ impl HomeVolumeStore for PersistentHomeVolumes {
         Ok(self.prepare_claim(request, None, false).await?.0)
     }
 
+    async fn recover_dispatched(&self, request: &HomeVolumeRequest) -> Result<HomeVolumeReceipt> {
+        self.validate_request_scope(request)?;
+        self.verify_template(&request.policy).await?;
+        let claim = self
+            .read(request)
+            .await?
+            .ok_or_else(|| AdapterError::Unavailable("original Home POST is unresolved".into()))?;
+        self.recovered_claim(request, &claim)
+    }
     async fn prepare_dispatched(
         &self,
         request: &HomeVolumeRequest,

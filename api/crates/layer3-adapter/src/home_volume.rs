@@ -335,6 +335,12 @@ pub trait HomeVolumeStore: Send + Sync {
     ) -> Result<(HomeVolumeReceipt, Option<crate::HomeProvisionReceipt>)> {
         Ok((self.prepare(request).await?, None))
     }
+    /// Recover an already dispatched Home by its scoped name. Never allocate on absence.
+    async fn recover_dispatched(&self, _request: &HomeVolumeRequest) -> Result<HomeVolumeReceipt> {
+        Err(AdapterError::Unsupported(
+            "scoped Home recovery is unavailable".into(),
+        ))
+    }
     async fn prepare(&self, request: &HomeVolumeRequest) -> Result<HomeVolumeReceipt>;
     async fn verify(&self, attachment: &HomeVolumeAttachment) -> Result<()>;
     /// Release snapshot/export resources after all capture workers have stopped.

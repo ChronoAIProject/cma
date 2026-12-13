@@ -440,7 +440,7 @@ fn require_extension(
     Ok(())
 }
 
-fn require_current(current: &dyn Fn() -> bool) -> Result<(), HomeReleaseFailure> {
+pub(super) fn require_current(current: &dyn Fn() -> bool) -> Result<(), HomeReleaseFailure> {
     if current() {
         Ok(())
     } else {
@@ -448,7 +448,7 @@ fn require_current(current: &dyn Fn() -> bool) -> Result<(), HomeReleaseFailure>
     }
 }
 
-fn proof_unavailable() -> HomeReleaseFailure {
+pub(super) fn proof_unavailable() -> HomeReleaseFailure {
     HomeReleaseFailure::Retry(AttemptError::ProofUnavailable)
 }
 

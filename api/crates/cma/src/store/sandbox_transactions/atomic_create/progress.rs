@@ -201,9 +201,9 @@ pub(in crate::store) fn cold_home_dispatch(
     if request.sandbox_id != ctx.sandbox_id.as_str() {
         return Err(SandboxStoreError::Conflict);
     }
-    let mut intent = cold_allocation_dispatch(ctx)?;
-    intent.insert("request_digest", request.computed_sha256());
-    Ok(intent)
+    let mut marker = cold_allocation_dispatch(ctx)?;
+    marker.insert("request_digest", request.computed_sha256());
+    Ok(marker)
 }
 
 pub(in crate::store) fn cold_allocation_dispatch(
@@ -231,14 +231,22 @@ pub(in crate::store) fn cold_allocation_dispatch(
     {
         return Err(invalid());
     }
-    Ok(doc! {
-        "op_id": &ctx.lease.op_id,
-        "origin_fence": signed(ctx.lease.originating_fence(), "origin_fence")
+    Ok(allocation_marker(
+        &ctx.lease.op_id,
+        signed(ctx.lease.originating_fence(), "origin_fence")
             .map_err(SandboxStoreError::Corrupt)?,
-        "allocation_id": allocation_id,
-        "runtime_generation": signed(ctx.runtime_generation, "runtime_generation")
-            .map_err(SandboxStoreError::Corrupt)?,
-    })
+        allocation_id,
+        signed(ctx.runtime_generation, "runtime_generation").map_err(SandboxStoreError::Corrupt)?,
+    ))
+}
+
+pub(in crate::store) fn allocation_marker(
+    op_id: &str,
+    origin_fence: i64,
+    allocation_id: &str,
+    generation: i64,
+) -> Document {
+    doc! {"op_id":op_id, "origin_fence":origin_fence, "allocation_id":allocation_id, "runtime_generation":generation}
 }
 
 pub(in crate::store) fn journaled_cold_allocation_dispatch(

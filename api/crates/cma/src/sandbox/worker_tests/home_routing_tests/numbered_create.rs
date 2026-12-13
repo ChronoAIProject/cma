@@ -154,7 +154,11 @@ async fn historical_local_scoped_home_replays_when_native_becomes_default() {
     let home = active.lifecycle.home.unwrap();
     assert_eq!(home.request, old.request);
     assert_eq!(home.attachment().as_ref(), Some(&original_disk));
-    assert_eq!(routed.local.prepare_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        routed.local.prepare_calls.load(Ordering::SeqCst),
+        1,
+        "takeover recovered its scoped disk without preparing another"
+    );
     assert_eq!(routed.remote.prepare_calls.load(Ordering::SeqCst), 0);
     assert_local_generation_one(&database, &ctx.sandbox_id).await;
     database.drop().await.unwrap();

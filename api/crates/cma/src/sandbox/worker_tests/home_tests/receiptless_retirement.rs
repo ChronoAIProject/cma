@@ -43,6 +43,13 @@ impl HomeVolumeStore for DelayedHome {
         .unwrap()
     }
 
+    async fn recover_dispatched(
+        &self,
+        request: &HomeVolumeRequest,
+    ) -> layer3_adapter::Result<HomeVolumeReceipt> {
+        self.homes.recover_dispatched(request).await
+    }
+
     async fn prepare_dispatched(
         &self,
         request: &HomeVolumeRequest,
@@ -211,16 +218,20 @@ async fn retire_over_prepare(reply: Reply) {
         _ = fixture.homes.entered.notified() => {},
         result = &mut create => panic!("Create ended before its scoped Home dispatch: {:?}", result.err()),
     }
+    let mut legacy = None;
     if reply == Reply::DuplicateInFlight {
-        // The caller can disappear while its provider POST is still held.
-        // Replay the same durable Create before either POST has returned.
-        drop(create);
+        // A historical plain marker permitted two sends. Keep an actual second
+        // provider future outstanding across retirement to exercise that debt.
+        let rows = fixture.database.collection::<Document>("sandboxes");
+        assert_eq!(rows.update_one(doc!{"_id":fixture.claim.sandbox_id.as_str(),"op_create_home_dispatch.single_post": true},
+            doc!{"$unset":{"op_create_home_dispatch.single_post":""}}).await.unwrap().matched_count,1);
+        let home = fixture.parent().await.lifecycle.home.unwrap();
         fixture.homes.block_prepare.store(true, Ordering::SeqCst);
-        create = Box::pin(fixture.create(&fixture.claim));
-        tokio::select! {
-            _ = fixture.homes.entered.notified() => {},
-            result = &mut create => panic!("replayed Create ended before its scoped Home dispatch: {:?}", result.err()),
-        }
+        let provider = provider.clone();
+        legacy = Some(tokio::spawn(async move {
+            provider.prepare(&home.request).await
+        }));
+        fixture.homes.entered.notified().await;
         assert_eq!(fixture.homes.prepare_calls.load(Ordering::SeqCst), 2);
     }
     let parent = fixture.parent().await;
@@ -376,6 +387,7 @@ async fn retire_over_prepare(reply: Reply) {
         provider.completed.notified().await;
         assert_eq!(provider.inventory().await.unwrap().len(), 1);
         assert!(provider.deleted.lock().unwrap().is_empty());
+        legacy.unwrap().await.unwrap().unwrap();
         assert_eq!(fixture.homes.prepare_calls.load(Ordering::SeqCst), 2);
     } else {
         assert_eq!(fixture.homes.prepare_calls.load(Ordering::SeqCst), 1);
@@ -412,4 +424,93 @@ async fn empty_inventory_after_lost_reply_preserves_the_same_retirement_debt() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn unresolved_duplicate_allocation_keeps_the_same_retirement_debt_pending() {
     retire_over_prepare(Reply::DuplicateInFlight).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn takeover_preserves_the_ack_for_retirement_before_another_provider_send() {
+    use crate::sandbox::worker::fenced_timeout::Confirmed;
+    use crate::store::HomeDispatch;
+    let fixture = ColdHomeFixture::new(vec![]).await;
+    let provider = DelayedHome {
+        homes: fixture.homes.clone(),
+        completed: Arc::new(Notify::new()),
+        deleted: Mutex::default(),
+    };
+    let ctx = &fixture.claim;
+    let parent = fixture.parent().await;
+    let request = &parent.lifecycle.home.as_ref().unwrap().request;
+    assert!(matches!(
+        fixture
+            .store
+            .dispatch_cold_home(ctx, request)
+            .await
+            .unwrap(),
+        Some(HomeDispatch::First)
+    ));
+    let (_, ack) = provider
+        .prepare_dispatched(request, &ctx.lease.op_id)
+        .await
+        .unwrap();
+    let ack = ack.unwrap();
+    fixture
+        .store
+        .retain_home_ack(ctx, parent.owner.as_str(), &ack)
+        .await
+        .unwrap();
+    let rows = fixture.database.collection::<Document>("sandboxes");
+    let expired = fixture.store.outbox_debts().server_time_ms().await.unwrap() - 1;
+    rows.update_one(
+        doc! {"_id":parent.id.as_str()},
+        doc! {"$set":{"op_lease.lease_until_ms":expired}},
+    )
+    .await
+    .unwrap();
+    let previous = fixture
+        .store
+        .read_admitted_sandbox_operation(&parent.id, sandbox_shard_id(parent.id.as_str()))
+        .await
+        .unwrap()
+        .unwrap();
+    let Confirmed::Applied(next) = fixture
+        .store
+        .sandbox_phases("provisioning")
+        .claim_expired_operation(&previous, "next", previous.owner_epoch + 1)
+        .await
+        .unwrap()
+    else {
+        panic!("expected successor");
+    };
+    assert!(
+        matches!(fixture.store.dispatch_cold_home(&next,request).await.unwrap(),Some(HomeDispatch::Accepted(a)) if *a == ack)
+    );
+    let writer = fixture.store.outbox_debts();
+    fixture
+        .store
+        .seal_retirement(&RetireRequest {
+            sandbox_id: &parent.id,
+            owner: &parent.owner,
+            op_id: "retire-before-bind",
+            member: "next",
+            now_ms: writer.server_time_ms().await.unwrap(),
+        })
+        .await
+        .unwrap();
+    let (debt, _) = claim_home(&writer, &parent.id, "pay-original").await;
+    let crate::store::outbox_debts::DebtPayload::HomeGroup(targets) = &debt.payload else {
+        panic!("original Home debt missing");
+    };
+    let [crate::store::outbox_debts::HomeReleaseTarget::Dispatched(target)] = targets.as_slice()
+    else {
+        panic!("expected one dispatched Home");
+    };
+    assert_eq!(
+        writer
+            .dispatched_home_receipts(&debt, target)
+            .await
+            .unwrap(),
+        Some((ack, None))
+    );
+    assert_eq!(fixture.homes.prepare_calls.load(Ordering::SeqCst), 1);
+    fixture.database.drop().await.unwrap();
 }
