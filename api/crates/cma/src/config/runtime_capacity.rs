@@ -18,6 +18,13 @@ pub(super) fn from_lookup(
             0,
             4095,
         )?,
+        native_http_session_limit: number(
+            lookup,
+            "CHRONO_RUNTIME_NATIVE_HTTP_SESSION_LIMIT",
+            RuntimeCapacityConfig::NATIVE_HTTP_SESSION_LIMIT,
+            RuntimeCapacityConfig::NATIVE_HTTP_SESSION_LIMIT,
+            RuntimeCapacityConfig::MAX_NATIVE_HTTP_SESSIONS,
+        )?,
         native_http_session_reserve: number(
             lookup,
             "CHRONO_RUNTIME_NATIVE_HTTP_SESSION_RESERVE",
@@ -91,12 +98,29 @@ mod tests {
         );
     }
     #[test]
+    fn physical_pool_expansion_respects_lower_explicit_operation_limits() {
+        let config = from_lookup(&mut |key| {
+            Ok(match key {
+                "CHRONO_RUNTIME_STREAM_LIMIT" => Some("6".into()),
+                "CHRONO_RUNTIME_STREAM_RESERVE" => Some("1".into()),
+                "CHRONO_RUNTIME_REQUEST_LIMIT" => Some("4".into()),
+                "CHRONO_RUNTIME_NATIVE_HTTP_SESSION_LIMIT" => Some("108".into()),
+                _ => None,
+            })
+        })
+        .unwrap();
+        assert_eq!(config.native_http_session_limit, 108);
+        assert_eq!((config.usable_streams(), config.usable_requests()), (5, 3));
+    }
+
+    #[test]
     fn invalid_config_fails_before_startup() {
         for key in [
             "CHRONO_RUNTIME_STREAM_LIMIT",
             "CHRONO_RUNTIME_REQUEST_LIMIT",
             "CHRONO_RUNTIME_STREAM_RESERVE",
             "CHRONO_RUNTIME_REQUEST_RESERVE",
+            "CHRONO_RUNTIME_NATIVE_HTTP_SESSION_LIMIT",
             "CHRONO_RUNTIME_NATIVE_HTTP_SESSION_RESERVE",
             "CHRONO_RUNTIME_REQUEST_QUEUE_LIMIT",
             "CHRONO_RUNTIME_REQUEST_QUEUE_MAX_WAIT_MS",
@@ -122,6 +146,8 @@ mod tests {
             ("CHRONO_RUNTIME_REQUEST_LIMIT", "4097"),
             ("CHRONO_RUNTIME_STREAM_RESERVE", "64"),
             ("CHRONO_RUNTIME_REQUEST_RESERVE", "32"),
+            ("CHRONO_RUNTIME_NATIVE_HTTP_SESSION_LIMIT", "15"),
+            ("CHRONO_RUNTIME_NATIVE_HTTP_SESSION_LIMIT", "129"),
             ("CHRONO_RUNTIME_NATIVE_HTTP_SESSION_RESERVE", "16"),
             ("CHRONO_RUNTIME_REQUEST_QUEUE_LIMIT", "1025"),
             ("CHRONO_RUNTIME_REQUEST_QUEUE_MAX_WAIT_MS", "60001"),

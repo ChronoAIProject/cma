@@ -1,8 +1,8 @@
 //! Bounded concurrency for long-running `open_agent_complete` calls.
 //!
 //! Each `open_agent_complete` occupies a dedicated ephemeral native HTTP
-//! session inside `layer3-adapter`'s 16-session physical gate (where 4 slots
-//! are reserved for Ownership and 12 are shared by all ordinary runtime work)
+//! session inside the physical gate (by default, 4 slots are reserved for
+//! Ownership and 12 are shared by ordinary runtime work)
 //! and boots a Codex runtime inside the target sandbox. Bounding both
 //! per-sandbox and per-pod open concurrency keeps ordinary Status/Control and
 //! reconciliation headroom free while preventing concurrent agent creates from
@@ -16,7 +16,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 /// Maximum concurrent `open_agent_complete` executions per Agent Manager pod.
 ///
-/// Leaves 8 of the 12 ordinary native HTTP sessions free (and 4 free even when
+/// With default capacity, leaves 8 of the 12 ordinary native HTTP sessions free (and 4 free even when
 /// all 4 Ownership reserve slots are simultaneously busy) for sandbox
 /// provisioning, reconciliation, workspaces, and control exchanges.
 pub(super) const MAX_CONCURRENT_AGENT_OPENS: usize = 4;

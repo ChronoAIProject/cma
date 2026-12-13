@@ -82,7 +82,7 @@ pub(super) fn platform_settings(
                 requests: capacity.request_limit,
                 request_reserve: capacity.request_reserve,
                 unpooled_request_reserve: capacity.unpooled_request_reserve(),
-                connections: RuntimeCapacityConfig::NATIVE_HTTP_SESSION_LIMIT,
+                connections: capacity.native_http_session_limit,
                 connection_reserve: RuntimeCapacityConfig::effective_session_reserve(
                     capacity.native_http_session_reserve,
                 ),

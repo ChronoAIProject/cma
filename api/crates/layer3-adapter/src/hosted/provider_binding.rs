@@ -61,7 +61,9 @@ impl ProviderHostedControlTransport {
             }
         };
         let state = Arc::new(Mutex::new(TransportState::default()));
-        let native_sessions = Arc::new(native_pool::session::PhysicalSessionGate::default());
+        let native_sessions = Arc::new(native_pool::session::PhysicalSessionGate::new(
+            runtime_capacity.config(),
+        ));
         native_sessions.register_pool(&state);
         Ok(Self {
             desktop_http: reqwest::Client::builder()
