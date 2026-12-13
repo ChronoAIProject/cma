@@ -77,6 +77,7 @@ function TaskHomeContent({
   home,
   checks,
   capacity,
+  onComposerReady,
   onCloseManual,
 }: TaskHomeWithCapacity & { readonly checks: TaskHomeChecks }) {
   const { policy, support } = checks;
@@ -302,6 +303,7 @@ function TaskHomeContent({
               template={Boolean(draft.template)}
               invalid={Boolean(draft.template && submission.issue)}
               input={input}
+              onComposerReady={onComposerReady}
               validation={validation?.message}
               errorId={errorId}
               disabled={submissionDisabled}

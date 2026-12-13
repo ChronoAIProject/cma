@@ -1,12 +1,22 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { consoleCreationAccess } from './ConsoleCreationAccess';
 import { useTaskCreationSupport } from './create/useTaskCreationSupport';
 import { useTaskExperience } from './taskExperience';
-import type { TaskHomeChecks } from './create/TaskHome.types';
+import type { TaskHomeChecks, TaskHomeProps } from './create/TaskHome.types';
 import type { CmaWebClient } from './api/client';
 import { resourceScopeId } from './data/sourceIdentity';
 import type { User } from './auth/types';
 import type { AppRoute } from './routing/routes';
+import { RouteNavigationContext } from './routing/RouteNavigation';
+import { recoverFocus } from './ui/plate';
 import { TaskHome } from './create/TaskHome';
 import { WelcomeView } from './ConsoleViews';
 import type { TaskHomeOverview } from './create/TaskHomeLayout';
@@ -20,6 +30,80 @@ type SupportReceipt = {
   readonly source: SupportSource;
   readonly support: TaskHomeChecks['support'];
 };
+
+function isHomePath(path: string) {
+  return path === '/' || path === '/agent-manager';
+}
+
+type ComposerFocusRequest = {
+  readonly scope: object;
+  readonly originSequence: number;
+  path: string;
+  sequence: number;
+  frame?: number;
+  cancel: () => void;
+};
+
+function useComposerFocus(scope: object, allowed: boolean) {
+  const navigation = useContext(RouteNavigationContext);
+  const active = useRef<ComposerFocusRequest>(undefined);
+  const [onComposerReady, setOnComposerReady] = useState<TaskHomeProps['onComposerReady']>();
+
+  useLayoutEffect(() => () => active.current?.cancel(), []);
+  useLayoutEffect(() => {
+    const pending = active.current;
+    if (!pending) return;
+    if (!navigation || pending.scope !== scope || !allowed) {
+      pending.cancel();
+      return;
+    }
+    const { path, sequence } = navigation;
+    const firstHop = pending.sequence === pending.originSequence;
+    const nextHome =
+      sequence === pending.sequence + 1 &&
+      ((firstHop && (path === '/' || (!isHomePath(pending.path) && isHomePath(path)))) ||
+        (pending.path === '/' && path === '/agent-manager'));
+    if (sequence !== pending.sequence && !nextHome) {
+      pending.cancel();
+      return;
+    }
+    pending.path = path;
+    pending.sequence = sequence;
+  }, [allowed, navigation, scope]);
+
+  function requestFocus() {
+    active.current?.cancel();
+    if (!navigation) return;
+    const pending: ComposerFocusRequest = {
+      scope,
+      originSequence: navigation.sequence,
+      path: navigation.path,
+      sequence: navigation.sequence,
+      cancel: () => {
+        if (active.current === pending) active.current = undefined;
+        if (pending.frame !== undefined) cancelAnimationFrame(pending.frame);
+        document.removeEventListener('keydown', pending.cancel, true);
+        document.removeEventListener('pointerdown', pending.cancel, true);
+      },
+    };
+    active.current = pending;
+    navigation.retainFocusOn({ kind: 'home' });
+    // New input supersedes the explicit activation while Home is loading.
+    document.addEventListener('keydown', pending.cancel, true);
+    document.addEventListener('pointerdown', pending.cancel, true);
+    setOnComposerReady(() => (target: HTMLTextAreaElement | null) => {
+      if (pending.frame !== undefined) cancelAnimationFrame(pending.frame);
+      if (!target || active.current !== pending) return;
+      pending.frame = requestAnimationFrame(() => {
+        if (active.current !== pending || !isHomePath(pending.path)) return;
+        pending.cancel();
+        if (target.isConnected) recoverFocus(target, { preventScroll: true });
+      });
+    });
+  }
+
+  return { requestFocus, onComposerReady, cancelFocus: () => active.current?.cancel() };
+}
 
 function TaskHomeSupportReader({
   source,
@@ -110,6 +194,14 @@ export function useHomeAgentEntry({
     (navigationOnly ||
       (canCreateSandbox &&
         (manualAllowed || (policy.task_home_admission && support.supported === true))));
+  const focusScope = useMemo(
+    () => ({ client, viewer: user.id, authEpoch, navigationScope }),
+    [client, user.id, authEpoch, navigationScope],
+  );
+  const { requestFocus, onComposerReady, cancelFocus } = useComposerFocus(
+    focusScope,
+    access.canCreateInScope && !accessUncertain && !manualAllowed && (checking || ready),
+  );
   const manualVisible =
     ready &&
     manualAllowed &&
@@ -122,6 +214,7 @@ export function useHomeAgentEntry({
     canCreate: access.canCreateInScope,
     checks: { policy, support },
     supportReader,
+    onComposerReady,
     onCloseManual: manualVisible ? () => setManual(undefined) : undefined,
     newAgent: access.canStartNewAgent
       ? {
@@ -135,7 +228,10 @@ export function useHomeAgentEntry({
                   : 'You can’t create agents here.')),
           onCreate: () => {
             if (!ready) return;
-            if (manualAllowed) setManual({ client, authEpoch, viewer: user.id });
+            if (manualAllowed) {
+              cancelFocus();
+              setManual({ client, authEpoch, viewer: user.id });
+            } else requestFocus();
             onCreate?.();
           },
         }
@@ -150,6 +246,7 @@ export function ConsoleLanding({
   canCreate,
   checks,
   supportReader,
+  onComposerReady,
   onCloseManual,
   onCreated,
   home,
@@ -160,6 +257,7 @@ export function ConsoleLanding({
   readonly canCreate: boolean;
   readonly checks?: TaskHomeChecks;
   readonly supportReader?: ReactNode;
+  readonly onComposerReady?: (target: HTMLTextAreaElement | null) => void;
   readonly onCloseManual?: () => void;
   readonly onCreated: (route: AppRoute) => void;
   readonly home?: TaskHomeOverview;
@@ -181,6 +279,7 @@ export function ConsoleLanding({
         onCreated={onCreated}
         home={home}
         checks={checks}
+        onComposerReady={onComposerReady}
         onCloseManual={onCloseManual}
       />
     </>

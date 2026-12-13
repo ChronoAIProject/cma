@@ -21,6 +21,7 @@ export interface TaskHomeProps {
   readonly home?: TaskHomeOverview;
   readonly checks?: TaskHomeChecks;
   readonly initialReadsPending?: boolean;
+  readonly onComposerReady?: (target: HTMLTextAreaElement | null) => void;
   readonly onCloseManual?: () => void;
 }
 

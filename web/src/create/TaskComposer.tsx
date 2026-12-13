@@ -1,4 +1,4 @@
-import { useId, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, type ReactNode, type RefObject } from 'react';
 import { Button } from '../ui/Button';
 import { IconArrowUpOutline16 } from '../ui/icons';
 import { AsyncStatus } from '../ui/AsyncStatus';
@@ -23,6 +23,7 @@ export function TaskComposerLoading() {
 export function TaskComposer({
   text,
   input,
+  onComposerReady,
   validation,
   errorId,
   disabled,
@@ -36,6 +37,7 @@ export function TaskComposer({
 }: {
   readonly text: string;
   readonly input: RefObject<HTMLTextAreaElement | null>;
+  readonly onComposerReady?: (target: HTMLTextAreaElement | null) => void;
   readonly validation?: string;
   readonly errorId: string;
   readonly disabled: boolean;
@@ -51,6 +53,11 @@ export function TaskComposer({
   const shortcut = modifier === '⌘' ? 'Meta+Enter' : 'Control+Enter';
   const previewId = useId();
   const canSubmit = !disabled && !invalid && Boolean(text.trim());
+  useEffect(() => {
+    if (!onComposerReady || template) return;
+    onComposerReady(input.current);
+    return () => onComposerReady(null);
+  }, [input, onComposerReady, template]);
   return (
     <div className="task-home__composer">
       <div className="task-home__panel">
