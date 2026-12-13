@@ -113,7 +113,11 @@ pub(super) async fn open<'a>(
     if advanced {
         let sequences: Vec<_> =
             (agent.conversation.last_seq + 1..=snapshot_agent.conversation.last_seq).collect();
-        let rows = reader.source_points(&sequences).await?;
+        // Use one snapshot and prove the entire bounded interval before release.
+        let mut rows = Vec::with_capacity(sequences.len());
+        for page in sequences.chunks(OUTPUT_PAGE_POINTS) {
+            rows.extend(reader.source_points(page).await?);
+        }
         if let Some(open_bytes) = reader
             .metadata
             .index

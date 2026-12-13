@@ -409,7 +409,7 @@ fn accepts_monotonic_non_log_revisions_and_refuses_drift_or_corruption() {
     assert!(!before.proves_output_advance(&after, 0, &delta));
     assert!(!before.proves_output_advance(&after, 3, &[]));
 
-    // Forbidden lifecycle / generation rows and over-budget batches fail closed.
+    // Forbidden lifecycle / generation rows fail closed.
     for forbidden in [
         AgentLogKind::Created {
             workspace_id: before.workspace_id.clone(),
@@ -437,9 +437,14 @@ fn accepts_monotonic_non_log_revisions_and_refuses_drift_or_corruption() {
         let rows = vec![entry(&before, 5, T1, forbidden)];
         assert!(!before.proves_output_advance(&after, 3, &rows));
     }
+}
 
-    // More than 32 entries must stay bounded and fail closed.
-    let too_many: Vec<_> = (1..=33)
+#[test]
+fn a_full_output_batch_requires_every_row_across_point_pages() {
+    use crate::sandbox::store::{indexed::OUTPUT_PAGE_POINTS, MAX_AGENT_LOG_BATCH_SIZE};
+
+    let before = working_agent();
+    let mut rows: Vec<_> = (1..=MAX_AGENT_LOG_BATCH_SIZE as u64 + 1)
         .map(|i| {
             entry(
                 &before,
@@ -452,9 +457,25 @@ fn accepts_monotonic_non_log_revisions_and_refuses_drift_or_corruption() {
             )
         })
         .collect();
-    let mut far = before.clone();
-    far.revision += 33;
-    far.conversation.last_seq += 33;
-    assert!(!before.may_have_output_advance(&far, Some(3)));
-    assert!(!before.proves_output_advance(&far, 3, &too_many));
+    let mut after = before.clone();
+    after.revision += 1;
+    for count in [
+        OUTPUT_PAGE_POINTS,
+        OUTPUT_PAGE_POINTS + 1,
+        MAX_AGENT_LOG_BATCH_SIZE,
+    ] {
+        after.conversation.last_seq = before.conversation.last_seq + count as u64;
+        assert!(before.may_have_output_advance(&after, Some(3)));
+        assert!(before.proves_output_advance(&after, 3, &rows[..count]));
+        assert!(!before.proves_output_advance(&after, 3, &rows[..count - 1]));
+        assert!(!after.may_have_output_advance(&before, Some(3)));
+    }
+    after.conversation.last_seq += 1;
+    assert!(!before.may_have_output_advance(&after, Some(3)));
+    assert!(!before.proves_output_advance(&after, 3, &rows));
+
+    after.conversation.last_seq -= 1;
+    rows.pop();
+    rows[OUTPUT_PAGE_POINTS].seq -= 1;
+    assert!(!before.proves_output_advance(&after, 3, &rows));
 }

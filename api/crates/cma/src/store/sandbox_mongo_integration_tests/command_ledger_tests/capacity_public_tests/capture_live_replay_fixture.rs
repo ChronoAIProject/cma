@@ -130,7 +130,11 @@ impl ReplayFixture {
         expected: &str,
     ) {
         let durable = writer
-            .agent_log(&self.agent.id, before.conversation.last_seq, 32)
+            .agent_log(
+                &self.agent.id,
+                before.conversation.last_seq,
+                layer2_core::sandbox::store::MAX_PAGE_SIZE,
+            )
             .await
             .unwrap();
         let final_messages: Vec<_> = durable

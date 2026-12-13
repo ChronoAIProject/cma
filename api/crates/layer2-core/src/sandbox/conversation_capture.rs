@@ -4,7 +4,8 @@ use super::super::{Agent, AgentLogEntry, AgentLogKind, AgentStatus};
 #[path = "conversation_capture_tests.rs"]
 mod tests;
 
-const MAX_OUTPUT_ADVANCE_ENTRIES: usize = 32;
+// A single valid publication can span several indexed point reads.
+const MAX_OUTPUT_ADVANCE_ENTRIES: usize = crate::sandbox::store::MAX_AGENT_LOG_BATCH_SIZE;
 const MAX_OUTPUT_ADVANCE_REVISIONS: u64 = 64;
 
 fn same_incarnation_lineage(before: &Agent, after: &Agent) -> bool {

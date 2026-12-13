@@ -188,7 +188,16 @@ async fn replay(indexed: bool, writer_on: bool, allow_advance: bool, warmup_chun
     for _ in 0..warmup_chunks {
         append(&recorder, agent, generation, &mut assembly, "x").await;
     }
-    let expected = format!("{}part A part B", "x".repeat(warmup_chunks));
+    let burst = if writer_on && allow_advance && warmup_chunks == 0 {
+        layer2_core::sandbox::store::indexed::OUTPUT_PAGE_POINTS
+    } else {
+        0
+    };
+    let expected = format!(
+        "{}part A{} part B",
+        "x".repeat(warmup_chunks),
+        "y".repeat(burst)
+    );
 
     let path = format!("/api/v2/responses/{response_id}/events?starting_after=1");
     let mut get = request(agent, Method::GET, &path, None);
@@ -221,6 +230,10 @@ async fn replay(indexed: bool, writer_on: bool, allow_advance: bool, warmup_chun
                 .unwrap();
             assert!(capture.source.is_none());
             assert_eq!(capture.advanced, Some(after_a));
+        }
+        // Keep the first read suspended until the append crosses a proof page.
+        for _ in 0..burst {
+            append(&recorder, agent, generation, &mut assembly, "y").await;
         }
         let (captured, release_second) = source.gate.arm().await;
         resume.send(()).unwrap();
