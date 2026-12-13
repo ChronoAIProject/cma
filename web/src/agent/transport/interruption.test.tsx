@@ -92,26 +92,25 @@ function conflict(code = 'response_control_conflict') {
   );
 }
 
-it.each(['lost receipt', 'conflict', 'busy'] as const)(
+function unavailable(code: string, delay: string) {
+  const response = json(
+    { error: { type: 'server_error', code, message: 'Busy', param: null } },
+    503,
+  );
+  response.headers.set('retry-after', delay);
+  return response;
+}
+
+it.each(['lost receipt', 'conflict', 'busy', 'busy without replica recovery'] as const)(
   'recovers %s for the exact interruption without sending ordinary input',
   async (reason) => {
-    const h = activeHarness(sessionStorage, { enabled: true, delay: () => 0 });
+    const h = activeHarness(sessionStorage, {
+      enabled: reason !== 'busy without replica recovery',
+      delay: () => 0,
+    });
     if (reason === 'lost receipt') h.interrupt.mockRejectedValueOnce(new TypeError('network'));
     else if (reason === 'conflict') h.interrupt.mockResolvedValueOnce(conflict());
-    else
-      h.interrupt.mockResolvedValueOnce(
-        json(
-          {
-            error: {
-              type: 'server_error',
-              code: 'response_control_busy',
-              message: 'Busy',
-              param: null,
-            },
-          },
-          503,
-        ),
-      );
+    else h.interrupt.mockResolvedValueOnce(unavailable('response_control_busy', '1'));
     const view = renderHook(() => useAgentController(h.client, 'agt_1'));
     await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
     const accepted = vi.fn();
@@ -130,6 +129,25 @@ it.each(['lost receipt', 'conflict', 'busy'] as const)(
     expect(view.result.current.pendingControl).toBe(false);
     expect(view.result.current.actionError).toBeUndefined();
     view.unmount();
+  },
+);
+
+it.each([
+  ['response_control_busy', '60', 1],
+  ['response_control_busy', '1', 2],
+  ['agent_read_unavailable', '1', 1],
+] as const)(
+  'retains the interrupted message after %s with Retry-After %s',
+  async (code, delay, attempts) => {
+    const h = activeHarness();
+    h.interrupt.mockImplementation(async () => unavailable(code, delay));
+    const { result, unmount } = renderHook(() => useAgentController(h.client, 'agt_1'));
+    await waitFor(() => expect(result.current.inputAvailability.allowed).toBe(true));
+    await act(() => result.current.interruptWithMessage!('Hold this message'));
+    expect(h.interrupt).toHaveBeenCalledTimes(attempts);
+    expect(result.current.pendingInterruption).toBe(true);
+    expect(h.post).not.toHaveBeenCalled();
+    unmount();
   },
 );
 
