@@ -180,10 +180,9 @@ test('LOCAL composer settings apply only after a confirmed runtime response and 
       key: route.request().headers()['idempotency-key'],
       body: route.request().postDataJSON(),
     });
-    if (writes.length === 1) return route.abort('connectionfailed');
-    return route.fulfill({
-      json: { ...settings, reasoning_effort: 'medium', permission_mode: 'guarded' },
-    });
+    if (writes.length === 2) return route.abort('connectionfailed');
+    Object.assign(settings, route.request().postDataJSON());
+    return route.fulfill({ json: settings });
   });
   await page.goto('/agents/agt_contract');
   const details = page.getByRole('form', { name: 'Message Agent' });
@@ -205,6 +204,12 @@ test('LOCAL composer settings apply only after a confirmed runtime response and 
   await expect(card).toHaveCount(0);
   await expect(chip).not.toHaveAttribute('aria-controls', /.+/);
   await expect(chip).toHaveText('GPT-6 Medium');
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0]?.body).toEqual({
+    model: 'gpt-6',
+    reasoning_effort: 'medium',
+    permission_mode: 'autonomous',
+  });
   await details.getByRole('button', { name: 'Permission mode', exact: true }).click();
   await page.getByRole('menuitemradio', { name: 'Guarded', exact: true }).click();
   await details.getByRole('button', { name: 'Apply settings', exact: true }).click();
@@ -223,14 +228,16 @@ test('LOCAL composer settings apply only after a confirmed runtime response and 
   await expect(details.getByText('Settings applied to this Agent.')).toHaveCount(0);
   await details.getByRole('button', { name: 'Retry settings update' }).click();
   await expect(details.getByText('Settings applied to this Agent.')).toBeVisible();
-  expect(writes).toHaveLength(2);
-  expect(writes[1]).toEqual(writes[0]);
-  expect(writes[0]?.body).toEqual({
+  expect(writes).toHaveLength(3);
+  expect(writes[2]).toEqual(writes[1]);
+  expect(writes[1]?.body).toEqual({
     model: 'gpt-6',
     reasoning_effort: 'medium',
     permission_mode: 'guarded',
   });
   expect(writes[0]?.key).toBeTruthy();
+  expect(writes[1]?.key).toBeTruthy();
+  expect(writes[1]?.key).not.toBe(writes[0]?.key);
   expect(boundary.writes).toEqual([]);
   expect(boundary.unexpected).toEqual([]);
   expect(boundary.errors).toEqual([]);
@@ -242,6 +249,12 @@ test('LOCAL composer and Details use model and skill catalogs in responsive cont
 }, info) => {
   const boundary = new LocalStartup();
   await boundary.route(page, baseURL!);
+  const settings = { model: 'gpt-6', reasoning_effort: 'high', permission_mode: 'autonomous' };
+  await page.route('**/api/agent-manager/v1/agents/agt_contract/settings', (route) => {
+    if (route.request().method() === 'PATCH')
+      Object.assign(settings, route.request().postDataJSON());
+    return route.fulfill({ json: settings });
+  });
   await page.route('**/api/v1/agents/agt_contract/models', (route) =>
     route.fulfill({
       json: {
@@ -308,6 +321,7 @@ test('LOCAL composer and Details use model and skill catalogs in responsive cont
   await fast.check();
   await expect(fast).toBeChecked();
   await expect(chip).toHaveText('Fast model High');
+  await expect.poll(() => settings.model).toBe('fast-model');
   await page.keyboard.press('Escape');
   await expect(card).toHaveCount(0);
   await expect(page.getByRole('link', { name: /^Sandbox ·/ })).toHaveAttribute(

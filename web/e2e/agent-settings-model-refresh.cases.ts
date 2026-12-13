@@ -1,5 +1,77 @@
 import { test, expect } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
+import { binding, LocalAgentV2 } from './agent-v2.fixture';
+
+for (const availability of ['missing', 'disabled', 'available'] as const) {
+  test(`LOCAL sending during a model refresh after interruption (${availability})`, async ({
+    page,
+    baseURL,
+  }) => {
+    const agent = new LocalAgentV2();
+    const fast = { id: 'fast', label: 'Fast model', available: true };
+    const settings = { model: 'gpt-6', reasoning_effort: 'high', permission_mode: 'autonomous' };
+    const writes: unknown[] = [];
+    let release!: () => void;
+    const refresh = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    try {
+      agent.append({ type: 'turn_started', turn_sequence: 1 }, binding);
+      await agent.route(page, baseURL!);
+      await page.route('**/api/agent-manager/v1/agents/agt_contract/settings', (route) => {
+        if (route.request().method() === 'PATCH') {
+          writes.push(route.request().postDataJSON());
+          settings.model = fast.id;
+        }
+        return route.fulfill({ json: settings });
+      });
+      let reads = 0;
+      await page.route('**/api/v1/agents/agt_contract/models', async (route) => {
+        if (++reads === 1) return route.fulfill({ json: { models: [fast] } });
+        await refresh;
+        const models =
+          availability === 'missing' ? [] : [{ ...fast, available: availability === 'available' }];
+        return route.fulfill({ json: { models } });
+      });
+      await page.goto('/agents/agt_contract');
+      await expect.poll(() => agent.streams.size).toBe(1);
+      await expect(page.getByRole('button', { name: 'Stop response' })).toBeEnabled();
+      const field = page.getByRole('textbox', { name: 'Message', exact: true });
+      const chip = page.getByRole('button', { name: /^Model and reasoning effort:/ });
+      await field.fill('Use the selected model.');
+      await chip.click();
+      await page.getByRole('radio', { name: fast.label }).check();
+      await page.keyboard.press('Escape');
+      await expect(chip).toHaveText('gpt-6 High');
+      agent.append({ type: 'turn_cancelled', turn_sequence: 1 });
+      await expect.poll(() => reads).toBe(2);
+      await expect(chip).toHaveText('Fast model High');
+      const send = page.getByRole('button', { name: 'Send message', exact: true });
+      await send.click();
+      await expect(send).toBeDisabled();
+      expect(agent.writes).toEqual([]);
+      release();
+      if (availability !== 'available') {
+        const warning = page.getByRole('alert').filter({ hasText: 'Your message was not sent' });
+        await expect(warning).toBeVisible();
+        await expect(chip).toHaveText('gpt-6 High');
+        await expect(field).toHaveValue('Use the selected model.');
+        expect(writes).toEqual([]);
+        expect(agent.writes).toEqual([]);
+        await send.click();
+        await expect(warning).toHaveCount(0);
+      }
+      await expect.poll(() => agent.writes.length).toBe(1);
+      expect(agent.writes[0]?.body.input).toBe('Use the selected model.');
+      await expect(field).toHaveValue('');
+      if (availability === 'available') expect(writes).toEqual([{ ...settings, model: fast.id }]);
+      expect(agent.errors).toEqual([]);
+    } finally {
+      release();
+      await agent.close(page);
+    }
+  });
+}
 
 test('LOCAL choosing the checked model preserves reasoning effort through a settings refresh', async ({
   page,
@@ -24,13 +96,19 @@ test('LOCAL choosing the checked model preserves reasoning effort through a sett
     permission_mode: 'autonomous',
   };
   let reads = 0;
+  const writes: unknown[] = [];
   let refreshRequested = false;
   let releaseRefresh!: () => void;
   const refresh = new Promise<void>((resolve) => {
     releaseRefresh = resolve;
   });
   await page.route('**/api/agent-manager/v1/agents/agt_contract/settings', async (route) => {
-    if (route.request().method() !== 'GET') return route.fallback();
+    if (route.request().method() === 'PATCH') {
+      const update = route.request().postDataJSON();
+      writes.push(update);
+      Object.assign(settings, update);
+      return route.fulfill({ json: settings });
+    }
     if (refreshRequested) {
       reads += 1;
       await refresh;
@@ -68,15 +146,19 @@ test('LOCAL choosing the checked model preserves reasoning effort through a sett
   await expect(composer.getByRole('button', { name: 'Permission mode' })).toHaveText('Guarded');
   await expect(chip).toHaveAccessibleName(/Model and reasoning effort: gpt-6, High/i);
   await expect(apply).toHaveCount(0);
+  expect(writes).toEqual([]);
   await chip.click();
-  await model.getByRole('radio', { name: 'Fast model', exact: true }).check();
+  const fast = model.getByRole('radio', { name: 'Fast model', exact: true });
+  await fast.check();
   await expect(chip).toHaveText('Fast model High');
+  const choice = { model: 'fast', reasoning_effort: 'high', permission_mode: 'guarded' };
+  await expect.poll(() => writes).toEqual([choice]);
   await effort.press('ArrowLeft');
   await expect(chip).toHaveText('Fast model Medium');
-  await expect(apply).toBeEnabled();
-  await card.getByRole('button', { name: 'Reset to current settings' }).click();
-  await expect(selected).toBeChecked();
-  await expect(effort).toHaveAttribute('aria-valuetext', 'High');
+  await expect.poll(() => writes).toEqual([choice, { ...choice, reasoning_effort: 'medium' }]);
+  await expect(card.getByRole('button', { name: 'Reset to current settings' })).toBeDisabled();
+  await expect(fast).toBeChecked();
+  await expect(effort).toHaveAttribute('aria-valuetext', 'Medium');
   await expect(apply).toHaveCount(0);
   expect(boundary.writes).toEqual([]);
   expect(boundary.unexpected).toEqual([]);
