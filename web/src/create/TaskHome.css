@@ -192,12 +192,6 @@
   border-radius: 999px;
   padding-left: 8px;
 }
-.task-home__ref {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--dsw-alias-label-secondary);
-}
 .task-home__ref svg {
   flex: none;
 }
