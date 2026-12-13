@@ -14,11 +14,21 @@ async fn plain_stop_ack_preserves_immediate_peer_appends_in_fifo_order() {
     use layer2_core::sandbox::agent_io::ControlRevisionPolicy;
 
     let (client, name) = database("stop_peer_append").await;
-    let (store, agent, mut stop, source) = composed(&name, &client).await;
-    let (store, first_owner) = replica(&store, "original", 1).await;
-    let original = first_owner.acquire(&agent.id).await.unwrap().unwrap();
-    let _ = public_service(&store, &agent).await;
+    let (store, agent, parent) = fixture(&name, &client).await;
+    let (store, agent) = execution_tests::prepare_log_fixture(store, agent, 6).await;
+    let (store, agent, mut stop, source) = compose_active(store, agent, parent).await;
+    // Stop targets a running Turn, after the initial dispatch fence has cleared.
+    append(
+        &DurableAgentUpdateRecorder::new(Arc::new(store.clone())),
+        &agent,
+        &mut AgentMessageAssembly::default(),
+        "answer",
+    )
+    .await;
+    let agent = store.get_agent(&agent.id).await.unwrap().unwrap();
+    let _ = public_service(&Arc::new(store.clone()), &agent).await;
     let other = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let (store, first_owner) = replica(&store, "original", 1).await;
     let (peer, second_owner) = replica(&other, "successor", 1).await;
     let parent = peer.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
     let mut next = live_request(&agent, &parent, "next");
@@ -27,6 +37,12 @@ async fn plain_stop_ack_preserves_immediate_peer_appends_in_fifo_order() {
     later.queue_capacity = 8;
 
     // The Stop acknowledgement is admission, before even a single worker poll.
+    let original = first_owner.acquire(&agent.id).await.unwrap().unwrap();
+    stop.command.expected_agent_revision = agent.revision;
+    stop.observed_agent_revision = agent.revision;
+    stop.command.admitted_at = layer2_core::now_rfc3339();
+    let deadline = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+    stop.command.queue_deadline = layer2_core::rfc3339_at(deadline);
     stop.revision_policy = ControlRevisionPolicy::PublicCancel;
     let accepted = store.reserve_targeted_control(stop.clone()).await.unwrap();
     let control_id = &accepted.record.receipt.envelope.command_id;

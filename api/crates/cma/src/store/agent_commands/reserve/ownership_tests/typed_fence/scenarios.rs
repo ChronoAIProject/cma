@@ -314,6 +314,7 @@ pub(super) async fn targeted_interrupt_settlement_requires_the_persisted_cutoff(
         commit_transaction(&mut tx).await,
         CommitOutcome::Committed
     ));
+    drop(tx);
     let source = f
         .store
         .get_command(&control.binding.response_command_id)
@@ -443,6 +444,7 @@ pub(super) async fn pause_turn_settlement_preserves_the_other_command() {
         commit_transaction(&mut tx).await,
         CommitOutcome::Committed
     ));
+    drop(tx);
     let source = f
         .store
         .get_command(&control.binding.response_command_id)
