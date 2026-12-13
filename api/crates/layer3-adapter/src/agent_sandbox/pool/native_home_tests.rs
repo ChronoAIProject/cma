@@ -542,7 +542,7 @@ async fn wpv2_zero_list_mode_fails_closed_without_issuing_forbidden_lists() {
         "zero-LIST refusals must not issue any Kubernetes API request"
     );
 
-    // Receipted native home removal uses named GETs only: stays pending while resources live.
+    // Named parents block removal before the Pod ownership snapshot is needed.
     assert!(matches!(
         zero_list_homes
             .remove(&home.request, Some(&home.receipt))
@@ -561,7 +561,28 @@ async fn wpv2_zero_list_mode_fails_closed_without_issuing_forbidden_lists() {
         .unwrap();
     let calls = fixture.state.lock().unwrap().calls.clone();
     assert!(!calls.is_empty());
-    assert!(calls.iter().all(|(call, _)| call.starts_with("GET ")));
+    const PODS: &str = "/api/v1/namespaces/cma-test/pods";
+    let pod_watch = format!("WATCH {PODS}");
+    assert!(calls
+        .iter()
+        .all(|(call, _)| call.starts_with("GET ") || call == &pod_watch));
+    assert!(!calls.iter().any(|(call, _)| call == &format!("GET {PODS}")));
+    assert_eq!(
+        calls.iter().filter(|(call, _)| call == &pod_watch).count(),
+        1
+    );
+    fixture.state.lock().unwrap().calls.clear();
+    zero_list_homes
+        .remove(&home.request, Some(&home.receipt))
+        .await
+        .unwrap();
+    let calls = fixture.state.lock().unwrap().calls.clone();
+    let watches: Vec<_> = calls
+        .iter()
+        .filter(|(call, _)| call == &pod_watch)
+        .collect();
+    assert_eq!(watches.len(), 1);
+    assert!(watches[0].1.as_str().unwrap().contains("fieldSelector="));
     no_storage_effects(&fixture);
 }
 

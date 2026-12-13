@@ -11,11 +11,11 @@ use super::{
     api_error,
     association::{associated, owners, warm_pool_label_matches, CLAIM_UID_LABEL},
     cleanup::CleanupObservation,
-    model, rejected, unavailable, AgentSandboxPools, NativePoolBinding, NativePoolClaim,
-    NativePoolCleanup, NativePoolMember, Result, API_VERSION, OWNER_LABEL,
+    model, rejected, unavailable, AgentSandboxPools, NativePoolClaim, NativePoolCleanup,
+    NativePoolMember, Result, API_VERSION,
 };
 
-use super::super::{model::dns_label, pods};
+use super::super::pods;
 
 impl AgentSandboxPools {
     pub(in crate::agent_sandbox) async fn prove_member_pods_absent(
@@ -233,27 +233,36 @@ impl AgentSandboxPools {
             .iter()
             .map(|name| pods::name_hash(name))
             .collect();
-        let mut version: Option<String> = None;
-        for candidate in &member_names {
-            let Some(pod) = self.pods.get_opt(candidate).await.map_err(api_error)? else {
-                continue;
-            };
-            if pod.namespace().as_deref() != Some(&self.config.namespace) {
-                return Err(rejected("native cleanup Pod is outside its namespace"));
+        // A named Pod (including a replacement) still blocks this cleanup.
+        for name in &member_names {
+            if self.pods.get_opt(name).await.map_err(api_error)?.is_some() {
+                return Ok(CleanupObservation::Pending(
+                    "native member Pods remain present",
+                ));
             }
-            if let Some(rv) = pod.resource_version().filter(|v| !v.is_empty() && v != "0") {
-                version = Some(rv);
-            }
+        }
+        // With no recorded Claim there is no owner UID to look up. This
+        // includes a definitive refusal of the original Claim POST.
+        if original.claim.is_none() {
+            return Ok(CleanupObservation::Absent {
+                pod_list_version: "absent-get".into(),
+            });
+        }
+        let snapshot = self.cleanup_pod_metadata(&claim_name).await?;
+        for pod in snapshot.pods.values() {
             let pod_name = pod.name_any();
             let pod_claim_uid = pod.labels().get(CLAIM_UID_LABEL).map(String::as_str);
             let tracking = pod.labels().get(pods::TRACKING_LABEL);
-            let pod_owners = owners(&pod);
+            let pod_owners = owners(pod);
             if member_names.contains(pod_name.as_str())
                 || tracking.is_some_and(|label| tracking_hashes.contains(label))
                 || claim_uid.is_some_and(|uid| pod_claim_uid == Some(uid))
                 || pod_owners.iter().any(|owner| {
                     claim_uid == Some(owner.uid.as_str())
                         || (owner.kind == "SandboxClaim" && owner.name == claim_name)
+                        || (owner.kind == "Sandbox"
+                            && owner.api_version.starts_with("agents.x-k8s.io/")
+                            && member_names.contains(owner.name.as_str()))
                         || original
                             .members
                             .iter()
@@ -264,114 +273,19 @@ impl AgentSandboxPools {
                     "native member Pods remain present",
                 ));
             }
-            // A late member may lose its Sandbox owner reference before its
-            // identity reaches the cleanup plan. Pool evidence still blocks.
-            if !pod_owners.iter().any(is_sandbox_owner)
-                && cleanup_pod_pool_associated(&pod, &original.request.pool)
+            let pool = &original.request.pool;
+            if !pod_owners.iter().any(|owner| {
+                owner.kind == "Sandbox" && owner.api_version.starts_with("agents.x-k8s.io/")
+            }) && (associated(pod, pool)
+                || warm_pool_label_matches(pod, &pool.name, &pods::name_hash(&pool.name)))
             {
                 return Err(unavailable("native Pod parent finality remains uncertain"));
             }
-            for owner in pod_owners {
-                if !is_sandbox_owner(owner) {
-                    continue;
-                }
-                if member_names.contains(owner.name.as_str()) {
-                    return Ok(CleanupObservation::Pending(
-                        "native member Pods remain present",
-                    ));
-                }
-                if let Some(live) = self
-                    .members
-                    .get_opt(&owner.name)
-                    .await
-                    .map_err(api_error)?
-                    .filter(|member| member.uid().as_deref() == Some(&owner.uid))
-                {
-                    if live.namespace().as_deref() != Some(&self.config.namespace) {
-                        return Err(rejected("native cleanup member inventory is ambiguous"));
-                    }
-                    if owners(&live)
-                        .iter()
-                        .any(|o| claim_uid == Some(o.uid.as_str()) || o.name == claim_name)
-                    {
-                        return Ok(CleanupObservation::Pending(
-                            "native claim still owns a running member",
-                        ));
-                    }
-                    continue;
-                }
-
-                if pod_owners.len() != 1
-                    || owner.controller != Some(true)
-                    || !dns_label(&owner.uid)
-                    || tracking.map_or(pod_name != owner.name, |label| {
-                        label != &pods::name_hash(&owner.name)
-                    })
-                    || !foreign_orphan(&pod, &owner.name, &original.request.pool)
-                {
-                    return Err(unavailable("native Pod parent finality remains uncertain"));
-                }
-                tracing::warn!(
-                    namespace = %self.config.namespace,
-                    pod = %pod_name,
-                    pod_uid = ?pod.metadata.uid,
-                    member = %owner.name,
-                    member_uid = %owner.uid,
-                    control_plane = ?pod.labels().get(OWNER_LABEL),
-                    "unrelated native Sandbox orphan Pod requires provider cleanup"
-                );
-            }
         }
         Ok(CleanupObservation::Absent {
-            pod_list_version: version.unwrap_or_else(|| "absent-get".into()),
+            pod_list_version: snapshot.version.clone(),
         })
     }
-}
-
-fn is_sandbox_owner(
-    owner: &k8s_openapi::apimachinery::pkg::apis::meta::v1::OwnerReference,
-) -> bool {
-    owner.kind == "Sandbox" && owner.api_version.starts_with("agents.x-k8s.io/")
-}
-
-fn foreign_orphan(pod: &DynamicObject, member_name: &str, pool: &NativePoolBinding) -> bool {
-    let labels = pod.labels();
-    // The controller names cold members after their Claim. The caller has
-    // already checked the retiring Claim name and any known Claim UID.
-    if member_name
-        .strip_prefix("cma-claim-")
-        .is_some_and(|hash| hash.len() == 48 && lower_hex(hash))
-        && labels
-            .get(CLAIM_UID_LABEL)
-            .is_some_and(|uid| dns_label(uid))
-    {
-        return true;
-    }
-    // Warm members keep their generated pool-based names after adoption.
-    // Require the Pod template's config label to corroborate that name,
-    // and preserve finality when other metadata points to the retiring pool.
-    labels
-        .get("cma/pool-config")
-        .filter(|hash| hash.len() == 52 && lower_hex(hash))
-        .is_some_and(|hash| {
-            let member_pool = model::pool_name(hash);
-            member_pool != pool.name
-                && member_name
-                    .strip_prefix(&member_pool)
-                    .and_then(|suffix| suffix.strip_prefix('-'))
-                    .is_some_and(dns_label)
-        })
-        && !cleanup_pod_pool_associated(pod, pool)
-}
-
-fn cleanup_pod_pool_associated(pod: &DynamicObject, pool: &NativePoolBinding) -> bool {
-    associated(pod, pool) || warm_pool_label_matches(pod, &pool.name, &pods::name_hash(&pool.name))
-}
-
-fn lower_hex(value: &str) -> bool {
-    value
-        .bytes()
-        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 pub(super) async fn complete<K>(api: &Api<K>) -> Result<Vec<K>>
