@@ -38,7 +38,9 @@ export function useCommandReviews(
             after,
             signal,
           });
-          await session.authorize(signal);
+          // Intermediate pages stay private. The next page starts with a fresh
+          // identity check, and only the final page can publish a result.
+          if (result === null || result.next_after === null) await session.authorize(signal);
           signal.throwIfAborted();
           if (result === null) {
             setObserved({ scope, reviews: [], absent: true });

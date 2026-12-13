@@ -22,8 +22,6 @@ export function turnRetryAvailable(
     !controller.checkingInputReceipt &&
     !controller.queuedInputs?.items.length &&
     !controller.queuedInputs?.error &&
-    !controller.queuedMessage?.message &&
-    !controller.queuedMessage?.needsRecovery &&
     controller.acceptedMessage === undefined &&
     controller.acceptedSteeringMessage === undefined &&
     controller.acceptedInterruptionMessage === undefined

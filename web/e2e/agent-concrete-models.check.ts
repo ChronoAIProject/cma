@@ -59,26 +59,28 @@ for (const theme of ['light', 'dark']) {
           );
           await expect.poll(() => fixture.streams.size).toBe(1);
           const composer = page.getByRole('form', { name: 'Message Agent' });
-          const summary = composer.getByRole('button', { name: /^Agent settings:/ });
           const chip = composer.getByRole('button', { name: /^Model and reasoning effort:/ });
           const card = page.getByRole('dialog', { name: 'Model and reasoning effort' });
           const positioner = page.locator('.popover-positioner').filter({ has: card });
-          const model = card.getByRole('button', { name: 'Model', exact: true });
-          const menu = page.getByRole('menu', { name: 'Model', exact: true });
+          const models = card.getByRole('radiogroup', { name: 'Model', exact: true });
           const apply = composer.getByRole('button', { name: 'Apply settings', exact: true });
-          await summary.click();
-          await expect(summary).toHaveText(`${initialLabel} · High`);
-          await expect(chip).toHaveText(`${initialLabel} High`);
+          await expect(chip).toHaveText(`${previous || initialLabel} High`);
           await chip.click();
           await expect(card).toBeInViewport({ ratio: 1 });
           await expect(positioner).not.toHaveCSS('box-shadow', 'none');
-          await model.click();
-          const current = menu.getByRole('menuitemradio', { checked: true });
-          await expect(current).toContainText(initialLabel);
-          for (const entry of concreteModels) {
-            await expect(menu.getByRole('menuitemradio', { name: entry.label })).toBeEnabled();
+          const current = models.getByRole('radio', { checked: true });
+          await expect(current).toHaveAccessibleName(initialLabel);
+          await expect(current).toHaveValue(previous);
+          if (previous === '') {
+            await expect(current).toBeDisabled();
+            await expect(current).toHaveAccessibleDescription('The runtime chooses the model.');
           }
-          await expect(menu).toBeInViewport({ ratio: 1 });
+          for (const entry of [defaultModel, ...concreteModels]) {
+            const radio = models.getByRole('radio', { name: entry.label, exact: true });
+            await expect(radio).toBeEnabled();
+            await expect(radio).toHaveValue(entry.id);
+          }
+          await expect(models).toBeInViewport({ ratio: 1 });
           await expect(apply).toHaveCount(0);
           expect(updates).toEqual([]);
           await page.screenshot({
@@ -86,14 +88,15 @@ for (const theme of ['light', 'dark']) {
             animations: 'disabled',
           });
 
-          await menu.getByRole('menuitemradio', { name: selected.label }).click();
+          await models.getByRole('radio', { name: selected.label, exact: true }).check();
+          await page.keyboard.press('Escape');
+          await expect(card).toHaveCount(0);
           await expect(chip).toHaveText(`${selected.label} High`);
           await apply.click();
-          await expect(summary).toHaveText(`${selected.label} · High`);
+          await expect(chip).toHaveText(`${selected.label} High`);
           expect(updates).toEqual([{ ...originalSettings, model: selected.id }]);
           expect(fixture.writes).toEqual([]);
-          await summary.click();
-          await expect(summary).toHaveAttribute('aria-expanded', 'false');
+          await expect(chip).toHaveAttribute('aria-expanded', 'false');
 
           const input = 'Check the selected model.';
           await composer.getByRole('textbox', { name: 'Message', exact: true }).fill(input);
@@ -114,16 +117,13 @@ for (const theme of ['light', 'dark']) {
           await expect(page.getByText(answer, { exact: true })).toBeVisible();
           await expect(stop).toHaveCount(0);
           await expect(send).toBeVisible();
-          await expect(summary).toHaveText(`${selected.label} · High`);
+          await expect(chip).toHaveText(`${selected.label} High`);
 
           await page.reload();
-          await summary.click();
-          await expect(summary).toHaveText(`${selected.label} · High`);
+          await expect(chip).toHaveText(`${selected.id} High`);
           await chip.click();
-          await model.click();
-          await expect(menu.getByRole('menuitemradio', { checked: true })).toHaveText(
-            selected.label,
-          );
+          await expect(current).toHaveAccessibleName(selected.label);
+          await expect(current).toHaveValue(selected.id);
           expect(updates).toHaveLength(1);
           expect(fixture.writes).toHaveLength(1);
           expect(fixture.boundary.unexpected).toEqual([]);

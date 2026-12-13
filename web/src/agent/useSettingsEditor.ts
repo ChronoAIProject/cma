@@ -271,9 +271,10 @@ export function useSettingsEditor<View, Proposal, Body>(
     };
   }, [adapter, active, publish, readSettings]);
 
-  const apply = async (): Promise<View | undefined> => {
+  const apply = async (selection?: Proposal): Promise<View | undefined> => {
     const previous = current.current;
-    const { snapshot, proposal } = previous;
+    const { snapshot } = previous;
+    const proposal = selection ?? previous.proposal;
     if (
       !active ||
       !readSettings ||
@@ -417,6 +418,13 @@ export function useSettingsEditor<View, Proposal, Body>(
       return {
         ...previous,
         proposal,
+        failure:
+          previous.failure?.kind === 'invalid' &&
+          !previous.intent &&
+          previous.snapshot !== undefined &&
+          adapter.equal(proposal, adapter.proposal(previous.snapshot))
+            ? undefined
+            : previous.failure,
         editRevision: previous.editRevision + 1,
         editsDuringRead,
         confirmed: false,

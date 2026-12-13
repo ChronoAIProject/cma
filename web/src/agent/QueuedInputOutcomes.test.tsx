@@ -15,23 +15,44 @@ const outcome = (kind: QueuedInputOutcome['kind'], terminal = true): QueuedInput
   kind,
   terminal,
 });
-it.each(Object.entries(queuedOutcomeText))(
+const silent = ['waiting', 'starting', 'running', 'completed', 'cancelled'] as const;
+
+it.each(silent)('does not show a second message or notification for %s', (kind) => {
+  const { container } = render(
+    <QueuedInputOutcomes
+      items={[
+        { ...outcome(kind, kind === 'completed' || kind === 'cancelled'), input: 'My draft' },
+      ]}
+      onRefresh={vi.fn()}
+    />,
+  );
+  expect(container).toBeEmptyDOMElement();
+  expect(queuedOutcomeText[kind]).toBeUndefined();
+});
+
+it('keeps the blocking error visible alongside a cancellation', () => {
+  render(
+    <QueuedInputOutcomes
+      items={[
+        { ...outcome('cancelled'), commandId: 'old', input: 'Old text' },
+        { ...outcome('setup'), input: 'Blocked input' },
+      ]}
+      onRefresh={vi.fn()}
+    />,
+  );
+  expect(screen.queryByText('Old text')).not.toBeInTheDocument();
+  expect(screen.queryByText(/cancelled messages/i)).not.toBeInTheDocument();
+  expect(screen.getByText(queuedOutcomeText.setup)).toBeVisible();
+});
+
+it.each(['unknown', 'review', 'expired', 'failed', 'uncertain', 'access', 'setup'] as const)(
   'renders safe %s wording without identifiers or write actions',
-  (kind, text) => {
+  (kind) => {
     const refresh = vi.fn();
     const { container } = render(
-      <QueuedInputOutcomes
-        items={[outcome(kind as QueuedInputOutcome['kind'])]}
-        onRefresh={refresh}
-      />,
+      <QueuedInputOutcomes items={[outcome(kind)]} onRefresh={refresh} />,
     );
-    if (kind === 'cancelled') {
-      const summary = screen.getByText('Cancelled messages (1)');
-      expect(summary.closest('details')).not.toHaveAttribute('open');
-      expect(screen.getByText(text)).not.toBeVisible();
-      fireEvent.click(summary);
-    }
-    expect(screen.getByText(text)).toBeVisible();
+    expect(screen.getByText(queuedOutcomeText[kind])).toBeVisible();
     expect(screen.getByText('Previously submitted message')).toBeVisible();
     expect(container).not.toHaveTextContent('private-command-id');
     expect(container).not.toHaveTextContent('private-response-id');
@@ -68,4 +89,16 @@ it('claims before-start expiry only when delivery is absent and keeps execution 
       }),
     ).kind,
   ).toBe('uncertain');
+});
+
+it('preserves literal cancellation wording in owner content when access needs attention', () => {
+  render(
+    <QueuedInputOutcomes
+      items={[{ ...outcome('access'), input: 'Message cancelled.' }, outcome('cancelled')]}
+      onRefresh={vi.fn()}
+    />,
+  );
+  expect(screen.getAllByText('Message cancelled.')).toHaveLength(1);
+  expect(screen.getByRole('article', { name: 'You' })).toHaveTextContent('Message cancelled.');
+  expect(screen.getByText(queuedOutcomeText.access)).toBeVisible();
 });

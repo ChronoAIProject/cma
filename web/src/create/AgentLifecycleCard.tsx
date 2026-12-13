@@ -60,8 +60,8 @@ function AgentLifecycleForm({
   // The action that opened this dialog fixes its destination. The global action
   // always provisions a new Sandbox; contextual actions keep their exact parent.
   const lifecycle = useLifecycleIntent(client, viewerId, workspaceId, sandboxId);
-  const capacity = useSandboxCapacity(client, viewerId);
   const newEnvironment = !workspaceId && !sandboxId;
+  const capacity = useSandboxCapacity(client, viewerId, newEnvironment);
   const [checkingCapacity, setCheckingCapacity] = useState(false);
   const mounted = useRef(true);
   useEffect(() => {

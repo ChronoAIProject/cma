@@ -4,10 +4,12 @@ import { LocalStartup, localTime } from './agent-startup-fixtures';
 import {
   environments,
   expand,
+  expandIdleSandboxes,
   insideViewport,
   navigation,
   noEffects,
   resourceRow,
+  routeOtherWorkspace,
 } from './resource-lifecycle.fixture';
 
 async function pauseFixture(page: Page, origin: string) {
@@ -297,8 +299,8 @@ for (const width of [1440, 390]) {
       });
       await page.goto('/agent-manager');
       await environments(page);
-      if (kind !== 'Sandbox') await expand(resourceRow(page, 'sandbox', boundary.sandbox.id));
-      if (kind === 'Agent') await expand(resourceRow(page, 'workspace', boundary.workspace.id));
+      if (kind === 'Sandbox') await expandIdleSandboxes(page);
+      else await expand(resourceRow(page, 'sandbox', boundary.sandbox.id));
       const target = resourceRow(page, kind.toLowerCase(), id);
       const sibling = resourceRow(page, kind.toLowerCase(), siblingId);
       await expect(sibling).toBeVisible();
@@ -379,10 +381,12 @@ for (const width of [1440, 390]) {
       expect(deletes).toHaveLength(1);
       if (kind === 'Sandbox') boundary.sandbox = { ...boundary.sandbox, status: 'retired' };
       if (kind === 'Workspace') {
+        // Two ready directories keep the sibling's Workspace row visible after removal.
+        const otherWorkspace = await routeOtherWorkspace(page, siblingWorkspace);
         boundary.workspace = { ...boundary.workspace, status: 'removed' };
         boundary.sandbox = {
           ...boundary.sandbox,
-          workspaces: [boundary.workspace, siblingWorkspace],
+          workspaces: [boundary.workspace, siblingWorkspace, otherWorkspace],
         };
       }
       if (kind === 'Agent') {
@@ -398,8 +402,8 @@ for (const width of [1440, 390]) {
       await complete.getByRole('button', { name: 'Done', exact: true }).click();
       await page.reload();
       await environments(page);
+      if (kind === 'Workspace') await expandIdleSandboxes(page);
       if (kind !== 'Sandbox') await expand(resourceRow(page, 'sandbox', boundary.sandbox.id));
-      if (kind === 'Agent') await expand(resourceRow(page, 'workspace', boundary.workspace.id));
       await expect(target).toHaveCount(0);
       await expect(sibling).toBeVisible();
       expect(deletes).toHaveLength(1);

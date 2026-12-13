@@ -1,7 +1,15 @@
 import { focusTarget } from '../ui/focus';
 import { Presence } from '../ui/Presence';
 import { useConversationFocus } from './environment/useConversationFocus';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import type { AgentStatus } from '../api/types';
 import type { ConnectionReport } from '../connections/client';
 import { Button } from '../ui/Button';
@@ -26,7 +34,6 @@ import {
 } from './attachments';
 import type { MessageMediaAccess } from './mediaSources';
 import { useComposerAttachments } from './useComposerAttachments';
-import { useComposerResize } from './useComposerResize';
 import { ComposerAttachmentPicker, ComposerAttachments } from './ComposerAttachments';
 import { useComposerCommands } from './ComposerCommands';
 import { commandRefusal, type SessionCommand } from './slashCommands';
@@ -43,7 +50,10 @@ interface ComposerProps {
   readonly suggestionScope?: string;
   readonly draft?: AgentDraft;
   readonly availableCommands?: readonly SessionCommand[];
-  readonly settings?: ReactNode;
+  readonly settings?: (
+    statusSlot: HTMLDivElement | null,
+    beforeSend: (wait: (() => Promise<boolean>) | null) => void,
+  ) => ReactNode;
   readonly steeringMode?: SteeringMode;
   readonly onSteeringModeChange?: (mode: SteeringMode) => void;
   readonly status: AgentStatus;
@@ -109,6 +119,11 @@ export function Composer({
   onStop,
   stopping = false,
 }: ComposerProps) {
+  const [statusSlot, setStatusSlot] = useState<HTMLDivElement | null>(null);
+  const [beforeSend, setBeforeSend] = useState<(() => Promise<boolean>) | null>(null);
+  const registerBeforeSend = useCallback((wait: (() => Promise<boolean>) | null) => {
+    setBeforeSend(() => wait);
+  }, []);
   const [localContent, setLocalContent] = useState('');
   const content = draft?.content ?? localContent;
   const setContent = draft?.setContent ?? setLocalContent;
@@ -133,7 +148,10 @@ export function Composer({
     busy,
     stopping,
     state: responseStopState,
-    onStop,
+    onStop: () => {
+      focusTarget(inputRef.current, { preventScroll: true });
+      return onStop();
+    },
   });
   const noticeId = useId();
   const sendBlocked = busy || requestPending || inputCoolingDown;
@@ -228,8 +246,10 @@ export function Composer({
   }, [usable]);
 
   const queue = !preparing && running && queueWhileRunning ? !inputBlocked : undefined;
-  const inputPlaceholder = placeholder(status, onRestart !== undefined, queue);
-  useComposerResize(inputRef, visibleContent || inputPlaceholder);
+  const inputPlaceholder =
+    queue && steeringMode === 'interrupt'
+      ? 'Interrupt with a new message'
+      : placeholder(status, onRestart !== undefined, queue);
   const submit = (quickMessage?: string) => {
     const message = quickMessage ?? messageContent;
     const prepare = quickMessage === undefined && canPrepareFirstSend;
@@ -255,15 +275,10 @@ export function Composer({
     const version = editVersion.current;
     const send = (verified?: ConnectionReport) => {
       const pending = { attachments: submittedAttachments };
-      const submission = quickMessage === undefined ? draft?.beginSubmission?.(message) : undefined;
-      submitted.current = {
-        message,
-        version,
-        clearsDraft: quickMessage === undefined,
-      };
+      let submission:
+        ReturnType<NonNullable<NonNullable<typeof draft>['beginSubmission']>> | undefined;
       sending.current = true;
       setSubmitting(true);
-      if (quickMessage === undefined) setHandoff(pending);
       const finish = () => {
         submission?.settled();
         setHandoff((current) => (current === pending ? undefined : current));
@@ -283,9 +298,17 @@ export function Composer({
             setHandoff((current) => (current === pending ? undefined : current));
           }
         };
-        const sendingRequest = verified
-          ? onSend(message, accepted, verified)
-          : onSend(message, accepted);
+        const submitMessage = () => {
+          if (quickMessage === undefined) {
+            submission = draft?.beginSubmission?.(message);
+            setHandoff(pending);
+          }
+          submitted.current = { message, version, clearsDraft: quickMessage === undefined };
+          return verified ? onSend(message, accepted, verified) : onSend(message, accepted);
+        };
+        const sendingRequest = beforeSend
+          ? beforeSend().then((saved) => (saved ? submitMessage() : undefined))
+          : submitMessage();
         void Promise.resolve(sendingRequest).then(finish, finish);
       } catch {
         // The parent owns delivery errors; never lose a draft to a synchronous refusal.
@@ -375,18 +398,19 @@ export function Composer({
         <label className="sr-only" htmlFor="agent-message">
           Message
         </label>
+        <div ref={setStatusSlot} className="agent-composer__status" />
+        <ComposerAttachments
+          {...attachments}
+          attachmentMedia={attachmentMedia}
+          items={visibleAttachments}
+          enabled={attachmentEnabled && uploadAttachment !== undefined}
+          locked={submitting || requestPending}
+        />
         <div className="agent-composer__box">
-          <ComposerAttachments
-            {...attachments}
-            attachmentMedia={attachmentMedia}
-            items={visibleAttachments}
-            enabled={attachmentEnabled && uploadAttachment !== undefined}
-            locked={submitting || requestPending}
-          />
           <textarea
             ref={inputRef}
             id="agent-message"
-            rows={1}
+            rows={2}
             value={visibleContent}
             disabled={!usable}
             aria-describedby={hasNotice ? noticeId : undefined}
@@ -452,7 +476,7 @@ export function Composer({
                 />
               </span>
             )}
-            {settings ? <div className="agent-composer__settings">{settings}</div> : null}
+            {settings?.(statusSlot, registerBeforeSend)}
             {steering && onSteeringModeChange !== undefined ? (
               <SteeringModePicker value={steeringMode} onChange={onSteeringModeChange} />
             ) : null}
@@ -481,6 +505,7 @@ export function Composer({
               </div>
             ) : (
               <ResponseStop
+                statusSlot={statusSlot}
                 control={stopControl}
                 shortcut={stopControl.enabled && inputFocused && !inputComposing && !commands.open}
               />

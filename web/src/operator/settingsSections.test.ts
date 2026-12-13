@@ -13,7 +13,10 @@ import { settings } from './testFixtures';
 afterEach(() => window.history.replaceState(null, '', '/'));
 
 it('lists every stored setting once, in card order, under the title of its card', () => {
-  const inventory = settingsInventory(settings);
+  const inventory = settingsInventory({
+    ...settings,
+    concurrency: { ordinary_relay_requests: null, file_preview_concurrency: null },
+  });
   const navigation = settingsSections.flatMap((section) => section.settings);
   expect(Object.fromEntries(navigation.map(({ id, label }) => [id, label]))).toEqual(
     Object.fromEntries(inventory.map(({ id, title }) => [id, title])),

@@ -141,6 +141,7 @@ export function AgentCommandNotices({
     !controller.stopRetryElsewhere;
   const showPendingControl =
     controller.pendingControl &&
+    controller.pending !== 'send' &&
     (stopRetry === undefined ? !initialStop : stopRetry.phase === 'needs-recovery');
   return (
     <>

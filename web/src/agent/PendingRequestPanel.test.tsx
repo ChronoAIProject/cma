@@ -55,6 +55,25 @@ it('only calls existing recovery on explicit input and does not pass a replaceme
   expect(recoverPending).toHaveBeenCalledExactlyOnceWith();
 });
 
+it('waits for the input cooldown without blocking a pending stop', () => {
+  const { rerender } = render(
+    <PendingRequestPanel
+      controller={{ ...controller, inputCoolingDown: true }}
+      unavailable={false}
+      starting={false}
+    />,
+  );
+  expect(screen.getByRole('button', { name: 'Recover pending request' })).toBeDisabled();
+  rerender(
+    <PendingRequestPanel
+      controller={{ ...controller, inputCoolingDown: true, pendingControl: true }}
+      unavailable={false}
+      starting={false}
+    />,
+  );
+  expect(screen.getByRole('button', { name: 'Recover pending request' })).toBeEnabled();
+});
+
 it('keeps message receipt checking separate from pending control recovery', () => {
   const { rerender } = render(
     <PendingRequestPanel
@@ -133,6 +152,29 @@ it('uses the pending panel instead of the generic incomplete-operation error for
   expect(screen.getByRole('alert')).toHaveTextContent('Access denied');
 });
 
+it('keeps an interrupting send quiet until it needs help and retries the original action', () => {
+  const recoverPending = vi.fn();
+  const held = {
+    inputAvailability: { allowed: true },
+    pendingControl: true,
+    pendingInterruption: true,
+    recoverPending,
+  };
+  const { rerender } = render(
+    <AgentCommandNotices
+      controller={{ ...held, pending: 'send' }}
+      starting={false}
+      unavailable={false}
+    />,
+  );
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  rerender(<AgentCommandNotices controller={held} starting={false} unavailable={false} />);
+  expect(screen.getByRole('alert')).toHaveTextContent('Your draft is saved');
+  expect(screen.queryByText(/recover pending request/i)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(recoverPending).toHaveBeenCalledOnce();
+});
+
 it('shows recovery only after the initial matching Stop becomes uncertain', () => {
   const held = {
     inputAvailability: { allowed: true },
@@ -160,5 +202,5 @@ it('shows recovery only after the initial matching Stop becomes uncertain', () =
       unavailable={false}
     />,
   );
-  expect(screen.getByRole('button', { name: 'Recover pending request' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Try stopping again' })).toBeEnabled();
 });

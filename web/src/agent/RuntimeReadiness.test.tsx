@@ -337,14 +337,14 @@ it('keeps stored settings visible and defers only models until ready, including 
     </CmaClientProvider>
   );
   const view = render(draw(false));
-  expect(await screen.findByRole('button', { name: /^Agent settings:/ })).toBeVisible();
+  expect(await screen.findByRole('button', { name: /^Model and reasoning effort:/ })).toBeVisible();
   expect(readAgentModels).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole('button', { name: /^Agent settings:/ }));
+  fireEvent.click(screen.getByRole('button', { name: /^Model and reasoning effort:/ }));
   expect(readAgentModels).not.toHaveBeenCalled();
   view.rerender(draw(true));
   await waitFor(() => expect(readAgentModels).toHaveBeenCalledTimes(1));
   view.rerender(draw(false));
-  expect(screen.getByRole('button', { name: /^Agent settings:/ })).toBeVisible();
+  expect(screen.getByRole('button', { name: /^Model and reasoning effort:/ })).toBeVisible();
   view.rerender(draw(true));
   await waitFor(() => expect(readAgentModels).toHaveBeenCalledTimes(2));
 });

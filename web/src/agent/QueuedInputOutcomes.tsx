@@ -19,21 +19,15 @@ export function QueuedInputOutcomes({
   readonly onRestore?: (text: string) => void;
   readonly restoreDisabled?: boolean;
 }) {
-  const cancelled = items.filter((item) => item.terminal && item.kind === 'cancelled');
-  const shown = items.filter((item) => !item.terminal || item.kind !== 'cancelled');
+  const shown = items.flatMap((item) => {
+    const message = queuedOutcomeText[item.kind];
+    return message === undefined ? [] : [{ ...item, message }];
+  });
   return (
     <>
-      {items.length ? (
+      {shown.length ? (
         <section className="queued-input-outcomes" aria-label="Message status">
-          {shown.length ? (
-            <OutcomeList items={shown} onRestore={onRestore} restoreDisabled={restoreDisabled} />
-          ) : null}
-          {cancelled.length ? (
-            <details>
-              <summary>Cancelled messages ({cancelled.length})</summary>
-              <OutcomeList items={cancelled} />
-            </details>
-          ) : null}
+          <OutcomeList items={shown} onRestore={onRestore} restoreDisabled={restoreDisabled} />
           {shown.some((item) => !item.terminal) ? (
             <Button size="sm" onClick={onRefresh}>
               Refresh status
@@ -58,7 +52,7 @@ function OutcomeList({
   onRestore,
   restoreDisabled,
 }: {
-  readonly items: readonly QueuedInputOutcome[];
+  readonly items: readonly (QueuedInputOutcome & { readonly message: string })[];
   readonly onRestore?: (text: string) => void;
   readonly restoreDisabled?: boolean;
 }) {
@@ -75,7 +69,7 @@ function OutcomeList({
             <AsyncStatus
               className="queued-input-outcomes__status"
               kind="refresh"
-              message={queuedOutcomeText[item.kind]}
+              message={item.message}
             />
             {item.kind === 'expired' && item.terminal ? (
               <ExpiredMessageActions

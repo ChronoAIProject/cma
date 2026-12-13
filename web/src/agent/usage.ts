@@ -2,6 +2,15 @@ import type { ConversationState } from './model';
 import { number, object } from './conversationValues';
 import { visibleTurnText } from './tokenEstimate';
 
+/** A usage snapshot can still describe the previous turn after the next one starts. */
+export function composerUsage(state: ConversationState | undefined) {
+  const usage = state?.usage;
+  const turn = state?.activeRunId ?? state?.latestTurnId;
+  if (!usage || turn === undefined || usage.currentTurn?.turnSequence.toString() === turn)
+    return usage;
+  return { ...usage, currentTurn: state?.turnUsage?.[turn] };
+}
+
 export function durableUsage(state: ConversationState, kind: Readonly<Record<string, unknown>>) {
   const inputTokens = number(kind.input_tokens);
   const outputTokens = number(kind.output_tokens);
@@ -10,14 +19,16 @@ export function durableUsage(state: ConversationState, kind: Readonly<Record<str
     return state;
   }
   const turnSequence = number(kind.turn_sequence);
+  const turnInput = number(kind.turn_input_tokens);
+  const turnOutput = number(kind.turn_output_tokens);
   const currentTurn =
-    turnSequence === undefined
+    turnSequence === undefined || turnInput === undefined || turnOutput === undefined
       ? state.usage?.currentTurn
       : {
           turnSequence,
-          inputTokens: number(kind.turn_input_tokens) ?? 0,
+          inputTokens: turnInput,
           cachedInputTokens: number(kind.turn_cached_input_tokens),
-          outputTokens: number(kind.turn_output_tokens) ?? 0,
+          outputTokens: turnOutput,
         };
   return {
     ...state,

@@ -38,11 +38,8 @@ const clientFor = (
     updateAgentSettings: update,
     readAgentModels: async () => [{ id: 'gpt-6', label: 'GPT-6', available: true }],
   });
-async function expand() {
-  fireEvent.click(await screen.findByRole('button', { name: /^Agent settings:/ }));
-}
-function permission(label: 'Guarded' | 'Autonomous') {
-  fireEvent.click(screen.getByRole('button', { name: 'Permission mode' }));
+async function permission(label: 'Guarded' | 'Autonomous') {
+  fireEvent.click(await screen.findByRole('button', { name: 'Permission mode' }));
   fireEvent.click(screen.getByRole('menuitemradio', { name: label }));
 }
 afterEach(() => {
@@ -73,8 +70,7 @@ it.each([
     .mockResolvedValueOnce(defaults)
     .mockResolvedValue({ ...defaults, permission_mode: 'guarded', reasoning_effort: 'low' });
   render(draw(clientFor(reads, updates)));
-  await expand();
-  permission('Guarded');
+  await permission('Guarded');
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Apply settings' })));
   await act(async () =>
     fireEvent.click(screen.getByRole('button', { name: 'Retry settings update' })),
@@ -106,7 +102,7 @@ it.each([
 
 it('does not mistake pending=false metadata for an unsaved proposal', async () => {
   render(draw(clientFor(vi.fn().mockResolvedValue(defaults), vi.fn())));
-  await expand();
+  await screen.findByRole('button', { name: 'Permission mode' });
   expect(screen.queryByRole('button', { name: 'Apply settings' })).toBeNull();
 });
 
@@ -128,23 +124,25 @@ it('keeps only edited fields after conflict refresh and does not infer an active
     )
     .mockResolvedValue({ ...defaults, reasoning_effort: 'low', permission_mode: 'guarded' });
   render(draw(clientFor(reads, updates)));
-  await expand();
-  permission('Guarded');
+  await permission('Guarded');
   fireEvent.click(screen.getByRole('button', { name: 'Apply settings' }));
   const error = await screen.findByRole('alert');
   expect(error).toHaveTextContent('The Agent changed during the update.');
   expect(error).not.toHaveTextContent('The turn is active.');
-  expect(screen.getByRole('button', { name: /^Agent settings:/ })).toHaveAccessibleName(
-    /High.*Autonomous/,
+  expect(screen.getByRole('button', { name: /^Model and reasoning effort:/ })).toHaveAccessibleName(
+    /High$/,
+  );
+  expect(screen.getByRole('button', { name: 'Permission mode' })).toHaveAccessibleDescription(
+    /^Current mode is Autonomous\./,
   );
   expect(screen.getByRole('button', { name: 'Apply settings' })).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: 'Refresh current settings' }));
   await waitFor(() => expect(screen.getByRole('button', { name: 'Apply settings' })).toBeEnabled());
-  expect(screen.getByRole('button', { name: /^Agent settings:/ })).toHaveAccessibleName(
-    /Low.*Autonomous/,
-  );
   expect(screen.getByRole('button', { name: /^Model and reasoning effort:/ })).toHaveAccessibleName(
-    /Low/,
+    /Low$/,
+  );
+  expect(screen.getByRole('button', { name: 'Permission mode' })).toHaveAccessibleDescription(
+    /^Current mode is Autonomous\./,
   );
   expect(screen.getByRole('button', { name: 'Permission mode' })).toHaveTextContent('Guarded');
   expect(screen.getByText('Unapplied changes to permission mode.')).toBeVisible();
@@ -161,8 +159,11 @@ it('keeps only edited fields after conflict refresh and does not infer an active
   expect(updates.mock.calls[1]?.[2].idempotencyKey).not.toBe(
     updates.mock.calls[0]?.[2].idempotencyKey,
   );
-  expect(screen.getByRole('button', { name: /^Agent settings:/ })).toHaveAccessibleName(
-    /Low.*Guarded/,
+  expect(screen.getByRole('button', { name: /^Model and reasoning effort:/ })).toHaveAccessibleName(
+    /Low$/,
+  );
+  expect(screen.getByRole('button', { name: 'Permission mode' })).toHaveAccessibleDescription(
+    /^Current mode is Guarded\./,
   );
   expect(screen.queryByText(/Unapplied changes/)).toBeNull();
 });
@@ -189,20 +190,19 @@ it('preserves a new edit during a refresh even when it returns to the previous b
       ),
     );
   render(draw(clientFor(reads, updates)));
-  await expand();
-  permission('Guarded');
+  await permission('Guarded');
   fireEvent.click(screen.getByRole('button', { name: 'Apply settings' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Refresh current settings' }));
   await waitFor(() => expect(reads).toHaveBeenCalledTimes(2));
-  permission('Autonomous');
+  await permission('Autonomous');
   await act(async () =>
     finish({ ...defaults, reasoning_effort: 'low', permission_mode: 'guarded' }),
   );
-  expect(screen.getByRole('button', { name: /^Agent settings:/ })).toHaveAccessibleName(
-    /Low.*Guarded/,
-  );
   expect(screen.getByRole('button', { name: /^Model and reasoning effort:/ })).toHaveAccessibleName(
-    /Low/,
+    /Low$/,
+  );
+  expect(screen.getByRole('button', { name: 'Permission mode' })).toHaveAccessibleDescription(
+    /^Current mode is Guarded\./,
   );
   expect(screen.getByRole('button', { name: 'Permission mode' })).toHaveTextContent('Autonomous');
   expect(screen.getByText('Unapplied changes to permission mode.')).toBeVisible();
@@ -223,8 +223,8 @@ it.each([
       .mockResolvedValue({ ...defaults, permission_mode: 'guarded' });
     render(draw(clientFor(vi.fn().mockResolvedValue(defaults), updates)));
     await act(() => vi.advanceTimersByTimeAsync(0));
-    fireEvent.click(screen.getByRole('button', { name: /^Agent settings:/ }));
-    permission('Guarded');
+    fireEvent.click(screen.getByRole('button', { name: 'Permission mode' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Guarded' }));
     fireEvent.click(screen.getByRole('button', { name: 'Apply settings' }));
     fireEvent.click(screen.getByRole('button', { name: 'Applying settings…' }));
     await act(() => vi.advanceTimersByTimeAsync(0));
@@ -259,12 +259,17 @@ it.each([
     .mockResolvedValue({ ...defaults, permission_mode: 'guarded' });
   const updates = vi.fn().mockRejectedValue(failure);
   render(draw(clientFor(reads, updates)));
-  await expand();
-  permission('Guarded');
+  await permission('Guarded');
   fireEvent.click(screen.getByRole('button', { name: 'Apply settings' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Refresh current settings' }));
-  await screen.findByRole('button', { name: /Agent settings:.*High.*Guarded/ });
-  expect(reads).toHaveBeenCalledTimes(2);
+  await waitFor(() => expect(reads).toHaveBeenCalledTimes(2));
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Retry settings update' })).toBeEnabled(),
+  );
+  expect(screen.getByRole('button', { name: /^Model and reasoning effort:/ })).toHaveAccessibleName(
+    /High$/,
+  );
+  expect(screen.getByRole('button', { name: 'Permission mode' })).toHaveTextContent('Guarded');
   expect(updates).toHaveBeenCalledOnce();
   expect(screen.queryByText('Settings applied to this Agent.')).toBeNull();
   expect(screen.getByText(/Leaving loses the local retry details/)).toBeVisible();
@@ -283,8 +288,7 @@ it.each([401, 403, 404, 410])('blocks more settings writes after %i', async (sta
     .mockResolvedValue({ ...defaults, permission_mode: 'guarded' });
   const reads = vi.fn().mockResolvedValue(defaults);
   render(draw(clientFor(reads, updates)));
-  await expand();
-  permission('Guarded');
+  await permission('Guarded');
   fireEvent.click(screen.getByRole('button', { name: 'Apply settings' }));
   await screen.findByRole('alert');
   expect(screen.getByText(/Leaving loses the local retry details/)).toBeVisible();
@@ -314,15 +318,14 @@ it('keeps an in-flight authorized update through parent rerenders, but discards 
   );
   const client = clientFor(vi.fn().mockResolvedValue(defaults), updates);
   const page = render(draw(client, 'agent-one', async () => {}));
-  await expand();
-  permission('Guarded');
+  await permission('Guarded');
   fireEvent.click(screen.getByRole('button', { name: 'Apply settings' }));
   await waitFor(() => expect(updates).toHaveBeenCalledOnce());
   page.rerender(draw(client, 'agent-one', async () => {}));
   expect(updates.mock.calls[0]?.[2].signal.aborted).toBe(false);
   expect(screen.getByText(/before switching Agents or leaving/)).toBeVisible();
   page.rerender(draw(client, 'agent-two', async () => {}));
-  await expand();
+  await screen.findByRole('button', { name: 'Permission mode' });
   expect(updates.mock.calls[0]?.[2].signal.aborted).toBe(true);
   await act(async () => finish({ ...defaults, permission_mode: 'guarded' }));
   expect(screen.getByRole('button', { name: 'Permission mode' })).toHaveTextContent('Autonomous');
@@ -343,8 +346,7 @@ it('retains an interrupted save for explicit retry when access becomes certain a
   const reads = vi.fn().mockResolvedValue(defaults);
   const client = clientFor(reads, updates);
   const page = render(draw(client));
-  await expand();
-  permission('Guarded');
+  await permission('Guarded');
   fireEvent.click(screen.getByRole('button', { name: 'Apply settings' }));
   await waitFor(() => expect(updates).toHaveBeenCalledOnce());
   page.rerender(draw(client, 'agent-one', undefined, false));
