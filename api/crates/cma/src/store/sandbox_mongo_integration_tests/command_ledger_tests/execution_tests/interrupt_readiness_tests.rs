@@ -70,3 +70,139 @@ async fn ready_interrupt_uses_the_issuing_resource_read_before_claim() {
         CommandReadiness::Reject(CommandFailureCode::TargetTurnChanged)
     );
 }
+
+struct SlowCommandRead(Arc<InMemorySandboxStore>);
+
+#[async_trait::async_trait]
+impl AgentCommandStore for SlowCommandRead {
+    async fn get_command(
+        &self,
+        id: &AgentCommandId,
+    ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
+        tokio::time::sleep(Duration::from_millis(3200)).await;
+        self.0.get_command(id).await
+    }
+
+    async fn get_response_command(
+        &self,
+        id: &AgentResponseId,
+    ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
+        self.0.get_response_command(id).await
+    }
+
+    async fn reserve_command(
+        &self,
+        request: CommandReservation,
+    ) -> Result<CommandReservationResult, CommandLedgerError> {
+        self.0.reserve_command(request).await
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn claimed_stop_binds_once_before_a_slow_postclaim_read() {
+    let store = Arc::new(InMemorySandboxStore::default());
+    let parent = agent_access_fixtures::sandbox("slow-read");
+    let workspace = agent_access_fixtures::workspace(&parent, "slow-read");
+    store.create_sandbox(parent.clone()).await.unwrap();
+    store.create_workspace(workspace.clone()).await.unwrap();
+    let mut admission = agent_access_fixtures::admission(&workspace, "slow-read");
+    admission.capabilities = RuntimeCapabilities::new([
+        RuntimeCapability::Conversation,
+        RuntimeCapability::Interrupt,
+    ]);
+    let creation = store.admit_agent(admission).await.unwrap();
+    let mut agent = creation.creation().agent.clone();
+    let previous = agent.revision;
+    agent.status = AgentStatus::Ready;
+    agent.conversation.conversation_id = Some("stop-conversation".into());
+    agent.conversation.runtime_generation = Some(1);
+    agent.revision += 1;
+    store.save_agent(previous, agent.clone()).await.unwrap();
+    let cancels = Arc::new(AtomicUsize::new(0));
+    let count = cancels.clone();
+    let input = ConversationInputSender::spawn(4, move |input| {
+        if matches!(input, layer3_adapter::ConversationInput::Cancel) {
+            count.fetch_add(1, Ordering::SeqCst);
+        }
+        async { Ok(()) }
+    });
+    let (mut execution, _, _) = command_execution(
+        &store,
+        &agent,
+        Arc::new(FixedSandboxCredentialPrerequisite::Ready),
+        Some(input),
+        true,
+    );
+    let parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    let source = record(
+        store
+            .reserve_command(live_request(&agent, &parent, "source"))
+            .await
+            .unwrap(),
+    );
+    let source_worker =
+        AgentCommandWorker::new(store.clone(), execution.clone(), "worker".into()).unwrap();
+    source_worker
+        .run_scheduled(&source.receipt.envelope.command_id)
+        .await
+        .unwrap();
+    drop(source_worker);
+    let active = store.get_agent(&agent.id).await.unwrap().unwrap();
+    let turn = active
+        .conversation
+        .active_turn
+        .expect("source was delivered");
+    let parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    let mut request = live_request(&active, &parent, "stop");
+    request.envelope.command = AgentCommand::Interrupt;
+    request.envelope.request_fingerprint = AgentCommand::Interrupt.fingerprint().unwrap();
+    request.response_id = None;
+    request.queue_deadline = layer2_core::rfc3339_at(SystemTime::now() + Duration::from_secs(5));
+    let stop = record(store.reserve_command(request).await.unwrap());
+    assert_eq!(stop.target_turn, Some(turn));
+    let id = &stop.receipt.envelope.command_id;
+    let (readiness, proof) = execution.check_queued_with_authority(&stop).await;
+    assert_eq!(readiness, CommandReadiness::Ready);
+    let claimed = store
+        .claim_observed_command(
+            claim_request(&active, "previous-worker", &layer2_core::now_rfc3339()),
+            id,
+            stop.revision,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let claim = &claimed.work.lease.as_ref().unwrap().claim;
+    store
+        .release_command_claim(claim, layer2_core::now_rfc3339())
+        .await
+        .unwrap();
+    assert_eq!(
+        execution
+            .execute_with_authority(&claimed, Some(proof.unwrap()))
+            .await,
+        CommandAttempt::Retry
+    );
+    assert!(store
+        .get_command(id)
+        .await
+        .unwrap()
+        .unwrap()
+        .work
+        .dispatch
+        .is_none());
+    assert_eq!(cancels.load(Ordering::SeqCst), 0);
+
+    Arc::get_mut(&mut execution).unwrap().store = Arc::new(SlowCommandRead(store.clone()));
+    let worker = AgentCommandWorker::new(store.clone(), execution, "worker".into()).unwrap();
+    tokio::time::timeout(Duration::from_millis(2773), worker.run_scheduled(id))
+        .await
+        .expect("Stop must bind within the remaining queue window")
+        .unwrap();
+    let current = store.get_command(id).await.unwrap().unwrap();
+    assert_eq!(current.receipt, stop.receipt);
+    assert_eq!(current.queue_deadline, stop.queue_deadline);
+    assert_eq!(current.work.dispatch.unwrap().turn_sequence, turn);
+    worker.run_scheduled(id).await.unwrap();
+    assert_eq!(cancels.load(Ordering::SeqCst), 1);
+}

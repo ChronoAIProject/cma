@@ -3,7 +3,7 @@ use layer2_core::sandbox::agent_io::{
     CommandLane, CommandLedgerError,
 };
 use layer2_core::{sandbox::Agent, AgentId};
-use mongodb::bson::doc;
+use mongodb::bson::{doc, Document};
 use mongodb::ClientSession;
 
 use super::super::agents::read_agent;
@@ -39,7 +39,7 @@ async fn apply_mutation(
         | Change::Release { claim, now }
         | Change::Reject { claim, now, .. } => (claim, now),
     };
-    let (mut command, mut lane) = load_claim(store, claim, now, session).await?;
+    let (mut command, mut lane, _) = load_claim(store, claim, now, session).await?;
     let revision = command.revision;
     match change {
         Change::Renew { expires_at, .. } => {
@@ -76,7 +76,7 @@ pub(super) async fn load_claim(
     claim: &CommandClaim,
     now: &str,
     session: &mut ClientSession,
-) -> Result<(AdmittedAgentCommand, CommandLane), ApplyError> {
+) -> Result<(AdmittedAgentCommand, CommandLane, Document), ApplyError> {
     let lane = store
         .agent_command_orders
         .find_one(doc! { "_id": claim.agent_id.as_str() })
@@ -85,18 +85,18 @@ pub(super) async fn load_claim(
         .ok_or(CommandLedgerError::StaleClaim)?;
     let lane = lane_records::read(&lane, claim.agent_id.as_str())?;
     lane.require_claim(claim, now)?;
-    let command = store
+    let row = store
         .agent_commands
         .find_one(doc! { "_id": claim.command_id.as_str() })
         .session(&mut *session)
         .await?
         .ok_or(CommandLedgerError::StaleClaim)?;
-    let command = records::read(&command)?;
+    let command = records::read(&row)?;
     command.require_claim(claim, now)?;
     if lane.lease != command.work.lease {
         return Err(CommandLedgerError::Corrupt.into());
     }
-    Ok((command, lane))
+    Ok((command, lane, row))
 }
 
 async fn claim_next(

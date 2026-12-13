@@ -13,7 +13,7 @@ pub(crate) struct ResourceCommandExecution {
     pub source_guard: Option<Arc<dyn CommandSourceGuard>>,
     pub authority: Arc<dyn AgentCommandAuthorizer>,
     pub access: Arc<ResourceAccessService>,
-    pub store: Arc<dyn AgentCommandWorkerStore>,
+    pub store: Arc<dyn AgentCommandStore>,
     pub operations: Arc<AgentOperationService>,
     pub context: Arc<AgentContextService>,
 }
@@ -196,6 +196,20 @@ impl AgentCommandExecution for ResourceCommandExecution {
             };
         }
         let authority = match prechecked.filter(|a| a.fence().require_current().is_ok()) {
+            // The observed claim covers this Interrupt's entire queue window.
+            // The binding transaction checks the durable lane, command and authority.
+            Some(authority)
+                if authority
+                    .interrupt_readiness_target(&command.receipt.envelope)
+                    .is_some()
+                    && command
+                        .work
+                        .lease
+                        .as_ref()
+                        .is_some_and(|lease| lease.live_at(&command.queue_deadline)) =>
+            {
+                return self.execute_current(&authority, command).await;
+            }
             Some(authority) => authority,
             None => match self.checked(command).await {
                 Ok(authority) => authority,
@@ -223,6 +237,16 @@ impl AgentCommandExecution for ResourceCommandExecution {
         {
             return CommandAttempt::Retry;
         }
+        self.execute_current(&authority, &current).await
+    }
+}
+
+impl ResourceCommandExecution {
+    async fn execute_current(
+        &self,
+        authority: &CommandExecutionAuthorization,
+        current: &AdmittedAgentCommand,
+    ) -> CommandAttempt {
         // Authorization and lease readback can consume the remaining cancel
         // window. A late attempt must leave the selected turn undisturbed.
         if matches!(current.receipt.envelope.command, AgentCommand::Interrupt)
@@ -231,16 +255,16 @@ impl AgentCommandExecution for ResourceCommandExecution {
             return CommandAttempt::Reject(CommandFailureCode::QueueTimeout);
         }
         match observe_command_preparation(
-            &current,
+            current,
             "command_execution",
-            self.operations.execute_resource_claim(&authority, &current),
+            self.operations.execute_resource_claim(authority, current),
             AgentOperationError::code,
         )
         .await
         {
             Ok(_) => CommandAttempt::Finished,
             Err(AgentOperationError::Conflict) => {
-                match self.inspect_target(&authority, &current).await {
+                match self.inspect_target(authority, current).await {
                     Err(CommandReadiness::Reject(code)) => CommandAttempt::Reject(code),
                     _ => CommandAttempt::Retry,
                 }

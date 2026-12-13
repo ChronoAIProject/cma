@@ -386,7 +386,10 @@ pub(in crate::store) async fn bind(
         return Ok(None);
     };
     let now = layer2_core::now_rfc3339();
-    let (mut command, lane) = worker_apply::load_claim(store, claim, &now, session).await?;
+    let (mut command, lane, row) = worker_apply::load_claim(store, claim, &now, session).await?;
+    if matches!(command.receipt.envelope.command, AgentCommand::Interrupt) {
+        super::targeted_control::validate_retained_cancel(&row, &command)?;
+    }
     super::super::media_uploads::require_continuation(store, &command.receipt.envelope, session)
         .await?;
     let revision = command.revision;
