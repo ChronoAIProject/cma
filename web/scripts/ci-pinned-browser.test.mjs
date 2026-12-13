@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -66,3 +66,58 @@ for (const [workflow, jobNames] of [
     });
   }
 }
+
+test('the screenshot Chrome gate accepts a channel field and requires the exact pin', (t) => {
+  const { jobs } = yaml.load(
+    readFileSync(
+      new URL('../../.github/workflows/ci-web-screenshots.yml', import.meta.url),
+      'utf8',
+    ),
+  );
+  const { run } = jobs['screenshot-regression'].steps.find(
+    ({ name }) => name === 'Install and identify pinned Linux x64 Chrome',
+  );
+  const lines = run.split('\n');
+  const pin = lines.find((line) => line.startsWith('version='));
+  const start = lines.findIndex((line) => line.startsWith('browser='));
+  const end = lines.findIndex((line) => line.startsWith("printf 'CMA_E2E_BROWSER_PATH="));
+  const checksum = lines.indexOf(
+    `printf '%s  %s\\n' 59e3b43f8b3aaa292238fbdcfb36a93127debd53e212510dcdc2cc8812b4b57e "$archive" | sha256sum --check`,
+  );
+  assert.equal(pin, 'version=158.0.8127.88');
+  assert.ok(
+    checksum >= 0 && checksum < start && start < end,
+    'Verify the archive before the banner',
+  );
+  const verify = [pin, ...lines.slice(start, end)].join('\n');
+
+  // Exercise the workflow's actual Bash check with only the browser executable replaced.
+  const scratch = mkdtempSync(join(tmpdir(), 'cma-screenshot-chrome-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const browserDir = join(scratch, 'chrome-linux64');
+  mkdirSync(browserDir);
+  writeFileSync(
+    join(browserDir, 'chrome'),
+    '#!/bin/sh\ntest "$1" = --version || exit 2\nprintf "%s\\n" "$CHROME_TEST_BANNER"\n',
+    { mode: 0o700 },
+  );
+  for (const [banner, accepted] of [
+    ['Google Chrome for Testing 158.0.8127.88 ', true],
+    ['Google Chrome for Testing 158.0.8127.88 beta', true],
+    ['Google Chrome for Testing 158.0.8127.88 unknown', true],
+    ['Google Chrome for Testing 158.0.8127.88', true],
+    ['Google Chrome for Testing 158.0.8127.880 beta', false],
+    ['Google Chrome for Testing 158.0.8127.88.1', false],
+    ['Google Chrome 158.0.8127.88 beta', false],
+    ['Google Chrome for Testing 158.0.8127.88 unexpected', false],
+    ['Google Chrome for Testing 158.0.8127.88 beta unexpected', false],
+  ]) {
+    const result = spawnSync('bash', ['-e', '-c', verify], {
+      encoding: 'utf8',
+      env: { RUNNER_TEMP: scratch, CHROME_TEST_BANNER: banner },
+    });
+    assert.ifError(result.error);
+    assert.equal(result.signal, null);
+    assert.equal(result.status, accepted ? 0 : 1, JSON.stringify(banner));
+  }
+});

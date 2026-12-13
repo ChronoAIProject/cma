@@ -56,11 +56,17 @@ jobs:
           printf '%s  %s\n' 59e3b43f8b3aaa292238fbdcfb36a93127debd53e212510dcdc2cc8812b4b57e "$archive" | sha256sum --check
           unzip -q "$archive" -d "$RUNNER_TEMP"
           browser="$RUNNER_TEMP/chrome-linux64/chrome"
-          test "$("$browser" --version)" = "Google Chrome for Testing $version"
+          browser_banner=$("$browser" --version)
+          # Linux Chrome appends a channel field, including a space for an empty channel.
+          banner_pattern='^Google Chrome for Testing ([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)( (stable|extended|beta|dev|canary|unknown)?)?$'
+          if [[ ! $browser_banner =~ $banner_pattern || ${BASH_REMATCH[1]} != "$version" ]]; then
+            printf 'Expected Chrome for Testing %s. Received %s\n' "$version" "$browser_banner" >&2
+            exit 1
+          fi
           printf 'CMA_E2E_BROWSER_PATH=%s\n' "$browser" >> "$GITHUB_ENV"
           {
             printf 'Runner image: %s %s\n' "${ImageOS:?}" "${ImageVersion:?}"
-            "$browser" --version
+            printf '%s\n' "$browser_banner"
             node node_modules/playwright/cli.js --version
             fc-list -f '%{file}\n' | sort -u | xargs -d '\n' sha256sum
           } > "$RUNNER_TEMP/screenshot-renderer.txt"
