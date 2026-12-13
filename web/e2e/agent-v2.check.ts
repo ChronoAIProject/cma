@@ -190,8 +190,13 @@ test('LOCAL: targeted control recovery retains its target and delivery leaves th
     await page.getByRole('button', { name: 'Stop response', exact: true }).click();
     await expect(retryStop).toBeEnabled();
     expect(fixture.writes).toHaveLength(1);
+    const original = fixture.writes[0]!;
+    const lookup = { ...original, path: `${original.path}/lookup` };
+    expect(fixture.controlReceiptReads).toEqual([]);
     await page.reload();
     await expect(retryStop).toBeEnabled();
+    expect(fixture.controlReceiptReads).toEqual([lookup]);
+    expect(fixture.writes).toEqual([original]);
     fixture.controlConflict = true;
     await retryStop.click();
     await expect(page.getByText('Fresh observation changed')).toHaveCount(0);
@@ -199,6 +204,7 @@ test('LOCAL: targeted control recovery retains its target and delivery leaves th
     await expect(retryStop).toBeEnabled();
     expect(fixture.writes).toHaveLength(2);
     expect(fixture.writes[1]).toEqual(fixture.writes[0]);
+    expect(fixture.controlReceiptReads).toEqual([lookup, lookup]);
     fixture.controlConflict = false;
     await retryStop.click();
     await expect(retryStop).toHaveCount(0);
@@ -222,12 +228,7 @@ test('LOCAL: targeted control recovery retains its target and delivery leaves th
       page.getByRole('region', { name: 'What the agent is working through' }),
     ).toHaveCount(0);
     expect(fixture.writes).toHaveLength(3);
-    expect(fixture.controlReceiptReads).toEqual(
-      [fixture.writes[0], fixture.writes[0]].map((write) => ({
-        ...write,
-        path: `${write!.path}/lookup`,
-      })),
-    );
+    expect(fixture.controlReceiptReads).toEqual([lookup, lookup, lookup]);
     clean(fixture);
   } finally {
     await fixture.close(page);
