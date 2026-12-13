@@ -101,7 +101,8 @@ impl Fixture {
         for index in 0..128 {
             let id = AgentId(format!("heartbeat-agent-{index}"));
             if preferred(&store, &id).await == faulted.instance_id {
-                let owner = faulted.acquire(&id).await.unwrap().unwrap();
+                let target = seed_fixture_agent(&store, &id).await;
+                let owner = faulted.acquire_target(&target).await.unwrap().unwrap();
                 owned = Some((id, owner));
                 break;
             }
@@ -225,10 +226,16 @@ async fn slow_member_heartbeat_skips_one_tick_without_renewing_or_yielding_the_a
 #[ignore = "requires disposable failpoint-enabled Mongo replica set"]
 async fn failing_member_heartbeats_end_at_membership_expiry_before_any_takeover() {
     let fixture = Fixture::new().await;
-    // Ticks are scheduled from before the last good renewal, as production
-    // schedules them, so none of its leases ends before the fifth tick.
+    // Measure the confirmed member cutoff independently of the longer owner lease.
     let started = Instant::now();
     fixture.faulted.maintain().await.unwrap();
+    let membership = fixture.faulted.subscribe_membership();
+    let layer2_core::agent_ownership::MembershipUpdate::Confirmed(view) =
+        membership.borrow().clone()
+    else {
+        panic!("expected a confirmed membership before the outage");
+    };
+    let member_until = view.valid_until;
     let original = fixture.lease().await.unwrap();
     fixture
         .arm("alwaysOn".into(), doc! {"errorCode": 91_i32})
@@ -246,11 +253,18 @@ async fn failing_member_heartbeats_end_at_membership_expiry_before_any_takeover(
         tokio::time::sleep(Duration::from_millis(250)).await;
         if started.elapsed() >= scheduled {
             fixture.peer.maintain().await.unwrap();
-            match fixture.faulted.maintain().await {
-                Ok(handoffs) if failed_tick.is_none() && handoffs.is_empty() => skipped += 1,
-                Ok(_) => observations.push("unexpected maintenance after failure"),
-                Err(_) => {
-                    failed_tick.get_or_insert(scheduled);
+            if failed_tick.is_none() {
+                match fixture.faulted.maintain().await {
+                    Ok(handoffs) => {
+                        assert!(handoffs.is_empty());
+                        assert!(Instant::now() < member_until);
+                        assert_eq!(fixture.lease().await, Some(original.clone()));
+                        skipped += 1;
+                    }
+                    Err(_) => {
+                        assert!(fixture.faulted.membership_expired());
+                        failed_tick = Some(started.elapsed());
+                    }
                 }
             }
             scheduled += tick;
@@ -277,7 +291,8 @@ async fn failing_member_heartbeats_end_at_membership_expiry_before_any_takeover(
             if fixture.effect("at-takeover").await != Err("authority is not current".into()) {
                 observations.push("faulted owner was not refused at takeover");
             }
-            takeover = Some((next, started.elapsed(), scheduled));
+            assert!(fixture.store.server_now().await.unwrap() >= original.expires_at_ms);
+            takeover = Some((next, started.elapsed()));
         }
     }
     let old_check = fixture.store.check(&original.token).await;
@@ -285,22 +300,18 @@ async fn failing_member_heartbeats_end_at_membership_expiry_before_any_takeover(
     eprintln!(
         "heartbeat_outage skipped={skipped} failed_tick_ms={:?} takeover_ms={:?} observations={observations:?}",
         failed_tick.map(|at| at.as_millis()),
-        takeover.as_ref().map(|(_, at, _)| at.as_millis()),
+        takeover.as_ref().map(|(_, at)| at.as_millis()),
     );
     fixture.close().await;
 
     assert!(observations.is_empty(), "{observations:?}");
-    let (successor, _, due) = takeover.expect("a healthy peer claims the Agent after expiry");
-    assert!(successor.token.epoch > original.token.epoch);
+    let (successor, takeover_at) = takeover.expect("a healthy peer claims the Agent after expiry");
+    assert_eq!(successor.token.epoch, original.token.epoch + 1);
     let failed_tick = failed_tick.expect("membership expiry stays process-fatal");
-    // Failure is observed no later than the first tick after takeover.
-    assert!(
-        failed_tick <= due,
-        "failed_tick={failed_tick:?} due={due:?}"
-    );
-    // Ticks at 3, 6, 9 and 12 s precede the lease end; only one at 15 s can.
-    assert!((4..=5).contains(&skipped), "skipped={skipped}");
-    assert!(failed_tick <= Duration::from_millis(DEFAULT_LEASE_MS + HEARTBEAT_INTERVAL_MS));
+    assert!(skipped > 0, "expected a skipped heartbeat before expiry");
+    assert!(started + failed_tick >= member_until);
+    assert!(started + failed_tick <= member_until + tick);
+    assert!(failed_tick <= takeover_at);
     assert_eq!(old_check, Err(OwnershipError::Stale));
     assert!(late.is_err(), "late effect used the expired owner");
 }
