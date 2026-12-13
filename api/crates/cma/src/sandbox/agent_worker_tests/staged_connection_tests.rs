@@ -308,7 +308,7 @@ async fn initial_publication_uses_the_opened_stream_and_reconnects_after_loss() 
     let target = Harness::target(&ready);
     assert_eq!(fixture.reconcile().await.unwrap(), 0);
     assert_eq!(receiver.count(ReceiverEffect::Open), 1);
-    assert_eq!(receiver.count(ReceiverEffect::Attach), 2);
+    assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
     let original = harness.registry.published_attachment(&target).unwrap();
     harness.registry.connection_ended(original.identity()).await;
     assert_eq!(fixture.reconcile().await.unwrap(), 1);
@@ -332,7 +332,7 @@ async fn missing_staged_stream_reconnects_before_publication() {
     assert!(!harness.registry.published_target_is_attached(&target));
     assert_eq!(fixture.reconcile().await.unwrap(), 1);
     assert_eq!(receiver.count(ReceiverEffect::Open), 1);
-    assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
+    assert_eq!(receiver.count(ReceiverEffect::Attach), 2);
     assert!(harness.registry.published_target_is_attached(&target));
     fixture.scope.database.drop().await.unwrap();
 }
