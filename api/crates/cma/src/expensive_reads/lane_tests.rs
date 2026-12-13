@@ -16,7 +16,7 @@ async fn small_observations_and_reports_cannot_starve_history_or_each_other() {
     let mut held = Vec::new();
     for (url, retry, slots) in [
         ("/api/v1/agents/a/usage", "1", OBSERVATIONS),
-        (VIEW, "2", 2),
+        (VIEW, "2", REPORTS),
         (URL, "1", 2),
     ] {
         for _ in 0..slots {
@@ -34,12 +34,11 @@ async fn small_observations_and_reports_cannot_starve_history_or_each_other() {
     }
     drop(held);
     assert_eq!(budget.observations.available_permits(), OBSERVATIONS);
-    for slot in [&budget.slots, &budget.reports] {
-        assert_eq!(slot.available_permits(), 2);
-    }
+    assert_eq!(budget.slots.available_permits(), CONCURRENT_READS);
+    assert_eq!(budget.reports.available_permits(), REPORTS);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn exact_descriptor_templates_preserve_projection_and_mutation_contracts() {
     for (template, url) in [
         (VIEW, VIEW),
@@ -57,7 +56,11 @@ async fn exact_descriptor_templates_preserve_projection_and_mutation_contracts()
         ),
     ] {
         let budget = ReadBudget::new(false);
-        let _held = budget.reports.clone().try_acquire_many_owned(2).unwrap();
+        let _held = budget
+            .reports
+            .clone()
+            .try_acquire_many_owned(REPORTS as u32)
+            .unwrap();
         let router = protected(
             Router::new().route(
                 template,
@@ -77,7 +80,11 @@ async fn exact_descriptor_templates_preserve_projection_and_mutation_contracts()
         );
     }
     let budget = ReadBudget::new(false);
-    let _held = budget.reports.clone().try_acquire_many_owned(2).unwrap();
+    let _held = budget
+        .reports
+        .clone()
+        .try_acquire_many_owned(REPORTS as u32)
+        .unwrap();
     for suffix in [
         "series",
         "sandboxes",
@@ -147,18 +154,18 @@ async fn report_deadline_and_cancellation_return_only_their_lane_capacity() {
     let pending = router.clone();
     let task = tokio::spawn(async move { request(&pending, Method::GET, VIEW).await });
     entered.notified().await;
-    assert_eq!(budget.reports.available_permits(), 1);
+    assert_eq!(budget.reports.available_permits(), REPORTS - 1);
     assert_eq!(budget.slots.available_permits(), 2);
     task.abort();
     assert!(task.await.unwrap_err().is_cancelled());
-    assert_eq!(budget.reports.available_permits(), 2);
+    assert_eq!(budget.reports.available_permits(), REPORTS);
     let started = tokio::time::Instant::now();
     assert_eq!(
         request(&router, Method::GET, VIEW).await.status(),
         StatusCode::SERVICE_UNAVAILABLE
     );
     assert_eq!(started.elapsed(), Duration::from_secs(5));
-    assert_eq!(budget.reports.available_permits(), 2);
+    assert_eq!(budget.reports.available_permits(), REPORTS);
 }
 
 #[tokio::test(start_paused = true)]
@@ -179,18 +186,18 @@ async fn small_lane_body_deadline_and_retained_frames_keep_independent_ownership
         StatusCode::SERVICE_UNAVAILABLE
     );
     assert_eq!(started.elapsed(), Duration::from_secs(5));
-    assert_eq!(budget.reports.available_permits(), 2);
+    assert_eq!(budget.reports.available_permits(), REPORTS);
     let router = protected(
         Router::new().route(VIEW, get(|| async { "descriptor" })),
         budget.clone(),
     );
     let body = request(&router, Method::GET, VIEW).await.into_body();
     let bytes = to_bytes(body, 1024).await.unwrap();
-    assert_eq!(budget.reports.available_permits(), 1);
+    assert_eq!(budget.reports.available_permits(), REPORTS - 1);
     assert_eq!(budget.observations.available_permits(), OBSERVATIONS);
     assert_eq!(budget.slots.available_permits(), 2);
     drop(bytes);
-    assert_eq!(budget.reports.available_permits(), 2);
+    assert_eq!(budget.reports.available_permits(), REPORTS);
 }
 
 const FILE_CONTENT: &str = "/api/v1/agents/{id}/files/content";

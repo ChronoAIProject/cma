@@ -4,6 +4,61 @@ use futures_util::future::join_all;
 const TRANSCRIPT: &str = "/api/v1/agents/{id}/transcript";
 const CHAT: &str = "/api/v1/agents/a/transcript";
 
+#[tokio::test(start_paused = true)]
+async fn a_hundred_readers_make_progress_without_expanding_download_or_preview_limits() {
+    let budget = ReadBudget::new(true);
+    for (route, query, seconds) in [
+        (HISTORY, "", 13),
+        ("/api/v1/agents/{id}/files/download", "", 13),
+        (
+            "/api/v1/agents/{id}/files/content",
+            "?path=file&max_bytes=1024",
+            4,
+        ),
+        ("/api/v1/agents/{id}/files/tree", "", 2),
+        ("/api/v1/agents/{id}/artifacts", "", 2),
+        ("/api/v1/documents/{id}/comments", "", 2),
+        ("/api/v1/admin/usage/metrics/reports/{report}", "", 2),
+    ] {
+        let router = protected(Router::new().route(route, get(read)), budget.clone());
+        let held = (seconds == 2).then(|| budget.slots.clone().try_acquire_many_owned(2).unwrap());
+        let start = Instant::now();
+        let app = &router;
+        join_all((0..100).map(|i| async move {
+            let id = format!("reader-{i}");
+            let url = route.replace("{id}", &id).replace("{report}", &id) + query;
+            let reply = request(app, Method::GET, &url).await;
+            assert_eq!(reply.status(), StatusCode::OK, "{url}");
+            assert_eq!(to_bytes(reply.into_body(), 32).await.unwrap(), id);
+        }))
+        .await;
+        assert!(start.elapsed() <= Duration::from_secs(seconds));
+        drop(held);
+        assert_eq!(budget.slots.available_permits(), CONCURRENT_READS);
+        assert_eq!(budget.previews.available_permits(), PREVIEWS);
+        assert_eq!(budget.reports.available_permits(), REPORTS);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn two_full_descriptors_still_exhaust_the_original_two_mib_budget() {
+    let budget = ReadBudget::new(true);
+    let view = "/api/v1/usage/metrics/view";
+    let router = protected(
+        Router::new().route(view, get(|| async { vec![0_u8; Lane::Report.bytes()] })),
+        budget.clone(),
+    );
+    let fetch = || request(&router, Method::GET, view);
+    let first = fetch().await;
+    let second = fetch().await;
+    assert_eq!(first.status(), StatusCode::OK);
+    assert_eq!(second.status(), StatusCode::OK);
+    assert_eq!(budget.reports.available_permits(), 0);
+    assert_eq!(fetch().await.status(), StatusCode::TOO_MANY_REQUESTS);
+    drop((first, second));
+    assert_eq!(budget.reports.available_permits(), REPORTS);
+}
+
 async fn read(agent: axum::extract::Path<String>) -> String {
     tokio::time::sleep(Duration::from_millis(250)).await;
     agent.0

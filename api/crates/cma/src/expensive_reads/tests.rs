@@ -162,6 +162,12 @@ async fn actual_route_matching_covers_get_and_head_with_encoded_ids() {
             &budget.observations
         } else if template.ends_with("/transcript") || template.ends_with("/events") {
             &budget.conversations
+        } else if template.ends_with("/tree")
+            || template.ends_with("/artifacts")
+            || template.ends_with("/{artifact_id}")
+            || (template.starts_with("/api/v1/documents") && !template.ends_with("/source"))
+        {
+            &budget.metadata
         } else {
             &budget.slots
         };
@@ -380,7 +386,8 @@ mod interactive;
 
 #[tokio::test(start_paused = true)]
 async fn bulk_polls_wait_for_retained_frames_with_bounded_overflow_and_cancellation() {
-    let budget = ReadBudget::new(true);
+    let mut budget = ReadBudget::new(true);
+    Arc::get_mut(&mut budget).unwrap().bulk_waiters = Semaphore::new(2);
     let calls = Arc::new(AtomicUsize::new(0));
     let observed = calls.clone();
     let router = protected(

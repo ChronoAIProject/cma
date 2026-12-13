@@ -1,5 +1,11 @@
 //! Per-process admission for buffered reads, independent of control mutations.
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
 
 use axum::{
     body::{to_bytes, HttpBody},
@@ -25,6 +31,7 @@ use lanes::Lane;
 // separate bounds for store work and buffered bytes, so a held download
 // cannot stop a poll. Store/provider working memory is outside this limit.
 const CONCURRENT_READS: usize = 2;
+pub(crate) const REPORTS: usize = 32; // 32 x 64 KiB = two 1 MiB descriptors.
 const PREVIEWS: usize = DEFAULT_FILE_PREVIEW_CONCURRENCY as usize;
 pub(crate) const OBSERVATIONS: usize = 16; // 16 x 64 KiB
 const CONVERSATION_READS: usize = 32;
@@ -41,7 +48,9 @@ pub(crate) struct ReadBudget {
     policy: Option<Arc<cma_runtime_policy::SnapshotCell>>,
     slots: Arc<Semaphore>,
     bulk_waiters: Semaphore,
+    bulk_progress: AtomicUsize,
     previews: Arc<Semaphore>,
+    metadata: Arc<Semaphore>,
     observations: Arc<Semaphore>,
     conversations: Arc<Semaphore>,
     conversation_bytes: Arc<Semaphore>,
@@ -58,13 +67,15 @@ impl ReadBudget {
             retain_frames,
             policy: None,
             slots: Arc::new(Semaphore::new(CONCURRENT_READS)),
-            bulk_waiters: Semaphore::new(CONCURRENT_READS),
+            bulk_waiters: Semaphore::new(usize::from(DEFAULT_ORDINARY_RELAY_REQUESTS) / 2),
+            bulk_progress: AtomicUsize::new(0),
             previews: Arc::new(Semaphore::new(PREVIEWS)),
+            metadata: Arc::new(Semaphore::new(OBSERVATIONS)),
             observations: Arc::new(Semaphore::new(OBSERVATIONS)),
             conversations: Arc::new(Semaphore::new(CONVERSATION_READS)),
             conversation_bytes: Arc::new(Semaphore::new(CONVERSATION_BYTES)),
             interactive_waiters: Semaphore::new(usize::from(DEFAULT_ORDINARY_RELAY_REQUESTS)),
-            reports: Arc::new(Semaphore::new(2)),
+            reports: Arc::new(Semaphore::new(REPORTS)),
             response_bytes: RESPONSE_BYTES,
             timeout: READ_TIMEOUT,
         })
@@ -123,21 +134,43 @@ impl ReadBudget {
         if preview {
             // The relay bounds outstanding file calls. No response memory,
             // downstream operation or rate-limit charge is held while queued.
-            return tokio::time::timeout_at(wait_until, self.preview_permit())
-                .await
-                .ok()?;
+            return tokio::time::timeout_at(
+                deadline.min(Instant::now() + Duration::from_secs(4)),
+                self.preview_permit(),
+            )
+            .await
+            .ok()?;
         }
         let (slots, waiters) = match lane {
             Lane::Observation => (&self.observations, &self.interactive_waiters),
             Lane::Conversation => (&self.conversations, &self.interactive_waiters),
+            Lane::Metadata => (&self.metadata, &self.interactive_waiters),
             Lane::Bulk => (&self.slots, &self.bulk_waiters),
-            Lane::Report => return self.reports.clone().try_acquire_owned().ok(),
+            Lane::Report => (&self.reports, &self.interactive_waiters),
         };
         if let Ok(permit) = slots.clone().try_acquire_owned() {
             return Some(permit);
         }
         // Waiters hold no response buffer and do not enter the handler.
         let _waiter = waiters.try_acquire().ok()?;
+        if lane == Lane::Bulk {
+            // Keep FIFO position while earlier downloads complete. A stalled
+            // client cannot extend the queue beyond the original deadline.
+            let until = deadline.min(Instant::now() + Duration::from_secs(15));
+            let next = slots.clone().acquire_owned();
+            tokio::pin!(next);
+            loop {
+                let observed = self.bulk_progress.load(Ordering::Relaxed);
+                let check = until.min(Instant::now() + ADMISSION_WAIT);
+                if let Ok(permit) = tokio::time::timeout_at(check, &mut next).await {
+                    self.bulk_progress.fetch_add(1, Ordering::Relaxed);
+                    return permit.ok();
+                }
+                if check == until || self.bulk_progress.load(Ordering::Relaxed) == observed {
+                    return None;
+                }
+            }
+        }
         tokio::time::timeout_at(wait_until, slots.clone().acquire_owned())
             .await
             .ok()?
@@ -173,7 +206,7 @@ pub(crate) async fn enforce(
     let Some(permit) = budget.acquire(lane, deadline, preview.is_some()).await else {
         return busy(lane);
     };
-    let reservation = if lane == Lane::Conversation {
+    let reservation = if matches!(lane, Lane::Conversation | Lane::Metadata) {
         // Refuse a full transport budget before downstream rate limits or I/O.
         let Ok(bytes) = budget
             .conversation_bytes
@@ -230,6 +263,21 @@ pub(crate) async fn enforce(
         }
         drop(permit);
         (bytes, limit)
+    } else if lane == Lane::Report {
+        let limit = body
+            .size_hint()
+            .upper()
+            .unwrap_or(u64::MAX)
+            .min(byte_limit as u64) as usize;
+        let mut permit = permit;
+        let extra = limit.div_ceil(MIN_CONVERSATION_CHARGE).saturating_sub(1);
+        if extra > 0 {
+            let Ok(added) = budget.reports.clone().try_acquire_many_owned(extra as u32) else {
+                return busy(lane);
+            };
+            permit.merge(added);
+        }
+        (permit, limit)
     } else {
         (permit, byte_limit)
     };
@@ -242,7 +290,7 @@ pub(crate) async fn enforce(
 
 fn busy(lane: Lane) -> Response {
     use std::sync::atomic::{AtomicU64, Ordering};
-    static REFUSALS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+    static REFUSALS: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
     let refused = REFUSALS[lane as usize]
         .fetch_add(1, Ordering::Relaxed)
         .wrapping_add(1);

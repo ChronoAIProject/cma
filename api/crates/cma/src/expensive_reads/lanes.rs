@@ -23,6 +23,7 @@ pub(super) fn small_file_read(uri: &Uri) -> Option<(AgentFileQuery, usize)> {
 pub(super) enum Lane {
     Bulk,
     Conversation,
+    Metadata,
     Observation,
     Report,
 }
@@ -32,13 +33,14 @@ impl Lane {
         match self {
             Self::Bulk => "bulk",
             Self::Conversation => "agent_conversation",
+            Self::Metadata => "metadata",
             Self::Observation => "agent_observation",
             Self::Report => "report_descriptor",
         }
     }
     pub(super) fn bytes(self) -> usize {
         match self {
-            Self::Bulk | Self::Conversation => RESPONSE_BYTES,
+            Self::Bulk | Self::Conversation | Self::Metadata => RESPONSE_BYTES,
             Self::Observation => 64 * 1024,
             Self::Report => 1024 * 1024,
         }
@@ -91,18 +93,24 @@ pub(super) fn classify(request: &Request) -> Option<Lane> {
     ) {
         return Some(Lane::Report);
     }
-    if path == "/api/v1/documents" || path.starts_with("/api/v1/documents/") {
-        return Some(Lane::Bulk);
+    if path == "/api/v1/documents"
+        || (path.starts_with("/api/v1/documents/") && path != "/api/v1/documents/{id}/source")
+        || matches!(
+            path,
+            "/api/v1/agents/{id}/artifacts"
+                | "/api/v1/agents/{id}/artifacts/{artifact_id}"
+                | "/api/v1/agents/{id}/files/tree"
+        )
+    {
+        return Some(Lane::Metadata);
     }
     matches!(
         path,
         "/api/v1/account/privacy-export"
             | "/api/v1/account/privacy-export/agents/{id}/transcript"
             | "/api/v1/agents/{id}/history"
-            | "/api/v1/agents/{id}/artifacts"
-            | "/api/v1/agents/{id}/artifacts/{artifact_id}"
+            | "/api/v1/documents/{id}/source"
             | "/api/v1/agents/{id}/artifacts/{artifact_id}/download"
-            | "/api/v1/agents/{id}/files/tree"
             | FILE_CONTENT
             | "/api/v1/agents/{id}/files/download"
     )
