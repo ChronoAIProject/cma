@@ -23,6 +23,7 @@ mod suggested_reply_tests;
 mod targeted_control_tests;
 mod task_audit_tests;
 pub(in crate::store) mod work_tests;
+mod worker_permit_tests;
 use layer2_core::ids::{AgentCommandId, AgentResponseId};
 use layer2_core::sandbox::agent_io::*;
 use layer2_core::sandbox::store::SandboxMutationGuard;

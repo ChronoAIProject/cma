@@ -1,5 +1,5 @@
 use crate::store::agent_ownership::admission::store_deadline;
-use crate::store::transaction_terminal::{run_admitted, GuardedTerminal as _};
+use crate::store::transaction_terminal::{run_admitted, AdmittedTransaction, GuardedTerminal as _};
 use layer2_core::sandbox::agent_io::{
     AdmittedAgentCommand, AgentCommandWorkerStore, CommandClaim, CommandClaimRequest,
     CommandFailureCode, CommandLedgerError,
@@ -290,11 +290,26 @@ async fn transaction_observed(
 
     let reconciling = matches!(&change, Change::Reconcile(_));
     let member = store.admitted_current_owner_member();
+    // Lease changes fence the sandbox, command and Agent lane. Only terminal
+    // projection can also write the member, which needs its shared permit.
+    let lease_only = matches!(
+        &change,
+        Change::Claim { .. } | Change::Renew { .. } | Change::Release { .. }
+    );
     for attempt in 1..=TRANSACTION_ATTEMPTS {
-        let (mut session, admission) = store
-            .open_admitted_session(member.as_deref(), store_deadline(), "command_worker")
-            .await
-            .map_err(|_| CommandLedgerError::Unavailable)?;
+        let (mut session, admission) = if lease_only && member.is_some() {
+            let session = tokio::time::timeout_at(store_deadline(), store.client.start_session())
+                .await
+                .map_err(|_| CommandLedgerError::Unavailable)?
+                .map_err(|_| CommandLedgerError::Unavailable)?;
+            let guard = AdmittedTransaction::with_permit(None, &session);
+            (session, Some(guard))
+        } else {
+            store
+                .open_admitted_session(member.as_deref(), store_deadline(), "command_worker")
+                .await
+                .map_err(|_| CommandLedgerError::Unavailable)?
+        };
         let step = run_admitted(admission, || async {
             let mut scope = TransactionScope::start(&mut session)
                 .await
