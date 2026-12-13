@@ -348,7 +348,11 @@ impl Relay {
                     )
                     .route(
                         "/internal/agent-manager/v1/control/{agent}",
-                        axum::routing::post(maintenance::serve).head(maintenance::confirm_owner),
+                        axum::routing::post(maintenance::serve).head(
+                            |_: axum::Extension<http::VerifiedPeer>| async {
+                                axum::http::StatusCode::NO_CONTENT
+                            },
+                        ),
                     )
                     .with_state(self.clone()),
             )

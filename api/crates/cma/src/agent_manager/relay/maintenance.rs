@@ -124,13 +124,12 @@ impl Relay {
     pub(super) async fn ingress_destination(
         &self,
         id: &AgentId,
-        retained_settings: bool,
-        deadline: tokio::time::Instant,
+        settings_deadline: Option<tokio::time::Instant>,
     ) -> Result<Destination, Refusal> {
-        match self.destination(id).await {
-            Err(Refusal::OwnerMissing) if retained_settings => {}
-            result => return result,
-        }
+        let deadline = match (self.destination(id).await, settings_deadline) {
+            (Err(Refusal::OwnerMissing), Some(deadline)) => deadline,
+            (result, _) => return result,
+        };
         if !bounded(self.coordinator.store.has_owner_history(id))
             .await
             .map_err(|_| Refusal::OwnerLookupUnavailable)?
@@ -319,17 +318,6 @@ impl OwnerControlRouter for Relay {
             ),
             Err(()) => Some(Err(unavailable())),
         }
-    }
-}
-
-pub(super) async fn confirm_owner(
-    State(relay): State<Arc<Relay>>,
-    Extension(_): Extension<http::VerifiedPeer>,
-) -> axum::http::StatusCode {
-    if relay.settings_owner_routing.get().is_some() {
-        axum::http::StatusCode::NO_CONTENT
-    } else {
-        axum::http::StatusCode::FORBIDDEN
     }
 }
 
