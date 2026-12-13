@@ -30,7 +30,7 @@ async fn settings_relay(
     (crate::with_request_context(app), relay.coordinator.clone())
 }
 
-async fn patch_settings(router: Router, browser: &Browser) -> (usize, usize) {
+fn settings_request(browser: &Browser) -> Request {
     let mut request = Request::builder()
         .method(Method::PATCH)
         .uri("/api/v1/agents/agt-public/settings")
@@ -41,8 +41,12 @@ async fn patch_settings(router: Router, browser: &Browser) -> (usize, usize) {
         ))
         .unwrap();
     request.headers_mut().extend(browser.headers.clone());
+    request
+}
+
+async fn patch_settings(router: Router, browser: &Browser) -> (usize, usize) {
     let before = browser.provider_calls();
-    let response = router.oneshot(request).await.unwrap();
+    let response = router.oneshot(settings_request(browser)).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         axum::body::to_bytes(response.into_body(), 64)
@@ -112,16 +116,57 @@ async fn forwarded_settings_patch_revalidates_browser_at_the_owner() {
     ));
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let before = owner_browser.provider_calls();
-    let ingress_calls = patch_settings(ingress, &ingress_browser).await;
+    let ingress_calls = patch_settings(ingress.clone(), &ingress_browser).await;
     let after = owner_browser.provider_calls();
-    server.abort();
-    assert!(
-        after.0 > before.0,
-        "owner must perform its own userinfo check"
-    );
-    assert!(
-        after.1 > before.1,
-        "owner must perform its own introspection"
-    );
     assert_eq!(ingress_calls, (1, 1));
+    assert_eq!((after.0 - before.0, after.1 - before.1), (1, 1));
+
+    owner_browser.logout().await;
+    let refused = ingress
+        .oneshot(settings_request(&ingress_browser))
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+    server.abort();
+}
+
+#[tokio::test]
+async fn settings_patch_checks_browser_and_peer_proofs_independently() {
+    let browser = Browser::new(true).await;
+    let (router, owner) = settings_relay(
+        Arc::new(MemoryOwnershipStore::default()),
+        &browser,
+        "owner",
+        "http://127.0.0.1:1".into(),
+        true,
+    )
+    .await;
+    let _authority = owner
+        .acquire(&AgentId("agt-public".into()))
+        .await
+        .unwrap()
+        .unwrap();
+    let mut unverified_hop = settings_request(&browser);
+    unverified_hop
+        .headers_mut()
+        .insert(PROOF, "invalid".parse().unwrap());
+    assert_eq!(
+        router
+            .clone()
+            .oneshot(unverified_hop)
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+
+    let mut request = settings_request(&browser);
+    request.headers_mut().remove(axum::http::header::COOKIE);
+    request
+        .headers_mut()
+        .insert(HEADER, "synthetic-claim".parse().unwrap());
+    assert_eq!(
+        router.oneshot(request).await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
 }

@@ -133,11 +133,11 @@ async fn route_request_inner(
         );
     };
     let mut request = Request::from_parts(parts, Body::from(bytes.clone()));
-    // One public ingress can consume its own proof. A peer or handoff must independently verify.
+    // On a settings hop, middleware verified the browser again on this receiver.
     let browser_proof = request
         .extensions_mut()
         .remove::<crate::auth::relay::BrowserRelayProof>()
-        .filter(|_| proof.is_none());
+        .filter(|_| settings || proof.is_none());
     let file_write =
         write_handoff_route && file_write::eligible(request.uri().path(), request.method(), &bytes);
     let write_target = if !private && !is_cancellation {
