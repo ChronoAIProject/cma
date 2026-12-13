@@ -218,10 +218,12 @@ async fn exercise_receipt_transaction(segmented: bool) {
     let turn = retain_unfinished_turn(&fixture.database, &stopped).await;
     let agents = fixture.database.collection::<Document>("agents");
     let filter = doc! {"_id": agent.id.as_str()};
-    let historical = harness.stored(&agent.id).await;
     if segmented {
-        store.install_segmented_restart_history(&historical).await;
+        let adoption_store = store.as_ref().clone().with_segment_adoption_enabled(true);
+        let historical = harness.stored(&agent.id).await;
+        adopt(&adoption_store, &historical, &fixture.coordinator).await;
     }
+    let historical = harness.stored(&agent.id).await;
     assert_eq!(historical.conversation.active_turn, Some(turn));
     assert_format(&store, &agent.id, segmented).await;
     let budget = OwnerStopBudgetFixture::reserve(&store, &historical, turn).await;
