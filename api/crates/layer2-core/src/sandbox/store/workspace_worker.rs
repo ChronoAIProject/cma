@@ -236,6 +236,11 @@ impl Workspace {
 
     /// Allow the declared profile child to initialize once its parent has a bound runtime.
     pub fn profile_bootstrap_is_ready(&self, parent: &Sandbox) -> bool {
+        self.status == WorkspaceStatus::Preparing && self.profile_bootstrap_runtime_matches(parent)
+    }
+
+    /// A settled child may inspect the same runtime on replay, without admitting another Prepare.
+    pub fn profile_bootstrap_runtime_matches(&self, parent: &Sandbox) -> bool {
         let bootstrapping = match (&parent.status, &parent.origin) {
             (SandboxStatus::Provisioning, SandboxOrigin::Lifecycle { operation_id }) => {
                 parent.accepts_lifecycle_bootstrap(operation_id)
@@ -244,7 +249,11 @@ impl Workspace {
             _ => false,
         };
         bootstrapping
-            && self.status == WorkspaceStatus::Preparing
+            && (self.status == WorkspaceStatus::Preparing
+                || (self.status == WorkspaceStatus::Ready
+                    && self.work_is_settled()
+                    && self.failed.is_none()
+                    && self.removed_at.is_none()))
             && self.sandbox_id == parent.id
             && self.owner == parent.owner
             && matches!(self.origin, WorkspaceOrigin::SandboxProfile { .. })

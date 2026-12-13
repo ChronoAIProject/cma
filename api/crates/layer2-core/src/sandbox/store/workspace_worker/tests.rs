@@ -99,6 +99,12 @@ fn provisioning_profile_workspace_requires_its_declared_slot_and_bound_runtime()
     .unwrap();
     parent.hydrate_operation_lease(Some(provision));
     assert!(workspace.profile_bootstrap_is_ready(&parent));
+    let mut settled = workspace.clone();
+    settled.status = WorkspaceStatus::Ready;
+    settled.ready_at = Some(NOW.into());
+    assert!(settled.profile_bootstrap_runtime_matches(&parent));
+    assert!(!settled.profile_bootstrap_is_ready(&parent));
+    assert!(WorkspaceEffectTarget::from_parent(&settled, &parent).is_err());
     let mut ordinary = parent.clone();
     ordinary.origin = SandboxOrigin::Manual;
     assert!(workspace.profile_bootstrap_is_ready(&ordinary));
@@ -106,9 +112,11 @@ fn provisioning_profile_workspace_requires_its_declared_slot_and_bound_runtime()
     assert!(!workspace.profile_bootstrap_is_ready(&ordinary));
     parent.credential.delivered = false;
     assert!(!workspace.profile_bootstrap_is_ready(&parent));
+    assert!(!settled.profile_bootstrap_runtime_matches(&parent));
     parent.credential.delivered = true;
     parent.lifecycle.runtime_generation_high_water = 2;
     assert!(!workspace.profile_bootstrap_is_ready(&parent));
+    assert!(!settled.profile_bootstrap_runtime_matches(&parent));
     parent.lifecycle.runtime_generation_high_water = 1;
     workspace.origin = WorkspaceOrigin::SandboxProfile { index: 1 };
     assert!(!workspace.profile_bootstrap_is_ready(&parent));
