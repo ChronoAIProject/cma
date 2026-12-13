@@ -419,8 +419,9 @@ export function ActiveAgentSurface({
             settings={
               readOnly
                 ? undefined
-                : (statusSlot) => (
+                : (statusSlot, beforeSend) => (
                     <SessionSettings
+                      beforeSend={beforeSend}
                       statusSlot={statusSlot}
                       usage={composerUsage(conversation)}
                       key={`settings:${viewerId}:${agentId}`}

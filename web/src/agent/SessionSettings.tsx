@@ -2,7 +2,15 @@ import { createPortal } from 'react-dom';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import type { AgentUsage } from '../api/types';
 import { ComposerUsage } from './ComposerUsage';
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useCmaClient } from '../api/context';
 import type { AgentSettingsView } from '../api/client';
 import { useAgentModels } from '../data/agentDetails/models';
@@ -21,6 +29,7 @@ import type { SettingsApplyBlock } from './settingsApplyBlock';
 import './ComposerSettings.css';
 
 interface SessionSettingsProps {
+  readonly beforeSend?: (wait: (() => Promise<boolean>) | null) => void;
   readonly statusSlot?: HTMLDivElement | null;
   readonly usage?: AgentUsage;
   readonly agentId: string;
@@ -55,6 +64,7 @@ export function SessionSettings(props: SessionSettingsProps) {
 }
 
 function SessionSettingsForm({
+  beforeSend,
   statusSlot,
   agentId,
   viewerId,
@@ -86,9 +96,12 @@ function SessionSettingsForm({
   >(
     () => ({
       update: async (body, options) => {
-        await authorize.current?.(options.signal);
-        options.signal.throwIfAborted();
-        return client.updateAgentSettings!(agentId, body, options);
+        const signal = AbortSignal.any([options.signal, AbortSignal.timeout(15_000)]);
+        await authorize.current?.(signal);
+        signal.throwIfAborted();
+        const next = await client.updateAgentSettings!(agentId, body, { ...options, signal });
+        if (!sameSettings(next, body)) throw new Error('Settings were not confirmed.');
+        return next;
       },
       proposal: settingsProposal,
       body: (_view, proposal) => ({ ...settingsProposal(proposal), model: proposal.model.trim() }),
@@ -114,17 +127,28 @@ function SessionSettingsForm({
     active && !!client.readAgentSettings,
     { finishAdmittedOnReadRefresh: true },
   );
-  const { proposal: value, snapshot: saved, intent } = editor;
+  const { proposal, snapshot: saved, intent } = editor;
+  const [choice, setChoice] = useState<Pick<AgentSettingsView, 'model' | 'reasoning_effort'>>();
+  const value = proposal && choice ? { ...proposal, ...choice } : proposal;
   const error = editor.failure?.message;
   const pending = editor.saving;
-  const confirmed = editor.confirmed;
+  const [manual, setManual] = useState(false);
+  const confirmed = manual && editor.confirmed;
   useUnconfirmedSettings(intent !== undefined && !viewerId);
   const {
     models,
     loading: modelsLoading,
     error: modelsError,
     retry: retryModels,
-  } = useAgentModels(client, agentId, viewerId, active && runtimeReady && modelOpen, busy);
+  } = useAgentModels(
+    client,
+    agentId,
+    viewerId,
+    active &&
+      runtimeReady &&
+      (modelOpen || (choice !== undefined && choice.model !== saved?.model)),
+    busy,
+  );
   const modelChanged = value !== undefined && saved !== undefined && value.model !== saved.model;
   const catalogUnverified = modelsLoading || modelsError !== undefined;
   const modelChangeUnverified = !intent && modelChanged && catalogUnverified;
@@ -137,8 +161,72 @@ function SessionSettingsForm({
   const changedFields =
     draft && saved ? settingsFields.filter((field) => draft[field] !== saved[field]) : [];
   const changed = changedFields.length > 0;
+  const permissionChanged = changedFields.includes('permission_mode');
+  const automatic = changedFields.some((field) => field !== 'permission_mode');
+  const canSaveChoice =
+    !busy && runtimeReady && editor.canApply && !intent && !modelChangeUnverified;
+  const saveChoice = useEffectEvent(() => {
+    if (!choice || !canSaveChoice || !draft || !saved) return;
+    setChoice(undefined);
+    editor.edit(draft);
+    if (!automatic || !draft.model.trim()) return;
+    // A model selection must never confirm a separate permission change.
+    void editor.apply({ ...draft, permission_mode: saved.permission_mode });
+  });
+  useEffect(() => {
+    if (!choice || !canSaveChoice) return;
+    const timer = setTimeout(saveChoice, 0);
+    return () => clearTimeout(timer);
+  }, [choice, canSaveChoice]);
+  const waitingSend = useRef<((saved: boolean) => void) | undefined>(undefined);
+  const [sendExpired, setSendExpired] = useState(false);
+  const savingChoice = !busy && runtimeReady && (choice !== undefined || pending || editor.pending);
+  useLayoutEffect(() => {
+    if (!beforeSend) return;
+    const refused = !active || !runtimeReady || !!error || (!!modelsError && modelChangeUnverified);
+    const unconfirmed = automatic || intent?.phase === 'uncertain';
+    if (refused || !savingChoice) {
+      waitingSend.current?.(!refused && !busy && !automatic && !intent);
+      waitingSend.current = undefined;
+    }
+    beforeSend(
+      savingChoice && !refused
+        ? () =>
+            new Promise<boolean>((resolve) => {
+              setSendExpired(false);
+              const timer = setTimeout(() => {
+                waitingSend.current = undefined;
+                setSendExpired(true);
+                resolve(false);
+              }, 10_000);
+              waitingSend.current = (saved) => {
+                clearTimeout(timer);
+                resolve(saved);
+              };
+            })
+        : !busy && unconfirmed
+          ? () => Promise.resolve(false)
+          : null,
+    );
+    return () => {
+      beforeSend(null);
+    };
+  }, [
+    active,
+    automatic,
+    beforeSend,
+    busy,
+    error,
+    intent,
+    modelChangeUnverified,
+    modelsError,
+    runtimeReady,
+    savingChoice,
+  ]);
+  useLayoutEffect(() => () => waitingSend.current?.(false), []);
   const update = async () => {
     if (busy || !runtimeReady || !draft || !editor.canApply || modelChangeUnverified) return;
+    setManual(true);
     if (!intent) editor.edit(draft);
     await editor.apply();
   };
@@ -152,7 +240,7 @@ function SessionSettingsForm({
   const locked = editor.locked;
   const feedback = (
     <div className="agent-settings__status">
-      {changed && !intent && !pending ? (
+      {(permissionChanged || (automatic && !draft?.model.trim())) && !intent && !pending ? (
         <AsyncStatus as="p" live="polite">
           {draft?.model === ''
             ? 'Choose a model to apply these settings.'
@@ -176,7 +264,7 @@ function SessionSettingsForm({
             : 'Checking model availability before applying.'}
         </AsyncStatus>
       ) : null}
-      {intent ? (
+      {intent && (intent.phase === 'uncertain' || (permissionChanged && !viewerId)) ? (
         <AsyncStatus as="p" live="polite">
           {unconfirmedSettingsWarning(viewerId)}
         </AsyncStatus>
@@ -186,8 +274,12 @@ function SessionSettingsForm({
           Waiting before another request is allowed.
         </AsyncStatus>
       ) : null}
-      {error ? <p role="alert">{error}</p> : null}
-      {error && draft ? (
+      {error ? (
+        <p role="alert">{error}</p>
+      ) : sendExpired && savingChoice ? (
+        <p role="alert">Your message was not sent. Check the model and send again.</p>
+      ) : null}
+      {(error || (sendExpired && savingChoice)) && draft ? (
         <Button size="sm" disabled={editor.busy || editor.waiting} onClick={editor.refresh}>
           Refresh current settings
         </Button>
@@ -199,7 +291,10 @@ function SessionSettingsForm({
           </AsyncStatus>
         ) : null}
       </Presence>
-      {draft && (changed || intent !== undefined || pending) ? (
+      {draft &&
+      (permissionChanged ||
+        intent?.phase === 'uncertain' ||
+        (automatic && !choice && !intent && !pending)) ? (
         <Button
           size="sm"
           placement="agent-settings__apply"
@@ -208,12 +303,17 @@ function SessionSettingsForm({
             busy ||
             !runtimeReady ||
             modelChangeUnverified ||
+            (choice !== undefined && !intent) ||
             !draft.model.trim() ||
             (!intent && !changed)
           }
           onClick={() => void update()}
         >
-          {pending ? 'Applying settings…' : intent ? 'Retry settings update' : 'Apply settings'}
+          {pending
+            ? 'Applying settings…'
+            : intent || !permissionChanged
+              ? 'Retry settings update'
+              : 'Apply settings'}
         </Button>
       ) : !draft && error ? (
         <Button
@@ -240,8 +340,11 @@ function SessionSettingsForm({
             modelsLoading={modelsLoading}
             modelsError={modelsError}
             onRetryModels={retryModels}
-            disabled={locked}
-            onChange={editor.edit}
+            disabled={locked && !pending}
+            onChange={({ model, reasoning_effort }) => {
+              setManual(false);
+              setChoice({ model, reasoning_effort });
+            }}
           />
           <PermissionChip
             value={draft.permission_mode}

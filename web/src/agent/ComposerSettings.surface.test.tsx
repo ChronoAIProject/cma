@@ -10,6 +10,7 @@ import { accessRequests } from './accessRequests';
 import { binding, harness } from './transport/controller.fixture';
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   sessionStorage.clear();
 });
@@ -97,6 +98,99 @@ it('preserves the same draft and uploaded attachment while opening and closing t
   expect(upload).toHaveBeenCalledOnce();
   expect(client.updateAgentSettings).not.toHaveBeenCalled();
 });
+
+it.each(['confirm', 'reject', 'leave', 'wrong model', 'wrong effort', 'late', 'pending'])(
+  'orders an immediate send behind the model update (%s)',
+  async (result) => {
+    const user = userEvent.setup();
+    vi.spyOn(connectionClient, 'check').mockResolvedValue({
+      owner: 'alice',
+      ready: true,
+      checked_at: '2026-11-03T10:00:00Z',
+      services: [],
+    });
+    vi.spyOn(accessRequests, 'list').mockResolvedValue([]);
+    const transport = harness();
+    const settings = {
+      model: 'first',
+      reasoning_effort: 'high',
+      permission_mode: 'guarded',
+    } as const;
+    const next = { ...settings, model: 'second' };
+    let finish!: () => void;
+    const update = vi.fn().mockImplementation(
+      () =>
+        new Promise((resolve, reject) => {
+          finish = () => {
+            if (result === 'reject') return reject(new Error('Lost reply'));
+            if (result === 'wrong model') return resolve(settings);
+            if (result === 'wrong effort') return resolve({ ...next, reasoning_effort: 'low' });
+            resolve({ ...next, pending: result === 'pending' });
+          };
+        }),
+    );
+    const client = {
+      ...transport.client,
+      readAgentSettings: async () =>
+        result === 'pending' && update.mock.calls.length ? { ...next, pending: true } : settings,
+      readAgentModels: async () => [{ id: 'second', label: 'Second', available: true }],
+      updateAgentSettings: update,
+    };
+    function Agent() {
+      const controller = useAgentController(client, 'agt_1', { viewerId: 'alice' });
+      return (
+        <CmaClientProvider client={client}>
+          <AgentSurface
+            agentId="agt_1"
+            viewerId="alice"
+            controller={controller}
+            onNavigate={() => undefined}
+          />
+        </CmaClientProvider>
+      );
+    }
+    const view = render(<Agent />);
+    await waitFor(() => expect(transport.streaming).toBe(true));
+    const field = screen.getByRole('textbox', { name: 'Message' });
+    fireEvent.change(field, { target: { value: 'Use my selected model' } });
+    await user.click(await screen.findByRole('button', { name: /^Model and reasoning effort:/ }));
+    await user.click(await screen.findByRole('radio', { name: 'Second' }));
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledExactlyOnceWith('agt_1', next, expect.any(Object)),
+    );
+    await user.keyboard('{Escape}');
+    if (result === 'late' || result === 'pending') vi.useFakeTimers({ shouldAdvanceTime: true });
+    await user.click(screen.getByRole('button', { name: 'Send message' }));
+    expect(transport.post).not.toHaveBeenCalled();
+    if (result === 'late' || result === 'pending') {
+      if (result === 'pending') await act(async () => finish());
+      await act(async () => vi.advanceTimersByTimeAsync(15000));
+      expect(field).toHaveValue('Use my selected model');
+      expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
+      expect(screen.getByRole('alert')).toHaveTextContent('Your message was not sent');
+      if (result === 'late') await act(async () => finish());
+      expect(transport.post).not.toHaveBeenCalled();
+      return;
+    }
+    if (result === 'leave') view.unmount();
+    await act(async () => finish());
+    if (result === 'confirm') {
+      await waitFor(() => expect(transport.post).toHaveBeenCalledOnce());
+      expect(JSON.parse(String(transport.post.mock.calls[0]![0]?.body)).input).toBe(
+        'Use my selected model',
+      );
+    } else {
+      if (result !== 'leave') {
+        await screen.findByRole('alert');
+        await waitFor(() => expect(field).toHaveValue('Use my selected model'));
+        await user.click(screen.getByRole('button', { name: 'Send message' }));
+        await waitFor(() => expect(field).toHaveValue('Use my selected model'));
+        expect(update).toHaveBeenCalledOnce();
+      }
+      expect(transport.post).not.toHaveBeenCalled();
+    }
+  },
+);
 
 it('keeps Responses selected after applying compact settings and describes queue and interruption accurately', async () => {
   const user = userEvent.setup();
