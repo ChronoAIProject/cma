@@ -73,6 +73,15 @@ async fn audience(f: &Fixture, organization_owned: bool) -> Arc<Membership> {
     })
 }
 
+fn commands_per_snapshot(mode: usize) -> u64 {
+    // A joined read plus an abort only when using a read transaction.
+    if mode % 2 == 1 {
+        1
+    } else {
+        2
+    }
+}
+
 async fn verify(organization_owned: bool) {
     let f = Fixture::with_owner_kind(260, organization_owned).await;
     let membership = audience(&f, organization_owned).await;
@@ -116,7 +125,7 @@ async fn verify(organization_owned: bool) {
                     _ => 5,
                 };
                 let snapshots = if mode >= 2 { 4 } else { baseline_snapshots };
-                let per_snapshot = if mode % 2 == 1 { 1 } else { 2 };
+                let per_snapshot = commands_per_snapshot(mode);
                 let baseline_log = match route {
                     "snapshot" if page == 0 => 6,
                     "snapshot" => 4,
@@ -183,7 +192,10 @@ async fn verify(organization_owned: bool) {
                 let stats = f.meter.stats.lock().unwrap().clone();
                 assert_eq!(membership.calls.load(Ordering::SeqCst), 1);
                 assert_eq!(stats.snapshots, 2);
-                assert_eq!(stats.auth_commands, if mode % 2 == 1 { 4 } else { 6 });
+                assert_eq!(
+                    stats.auth_commands,
+                    stats.snapshots * commands_per_snapshot(mode)
+                );
                 assert_eq!(stats.checkouts, stats.auth_commands);
                 assert!(stats
                     .commands
