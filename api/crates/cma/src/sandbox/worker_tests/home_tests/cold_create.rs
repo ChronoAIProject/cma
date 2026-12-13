@@ -134,6 +134,19 @@ impl ColdHomeFixture {
         )
     }
 
+    pub(super) async fn accept_managed_key(&self) {
+        self.provider
+            .controller
+            .issue_for_create(
+                &self.custody,
+                &self.parent().await,
+                &self.claim,
+                SystemTime::now(),
+            )
+            .await
+            .expect("the original Create must have an accepted credential before takeover");
+    }
+
     pub(super) async fn create(
         &self,
         claim: &OperationContext,
