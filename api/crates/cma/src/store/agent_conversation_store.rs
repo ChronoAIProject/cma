@@ -4,6 +4,7 @@ use crate::store::agent_log_telemetry::ScanCaller;
 use crate::store::agent_ownership::admission::{store_deadline, AdmittedOpenError};
 use crate::store::transaction_terminal::{run_admitted, GuardedTerminal as _};
 use layer2_core::ids::AgentId;
+use layer2_core::sandbox::agent_io::CommandClaim;
 use layer2_core::sandbox::agent_live_skills::AgentSkillInstallStatus;
 use layer2_core::sandbox::store::{
     AgentConversationMutation, AgentConversationStore, SandboxStoreError,
@@ -122,13 +123,31 @@ impl From<TransactionLogError> for ApplyError {
     }
 }
 
+fn classify_write_admission<'a>(
+    claim: Option<&'a CommandClaim>,
+    first: Option<&AgentLogKind>,
+) -> (&'static str, Timing<'a>) {
+    match (claim, first) {
+        (
+            Some(claim),
+            Some(AgentLogKind::OperationDeliveryChanged {
+                operation: AgentOperationKind::Interrupt,
+                state: AgentOperationDelivery::DispatchFenced,
+                ..
+            }),
+        ) => ("agent_interrupt", Timing::new(Some(claim))),
+        _ => ("agent_conversation", Timing::new(None)),
+    }
+}
+
 fn commit_conversation(
     store: &MongoSandboxStore,
     mutation: AgentConversationMutation,
 ) -> impl std::future::Future<Output = Result<Vec<AgentLogEntry>, SandboxStoreError>> + '_ {
     Box::pin(async move {
-        let mut timing = Timing::new(mutation.command_claim.as_ref(), mutation.agent_logs.first());
-        let result = commit_conversation_inner(store, &mutation, &mut timing).await;
+        let (operation, mut timing) =
+            classify_write_admission(mutation.command_claim.as_ref(), mutation.agent_logs.first());
+        let result = commit_conversation_inner(store, &mutation, operation, &mut timing).await;
         timing.finish(&result);
         result
     })
@@ -137,6 +156,7 @@ fn commit_conversation(
 async fn commit_conversation_inner(
     store: &MongoSandboxStore,
     mutation: &AgentConversationMutation,
+    operation: &'static str,
     timing: &mut Timing<'_>,
 ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
     let conversation = &mutation.agent.conversation;
@@ -172,7 +192,7 @@ async fn commit_conversation_inner(
         contention::backoff(attempt).await;
         timing.enter(Stage::MemberAdmission);
         let (mut session, admission) = match store
-            .open_admitted_session(member.as_deref(), store_deadline(), "agent_conversation")
+            .open_admitted_session(member.as_deref(), store_deadline(), operation)
             .await
         {
             Ok(opened) => opened,

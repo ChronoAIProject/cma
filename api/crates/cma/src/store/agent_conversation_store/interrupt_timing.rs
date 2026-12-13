@@ -1,5 +1,5 @@
 //! One content-free record after a slow, failed or cancelled interrupt bind.
-use super::{AgentLogKind, AgentOperationDelivery, AgentOperationKind, SandboxStoreError};
+use super::SandboxStoreError;
 use layer2_core::sandbox::agent_io::{CommandClaim, INTERRUPT_TIMING_TARGET};
 use std::time::Duration;
 use tokio::time::Instant;
@@ -33,16 +33,8 @@ struct Report<'a> {
 }
 
 impl<'a> Timing<'a> {
-    pub(super) fn new(claim: Option<&'a CommandClaim>, first: Option<&AgentLogKind>) -> Self {
-        let (
-            Some(claim),
-            Some(AgentLogKind::OperationDeliveryChanged {
-                operation: AgentOperationKind::Interrupt,
-                state: AgentOperationDelivery::DispatchFenced,
-                ..
-            }),
-        ) = (claim, first)
-        else {
+    pub(super) fn new(claim: Option<&'a CommandClaim>) -> Self {
+        let Some(claim) = claim else {
             return Self(None);
         };
         let now = Instant::now();

@@ -17,10 +17,16 @@ tokio::task_local! {
 const MAX_CONSECUTIVE_PRIORITY_TURNS: usize = 2;
 const MAX_CACHED_MEMBER_LANES: usize = 64;
 
+#[derive(Clone, Copy)]
+enum Priority {
+    Maintenance,
+    Interrupt,
+}
+
 #[derive(Default)]
 struct State {
     held: bool,
-    maintenance: BTreeSet<(Instant, u64)>,
+    priority: [BTreeSet<(Instant, u64)>; 2],
     next_ticket: u64,
     normal_queue: BTreeMap<u64, Instant>,
     consecutive_priority_turns: usize,
@@ -44,13 +50,18 @@ impl State {
         if normal.is_some() && self.consecutive_priority_turns >= MAX_CONSECUTIVE_PRIORITY_TURNS {
             return normal;
         }
-        self.maintenance
-            .range((
-                std::ops::Bound::Excluded((now, u64::MAX)),
-                std::ops::Bound::Unbounded,
-            ))
-            .next()
-            .map(|(_, ticket)| *ticket)
+        // A burst of interrupts must not queue ahead of lease renewal or drain.
+        self.priority
+            .iter()
+            .find_map(|queue| {
+                queue
+                    .range((
+                        std::ops::Bound::Excluded((now, u64::MAX)),
+                        std::ops::Bound::Unbounded,
+                    ))
+                    .next()
+                    .map(|(_, ticket)| *ticket)
+            })
             .or(normal)
     }
 }
@@ -70,9 +81,9 @@ impl MemberQueue {
         self: &Arc<Self>,
         member: &str,
         deadline: Instant,
-        maintenance: bool,
+        priority: Option<Priority>,
     ) -> Result<MemberPermit, tokio::time::error::Elapsed> {
-        let waiter = Waiter::new(self, deadline, maintenance);
+        let waiter = Waiter::new(self, deadline, priority);
         let mut changes = self.state.subscribe();
         timeout_at(deadline, async {
             loop {
@@ -82,7 +93,7 @@ impl MemberQueue {
                     }
                     state.held = true;
                     state.consecutive_priority_turns =
-                        if maintenance && !state.normal_queue.is_empty() {
+                        if priority.is_some() && !state.normal_queue.is_empty() {
                             state.consecutive_priority_turns.saturating_add(1)
                         } else {
                             0
@@ -144,26 +155,6 @@ impl MemberAdmission {
         queue
     }
 
-    #[cfg(test)]
-    async fn acquire(
-        self: &Arc<Self>,
-        deadline: Instant,
-        maintenance: bool,
-    ) -> Result<MemberPermit, tokio::time::error::Elapsed> {
-        self.acquire_for(&self.member, deadline, maintenance).await
-    }
-
-    #[cfg(test)]
-    async fn acquire_for(
-        &self,
-        member: &str,
-        deadline: Instant,
-        maintenance: bool,
-    ) -> Result<MemberPermit, tokio::time::error::Elapsed> {
-        let queue = self.lane(member);
-        queue.acquire(member, deadline, maintenance).await
-    }
-
     pub(crate) async fn admit_member(
         &self,
         member: &str,
@@ -180,9 +171,7 @@ impl MemberAdmission {
         } else {
             self.lane(member)
         };
-        let mut permit = queue
-            .acquire(member, deadline, is_priority_operation(operation))
-            .await;
+        let mut permit = queue.acquire(member, deadline, priority(operation)).await;
         if let Ok(permit) = &mut permit {
             if let Some(timing) = &mut timing {
                 timing.acquired(Instant::now());
@@ -219,30 +208,33 @@ impl MemberAdmission {
     }
 }
 
-fn is_priority_operation(operation: &str) -> bool {
-    matches!(
-        operation,
-        "heartbeat" | "drain" | "renew" | "renew_batch" | "renew_lifecycle"
-    )
+fn priority(operation: &str) -> Option<Priority> {
+    match operation {
+        "heartbeat" | "drain" | "renew" | "renew_batch" | "renew_lifecycle" => {
+            Some(Priority::Maintenance)
+        }
+        "agent_interrupt" => Some(Priority::Interrupt),
+        _ => None,
+    }
 }
 
-// Normal writes keep FIFO order. Maintenance uses its actual store deadline
+// Normal writes keep FIFO order. Each priority uses its actual store deadline
 // and an arrival ticket, independent of the order in which tasks wake up.
 struct Waiter<'a> {
     queue: &'a MemberQueue,
     ticket: u64,
     deadline: Instant,
-    maintenance: bool,
+    priority: Option<Priority>,
 }
 
 impl<'a> Waiter<'a> {
-    fn new(queue: &'a MemberQueue, deadline: Instant, maintenance: bool) -> Self {
+    fn new(queue: &'a MemberQueue, deadline: Instant, priority: Option<Priority>) -> Self {
         let mut ticket = 0;
         queue.state.send_if_modified(|state| {
             ticket = state.next_ticket;
             state.next_ticket = ticket.wrapping_add(1);
-            if maintenance {
-                state.maintenance.insert((deadline, ticket));
+            if let Some(priority) = priority {
+                state.priority[priority as usize].insert((deadline, ticket));
             } else {
                 state.normal_queue.insert(ticket, deadline);
             }
@@ -253,7 +245,7 @@ impl<'a> Waiter<'a> {
             queue,
             ticket,
             deadline,
-            maintenance,
+            priority,
         }
     }
 }
@@ -266,8 +258,8 @@ impl Drop for Waiter<'_> {
             let now = Instant::now();
             let wake =
                 !state.held && (self.deadline <= now || state.next(now) == Some(self.ticket));
-            if self.maintenance {
-                state.maintenance.remove(&(self.deadline, self.ticket));
+            if let Some(priority) = self.priority {
+                state.priority[priority as usize].remove(&(self.deadline, self.ticket));
             } else {
                 state.normal_queue.remove(&self.ticket);
             }

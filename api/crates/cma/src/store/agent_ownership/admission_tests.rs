@@ -1,6 +1,122 @@
 use super::*;
 use std::time::Duration;
 
+impl MemberAdmission {
+    async fn acquire(
+        &self,
+        deadline: Instant,
+        maintenance: bool,
+    ) -> Result<MemberPermit, tokio::time::error::Elapsed> {
+        self.acquire_for(&self.member, deadline, maintenance).await
+    }
+
+    async fn acquire_for(
+        &self,
+        member: &str,
+        deadline: Instant,
+        maintenance: bool,
+    ) -> Result<MemberPermit, tokio::time::error::Elapsed> {
+        self.lane(member)
+            .acquire(
+                member,
+                deadline,
+                maintenance.then_some(Priority::Maintenance),
+            )
+            .await
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn claimed_interrupt_cannot_expire_behind_a_burst_of_ordinary_writes() {
+    let gate = MemberAdmission::new("member".into());
+    let deadline = store_deadline();
+    let held = gate
+        .admit_member("member", deadline, "agent_checkpoint")
+        .await
+        .unwrap();
+    let mut ordinary = Vec::new();
+    for _ in 0..100 {
+        let mut waiter = Box::pin(gate.admit_member("member", deadline, "agent_conversation"));
+        assert!(futures_util::poll!(&mut waiter).is_pending());
+        ordinary.push(waiter);
+    }
+    let mut stop = Box::pin(gate.admit_member("member", deadline, "agent_interrupt"));
+    assert!(futures_util::poll!(&mut stop).is_pending());
+    drop(held);
+    let started = Instant::now();
+    for mut waiter in ordinary {
+        if let std::task::Poll::Ready(result) = futures_util::poll!(&mut stop) {
+            drop(result.unwrap());
+            assert_eq!(started.elapsed(), Duration::ZERO);
+            assert!(waiter.await.is_ok());
+            return;
+        }
+        let permit = waiter.as_mut().await.unwrap();
+        tokio::time::advance(Duration::from_millis(20)).await;
+        drop(permit);
+    }
+    assert!(
+        stop.await.is_ok(),
+        "interrupt expired behind ordinary writes"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn interrupt_bursts_respect_renewals_and_normal_writer_fairness() {
+    let gate = MemberAdmission::new("member".into());
+    let deadline = store_deadline();
+    let held = gate
+        .admit_member("member", deadline, "agent_checkpoint")
+        .await
+        .unwrap();
+    let normal = gate.admit_member("member", deadline, "agent_conversation");
+    let first = gate.admit_member("member", deadline, "agent_interrupt");
+    let later = gate.admit_member("member", deadline, "agent_interrupt");
+    tokio::pin!(normal, first, later);
+    assert!(futures_util::poll!(&mut normal).is_pending());
+    assert!(futures_util::poll!(&mut first).is_pending());
+    assert!(futures_util::poll!(&mut later).is_pending());
+    tokio::time::advance(Duration::from_millis(5)).await;
+    let renewal = gate.admit_member("member", store_deadline(), "renew_batch");
+    tokio::pin!(renewal);
+    assert!(futures_util::poll!(&mut renewal).is_pending());
+    drop(held);
+    assert!(futures_util::poll!(&mut first).is_pending());
+    drop(renewal.await.unwrap());
+    assert!(futures_util::poll!(&mut normal).is_pending());
+    drop(first.await.unwrap());
+    assert!(futures_util::poll!(&mut later).is_pending());
+    drop(normal.await.unwrap());
+    assert!(later.await.is_ok());
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancelled_and_expired_interrupts_do_not_block_the_next_writer() {
+    let gate = MemberAdmission::new("member".into());
+    let deadline = store_deadline();
+    let held = gate
+        .admit_member("member", deadline, "agent_checkpoint")
+        .await
+        .unwrap();
+    let normal = gate.admit_member("member", deadline, "agent_conversation");
+    let expired = gate.admit_member(
+        "member",
+        Instant::now() + Duration::from_millis(1),
+        "agent_interrupt",
+    );
+    let mut cancelled = Box::pin(gate.admit_member("member", deadline, "agent_interrupt"));
+    tokio::pin!(normal, expired);
+    assert!(futures_util::poll!(&mut normal).is_pending());
+    assert!(futures_util::poll!(&mut expired).is_pending());
+    assert!(futures_util::poll!(&mut cancelled).is_pending());
+    tokio::time::advance(Duration::from_millis(1)).await;
+    drop(held);
+    assert!(futures_util::poll!(&mut normal).is_pending());
+    drop(cancelled);
+    assert!(normal.await.is_ok());
+    assert!(expired.await.is_err());
+}
+
 #[tokio::test(start_paused = true)]
 async fn local_heartbeat_progresses_behind_a_busy_member_but_not_an_unsettled_heartbeat() {
     let gate = MemberAdmission::new("member".into());

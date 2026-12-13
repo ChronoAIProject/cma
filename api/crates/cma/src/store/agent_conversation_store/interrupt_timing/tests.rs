@@ -1,3 +1,6 @@
+use super::super::{
+    classify_write_admission, AgentLogKind, AgentOperationDelivery, AgentOperationKind,
+};
 use super::*;
 use std::sync::{Arc, Mutex};
 use tokio::time::advance;
@@ -46,7 +49,8 @@ fn fixture() -> (CommandClaim, AgentLogKind) {
 async fn one_slow_claim_aggregates_attempts_and_distinguishes_each_stage() {
     let (logs, _guard) = capture();
     let (claim, event) = fixture();
-    let mut timer = Timing::new(Some(&claim), Some(&event));
+    let (operation, mut timer) = classify_write_admission(Some(&claim), Some(&event));
+    assert_eq!(operation, "agent_interrupt");
     for (stage, ms) in [
         (Stage::AgentWrites, 1),
         (Stage::PlatformGuard, 2),
@@ -98,16 +102,25 @@ async fn one_slow_claim_aggregates_attempts_and_distinguishes_each_stage() {
 async fn ordinary_mutations_unclaimed_interrupts_and_fast_success_are_silent() {
     let (logs, _guard) = capture();
     let (claim, mut event) = fixture();
-    drop(Timing::new(None, Some(&event)));
-    drop(Timing::new(Some(&claim), None));
-    let mut timer = Timing::new(Some(&claim), Some(&event));
+    assert_eq!(
+        classify_write_admission(None, Some(&event)).0,
+        "agent_conversation"
+    );
+    assert_eq!(
+        classify_write_admission(Some(&claim), None).0,
+        "agent_conversation"
+    );
+    let (_, mut timer) = classify_write_admission(Some(&claim), Some(&event));
     advance(SLOW - Duration::from_millis(1)).await;
     timer.finish(&Ok(()));
     drop(timer);
     if let AgentLogKind::OperationDeliveryChanged { operation, .. } = &mut event {
         *operation = AgentOperationKind::Steer;
     }
-    drop(Timing::new(Some(&claim), Some(&event)));
+    assert_eq!(
+        classify_write_admission(Some(&claim), Some(&event)).0,
+        "agent_conversation"
+    );
     if let AgentLogKind::OperationDeliveryChanged {
         operation, state, ..
     } = &mut event
@@ -115,7 +128,10 @@ async fn ordinary_mutations_unclaimed_interrupts_and_fast_success_are_silent() {
         *operation = AgentOperationKind::Interrupt;
         *state = AgentOperationDelivery::WriteConfirmed;
     }
-    drop(Timing::new(Some(&claim), Some(&event)));
+    assert_eq!(
+        classify_write_admission(Some(&claim), Some(&event)).0,
+        "agent_conversation"
+    );
     assert!(logs.0.lock().unwrap().is_empty());
 }
 
@@ -124,17 +140,17 @@ async fn failed_and_cancelled_claims_preserve_last_stage_without_private_content
     let (logs, _guard) = capture();
     let (claim, event) = fixture();
     let _span = tracing::info_span!("request", input = "private-span").entered();
-    let mut timer = Timing::new(Some(&claim), Some(&event));
+    let (_, mut timer) = classify_write_admission(Some(&claim), Some(&event));
     timer.enter(Stage::AgentWrites);
     advance(Duration::from_millis(9)).await;
     drop(timer);
-    let mut timer = Timing::new(Some(&claim), Some(&event));
+    let (_, mut timer) = classify_write_admission(Some(&claim), Some(&event));
     timer.enter(Stage::Transaction);
     timer.finish(&Err::<(), _>(SandboxStoreError::Unavailable(
         "private-content".into(),
     )));
     drop(timer);
-    let mut timer = Timing::new(Some(&claim), Some(&event));
+    let (_, mut timer) = classify_write_admission(Some(&claim), Some(&event));
     timer.enter(Stage::Transaction);
     timer.finish(&Err::<(), _>(SandboxStoreError::Conflict));
     drop(timer);
