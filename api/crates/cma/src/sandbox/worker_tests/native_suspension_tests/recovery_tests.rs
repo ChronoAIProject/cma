@@ -26,18 +26,6 @@ pub(super) async fn active_fixture() -> (Fixture, Sandbox, SystemTime) {
     (fixture, active, now)
 }
 
-pub(super) async fn reconcile(fixture: &Fixture, now: SystemTime) {
-    SandboxReconciler::new(
-        fixture.harness.store.clone(),
-        fixture.adapter(&runtime_image()),
-        Arc::new(fixture.harness.policy.clone()),
-        "test".into(),
-    )
-    .initialize(now)
-    .await
-    .unwrap();
-}
-
 pub(super) async fn after_durable_boundary(sandbox: &Sandbox) -> SystemTime {
     let durable = stamp_time(&sandbox.updated_at);
     if let Ok(delay) = durable

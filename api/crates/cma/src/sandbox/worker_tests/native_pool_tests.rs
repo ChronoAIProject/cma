@@ -393,48 +393,6 @@ fn attachment_for_claim(original: &NativePoolClaim) -> HomeVolumeAttachment {
     }
 }
 
-fn worker(harness: &Harness, pools: Arc<Pools>) -> Arc<SandboxWorker> {
-    let config = SandboxWorkerConfig::new(
-        "native-test",
-        "test",
-        runtime_image(),
-        harness.policy.clone(),
-    );
-    worker_with_config(harness, pools, config)
-}
-
-fn worker_with_config(
-    harness: &Harness,
-    pools: Arc<Pools>,
-    mut config: SandboxWorkerConfig,
-) -> Arc<SandboxWorker> {
-    config
-        .home_policy
-        .get_or_insert_with(home_tests::home_policy);
-    let adapter = Arc::new(
-        CodexAdapter::with_backend(
-            Backend {
-                pools: pools.clone(),
-                backend: harness.backend.clone(),
-            },
-            CodexSandboxSpec::default(),
-        )
-        .with_home_volumes(pools),
-    );
-    SandboxWorker::new(
-        SandboxWorkerDependencies {
-            store: harness.store.clone(),
-            adapter,
-            credentials: harness.credentials.clone(),
-            workspaces: Arc::new(WorkspaceRecorder {
-                actions: harness.actions.clone(),
-            }),
-            registry: harness.registry.clone(),
-        },
-        config,
-    )
-}
-
 pub(super) fn pools(harness: &Harness, failures: &[&'static str]) -> Arc<Pools> {
     pools_with_store(harness.store.clone(), failures)
 }
