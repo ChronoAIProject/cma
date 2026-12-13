@@ -286,7 +286,14 @@ export function ActiveAgentSurface({
           onOpenFiles={canReadFiles ? onOpenFiles : undefined}
           onOpenTerminal={showTerminal ? computerObservation?.openOperations : undefined}
           title={title}
-          status={status}
+          status={
+            !readOnly &&
+            running &&
+            stopping &&
+            (status === 'ready' || status === 'working' || status === 'waiting_approval')
+              ? 'stopping'
+              : status
+          }
           activityStatus={state.activityStatus}
           activeRunStartedAt={currentHistory && running ? activeRunStartedAt : undefined}
           turnId={currentHistory && !running ? latestTurnId : undefined}
