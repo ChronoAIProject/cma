@@ -153,7 +153,10 @@ async fn ordinary_dispatched_home_recovery_preserves_the_disk_without_minting_po
         let fixture = serve(replies).await;
         let (receipt, evidence) = fixture
             .store
-            .prepare_dispatched(&request(), operation)
+            .plan_dispatch(&request(), operation)
+            .await
+            .unwrap()
+            .finish()
             .await
             .unwrap();
         assert_eq!(receipt.storage_generation, "original-claim-uid");
@@ -168,6 +171,39 @@ async fn ordinary_dispatched_home_recovery_preserves_the_disk_without_minting_po
 }
 
 #[tokio::test]
+async fn applied_home_post_with_unavailable_response_recovers_by_get() {
+    let fixture = serve(vec![
+        template(),
+        status(404),
+        status(503),
+        row(claim("1", "original")),
+    ])
+    .await;
+    let request = request();
+    let (receipt, ack) = fixture
+        .store
+        .plan_dispatch(&request, "create-home")
+        .await
+        .unwrap()
+        .finish()
+        .await
+        .unwrap();
+    assert_eq!(receipt.storage_generation, "original");
+    assert!(
+        ack.is_none(),
+        "a recovered disk has no creation acknowledgement"
+    );
+    let calls = fixture.finish().await;
+    assert_eq!(
+        calls
+            .iter()
+            .map(|line| line.split_ascii_whitespace().next().unwrap())
+            .collect::<Vec<_>>(),
+        ["GET", "GET", "POST", "GET"]
+    );
+}
+
+#[tokio::test]
 async fn replay_reads_only_the_scoped_pvc_including_on_absence_and_errors() {
     for (response, uid) in [
         (status(404), None),
@@ -175,7 +211,12 @@ async fn replay_reads_only_the_scoped_pvc_including_on_absence_and_errors() {
         (row(claim("11", "original")), Some("original")),
     ] {
         let fixture = serve(vec![template(), response]).await;
-        let receipt = fixture.store.recover_dispatched(&request()).await;
+        let request = request();
+        let receipt = fixture
+            .store
+            .plan_dispatch(&request, "create-home")
+            .await
+            .and_then(HomePreparation::observed);
         match uid {
             Some(uid) => assert_eq!(receipt.unwrap().storage_generation, uid),
             None => assert!(receipt.is_err()),

@@ -43,32 +43,29 @@ impl HomeVolumeStore for DelayedHome {
         .unwrap()
     }
 
-    async fn recover_dispatched(
-        &self,
-        request: &HomeVolumeRequest,
-    ) -> layer3_adapter::Result<HomeVolumeReceipt> {
-        self.homes.recover_dispatched(request).await
-    }
-
-    async fn prepare_dispatched(
-        &self,
-        request: &HomeVolumeRequest,
-        operation: &str,
-    ) -> layer3_adapter::Result<(
-        HomeVolumeReceipt,
-        Option<layer3_adapter::HomeProvisionReceipt>,
-    )> {
-        assert!(self.inventory().await?.is_empty());
-        let receipt = self.prepare(request).await?;
-        let home = HomeVolumeAttachment {
-            request: request.clone(),
-            receipt: receipt.clone(),
-        };
-        let proof = serde_json::from_value(serde_json::json!({
+    async fn plan_dispatch<'a>(
+        &'a self,
+        request: &'a HomeVolumeRequest,
+        operation: &'a str,
+    ) -> layer3_adapter::Result<layer3_adapter::HomePreparation<'a>> {
+        use layer3_adapter::HomePreparation;
+        if let existing @ HomePreparation::Existing(_) =
+            self.homes.plan_dispatch(request, operation).await?
+        {
+            return Ok(existing);
+        }
+        Ok(HomePreparation::Create(Box::pin(async move {
+            let receipt = self.prepare(request).await?;
+            let home = HomeVolumeAttachment {
+                request: request.clone(),
+                receipt: receipt.clone(),
+            };
+            let proof = serde_json::from_value(serde_json::json!({
             "home":home, "operation_id":operation, "provider_scope":self.allocation_scope(),
             "creation_resource_version":"1", "creation_response_sha256":layer3_adapter::provider_request_digest(&home)?,
         })).unwrap();
-        Ok((receipt, Some(proof)))
+            Ok((receipt, Some(proof)))
+        })))
     }
 
     async fn delete_original_home(
@@ -449,7 +446,10 @@ async fn takeover_preserves_the_ack_for_retirement_before_another_provider_send(
         Some(HomeDispatch::First)
     ));
     let (_, ack) = provider
-        .prepare_dispatched(request, &ctx.lease.op_id)
+        .plan_dispatch(request, &ctx.lease.op_id)
+        .await
+        .unwrap()
+        .finish()
         .await
         .unwrap();
     let ack = ack.unwrap();
