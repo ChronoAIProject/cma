@@ -1,7 +1,7 @@
 //! Publish a router and take request custody under the same process-drain latch.
 use crate::{
     agent_manager::{relay::Relay, shard_router::ShardRouter, AgentManager, DrainCause},
-    startup::admission::unavailable,
+    startup::admission::{unavailable, HEADER_BUDGET},
 };
 use axum::{
     body::{Body, Bytes},
@@ -28,7 +28,6 @@ mod inventory;
 #[cfg(test)]
 mod inventory_tests;
 
-const HEADER_BUDGET: Duration = Duration::from_millis(1500);
 const BOUNDED_REQUESTS: usize = 128;
 const GENERATION_REQUESTS: u32 = 65_536;
 
@@ -80,8 +79,21 @@ impl Gate {
         }
     }
 
+    pub(super) fn router_for(&self, auth: &crate::auth::AuthMode) -> Router {
+        let verification_budget = match auth {
+            crate::auth::AuthMode::Provider { .. } => crate::auth::identity_retry::DEADLINE,
+            crate::auth::AuthMode::Trusted { .. } => Duration::ZERO,
+        };
+        Router::new()
+            .fallback(dispatch)
+            .with_state((self.clone(), verification_budget))
+    }
+
+    #[cfg(test)]
     pub(super) fn router(&self) -> Router {
-        Router::new().fallback(dispatch).with_state(self.clone())
+        self.router_for(&crate::auth::AuthMode::Trusted {
+            subject: "fixture".into(),
+        })
     }
 
     pub(super) fn publish(&self, generation: Arc<Generation>) -> bool {
@@ -253,7 +265,10 @@ impl Generation {
     }
 }
 
-async fn dispatch(State(gate): State<Gate>, mut request: Request) -> Response {
+async fn dispatch(
+    State((gate, verification_budget)): State<(Gate, Duration)>,
+    mut request: Request,
+) -> Response {
     let started = Instant::now();
     let inventory_route = inventory::route(&request);
     let (generation, permit) = match gate.admit() {
@@ -306,8 +321,10 @@ async fn dispatch(State(gate): State<Gate>, mut request: Request) -> Response {
         }
         return unavailable("capacity");
     };
-    let until = started + HEADER_BUDGET;
+    let mut until = started + HEADER_BUDGET;
     if inventory_route.is_none() && matches!(*request.method(), Method::GET | Method::HEAD) {
+        // The header deadline covers both identity verification and the bounded read.
+        until += verification_budget;
         request
             .extensions_mut()
             .insert(crate::activity::ReadDeadline(until));
@@ -435,3 +452,6 @@ impl http_body::Body for TrackedBody {
 #[cfg(test)]
 #[path = "gate_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod authenticated_read_tests;

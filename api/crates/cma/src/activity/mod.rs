@@ -2,12 +2,15 @@
 
 use std::sync::Arc;
 
-use crate::agent_manager::relay::{ChargedQueuedCancellation, DeferQueuedCancellationActivity};
+use crate::{
+    agent_manager::relay::{ChargedQueuedCancellation, DeferQueuedCancellationActivity},
+    startup::admission::{unavailable, HEADER_BUDGET},
+};
 use axum::{
     extract::{MatchedPath, Request, State},
     http::{Method, StatusCode},
     middleware::Next,
-    response::{IntoResponse, Response},
+    response::Response,
 };
 use layer1_public::{responses::v2::QueuedCancellationNeedsOwner, AuthenticatedSubject};
 use layer2_core::{
@@ -28,9 +31,10 @@ async fn dispatch(request: Request, next: Next) -> Response {
     let Some(&ReadDeadline(until)) = request.extensions().get::<ReadDeadline>() else {
         return next.run(request).await;
     };
+    let until = until.min(tokio::time::Instant::now() + HEADER_BUDGET);
     tokio::select! {
         biased;
-        _ = tokio::time::sleep_until(until) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        _ = tokio::time::sleep_until(until) => unavailable("deadline"),
         response = next.run(request) => response,
     }
 }

@@ -134,7 +134,9 @@ async fn gate(
     response
 }
 
-pub(super) fn unavailable(reason: &'static str) -> Response {
+pub(crate) const HEADER_BUDGET: std::time::Duration = std::time::Duration::from_millis(1500);
+
+pub(crate) fn unavailable(reason: &'static str) -> Response {
     (
         StatusCode::SERVICE_UNAVAILABLE,
         [(RETRY_AFTER, "1")],

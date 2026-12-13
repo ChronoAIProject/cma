@@ -1,5 +1,5 @@
 //! Initialize execution authority and manage the API listener.
-mod admission;
+pub(crate) mod admission;
 #[cfg(test)]
 mod early;
 mod recovery;

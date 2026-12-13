@@ -81,7 +81,7 @@ async fn serve_on(
             },
         ));
     }
-    let app = local.merge(gate.router());
+    let app = local.merge(gate.router_for(&config.auth_mode));
     listening(&config);
     let (http_stop, http_signal) = watch::channel(false);
     let mut server = http_server(listener, app, config.http_connection_max_age, http_signal);
