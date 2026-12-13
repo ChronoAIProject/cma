@@ -55,6 +55,62 @@ async fn full_parent_member_refuses_claim_without_rerouting() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn cooperative_handoff_reaches_the_fifth_owner_while_four_remain_busy() {
+    for policy in [
+        MaintenancePolicy::Legacy,
+        MaintenancePolicy::ContainFailures,
+    ] {
+        let store = std::sync::Arc::new(MemoryOwnershipStore::at_fixed_time(1));
+        let parent = SandboxId("handoff-parent".into());
+        let destination = winner(&store, &parent, &membership(&["a", "b"]));
+        let incumbent = if destination == "a" { "b" } else { "a" };
+        let coordinator = OwnershipCoordinator::register_with_policy(
+            store.clone(),
+            member(incumbent),
+            false,
+            policy,
+        )
+        .await
+        .unwrap();
+        let mut owners = Vec::new();
+        for i in 0..5 {
+            let id = AgentId(format!("agent-{i}"));
+            store.set_parent(id.clone(), parent.clone());
+            owners.push(coordinator.acquire(&id).await.unwrap().unwrap());
+        }
+        store.register(member(&destination)).await.unwrap();
+        let busy: Vec<_> = owners[..4]
+            .iter()
+            .map(|owner| owner.admit_work().unwrap())
+            .collect();
+        let mut eligible = None;
+        for _ in 0..2 {
+            let hints = coordinator.maintain().await.unwrap();
+            assert!(hints.len() <= 4);
+            if let Some(candidate) = hints.into_iter().find(|owner| !owner.has_active_work()) {
+                eligible = Some(candidate);
+                break;
+            }
+            tokio::time::advance(std::time::Duration::from_millis(HEARTBEAT_INTERVAL_MS)).await;
+        }
+        let candidate = eligible.expect("busy owners cannot monopolize the bounded handoff list");
+        assert!(std::sync::Arc::ptr_eq(&candidate, &owners[4]));
+        coordinator
+            .handoff(&candidate, async { Ok(()) })
+            .await
+            .unwrap();
+        let moved = store
+            .acquire(&candidate.token.agent_id, &destination)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(moved.token.epoch > candidate.token.epoch);
+        assert!(owners[..4].iter().all(|owner| owner.is_current()));
+        drop(busy);
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn cooperative_handoff_waits_for_capacity_on_the_parent_member() {
     for policy in [
         MaintenancePolicy::Legacy,
