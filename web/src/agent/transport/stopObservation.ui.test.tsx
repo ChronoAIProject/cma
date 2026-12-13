@@ -275,7 +275,7 @@ it('honors Retry-After when an explicit Stop history check is throttled', async 
 });
 
 it.each(['live replay', 'Check status'] as const)(
-  'keeps a pending Stop and the next draft until delayed terminal history arrives via %s',
+  'keeps Stop pending and the next draft sendable without auto-sending through %s',
   async (path) => {
     sessionStorage.clear();
     vi.mocked(connectionClient.check).mockResolvedValue({
@@ -330,16 +330,16 @@ it.each(['live replay', 'Check status'] as const)(
     const send = () => screen.queryByRole('button', { name: 'Send message' });
 
     await act(() => vi.advanceTimersByTimeAsync(30_000));
-    expect(send()).toBeNull();
+    expect(send()).toBeEnabled();
     expect(streams()).toBe(1);
     expect(h.snapshot).toHaveBeenCalledTimes(snapshots);
     if (path === 'Check status') {
       await check();
-      expect(send()).toBeNull();
+      expect(send()).toBeEnabled();
       expect(h.snapshot).toHaveBeenCalledTimes(snapshots + 1);
     }
     await act(() => vi.advanceTimersByTimeAsync(78_000));
-    expect(send()).toBeNull();
+    expect(send()).toBeEnabled();
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue(draft);
     const terminal = { type: 'turn_cancelled', turn_sequence: 1 } as const;
     if (path === 'Check status') {

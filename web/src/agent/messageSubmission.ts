@@ -15,7 +15,6 @@ export function messageSubmission({
   agentId,
   viewerId,
   readOnly,
-  running,
   steeringMode,
   v2,
 }: {
@@ -26,8 +25,7 @@ export function messageSubmission({
   readonly agentId: string;
   readonly viewerId?: string;
   readonly readOnly: boolean;
-  readonly running: boolean;
-  readonly steeringMode: SteeringMode;
+  readonly steeringMode: SteeringMode | 'send';
   readonly v2?: AgentV2Session;
 }) {
   return (
@@ -41,7 +39,7 @@ export function messageSubmission({
     if (readOnly || verified === undefined) return;
     const message = optimistic.begin(
       content,
-      running ? (steeringMode === 'queue' ? 'queue' : 'interrupt') : undefined,
+      steeringMode === 'send' ? undefined : steeringMode,
       controller.queuedInputs?.items.map((item) => item.commandId),
     );
     return new Promise<void>((resolve) => {
@@ -56,9 +54,7 @@ export function messageSubmission({
       };
       const send = () => {
         const submit =
-          running && steeringMode === 'interrupt'
-            ? controller.interruptWithMessage
-            : controller.send;
+          steeringMode === 'interrupt' ? controller.interruptWithMessage : controller.send;
         if (submit === undefined) {
           cancelled();
           return;
@@ -74,7 +70,7 @@ export function messageSubmission({
           answerContext,
         ];
         const request =
-          running && steeringMode === 'interrupt'
+          steeringMode === 'interrupt'
             ? controller.interruptWithMessage!(
                 args[0],
                 args[1],

@@ -54,7 +54,7 @@ interface ComposerProps {
     statusSlot: HTMLDivElement | null,
     beforeSend: (wait: (() => Promise<boolean>) | null) => void,
   ) => ReactNode;
-  readonly steeringMode?: SteeringMode;
+  readonly steeringMode?: SteeringMode | 'send';
   readonly onSteeringModeChange?: (mode: SteeringMode) => void;
   readonly status: AgentStatus;
   readonly onRestart?: () => Promise<void>;
@@ -177,17 +177,17 @@ export function Composer({
     attachments.items.length === 0 &&
     !messageContent.startsWith('/') &&
     draft?.recoveryBlocked !== true;
-  // Outside a turn both steering modes send ordinary input, so the choice is
-  // only offered while there is a turn to queue behind or interrupt.
-  const steering = running && queueWhileRunning && onSteeringModeChange !== undefined;
-  const sendLabel = running
-    ? steeringMode === 'queue'
+  const steering =
+    running && queueWhileRunning && steeringMode !== 'send' ? steeringMode : undefined;
+  const showPicker = steering && onSteeringModeChange !== undefined;
+  const sendLabel = steering
+    ? steering === 'queue'
       ? 'Queue message'
       : 'Interrupt with message'
     : 'Send message';
   const canEdit = usable && !inputBlocked && !busy && !submitting && !requestPending;
   const controlsBlocked =
-    running && (!queueWhileRunning || (steeringMode === 'interrupt' && controlsUnavailable));
+    (running && !queueWhileRunning) || (steering === 'interrupt' && controlsUnavailable);
   useConversationFocus(inputRef, canEdit && !controlsBlocked && !starting);
   const commands = useComposerCommands(
     visibleContent,
@@ -245,7 +245,7 @@ export function Composer({
       focusTarget(inputRef.current, { preventScroll: true });
   }, [usable]);
 
-  const queue = !preparing && running && queueWhileRunning ? !inputBlocked : undefined;
+  const queue = !preparing && steering ? !inputBlocked : undefined;
   const inputPlaceholder =
     queue && steeringMode === 'interrupt'
       ? 'Interrupt with a new message'
@@ -258,8 +258,7 @@ export function Composer({
       composing.current ||
       !usable ||
       sendBlocked ||
-      (running && !queueWhileRunning) ||
-      (running && steeringMode === 'interrupt' && controlsUnavailable) ||
+      controlsBlocked ||
       starting ||
       (inputBlocked && !prepare) ||
       (quickMessage === undefined && attachments.blocked) ||
@@ -466,7 +465,7 @@ export function Composer({
               }
             }}
           />
-          <div className="agent-composer__controls" data-steering={steering ? '' : undefined}>
+          <div className="agent-composer__controls" data-steering={showPicker ? '' : undefined}>
             {uploadAttachment === undefined ? null : (
               <span className="agent-composer__attach">
                 <ComposerAttachmentPicker
@@ -477,8 +476,8 @@ export function Composer({
               </span>
             )}
             {settings?.(statusSlot, registerBeforeSend)}
-            {steering && onSteeringModeChange !== undefined ? (
-              <SteeringModePicker value={steeringMode} onChange={onSteeringModeChange} />
+            {showPicker ? (
+              <SteeringModePicker value={steering} onChange={onSteeringModeChange} />
             ) : null}
             {!running || (messageContent !== '' && queueWhileRunning) ? (
               <div className="agent-composer__actions">
@@ -491,14 +490,13 @@ export function Composer({
                   title={sendLabel}
                   disabled={
                     !usable ||
-                    (running && !queueWhileRunning) ||
+                    controlsBlocked ||
                     sendBlocked ||
                     submitting ||
                     starting ||
                     (inputBlocked && !canPrepareFirstSend) ||
                     messageContent === '' ||
-                    attachments.blocked ||
-                    (running && steeringMode === 'interrupt' && controlsUnavailable)
+                    attachments.blocked
                   }
                   aria-describedby={hasNotice ? noticeId : undefined}
                 />
