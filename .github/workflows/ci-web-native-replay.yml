@@ -1,0 +1,43 @@
+name: "Web native replay qualification"
+on:
+  pull_request:
+    branches: [develop]
+    paths:
+      - ".github/workflows/ci-web-native-replay.yml"
+      - "web/scripts/ci-native-replay.sh"
+      - "web/e2e/operation-output.config.ts"
+      - "web/e2e/operation-output.check.ts"
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  native-replay:
+    name: "Web native operation replay"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: "24.15.0"
+          package-manager-cache: false
+      - name: "Prepare compiled preview and pinned Chromium"
+        working-directory: web
+        env:
+          NODE_OPTIONS: "--max-old-space-size=4608"
+          CHRONO_BUILD_SHA: "${{ github.sha }}"
+        run: |
+          npm ci
+          npm run build
+          node ../.github/scripts/install-contract-browser.mjs
+      - name: "Compile the candidate bridge and replay producer"
+        working-directory: api
+        timeout-minutes: 40
+        run: |
+          cargo build --locked -p cma-codex-acp
+          cargo test --locked -p layer1-public --lib --no-run
+      - name: "Run native, public and browser replay"
+        timeout-minutes: 10
+        run: bash web/scripts/ci-native-replay.sh

@@ -5,9 +5,13 @@ on:
     paths:
       - "web/**"
       - "api/crates/layer1-public/tests/fixtures/public-contract/**"
-      - ".github/scripts/install-contract-browser.mjs"
       - ".github/workflows/ci-web-screenshots.yml"
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      compare-only:
+        description: "Compare against reviewed baselines"
+        type: boolean
+        default: true
   workflow_call:
     inputs:
       compare-only:
@@ -21,8 +25,12 @@ concurrency:
   cancel-in-progress: true
 jobs:
   screenshot-regression:
-    name: "Screenshot regression"
-    runs-on: "ubuntu-latest"
+    name: "Screenshot regression (${{ matrix.width }}px)"
+    strategy:
+      fail-fast: false
+      matrix:
+        width: [390, 1600]
+    runs-on: "ubuntu-26.04"
     timeout-minutes: 15
     defaults:
       run:
@@ -37,37 +45,37 @@ jobs:
           package-manager-cache: false
       - name: "Install locked dependencies"
         run: "npm ci"
-      - name: "Install pinned Chromium"
-        run: "node ../.github/scripts/install-contract-browser.mjs"
+      - name: "Install and identify pinned Linux x64 Chrome"
+        shell: bash
+        run: |
+          test "$(uname -m)" = x86_64
+          version=158.0.8127.88
+          archive="$RUNNER_TEMP/chrome-linux64.zip"
+          curl --fail --silent --show-error --retry 3 --max-time 180 \
+            -o "$archive" "https://storage.googleapis.com/chrome-for-testing-public/$version/linux64/chrome-linux64.zip"
+          printf '%s  %s\n' 59e3b43f8b3aaa292238fbdcfb36a93127debd53e212510dcdc2cc8812b4b57e "$archive" | sha256sum --check
+          unzip -q "$archive" -d "$RUNNER_TEMP"
+          browser="$RUNNER_TEMP/chrome-linux64/chrome"
+          test "$("$browser" --version)" = "Google Chrome for Testing $version"
+          printf 'CMA_E2E_BROWSER_PATH=%s\n' "$browser" >> "$GITHUB_ENV"
+          {
+            printf 'Runner image: %s %s\n' "${ImageOS:?}" "${ImageVersion:?}"
+            "$browser" --version
+            node node_modules/playwright/cli.js --version
+            fc-list -f '%{file}\n' | sort -u | xargs -d '\n' sha256sum
+          } > "$RUNNER_TEMP/screenshot-renderer.txt"
       - name: "Compare fixture screenshots"
         if: "github.event_name != 'workflow_dispatch' || inputs.compare-only"
-        env:
-          SNAPSHOT_MODE: "${{ github.event_name == 'pull_request' && 'missing' || 'none' }}"
         run: >-
           node node_modules/playwright/cli.js test
-          --config e2e/screenshot-regression.config.ts --update-snapshots="$SNAPSHOT_MODE"
-      - name: "Collect new baselines for review"
-        # Playwright writes missing snapshots and fails until they are committed.
-        if: "!cancelled() && github.event_name == 'pull_request'"
-        id: "new-baselines"
-        shell: "bash"
-        run: |
-          candidates="$RUNNER_TEMP/screenshot-baselines"
-          mkdir -p "$candidates"
-          git ls-files --others --exclude-standard -z -- \
-            ':(glob)e2e/screenshot-baselines/**/*.png' ':(glob)e2e/screenshot-baselines/**/*.axe.json' |
-            while IFS= read -r -d '' image; do
-              cp --parents -- "$image" "$candidates"
-            done
-          if [[ -d "$candidates/e2e/screenshot-baselines" ]]; then
-            printf 'available=true\n' >> "$GITHUB_OUTPUT"
-          fi
-      - name: "Upload new baselines for review"
-        if: "!cancelled() && steps.new-baselines.outputs.available == 'true'"
+          --config e2e/screenshot-regression.config.ts --update-snapshots=none
+          --project='${{ matrix.width }}-light' --project='${{ matrix.width }}-dark'
+      - name: "Upload screenshot renderer identity"
+        if: "!cancelled()"
         uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
         with:
-          name: "screenshot-baselines-${{ github.sha }}"
-          path: "${{ runner.temp }}/screenshot-baselines/e2e/screenshot-baselines/"
+          name: "screenshot-renderer-${{ matrix.width }}-${{ github.run_attempt }}"
+          path: "${{ runner.temp }}/screenshot-renderer.txt"
           if-no-files-found: "error"
           retention-days: 7
       - name: "Generate baseline candidates"
@@ -75,11 +83,12 @@ jobs:
         run: >-
           node node_modules/playwright/cli.js test
           --config e2e/screenshot-regression.config.ts --update-snapshots=all
+          --project='${{ matrix.width }}-light' --project='${{ matrix.width }}-dark'
       - name: "Upload baseline candidates for review"
         if: "github.event_name == 'workflow_dispatch' && !inputs.compare-only && success()"
         uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
         with:
-          name: "screenshot-baselines-${{ github.sha }}"
+          name: "screenshot-baselines-${{ matrix.width }}-${{ github.sha }}"
           path: |
             web/e2e/screenshot-baselines/**/*.png
             web/e2e/screenshot-baselines/**/*.axe.json
@@ -89,7 +98,7 @@ jobs:
         if: "failure()"
         uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
         with:
-          name: "screenshot-failures-${{ github.sha }}"
+          name: "screenshot-failures-${{ matrix.width }}-${{ github.sha }}"
           path: "web/e2e/test-results/screenshot-regression/**/*.png"
           if-no-files-found: "ignore"
           retention-days: 7
@@ -97,7 +106,7 @@ jobs:
         if: "!cancelled()"
         uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
         with:
-          name: "screenshot-axe-results-${{ github.sha }}"
+          name: "screenshot-axe-results-${{ matrix.width }}-${{ github.sha }}"
           path: "web/e2e/test-results/screenshot-regression/**/*.axe.json"
           if-no-files-found: "ignore"
           retention-days: 7

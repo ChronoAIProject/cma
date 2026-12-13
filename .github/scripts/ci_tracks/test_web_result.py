@@ -28,27 +28,49 @@ class WebResultTests(unittest.TestCase):
     def test_all_job_successes_pass(self):
         self.assertIsNone(web_result.check(needs()))
 
-    def test_skipped_cancelled_or_failed_children_fail(self):
-        for result in ("skipped", "cancelled", "failure", "", "SUCCESS"):
-            with self.subTest(result=result):
-                self.assertIn("web-conversation", web_result.check(needs(web_conversation=result)))
-                self.assertIn("web-screenshots", web_result.check(needs(web_screenshots=result)))
-                self.assertIn("web-units", web_result.check(needs(web_units=result)))
-                self.assertIn("web-critical-coverage", web_result.check(needs(web_critical_coverage=result)))
+    def test_every_required_child_must_succeed(self):
+        for job in web_result.JOBS:
+            for result in ("skipped", "cancelled", "failure", "timed_out", "", "SUCCESS"):
+                with self.subTest(job=job, result=result):
+                    self.assertIn(job, web_result.check(needs(**{job: result})))
+            with self.subTest(job=job, result="missing"):
+                self.assertIsNotNone(web_result.check(needs(**{job: None})))
 
-    def test_absent_extra_or_malformed_needs_fail(self):
-        self.assertIsNotNone(web_result.check(needs(web_design=None)))
-        self.assertIsNotNone(web_result.check(needs(web_units=None)))
-        self.assertIsNotNone(web_result.check(needs(web_critical_coverage=None)))
-        self.assertIsNotNone(web_result.check(needs(web_screenshots=None)))
+    def test_extra_or_malformed_needs_fail(self):
         self.assertIsNotNone(web_result.check(dict(needs(), extra={"result": "success"})))
         for value in (None, [], "success", {"web": "success"}):
             with self.subTest(value=value):
                 self.assertIsNotNone(web_result.check(value))
 
+    def test_web_matrices_fail_closed_on_missing_or_incomplete_work(self):
+        jobs = [
+            {"name": f"Web checks / {name}", "run_id": 123, "run_attempt": 1,
+             "status": "completed", "conclusion": "success",
+             "steps": [{"name": step, "conclusion": "success"}]}
+            for name, step in web_result.MATRIX_JOBS.items()
+        ]
+        web_result.require_matrices([{"jobs": jobs}], 123, 1)
+        for index, job in enumerate(jobs):
+            with self.subTest(job=job["name"], result="missing"):
+                remaining = jobs[:index] + jobs[index + 1:]
+                with self.assertRaisesRegex(ValueError, "Missing Web matrix job"):
+                    web_result.require_matrices([{"jobs": remaining}], 123, 1)
+            for outcome in ("failure", "timed_out", "cancelled", "skipped", None):
+                with self.subTest(job=job["name"], result=outcome):
+                    rerun = dict(job, run_attempt=2, conclusion=outcome)
+                    with self.assertRaisesRegex(ValueError, "did not succeed"):
+                        web_result.require_matrices([{"jobs": [rerun]}, {"jobs": jobs}], 123, 2)
+            step = job["steps"][0]
+            for steps in ([], [dict(step, conclusion="skipped")], [step, step]):
+                with self.subTest(job=job["name"], steps=steps):
+                    rerun = dict(job, run_attempt=2, steps=steps)
+                    with self.assertRaisesRegex(ValueError, "Required work did not succeed"):
+                        web_result.require_matrices([{"jobs": [rerun]}, {"jobs": jobs}], 123, 2)
+        web_result.require_matrices([{"jobs": jobs}], 123, 2)
+
     def test_entrypoint_exit_codes_and_diagnostics(self):
         cases = (
-            ("success", json.dumps(needs()), 0, "PASS web result: all 8 Web jobs succeeded"),
+            ("success", json.dumps(needs()), 0, f"PASS web result: all {len(web_result.JOBS)} Web jobs succeeded"),
             ("missing job", json.dumps(needs(web=None)), 1, "Web result must need exactly"),
             ("invalid JSON", "not json", 1, "Web result must need exactly"),
             ("failed job", json.dumps(needs(web="failure")), 1, "Web jobs did not succeed: web"),
@@ -59,7 +81,8 @@ class WebResultTests(unittest.TestCase):
                 with (patch.dict(os.environ, {"NEEDS": payload, "RUNNER_TEMP": "/reports",
                                               "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "1",
                                               "GITHUB_SHA": "revision"}),
-                      patch.object(web_result, "read_json"), patch.object(web_result, "report_attempts"),
+                      patch.object(web_result, "read_json"), patch.object(web_result, "require_matrices"),
+                      patch.object(web_result, "report_attempts"),
                       patch.object(web_result, "require_reports", return_value=4), redirect_stdout(output)):
                     self.assertEqual(web_result.main(), exit_code)
                 diagnostic = output.getvalue()
@@ -77,7 +100,7 @@ class WebReportTests(unittest.TestCase):
         self.temp = Path(directory.name)
         self.folder = self.temp / "web-unit-reports"
         self.folder.mkdir()
-        self.jobs = [self.job(name) for name in REPORT_JOBS]
+        self.jobs = [self.job(name) for name in (*REPORT_JOBS, *web_result.MATRIX_JOBS)]
         self.root = self.folder / "workspace" / "web"
         self.files = [self.root / f"file{i}.test.ts" for i in range(1, 5)]
         self.coverage_folder = self.receipt("coverage", self.files[0])
@@ -95,8 +118,10 @@ class WebReportTests(unittest.TestCase):
         path.write_text(json.dumps(value), encoding="utf-8")
 
     def job(self, name, attempt=1, conclusion="success"):
+        step = web_result.MATRIX_JOBS.get(name)
         return {"name": f"Web checks / {name}", "run_id": 123, "run_attempt": attempt,
-                "status": "completed", "conclusion": conclusion}
+                "status": "completed", "conclusion": conclusion,
+                "steps": [{"name": step, "conclusion": conclusion}] if step else []}
 
     def receipt(self, name, file, attempt=1):
         folder = self.folder / f"web-unit-report-{attempt}-{name}"
@@ -148,7 +173,7 @@ class WebReportTests(unittest.TestCase):
                 self.jobs.remove(rerun)
 
     def test_missing_job_is_rejected_even_with_a_report(self):
-        self.jobs.pop()
+        self.jobs.remove(self.job("Web critical coverage"))
         with self.assertRaisesRegex(ValueError, "Web critical coverage did not succeed"):
             self.check()
 

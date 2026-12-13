@@ -41,10 +41,8 @@ jobs:
         run: "npm ci"
       -
         name: "Production build"
-        env:
-          CHRONO_BUILD_SHA: "${{ github.sha }}"
-          CHRONO_BUILD_ARTIFACT: "promotable"
-        run: "CHRONO_BUILD=\"git-${GITHUB_SHA:0:12}\" npm run build"
+        uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"
+        with: {name: "web-preview-default", path: "web/dist"}
       -
         name: "Typecheck every harness entry point"
         working-directory: "web"

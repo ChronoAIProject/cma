@@ -1,0 +1,91 @@
+name: "Web browser regression shards"
+on:
+  workflow_call: {}
+permissions:
+  contents: read
+jobs:
+  checks:
+    name: "${{ matrix.shard }}"
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - shard: html-chromium
+            config: html-preview
+            profile: html
+            project: chromium
+          - shard: html-webkit
+            config: html-preview
+            profile: html
+            browser: webkit
+            project: webkit
+          - shard: outbound
+            config: channel-outbound
+            profile: outbound
+            server: preview
+            port: 4348
+          - shard: deliverable-preview
+            config: deliverable-preview
+            server: preview
+            port: 4536
+          - shard: event-worker-profile
+            config: event-worker-profile
+            profile: source
+          - shard: profile-authoring
+            config: profile-authoring
+            profile: source
+            server: dev:fixtures
+            port: 4342
+          - shard: answer-deliverables
+            config: answer-deliverables
+            server: preview
+            port: 4537
+          - shard: opening-chromium
+            config: agent-open
+            profile: opening
+            server: preview
+            port: 4377
+            project: chromium
+          - shard: opening-firefox
+            config: agent-open
+            profile: opening
+            server: preview
+            port: 4377
+            browser: firefox
+            project: firefox
+          - shard: opening-webkit
+            config: agent-open
+            profile: opening
+            server: preview
+            port: 4377
+            browser: webkit
+            project: webkit
+    uses: "./.github/workflows/ci-web-browser.yml"
+    with:
+      shard: "${{ matrix.shard }}"
+      config: "${{ matrix.config }}"
+      browser: "${{ matrix.browser || 'chromium' }}"
+      project: "${{ matrix.project || '' }}"
+      profile: "${{ matrix.profile || 'default' }}"
+      server: "${{ matrix.server || '' }}"
+      port: ${{ matrix.port || 0 }}
+      specs: "${{ matrix.specs || '' }}"
+  performance:
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        browser: [chromium, firefox, webkit]
+        slice: [readiness, composer, other]
+    uses: "./.github/workflows/ci-web-browser.yml"
+    with:
+      shard: "performance-${{ matrix.browser }}-${{ matrix.slice }}"
+      config: ui-performance
+      browser: "${{ matrix.browser }}"
+      project: "${{ matrix.browser }}"
+      server: preview
+      port: 4367
+      specs: ui-performance,agent-polling,agent-requests
+      focus: "${{ matrix.slice }}"
+      instances: ${{ matrix.slice != 'other' && 2 || 0 }}

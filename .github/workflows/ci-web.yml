@@ -4,11 +4,6 @@ on:
 permissions:
   contents: "read"
   actions: "read"
-# Each job prepares its own checkout and dependencies. Jobs that run browser
-# contracts also repeat the production build and the pinned browser install
-# they consume; every other step runs exactly once, in exactly one job. The
-# caller's `web` result fails when any job fails, so `CI / Web` still gates on
-# all of them.
 jobs:
   web:
     name: "Web checks"
@@ -138,11 +133,24 @@ jobs:
           path: "${{ runner.temp }}/web-unit-report/"
           if-no-files-found: "error"
           retention-days: 7
+  web-preview:
+    name: "Web preview builds"
+    uses: "./.github/workflows/ci-web-preview.yml"
+  web-regressions:
+    name: "Web browser regression shards"
+    needs: ["web-preview"]
+    uses: "./.github/workflows/ci-web-regressions.yml"
+  web-polling:
+    name: "Web hierarchy polling"
+    needs: ["web-preview"]
+    uses: "./.github/workflows/ci-web-polling.yml"
   web-journeys:
     name: "Web browser: harness and journeys"
+    needs: ["web-preview"]
     uses: "./.github/workflows/ci-web-journeys.yml"
   web-lifecycle:
     name: "Web browser: lifecycle and recovery"
+    needs: ["web-preview"]
     runs-on: "ubuntu-latest"
     defaults: *web_defaults
     steps:
@@ -151,12 +159,10 @@ jobs:
       - *web_locate_npm_cache
       - *web_restore_npm_cache
       - *web_install
-      - &web_production_build
+      -
         name: "Production build"
-        env:
-          CHRONO_BUILD_SHA: "${{ github.sha }}"
-          CHRONO_BUILD_ARTIFACT: "promotable"
-        run: "CHRONO_BUILD=\"git-${GITHUB_SHA:0:12}\" npm run build"
+        uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"
+        with: {name: "web-preview-default", path: "web/dist"}
       - &web_install_browser
         name: "Install pinned local browser"
         id: browser_install
@@ -261,6 +267,7 @@ jobs:
     timeout-minutes: 60
   web-design:
     name: "Web browser: design, shell and auth"
+    needs: ["web-preview"]
     runs-on: "ubuntu-latest"
     defaults: *web_defaults
     steps:
@@ -269,7 +276,10 @@ jobs:
       - *web_locate_npm_cache
       - *web_restore_npm_cache
       - *web_install
-      - *web_production_build
+      -
+        name: "Production build"
+        uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"
+        with: {name: "web-preview-default", path: "web/dist"}
       - *web_install_browser
       -
         name: "Local identity refresh recovery contracts"
@@ -367,6 +377,7 @@ jobs:
     timeout-minutes: 60
   web-conversation:
     name: "Web browser: conversation and usage"
+    needs: ["web-preview"]
     # The locked Playwright Firefox build supports Ubuntu 24.04.
     runs-on: "ubuntu-24.04"
     defaults: *web_defaults
@@ -378,10 +389,8 @@ jobs:
       - *web_install
       -
         name: "Production build"
-        env:
-          CHRONO_BUILD_SHA: "${{ github.sha }}"
-          CHRONO_BUILD_ARTIFACT: "promotable"
-        run: "CHRONO_BUILD=\"git-${GITHUB_SHA:0:12}\" npm run build"
+        uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"
+        with: {name: "web-preview-default", path: "web/dist"}
       - *web_install_browser
       -
         name: "Local Agent v2 contracts (1/2)"
@@ -468,15 +477,8 @@ jobs:
   web-result:
     name: "Web result"
     if: "always()"
-    needs:
-      - "web"
-      - "web-units"
-      - "web-critical-coverage"
-      - "web-journeys"
-      - "web-lifecycle"
-      - "web-design"
-      - "web-conversation"
-      - "web-screenshots"
+    needs: [web, web-units, web-critical-coverage, web-journeys, web-lifecycle,
+            web-design, web-conversation, web-screenshots, web-preview, web-regressions, web-polling]
     runs-on: "ubuntu-latest"
     timeout-minutes: 5
     steps:

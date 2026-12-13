@@ -144,6 +144,11 @@ jobs:
     uses: "./.github/workflows/ci-images.yml"
     with:
       components: "[\"cmaeg\"]"
+  web:
+    name: "Web checks"
+    needs: ["changes"]
+    if: "needs.changes.outputs.web == 'true'"
+    uses: "./.github/workflows/ci-web.yml"
   web-images:
     name: "WEB images"
     needs:
@@ -227,6 +232,7 @@ jobs:
     name: "CI / Web"
     needs:
       - "changes"
+      - "web"
       - "web-images"
     if: "always() && ((github.event_name != 'schedule' && github.event_name != 'workflow_dispatch') || github.ref == 'refs/heads/develop')"
     runs-on: "ubuntu-latest"
