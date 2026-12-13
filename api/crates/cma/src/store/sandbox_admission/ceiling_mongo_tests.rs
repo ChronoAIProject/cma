@@ -1,4 +1,5 @@
 //! Operator ceilings share the retained-home transaction fence.
+use super::owner_replicas::routed_store;
 use super::*;
 use crate::store::sandbox_mongo::DOCUMENT_SCHEMA_VERSION;
 use layer2_core::admission::{AdmissionCeilings, ExistingReserve};
@@ -38,7 +39,7 @@ pub(super) async fn configure(store: &MongoSandboxStore, ceilings: AdmissionCeil
 async fn fifty_one_hundred_and_two_hundred_owners_cannot_overshoot_the_last_home() {
     for n in [50, 100, 200] {
         let (client, name) = database("home_boundary").await;
-        let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+        let store = routed_store(&client, &name).await;
         store.admit_sandbox(fresh(n)).await.unwrap();
         configure(
             &store,
@@ -48,7 +49,7 @@ async fn fifty_one_hundred_and_two_hundred_owners_cannot_overshoot_the_last_home
             },
         )
         .await;
-        let other = MongoSandboxStore::open(&client, &name).await.unwrap();
+        let other = routed_store(&client, &name).await;
         let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(n));
         let results = futures_util::future::join_all((0..n).map(|index| {
             let store = if index % 2 == 0 {
@@ -81,6 +82,40 @@ async fn fifty_one_hundred_and_two_hundred_owners_cannot_overshoot_the_last_home
         );
         client.database(&name).drop().await.unwrap();
     }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn missing_placement_does_not_consume_the_last_home() {
+    let (client, name) = database("missing_placement").await;
+    let owner = routed_store(&client, &name).await;
+    configure(
+        &owner,
+        AdmissionCeilings {
+            retained_homes: Some(1),
+            ..Default::default()
+        },
+    )
+    .await;
+    let unplaced = MongoSandboxStore::open(&client, &name).await.unwrap();
+    assert_eq!(
+        unplaced.admit_sandbox(fresh(0)).await.unwrap_err(),
+        SandboxStoreError::Unavailable("Sandbox create placement is unavailable".into())
+    );
+    assert_eq!(owner.sandboxes.count_documents(doc! {}).await.unwrap(), 0);
+    assert_eq!(
+        owner.sandbox_events.count_documents(doc! {}).await.unwrap(),
+        0
+    );
+    assert!(matches!(
+        owner.admit_sandbox(fresh(1)).await.unwrap(),
+        SandboxAdmissionResult::Created(_)
+    ));
+    assert_eq!(
+        owner.admit_sandbox(fresh(2)).await.unwrap_err(),
+        SandboxStoreError::GlobalCapacityReached
+    );
+    client.database(&name).drop().await.unwrap();
 }
 
 #[tokio::test]
