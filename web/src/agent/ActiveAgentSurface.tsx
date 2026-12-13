@@ -79,7 +79,7 @@ export function ActiveAgentSurface({
   actionsBusy = false,
   onAgentAction,
 }: AgentSurfaceProps & { readonly lifecycleFeedback?: ReactNode }) {
-  const [steeringMode, setSteeringMode] = useState<SteeringMode>('queue');
+  const [selectedMode, setSteeringMode] = useState<SteeringMode>('queue');
   const surfaceRef = useComposerViewport();
   const state: AgentResourceState =
     controller.state.status === 'ready' && controller.state.detail.id !== agentId
@@ -173,6 +173,10 @@ export function ActiveAgentSurface({
   const title = agentDisplayTitle(detail);
   const { activeRunId, activeRunStartedAt, latestTurnId } = conversation;
   const running = activeRunId !== undefined;
+  // A plain Stop receipt already owns cancellation for this turn. Its terminal
+  // event may arrive later, but a follow-up needs only the ordinary input POST.
+  const stopAccepted = controller.stopRequest === 'stopping' && !!controller.stopPresentation;
+  const steeringMode = running && !stopAccepted ? selectedMode : 'send';
   const stopping =
     (controller.pending === 'interrupt' && !controller.stopRetryElsewhere) ||
     controller.stopRequest === 'stopping';
@@ -190,7 +194,6 @@ export function ActiveAgentSurface({
     agentId,
     viewerId,
     readOnly,
-    running,
     steeringMode,
     v2: state.v2,
   });
