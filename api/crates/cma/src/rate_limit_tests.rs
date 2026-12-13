@@ -21,6 +21,9 @@ use super::*;
 #[path = "rate_limit_relay_tests.rs"]
 mod relay_tests;
 
+#[path = "rate_limit/authenticated_route_tests.rs"]
+mod authenticated_route_tests;
+
 #[derive(Default)]
 struct NoopActivity;
 
