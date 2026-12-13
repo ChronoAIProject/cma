@@ -378,11 +378,7 @@ async fn writer_caller_reserved_command_naturally_adopts_then_publishes_and_sett
         .await
         .unwrap()
         .with_segment_adoption_enabled(true);
-    let ready = super::super::worker_discovery::finish_legacy_connection(
-        &store,
-        super::super::retained_assessment::ready_source(&store, "caller_command").await,
-    )
-    .await;
+    let ready = super::super::retained_assessment::ready_source(&store, "caller_command").await;
     for (_, index) in agent_log_active_proofs::inspect(&database).await.unwrap() {
         agent_log_active_proofs::create(&database, index)
             .await

@@ -34,7 +34,7 @@ pub(in crate::store) fn live_request(
 
 /// Reproduce an older publisher committing its real output while leaving the
 /// pre-publication command and lane for the next worker to reconcile.
-pub(super) async fn with_legacy_command_rows(
+pub(in crate::store::sandbox_mongo_integration_tests) async fn with_legacy_command_rows(
     store: &MongoSandboxStore,
     id: &AgentCommandId,
     publish: impl std::future::Future<Output = ()>,

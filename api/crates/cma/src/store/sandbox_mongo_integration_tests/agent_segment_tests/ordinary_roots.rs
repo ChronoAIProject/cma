@@ -1,6 +1,6 @@
 //! Real adoption, due discovery, worker claim/publication and admission roots.
 use super::retained_assessment::{adopted_starting_fixture, fixture};
-use super::worker_discovery::{finish_legacy_connection, publish_adopted_startup};
+use super::worker_discovery::publish_adopted_startup;
 use super::*;
 use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
 use layer2_core::sandbox::agent_io::{
@@ -77,8 +77,7 @@ async fn adopted_discovery_claim_publication_and_command_admission_keep_v2() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn adopted_admission_abort_and_foreign_proof_leave_no_effects() {
-    let (client, name, store, agent) = fixture("ordinary_v2_abort").await;
-    let ready = finish_legacy_connection(&store, agent).await;
+    let (client, name, store, ready) = fixture("ordinary_v2_abort").await;
     let parent = store.get_sandbox(&ready.sandbox_id).await.unwrap().unwrap();
     let request = super::super::command_ledger_tests::request(&ready, &parent, "ordinary-v2-abort");
     let before = store

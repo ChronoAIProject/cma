@@ -219,7 +219,7 @@ async fn campaign(admin: &Client, name: &str) {
                     let (agent, admitted) =
                         begin_working(&store, adopted(&store, round).await).await;
                     let id = &admitted.receipt.envelope.command_id;
-                    finish(&store, &agent, chunks).await;
+                    with_legacy_command_rows(&store, id, finish(&store, &agent, chunks)).await;
                     let started = Instant::now();
                     let original = command_row(&store, id).await;
                     let before = evidence(&store, &agent).await;
