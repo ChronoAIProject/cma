@@ -1,3 +1,4 @@
+use super::super::conversation_json::json;
 use super::*;
 use axum::extract::{Path, Query};
 use layer2_core::document_artifacts as core;
@@ -25,9 +26,9 @@ pub(crate) async fn list(
     State(service): State<Arc<DocumentService>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     query: Result<Query<core::DocumentQuery>, axum::extract::rejection::QueryRejection>,
-) -> Result<Json<core::DocumentPage<core::DocumentView>>, DocumentProblem> {
+) -> Result<Response, DocumentProblem> {
     let Query(query) = query.map_err(|_| DocumentProblem(DocumentError::Invalid))?;
-    Ok(Json(service.list(&caller, &query).await?))
+    Ok(json(service.list(&caller, &query).await?))
 }
 #[utoipa::path(get,path="/api/v1/documents/{id}",tag="documents",params(("id"=String,Path),("X-CMA-Document-Share-Token"=Option<String>,Header)),responses((status=200,body=DocumentView),(status=400,description="Invalid document request, JSON or idempotency key",body=super::super::ProblemDocument,content_type="application/problem+json"),(status=401,description="Authenticated subject required",body=super::super::ProblemDocument,content_type="application/problem+json"),(status=404,description="Document unavailable to this caller",body=super::super::ProblemDocument,content_type="application/problem+json"),(status=503,description="Document storage unavailable",body=super::super::ProblemDocument,content_type="application/problem+json")))]
 pub(crate) async fn read(
@@ -62,7 +63,7 @@ pub(crate) async fn revisions(
     Path(id): Path<String>,
     headers: HeaderMap,
     query: Result<Query<PageParams>, axum::extract::rejection::QueryRejection>,
-) -> Result<Json<core::DocumentPage<core::DocumentRevision>>, DocumentProblem> {
+) -> Result<Response, DocumentProblem> {
     let Query(query) = query.map_err(|_| DocumentProblem(DocumentError::Invalid))?;
     let after = query
         .cursor
@@ -73,7 +74,7 @@ pub(crate) async fn revisions(
         })
         .transpose()?
         .unwrap_or(0);
-    Ok(Json(
+    Ok(json(
         service
             .revisions(
                 &caller,
@@ -90,8 +91,8 @@ pub(crate) async fn shares(
     State(service): State<Arc<DocumentService>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path(id): Path<String>,
-) -> Result<Json<Vec<core::DocumentShareView>>, DocumentProblem> {
-    Ok(Json(service.shares(&caller, &id).await?))
+) -> Result<Response, DocumentProblem> {
+    Ok(json(service.shares(&caller, &id).await?))
 }
 /// Resolve an exact subject first. Other searches return a bounded list of matches.
 #[utoipa::path(
@@ -113,9 +114,9 @@ pub(crate) async fn share_recipients(
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path(id): Path<String>,
     query: Result<Query<RecipientQuery>, axum::extract::rejection::QueryRejection>,
-) -> Result<Json<Vec<core::DocumentShareRecipient>>, DocumentProblem> {
+) -> Result<Response, DocumentProblem> {
     let Query(query) = query.map_err(|_| DocumentProblem(DocumentError::Invalid))?;
-    Ok(Json(
+    Ok(json(
         service.share_recipients(&caller, &id, &query.q).await?,
     ))
 }
@@ -124,8 +125,8 @@ pub(crate) async fn links(
     State(service): State<Arc<DocumentService>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path(id): Path<String>,
-) -> Result<Json<Vec<core::DocumentLink>>, DocumentProblem> {
-    Ok(Json(service.links(&caller, &id).await?))
+) -> Result<Response, DocumentProblem> {
+    Ok(json(service.links(&caller, &id).await?))
 }
 #[utoipa::path(get,path="/api/v1/documents/{id}/comments",tag="documents",params(("id"=String,Path),("limit"=Option<u16>,Query),("cursor"=Option<String>,Query),("X-CMA-Document-Share-Token"=Option<String>,Header)),responses((status=200,body=DocumentCommentPage),(status=400,description="Invalid document request, JSON or idempotency key",body=super::super::ProblemDocument,content_type="application/problem+json"),(status=401,description="Authenticated subject required",body=super::super::ProblemDocument,content_type="application/problem+json"),(status=404,description="Document unavailable to this caller",body=super::super::ProblemDocument,content_type="application/problem+json"),(status=503,description="Document storage unavailable",body=super::super::ProblemDocument,content_type="application/problem+json")))]
 pub(crate) async fn comments(
@@ -134,9 +135,9 @@ pub(crate) async fn comments(
     Path(id): Path<String>,
     headers: HeaderMap,
     query: Result<Query<PageParams>, axum::extract::rejection::QueryRejection>,
-) -> Result<Json<core::DocumentPage<core::DocumentComment>>, DocumentProblem> {
+) -> Result<Response, DocumentProblem> {
     let Query(query) = query.map_err(|_| DocumentProblem(DocumentError::Invalid))?;
-    Ok(Json(
+    Ok(json(
         service
             .comments(
                 &caller,

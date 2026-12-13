@@ -83,7 +83,8 @@ mod agent_original_request;
 #[cfg(test)]
 mod agent_provenance_inventory_tests;
 mod agent_reads;
-pub use agent_reads::conversation_json::ConversationBytes;
+mod conversation_json;
+pub use conversation_json::ConversationBytes;
 mod agent_reply_preview;
 pub(crate) mod agent_retained_output;
 mod agent_shared_shapes;

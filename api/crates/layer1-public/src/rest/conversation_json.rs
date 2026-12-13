@@ -22,7 +22,7 @@ pub(super) fn json(value: impl Serialize + Send + 'static) -> Response {
         length: 0,
     };
     if serde_json::to_writer(&mut output, &value).is_err() {
-        return super::super::HttpProblem::RequestBudgetUnavailable.into_response();
+        return super::HttpProblem::RequestBudgetUnavailable.into_response();
     }
     let length = output.length;
     let body = if length <= ConversationBytes::INLINE {

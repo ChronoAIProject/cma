@@ -193,36 +193,48 @@ async fn streams_and_retained_slices_cannot_exceed_the_conversation_budget() {
 
 #[tokio::test]
 async fn a_full_budget_or_oversized_json_never_polls_the_encoder() {
-    for size in [MIN_CONVERSATION_CHARGE + 1, RESPONSE_BYTES + 1] {
-        let mut budget = ReadBudget::new(true);
-        Arc::get_mut(&mut budget).unwrap().conversation_bytes =
-            Arc::new(Semaphore::new(MIN_CONVERSATION_CHARGE));
-        let router = protected(
-            Router::new().route(
-                TRANSCRIPT,
-                get(move || async move {
-                    let mut response =
-                        Response::new(Body::from_stream(stream::poll_fn::<
-                            Result<&'static str, Infallible>,
-                            _,
-                        >(|_| {
-                            panic!("encoder polled without response memory");
-                        })));
-                    response.extensions_mut().insert(ConversationBytes(size));
-                    response
-                }),
-            ),
-            budget.clone(),
-        );
-        let expected = if size > RESPONSE_BYTES {
-            StatusCode::SERVICE_UNAVAILABLE
-        } else {
-            StatusCode::TOO_MANY_REQUESTS
-        };
-        assert_eq!(request(&router, Method::GET, CHAT).await.status(), expected);
-        assert_eq!(
-            budget.conversation_bytes.available_permits(),
-            MIN_CONVERSATION_CHARGE
-        );
+    for (route, limit) in [
+        (TRANSCRIPT, RESPONSE_BYTES),
+        ("/api/v1/agents/{id}/files/tree", RESPONSE_BYTES),
+        ("/api/v1/agents/{id}/artifacts", METADATA_BYTES),
+        ("/api/v1/documents/{id}/comments", RESPONSE_BYTES),
+    ] {
+        for size in [MIN_CONVERSATION_CHARGE + 1, limit + 1] {
+            let mut budget = ReadBudget::new(true);
+            Arc::get_mut(&mut budget).unwrap().conversation_bytes =
+                Arc::new(Semaphore::new(MIN_CONVERSATION_CHARGE));
+            let router = protected(
+                Router::new().route(
+                    route,
+                    get(move || async move {
+                        let mut response =
+                            Response::new(Body::from_stream(stream::poll_fn::<
+                                Result<&'static str, Infallible>,
+                                _,
+                            >(|_| {
+                                panic!("encoder polled without response memory");
+                            })));
+                        response.extensions_mut().insert(ConversationBytes(size));
+                        response
+                    }),
+                ),
+                budget.clone(),
+            );
+            let expected = if size > limit {
+                StatusCode::SERVICE_UNAVAILABLE
+            } else {
+                StatusCode::TOO_MANY_REQUESTS
+            };
+            let url = route.replace("{id}", "a");
+            assert_eq!(
+                request(&router, Method::GET, &url).await.status(),
+                expected,
+                "{url}"
+            );
+            assert_eq!(
+                budget.conversation_bytes.available_permits(),
+                MIN_CONVERSATION_CHARGE
+            );
+        }
     }
 }

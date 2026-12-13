@@ -270,7 +270,7 @@ async fn list(
     resource: Option<AuthenticatedResourceCaller>,
     Path(id): Path<String>,
     query: Result<Query<FileQuery>, axum::extract::rejection::QueryRejection>,
-) -> Result<Json<FileListView>, FileProblem> {
+) -> Result<Response, FileProblem> {
     let Query(query) = query.map_err(|_| FileProblem(AgentFileError::Invalid))?;
     let value = service
         .list(
@@ -281,7 +281,7 @@ async fn list(
             &query.path,
         )
         .await?;
-    Ok(Json(FileListView {
+    Ok(super::conversation_json::json(FileListView {
         path: value.path,
         entries: value
             .entries

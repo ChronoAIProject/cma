@@ -3,6 +3,7 @@ use super::agent_openapi_shapes::{
     AgentEventPageView, AgentEventView, AgentResourcesView, AgentTranscriptMessageView,
     AgentTranscriptRoleView, AgentTranscriptTurnView, AgentTranscriptView, AgentUsageView,
 };
+use super::conversation_json::json;
 use super::{agents::AgentRoutesState, instance_problem::InstanceProblem};
 use crate::{AuthenticatedCaller, AuthenticatedResourceCaller, DelegatedCredential};
 use axum::{
@@ -21,9 +22,6 @@ use layer2_core::{
     AgentId,
 };
 use serde::Deserialize;
-#[path = "conversation_json.rs"]
-pub(super) mod conversation_json;
-use conversation_json::json;
 const DEFAULT_EVENT_LIMIT: u16 = 200;
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
