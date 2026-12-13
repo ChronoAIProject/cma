@@ -279,7 +279,8 @@ async fn retained_attachment_survives_startup_hold() {
     let scope = &fixture.scope;
     let harness = &scope.harness;
     let target = Harness::target(&ready);
-    assert_eq!(fixture.reconcile().await.unwrap(), 1);
+    assert!(harness.registry.target_is_attached(&target));
+    assert_eq!(fixture.reconcile().await.unwrap(), 0);
     let owner = scope
         .coordinator
         .acquire_target(&AgentPlacementTarget {

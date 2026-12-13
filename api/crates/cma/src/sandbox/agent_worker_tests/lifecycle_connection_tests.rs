@@ -92,14 +92,16 @@ async fn persisted_connection_retry_waits_for_revive_or_rotation_publication() {
     ] {
         let (scope, receiver) = scoped_receiver().await;
         let fixture = RetainedConnectionFixture::from_scope(scope);
-        let ready = fixture.ready("retained-connection-publication").await;
+        let ready = fixture
+            .ready_without_local_route("retained-connection-publication")
+            .await;
         let harness = &fixture.scope.harness;
         let target = Harness::target(&ready);
         let fence = fixture.settled_fence(&ready.id).await;
         let operation =
             retain_transition(&fixture, &ready, status, kind, OpExecPhase::Executing).await;
         assert_eq!(fixture.reconcile().await.unwrap(), 0);
-        assert_eq!(receiver.count(ReceiverEffect::Attach), 0);
+        assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
         assert_eq!(harness.stored(&ready.id).await, ready);
         assert!(harness.registry.resolve(&target).is_none());
         publish_active(&fixture, &ready, &operation).await;
@@ -122,12 +124,14 @@ async fn reconciliation_does_not_publish_during_either_restore_execution_phase()
         for phase in [OpExecPhase::Executing, OpExecPhase::FencingRollback] {
             let (scope, receiver) = scoped_receiver().await;
             let fixture = RetainedConnectionFixture::from_scope(scope);
-            let ready = fixture.ready("restore-phase-recovery").await;
+            let ready = fixture
+                .ready_without_local_route("restore-phase-recovery")
+                .await;
             let harness = &fixture.scope.harness;
             let target = Harness::target(&ready);
             let lease = retain_transition(&fixture, &ready, status, kind, phase).await;
             assert_eq!(fixture.reconcile().await.unwrap(), 0);
-            assert_eq!(receiver.count(ReceiverEffect::Attach), 0);
+            assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
             assert!(harness.registry.resolve(&target).is_none());
             publish_active(&fixture, &ready, &lease).await;
             assert_eq!(fixture.reconcile().await.unwrap(), 1);
@@ -152,7 +156,9 @@ async fn restored_connection_does_not_admit_unrestored_or_foreign_identity() {
     ] {
         let (scope, receiver) = scoped_receiver().await;
         let fixture = RetainedConnectionFixture::from_scope(scope);
-        let ready = fixture.ready("invalid-retained-connection").await;
+        let ready = fixture
+            .ready_without_local_route("invalid-retained-connection")
+            .await;
         let harness = &fixture.scope.harness;
         let target = Harness::target(&ready);
         let original_fence = fixture.settled_fence(&ready.id).await;
@@ -209,7 +215,7 @@ async fn restored_connection_does_not_admit_unrestored_or_foreign_identity() {
             .unwrap();
         assert_eq!(result.matched_count, 1);
         assert_eq!(fixture.reconcile().await.unwrap(), 0, "{invalid}");
-        assert_eq!(receiver.count(ReceiverEffect::Attach), 0, "{invalid}");
+        assert_eq!(receiver.count(ReceiverEffect::Attach), 1, "{invalid}");
         assert!(harness.registry.resolve(&target).is_none(), "{invalid}");
         assert_eq!(fixture.settled_fence(&ready.id).await, original_fence);
         assert_eq!(receiver.count(ReceiverEffect::Open), 1);
@@ -227,7 +233,9 @@ async fn connection_recovery_still_waits_for_checkpoint_writer_resumption() {
     let (scope, receiver) = scoped_receiver_with_home(true).await;
     let fixture = RetainedConnectionFixture::from_scope(scope);
     let harness = &fixture.scope.harness;
-    let ready = fixture.ready("connection-during-retained-pause").await;
+    let ready = fixture
+        .ready_without_local_route("connection-during-retained-pause")
+        .await;
     let target = Harness::target(&ready);
     let settled_fence = fixture.settled_fence(&ready.id).await;
     let pausing = admit_fixture_pause(&harness.store, &ready).await;
@@ -237,7 +245,7 @@ async fn connection_recovery_still_waits_for_checkpoint_writer_resumption() {
     assert_eq!(operation.phase, OpExecPhase::Executing);
     let before = harness.stored(&ready.id).await;
     assert_eq!(fixture.reconcile().await.unwrap(), 0);
-    assert_eq!(receiver.count(ReceiverEffect::Attach), 0);
+    assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
     assert_eq!(receiver.count(ReceiverEffect::Open), 1);
     assert_eq!(fixture.settled_fence(&ready.id).await, settled_fence);
     assert_eq!(harness.stored(&ready.id).await, before);
