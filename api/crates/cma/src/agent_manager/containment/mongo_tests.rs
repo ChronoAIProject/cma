@@ -122,6 +122,10 @@ async fn actual_housekeeping_recovers_inactive_and_cooperative_retirements_witho
             .await
             .unwrap()
             .is_some());
+        if let Some(row) = removed_agent {
+            // Restore placement so acquisition exercises the pending receiver fence.
+            agents.insert_one(row).await.unwrap();
+        }
         assert!(manager
             .coordinator
             .acquire(&old_id)
@@ -146,10 +150,6 @@ async fn actual_housekeeping_recovers_inactive_and_cooperative_retirements_witho
         })
         .await
         .unwrap();
-        if let Some(row) = removed_agent {
-            // A new epoch requires the Agent's durable parent placement again.
-            agents.insert_one(row).await.unwrap();
-        }
         let next = tokio::time::timeout(Duration::from_secs(3), async {
             loop {
                 if let Some(next) = manager.coordinator.acquire(&old_id).await.unwrap() {
