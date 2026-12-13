@@ -193,9 +193,10 @@ async fn exercise_reader(reason: TurnStopReason, indexed: bool, shared: bool, en
     let reads = AgentReadService::new(reader, Arc::new(NoResources))
         .with_resource_access(access)
         .with_response_logs(Some(source.clone()));
-    let (reads, custody) = if shared {
-        let (reads, custody) = shared::observe(reads, &store, &agent, &client, &name).await;
-        (reads, Some(custody))
+    let mut serving = tokio::task::JoinSet::new();
+    let (reads, observer) = if shared {
+        let (reads, observer) = shared::observe(reads, &store, &mut serving, &client, &name).await;
+        (reads, Some(observer))
     } else {
         (reads, None)
     };
@@ -213,7 +214,9 @@ async fn exercise_reader(reason: TurnStopReason, indexed: bool, shared: bool, en
         "/api/v2/responses",
         Some(json!({"conversation":agent.id, "input":"question", "stream":true})),
     ));
-    let post = shared::route(custody.as_ref(), post).await.unwrap();
+    let post = shared::route(observer.as_ref(), &agent, post)
+        .await
+        .unwrap();
     assert_eq!(post.status(), StatusCode::OK);
     let response_id = post.headers()["x-cma-response-id"]
         .to_str()
@@ -465,10 +468,20 @@ async fn exercise_reader(reason: TurnStopReason, indexed: bool, shared: bool, en
                 .headers_mut()
                 .insert("last-event-id", first_delta_id.to_string().parse().unwrap());
         }
-        let reply = shared::route(custody.as_ref(), app.clone().oneshot(replay))
+        let reply = shared::route(observer.as_ref(), &agent, app.clone().oneshot(replay))
             .await
             .unwrap();
-        assert_eq!(reply.status(), StatusCode::OK);
+        if reply.status() != StatusCode::OK {
+            let status = reply.status();
+            let body = axum::body::to_bytes(reply.into_body(), 16 * 1024)
+                .await
+                .unwrap();
+            let error: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+            panic!(
+                "replay with Last-Event-ID header={header} returned {status}, code={}",
+                error["error"]["code"]
+            );
+        }
         let mut stream = reply.into_body().into_data_stream();
         let mut replay_frames = Vec::new();
         while let Some(bytes) = stream.next().await {
@@ -493,6 +506,11 @@ async fn exercise_reader(reason: TurnStopReason, indexed: bool, shared: bool, en
             .count(),
         1
     );
+    assert!(
+        serving.try_join_next().is_none(),
+        "observer heartbeat exited"
+    );
+    serving.shutdown().await;
     client.database(&name).drop().await.unwrap();
 }
 
