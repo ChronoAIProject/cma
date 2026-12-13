@@ -255,7 +255,8 @@ async fn public_protocol_fifo_and_retries_survive_mongo_service_and_worker_repla
     let client = Client::with_uri_str(&uri).await.unwrap();
     let fixture = Fixture::new(client).await;
     let database = fixture.database.clone();
-    let result = std::panic::AssertUnwindSafe(async {
+    let coordinator = fixture.coordinator.clone();
+    let run = async {
         let admitted = fixture.admit("mongo-public-agent", None).await;
         fixture.run_startup(&admitted.id).await;
         let agent = fixture.stored(&admitted.id).await;
@@ -265,6 +266,21 @@ async fn public_protocol_fifo_and_retries_survive_mongo_service_and_worker_repla
             .run(exercise(fixture.harness, agent, &database, &uri))
             .await
             .unwrap();
+    };
+    let result = std::panic::AssertUnwindSafe(async {
+        // Only the command worker is replaced. Its serving member still renews ownership.
+        tokio::select! {
+            () = run => (),
+            _ = async {
+                let mut tick = tokio::time::interval(Duration::from_millis(
+                    layer2_core::agent_ownership::HEARTBEAT_INTERVAL_MS,
+                ));
+                loop {
+                    tick.tick().await;
+                    coordinator.maintain().await.unwrap();
+                }
+            } => unreachable!("ownership maintenance runs alongside the command workers"),
+        }
     })
     .catch_unwind()
     .await;
