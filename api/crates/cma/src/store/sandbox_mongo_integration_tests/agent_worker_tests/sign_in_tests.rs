@@ -1,4 +1,4 @@
-use super::publication_tests::{ensure_startup_runtime, prepare_startup_ready};
+use super::publication_tests::prepare_startup_ready;
 use super::*;
 use crate::store::agent_worker_reconcile::reconcile_publication;
 use crate::store::agent_worker_transaction::PublicationReceipt;
@@ -13,7 +13,6 @@ async fn startup_sign_in_notice_and_completion_are_atomic_with_parent_state() {
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let mut claim = claim_startup_fixture(&store, "sign_in").await;
     let mut parent = claim.sandbox.clone();
-    ensure_startup_runtime(&store, &mut parent).await;
     let expected = parent.revision;
     parent.profile.content.model_access = ModelAccess::OwnCredentials;
     parent.credential.sign_in = SandboxSignInState::Complete;
