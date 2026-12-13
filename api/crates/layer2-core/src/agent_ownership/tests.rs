@@ -223,12 +223,21 @@ async fn agents_in_one_persisted_parent_acquire_from_the_same_member() {
             assert_eq!(authority.placement_target(), Some(&target));
             let forged = AgentPlacementTarget {
                 sandbox_id: SandboxId("other-parent".into()),
-                ..target
+                ..target.clone()
             };
             assert!(matches!(
                 owner.acquire_target(&forged).await,
                 Err(OwnershipError::Stale)
             ));
+            // A wake at a peer or a stale parent must not displace or poison
+            // the matching owner's next scheduled control.
+            assert!(peer.acquire_target(&target).await.unwrap().is_none());
+            let retained = owner.acquire_target(&target).await.unwrap().unwrap();
+            assert!(std::sync::Arc::ptr_eq(&retained, &authority));
+            assert_eq!(
+                retained.run(async { execution_owner() }).await.unwrap(),
+                Some(authority.token.clone())
+            );
         }
     }
 }
