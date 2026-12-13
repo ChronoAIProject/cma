@@ -7,7 +7,7 @@ use axum::{
     extract::{MatchedPath, Request, State},
     http::{Method, StatusCode},
     middleware::Next,
-    response::Response,
+    response::{IntoResponse, Response},
 };
 use layer1_public::{responses::v2::QueuedCancellationNeedsOwner, AuthenticatedSubject};
 use layer2_core::{
@@ -18,6 +18,22 @@ pub(crate) mod gateway;
 pub(crate) mod ingress;
 mod policy;
 pub(crate) mod queue;
+
+/// Bound only the read handler. The ingress audit still owns admission,
+/// verified identity binding and final disposition under generation custody.
+#[derive(Clone, Copy)]
+pub(crate) struct ReadDeadline(pub(crate) tokio::time::Instant);
+
+async fn dispatch(request: Request, next: Next) -> Response {
+    let Some(&ReadDeadline(until)) = request.extensions().get::<ReadDeadline>() else {
+        return next.run(request).await;
+    };
+    tokio::select! {
+        biased;
+        _ = tokio::time::sleep_until(until) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        response = next.run(request) => response,
+    }
+}
 
 pub struct ActivityRecorder {
     activity: Arc<ActivityService>,
@@ -131,7 +147,7 @@ pub async fn record(
             .get::<ingress::AuditedPeerHop>()
             .is_some()
     {
-        return next.run(request).await;
+        return dispatch(request, next).await;
     }
     if request
         .extensions()
@@ -182,7 +198,7 @@ pub async fn record(
         path,
         actor,
     };
-    let mut response = next.run(request).await;
+    let mut response = dispatch(request, next).await;
     if pending.is_usage_view_probe(&response) {
         return response;
     }

@@ -253,7 +253,7 @@ impl Generation {
     }
 }
 
-async fn dispatch(State(gate): State<Gate>, request: Request) -> Response {
+async fn dispatch(State(gate): State<Gate>, mut request: Request) -> Response {
     let started = Instant::now();
     let inventory_route = inventory::route(&request);
     let (generation, permit) = match gate.admit() {
@@ -306,6 +306,12 @@ async fn dispatch(State(gate): State<Gate>, request: Request) -> Response {
         }
         return unavailable("capacity");
     };
+    let until = started + HEADER_BUDGET;
+    if inventory_route.is_none() && matches!(*request.method(), Method::GET | Method::HEAD) {
+        request
+            .extensions_mut()
+            .insert(crate::activity::ReadDeadline(until));
+    }
     // Retain generation custody through a disconnect so durable writes can settle.
     let inventory_generation = inventory_route.map(|route| (route, generation.clone()));
     let mut request = tokio::spawn(async move {
@@ -316,7 +322,7 @@ async fn dispatch(State(gate): State<Gate>, request: Request) -> Response {
     if let Some((route, generation)) = inventory_generation {
         return inventory::wait_for_headers(&gate, &generation, route, started, request).await;
     }
-    match tokio::time::timeout_at(started + HEADER_BUDGET, &mut request).await {
+    match tokio::time::timeout_at(until, &mut request).await {
         Ok(Ok(response)) => response,
         Ok(Err(_)) => unavailable("request"),
         Err(_) => unavailable("deadline"),

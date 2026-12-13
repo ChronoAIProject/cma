@@ -51,6 +51,70 @@ async fn a_probe_in_flight_during_loss_cannot_reopen_admission() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn expired_details_release_the_reader_and_settle_one_verified_attempt() {
+    use crate::activity::{ingress, ActivityRecorder};
+    use cma_am_auth::request_audit::{self, Credential, VerifiedActor};
+    use layer2_core::{ActivityChannel, ActivityOutcome, ActivityService, DetailKey, SubjectId};
+
+    let gate = Gate::new();
+    let dependency = super::super::Dependency::default();
+    let store = Arc::new(ingress::tests::Store::default());
+    let recorder = ActivityRecorder::new(ActivityService::new(store.clone()));
+    let admission = ingress::Admission::new(&recorder, None);
+    let reading = Arc::new(Semaphore::new(1));
+    let reader = reading.clone();
+    let app = Router::new()
+        .route(
+            "/api/v1/agents/{id}",
+            get(move || async move {
+                let _held = reader.acquire().await.unwrap();
+                std::future::pending::<StatusCode>().await
+            }),
+        )
+        .layer(axum::middleware::from_fn_with_state(
+            recorder,
+            crate::activity::record,
+        ))
+        .layer(axum::middleware::from_fn(
+            |req: Request, next: axum::middleware::Next| async move {
+                request_audit::bind(VerifiedActor {
+                    subject: SubjectId::new("reader"),
+                    channel: ActivityChannel::Web,
+                    credential: Credential::WebSession,
+                    scope: "personal",
+                })
+                .await
+                .unwrap();
+                next.run(req).await
+            },
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            admission,
+            ingress::audit,
+        ));
+    dependency.checked(Instant::now(), true);
+    let generation = Generation::new(app, None, None, Some(dependency));
+    assert!(gate.publish(generation.clone()));
+    let started = Instant::now();
+    let response = request(&gate.router(), "/api/v1/agents/agt_fixture").await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(Instant::now() - started, HEADER_BUDGET);
+    tokio::task::yield_now().await;
+    assert_eq!(reading.available_permits(), 1);
+    assert_eq!(gate.bounded.available_permits(), BOUNDED_REQUESTS);
+    gate.withdraw();
+    generation
+        .join(Instant::now() + Duration::from_millis(10))
+        .await
+        .unwrap();
+    let rows = store.rows.lock().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].actor, Some(SubjectId::new("reader")));
+    assert_eq!(rows[0].outcome, ActivityOutcome::Failed("503".into()));
+    assert_eq!(rows[0].detail.get(DetailKey::HttpStatus), Some("503"));
+}
+
+#[tokio::test(start_paused = true)]
 async fn first_header_deadline_retains_work_and_a_response_body_retains_its_generation() {
     let gate = Gate::new();
     let app = gate.router();

@@ -190,6 +190,14 @@ pub(crate) async fn audit(
         reported_channel,
     });
     let response = match ingress {
+        Ok(request)
+            if request
+                .extensions()
+                .get::<super::ReadDeadline>()
+                .is_some_and(|deadline| tokio::time::Instant::now() >= deadline.0) =>
+        {
+            StatusCode::SERVICE_UNAVAILABLE.into_response()
+        }
         Ok(mut request) => {
             request
                 .headers_mut()
@@ -263,4 +271,4 @@ fn matched_target(route: &str, path: &str) -> Option<String> {
 
 #[cfg(test)]
 #[path = "ingress_tests.rs"]
-pub(super) mod tests;
+pub(crate) mod tests;

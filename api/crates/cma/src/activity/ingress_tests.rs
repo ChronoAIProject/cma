@@ -10,8 +10,8 @@ use std::sync::{
 use tower::ServiceExt;
 
 #[derive(Default)]
-pub(in crate::activity) struct Store {
-    pub(in crate::activity) rows: Mutex<Vec<ActivityRecord>>,
+pub(crate) struct Store {
+    pub(crate) rows: Mutex<Vec<ActivityRecord>>,
     reserve_failure: AtomicBool,
     finish_failure: AtomicBool,
 }
@@ -185,6 +185,38 @@ async fn waiting_and_writing_share_one_deadline() {
         std::task::Poll::Ready(Err(StoreError::Unavailable(_)))
     ));
     assert_eq!(admission.slots.available_permits(), IN_FLIGHT);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reservation_outliving_the_read_budget_never_starts_authentication() {
+    let store = Arc::new(Store::default());
+    let admission = Admission::new(
+        &ActivityRecorder::new(ActivityService::new(store.clone())),
+        None,
+    );
+    let held = admission.slots.try_acquire_many(IN_FLIGHT as u32).unwrap();
+    let app = Router::new()
+        .route("/fixture", axum::routing::get(|| async { StatusCode::OK }))
+        .layer(axum::middleware::from_fn_with_state(
+            admission.clone(),
+            audit,
+        ));
+    let mut request = Request::get("/fixture").body(Body::empty()).unwrap();
+    request
+        .extensions_mut()
+        .insert(crate::activity::ReadDeadline(
+            tokio::time::Instant::now() + Duration::from_millis(1500),
+        ));
+    let mut response = Box::pin(app.oneshot(request));
+    assert!(futures_util::poll!(&mut response).is_pending());
+    tokio::time::advance(Duration::from_millis(1501)).await;
+    drop(held);
+    let response = response.await.unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let rows = store.rows.lock().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].actor.is_none());
+    assert_eq!(rows[0].outcome, ActivityOutcome::Failed("503".into()));
 }
 
 #[tokio::test(start_paused = true)]
