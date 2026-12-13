@@ -295,6 +295,7 @@ async fn route_request_inner(
                             .extensions_mut()
                             .insert(layer1_public::rest::RetainedSkillStatus);
                     }
+                    (&Method::GET | &Method::HEAD, Some("models")) => {}
                     (_, Some(op)) if op == "files" || op.starts_with("files/") => {}
                     _ => return unavailable_with(diagnostic.as_ref(), reason),
                 }
