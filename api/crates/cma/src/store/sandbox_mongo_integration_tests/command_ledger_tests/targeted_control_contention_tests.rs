@@ -2,6 +2,56 @@ use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn public_pair_returns_busy_for_a_held_writer_then_replays_once() {
+    let (client, name) = database("pair_held_writer").await;
+    let (store, agent, request, _) = composed(&name, &client).await;
+    let store = Arc::new(store.with_agent_control_write_coordination(true));
+    let post = super::public::ControlPost::new(&store, &agent, &request.target, true).await;
+    let before = snapshot(&store).await;
+    let writer = store.agent_writes.lock(&agent.id).await;
+    let (status, headers, error) = post.send().await;
+    assert_eq!(
+        status,
+        axum::http::StatusCode::SERVICE_UNAVAILABLE,
+        "live pair contention must be retryable: {error}"
+    );
+    assert_eq!(error["error"]["code"], "response_control_busy");
+    assert_eq!(headers["retry-after"], "1");
+    assert_eq!(snapshot(&store).await, before);
+    drop(writer);
+    post.assert_replay(&store, true).await;
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn pair_writer_wait_preserves_expiry_of_either_authority() {
+    let (client, name) = database("pair_wait_expiry").await;
+    let (store, agent, request, _) = composed(&name, &client).await;
+    let store = store.with_agent_control_write_coordination(true);
+    let before = snapshot(&store).await;
+    let _writer = store.agent_writes.lock(&agent.id).await;
+    for control_expires in [true, false] {
+        let mut pair = super::interrupting_message::pair(request.clone());
+        let expiry = tokio::time::Instant::now() + Duration::from_millis(100);
+        pair.control.retry_deadline = Some(expiry);
+        if control_expires {
+            pair.control.command.authority_deadline = Some(expiry);
+        } else {
+            pair.message.authority_deadline = Some(expiry);
+        }
+        assert_eq!(
+            store.reserve_interrupting_message(pair).await,
+            Err(CommandLedgerError::Conflict)
+        );
+        assert!(tokio::time::Instant::now() >= expiry);
+        assert_eq!(snapshot(&store).await, before);
+    }
+    client.database(&name).drop().await.unwrap();
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Case {
     Release,

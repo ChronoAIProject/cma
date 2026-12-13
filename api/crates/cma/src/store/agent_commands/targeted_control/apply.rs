@@ -101,6 +101,7 @@ pub(super) async fn apply(
         fences::resources(store, request, &agent, &agent_row, &parent, false, session).await?;
         return Ok((TargetedControlInspection::NotAdmitted, agent.revision));
     }
+    super::checked_cancel(store, &response_row, &response, Some(&mut *session)).await?;
     request
         .validate_target_with_output_advance(&agent, &response, output_advanced)
         .map_err(|error| trace_rejection(request, "target", error.into()))?;

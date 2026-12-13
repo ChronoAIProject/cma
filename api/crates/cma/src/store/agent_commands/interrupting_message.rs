@@ -77,7 +77,8 @@ pub(super) async fn run(
             }
         }
     }
-    Err(CommandLedgerError::Conflict)
+    request.require_current_authority()?;
+    Err(CommandLedgerError::ControlBusy)
 }
 
 async fn apply(
