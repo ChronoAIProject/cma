@@ -5,6 +5,7 @@ export interface SandboxActionRequest {
   readonly action: Extract<TreeAction, { kind: 'pause_sandbox' | 'revive_sandbox' }>;
   readonly key: string;
   readonly phase: 'submitting' | 'accepted' | 'uncertain' | 'complete' | 'failed';
+  readonly acceptedRevision?: number;
   readonly scope: ToastScope;
 }
 

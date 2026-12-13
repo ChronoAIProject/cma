@@ -180,12 +180,13 @@ export function useResourceActions(
       });
     }
     try {
+      let acceptedRevision: number | undefined;
       switch (action.kind) {
         case 'pause_sandbox':
-          await client.pauseSandbox(action.sandboxId, options);
+          acceptedRevision = await client.pauseSandbox(action.sandboxId, options);
           break;
         case 'revive_sandbox':
-          await client.reviveSandbox(action.sandboxId, options);
+          acceptedRevision = await client.reviveSandbox(action.sandboxId, options);
           break;
         case 'delete_sandbox':
           await client.deleteSandbox(action.sandboxId, options);
@@ -208,6 +209,7 @@ export function useResourceActions(
           action: sandboxAction,
           key: options.idempotencyKey,
           phase: 'accepted',
+          acceptedRevision,
           scope: toastScope,
         });
         publishToast({

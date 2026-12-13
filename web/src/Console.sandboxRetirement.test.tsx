@@ -276,6 +276,7 @@ it('submits Delete after an owner Resume is accepted but conversation reopening 
         },
       },
     };
+    return sandbox.revision;
   });
   const deleteSandbox = vi.fn(async () => {
     sandbox = sandboxFixture('retiring');

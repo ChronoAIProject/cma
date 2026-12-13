@@ -16,7 +16,7 @@ export function useSandboxActionObservation(
   const [finished, setFinished] = useState(false);
   const resume = request.action.kind === 'revive_sandbox';
   const sandboxId = request.action.sandboxId;
-  const { scope } = request;
+  const { scope, acceptedRevision } = request;
   const read = useCallback(
     async (signal: AbortSignal) => {
       const value = await client.readSandbox(sandboxId, { signal });
@@ -73,10 +73,10 @@ export function useSandboxActionObservation(
     }
     if (observation.kind !== 'ready') return;
     const sandbox = observation.result.value;
-    if (
-      sandbox.status === (resume ? 'active' : 'paused') &&
-      sandbox.lifecycle?.operation === undefined
-    ) {
+    if (acceptedRevision !== undefined && sandbox.revision < acceptedRevision) return;
+    const { lifecycle } = sandbox;
+    const settled = lifecycle?.operation === undefined && !lifecycle?.result?.continuing;
+    if (sandbox.status === (resume ? 'active' : 'paused') && settled) {
       publishToast({
         id: scope.resource,
         scope,
@@ -100,6 +100,24 @@ export function useSandboxActionObservation(
         action,
       });
       settle(false);
+    } else if (
+      settled &&
+      lifecycle !== undefined &&
+      acceptedRevision !== undefined &&
+      sandbox.revision > acceptedRevision &&
+      sandbox.status === (resume ? 'paused' : 'active')
+    ) {
+      // A rollback can leave no result or operation on the restored Sandbox.
+      publishToast({
+        id: scope.resource,
+        scope,
+        tone: 'error',
+        message: resume
+          ? 'Sandbox is still paused. Try resuming again.'
+          : 'Sandbox is still running. Try pausing again.',
+        action,
+      });
+      settle(false);
     } else {
       publishToast({
         id: scope.resource,
@@ -109,6 +127,7 @@ export function useSandboxActionObservation(
       });
     }
   }, [
+    acceptedRevision,
     enabled,
     finished,
     observation,

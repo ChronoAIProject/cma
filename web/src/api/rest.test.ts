@@ -445,6 +445,24 @@ describe('public REST web binding', () => {
     },
   );
 
+  it.each(['pauseSandbox', 'reviveSandbox'] as const)(
+    'preserves the accepted %s revision without a second request',
+    async (method) => {
+      const test = restTransport();
+      const client = createRestWebClient(test.sdk);
+      test.reply(
+        {
+          ...WIRE_SANDBOX,
+          status: method === 'pauseSandbox' ? 'pausing' : 'reviving',
+          revision: 6,
+        },
+        202,
+      );
+      await expect(client[method](WIRE_SANDBOX.id, options)).resolves.toBe(6);
+      expect(test.fetch).toHaveBeenCalledOnce();
+    },
+  );
+
   it('binds all lifecycle commands with retained explicit keys', async () => {
     const test = restTransport();
     const client = createRestWebClient(test.sdk);
