@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { ApiError } from '@cma/client';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CmaWebClient } from '../api/client';
 import type { SandboxSummary } from '../api/types';
 import type { NavigationSandbox, NavigationState } from '../shell/navigation';
 import { resourceScopeId, useResourceAuthority } from './resourceQuery';
 import { readOnce, useReadRuntime, useScheduledRead } from './readScheduler';
+import { readIsDenied } from './readPolicy';
+import { scheduledReadKey } from './readIdentity';
 import { sandboxLifecycleRead } from './resourceAccess';
 
 export async function allSandboxes(client: CmaWebClient, signal: AbortSignal) {
@@ -28,13 +31,28 @@ export async function loadNavigation(
   readSandbox = client.readSandbox.bind(client),
 ): Promise<readonly NavigationSandbox[]> {
   const summaries = await allSandboxes(client, signal);
+  return (await readHierarchy(client, signal, summaries, readSandbox)).items;
+}
+
+async function readHierarchy(
+  client: CmaWebClient,
+  signal: AbortSignal,
+  summaries: readonly SandboxSummary[],
+  readSandbox: CmaWebClient['readSandbox'],
+) {
   signal.throwIfAborted();
   const items = await Promise.all(
     summaries
       .filter((summary) => summary.status !== 'retired')
-      .map(async (summary) => {
-        const sandbox = await readSandbox(summary.id, { signal });
+      .map(async (summary): Promise<NavigationSandbox | ApiError | undefined> => {
+        const sandbox = await readSandbox(summary.id, { signal }).catch((error: unknown) => {
+          signal.throwIfAborted();
+          // A refused detail grants no access to this branch or its children.
+          if (error instanceof ApiError && readIsDenied(error.status)) return error;
+          throw error;
+        });
         signal.throwIfAborted();
+        if (sandbox instanceof ApiError) return sandbox;
         if (sandbox.id !== summary.id)
           throw new Error('Sandbox hierarchy referred to different resources.');
         if (sandbox.status === 'retired') return undefined;
@@ -50,7 +68,13 @@ export async function loadNavigation(
         return { sandbox, workspaces };
       }),
   );
-  return items.filter((item) => item !== undefined);
+  signal.throwIfAborted();
+  const refused = items.find((item) => item instanceof ApiError);
+  const available = items.filter(
+    (item): item is NavigationSandbox => item !== undefined && !(item instanceof ApiError),
+  );
+  if (available.length === 0 && refused) throw refused;
+  return { items: available, hasRefusal: refused !== undefined };
 }
 
 export function useNavigation(
@@ -62,10 +86,31 @@ export function useNavigation(
 ): NavigationState & { refresh: () => void } {
   const authority = useResourceAuthority();
   const runtime = useReadRuntime();
+  const { subject, epoch, session } = authority;
+  const enabled = visible && authority.enabled && !session?.aborted;
+  const refusalScope = useMemo(
+    () => ({ client, subject, epoch, session, runtime }),
+    [client, subject, epoch, session, runtime],
+  );
+  const retained = useRef<{
+    scope: typeof refusalScope;
+    refusals: Map<string, { error: ApiError; retryAt: number }>;
+  }>(undefined);
+  useEffect(
+    () => () => {
+      if (retained.current?.scope === refusalScope) retained.current = undefined;
+    },
+    [refusalScope],
+  );
+  const retryScope = useMemo(
+    () => ({ refusalScope, enabled, selectedSandboxId }),
+    [refusalScope, enabled, selectedSandboxId],
+  );
+  const retry = useRef<typeof retryScope>(undefined);
   const { observation, refresh } = useScheduledRead({
     identity: [
-      authority.subject ?? null,
-      authority.epoch,
+      subject ?? null,
+      epoch,
       'manager',
       'hierarchy',
       'personal',
@@ -74,28 +119,56 @@ export function useNavigation(
     ],
     resourceClass: 'hierarchy',
     activity: 'idle',
-    enabled: visible && authority.enabled && !authority.session?.aborted,
-    read: async (signal) => ({
-      value: await loadNavigation(
-        client,
-        authority.session ? AbortSignal.any([signal, authority.session]) : signal,
-        async (sandboxId, options) => {
-          if (sandboxId !== selectedSandboxId) return client.readSandbox(sandboxId, options);
-          const result = await readOnce(
-            runtime,
-            sandboxLifecycleRead({
-              client,
-              sandboxId,
-              viewer: authority.subject ?? null,
-              epoch: authority.epoch,
-              enabled: visible && authority.enabled,
-            }),
-            options?.signal,
-          );
+    enabled,
+    read: async (signal) => {
+      const recheck = retry.current === retryScope;
+      retry.current = undefined;
+      // An idle detail query can be collected while its Sandbox is still in the tree.
+      if (retained.current?.scope !== refusalScope)
+        retained.current = { scope: refusalScope, refusals: new Map() };
+      const { refusals } = retained.current;
+      const lifetime = session ? AbortSignal.any([signal, session]) : signal;
+      const summaries = await allSandboxes(client, lifetime);
+      lifetime.throwIfAborted();
+      if (refusals.size) {
+        const listed = new Set(
+          summaries.filter(({ status }) => status !== 'retired').map(({ id }) => id),
+        );
+        for (const id of refusals.keys()) if (!listed.has(id)) refusals.delete(id);
+      }
+      const value = await readHierarchy(client, lifetime, summaries, async (sandboxId) => {
+        const detail = sandboxLifecycleRead({
+          client,
+          sandboxId,
+          viewer: subject ?? null,
+          epoch,
+          enabled,
+        });
+        const key = scheduledReadKey(detail.identity);
+        const rememberRefusal = () => {
+          const state = runtime.queryClient.getQueryState(key);
+          const error = state?.error;
+          if (state && error instanceof ApiError && readIsDenied(error.status)) {
+            const refusal = { error, retryAt: state.errorUpdatedAt + (error.retryAfterMs ?? 0) };
+            refusals.set(sandboxId, refusal);
+            return refusal;
+          }
+          if (state?.status === 'success') refusals.delete(sandboxId);
+          return refusals.get(sandboxId);
+        };
+        const refusal = rememberRefusal();
+        if (refusal && (!recheck || refusal.retryAt > Date.now())) throw refusal.error;
+        try {
+          const result = await readOnce(runtime, detail, lifetime, recheck);
+          refusals.delete(sandboxId);
           return result.value;
-        },
-      ),
-    }),
+        } catch (error) {
+          if (!lifetime.aborted) rememberRefusal();
+          throw error;
+        }
+      });
+      return { value };
+    },
   });
   const revision = useRef({ hierarchyRevision, settlements });
   useEffect(() => {
@@ -108,13 +181,24 @@ export function useNavigation(
     refresh('event');
   }, [hierarchyRevision, settlements, refresh]);
 
-  const manualRefresh = useCallback(() => refresh('user'), [refresh]);
+  const manualRefresh = useCallback(() => {
+    if (!enabled) return;
+    retry.current = retryScope;
+    refresh('user');
+  }, [enabled, refresh, retryScope]);
   if (observation.kind === 'ready')
-    return { status: 'ready', items: observation.result.value, refresh: manualRefresh };
+    return {
+      status: 'ready',
+      items: observation.result.value.items,
+      ...(observation.result.value.hasRefusal && {
+        refreshError: 'Some Environments could not be loaded. Try again.',
+      }),
+      refresh: manualRefresh,
+    };
   if (observation.kind === 'error' && observation.retained)
     return {
       status: 'ready',
-      items: observation.retained.value,
+      items: observation.retained.value.items,
       refreshError: 'Sandbox status could not be refreshed. Try again.',
       refresh: manualRefresh,
     };
