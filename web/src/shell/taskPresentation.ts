@@ -41,7 +41,11 @@ export function taskPresentation(
     return {
       status: failed && !showRecordedOutcome ? 'needs_attention' : recorded,
       group: ended ? undefined : group,
-      label: showRecordedOutcome ? taskWords[recorded] : failed ? group : parent.label,
+      label: showRecordedOutcome
+        ? taskWords[recorded === 'interrupted' ? 'completed' : recorded]
+        : failed
+          ? group
+          : parent.label,
       parentNotice: failed ? 'Runtime update failed' : parent.label,
       showRunningTime: false,
     };

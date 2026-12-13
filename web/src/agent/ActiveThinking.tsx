@@ -1,4 +1,3 @@
-import { elapsedTime, toolDuration } from './workspaceTime';
 import type { ConversationState } from './model';
 import { Thinking } from './Thinking';
 import { isPendingTool } from './toolStatus';
@@ -29,17 +28,8 @@ export function ActiveThinking({
   );
   const clock = useTurnClock(progressKey);
   const last = conversation.latestTurnId;
-  if (runId === undefined && last && conversation.turnOutcomes?.[last] === 'interrupted') {
-    const timing = conversation.turnTiming?.[last];
-    const duration = toolDuration(timing?.startedAt, timing?.finishedAt);
-    return (
-      <span className="sr-only" role="status">
-        {duration === undefined
-          ? 'Response interrupted.'
-          : `Response interrupted after ${elapsedTime(duration)}.`}
-      </span>
-    );
-  }
+  if (runId === undefined && last && conversation.turnOutcomes?.[last] === 'interrupted')
+    return null;
 
   const activity =
     runId !== undefined && status !== 'covered' ? recordedTurnActivity(conversation) : undefined;

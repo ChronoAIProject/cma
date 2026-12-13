@@ -210,9 +210,9 @@ it('preserves a new edit during a refresh even when it returns to the previous b
 });
 
 it.each([
-  [429, undefined, /Too many requests/],
-  [503, undefined, /The update outcome is unconfirmed/],
-  [503, 'agent_owner_unavailable', /could not confirm the update with the server responsible/],
+  [429, undefined, /Your changes are kept. Please wait a moment before retrying./],
+  [503, undefined, /Settings not confirmed/],
+  [503, 'agent_owner_unavailable', /Settings not confirmed/],
 ] as const)(
   'retains settings intent and deadline after %i (%s), including double clicks',
   async (status, code, message) => {
@@ -230,6 +230,9 @@ it.each([
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(updates).toHaveBeenCalledOnce();
     expect(screen.getByRole('alert')).toHaveTextContent(message);
+    expect(screen.getByRole('alert')).not.toHaveTextContent(/Agent Manager|server responsible/);
+    expect(screen.queryByText('Waiting before another request is allowed.')).toBeNull();
+    expect(screen.getByText(/Leaving loses the local retry details/)).toBeVisible();
     expect(screen.getByRole('button', { name: 'Retry settings update' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Refresh current settings' })).toBeDisabled();
     await act(() => vi.advanceTimersByTimeAsync(2499));

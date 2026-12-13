@@ -99,7 +99,19 @@ it('preserves the same draft and uploaded attachment while opening and closing t
   expect(client.updateAgentSettings).not.toHaveBeenCalled();
 });
 
-it.each(['confirm', 'reject', 'leave', 'wrong model', 'wrong effort', 'late', 'pending'])(
+const modelUpdateOutcomes = [
+  'confirm',
+  'reject',
+  'leave',
+  'wrong model',
+  'wrong effort',
+  'late',
+  'pending',
+  'stale read',
+  'superseded model',
+  'superseded effort',
+];
+it.each(modelUpdateOutcomes)(
   'orders an immediate send behind the model update (%s)',
   async (result) => {
     const user = userEvent.setup();
@@ -117,6 +129,9 @@ it.each(['confirm', 'reject', 'leave', 'wrong model', 'wrong effort', 'late', 'p
       permission_mode: 'guarded',
     } as const;
     const next = { ...settings, model: 'second' };
+    const superseded = result.startsWith('superseded');
+    const recheck = superseded || result === 'stale read';
+    let checks = 0;
     let finish!: () => void;
     const update = vi.fn().mockImplementation(
       () =>
@@ -125,14 +140,21 @@ it.each(['confirm', 'reject', 'leave', 'wrong model', 'wrong effort', 'late', 'p
             if (result === 'reject') return reject(new Error('Lost reply'));
             if (result === 'wrong model') return resolve(settings);
             if (result === 'wrong effort') return resolve({ ...next, reasoning_effort: 'low' });
-            resolve({ ...next, pending: result === 'pending' });
+            resolve({ ...next, pending: result === 'pending' || recheck });
           };
         }),
     );
     const client = {
       ...transport.client,
-      readAgentSettings: async () =>
-        result === 'pending' && update.mock.calls.length ? { ...next, pending: true } : settings,
+      readAgentSettings: async () => {
+        if (!update.mock.calls.length) return settings;
+        checks++;
+        if (result === 'stale read' && checks > 1) return { ...next, pending: false };
+        if (result === 'pending') return { ...next, pending: true };
+        if (result === 'superseded effort')
+          return { ...next, reasoning_effort: 'low' as const, pending: false };
+        return { ...settings, pending: false };
+      },
       readAgentModels: async () => [{ id: 'second', label: 'Second', available: true }],
       updateAgentSettings: update,
     };
@@ -159,7 +181,8 @@ it.each(['confirm', 'reject', 'leave', 'wrong model', 'wrong effort', 'late', 'p
       expect(update).toHaveBeenCalledExactlyOnceWith('agt_1', next, expect.any(Object)),
     );
     await user.keyboard('{Escape}');
-    if (result === 'late' || result === 'pending') vi.useFakeTimers({ shouldAdvanceTime: true });
+    if (result === 'late' || result === 'pending' || recheck)
+      vi.useFakeTimers({ shouldAdvanceTime: true });
     await user.click(screen.getByRole('button', { name: 'Send message' }));
     expect(transport.post).not.toHaveBeenCalled();
     if (result === 'late' || result === 'pending') {
@@ -168,12 +191,45 @@ it.each(['confirm', 'reject', 'leave', 'wrong model', 'wrong effort', 'late', 'p
       expect(field).toHaveValue('Use my selected model');
       expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
       expect(screen.getByRole('alert')).toHaveTextContent('Your message was not sent');
+      expect(screen.queryByText(/Waiting for .*settings/i)).toBeNull();
+      expect(screen.getByRole('button', { name: 'Refresh current settings' })).toHaveAttribute(
+        'title',
+        'Refresh current settings',
+      );
       if (result === 'late') await act(async () => finish());
       expect(transport.post).not.toHaveBeenCalled();
       return;
     }
     if (result === 'leave') view.unmount();
     await act(async () => finish());
+    if (recheck) {
+      await act(async () => vi.advanceTimersByTimeAsync(500));
+      expect(checks).toBe(1);
+      expect(transport.post).not.toHaveBeenCalled();
+      await act(async () => vi.advanceTimersByTimeAsync(2000));
+      expect(checks).toBe(2);
+      if (!superseded) {
+        await waitFor(() => expect(transport.post).toHaveBeenCalledOnce());
+        return;
+      }
+    }
+    if (superseded) {
+      const retry = await screen.findByRole('button', { name: 'Retry settings update' });
+      expect(retry).toBeEnabled();
+      expect(field).toHaveValue('Use my selected model');
+      expect(transport.post).not.toHaveBeenCalled();
+      expect(update).toHaveBeenCalledOnce();
+      update.mockResolvedValueOnce(next);
+      await user.click(retry);
+      await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
+      expect(update.mock.calls[1]![2].idempotencyKey).not.toBe(
+        update.mock.calls[0]![2].idempotencyKey,
+      );
+      expect(transport.post).not.toHaveBeenCalled();
+      await user.click(screen.getByRole('button', { name: 'Send message' }));
+      await waitFor(() => expect(transport.post).toHaveBeenCalledOnce());
+      return;
+    }
     if (result === 'confirm') {
       await waitFor(() => expect(transport.post).toHaveBeenCalledOnce());
       expect(JSON.parse(String(transport.post.mock.calls[0]![0]?.body)).input).toBe(
@@ -181,7 +237,9 @@ it.each(['confirm', 'reject', 'leave', 'wrong model', 'wrong effort', 'late', 'p
       );
     } else {
       if (result !== 'leave') {
-        await screen.findByRole('alert');
+        expect(await screen.findByRole('alert')).toHaveTextContent(/confirm/i);
+        expect(screen.queryByText(/This update is not yet confirmed/)).toBeNull();
+        expect(screen.getByRole('button', { name: 'Retry settings update' })).toBeEnabled();
         await waitFor(() => expect(field).toHaveValue('Use my selected model'));
         await user.click(screen.getByRole('button', { name: 'Send message' }));
         await waitFor(() => expect(field).toHaveValue('Use my selected model'));
