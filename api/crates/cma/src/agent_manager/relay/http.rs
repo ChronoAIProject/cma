@@ -81,7 +81,7 @@ async fn route_request_inner(
         {
             return next.run(request).await;
         }
-        let Ok(permit) = relay.acquire(capacity::Class::Control) else {
+        let Ok(permit) = relay.acquire_local_stop().await else {
             return capacity::refused(false);
         };
         return retain(next.run(request).await, permit);
