@@ -11,6 +11,9 @@ use tokio::time::Instant;
 const MEMBER: &str = "heartbeat-test";
 const WRITE: &str = "findAndModify";
 
+#[path = "membership_heartbeat_contention_tests.rs"]
+mod contention;
+
 struct Fixture {
     admin: Client,
     store: MongoAgentOwnership,
@@ -71,19 +74,26 @@ impl Fixture {
         }
     }
 
-    async fn fault(&self, command: &str, mut effect: Document) {
+    async fn fault(&self, command: &str, mut effect: Document) -> i64 {
         effect.insert("appName", self.app.as_str());
         effect.insert("failCommands", vec![command]);
         // A retryable insert can read the server's own transaction table.
         // Only delay the application-level membership command.
-        effect.insert("namespace", self.store.members.namespace().to_string());
-        self.admin
+        if command != "killSessions" {
+            effect.insert("namespace", self.store.members.namespace().to_string());
+        }
+        let reply = self
+            .admin
             .database("admin")
             .run_command(doc! {
                 "configureFailPoint": "failCommand", "mode": {"times": 1_i32}, "data": effect,
             })
             .await
             .unwrap();
+        reply
+            .get_i64("count")
+            .or_else(|_| reply.get_i32("count").map(i64::from))
+            .unwrap()
     }
 
     async fn finish(self) {
