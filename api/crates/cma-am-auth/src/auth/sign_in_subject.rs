@@ -11,7 +11,6 @@ impl AuthState {
         authorization: Authorization,
         profile: Profile,
     ) -> Result<(), StoreError> {
-        self.identity_store.clear();
         for _ in 0..32 {
             let mut next = SubjectAuthState::new(
                 subject.clone(),
@@ -23,6 +22,8 @@ impl AuthState {
                 Ok(current) => current,
                 Err(error) => {
                     if self.publish_sign_in(SignInSubject::Unfenced, next).await? {
+                        // A legacy replacement cannot identify the prior token.
+                        self.identity_store.clear();
                         return Ok(());
                     }
                     return Err(error);
@@ -38,7 +39,16 @@ impl AuthState {
             } else {
                 SignInSubject::Absent
             };
-            if self.publish_sign_in(previous, next).await? {
+            let replaced = self.publish_sign_in(previous, next).await?;
+            // A lost compare-and-swap also means the observed subject changed.
+            // Invalidate its credential on every attempt, never other users'.
+            if let Some(prior) = current.and_then(|state| state.tokens) {
+                self.identity_store
+                    .invalidate_token(prior.access_token.expose());
+            }
+            if replaced {
+                self.identity_store
+                    .invalidate_token(tokens.access_token.expose());
                 return Ok(());
             }
         }

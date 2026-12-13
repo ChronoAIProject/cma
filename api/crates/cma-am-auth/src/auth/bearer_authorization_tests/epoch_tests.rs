@@ -1,6 +1,117 @@
 //! Hold a completed flight at its existing release boundary, before consumption.
 use super::*;
 
+async fn sign_in(
+    auth: &AuthState,
+    subject: &str,
+    access: &str,
+) -> Result<(), layer2_core::StoreError> {
+    auth.store_sign_in(
+        layer2_core::SubjectId::new(subject),
+        crate::DurableSubjectTokens {
+            access_token: crate::SecretValue::new(access.into()),
+            refresh_token: None,
+            expires_at: std::time::SystemTime::now() + Duration::from_secs(3600),
+        },
+        layer2_core::Authorization::none(),
+        crate::profile::Profile::default(),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn unrelated_sign_in_does_not_revoke_a_pending_bearer_read() {
+    let f = Fixture::new().await;
+    let gate = f.block().await;
+    let pending = f.verify("fixture-access");
+    f.arrived(1).await;
+    sign_in(&f.auth, "another-owner", "another-access")
+        .await
+        .unwrap();
+    gate.release.add_permits(1);
+    let result = pending.await.unwrap().unwrap();
+    assert!(current(&f, &result));
+    assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn sign_in_fences_prior_and_incoming_credentials() {
+    for (old, new) in [
+        ("fixture-access", "replacement"),
+        ("previous", "fixture-access"),
+        ("fixture-access", "fixture-access"),
+    ] {
+        let f = Fixture::new().await;
+        sign_in(&f.auth, "fixture-owner", old).await.unwrap();
+        let gate = f.block().await;
+        let pending = f.verify("fixture-access");
+        f.arrived(1).await;
+        sign_in(&f.auth, "fixture-owner", new).await.unwrap();
+        gate.release.add_permits(1);
+        assert!(matches!(
+            pending.await.unwrap(),
+            Err(ProviderVerificationError::Unavailable(_))
+        ));
+        assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 0);
+    }
+}
+
+#[tokio::test]
+async fn failed_sign_in_keeps_existing_receipts_and_a_real_revocation_still_wins() {
+    use crate::auth::persistence::MemoryAuthStore;
+    let f = Fixture::new().await;
+    let store = Arc::new(MemoryAuthStore::default());
+    let auth = AuthState::with_store(f.auth.mode.clone(), None, store.clone());
+    sign_in(&auth, "fixture-owner", "original").await.unwrap();
+    let key = auth.identity_store.key("original");
+    let receipt = auth.identity_store.token_epoch(&key).unwrap();
+    store.set_unavailable(true);
+    assert!(sign_in(&auth, "fixture-owner", "replacement")
+        .await
+        .is_err());
+    assert!(auth.identity_store.token_current(&key, &receipt));
+    auth.identity_store.invalidate_token("original");
+    assert!(!auth.identity_store.token_current(&key, &receipt));
+}
+
+#[tokio::test]
+async fn sign_in_rechecks_the_prior_credential_when_a_concurrent_write_wins() {
+    use crate::auth::persistence::{AuthStore, MemoryAuthStore};
+    let f = Fixture::new().await;
+    let entered = Arc::new(Semaphore::new(0));
+    let release = Arc::new(Semaphore::new(0));
+    let store = Arc::new(MemoryAuthStore::default().with_refresh_completion_gate(
+        2,
+        entered.clone(),
+        release.clone(),
+    ));
+    let auth = AuthState::with_store(f.auth.mode.clone(), None, store.clone());
+    let owner = layer2_core::SubjectId::new("fixture-owner");
+    sign_in(&auth, owner.as_str(), "original").await.unwrap();
+    let keys = ["original", "concurrent", "replacement", "unrelated"]
+        .map(|token| auth.identity_store.key(token));
+    let receipts = keys.map(|key| auth.identity_store.token_epoch(&key).unwrap());
+    let task = sign_in(&auth, owner.as_str(), "replacement");
+    tokio::pin!(task);
+    tokio::select! {
+        _ = &mut task => panic!("replacement must wait at the write"),
+        _ = entered.acquire() => {}
+    }
+    let mut other = store.subject(&owner).await.unwrap().unwrap();
+    other.revision += 1;
+    other.token_generation += 1;
+    other.tokens.as_mut().unwrap().access_token = crate::SecretValue::new("concurrent".into());
+    store.put_subject(other).await.unwrap();
+    release.add_permits(1);
+    task.await.unwrap();
+    assert_eq!(store.subject(&owner).await.unwrap().unwrap().revision, 3);
+    for (index, (key, receipt)) in keys.iter().zip(&receipts).enumerate() {
+        assert_eq!(auth.identity_store.token_current(key, receipt), index == 3);
+    }
+}
+
 #[tokio::test]
 async fn profile_waiter_takes_over_cancelled_bearer_lookup_and_obeys_its_own_deadline() {
     for cancel in [true, false] {
