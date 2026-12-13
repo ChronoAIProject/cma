@@ -35,7 +35,18 @@ pub(super) fn record(
     normalized.revision = after.revision;
     normalized.updated_at.clone_from(&after.updated_at);
     normalized.conversation.last_seq = after.conversation.last_seq;
-    let same_state = normalized == *after;
+    // A usage observation changes an accounting checkpoint, not what an
+    // Interrupt targets. Only accept the exact delta published by its fold.
+    let same_state = if let [event @ AgentLogKind::UsageUpdated { .. }] = logs {
+        normalized
+            .conversation
+            .observations
+            .usage
+            .clone_from(&after.conversation.observations.usage);
+        normalized == *after && usage_progress(before, after).as_ref() == Some(event)
+    } else {
+        normalized == *after
+    };
     record_presentation(row, before, after, logs, fields, same_state);
     if !same_state || !logs.iter().all(|kind| matches!(kind, AgentLogKind::AgentMessageDelta { content, .. } if !content.is_empty())) {
         return;
@@ -65,6 +76,40 @@ pub(super) fn record(
             "agent_created_at": &before.created_at,
         },
     );
+}
+
+fn usage_progress(before: &Agent, after: &Agent) -> Option<AgentLogKind> {
+    let usage = after.conversation.observations.usage.as_ref()?;
+    let turn = usage.current_turn?;
+    if after.conversation.active_turn != Some(turn.turn_sequence)
+        || after.conversation.conversation_id.as_ref() != Some(&usage.conversation_id)
+        || before
+            .conversation
+            .observations
+            .usage
+            .as_ref()
+            .is_some_and(|old| {
+                old == usage
+                    || old.input_tokens > usage.input_tokens
+                    || old.output_tokens > usage.output_tokens
+                    || old.current_turn.is_some_and(|prev| {
+                        prev.turn_sequence == turn.turn_sequence
+                            && (prev.input_tokens > turn.input_tokens
+                                || prev.output_tokens > turn.output_tokens)
+                    })
+            })
+    {
+        return None;
+    }
+    Some(AgentLogKind::UsageUpdated {
+        input_tokens: usage.input_tokens,
+        output_tokens: usage.output_tokens,
+        context_used: usage.context_used,
+        context_window: usage.context_window,
+        turn_sequence: Some(turn.turn_sequence),
+        turn_input_tokens: turn.input_tokens,
+        turn_output_tokens: turn.output_tokens,
+    })
 }
 
 // Older AMs commit a definitive refusal by incrementing the ordinary admission
@@ -138,6 +183,7 @@ fn record_presentation(
     };
     for event in output {
         match event {
+            UsageUpdated { .. } if logs.len() == 1 => {}
             AgentMessageDelta { content, .. } if !content.is_empty() => {}
             ToolCallStarted { .. }
             | ToolCallUpdated { .. }
@@ -231,11 +277,22 @@ pub(in crate::store) fn sequence_interrupt(
     next.updated_at.clone_from(&original.agent.updated_at);
     next.conversation.last_seq = *operation_sequence;
     next.conversation.operation = Some(operation.clone());
-    if next != original.agent {
+    let mut mutation = Box::new(original.clone());
+    if usage_progress(&original.agent, current).is_some()
+        && presentation_floor(row, current, operation.turn_sequence)
+            .is_some_and(|first| first <= original.expected_agent_revision)
+    {
+        mutation
+            .agent
+            .conversation
+            .observations
+            .usage
+            .clone_from(&current.conversation.observations.usage);
+    }
+    if next != mutation.agent {
         return None;
     }
     let assigned = current.conversation.last_seq.checked_add(1)?;
-    let mut mutation = Box::new(original.clone());
     mutation.expected_agent_revision = current.revision;
     mutation.expected_last_seq = current.conversation.last_seq;
     mutation.agent.revision = current.revision.checked_add(1)?;
