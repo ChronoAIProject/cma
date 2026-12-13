@@ -40,7 +40,7 @@ fn capacity_failure() -> VerificationFailure {
     VerificationFailure::new(error, VerificationCause::Capacity)
 }
 
-async fn verification_slot(
+pub(super) async fn verification_slot(
     auth: &AuthState,
     stop: Instant,
 ) -> Result<SemaphorePermit<'_>, VerificationFailure> {

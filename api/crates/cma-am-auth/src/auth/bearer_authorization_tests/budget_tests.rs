@@ -64,6 +64,28 @@ async fn waiting_for_cold_discovery_obeys_the_callers_own_deadline() {
 }
 
 #[tokio::test]
+async fn login_callback_waits_for_verification_capacity_before_contacting_the_provider() {
+    let f = Fixture::new().await;
+    let held = f.auth.verification_slots.acquire_many(64).await.unwrap();
+    let mut login = Box::pin(identity::resolve_subject(
+        &f.auth,
+        &f.metadata,
+        "fixture-login",
+    ));
+    assert!(futures_util::poll!(&mut login).is_pending());
+    assert_eq!(f.auth.verification_waiters.available_permits(), 63);
+    assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 0);
+    drop(held);
+    let (owner, permissions, _) = login.await.unwrap();
+    assert_eq!(owner.as_str(), "fixture-owner");
+    assert_eq!(permissions, ["cma:sandbox:use"]);
+    assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(f.auth.verification_waiters.available_permits(), 64);
+}
+
+#[tokio::test]
 async fn brief_burst_of_distinct_subjects_shares_the_live_verification_limit() {
     for millis in [100, 300, 500, 900] {
         verify_burst(Duration::from_millis(millis)).await;

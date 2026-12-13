@@ -84,9 +84,23 @@ pub async fn resolve_subject(
     metadata: &ProviderMetadata,
     access_token: &str,
 ) -> Result<(layer2_core::SubjectId, Vec<String>, Profile), String> {
-    let verified = verify_subject(auth, metadata, access_token)
+    // Login callbacks run both identity reads. Charge them to the same
+    // verification budget while keeping the callback's original deadline.
+    let deadline = tokio::time::Instant::now() + super::identity_http::DIRECT_TIMEOUT;
+    let _slot = super::identity_retry::verification_slot(auth, deadline)
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|failure| failure.error.to_string())?;
+    let verified = verify_subject_expected(
+        auth,
+        metadata,
+        access_token,
+        None,
+        deadline,
+        true,
+        &TokenEpoch::default(),
+    )
+    .await
+    .map_err(|error| error.to_string())?;
     match verified.permissions {
         permissions::PermissionEvidence::Active(permissions) => {
             Ok((verified.subject, permissions, verified.profile))
