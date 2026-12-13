@@ -48,6 +48,12 @@ function verify(workflow, suite) {
   assert.equal(steps[install].id, "browser_install");
   assert.match(steps[install].run, /node scripts\/ci-pinned-browser\.mjs chromium --install/);
   assert.equal(job["continue-on-error"], undefined);
+  const previewPorts = agent.map((step) => {
+    const url = step.env.CMA_AGENT_V2_PREVIEW_URL;
+    assert.match(url, /^http:\/\/127\.0\.0\.1:[1-9]\d{3,4}$/, "Each Agent v2 shard needs a loopback preview URL");
+    return new URL(url).port;
+  });
+  assert.equal(new Set(previewPorts).size, agent.length, "Agent v2 shards need independent preview ports");
   for (const [index, step] of agent.entries()) {
     const commands = step.run.trim().split("\n");
     if (index === 0) {
@@ -111,6 +117,8 @@ function verify(workflow, suite) {
   for (const contract of [
     /workers: 1/,
     /retries: 0/,
+    /process\.env\.CMA_AGENT_V2_PREVIEW_URL/,
+    /const port = Number\(preview\.port\)/,
     /reuseExistingServer: false/,
     /--host 127\.0\.0\.1/,
     /--strictPort/,
@@ -223,6 +231,14 @@ test("a failed first shard cannot skip coverage, hide failure or overwrite evide
     mutate(copy.jobs["web-conversation"].steps);
     assert.throws(() => verify(copy, config));
   }
+});
+test("a leaked first preview cannot claim the next Agent v2 shard's port", () => {
+  const copy = structuredClone(workflow);
+  const [first, second] = copy.jobs["web-conversation"].steps.filter((step) =>
+    ["agent_v2", "agent_v2_second"].includes(step.id),
+  );
+  second.env.CMA_AGENT_V2_PREVIEW_URL = first.env.CMA_AGENT_V2_PREVIEW_URL;
+  assert.throws(() => verify(copy, config), /independent preview ports/);
 });
 test("omitting a test family, retrying or reusing another preview fails the contract", () => {
   for (const [from, to] of [

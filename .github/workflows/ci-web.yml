@@ -404,6 +404,7 @@ jobs:
         id: agent_v2
         timeout-minutes: 8
         env:
+          CMA_AGENT_V2_PREVIEW_URL: "http://127.0.0.1:4359"
           CMA_AGENT_V2_OUTPUT_DIR: "${{ runner.temp }}/cma-agent-v2/first"
         run: |
           node -e 'console.log("Agent v2 browser:", process.env.CMA_E2E_BROWSER_PATH)'
@@ -416,6 +417,7 @@ jobs:
         if: &web_browser_ready "!cancelled() && steps.browser_install.outcome == 'success'"
         timeout-minutes: 8
         env:
+          CMA_AGENT_V2_PREVIEW_URL: "http://127.0.0.1:4389" # A timed-out first shard can leave its preview listening.
           CMA_AGENT_V2_OUTPUT_DIR: "${{ runner.temp }}/cma-agent-v2/second"
         run: "node node_modules/playwright/cli.js test --config e2e/agent-v2.config.ts --shard=2/2"
       -
