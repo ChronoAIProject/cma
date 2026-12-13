@@ -1,5 +1,7 @@
 use layer2_core::sandbox::{
-    agent_io::{AgentOwner, AgentResponseStatus, CommandLedgerError},
+    agent_io::{
+        AgentOwner, AgentResponseStatus, CommandFailure, CommandFailureCode, CommandLedgerError,
+    },
     Agent, AgentLogEntry, AgentLogKind, AgentOperationDelivery, AgentOperationKind, AgentStatus,
 };
 use mongodb::{
@@ -33,27 +35,29 @@ pub(in crate::store) async fn settle_published_interrupt(
     {
         return Ok(());
     }
-    // These two events are emitted together only when the recorder observes the
-    // interrupt executing through the provider's cancelled completion.
-    let mut events = receipt.logs.iter();
-    if !events.any(|entry| {
-        entry.kind
-            == (AgentLogKind::OperationDeliveryChanged {
-                operation_sequence: operation.sequence,
-                operation: AgentOperationKind::Interrupt,
-                state: AgentOperationDelivery::ExecutionObserved,
-            })
-    }) {
-        return Ok(());
-    }
-    let Some(cutoff) = events.find(|entry| {
-        entry.kind
-            == (AgentLogKind::TurnInterrupted {
-                turn_sequence: turn,
-            })
+    let Some(cutoff) = receipt.logs.iter().find(|entry| {
+        matches!(entry.kind, AgentLogKind::TurnInterrupted { turn_sequence }
+            | AgentLogKind::TurnCompleted { turn_sequence } if turn_sequence == turn)
     }) else {
         return Ok(());
     };
+    let completed = matches!(cutoff.kind, AgentLogKind::TurnCompleted { .. });
+    if completed {
+        // Never release a lane while a write to the runtime may still be pending.
+        if operation.state != AgentOperationDelivery::WriteConfirmed {
+            return Ok(());
+        }
+    } else if !receipt.logs.iter().any(|entry| {
+        entry.seq < cutoff.seq
+            && entry.kind
+                == (AgentLogKind::OperationDeliveryChanged {
+                    operation_sequence: operation.sequence,
+                    operation: AgentOperationKind::Interrupt,
+                    state: AgentOperationDelivery::ExecutionObserved,
+                })
+    }) {
+        return Ok(());
+    }
     let signed = |value| i64::try_from(value).map_err(|_| CommandLedgerError::Corrupt);
     let mut candidates = store.agent_commands.find(doc! {
         "agent_id": previous.id.as_str(),
@@ -111,6 +115,15 @@ pub(in crate::store) async fn settle_published_interrupt(
         })
     {
         return Ok(());
+    }
+    if completed {
+        // The original response keeps its ordinary terminal and budget.
+        control.status = AgentResponseStatus::Failed;
+        control.work.failure = Some(CommandFailure {
+            code: CommandFailureCode::TargetTurnChanged,
+            at: cutoff.appended_at.clone(),
+        });
+        return store.write_terminal_control(&mut control, tx).await;
     }
     let proof = cancel_proof(
         cancel.operation_key,
