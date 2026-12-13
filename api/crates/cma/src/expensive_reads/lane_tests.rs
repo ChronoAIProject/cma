@@ -268,6 +268,29 @@ async fn web_preview_caps_chunked_responses_and_returns_failed_permits() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn changing_relay_capacity_does_not_requeue_an_older_preview() {
+    let mut limits = ConcurrencySettings {
+        file_preview_concurrency: Some(1),
+        ..Default::default()
+    };
+    let (settings, receiver) = tokio::sync::watch::channel((1, limits));
+    let budget = ReadBudget::new(true).with_concurrency(receiver);
+    let held = budget.preview_permit().await.unwrap();
+    let mut earlier = Box::pin(budget.preview_permit());
+    assert!(futures_util::poll!(&mut earlier).is_pending());
+    limits.ordinary_relay_requests = Some(64);
+    settings.send_replace((2, limits));
+    let mut later = Box::pin(budget.preview_permit());
+    assert!(futures_util::poll!(&mut later).is_pending());
+    drop(held);
+    let first = futures_util::poll!(&mut earlier);
+    assert!(first.is_ready(), "unrelated settings lost the first slot");
+    assert!(futures_util::poll!(&mut later).is_pending());
+    drop(first);
+    assert!(later.await.is_some());
+}
+
+#[tokio::test(start_paused = true)]
 async fn preview_limit_changes_wake_waiters_without_revoking_retained_bytes() {
     let limit = |max| ConcurrencySettings {
         file_preview_concurrency: max,

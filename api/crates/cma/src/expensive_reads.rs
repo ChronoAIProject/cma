@@ -120,7 +120,10 @@ impl ReadBudget {
             let required = 1 + PREVIEWS - usize::from(limit).clamp(1, PREVIEWS);
             tokio::select! {
                 biased;
-                Ok(()) = settings.changed() => continue,
+                // Cancelling an acquire loses its place in the semaphore queue.
+                Ok(_) = settings.wait_for(|(_, current)| {
+                    current.file_preview_concurrency.unwrap_or(DEFAULT_FILE_PREVIEW_CONCURRENCY) != limit
+                }) => continue,
                 permit = self.previews.clone().acquire_many_owned(required as u32) => {
                     return permit.ok()?.split(1);
                 }
