@@ -137,15 +137,24 @@ async fn ledger_hold_mongo_keeps_active_turn_partial_answer_and_output_receipt()
             turn_closed: false,
         },
     };
-    h.store
-        .commit_agent_message_update(current.clone(), None, checkpoint.clone(), None)
+    let owner = fixture.scope.coordinator.local(&id).await.unwrap();
+    owner
+        .run(
+            h.store
+                .commit_agent_message_update(current.clone(), None, checkpoint.clone(), None),
+        )
         .await
+        .unwrap()
         .unwrap();
+    h.registry.detach_owner(&owner.token);
+    assert!(!h.registry.target_is_attached(&target));
+    let startup = receiver.count(ReceiverEffect::Attach);
+    assert_eq!(startup, 1);
     for attempt in 1..=3 {
         receiver.refuse(ReceiverEffect::Attach, ledger_hold());
         let attached = fixture.reconcile().await;
         assert!(!matches!(attached, Ok(count) if count > 0));
-        assert_eq!(receiver.count(ReceiverEffect::Attach), attempt);
+        assert_eq!(receiver.count(ReceiverEffect::Attach), startup + attempt);
         let held = h.stored(&id).await;
         assert_eq!(held, current);
         assert!(held.conversation.active_turn.is_some());
@@ -168,7 +177,7 @@ async fn ledger_hold_mongo_keeps_active_turn_partial_answer_and_output_receipt()
     }
     assert_eq!(fixture.reconcile().await.unwrap(), 1);
     assert!(h.registry.resolve(&target).is_some());
-    assert_eq!(receiver.count(ReceiverEffect::Attach), 4);
+    assert_eq!(receiver.count(ReceiverEffect::Attach), startup + 4);
     assert_eq!(h.stored(&id).await, current);
     assert_eq!(fixture.settled_fence(&id).await, fence);
     fixture.scope.database.drop().await.unwrap();

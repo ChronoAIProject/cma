@@ -10,6 +10,23 @@ use layer2_core::sandbox::{agent_io::AgentCommandStore, AgentOperationDelivery};
 use mongodb::bson::doc;
 use tokio::sync::{watch, Notify};
 
+// These fixtures run only the Agent worker. A missed wake or a retry can
+// outlast the member lease, so keep the owner live as the manager would.
+async fn with_heartbeat<T>(fixture: &Fixture, work: impl std::future::Future<Output = T>) -> T {
+    tokio::pin!(work);
+    let mut heartbeat = tokio::time::interval(Duration::from_millis(
+        layer2_core::agent_ownership::HEARTBEAT_INTERVAL_MS,
+    ));
+    loop {
+        tokio::select! {
+            result = &mut work => return result,
+            _ = heartbeat.tick() => {
+                fixture.coordinator.maintain().await.unwrap();
+            }
+        }
+    }
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn idle_due_work_discovery_wake_reaches_mongo_before_fallback() {
@@ -85,7 +102,9 @@ async fn idle_due_work_discovery_wake_reaches_mongo_before_fallback() {
 async fn idle_reconciliation_pacing_recovers_the_same_connection_with_and_without_a_wake() {
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
     let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
-    for (paced, wake, limit) in [(false, false, 3), (true, false, 7), (true, true, 3)] {
+    // Allow two seconds for the store after the 3s or 5s scheduled scan.
+    // A wake must recover before either periodic scan.
+    for (paced, wake, limit) in [(false, false, 5), (true, false, 7), (true, true, 3)] {
         let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
         let metrics = recorder.handle();
         let _recording = metrics::set_default_local_recorder(&recorder);
@@ -128,11 +147,14 @@ async fn idle_reconciliation_pacing_recovers_the_same_connection_with_and_withou
         if wake {
             parent_ready.notify_waiters();
         }
-        tokio::time::timeout(Duration::from_secs(limit), async {
-            while harness.registry.resolve(&target).is_none() {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
+        tokio::time::timeout(
+            Duration::from_secs(limit),
+            with_heartbeat(&fixture, async {
+                while harness.registry.resolve(&target).is_none() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }),
+        )
         .await
         .expect("original conversation reattached");
         let elapsed_ms = started.elapsed().as_millis();
@@ -221,16 +243,19 @@ async fn connection_contention_recovers_through_normal_worker_and_sends_input_on
         panic!("expected one Open before recovery")
     };
     assert_eq!(original_open.request.request.rt_op_id, key.as_str());
-    let recovered = tokio::time::timeout(Duration::from_secs(20), async {
-        loop {
-            if let Some(outcome) = fixture.try_run_startup_if_due(&agent.id).await.unwrap() {
-                if outcome == ScheduleOutcome::Completed {
-                    break harness.stored(&agent.id).await;
+    let recovered = tokio::time::timeout(
+        Duration::from_secs(20),
+        with_heartbeat(&fixture, async {
+            loop {
+                if let Some(outcome) = fixture.try_run_startup_if_due(&agent.id).await.unwrap() {
+                    if outcome == ScheduleOutcome::Completed {
+                        break harness.stored(&agent.id).await;
+                    }
                 }
+                tokio::time::sleep(Duration::from_millis(20)).await;
             }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
+        }),
+    )
     .await
     .expect("normal startup worker recovered the original Open");
     assert_eq!(recovered.status, AgentStatus::Ready);
