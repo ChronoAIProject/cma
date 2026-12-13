@@ -1,6 +1,6 @@
 # Frontend design system
 
-Draft for review. Publication requires product engineering and owner approval.
+This document defines the frontend design system under [CLAUDE.md §7](../../CLAUDE.md#7-frontend-design-authority).
 
 Use this document and the approved references in `web/design/` for frontend visual and interaction decisions. Claude.ai and Linear are the visual and layout benchmarks. The application's real palette, shared controls, and public behavior contracts remain binding.
 
@@ -8,7 +8,7 @@ The values in `web/src/styles/design-platform.css` are the palette authority. Th
 
 ## Public reference whitelist
 
-The proposed initial public design assets are limited to these exact paths. A listed draft becomes authoritative only after approval.
+These paths are the whitelist for finalized public design assets. Each visual reference requires approval before it can guide implementation.
 
 - `web/design/SYSTEM.md`
 - `web/design/references/workbench-quiet-studio.html`
@@ -83,7 +83,7 @@ Existing Agent streaming, journal storage, replay, and command recovery retain t
 
 A deliberate redesign updates or deletes tests that require the old presentation in the same change. Examples include assertions for removed banners, duplicate controls, obsolete spacing, or superseded screenshots. An old snapshot does not override the approved design.
 
-For this test cleanup, use the reviewed test-prune inventory to identify each affected test and its keep, update, move, or delete disposition. Record the obsolete assertion, the approved replacement behavior, and where any retained behavior is tested. If the inventory is unavailable or the disposition is unresolved, do not delete the test on appearance alone.
+Include the test-prune inventory in the redesign review, or reuse an existing reviewed inventory that covers the change. Record the keep, update, move, or delete disposition for each affected test, the obsolete assertion, the approved replacement behavior, and where any retained behavior is tested. Reviewers can approve the inventory in the same pull request as the redesign. Keep private evidence outside the repository.
 
 When a test mixes obsolete presentation with useful behavior, preserve or move the useful assertions before removing the old expectation. Retain coverage for authorization, safe display, command identity, uncertain outcomes, recovery receipts, draft retention, cancellation, keyboard access, focus, and layout stability. Do not skip a suite, loosen a budget, remove sentinel coverage, or reduce coverage requirements to obtain a pass.
 
