@@ -64,9 +64,10 @@ it.each([
   }
   expect(update).not.toHaveBeenCalled();
   await user.click(within(group).getByRole('radio', { name: next.label }));
-  await user.click(screen.getByRole('button', { name: 'Apply settings' }));
-  expect(await screen.findByText('Settings applied to this Agent.')).toBeVisible();
-  expect(update).toHaveBeenCalledExactlyOnceWith('agent-one', nextSettings, expect.any(Object));
+  expect(screen.queryByRole('button', { name: 'Apply settings' })).toBeNull();
+  await waitFor(() =>
+    expect(update).toHaveBeenCalledExactlyOnceWith('agent-one', nextSettings, expect.any(Object)),
+  );
   expect(chip).toHaveAccessibleName(`Model and reasoning effort: ${next.label}, High`);
 });
 
@@ -105,7 +106,7 @@ it('preserves a model proposal and its label while the catalog refreshes after a
       />
     </CmaClientProvider>
   );
-  const { rerender } = render(draw());
+  const { rerender } = render(draw(true));
   const chip = await screen.findByRole('button', {
     name: 'Model and reasoning effort: gpt-6, High',
   });
@@ -117,19 +118,19 @@ it('preserves a model proposal and its label while the catalog refreshes after a
   await user.keyboard('{ArrowLeft}');
   expect(effort).toHaveAttribute('aria-valuetext', 'Medium');
 
-  rerender(draw(true));
-  await waitFor(() => expect(readModels).toHaveBeenCalledTimes(2));
   rerender(draw());
+  await waitFor(() => expect(readModels).toHaveBeenCalledTimes(2));
+  rerender(draw(true));
   await waitFor(() => expect(readModels).toHaveBeenCalledTimes(3));
-  const apply = screen.getByRole('button', { name: 'Apply settings' });
-  expect(apply).toBeDisabled();
+  expect(screen.queryByRole('button', { name: 'Apply settings' })).toBeNull();
   expect(chip).toHaveTextContent(`${astra.label} Medium`);
   expect(chip).toHaveAccessibleName(`Model and reasoning effort: ${astra.label}, Medium`);
   expect(update).not.toHaveBeenCalled();
 
+  rerender(draw());
+  await waitFor(() => expect(readModels).toHaveBeenCalledTimes(4));
   await act(async () => finishRefresh(models));
-  await waitFor(() => expect(apply).toBeEnabled());
-  await user.click(apply);
-  expect(await screen.findByText('Settings applied to this Agent.')).toBeVisible();
-  expect(update).toHaveBeenCalledExactlyOnceWith('agent-one', next, expect.any(Object));
+  await waitFor(() =>
+    expect(update).toHaveBeenCalledExactlyOnceWith('agent-one', next, expect.any(Object)),
+  );
 });

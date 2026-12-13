@@ -3,7 +3,7 @@ import { isModelBudgetRefusal } from '../../vocabulary/limits';
 import type { AgentResourceState } from '../controllerTypes';
 import type { ConversationState } from '../model';
 import type { AgentV2Session } from './client';
-import { observeCancelTarget } from './controls';
+import { busyResponseControl, observeCancelTarget } from './controls';
 import type { InterruptionRecord } from './interruptionJournal';
 import type { RequestRecovery } from './requestRecovery';
 
@@ -191,9 +191,10 @@ async function send(
       );
     },
     (error) =>
-      error instanceof ApiError &&
-      error.status === 409 &&
-      error.code === 'response_control_conflict',
+      busyResponseControl(error) ||
+      (error instanceof ApiError &&
+        error.status === 409 &&
+        error.code === 'response_control_conflict'),
   );
   await recovery.retry(authorize);
   session.journal.interruption.accepted(intent.key, {

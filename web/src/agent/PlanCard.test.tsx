@@ -135,7 +135,6 @@ it.each([
   { active: true, outcome: undefined, expected: 'Current step 1' },
   { active: false, outcome: undefined, expected: 'Outcome unknown' },
   { active: false, outcome: 'failed' as const, expected: 'Response failed' },
-  { active: false, outcome: 'interrupted' as const, expected: 'Response cancelled' },
 ])('preserves the existing $expected presentation', ({ active, outcome, expected }) => {
   render(
     <PlanCard
@@ -148,4 +147,38 @@ it.each([
   expect(
     screen.queryByText(/Turn ended|Check unfinished|Check plan progress/),
   ).not.toBeInTheDocument();
+});
+
+it.each(['in_progress', 'completed'])(
+  'shows only the reported progress on an interrupted plan with a %s step',
+  (status) => {
+    render(
+      <PlanCard
+        active={false}
+        outcome="interrupted"
+        plan={{ id: 'plan:1', entries: [{ title: 'Continue work', status }] }}
+      />,
+    );
+    const completed = status === 'completed' ? 1 : 0;
+    expect(screen.getByRole('status').textContent).toBe(`Completed ${completed}/1 steps`);
+  },
+);
+
+it('still reports an interrupted task that needs attention', () => {
+  render(
+    <PlanCard
+      active={false}
+      outcome="interrupted"
+      plan={{ id: 'plan:1', entries: [{ title: 'Verify output', status: 'pending' }] }}
+      taskAcceptance={{
+        task_id: 'cmd_1',
+        turn_sequence: 1,
+        verdict: { status: 'needs_attention', reason: 'interrupted' },
+        unconfirmed_outputs: [],
+      }}
+    />,
+  );
+  expect(screen.getByRole('status')).toHaveTextContent(
+    'Needs attention · The required work was interrupted.',
+  );
 });

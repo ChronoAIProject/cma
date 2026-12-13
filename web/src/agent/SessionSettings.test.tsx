@@ -1,5 +1,5 @@
 import { chooseOptionValue } from '../test/select';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../api/context';
@@ -35,9 +35,9 @@ async function openCard(user: UserEvent) {
 async function chooseEffort(user: UserEvent, label: string) {
   await openCard(user);
   slider().focus();
-  await user.keyboard('{Home}');
-  for (let step = 0; step < 5 && slider().getAttribute('aria-valuetext') !== label; step += 1)
-    await user.keyboard('{ArrowRight}');
+  const stops = ['Minimal', 'Low', 'Medium', 'High', 'Very high'];
+  const delta = stops.indexOf(label) - Number(slider().getAttribute('aria-valuenow'));
+  await user.keyboard((delta < 0 ? '{ArrowLeft}' : '{ArrowRight}').repeat(Math.abs(delta)));
   expect(slider()).toHaveAttribute('aria-valuetext', label);
 }
 
@@ -76,7 +76,7 @@ it('loads actual settings and retains the same update body and key after an unce
   expect(screen.queryByRole('button', { name: 'Apply settings' })).not.toBeInTheDocument();
   await chooseEffort(user, 'Medium');
   expect(within(card()).getByText('Medium', { selector: 'p' })).toBeVisible();
-  await user.click(screen.getByRole('button', { name: 'Apply settings' }));
+  expect(screen.queryByRole('button', { name: 'Apply settings' })).toBeNull();
   await screen.findByText('The update outcome is unconfirmed. Retry the same request to check it.');
   await openCard(user);
   expect(within(card()).getByRole('radio', { checked: true })).toBeDisabled();
@@ -104,7 +104,7 @@ it('does not offer an apply operation while a turn is active', async () => {
     ),
   );
   await chooseEffort(user, 'Low');
-  expect(screen.getByRole('button', { name: 'Apply settings' })).toBeDisabled();
+  expect(screen.queryByRole('button', { name: 'Apply settings' })).toBeNull();
   expect(
     screen.getByText('Settings can be changed after the current turn finishes.'),
   ).toBeVisible();
@@ -124,13 +124,12 @@ it('selects the checked model without editing the confirmed settings', async () 
     ),
   );
   await chooseEffort(user, 'High');
-  await user.click(screen.getByRole('button', { name: 'Apply settings' }));
-  await screen.findByText('Settings applied to this Agent.');
+  await waitFor(() => expect(update).toHaveBeenCalledOnce());
   await openCard(user);
   await user.click(model('GPT-6'));
   expect(model('GPT-6')).toBeChecked();
   expect(slider()).toHaveAttribute('aria-valuetext', 'High');
-  expect(screen.getByRole('status').textContent).toBe('Settings applied to this Agent.');
+  expect(screen.queryByText('Settings applied to this Agent.')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Apply settings' })).not.toBeInTheDocument();
   expect(update).toHaveBeenCalledTimes(1);
 });
@@ -140,7 +139,7 @@ it('allows correction after a definitive rejection without replaying its command
   const update = vi
     .fn()
     .mockRejectedValueOnce(new AgentSettingsError('Invalid model', 422))
-    .mockResolvedValue(defaults);
+    .mockResolvedValue({ ...defaults, model: 'gpt-6-updated' });
   render(
     draw(
       agentClient({
@@ -153,17 +152,64 @@ it('allows correction after a definitive rejection without replaying its command
   await openCard(user);
   await user.click(await within(card()).findByRole('radio', { name: 'Retired model' }));
   expect(chip()).toHaveTextContent('Retired model High');
-  await user.click(screen.getByRole('button', { name: 'Apply settings' }));
   await screen.findByText('The update was rejected. Check your changes, then try again.');
   await openCard(user);
   expect(await within(card()).findByRole('radio', { name: 'GPT-6' })).toBeEnabled();
   await user.click(await within(card()).findByRole('radio', { name: 'Updated model' }));
-  await user.click(screen.getByRole('button', { name: 'Apply settings' }));
-  await screen.findByText('Settings applied to this Agent.');
+  await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
+  expect(screen.queryByRole('alert')).toBeNull();
   expect(update.mock.calls[1]?.[2].idempotencyKey).not.toBe(
     update.mock.calls[0]?.[2].idempotencyKey,
   );
 });
+
+it.each(['reset', 'refresh', 'conflict'] as const)(
+  'keeps a rejected model selection recoverable after %s',
+  async (action) => {
+    const user = userEvent.setup();
+    const refusal =
+      action === 'conflict'
+        ? new AgentSettingsError(
+            'Changed',
+            409,
+            undefined,
+            'agent_operation_in_flight',
+            'stale_revision',
+          )
+        : new AgentSettingsError('Invalid model', 422);
+    const next = { ...defaults, model: 'gpt-6-updated' };
+    const update = vi.fn().mockRejectedValueOnce(refusal).mockResolvedValue(next);
+    render(
+      draw(
+        agentClient({
+          readAgentModels: catalog,
+          readAgentSettings: async () => defaults,
+          updateAgentSettings: update,
+        }),
+      ),
+    );
+    await openCard(user);
+    await user.click(await within(card()).findByRole('radio', { name: 'Updated model' }));
+    await screen.findByRole('alert');
+    if (action === 'reset') {
+      await user.click(within(card()).getByRole('button', { name: 'Reset to current settings' }));
+      await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+      expect(chip()).toHaveTextContent('GPT-6 High');
+      expect(update).toHaveBeenCalledOnce();
+    } else {
+      await user.keyboard('{Escape}');
+      await user.click(screen.getByRole('button', { name: 'Refresh current settings' }));
+      await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+      const retry = await screen.findByRole('button', { name: 'Retry settings update' });
+      await user.click(retry);
+      await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
+      expect(update.mock.calls[1]?.[1]).toEqual(next);
+    }
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Retry settings update' })).toBeNull(),
+    );
+  },
+);
 
 it('waits for runtime confirmation when the server reports pending settings', async () => {
   vi.useFakeTimers();
@@ -251,8 +297,7 @@ it('distinguishes look-alike model labels and applies the selected catalog ID', 
   expect(model('GPT-6')).toBeVisible();
   await user.click(model('GPT-5.6 (Sol) · gpt-5.6-sol-preview'));
   expect(chip()).toHaveTextContent('GPT-5.6 (Sol) · gpt-5.6-sol-preview High');
-  await user.click(screen.getByRole('button', { name: 'Apply settings' }));
-  await screen.findByText('Settings applied to this Agent.');
+  await waitFor(() => expect(update).toHaveBeenCalledOnce());
   expect(update.mock.calls[0]?.[1]).toEqual(selected);
 });
 
@@ -282,8 +327,7 @@ it('keeps retained runtime models disabled while applying reasoning changes to t
   await user.keyboard('{Escape}');
   await chooseEffort(user, 'Medium');
   expect(screen.getByRole('button', { name: 'Permission mode' })).toBeEnabled();
-  await user.click(screen.getByRole('button', { name: 'Apply settings' }));
-  await screen.findByText('Settings applied to this Agent.');
+  await waitFor(() => expect(update).toHaveBeenCalledOnce());
   expect(update.mock.calls[0]?.[1]).toEqual({ ...defaults, reasoning_effort: 'medium' });
 });
 
@@ -299,20 +343,47 @@ it('refreshes capability after a turn and preserves reasoning edits when a model
     readAgentSettings: async () => defaults,
     updateAgentSettings: update,
   });
-  const { rerender } = render(draw(client));
+  const { rerender } = render(draw(client, true));
   await openCard(user);
   await user.click(await within(card()).findByRole('radio', { name: 'GPT-6 Astra' }));
   await chooseEffort(user, 'Medium');
-  rerender(draw(client, true));
+  expect(update).not.toHaveBeenCalled();
+  rerender(draw(client, false));
   await within(card()).findByText(/Model changes are unavailable for this Agent/);
   expect(model('gpt-6')).toBeChecked();
   expect(chip()).toHaveTextContent('gpt-6 Medium');
-  rerender(draw(client, false));
-  await within(card()).findByText(/Model changes are unavailable for this Agent/);
-  await user.click(screen.getByRole('button', { name: 'Apply settings' }));
-  await screen.findByText('Settings applied to this Agent.');
+  await waitFor(() => expect(update).toHaveBeenCalledOnce());
   expect(update.mock.calls[0]?.[1]).toEqual({ ...defaults, reasoning_effort: 'medium' });
-  expect(readModels.mock.calls.length).toBeGreaterThanOrEqual(3);
+  expect(readModels.mock.calls.length).toBeGreaterThanOrEqual(2);
+});
+
+it('never saves an unconfirmed permission change with an automatic effort change', async () => {
+  const user = userEvent.setup();
+  const initial = { ...defaults, permission_mode: 'guarded' } as const;
+  const update = vi.fn().mockResolvedValue({ ...initial, reasoning_effort: 'medium' });
+  render(
+    draw(
+      agentClient({
+        readAgentModels: catalog,
+        readAgentSettings: async () => initial,
+        updateAgentSettings: update,
+      }),
+    ),
+  );
+  await user.click(await screen.findByRole('button', { name: 'Permission mode' }));
+  await user.click(screen.getByRole('menuitemradio', { name: 'Autonomous' }));
+  await chooseEffort(user, 'Medium');
+  await waitFor(() =>
+    expect(update).toHaveBeenCalledExactlyOnceWith(
+      'agent-one',
+      { ...initial, reasoning_effort: 'medium' },
+      expect.any(Object),
+    ),
+  );
+  expect(screen.getByRole('button', { name: 'Permission mode' })).toHaveAccessibleDescription(
+    /^Current mode is Guarded/,
+  );
+  expect(screen.getByRole('button', { name: 'Apply settings' })).toBeEnabled();
 });
 
 it('describes both permission modes before applying the selected wire value', async () => {
@@ -356,7 +427,7 @@ it('operates the effort slider from the keyboard and announces each stop by name
       agentClient({
         readAgentModels: catalog,
         readAgentSettings: async () => defaults,
-        updateAgentSettings: vi.fn(),
+        updateAgentSettings: async (_, settings) => settings,
       }),
     ),
   );
@@ -384,14 +455,15 @@ it('operates the effort slider from the keyboard and announces each stop by name
   expect(screen.queryByRole('button', { name: 'Apply settings' })).not.toBeInTheDocument();
 });
 
-it('snaps a press on the track to the nearest stop', async () => {
+it('previews a drag and saves only the final stop on release', async () => {
   const user = userEvent.setup();
+  const update = vi.fn().mockResolvedValue({ ...defaults, reasoning_effort: 'x_high' });
   render(
     draw(
       agentClient({
         readAgentModels: catalog,
         readAgentSettings: async () => defaults,
-        updateAgentSettings: vi.fn(),
+        updateAgentSettings: update,
       }),
     ),
   );
@@ -401,9 +473,19 @@ it('snaps a press on the track to the nearest stop', async () => {
   );
   fireEvent.pointerDown(slider(), { button: 0, clientX: 148, pointerId: 1 });
   expect(slider()).toHaveAttribute('aria-valuetext', 'Low');
-  fireEvent.pointerDown(slider(), { button: 0, clientX: 400, pointerId: 1 });
+  Object.defineProperty(slider(), 'hasPointerCapture', { value: () => true });
+  fireEvent.pointerMove(slider(), { clientX: 400, pointerId: 1 });
   expect(slider()).toHaveAttribute('aria-valuetext', 'Very high');
-  expect(screen.getByRole('button', { name: 'Apply settings' })).toBeEnabled();
+  expect(update).not.toHaveBeenCalled();
+  fireEvent.pointerUp(slider(), { button: 0, clientX: 400, pointerId: 1 });
+  await waitFor(() =>
+    expect(update).toHaveBeenCalledExactlyOnceWith(
+      'agent-one',
+      { ...defaults, reasoning_effort: 'x_high' },
+      expect.any(Object),
+    ),
+  );
+  expect(screen.queryByRole('button', { name: 'Apply settings' })).toBeNull();
 });
 
 it('resets model and effort to the confirmed settings, and is unavailable when they match', async () => {
@@ -415,6 +497,7 @@ it('resets model and effort to the confirmed settings, and is unavailable when t
         readAgentSettings: async () => defaults,
         updateAgentSettings: vi.fn(),
       }),
+      true,
     ),
   );
   await openCard(user);

@@ -75,7 +75,7 @@ it('replaces reordered and ambiguous plans without guessing progress, then clear
 it.each([
   ['turn_completed', 'Turn ended · Check unfinished plan steps and output.'],
   ['turn_failed', 'Response failed'],
-  ['turn_interrupted', 'Response cancelled'],
+  ['turn_interrupted', 'Completed 1/3 steps'],
 ])('keeps the reported plan states when %s ends the response', (type, summary) => {
   let conversation = foldAgentEvent(started(), {
     seq: 2,
@@ -90,6 +90,7 @@ it.each([
   });
   view.rerender(<MessageStream conversation={conversation} onApproval={() => {}} />);
   expect(screen.getByText(summary)).toBeVisible();
+  expect(screen.queryByText(/cancelled/i)).not.toBeInTheDocument();
   const disclosure = screen.getByRole('button', { name: 'View plan' });
   expect(disclosure).toHaveAttribute('aria-expanded', 'false');
   fireEvent.click(disclosure);
@@ -141,6 +142,48 @@ it('retains a successful fully reported plan across live completion and transcri
     'aria-expanded',
     'false',
   );
+});
+
+it('keeps the same plan progress across a live interruption and transcript recovery', () => {
+  const planned = foldAgentEvent(started(), {
+    seq: 2,
+    appendedAt: '2026-11-03T00:00:01Z',
+    kind: { type: 'plan_set', entries: steps },
+  });
+  const interrupted = foldLiveEvent(
+    planned,
+    {
+      type: 'RUN_FINISHED',
+      threadId: 'agent',
+      runId: '1',
+      outcome: { type: 'interrupt', interrupts: [] },
+    },
+    'agent',
+  );
+  const view = render(<MessageStream conversation={interrupted} onApproval={() => {}} />);
+  const status = () =>
+    within(screen.getByRole('region', { name: 'Plan' })).getByRole('status').textContent;
+  expect(status()).toBe('Completed 1/3 steps');
+
+  const recovered = mergeTranscriptSnapshot(
+    interrupted,
+    conversationFromTranscript({
+      agentId: 'agent',
+      throughSeq: 3,
+      turns: [
+        {
+          turnSequence: 1,
+          startedAt: '2026-11-03T00:00:00Z',
+          ownerMessage: 'Plan the task',
+          messages: [],
+          agentMessages: [],
+          outcome: { type: 'interrupted', at: '2026-11-03T00:00:02Z' },
+        },
+      ],
+    }),
+  );
+  view.rerender(<MessageStream conversation={recovered} onApproval={() => {}} />);
+  expect(status()).toBe('Completed 1/3 steps');
 });
 
 it('keeps approvals visible and the plan current while the public stream awaits a decision', () => {
@@ -206,7 +249,7 @@ it('folds operations by default while keeping failures and approvals discoverabl
 
 it.each([
   ['provider_failure', 'Response failed'],
-  ['owner', 'Response cancelled'],
+  ['owner', 'Completed 1/3 steps'],
 ])('projects public stream error %s into the same plan outcome', (code, summary) => {
   let conversation = foldAgentEvent(started(), {
     seq: 2,
@@ -226,6 +269,7 @@ it.each([
   );
   render(<MessageStream conversation={conversation} onApproval={() => {}} />);
   expect(screen.getByText(summary)).toBeVisible();
+  expect(screen.queryByText(/cancelled/i)).not.toBeInTheDocument();
   expect(screen.queryByText(/plan steps reported complete|Current step/)).not.toBeInTheDocument();
 });
 

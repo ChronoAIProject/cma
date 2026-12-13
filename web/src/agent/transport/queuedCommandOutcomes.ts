@@ -2,13 +2,13 @@ import type { V2CommandStatus } from '@cma/client';
 
 export const queuedOutcomeText = {
   unknown: 'Message status could not be confirmed. Refresh status.',
-  waiting: 'Message is waiting to start. Its queue details are being refreshed.',
-  starting: 'Message is being prepared. Execution is not yet confirmed.',
+  waiting: undefined,
+  starting: undefined,
   review: 'Needs review',
-  running: 'Message has started. Conversation history is being refreshed.',
-  completed: 'Message completed. Conversation history is being refreshed.',
+  running: undefined,
+  completed: undefined,
   expired: 'Expired before starting',
-  cancelled: 'Message was cancelled.',
+  cancelled: undefined,
   failed: 'Message failed. Review the conversation before submitting it again.',
   uncertain:
     'Message execution could not be confirmed. Review the conversation before trying again.',

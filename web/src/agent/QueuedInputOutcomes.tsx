@@ -19,9 +19,10 @@ export function QueuedInputOutcomes({
   readonly onRestore?: (text: string) => void;
   readonly restoreDisabled?: boolean;
 }) {
-  const shown = items.filter((item) =>
-    ['review', 'expired', 'failed', 'uncertain', 'access', 'setup', 'unknown'].includes(item.kind),
-  );
+  const shown = items.flatMap((item) => {
+    const message = queuedOutcomeText[item.kind];
+    return message === undefined ? [] : [{ ...item, message }];
+  });
   return (
     <>
       {shown.length ? (
@@ -51,7 +52,7 @@ function OutcomeList({
   onRestore,
   restoreDisabled,
 }: {
-  readonly items: readonly QueuedInputOutcome[];
+  readonly items: readonly (QueuedInputOutcome & { readonly message: string })[];
   readonly onRestore?: (text: string) => void;
   readonly restoreDisabled?: boolean;
 }) {
@@ -68,7 +69,7 @@ function OutcomeList({
             <AsyncStatus
               className="queued-input-outcomes__status"
               kind="refresh"
-              message={queuedOutcomeText[item.kind]}
+              message={item.message}
             />
             {item.kind === 'expired' && item.terminal ? (
               <ExpiredMessageActions
