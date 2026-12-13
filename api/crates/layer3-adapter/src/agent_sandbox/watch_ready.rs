@@ -343,6 +343,11 @@ impl AgentSandboxClient {
                     &mut timing.watches,
                     || {},
                     |sbx, _sbx_synced, pod, _pod_synced| {
+                        if let Some(delay) = pod.and_then(|p| {
+                            timing::SchedulingDelay::pending(p, &self.config, name, uid)
+                        }) {
+                            timing.delay = Some(delay);
+                        }
                         let Some(object) = sbx else {
                             return Ok(None);
                         };
