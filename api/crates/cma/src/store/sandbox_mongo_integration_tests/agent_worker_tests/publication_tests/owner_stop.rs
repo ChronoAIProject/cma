@@ -1,7 +1,7 @@
 use super::*;
 
 mod acknowledgement;
-use acknowledgement::seed_stop_acknowledgement;
+use acknowledgement::stop_acknowledgement;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
@@ -60,11 +60,12 @@ async fn check_owner_stop_fences(
     workspace_removing: bool,
 ) {
     use crate::store::budget_test_fixture::OwnerStopBudgetFixture;
+    use cma_am_mongo_primitives::guarded::TransitionOutcome;
+    use layer2_core::agent_ownership::ScopedCandidate;
     use layer2_core::sandbox::store::{
-        AgentLogPublicationIdentity, AgentWorkPublication, AgentWorkPublicationLineage,
-        AgentWorkPublicationParents,
+        AgentLogPublicationIdentity, AgentWorkPublicationLineage, AgentWorkPublicationParents,
     };
-    use std::time::{Duration, SystemTime};
+    use std::time::Duration;
 
     let (mut client, name) = database("owner_stop_settlement").await;
     let uncertain_replies = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -233,7 +234,7 @@ async fn check_owner_stop_fences(
         assert_eq!(removing.status, WorkspaceStatus::Removing);
     }
 
-    let mut stopping = store
+    let stopping = store
         .schedule_agent_stop(AgentStopRequest {
             target: AgentControlTarget::from(&agent),
             reason: AgentStopReason::Owner,
@@ -257,27 +258,25 @@ async fn check_owner_stop_fences(
         });
     }
     assert_eq!(stopping.conversation.last_seq, history.len() as u64);
-    let started_at = SystemTime::now();
-    let claimed_at = layer2_core::rfc3339_at(started_at);
-    let lease_duration = Duration::from_secs(if expire { 2 } else { 60 });
-    let expires_at = layer2_core::rfc3339_at(started_at + lease_duration);
-    let lease = super::claim_fixture_operation(
-        &store,
-        &mut stopping,
-        MajorOpKind::StopAgent,
-        "worker",
-        &expires_at,
-    )
-    .await;
-    let claimed = stopping;
-    let fence = lease.op_fence;
+    let candidate = ScopedCandidate {
+        id: stopping.id.clone(),
+        sandbox_id: stopping.sandbox_id.clone(),
+        shard_id: layer2_core::sandbox_shard_id(stopping.sandbox_id.as_str()),
+        placement_revision: 1,
+    };
+    let lease = store
+        .claim_before_local_settlement_for_test(&candidate, "worker")
+        .await;
+    let claimed = store.get_agent(&agent.id).await.unwrap().unwrap();
+    assert_eq!(claimed.operation_lease(), Some(&lease));
+    let claimed_at = layer2_core::now_rfc3339();
     let sandbox = store
         .get_sandbox(&claimed.sandbox_id)
         .await
         .unwrap()
         .unwrap();
-    seed_stop_acknowledgement(&store, &claimed, &lease, &sandbox, &claimed_at).await;
-    assert!(store.has_owner_stop_receipt(&claimed).await.unwrap());
+    let acknowledgement = stop_acknowledgement(&claimed, &lease, &sandbox);
+    assert!(!store.has_owner_stop_receipt(&claimed).await.unwrap());
 
     let mut stopped = claimed.clone();
     let mut terminal_logs = stopped.settle_owner_stop(&claimed_at).unwrap();
@@ -285,7 +284,7 @@ async fn check_owner_stop_fences(
         reason: "owner".into(),
     });
     stopped.work.settle(claimed_at.clone());
-    stopped.hydrate_operation_lease(Some(lease));
+    stopped.hydrate_operation_fence(lease.op_fence);
     stopped
         .transition(
             AgentStatus::Stopped,
@@ -296,11 +295,11 @@ async fn check_owner_stop_fences(
     stopped.conversation.last_seq += terminal_logs.len() as u64;
     let proposal = AgentWorkMutation {
         expected_agent_revision: claimed.revision,
-        holder: "worker".into(),
-        fence,
+        holder: lease.owner_member.clone(),
+        fence: lease.op_fence,
         agent: stopped.clone(),
         worktree: None,
-        appended_at: claimed_at,
+        appended_at: claimed_at.clone(),
         sandbox_event: Some(SandboxEventKind::AgentStatusChanged {
             agent_id: agent.id.clone(),
             from: claimed.status,
@@ -308,7 +307,6 @@ async fn check_owner_stop_fences(
         }),
         agent_logs: terminal_logs,
     };
-    let sandbox = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
     let workspace = store
         .get_workspace(&agent.workspace_id)
         .await
@@ -326,7 +324,7 @@ async fn check_owner_stop_fences(
         lineage: AgentWorkPublicationLineage::Authorized,
     };
     assert_eq!(
-        store.commit_agent_work(proposal.clone()).await,
+        store.commit_agent_work(proposal).await,
         Err(SandboxStoreError::Conflict)
     );
     let stale = AgentWorkPublicationParents {
@@ -334,22 +332,33 @@ async fn check_owner_stop_fences(
         ..observed
     };
     assert_eq!(
-        store.try_publish_agent_work(proposal.clone(), stale).await,
-        Err(SandboxStoreError::Conflict)
+        store
+            .settle_scoped_owner_stop(
+                &claimed,
+                &lease,
+                &acknowledgement,
+                &stale,
+                claimed_at.clone()
+            )
+            .await
+            .unwrap(),
+        TransitionOutcome::Superseded
     );
     assert_eq!(
         store.get_agent(&agent.id).await.unwrap(),
         Some(claimed.clone())
     );
     if expire {
-        let wait = (started_at + lease_duration)
-            .duration_since(SystemTime::now())
-            .unwrap_or_default();
-        tokio::time::sleep(wait).await;
+        let now = mongodb::bson::DateTime::now().timestamp_millis();
+        let remaining = u64::try_from(lease.lease_until_ms.saturating_sub(now)).unwrap_or_default();
+        tokio::time::sleep(Duration::from_millis(remaining)).await;
         assert_eq!(
-            store.try_publish_agent_work(proposal, observed).await,
+            store
+                .settle_scoped_owner_stop(&claimed, &lease, &acknowledgement, &observed, claimed_at)
+                .await,
             Err(SandboxStoreError::Conflict)
         );
+        assert!(!store.has_owner_stop_receipt(&claimed).await.unwrap());
         assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(claimed));
         let actual: Vec<_> = store
             .agent_log(&agent.id, 0, 20)
@@ -381,7 +390,9 @@ async fn check_owner_stop_fences(
             .await
             .unwrap();
     }
-    let published = store.try_publish_agent_work(proposal, observed).await;
+    let published = store
+        .settle_scoped_owner_stop(&claimed, &lease, &acknowledgement, &observed, claimed_at)
+        .await;
     if lost_ack {
         admin
             .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
@@ -389,7 +400,8 @@ async fn check_owner_stop_fences(
             .unwrap();
         assert!(uncertain_replies.load(Ordering::SeqCst) > 0);
     }
-    assert_eq!(published.unwrap(), AgentWorkPublication::Published);
+    assert_eq!(published.unwrap(), TransitionOutcome::Applied);
+    assert!(store.has_owner_stop_receipt(&stopped).await.unwrap());
     assert_eq!(
         store.get_agent(&agent.id).await.unwrap(),
         Some(stopped.clone())

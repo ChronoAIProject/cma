@@ -4,7 +4,7 @@ use crate::store::agent_worker_reconcile::reconcile_publication;
 use crate::store::agent_worker_transaction::PublicationReceipt;
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::AgentStartupPublication;
-use layer2_core::sandbox::{AgentCleanupDebt, SandboxSignInState};
+use layer2_core::sandbox::{AgentCleanupDebt, AgentWorkLease, SandboxSignInState};
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
@@ -20,15 +20,22 @@ async fn startup_sign_in_notice_and_completion_are_atomic_with_parent_state() {
     store.save_sandbox(expected, parent.clone()).await.unwrap();
     let at = layer2_core::now_rfc3339();
     let mut current = claim.agent.clone();
-    let open = claim
-        .lease
-        .effect_keys(current.id.as_str())
-        .supervisor_operation_key("open_agent_complete");
+    let proof = prepare_startup_ready(&store, &claim, "conversation-sign-in").await;
+    // The retained generic publisher compares the work lease as well as the numbered fence.
+    assert_eq!(current.work.next_fence, claim.lease.op_fence);
+    current.work.lease = Some(AgentWorkLease {
+        holder: claim.lease.owner_member.clone(),
+        fence: claim.lease.op_fence,
+        expires_at: mongodb::bson::DateTime::from_millis(claim.lease.lease_until_ms)
+            .try_to_rfc3339_string()
+            .unwrap(),
+    });
+    current.work.next_fence += 1;
     current.work.resolved_skills = Some(vec![]);
-    current
-        .work
-        .cleanup_debt
-        .push(AgentCleanupDebt::open(open.to_string(), "a".repeat(64)));
+    current.work.cleanup_debt.push(AgentCleanupDebt::open(
+        proof.effect_key.clone(),
+        proof.open_request_sha256.clone(),
+    ));
     replace_agent_fixture(&store, &current).await;
     let mut next = current.clone();
     next.revision += 1;
@@ -166,7 +173,6 @@ async fn startup_sign_in_notice_and_completion_are_atomic_with_parent_state() {
     );
     claim.agent = next;
     claim.sandbox = waiting.clone();
-    let proof = prepare_startup_ready(&store, &claim, "conversation-sign-in").await;
     assert_eq!(
         store
             .publish_startup_ready(&claim, &proof, &at)
