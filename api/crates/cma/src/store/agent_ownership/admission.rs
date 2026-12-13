@@ -81,11 +81,12 @@ impl MemberQueue {
                         return false;
                     }
                     state.held = true;
-                    state.consecutive_priority_turns = if maintenance {
-                        state.consecutive_priority_turns.saturating_add(1)
-                    } else {
-                        0
-                    };
+                    state.consecutive_priority_turns =
+                        if maintenance && !state.normal_queue.is_empty() {
+                            state.consecutive_priority_turns.saturating_add(1)
+                        } else {
+                            0
+                        };
                     true
                 }) {
                     return MemberPermit {

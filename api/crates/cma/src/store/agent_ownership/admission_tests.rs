@@ -2,6 +2,35 @@ use super::*;
 use std::time::Duration;
 
 #[tokio::test(start_paused = true)]
+async fn uncontested_renewals_do_not_consume_the_next_heartbeat_turn() {
+    let admission = MemberAdmission::new("member".into());
+    let deadline = Instant::now() + Duration::from_secs(2);
+    drop(
+        admission
+            .admit_member("member", deadline, "renew_batch")
+            .await
+            .unwrap(),
+    );
+    let held = admission
+        .admit_member("member", deadline, "renew_lifecycle")
+        .await
+        .unwrap();
+    let normal = admission.admit_member("member", deadline, "start_agent");
+    let heartbeat = admission.admit_member(
+        "member",
+        Instant::now() + Duration::from_millis(500),
+        "heartbeat",
+    );
+    tokio::pin!(normal, heartbeat);
+    assert!(futures_util::poll!(&mut normal).is_pending());
+    assert!(futures_util::poll!(&mut heartbeat).is_pending());
+    drop(held);
+    assert!(futures_util::poll!(&mut normal).is_pending());
+    drop(heartbeat.await.unwrap());
+    assert!(normal.await.is_ok());
+}
+
+#[tokio::test(start_paused = true)]
 async fn overdue_heartbeat_cannot_block_a_live_renewal_before_its_timeout_is_polled() {
     let gate = MemberAdmission::new("member".into());
     let now = Instant::now();
