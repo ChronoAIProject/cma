@@ -239,13 +239,20 @@ pub(super) fn agent_document(agent: &Agent) -> Result<Document, SandboxStoreErro
 pub(super) fn read_agent(document: &Document) -> Result<Agent, SandboxStoreError> {
     super::agent_log_segments::require_agent_version(document)
         .map_err(SandboxStoreError::Corrupt)?;
-    let mut agent: Agent = mongodb::bson::deserialize_from_bson(
+    let agent: Agent = mongodb::bson::deserialize_from_bson(
         document
             .get("record")
             .cloned()
             .ok_or_else(|| SandboxStoreError::Corrupt("Agent record missing".into()))?,
     )
     .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    validate_agent_record(document, agent)
+}
+
+pub(super) fn validate_agent_record(
+    document: &Document,
+    mut agent: Agent,
+) -> Result<Agent, SandboxStoreError> {
     super::agent_log_segments::validate_identity(document, &agent)?;
     super::trigger_first_messages::hydrate(document, &mut agent)?;
     operation::hydrate(document, &mut agent)?;

@@ -14,7 +14,7 @@ use mongodb::{
     ClientSession, Collection,
 };
 
-use super::agents::read_agent;
+use super::agents::validate_agent_record;
 use super::sandbox_mongo::{record_bson, MongoSandboxStore};
 
 #[async_trait::async_trait]
@@ -208,6 +208,23 @@ fn retained_checkpoint(
         .transpose()
 }
 
+fn read_list_agent(bytes: &[u8]) -> Result<Agent, SandboxStoreError> {
+    // Decode the nested record once. Keep the envelope for the same identity,
+    // lease and query-field checks used by point reads.
+    #[derive(serde::Deserialize)]
+    struct Row {
+        record: Agent,
+        #[serde(flatten)]
+        fields: Document,
+    }
+
+    let row: Row = tracing::debug_span!(target: "cma.agent_inventory", "bson_decode")
+        .in_scope(|| mongodb::bson::deserialize_from_slice(bytes))
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    tracing::debug_span!(target: "cma.agent_inventory", "record_decode")
+        .in_scope(|| validate_agent_record(&row.fields, row.record))
+}
+
 #[tracing::instrument(
     level = "debug",
     target = "cma.agent_inventory",
@@ -250,16 +267,15 @@ pub(super) async fn query_owned_agents(
     let mut cursor = find
         .await
         .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-    let mut items = Vec::new();
-    while let Some(document) = read
-        .next(&mut cursor)
+    let mut items = Vec::with_capacity(usize::from(page.limit) + 1);
+    while cursor
+        .advance()
         .await
         .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
     {
-        items.push(
-            tracing::debug_span!(target: "cma.agent_inventory", "record_decode")
-                .in_scope(|| read_agent(&document))?,
-        );
+        let bytes = cursor.current().as_bytes();
+        read.document(bytes.len());
+        items.push(read_list_agent(bytes)?);
     }
     let has_more = items.len() > usize::from(page.limit);
     if has_more {
@@ -282,6 +298,49 @@ mod tests {
     use mongodb::bson::Bson;
 
     use super::*;
+
+    #[test]
+    fn list_decoder_checks_the_same_agent_and_envelope_as_point_reads() {
+        use crate::store::agent_log_segments::{incarnation, mongo_tests::fixtures, FORMAT};
+        use crate::store::agents::{agent_document, insert_startup_lease, read_agent};
+
+        let mut agent = fixtures::agent();
+        agent.title = Some("List fixture".into());
+        let mut row = agent_document(&agent).unwrap();
+        let list = |row: &Document| read_list_agent(&row.to_vec().unwrap());
+        assert_eq!(list(&row).unwrap(), agent);
+        let lease = insert_startup_lease(&agent, &mut row).unwrap();
+        assert_eq!(list(&row).unwrap().operation_lease(), Some(&lease));
+        assert_eq!(list(&row).unwrap(), read_agent(&row).unwrap());
+        row.insert("op_lease", doc! {"op_fence": 17_i64});
+        row.insert("document_schema_version", 2_i32);
+        row.insert("agent_log_format", FORMAT);
+        row.insert("agent_log_incarnation", incarnation(&agent));
+        row.insert("agent_log_head_revision", 1_i64);
+        let loaded = list(&row).unwrap();
+        assert_eq!(loaded, read_agent(&row).unwrap());
+        assert_eq!(loaded.operation_fence(), 17);
+
+        for (key, invalid) in [
+            ("owner", Bson::String("other".into())),
+            ("worktree_id", Bson::String("another".into())),
+            ("document_schema_version", Bson::Int64(9)),
+            ("agent_log_incarnation", Bson::String("f".repeat(64))),
+            ("agent_log_head_revision", Bson::Int32(1)),
+            ("record", Bson::Null),
+            ("op_lease", Bson::Document(doc! {"op_fence": -1})),
+        ] {
+            let mut bad = row.clone();
+            bad.insert(key, invalid);
+            assert!(matches!(
+                read_agent(&bad),
+                Err(SandboxStoreError::Corrupt(_))
+            ));
+            assert!(matches!(list(&bad), Err(SandboxStoreError::Corrupt(_))));
+        }
+        row.remove("record");
+        assert!(matches!(list(&row), Err(SandboxStoreError::Corrupt(_))));
+    }
 
     #[test]
     fn status_filter_uses_the_stored_wire_value() {
