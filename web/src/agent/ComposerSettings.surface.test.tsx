@@ -3,11 +3,12 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../api/context';
 import { connectionClient } from '../connections/client';
-import { agentClient } from '../test/agent';
+import { AGENT_DETAIL, agentClient } from '../test/agent';
+import { sandboxFixture } from '../test/hierarchy';
 import { AgentSurface } from './AgentSurface';
 import { useAgentController } from './controller';
 import { accessRequests } from './accessRequests';
-import { binding, harness } from './transport/controller.fixture';
+import { binding, harness, json, page } from './transport/controller.fixture';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -111,9 +112,13 @@ const modelUpdateOutcomes = [
   'superseded model',
   'superseded effort',
 ];
-it.each(modelUpdateOutcomes)(
-  'orders an immediate send behind the model update (%s)',
-  async (result) => {
+it.each([
+  ...modelUpdateOutcomes.map((result) => ({ result, loadingHistory: false })),
+  { result: 'confirm', loadingHistory: true },
+  { result: 'reject', loadingHistory: true },
+])(
+  'orders an immediate send behind the model update ($result, history loading: $loadingHistory)',
+  async ({ result, loadingHistory }) => {
     const user = userEvent.setup();
     vi.spyOn(connectionClient, 'check').mockResolvedValue({
       owner: 'alice',
@@ -123,6 +128,18 @@ it.each(modelUpdateOutcomes)(
     });
     vi.spyOn(accessRequests, 'list').mockResolvedValue([]);
     const transport = harness();
+    let finishHistory!: () => void;
+    if (loadingHistory) {
+      vi.spyOn(transport.client, 'readSandbox').mockResolvedValue({
+        ...sandboxFixture(),
+        owner: 'alice',
+      });
+      transport.snapshot.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishHistory = () => resolve(json(page([], 0)));
+        }),
+      );
+    }
     const settings = {
       model: 'first',
       reasoning_effort: 'high',
@@ -159,7 +176,16 @@ it.each(modelUpdateOutcomes)(
       updateAgentSettings: update,
     };
     function Agent() {
-      const controller = useAgentController(client, 'agt_1', { viewerId: 'alice' });
+      const controller = useAgentController(client, 'agt_1', {
+        viewerId: 'alice',
+        authorizedLineage: loadingHistory
+          ? {
+              agentId: AGENT_DETAIL.id,
+              workspaceId: AGENT_DETAIL.workspace.id,
+              sandboxId: AGENT_DETAIL.sandbox.id,
+            }
+          : undefined,
+      });
       return (
         <CmaClientProvider client={client}>
           <AgentSurface
@@ -172,18 +198,27 @@ it.each(modelUpdateOutcomes)(
       );
     }
     const view = render(<Agent />);
-    await waitFor(() => expect(transport.streaming).toBe(true));
-    const field = screen.getByRole('textbox', { name: 'Message' });
+    if (!loadingHistory) await waitFor(() => expect(transport.streaming).toBe(true));
+    const field = await screen.findByRole('textbox', { name: 'Message' });
     fireEvent.change(field, { target: { value: 'Use my selected model' } });
     await user.click(await screen.findByRole('button', { name: /^Model and reasoning effort:/ }));
     await user.click(await screen.findByRole('radio', { name: 'Second' }));
+    await user.keyboard('{Escape}');
+    if (loadingHistory) {
+      const send = screen.getByRole('button', { name: 'Send message' });
+      await waitFor(() => expect(send).toBeEnabled());
+      await user.click(send);
+      expect(update).not.toHaveBeenCalled();
+      expect(field).toHaveValue('Use my selected model');
+      await act(async () => finishHistory());
+      await waitFor(() => expect(transport.streaming).toBe(true));
+    }
     await waitFor(() =>
       expect(update).toHaveBeenCalledExactlyOnceWith('agt_1', next, expect.any(Object)),
     );
-    await user.keyboard('{Escape}');
     if (result === 'late' || result === 'pending' || recheck)
       vi.useFakeTimers({ shouldAdvanceTime: true });
-    await user.click(screen.getByRole('button', { name: 'Send message' }));
+    if (!loadingHistory) await user.click(screen.getByRole('button', { name: 'Send message' }));
     expect(transport.post).not.toHaveBeenCalled();
     if (result === 'late' || result === 'pending') {
       if (result === 'pending') await act(async () => finish());
