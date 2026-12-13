@@ -2,6 +2,7 @@ use super::*;
 
 async fn slow_interrupt_write(paired: bool) {
     use layer2_core::sandbox::lifecycle::MajorOpKind;
+    use layer2_core::{now_rfc3339, seconds_from_rfc3339};
 
     let (client, name) = database("slow_interrupt_write").await;
     let (store, _, control, _) = composed(&name, &client).await;
@@ -11,12 +12,12 @@ async fn slow_interrupt_write(paired: bool) {
     } else {
         request.control.command.envelope.command_id.clone()
     };
-    let delayed = Arc::new(AtomicU64::new(0));
-    let hits = delayed.clone();
+    let delayed_at = Arc::new(std::sync::OnceLock::new());
+    let observed = delayed_at.clone();
     let mut options = ClientOptions::parse(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
         .await
         .unwrap();
-    options.command_event_handler = Some(EventHandler::async_callback(move |event| {
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
         // Delay the last command insert, including the sequential fallback on older servers.
         let targets_last = |command: &mongodb::bson::Document| {
             command
@@ -32,13 +33,14 @@ async fn slow_interrupt_write(paired: bool) {
                     })
                 })
         };
-        let hold = matches!(event, CommandEvent::Started(event) if targets_last(&event.command))
-            && hits.fetch_add(1, Ordering::Relaxed) == 0;
-        Box::pin(async move {
-            if hold {
-                tokio::time::sleep(MajorOpKind::Turn.hard_deadline()).await;
-            }
-        })
+        if matches!(event, CommandEvent::Started(event) if targets_last(&event.command)) {
+            observed.get_or_init(|| {
+                let started = seconds_from_rfc3339(&now_rfc3339()).unwrap();
+                // The driver detaches async callbacks. Hold this test client inline.
+                std::thread::sleep(MajorOpKind::Turn.hard_deadline());
+                started
+            });
+        }
     }));
     let slow = MongoSandboxStore::open(&Client::with_options(options).unwrap(), &name)
         .await
@@ -55,22 +57,24 @@ async fn slow_interrupt_write(paired: bool) {
         }
     };
     let before = snapshot(&store).await;
-    request.control.command.admitted_at = layer2_core::now_rfc3339();
+    request.control.command.admitted_at = now_rfc3339();
     assert_eq!(
         reserve(&slow, request.clone()).await,
         Err(CommandLedgerError::Conflict)
     );
-    assert!(delayed.load(Ordering::Relaxed) > 0);
+    let start = seconds_from_rfc3339(&request.control.command.admitted_at).unwrap();
+    let limit = start + MajorOpKind::Turn.hard_deadline().as_secs();
+    assert!((start..limit).contains(delayed_at.get().expect("last write was delayed")));
     assert_eq!(snapshot(&store).await, before);
 
-    request.control.command.admitted_at = layer2_core::now_rfc3339();
+    request.control.command.admitted_at = now_rfc3339();
     let accepted = reserve(&store, request.clone()).await.unwrap();
     assert_eq!(accepted.0.record.receipt.agent_order, 2);
     if paired {
         assert_eq!(accepted.1.as_ref().unwrap().receipt.agent_order, 3);
     }
     tokio::time::sleep(MajorOpKind::Turn.hard_deadline()).await;
-    assert!(accepted.0.record.queue_expired(&layer2_core::now_rfc3339()));
+    assert!(accepted.0.record.queue_expired(&now_rfc3339()));
     assert_eq!(reserve(&store, request).await.unwrap(), accepted);
     assert_eq!(
         store.agent_commands.count_documents(doc! {}).await.unwrap(),
