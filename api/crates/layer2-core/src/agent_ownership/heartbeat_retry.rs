@@ -4,6 +4,12 @@ use tokio::time::Instant;
 
 // Reserve time for both the MongoDB command and its response margin.
 pub(super) const FINAL_HEARTBEAT_WINDOW: Duration = Duration::from_millis(500);
+const FIRST_RETRY_SPACING: Duration = Duration::from_millis(250);
+// A batch and the next heartbeat run serially. Leave two usable attempts
+// plus their spacing so a late timer wake cannot force the final latch.
+pub(super) const HEARTBEAT_RETRY_BUDGET: Duration = FINAL_HEARTBEAT_WINDOW
+    .saturating_mul(2)
+    .saturating_add(FIRST_RETRY_SPACING);
 
 pub(super) struct RetryState {
     generation: u64,
@@ -66,11 +72,11 @@ impl Episode {
         if self.final_attempted {
             return self.confirmed_until;
         }
-        let spacing = Duration::from_millis(match self.failures {
-            1 => 250,
-            2 => 500,
-            _ => 1_000,
-        });
+        let spacing = match self.failures {
+            1 => FIRST_RETRY_SPACING,
+            2 => Duration::from_millis(500),
+            _ => Duration::from_millis(1_000),
+        };
         let final_window = self.confirmed_until - FINAL_HEARTBEAT_WINDOW;
         // Count a slow first call toward the spacing when only the final
         // attempt fits. It stays latched and bounded by the old lease.

@@ -119,16 +119,47 @@ async fn a_recovered_heartbeat_renews_even_a_fresh_batch() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn blocked_batch_preserves_a_second_heartbeat_after_a_transient_refusal() {
+    use crate::agent_ownership::MaintenanceStep;
+    let fixture =
+        Fixture::with_batch_policy(3, true, true, MaintenancePolicy::ContainFailures).await;
+    fixture.store.heartbeat_mode.store(17, Ordering::SeqCst);
+    *fixture.store.batch_delay.lock().unwrap() = Duration::from_secs(3);
+    let manager = &fixture.manager;
+    manager.maintain_step().await.unwrap();
+    let expires = *manager.member_deadline.lock().unwrap();
+    assert!(fixture.owners.iter().all(|owner| !owner.is_current()));
+    fixture.store.heartbeat_mode.store(11, Ordering::SeqCst);
+    let call = manager.maintain_step();
+    tokio::pin!(call);
+    assert!(futures_util::poll!(&mut call).is_pending());
+    tokio::time::advance(Duration::from_millis(364)).await;
+    fixture.store.resume.notify_one();
+    let MaintenanceStep::RetryAt(next) = call.await.unwrap() else {
+        panic!("expected a retry after a transient heartbeat error");
+    };
+    assert!(next < expires, "the slow batch left no heartbeat retry");
+    fixture.store.heartbeat_mode.store(0, Ordering::SeqCst);
+    tokio::time::sleep_until(next).await;
+    assert!(matches!(
+        manager.maintain_step().await.unwrap(),
+        MaintenanceStep::Confirmed { .. }
+    ));
+    assert!(manager.is_ready());
+    assert!(fixture.owners.iter().all(|owner| !owner.is_current()));
+}
+
+#[tokio::test(start_paused = true)]
 async fn slow_heartbeat_and_partial_retry_share_one_admission_deadline() {
     let fixture =
         Fixture::with_batch_policy(2, true, true, MaintenancePolicy::ContainFailures).await;
     fixture.store.heartbeat_mode.store(17, Ordering::SeqCst);
     *fixture.store.batch_reply.lock().unwrap() = BatchReply::PartialOnce;
-    *fixture.store.batch_delay.lock().unwrap() = Duration::from_millis(300);
+    *fixture.store.batch_delay.lock().unwrap() = Duration::from_millis(200);
     let started = Instant::now();
     fixture.manager.maintain_step().await.unwrap();
     let cutoff = started + Duration::from_millis(crate::agent_ownership::MEMBER_LEASE_MS)
-        - crate::agent_ownership::heartbeat_retry::FINAL_HEARTBEAT_WINDOW;
+        - crate::agent_ownership::heartbeat_retry::HEARTBEAT_RETRY_BUDGET;
     assert_eq!(
         *fixture.store.batch_deadlines.lock().unwrap(),
         [cutoff, cutoff]
@@ -160,6 +191,16 @@ async fn a_slow_batch_leaves_time_to_confirm_the_next_member_heartbeat() {
 async fn a_confirmed_batch_before_the_heartbeat_window_keeps_its_owners() {
     let fixture =
         Fixture::with_batch_policy(2, true, true, MaintenancePolicy::ContainFailures).await;
+    fixture.store.heartbeat_mode.store(17, Ordering::SeqCst);
+    *fixture.store.batch_delay.lock().unwrap() = Duration::from_millis(500);
+    fixture.manager.maintain_step().await.unwrap();
+    assert!(fixture.manager.is_ready());
+    assert!(fixture.owners.iter().all(|owner| owner.is_current()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn legacy_batches_do_not_reserve_an_unused_retry_window() {
+    let fixture = Fixture::with_batch(2, true, true).await;
     fixture.store.heartbeat_mode.store(17, Ordering::SeqCst);
     *fixture.store.batch_delay.lock().unwrap() = Duration::from_millis(1200);
     fixture.manager.maintain_step().await.unwrap();
