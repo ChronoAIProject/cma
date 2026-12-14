@@ -17,13 +17,16 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
     await page.addInitScript((theme) => localStorage.setItem('cma:appearance', theme), colorScheme);
     const boundary = new LocalStartup();
-    const activeScope = [...baseline, 'file-storage'];
+    const storage = { id: 'file-storage', catalog_id: 'catalog-storage', name: 'File Storage' };
+    const activeScope = [...baseline, storage.id];
     boundary.agent = { ...boundary.agent, reach: activeScope };
     boundary.sandbox = { ...boundary.sandbox, status: 'active', nyxid_services: activeScope };
     await boundary.route(page, baseURL!);
     const catalogViews: (string | null)[] = [];
     await page.route('**/api/v1/profile-authoring/services*', (route) => {
-      catalogViews.push(new URL(route.request().url()).searchParams.get('view'));
+      const view = new URL(route.request().url()).searchParams.get('view');
+      catalogViews.push(view);
+      if (view === null) return route.fulfill({ json: [storage] });
       return route.fulfill({
         json: {
           view: 'requestable',
@@ -31,7 +34,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
           items: [
             { id: 'chrono-llm-public', catalog_id: 'catalog-model', name: 'CMA model access' },
             { id: 'ornn-api', catalog_id: 'catalog-ornn', name: 'Ornn' },
-            { id: 'file-storage', catalog_id: 'catalog-storage', name: 'File Storage' },
+            storage,
             {
               id: 'lean4human',
               catalog_id: 'catalog-lean4human',
@@ -73,6 +76,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     const fixed = access.getByRole('list', { name: 'Services' });
     const activeGrant = fixed.getByRole('listitem').filter({ hasText: 'File Storage' });
     const save = access.getByRole('button', { name: 'Save scope' });
+    await expect(access.getByRole('list', { name: '', exact: true })).toContainText('File Storage');
     await expect(fixed.getByText('CMA model access')).toBeVisible();
     await expect(fixed.getByRole('listitem').filter({ hasText: 'Ornn' })).toContainText('Required');
     await expect(activeGrant).toContainText('Already granted');
