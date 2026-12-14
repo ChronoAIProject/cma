@@ -169,7 +169,7 @@ export function useQueuedInputs(
         try {
           const result = await tracker.observe(
             signal,
-            active.current,
+            () => active.current,
             identityChanged,
             (commandId, responseId) =>
               scope.current.messages?.some(
@@ -182,14 +182,19 @@ export function useQueuedInputs(
               ) ?? false,
             (responseId) => resolved.push(responseId),
             current,
-            () => {
-              discoveryPending = true;
-              awaitingInitialList = false;
-              return observer.captureEvent();
-            },
-            () => {
-              discoveryPending = false;
-              deliver({ lifetime, kind: 'view', view: tracker.snapshot(), resolved });
+            {
+              onAuthorize() {
+                discoveryPending = true;
+              },
+              onDispatch() {
+                discoveryPending = true;
+                awaitingInitialList = false;
+                return observer.captureEvent();
+              },
+              onPublish() {
+                discoveryPending = false;
+                deliver({ lifetime, kind: 'view', view: tracker.snapshot(), resolved });
+              },
             },
           );
           if (!current() || changed) return;

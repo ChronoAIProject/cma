@@ -152,6 +152,10 @@ export class QueuedCommandTracker {
     return Math.max(this.discoveryRetryAt, this.throttleUntil);
   }
 
+  private get discoveryAfter() {
+    return Math.max(this.discoveryRetryAt, this.discoveryPollAt);
+  }
+
   beginMutation(item: QueuedInputRow) {
     const entry = this.retain(item.commandId, item.responseId, item.input);
     entry.mutating = true;
@@ -184,16 +188,20 @@ export class QueuedCommandTracker {
 
   async observe(
     signal: AbortSignal,
-    active: boolean,
+    isActive: () => boolean,
     identityChanged: (error: unknown) => boolean,
     hasDelivered?: (commandId: string, responseId: string) => boolean,
     resolved?: (responseId: string) => void,
     isCurrent = () => !signal.aborted,
-    captureEvent?: () => () => void,
-    publishDiscovery?: () => void,
+    discovery?: {
+      readonly onAuthorize: () => void;
+      readonly onDispatch: () => () => void;
+      readonly onPublish: () => void;
+    },
   ) {
     if (Date.now() < this.throttleUntil)
       return { next: Math.max(2000, this.throttleUntil - Date.now()), cooldown: 2000 };
+    if (Date.now() >= this.discoveryAfter) discovery?.onAuthorize();
     await this.session.authorize(signal);
     if (!isCurrent()) return;
     const removals = this.seed();
@@ -210,13 +218,13 @@ export class QueuedCommandTracker {
         entry.row = undefined;
       }
     }
-    const discoveryAfter = Math.max(this.discoveryRetryAt, this.discoveryPollAt);
+    const discoveryAfter = this.discoveryAfter;
     let discoveryProof: (() => boolean) | undefined;
     if (Date.now() >= discoveryAfter) {
       const generation = this.generation;
       const refreshRevision = this.refreshRevision;
       try {
-        const acknowledge = captureEvent?.();
+        const acknowledge = discovery?.onDispatch();
         const page = await this.session.responses.listQueuedInputs(this.session.journal.agentId, {
           signal,
         });
@@ -258,7 +266,7 @@ export class QueuedCommandTracker {
           this.discoveryRetryAt = 0;
           this.discoveryRetry = 2000;
           acknowledge?.();
-          publishDiscovery?.();
+          discovery?.onPublish();
         }
         const revision = JSON.stringify(
           page.data.map(({ response, command_revision, editable }) => [
@@ -272,7 +280,7 @@ export class QueuedCommandTracker {
         );
         const unchanged = this.queueRevision === revision;
         this.queueRevision = revision;
-        const idle = page.data.length === 0 && !active;
+        const idle = page.data.length === 0 && !isActive();
         const delay = page.data.length > 0 && !unchanged ? 2000 : 10000;
         this.discoveryNext = idle ? Infinity : Date.now() + delay;
         // An observer wake for another command must preserve discovery's cadence.
