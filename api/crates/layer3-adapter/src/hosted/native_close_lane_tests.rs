@@ -444,3 +444,146 @@ async fn acknowledge_output(
     assert_eq!(receipt.source.cursor, cursor);
     receipt.acknowledge().await.unwrap();
 }
+
+async fn check_warm_slot_removal(
+    mode: NativeRuntimeTransport,
+    scoped: bool,
+    purge: bool,
+    change_controller: bool,
+) {
+    let fixture = Fixture::start(Mode::Persistent, mode).await;
+    let transport = (*fixture.transport)
+        .clone()
+        .with_native_close_agent_lane(scoped);
+    let runtime = handle();
+    transport
+        .bind_native_runtime(&runtime, "logical-sandbox", &"a".repeat(64))
+        .await
+        .unwrap();
+    let owner = TestAuthority::new(7);
+    let send = async |request: &HostedMutation| {
+        let delivery = transport.exchange_mutation(&runtime, request);
+        if scoped {
+            scope(owner.clone(), delivery).await
+        } else {
+            delivery.await
+        }
+    };
+    let first = close_request(7, "logical-sandbox");
+    let op_id = "e".repeat(64);
+    let HostedMutation::Stop(mut stop) = first else {
+        unreachable!()
+    };
+    stop.request.rt_op_id = op_id.clone();
+    let request = if purge {
+        HostedMutation::PurgeSlot(FencedRequest::new_v4(
+            stop.authority_fence,
+            crate::wire::v4::PurgeAgentSlotPayload {
+                rt_op_id: op_id.clone(),
+                slot: stop.request.slot,
+                worktree: None,
+            },
+            stop.provenance.unwrap(),
+        ))
+    } else {
+        HostedMutation::Stop(stop)
+    };
+    let endpoint = transport.endpoint(&runtime).await.unwrap();
+    let lane = if scoped {
+        CloseAgent
+    } else {
+        native_pool::NativeHttpLane::Control
+    };
+    // Warm precisely the lane the held checkout is about to acquire.
+    // CloseAgent checks the scoped authority even for this warm-up exchange.
+    scope(
+        owner.clone(),
+        super::session_reserve::challenge(&fixture, &endpoint, lane, RuntimeWorkloadClass::Control),
+    )
+    .await
+    .unwrap()
+    .recycle()
+    .await
+    .unwrap();
+    let slot = transport.native_slot_for(&endpoint, lane).await.unwrap();
+    let held = transport
+        .native_checkout(&endpoint, slot.clone())
+        .await
+        .unwrap();
+    assert!(
+        held.connection.is_some(),
+        "expected a warm {mode:?} connection (scoped={scoped}, purge={purge})"
+    );
+    let references = Arc::strong_count(&slot);
+    let mut queued = Box::pin(send(&request));
+    tokio::time::timeout(Duration::from_secs(3), async {
+        tokio::select! {
+            result = &mut queued => panic!("mutation bypassed its held checkout: {result:?}"),
+            _ = async {
+                while Arc::strong_count(&slot) == references {
+                    tokio::task::yield_now().await;
+                }
+            } => {}
+        }
+    })
+    .await
+    .expect("slot mutation entered checkout");
+    fixture
+        .state
+        .wrong_owner
+        .store(change_controller, Ordering::SeqCst);
+    held.recycle().await.unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(3), queued)
+        .await
+        .unwrap();
+    let deliveries = fixture
+        .state
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|r| r.contains(&op_id))
+        .count();
+    if change_controller {
+        assert!(
+            matches!(result, Err(AdapterError::Unavailable(ref detail)) if detail.contains("no owned Pod")),
+            "changed controller must refuse the queued slot mutation: {result:?}"
+        );
+        assert_eq!(deliveries, 0);
+    } else {
+        match (purge, result.unwrap()) {
+            (false, HostedMutationReceipt::Stop(reply)) => {
+                assert_eq!(reply.authority_fence, 7);
+                assert_eq!(reply.receipt.rt_op_id, op_id);
+                assert_eq!(reply.receipt.slot.as_str(), "agent-1");
+                assert_eq!(reply.receipt.live_processes, 0);
+            }
+            (true, HostedMutationReceipt::PurgeSlot(reply)) => {
+                assert_eq!(reply.authority_fence, 7);
+                assert_eq!(reply.receipt.rt_op_id, op_id);
+                assert_eq!(reply.receipt.slot.as_str(), "agent-1");
+            }
+            (_, reply) => panic!("wrong slot mutation receipt: {reply:?}"),
+        }
+        assert_eq!(deliveries, 1);
+    }
+    assert_eq!(transport.runtime_capacity.available_requests(), 32);
+    transport.retire(&runtime).await.unwrap();
+    fixture.drained().await;
+}
+
+#[tokio::test]
+async fn warm_stop_and_purge_recheck_the_named_controller_after_checkout() {
+    for mode in [
+        NativeRuntimeTransport::KubernetesExec,
+        NativeRuntimeTransport::KubernetesPortforward,
+    ] {
+        for scoped in [false, true] {
+            for purge in [false, true] {
+                for change_controller in [true, false] {
+                    check_warm_slot_removal(mode, scoped, purge, change_controller).await;
+                }
+            }
+        }
+    }
+}

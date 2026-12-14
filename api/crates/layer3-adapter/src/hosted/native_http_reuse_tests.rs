@@ -171,7 +171,8 @@ async fn native_http_reuses_control_for_mutation_and_history_with_fresh_pod_read
         stop_agent(&fixture).await.unwrap(),
         HostedMutationReceipt::Stop(_)
     ));
-    assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), 3);
+    // Stop rechecks the named Pod on the existing connection.
+    assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), 4);
     assert_eq!(
         fixture
             .transport
@@ -180,7 +181,7 @@ async fn native_http_reuses_control_for_mutation_and_history_with_fresh_pod_read
             .unwrap(),
         b"{\"history\":[]}"
     );
-    assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), 3);
+    assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), 4);
     assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 1);
     let endpoint = fixture.endpoint().await;
     let mut socket = fixture
