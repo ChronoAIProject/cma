@@ -165,7 +165,7 @@ export function registerNewAgentAccessibilityCases() {
             viewport,
             colorScheme: theme,
             hasTouch: input === 'touch',
-            reducedMotion: 'reduce',
+            contextOptions: { reducedMotion: 'reduce' },
           });
           test('LOCAL disabled New agent help keeps every sidebar control reachable', async ({
             page,
