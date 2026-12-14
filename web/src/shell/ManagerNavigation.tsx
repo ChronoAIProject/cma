@@ -230,12 +230,14 @@ function ViewerNavigation({
   useImperativeHandle(ref, () => ({ openEnvironments }));
   useLayoutEffect(() => {
     if (route.kind !== 'agent_manager' || !takePersonalSandboxHandoff) return;
-    const controller = new AbortController();
+    let mounted = true;
     queueMicrotask(() => {
-      if (!controller.signal.aborted && takePersonalSandboxHandoff(viewerId, authEpoch))
+      if (mounted && takePersonalSandboxHandoff(viewerId, authEpoch))
         openEnvironments({ scope: 'personal' });
     });
-    return () => controller.abort();
+    return () => {
+      mounted = false;
+    };
   });
   useLayoutEffect(() => {
     if (currentAgent === undefined || navigation.status !== 'ready') return;
