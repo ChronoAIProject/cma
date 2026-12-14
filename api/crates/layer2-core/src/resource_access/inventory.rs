@@ -135,7 +135,10 @@ impl ResourceAccessService {
             self.store.organization_agents(organization, query, page),
         )
         .await
-        .map_err(|_| ResourceAccessStoreError::Unavailable)??;
+        .map_err(|_| {
+            tracing::warn!(target: "cma.agent_inventory.timeout", phase = "discovery", "Organization Agent inventory timed out");
+            ResourceAccessStoreError::Unavailable
+        })??;
         if snapshots.len() > usize::from(page.limit) + 1 {
             return Err(ResourceAccessStoreError::Corrupt.into());
         }
@@ -196,7 +199,10 @@ impl ResourceAccessService {
             Ok::<_, ResourceAccessError>(())
         })
         .await
-        .map_err(|_| ResourceAccessStoreError::Unavailable)??;
+        .map_err(|_| {
+            tracing::warn!(target: "cma.agent_inventory.timeout", phase = "release", "Organization Agent inventory timed out");
+            ResourceAccessStoreError::Unavailable
+        })??;
         // Empty inventory also needs current membership; it must not return a
         // misleading successful scope observation after its evidence expires.
         self.require_inventory_membership(&current, organization)?;

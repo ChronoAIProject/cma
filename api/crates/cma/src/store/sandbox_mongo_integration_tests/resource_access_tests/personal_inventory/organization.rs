@@ -197,6 +197,18 @@ impl Wave {
 }
 
 async fn organization_readers(distinct: bool, observe: bool) -> Wave {
+    use tracing::instrument::WithSubscriber;
+    use tracing_subscriber::prelude::*;
+    let deadlines = tracing::Dispatch::new(
+        tracing_subscriber::registry().with(
+            tracing_subscriber::fmt::layer()
+                .without_time()
+                .with_ansi(false)
+                .with_filter(tracing_subscriber::filter::filter_fn(|m| {
+                    m.target() == "cma.agent_inventory.timeout"
+                })),
+        ),
+    );
     let f = owned_with_command_observer(201, distinct, observe).await;
     for reader in 2..101 {
         f.identity.add_reader(reader).await;
@@ -218,10 +230,13 @@ async fn organization_readers(distinct: bool, observe: bool) -> Wave {
     for reader in 1..101 {
         let (app, barrier, expected) = (app.clone(), barrier.clone(), expected.clone());
         let counts = counts.clone();
+        let deadlines = deadlines.clone();
         readers.spawn(async move {
             barrier.wait().await;
             let start = Instant::now();
-            let result = public::request_cookie(&app, PATH, &identity::cookie(reader)).await;
+            let result = public::request_cookie(&app, PATH, &identity::cookie(reader))
+                .with_subscriber(deadlines)
+                .await;
             counts.check_page(&result, &expected, start.elapsed().as_micros());
             start.elapsed().as_micros()
         });
