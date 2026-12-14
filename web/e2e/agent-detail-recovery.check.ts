@@ -159,9 +159,12 @@ for (const width of [390, 1600]) {
           await expect(page.locator('body')).not.toContainText(title);
           await expect(page.locator('body')).not.toContainText(agentId);
           await expect(
-            page.locator(`[title*="${title}"], [aria-label*="${title}"], [href*="${agentId}"]`),
+            page.locator(
+              `[title*="${title}"], [aria-label*="${title}"], [aria-description*="${title}"], [href*="${agentId}"], [aria-label*="${agentId}"], [aria-description*="${agentId}"], [title*="${agentId}"]`,
+            ),
           ).toHaveCount(0);
           await expect(page).not.toHaveTitle(new RegExp(title));
+          await expect(page).not.toHaveTitle(new RegExp(agentId));
         };
         await withdrawn();
 

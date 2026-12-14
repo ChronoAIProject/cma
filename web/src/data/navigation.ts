@@ -1,6 +1,15 @@
 import { ApiError } from '@cma/client';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import type { CmaWebClient } from '../api/client';
+import { detailReadSource } from '../api/detailReads';
 import type { SandboxSummary } from '../api/types';
 import type { NavigationSandbox, NavigationState } from '../shell/navigation';
 import { resourceScopeId, useResourceAuthority } from './resourceQuery';
@@ -8,6 +17,29 @@ import { readOnce, useReadRuntime, useScheduledRead } from './readScheduler';
 import { readIsDenied } from './readPolicy';
 import { scheduledReadKey } from './readIdentity';
 import { sandboxLifecycleRead } from './resourceAccess';
+import { personalNavigation } from './resourceProjection';
+import { resourceRefusals, type ResourcePoint } from './resourceRefusal';
+import type { ReadIdentity } from './readIdentity';
+
+type NavigationPublication = Omit<Awaited<ReturnType<typeof readHierarchy>>, 'items'> & {
+  readonly items: readonly NavigationSandbox[];
+  readonly generation: number;
+  readonly omitted: readonly ResourcePoint[];
+};
+
+function maskNavigation(
+  sample: NavigationPublication,
+  scope: ReturnType<typeof resourceRefusals>,
+  revision: number,
+): NavigationPublication {
+  const omitted = [...sample.omitted];
+  const items = personalNavigation(sample.items, (point) => {
+    if (!scope.blocks(point, Math.min(sample.generation, revision))) return false;
+    omitted.push(point);
+    return true;
+  });
+  return { ...sample, items, omitted };
+}
 
 export async function allSandboxes(client: CmaWebClient, signal: AbortSignal) {
   const items: SandboxSummary[] = [];
@@ -88,6 +120,24 @@ export function useNavigation(
   const runtime = useReadRuntime();
   const { subject, epoch, session } = authority;
   const enabled = visible && authority.enabled && !session?.aborted;
+  const source = detailReadSource(client).resourceViews ?? client.resourceViews;
+  const scope = resourceRefusals(
+    runtime.queryClient,
+    subject ?? 'standalone',
+    epoch,
+    resourceScopeId(source),
+  );
+  const refusalRevision = useSyncExternalStore(scope.subscribe, scope.snapshot);
+  const identity: ReadIdentity = [
+    subject ?? null,
+    epoch,
+    'manager',
+    'hierarchy',
+    'personal',
+    'list',
+    resourceScopeId(client),
+  ];
+  const projection = JSON.stringify(scheduledReadKey(identity));
   const refusalScope = useMemo(
     () => ({ client, subject, epoch, session, runtime }),
     [client, subject, epoch, session, runtime],
@@ -108,19 +158,12 @@ export function useNavigation(
   );
   const retry = useRef<typeof retryScope>(undefined);
   const { observation, refresh } = useScheduledRead({
-    identity: [
-      subject ?? null,
-      epoch,
-      'manager',
-      'hierarchy',
-      'personal',
-      'list',
-      resourceScopeId(client),
-    ],
+    identity,
     resourceClass: 'hierarchy',
     activity: 'idle',
     enabled,
     read: async (signal) => {
+      const generation = scope.snapshot();
       const recheck = retry.current === retryScope;
       retry.current = undefined;
       // An idle detail query can be collected while its Sandbox is still in the tree.
@@ -167,7 +210,7 @@ export function useNavigation(
           throw error;
         }
       });
-      return { value };
+      return { value: maskNavigation({ ...value, generation, omitted: [] }, scope, generation) };
     },
   });
   const refreshFromEvent = useCallback(() => refresh('event'), [refresh]);
@@ -188,19 +231,33 @@ export function useNavigation(
     refresh('user');
   }, [enabled, refresh, retryScope]);
   const refreshActions = { refresh: manualRefresh, refreshFromEvent };
+  const publication =
+    observation.kind === 'ready'
+      ? observation.result.value
+      : observation.kind === 'error'
+        ? observation.retained?.value
+        : undefined;
+  const masked = useMemo(
+    () => publication && maskNavigation(publication, scope, refusalRevision),
+    [publication, scope, refusalRevision],
+  );
+  useLayoutEffect(() => {
+    if (enabled && masked && scope.refreshProjection(projection, masked.omitted, masked.generation))
+      refreshFromEvent();
+  }, [enabled, masked, projection, refreshFromEvent, scope]);
   if (observation.kind === 'ready')
     return {
       status: 'ready',
-      items: observation.result.value.items,
+      items: masked?.items ?? [],
       ...(observation.result.value.hasRefusal && {
         refreshError: 'Some Environments could not be loaded. Try again.',
       }),
       ...refreshActions,
     };
-  if (observation.kind === 'error' && observation.retained)
+  if (observation.kind === 'error' && masked)
     return {
       status: 'ready',
-      items: observation.retained.value.items,
+      items: masked.items,
       refreshError: 'Sandbox status could not be refreshed. Try again.',
       ...refreshActions,
     };

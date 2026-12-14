@@ -6,6 +6,7 @@ import type {
   EffectiveAccess,
 } from '@cma/client';
 import type { AppRoute } from '../routing/routes';
+import type { NavigationSandbox } from '../shell/navigation';
 import type { ResourcePoint } from './resourceRefusal';
 
 type Hidden = (point: ResourcePoint) => boolean;
@@ -54,6 +55,41 @@ function workspaceHierarchy(
   return agents === detail.agents && worktrees === detail.worktrees
     ? value
     : { ...value, detail: { ...detail, agents, worktrees } };
+}
+
+export function personalNavigation(items: readonly NavigationSandbox[], hidden: Hidden) {
+  const visible = filter(items, ({ sandbox }) => !hidden(['sandbox', sandbox.id]));
+  const masked = visible.map((item) => {
+    const workspaces = filter(item.workspaces, ({ id }) => !hidden(['workspace', id]));
+    const summaries = filter(item.sandbox.workspaces, ({ id }) => !hidden(['workspace', id]));
+    const projected = workspaces.map((workspace) => {
+      const worktreeIds = new Set<string>();
+      const agents = filter(workspace.agents, ({ id, worktreeId }) => {
+        if (!hidden(['agent', id])) return true;
+        worktreeIds.add(worktreeId);
+        return false;
+      });
+      const worktrees = filter(
+        workspace.worktrees,
+        ({ id, agentId }) =>
+          !worktreeIds.has(id) && (agentId === undefined || !hidden(['agent', agentId])),
+      );
+      return agents === workspace.agents && worktrees === workspace.worktrees
+        ? workspace
+        : { ...workspace, agents, worktrees };
+    });
+    if (
+      summaries === item.sandbox.workspaces &&
+      workspaces === item.workspaces &&
+      projected.every((workspace, index) => workspace === workspaces[index])
+    )
+      return item;
+    return {
+      sandbox: { ...item.sandbox, workspaces: summaries },
+      workspaces: projected,
+    };
+  });
+  return masked.every((item, index) => item === visible[index]) ? visible : masked;
 }
 
 function sandboxes(value: Page<AccessibleSandboxSummary>, hidden: Hidden) {

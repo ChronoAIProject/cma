@@ -1,9 +1,10 @@
 import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
-import { ApiError } from '@cma/client';
+import { ApiError, createClient } from '@cma/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { useResourceAuthority } from './resourceQuery';
+import { resourceScopeId, useResourceAuthority } from './resourceQuery';
+import { resourceRefusals } from './resourceRefusal';
 import { testClient } from '../test/client';
-import { sandboxFixture } from '../test/hierarchy';
+import { sandboxFixture, workspaceFixture } from '../test/hierarchy';
 import type { CmaWebClient } from '../api/client';
 import { useNavigation } from './navigation';
 import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-query';
@@ -103,6 +104,57 @@ it('aborts a pending hierarchy read on unmount without expanding a late page', a
   expect(list.mock.calls[0]?.[0]?.signal?.aborted).toBe(true);
   await act(async () => response.resolve({ items: [sandbox] }));
   expect(details).not.toHaveBeenCalled();
+});
+
+it('withdraws a refused Agent and its Worktree until a fresh hierarchy follows restoration', async () => {
+  const original = workspaceFixture();
+  const [agent] = original.agents;
+  const [worktree] = original.worktrees;
+  if (!agent || !worktree) throw new Error('Missing hierarchy fixture');
+  const sibling = { ...agent, id: 'sibling', worktreeId: 'sibling-worktree' };
+  const workspace = {
+    ...original,
+    agents: [agent, sibling],
+    worktrees: [worktree, { ...worktree, id: sibling.worktreeId, agentId: sibling.id }],
+  };
+  const sandbox = { ...sandboxFixture(), workspaces: [workspace] };
+  const older = deferred<typeof workspace>();
+  const fresh = deferred<typeof workspace>();
+  const readWorkspace = vi
+    .fn<CmaWebClient['readWorkspace']>()
+    .mockResolvedValueOnce(workspace)
+    .mockReturnValueOnce(older.promise)
+    .mockReturnValue(fresh.promise);
+  const source = createClient();
+  const client = testClient({
+    resourceViews: source,
+    listSandboxes: async () => ({ items: [sandbox] }),
+    readSandbox: async () => sandbox,
+    readWorkspace,
+  });
+  const cache = new QueryClient();
+  const scope = resourceRefusals(cache, 'standalone', 0, resourceScopeId(source));
+  const point = ['agent', agent.id] as const;
+  const { result } = renderHook(() => useNavigation(client), {
+    wrapper: ({ children }) => <QueryClientProvider client={cache}>{children}</QueryClientProvider>,
+  });
+  const projected = () =>
+    result.current.status === 'ready' ? result.current.items[0]?.workspaces[0] : undefined;
+  await waitFor(() => expect(projected()?.agents).toEqual([agent, sibling]));
+  act(() => result.current.refreshFromEvent());
+  await waitFor(() => expect(readWorkspace).toHaveBeenCalledTimes(2));
+  act(() => scope.refuse(point, scope.beginRead(), 404));
+  expect(projected()?.agents).toEqual([sibling]);
+  expect(projected()?.worktrees.map((row) => row.agentId)).toEqual([sibling.id]);
+  const evidence = scope.current(point);
+  if (!evidence) throw new Error('Missing refusal');
+  act(() => scope.restore(point, evidence, scope.beginRead()));
+  await act(async () => older.resolve(workspace));
+  await waitFor(() => expect(readWorkspace).toHaveBeenCalledTimes(3));
+  expect(projected()?.agents).toEqual([sibling]);
+  await act(async () => fresh.resolve(workspace));
+  await waitFor(() => expect(projected()?.agents).toEqual([agent, sibling]));
+  expect(readWorkspace).toHaveBeenCalledTimes(3);
 });
 
 it('shares the selected Sandbox read between navigation, page, and composer', async () => {
