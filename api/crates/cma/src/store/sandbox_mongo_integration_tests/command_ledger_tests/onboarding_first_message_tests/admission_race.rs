@@ -15,7 +15,7 @@ use tower::ServiceExt;
 enum Order {
     SetupWins,
     ConfirmedBeforeRefresh,
-    ConfirmedDuringProof,
+    ConfirmedDuringRecovery,
     UserWins,
     TaskWins,
     Stop,
@@ -23,8 +23,8 @@ enum Order {
     LostCommitReply,
     UnknownAbort,
     SecondAbort,
-    ProofUnavailable,
-    ProofCorrupt,
+    ReceiptUnavailable,
+    ReceiptCorrupt,
 }
 
 struct RaceStore {
@@ -35,6 +35,7 @@ struct RaceStore {
     armed: AtomicBool,
     order: Order,
     reserves: AtomicUsize,
+    recovered: AtomicBool,
     first_request: Mutex<Option<CommandReservation>>,
     task: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
@@ -94,17 +95,27 @@ impl AgentCommandStore for RaceStore {
                 self.gate.release.notify_one();
                 self.task.lock().await.take().unwrap().await.unwrap();
             }
-            return Err(if self.order == Order::UnknownAbort {
-                CommandLedgerError::Unavailable
-            } else {
-                CommandLedgerError::KnownAborted
-            });
+            return Err(
+                if matches!(
+                    self.order,
+                    Order::UnknownAbort | Order::ReceiptUnavailable | Order::ReceiptCorrupt
+                ) {
+                    CommandLedgerError::Unavailable
+                } else {
+                    CommandLedgerError::KnownAborted
+                },
+            );
         }
         if self.order == Order::SecondAbort && attempt == 1 {
             return Err(CommandLedgerError::KnownAborted);
         }
         let result = self.inner.reserve_command(request).await;
-        if self.order == Order::LostCommitReply && attempt == 1 && result.is_ok() {
+        if matches!(
+            self.order,
+            Order::LostCommitReply | Order::ConfirmedDuringRecovery
+        ) && attempt == 1
+            && result.is_ok()
+        {
             return Err(CommandLedgerError::Unavailable);
         }
         result
@@ -114,6 +125,21 @@ impl AgentCommandStore for RaceStore {
         scope: &str,
         key: &str,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
+        // Uncertain writes recover by idempotency key before opening the stream.
+        if self.reserves.load(Ordering::SeqCst) > 0 {
+            self.recovered.store(true, Ordering::SeqCst);
+            match self.order {
+                Order::ReceiptUnavailable => return Err(CommandLedgerError::Unavailable),
+                Order::ReceiptCorrupt => return Err(CommandLedgerError::Corrupt),
+                Order::ConfirmedDuringRecovery => {
+                    if let Some(task) = self.task.lock().await.take() {
+                        self.gate.release.notify_one();
+                        task.await.unwrap();
+                    }
+                }
+                _ => {}
+            }
+        }
         self.inner.get_admitted_command(scope, key).await
     }
     async fn get_command(
@@ -127,24 +153,6 @@ impl AgentCommandStore for RaceStore {
         id: &AgentResponseId,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
         self.inner.get_response_command(id).await
-    }
-    async fn get_operation_command(
-        &self,
-        agent: &AgentId,
-        operation: u64,
-    ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
-        if self.order == Order::ConfirmedDuringProof {
-            let task = self.task.lock().await.take();
-            if let Some(task) = task {
-                self.gate.release.notify_one();
-                task.await.unwrap();
-            }
-        }
-        match self.order {
-            Order::ProofUnavailable => Err(CommandLedgerError::Unavailable),
-            Order::ProofCorrupt => Err(CommandLedgerError::Corrupt),
-            _ => self.inner.get_operation_command(agent, operation).await,
-        }
     }
 }
 
@@ -199,7 +207,7 @@ async fn onboarding_setup_fence_race_admits_one_public_append() {
     for order in [
         Order::SetupWins,
         Order::ConfirmedBeforeRefresh,
-        Order::ConfirmedDuringProof,
+        Order::ConfirmedDuringRecovery,
         Order::UserWins,
         Order::TaskWins,
         Order::LostCommitReply,
@@ -216,8 +224,8 @@ async fn onboarding_setup_fence_race_preserves_refusals() {
         Order::Pinned,
         Order::UnknownAbort,
         Order::SecondAbort,
-        Order::ProofUnavailable,
-        Order::ProofCorrupt,
+        Order::ReceiptUnavailable,
+        Order::ReceiptCorrupt,
     ] {
         Box::pin(admission_case(order)).await;
     }
@@ -240,6 +248,7 @@ async fn admission_case(order: Order) {
         armed: AtomicBool::new(order != Order::UserWins),
         order,
         reserves: AtomicUsize::new(0),
+        recovered: AtomicBool::new(false),
         first_request: Mutex::new(None),
         task: tokio::sync::Mutex::new(None),
     });
@@ -297,6 +306,15 @@ async fn admission_case(order: Order) {
         return;
     }
     let first = submit(&router, &f, false).await;
+    if matches!(
+        order,
+        Order::ConfirmedDuringRecovery
+            | Order::LostCommitReply
+            | Order::ReceiptUnavailable
+            | Order::ReceiptCorrupt
+    ) {
+        assert!(race.recovered.load(Ordering::SeqCst), "{order:?}");
+    }
     if order == Order::UserWins {
         f.worker.run_one(&race.setup).await.unwrap();
         f.worker.run_one(&race.setup).await.unwrap();
@@ -311,8 +329,8 @@ async fn admission_case(order: Order) {
         Order::Stop
             | Order::UnknownAbort
             | Order::SecondAbort
-            | Order::ProofUnavailable
-            | Order::ProofCorrupt
+            | Order::ReceiptUnavailable
+            | Order::ReceiptCorrupt
     ) {
         let status = first.status();
         // A successful Append is a live event stream with no bounded JSON body.
@@ -345,7 +363,7 @@ async fn admission_case(order: Order) {
             0
         );
         match order {
-            Order::UnknownAbort | Order::ProofUnavailable | Order::ProofCorrupt => {
+            Order::UnknownAbort | Order::ReceiptUnavailable | Order::ReceiptCorrupt => {
                 assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
                 assert_eq!(problem["error"]["code"], "response_unavailable");
             }
