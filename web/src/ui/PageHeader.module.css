@@ -157,7 +157,7 @@
 }
 
 /* A short fact in the code face, such as a Worktree branch or an id. */
-.page-header [class~='page-header__chip'] {
+.page-header__chip {
   max-width: 100%;
   padding: 0 6px;
   overflow: hidden;

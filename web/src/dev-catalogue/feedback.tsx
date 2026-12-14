@@ -5,7 +5,7 @@ import { Alert, type AlertTone } from '../ui/Alert';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Badge, StatusBadge } from '../ui/Badge';
 import { Button } from '../ui/Button';
-import { PageHeader } from '../ui/PageHeader';
+import { PageHeader, PageHeaderChip } from '../ui/PageHeader';
 import { Presence } from '../ui/Presence';
 import { ShellLoading, Skeleton, SkeletonRows } from '../ui/Skeleton';
 import { StateDot, type StateDotState } from '../ui/StateDot';
@@ -245,6 +245,7 @@ export const feedbackExamples: readonly Example[] = [
   { name: 'Presence', render: PresenceExample },
   {
     name: 'PageHeader',
+    alsoCovers: ['PageHeaderChip'],
     render: () => (
       <Sample state="Breadcrumb, status, and actions">
         <PageHeader
@@ -252,6 +253,7 @@ export const feedbackExamples: readonly Example[] = [
           breadcrumb={[{ label: 'Catalogue', href: '#PageHeader' }, { label: 'Sample workspace' }]}
           description="Workspace details and actions."
           badge={<Badge tone="neutral">Ready</Badge>}
+          meta={<PageHeaderChip>main</PageHeaderChip>}
           actions={
             <Button size="sm" variant="primary">
               Open
