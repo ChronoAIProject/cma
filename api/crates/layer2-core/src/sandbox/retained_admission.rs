@@ -1,8 +1,11 @@
 //! Limit recovery work before loading retained history or native evidence.
-use crate::SubjectId;
-use std::{collections::BTreeSet, sync::Mutex};
+use crate::{SandboxId, SubjectId};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
 use tokio::{
-    sync::{Semaphore, SemaphorePermit},
+    sync::OwnedMutexGuard,
     time::{timeout_at, Instant},
 };
 
@@ -13,17 +16,18 @@ pub(super) enum Operation {
 }
 
 pub(super) struct Admission {
-    owners: Mutex<[BTreeSet<SubjectId>; 2]>,
-    workers: Semaphore,
+    owners: Mutex<[BTreeMap<SubjectId, Home>; 2]>,
+}
+
+struct Home {
+    id: SandboxId,
+    gate: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Admission {
     pub(super) fn new() -> Self {
         Self {
             owners: Mutex::default(),
-            // Assessment and reopening previously had one full evidence walk each.
-            // Either route can use these two slots. Waiters hold no snapshots.
-            workers: Semaphore::new(2),
         }
     }
 
@@ -31,27 +35,39 @@ impl Admission {
         &'a self,
         op: Operation,
         subject: &'a SubjectId,
+        sandbox: &SandboxId,
         deadline: Instant,
-    ) -> Option<(Registration<'a>, SemaphorePermit<'a>)> {
-        {
+    ) -> Option<(Registration<'a>, OwnedMutexGuard<()>)> {
+        let gate = {
             let mut owners = self.owners.lock().unwrap();
-            if owners[0].len() + owners[1].len() >= 100
-                || !owners[op as usize].insert(subject.clone())
+            if owners[0].len() + owners[1].len() >= 100 || owners[op as usize].contains_key(subject)
             {
                 return None;
             }
-        }
-        // Dropping a queued or running future also unregisters its subject.
+            // Ownership is not verified yet. Only a read and write by the
+            // same subject for the same home can wait on one another.
+            let gate = owners
+                .iter()
+                .filter_map(|active| active.get(subject))
+                .find(|home| &home.id == sandbox)
+                .map(|home| home.gate.clone())
+                .unwrap_or_default();
+            owners[op as usize].insert(
+                subject.clone(),
+                Home {
+                    id: sandbox.clone(),
+                    gate: gate.clone(),
+                },
+            );
+            gate
+        };
         let registration = Registration {
             admission: self,
             op,
             subject,
         };
-        let permit = timeout_at(deadline, self.workers.acquire())
-            .await
-            .ok()?
-            .ok()?;
-        (Instant::now() < deadline).then_some((registration, permit))
+        let guard = timeout_at(deadline, gate.lock_owned()).await.ok()?;
+        (Instant::now() < deadline).then_some((registration, guard))
     }
 }
 
@@ -65,4 +81,53 @@ impl Drop for Registration<'_> {
     fn drop(&mut self) {
         self.admission.owners.lock().unwrap()[self.op as usize].remove(self.subject);
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn retained_recovery_exclusion_is_local_to_the_requesting_owner() {
+    use futures_util::FutureExt;
+    let admission = Admission::new();
+    let owner = SubjectId("owner".into());
+    let other = SubjectId("another".into());
+    let a = SandboxId("a".into());
+    let b = SandboxId("b".into());
+    let deadline = Instant::now() + std::time::Duration::from_secs(5);
+    let _foreign = admission
+        .acquire(Operation::Assess, &other, &a, deadline)
+        .await
+        .unwrap();
+    let first = admission
+        .acquire(Operation::Reopen, &owner, &a, deadline)
+        .await
+        .unwrap();
+    assert!(admission
+        .acquire(Operation::Reopen, &owner, &b, deadline)
+        .await
+        .is_none());
+    let read = || admission.acquire(Operation::Assess, &owner, &a, deadline);
+    assert!(read().now_or_never().is_none());
+    drop(
+        admission
+            .acquire(Operation::Assess, &owner, &b, deadline)
+            .await
+            .unwrap(),
+    );
+    let mut next = Box::pin(read());
+    assert!(next.as_mut().now_or_never().is_none());
+    drop(first);
+    let second = next.await.unwrap();
+    assert!(admission
+        .acquire(Operation::Reopen, &owner, &a, deadline)
+        .await
+        .is_none());
+    drop(second);
+    assert!(admission
+        .acquire(
+            Operation::Reopen,
+            &owner,
+            &a,
+            Instant::now() + std::time::Duration::from_secs(1)
+        )
+        .await
+        .is_some());
 }

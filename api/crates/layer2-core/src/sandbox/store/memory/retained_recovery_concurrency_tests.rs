@@ -9,19 +9,23 @@ use tokio::sync::Semaphore;
 struct Evidence {
     entered: AtomicUsize,
     release: Semaphore,
+    slow_pair_only: bool,
 }
 
 impl Evidence {
-    async fn observe(&self) {
+    async fn observe(&self, id: &SandboxId) {
         self.entered.fetch_add(1, Ordering::SeqCst);
+        if self.slow_pair_only && !matches!(id.as_str(), "sbx_0" | "sbx_1") {
+            return;
+        }
         self.release.acquire().await.unwrap().forget();
     }
 }
 
 #[async_trait]
 impl RetainedRecoveryInspector for Evidence {
-    async fn inspect(&self, _: &RetainedRecoverySnapshot) -> RetainedRecoveryDisposition {
-        self.observe().await;
+    async fn inspect(&self, snapshot: &RetainedRecoverySnapshot) -> RetainedRecoveryDisposition {
+        self.observe(&snapshot.sandbox.id).await;
         RetainedRecoveryDisposition::ExactBootReplacement
     }
 }
@@ -32,7 +36,7 @@ impl RetainedReopenVerifier for Evidence {
         &self,
         snapshot: &RetainedReopenSnapshot,
     ) -> Result<RetainedReopenProof, SandboxStoreError> {
-        self.observe().await;
+        self.observe(&snapshot.retained.sandbox.id).await;
         let mut proof = proof(snapshot);
         proof.histories[0].agent_id = snapshot.retained.agents[0].id.to_string();
         Ok(proof)
@@ -72,6 +76,7 @@ async fn exercise(reopen: bool) {
     let evidence = Arc::new(Evidence {
         entered: AtomicUsize::new(0),
         release: Semaphore::new(0),
+        slow_pair_only: false,
     });
     let reads = RetainedRecoveryService::new(store.clone(), evidence.clone());
     let writes = RetainedReopenService::new(store.clone(), evidence.clone(), true);
@@ -107,7 +112,7 @@ async fn exercise(reopen: bool) {
         );
         pending.push(first);
     }
-    assert_eq!(evidence.entered.load(Ordering::SeqCst), 2);
+    assert_eq!(evidence.entered.load(Ordering::SeqCst), 100);
     assert_eq!(request(100).now_or_never(), Some(Err(true)));
     assert_eq!(request(0).now_or_never(), Some(Err(true)));
     drop(pending.pop().unwrap());
@@ -118,7 +123,8 @@ async fn exercise(reopen: bool) {
     for outcome in futures_util::future::join_all(pending).await {
         outcome.unwrap();
     }
-    assert_eq!(evidence.entered.load(Ordering::SeqCst), 100);
+    // Cancelling an active proof immediately returned its registration.
+    assert_eq!(evidence.entered.load(Ordering::SeqCst), 101);
     let state = store.lock();
     for (_, id) in &owners[..100] {
         assert_eq!(state.retained_reopen_receipts.contains_key(id), reopen);
@@ -140,12 +146,13 @@ async fn one_hundred_distinct_owners_can_reopen_retained_homes() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn public_assessment_and_reopen_share_workers_and_queue_deadlines() {
+async fn stalled_assessment_and_reopen_leave_other_owners_free_to_finish() {
     let store = Arc::new(InMemorySandboxStore::default());
-    let owners: Vec<_> = (0..4).map(|n| seed(&store, n)).collect();
+    let owners: Vec<_> = (0..100).map(|n| seed(&store, n)).collect();
     let evidence = Arc::new(Evidence {
         entered: AtomicUsize::new(0),
         release: Semaphore::new(0),
+        slow_pair_only: true,
     });
     let reads = RetainedRecoveryService::new(store.clone(), evidence.clone());
     let writes = RetainedReopenService::new(store.clone(), evidence.clone(), true);
@@ -155,24 +162,43 @@ async fn public_assessment_and_reopen_share_workers_and_queue_deadlines() {
     let mut active_write = Box::pin(write(1));
     assert!(active_read.as_mut().now_or_never().is_none());
     assert!(active_write.as_mut().now_or_never().is_none());
-    let mut waiting_read = Box::pin(read(2));
-    let mut waiting_write = Box::pin(write(3));
-    assert!(waiting_read.as_mut().now_or_never().is_none());
-    assert!(waiting_write.as_mut().now_or_never().is_none());
+    assert!(read(1).now_or_never().is_none());
+    assert!(write(0).now_or_never().is_none());
     assert_eq!(evidence.entered.load(Ordering::SeqCst), 2);
+    // Two slow native probes cannot delay unrelated homes.
+    let others = (2..100).map(|n| async move {
+        if n % 2 == 0 {
+            let assessment = read(n).await.unwrap();
+            assert_eq!(
+                assessment.disposition,
+                RetainedRecoveryDisposition::ExactBootReplacement
+            );
+        } else {
+            assert_eq!(write(n).await.unwrap().revision, 8);
+        }
+    });
+    tokio::time::timeout(
+        std::time::Duration::from_secs(1),
+        futures_util::future::join_all(others),
+    )
+    .await
+    .unwrap();
+    assert_eq!(evidence.entered.load(Ordering::SeqCst), 100);
+    assert_eq!(store.lock().retained_reopen_receipts.len(), 49);
+    drop((active_read, active_write));
+    let mut timed_read = Box::pin(read(0));
+    let mut timed_write = Box::pin(write(1));
+    assert!(timed_read.as_mut().now_or_never().is_none());
+    assert!(timed_write.as_mut().now_or_never().is_none());
     tokio::time::advance(std::time::Duration::from_secs(26)).await;
-    // Make a slot ready at the same poll as the expired timer.
-    drop(active_read);
-    assert!(matches!(
-        waiting_read.await,
-        Err(crate::sandbox::RetainedRecoveryError::Unavailable)
-    ));
-    assert!(matches!(waiting_write.await, Err(E::Unavailable)));
-    assert_eq!(evidence.entered.load(Ordering::SeqCst), 2);
-    drop(active_write);
-    assert!(store.lock().retained_reopen_receipts.is_empty());
+    assert_eq!(
+        timed_read.await.unwrap().disposition,
+        RetainedRecoveryDisposition::EvidenceUnavailable
+    );
+    assert!(matches!(timed_write.await, Err(E::Unavailable)));
+    assert_eq!(store.lock().retained_reopen_receipts.len(), 49);
     evidence.release.add_permits(2);
-    let (assessment, accepted) = tokio::join!(read(2), write(3));
+    let (assessment, accepted) = tokio::join!(read(0), write(1));
     let assessment = assessment.unwrap();
     assert_eq!(
         assessment.disposition,
@@ -180,6 +206,14 @@ async fn public_assessment_and_reopen_share_workers_and_queue_deadlines() {
     );
     // The memory store supplies inspection evidence only for a GET.
     assert!(!assessment.admission_enabled);
-    assert_eq!(accepted.unwrap().revision, 8);
-    assert_eq!(store.lock().retained_reopen_receipts.len(), 1);
+    let accepted = accepted.unwrap();
+    assert_eq!(accepted.revision, 8);
+    let attempts = evidence.entered.load(Ordering::SeqCst);
+    assert_eq!(write(1).await.unwrap(), accepted);
+    assert_eq!(evidence.entered.load(Ordering::SeqCst), attempts);
+    assert_eq!(
+        store.lock().sandbox_events.get(&owners[1].1).unwrap().len(),
+        1
+    );
+    assert_eq!(store.lock().retained_reopen_receipts.len(), 50);
 }

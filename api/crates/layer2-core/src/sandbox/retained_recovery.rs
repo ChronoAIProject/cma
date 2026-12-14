@@ -309,7 +309,7 @@ impl RetainedRecoveryService {
         use RetainedRecoveryDisposition as D;
         let deadline = observation.started + Duration::from_secs(20);
         let _permit = admission
-            .acquire(Operation::Assess, &caller.subject, deadline)
+            .acquire(Operation::Assess, &caller.subject, id, deadline)
             .await
             .ok_or(RetainedRecoveryError::Unavailable)?;
         let assessment = tokio::time::timeout_at(deadline, async {

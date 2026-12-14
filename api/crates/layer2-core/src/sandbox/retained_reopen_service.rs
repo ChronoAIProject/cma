@@ -226,10 +226,10 @@ impl RetainedReopenService {
             return Err(E::InvalidConsent);
         }
         let deadline = tokio::time::Instant::now() + Duration::from_secs(25);
-        // Keep the permit through transaction settlement, independently of the proof deadline.
+        // Keep the registration through settlement, independently of the proof deadline.
         let _permit = self
             .admission
-            .acquire(Operation::Reopen, &caller.subject, deadline)
+            .acquire(Operation::Reopen, &caller.subject, id, deadline)
             .await
             .ok_or(E::Unavailable)?;
         let key_sha256 = super::retained_reopen::digest(&key).map_err(map_error)?;
