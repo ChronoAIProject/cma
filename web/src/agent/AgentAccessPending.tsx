@@ -4,16 +4,16 @@ import { SkeletonRows } from '../ui/Skeleton';
 import { AgentDetailFailure } from './AgentDetailFailure';
 
 export function AgentAccessPending({
-  access: { state, reload, retrying },
+  access: { state, retry, retrying },
   onNavigate,
 }: {
-  readonly access: Pick<ReturnType<typeof useAgentAccess>, 'state' | 'reload' | 'retrying'>;
+  readonly access: Pick<ReturnType<typeof useAgentAccess>, 'state' | 'retry' | 'retrying'>;
   readonly onNavigate: (route: AppRoute) => void;
 }) {
   if (state.status === 'error' && !retrying)
     return (
       <AgentDetailFailure
-        onRetry={reload}
+        onRetry={retry}
         onBack={() => onNavigate({ kind: 'inventory' })}
         retryAt={state.retryAt}
       />

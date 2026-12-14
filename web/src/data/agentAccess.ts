@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { AccessibleAgent, EffectiveAccess } from '@cma/client';
 import type { ResourceViewsClient } from '../resources/client';
 import type { AuthorizedRead, AuthorizedValue } from './authorizedTypes';
 import { resourceScopeId, useResourceQuery } from './resourceQuery';
 import { useEffectiveResourceAccess } from './resourceAccess';
 import { readLifecycleHandoff } from '../resources/lifecycleHandoff';
+import { beginAgentPointRetry } from './agentPointRetry';
+import { queryReadRuntime, readAuthority } from './readRuntime';
 
 export interface AgentAccessValue {
   readonly detail: AccessibleAgent;
@@ -69,12 +71,75 @@ export function useAgentAccess(
   const proof = authority ?? (shared ? sharedAuthority : undefined);
   const reloadDetail = detail.reload;
   const reloadProof = proof?.reload;
-  const reload = useCallback(() => {
+  const reloadPoints = useCallback(() => {
     reloadDetail();
     reloadProof?.();
   }, [reloadDetail, reloadProof]);
   const proofValue = proof?.state.status === 'ready' ? proof.state.value : undefined;
   const refreshDetail = detail.refresh;
+  const refreshProof = proof?.refresh;
+  const refreshFromEvent = useCallback(() => {
+    refreshDetail('event');
+    refreshProof?.('event');
+  }, [refreshDetail, refreshProof]);
+  const recheck = detail.recheckContext;
+  const retryScope = useMemo(
+    () => ({ recheck, agentId, client, context, visible }),
+    [recheck, agentId, client, context, visible],
+  );
+  const pending = useRef<AbortController>(undefined);
+  const [retryingScope, setRetryingScope] = useState<typeof retryScope>();
+  useLayoutEffect(
+    () => () => {
+      pending.current?.abort();
+      pending.current = undefined;
+    },
+    [retryScope],
+  );
+  const retry = () => {
+    if (
+      !authority ||
+      agentId === undefined ||
+      !recheck.scope.current(['agent', agentId])?.withdrawn
+    ) {
+      reloadPoints();
+      return;
+    }
+    if (
+      !visible ||
+      !recheck.enabled ||
+      pending.current ||
+      !detail.pointReader ||
+      !authority.pointReader
+    )
+      return;
+    const controller = new AbortController();
+    const lifetime = recheck.session
+      ? AbortSignal.any([recheck.session, controller.signal])
+      : controller.signal;
+    const currentAuthority = readAuthority(queryReadRuntime(recheck.client), [
+      recheck.viewer,
+      recheck.epoch,
+      'manager',
+      'agent',
+      agentId,
+      'retry',
+    ]);
+    const result = beginAgentPointRetry(
+      detail.pointReader,
+      authority.pointReader,
+      lifetime,
+      currentAuthority.canRead,
+    );
+    if (!result) return;
+    pending.current = controller;
+    setRetryingScope(retryScope);
+    void result.then(() => {
+      if (pending.current !== controller) return;
+      pending.current = undefined;
+      setRetryingScope(undefined);
+    });
+  };
   const changedToShared =
     detail.state.status === 'ready' && !shared && proofValue?.shared_by !== undefined;
   useEffect(() => {
@@ -115,8 +180,12 @@ export function useAgentAccess(
     !changedToShared;
   return {
     state,
-    reload,
-    retrying: detail.retrying || (proof?.retrying ?? false),
+    reload: authority ? refreshFromEvent : reloadPoints,
+    retry,
+    retrying:
+      retryingScope === retryScope ||
+      detail.retrying ||
+      (proof?.retrying ?? false),
     personalReady,
     personalLineage: personalReady ? lineage : undefined,
     personalReadOnly:

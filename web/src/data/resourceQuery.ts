@@ -26,6 +26,8 @@ import type { AuthorizedRead, AuthorizedValue } from './authorizedTypes';
 import type { Observation } from './authorizedObservation';
 import type { ReadResult } from './readScheduler';
 import { agentPointRetryKey, restoreResourcePoint } from './resourceRecheck';
+import { agentPointGrants, type AgentPointReader } from './agentPointRetry';
+import { retryFloor } from './authorizedRetry';
 
 export { resourceScopeId } from './sourceIdentity';
 
@@ -150,16 +152,22 @@ export function useResourceQuery<Value>(
           const fresh = promise && freshPublications.get(promise);
           const refused = point && scope.current(point);
           const refusedParent = parent && scope.current(parent);
+          const paired = promise && agentPointGrants.get(promise);
+          if (paired) agentPointGrants.delete(promise);
           if (refusedParent?.withdrawn) throw resourceRefusalError(refusedParent.status);
+          if (paired && paired.evidence !== refused)
+            throw new DOMException('Agent access check ended.', 'AbortError');
           if (refused?.withdrawn) {
-            if (!promise || rechecks.get(promise) !== refused.generation)
+            if (!paired && (!promise || rechecks.get(promise) !== refused.generation))
               throw resourceRefusalError(refused.status);
-            rechecks.delete(promise);
+            if (promise) rechecks.delete(promise);
           }
+          const request = paired ? AbortSignal.any([signal, paired.signal]) : signal;
+          request.throwIfAborted();
           const attempt = scope.beginRead();
           const omitted: ResourcePoint[] = [];
           const report = (target: ResourcePoint, error: unknown) => {
-            signal.throwIfAborted();
+            request.throwIfAborted();
             const status = resourceRefusalStatus(error);
             if (status === undefined) return;
             scope.refuse(target, attempt, status);
@@ -167,11 +175,11 @@ export function useResourceQuery<Value>(
           };
           let result: AuthorizedValue<Value>;
           try {
-            result = await read(signal, {
+            result = await read(request, {
               withdrawn: (target) => scope.current(target)?.withdrawn === true,
               report,
             });
-            signal.throwIfAborted();
+            request.throwIfAborted();
             if (
               checksCapabilities &&
               !(result.value as EffectiveAccess).capabilities.includes('view_details')
@@ -184,7 +192,11 @@ export function useResourceQuery<Value>(
           let publishedAt = generation;
           if (parent && scope.blocks(parent, generation))
             throw resourceRefusalError(scope.current(parent)?.status);
-          if (point && refused?.withdrawn)
+          if (paired) {
+            const publication = await paired.publish(result, request);
+            publishedAt = publication.generation;
+            result = { ...result, revalidateAt: publication.revalidateAt };
+          } else if (point && refused?.withdrawn)
             publishedAt =
               restoreResourcePoint(scope, point, refused, attempt, result.revalidateAt) ??
               generation;
@@ -226,6 +238,43 @@ export function useResourceQuery<Value>(
         (evidence.withdrawn || (generation !== undefined && evidence.generation > generation)),
     )?.[0];
   const { refresh: refreshAuthorized, withdrawAndReload: withdrawAuthorized } = authorized;
+  const pointReader = useMemo<AgentPointReader | undefined>(() => {
+    if (!projectionEnabled || point?.[0] !== 'agent' || !pointRetryKey) return;
+    const retryScope = hashKey([viewer, epoch, ...pointRetryKey]);
+    return {
+      scope,
+      id: point[1],
+      leg: checksCapabilities ? 'access' : 'detail',
+      prepare: () => {
+        const query = client.getQueryCache().get(projectionKey);
+        if (
+          !query ||
+          query.state.fetchStatus !== 'idle' ||
+          (retryFloor(client, retryScope)?.retryAt ?? 0) > Date.now()
+        )
+          return;
+        return (grant) => {
+          const previous = query.promise;
+          refreshAuthorized('user');
+          const active = query.promise;
+          if (!active || active === previous) return;
+          agentPointGrants.set(active, grant);
+          return active;
+        };
+      },
+    };
+  }, [
+    projectionEnabled,
+    point,
+    pointRetryKey,
+    viewer,
+    epoch,
+    scope,
+    checksCapabilities,
+    client,
+    projectionKey,
+    refreshAuthorized,
+  ]);
   useLayoutEffect(() => {
     if (
       !blocked &&
@@ -298,5 +347,14 @@ export function useResourceQuery<Value>(
     : authorized.state.status === 'ready'
       ? { ...authorized.state, value: masked!.value }
       : authorized.state;
-  return { ...authorized, state, refresh, reload, withdrawAndReload, refreshFresh, recheckContext };
+  return {
+    ...authorized,
+    state,
+    refresh,
+    reload,
+    withdrawAndReload,
+    refreshFresh,
+    recheckContext,
+    pointReader,
+  };
 }

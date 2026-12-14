@@ -21,7 +21,7 @@ it('shows a busy countdown and automatically opens after a detail 429', async ()
     return state.status === 'ready' ? (
       <p>{state.value}</p>
     ) : (
-      <AgentAccessPending access={{ state, reload, retrying }} onNavigate={vi.fn()} />
+      <AgentAccessPending access={{ state, retry: reload, retrying }} onNavigate={vi.fn()} />
     );
   }
   const page = renderWithQueryClient(<Page />);
@@ -42,7 +42,7 @@ it('keeps a confirmed refusal visible as an access error', () => {
     <AgentAccessPending
       access={{
         state: { status: 'error', message: 'Forbidden' },
-        reload: vi.fn(),
+        retry: vi.fn(),
         retrying: false,
       }}
       onNavigate={vi.fn()}
