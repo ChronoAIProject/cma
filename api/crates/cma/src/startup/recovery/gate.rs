@@ -49,6 +49,7 @@ struct Stop {
 
 enum Service {
     Waiting,
+    Withdrawn,
     Serving(Arc<Generation>, Option<Instant>),
     Draining(Option<Arc<Relay>>),
 }
@@ -99,7 +100,7 @@ impl Gate {
 
     pub(super) fn publish(&self, generation: Arc<Generation>) -> bool {
         let mut state = self.state.lock().unwrap();
-        if !matches!(*state, Service::Waiting) || !generation.available() {
+        if !matches!(*state, Service::Waiting | Service::Withdrawn) || !generation.available() {
             return false;
         }
         *state = Service::Serving(generation, None);
@@ -112,7 +113,7 @@ impl Gate {
             self.close_locked(&mut state, DrainCause::PreStop);
         } else if let Service::Serving(generation, None) = &*state {
             generation.drain_placement();
-            *state = Service::Waiting;
+            *state = Service::Withdrawn;
         }
     }
 
@@ -127,7 +128,7 @@ impl Gate {
     fn close_locked(&self, state: &mut Service, cause: DrainCause) {
         let (relay, announced) = match state {
             Service::Draining(_) => return,
-            Service::Waiting => (None, None),
+            Service::Waiting | Service::Withdrawn => (None, None),
             Service::Serving(generation, announced) => {
                 generation.drain_placement();
                 if let Some(manager) = &generation.manager {
@@ -170,6 +171,7 @@ impl Gate {
         let mut state = self.state.lock().unwrap();
         let (generation, announced) = match &*state {
             Service::Waiting => return Err("startup"),
+            Service::Withdrawn => return Err("withdrawn"),
             Service::Draining(_) => return Err("draining"),
             Service::Serving(generation, announced) => (generation, announced),
         };
@@ -286,6 +288,16 @@ async fn dispatch(
                 "other"
             };
             metrics::counter!("cma_generation_gate_refusals_total", "route" => route, "reason" => reason).increment(1);
+            if !readiness && matches!(reason, "startup" | "withdrawn") {
+                tracing::info!(parent: None, stage = "generation_admission", route, reason,
+                    "Agent Manager refused a request before dispatch");
+            }
+            // Keep the established public refusal identical during recovery.
+            let reason = if reason == "withdrawn" {
+                "startup"
+            } else {
+                reason
+            };
             if let Some(route) = inventory_route {
                 inventory::record_outcome(route, reason);
             }

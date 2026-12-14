@@ -12,6 +12,52 @@ async fn request(app: &Router, path: &str) -> Response {
         .unwrap()
 }
 
+#[tokio::test]
+async fn recovery_refuses_reads_and_writes_before_dispatch_without_replaying_them() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let gate = Gate::new();
+    let app = gate.router();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let generation = || {
+        let calls = calls.clone();
+        let handler = move || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            async { StatusCode::OK }
+        };
+        Generation::new(Router::new().fallback(handler), None, None, None)
+    };
+    let read_path = "/api/v2/agents/a/responses/r/controls";
+    for reason in ["startup", "withdrawn"] {
+        assert_eq!(gate.admit(false).err(), Some(reason));
+        for (method, path) in [(Method::GET, read_path), (Method::POST, "/api/v1/agents")] {
+            let request = Request::builder()
+                .method(method)
+                .uri(path)
+                .body(Body::empty())
+                .unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(response.headers()["retry-after"], "1");
+            let body = axum::body::to_bytes(response.into_body(), 256)
+                .await
+                .unwrap();
+            assert_eq!(
+                body.as_ref(),
+                br#"{"status":"not-ready","reason":"startup"}"#
+            );
+        }
+        assert!(gate.publish(generation()));
+        tokio::task::yield_now().await;
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        gate.withdraw();
+    }
+    assert!(gate.publish(generation()));
+    assert_eq!(request(&app, read_path).await.status(), StatusCode::OK);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    gate.close();
+    assert!(!gate.publish(generation()));
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_probe_in_flight_during_loss_cannot_reopen_admission() {
     let gate = Gate::new();
