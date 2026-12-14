@@ -589,6 +589,41 @@ async fn planned_stop_and_serving_expiry_preserve_the_first_outcome() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn short_membership_receipt_skips_the_batch_without_extending_owners() {
+    let store = DelayedStore::new(Duration::ZERO);
+    let coord = OwnershipCoordinator::prepare_with_policy_options(
+        store.clone(),
+        test_member(),
+        false,
+        MaintenancePolicy::ContainFailures,
+        true,
+    );
+    coord.activate().await.unwrap();
+    let id = AgentId("owned".into());
+    let owner = coord.acquire(&id).await.unwrap().unwrap();
+    let lease = store.owner(&id).await.unwrap().unwrap();
+    let (heartbeat, held) = oneshot::channel();
+    *store.held_heartbeat.lock().unwrap() = Some(heartbeat);
+    let (result, ()) = tokio::join!(coord.maintain_step(), async {
+        let (mut receipt, release) =
+            tokio::time::timeout_at(owner.established_deadline().unwrap(), held)
+                .await
+                .expect("heartbeat must start while the owner is live")
+                .unwrap();
+        receipt.members[0].expires_at_ms = receipt.now_ms + 1_000;
+        release.send(receipt).unwrap();
+    });
+    assert!(matches!(
+        result.unwrap(),
+        layer2_core::agent_ownership::MaintenanceStep::Confirmed { .. }
+    ));
+    assert!(coord.is_ready());
+    assert!(owner.receiver_cancelled());
+    assert!(!store.calls.lock().unwrap().contains_key("batch"));
+    assert_eq!(store.owner(&id).await.unwrap().unwrap(), lease);
+}
+
+#[tokio::test(start_paused = true)]
 async fn membership_expiry_precedes_a_simultaneous_batch_error_without_stop() {
     for policy in [
         MaintenancePolicy::Legacy,
