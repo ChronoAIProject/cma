@@ -36,9 +36,32 @@ pub(in crate::store) fn read_policy(
     document: &Document,
 ) -> Result<ResourcePolicyRecord, ResourceAccessStoreError> {
     let record = read_record(document).map_err(|_| ResourceAccessStoreError::Corrupt)?;
-    check_projection(document, &policy_projection(&record)?)?;
+    checked_policy(document, record)
+}
+
+pub(super) fn read_list_policy(
+    bytes: &[u8],
+) -> Result<ResourcePolicyRecord, ResourceAccessStoreError> {
+    #[derive(serde::Deserialize)]
+    struct Row {
+        record: ResourcePolicyRecord,
+        #[serde(flatten)]
+        fields: Document,
+    }
+    let row: Row = tracing::debug_span!(target: "cma.agent_inventory", "bson_decode")
+        .in_scope(|| mongodb::bson::deserialize_from_slice(bytes))
+        .map_err(|_| ResourceAccessStoreError::Corrupt)?;
+    checked_policy(&row.fields, row.record)
+}
+
+fn checked_policy(
+    fields: &Document,
+    record: ResourcePolicyRecord,
+) -> Result<ResourcePolicyRecord, ResourceAccessStoreError> {
+    check_projection(fields, &policy_projection(&record)?)?;
     Ok(record)
 }
+
 pub(in crate::store) fn share_document(
     sandbox_id: &SandboxId,
     record: &ResourceShare,
@@ -130,6 +153,17 @@ mod tests {
         };
         let row = policy_document(&policy).unwrap();
         assert_eq!(read_policy(&row).unwrap(), policy);
+        let from_list = |row: &Document| read_list_policy(&row.to_vec().unwrap());
+        assert_eq!(from_list(&row), Ok(policy));
+        for (field, invalid) in [
+            ("document_schema_version", DOCUMENT_SCHEMA_VERSION + 1),
+            ("revision", 2),
+        ] {
+            let mut bad = row.clone();
+            bad.insert(field, invalid);
+            assert_eq!(read_policy(&bad), Err(ResourceAccessStoreError::Corrupt));
+            assert_eq!(from_list(&bad), read_policy(&bad));
+        }
         for field in [
             "_id",
             "document_schema_version",
@@ -140,6 +174,7 @@ mod tests {
         ] {
             let mut invalid = row.clone();
             invalid.insert(field, "different");
+            assert_eq!(from_list(&invalid), Err(ResourceAccessStoreError::Corrupt));
             assert_eq!(
                 read_policy(&invalid),
                 Err(ResourceAccessStoreError::Corrupt)
@@ -150,6 +185,7 @@ mod tests {
             .get_document_mut("record")
             .unwrap()
             .remove("organization_evidence");
+        assert_eq!(from_list(&missing), Err(ResourceAccessStoreError::Corrupt));
         assert_eq!(
             read_policy(&missing),
             Err(ResourceAccessStoreError::Corrupt)

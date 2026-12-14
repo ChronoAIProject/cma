@@ -74,6 +74,13 @@ impl Sources {
                 read_list_worktree(raw.as_bytes()).map_err(|_| ResourceAccessStoreError::Corrupt);
             return insert(&mut self.trees, id.to_owned(), tree, max_rows);
         }
+        if kind == "policy" {
+            let id = raw
+                .get_str("_id")
+                .map_err(|_| ResourceAccessStoreError::Corrupt)?;
+            let policy = records::read_list_policy(raw.as_bytes());
+            return insert(&mut self.policies, id.to_owned(), policy, max_rows);
+        }
         let mut document: Document =
             tracing::debug_span!(target: "cma.agent_inventory", "bson_decode")
                 .in_scope(|| mongodb::bson::deserialize_from_slice(raw.as_bytes()))
@@ -96,12 +103,6 @@ impl Sources {
                 &mut self.sandboxes,
                 id()?,
                 read_list_sandbox(&mut document).map_err(|_| ResourceAccessStoreError::Corrupt),
-                max_rows,
-            ),
-            "policy" => insert(
-                &mut self.policies,
-                id()?,
-                records::read_policy(&document),
                 max_rows,
             ),
             "share" => insert(
