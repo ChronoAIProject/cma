@@ -43,6 +43,7 @@ for (const width of [390, 1600]) {
         agent_count: 2,
       };
       await boundary.route(page, baseURL!);
+      await boundary.addSiblingDirectory(page);
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
       await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
@@ -104,11 +105,15 @@ for (const width of [390, 1600]) {
       await expect(menu).toHaveCount(0);
 
       await page.getByRole('button', { name: 'Environments', exact: true }).press('Enter');
-      const environments = page.getByRole('tree', { name: 'Live sandboxes' });
+      const environments = page.getByRole('tree', { name: 'Active sandboxes' });
+      const sandbox = environments.locator('[role="treeitem"][aria-level="1"]').first();
+      await expect(sandbox).toHaveAttribute('aria-expanded', 'false');
+      await sandbox.press('ArrowRight');
+      await expect(sandbox).toHaveAttribute('aria-expanded', 'true');
+      await expect(sandbox).toBeFocused();
       await expect(
         environments.getByRole('treeitem', { name: /First example Agent/ }),
       ).toBeVisible();
-      const sandbox = environments.locator('[role="treeitem"][aria-level="1"]').first();
       const workspace = environments.locator('[role="treeitem"][aria-level="2"]').first();
       await sandbox.focus();
       await page.keyboard.press('ArrowRight');
@@ -119,6 +124,11 @@ for (const width of [390, 1600]) {
       await page.keyboard.press('ArrowLeft');
       await expect(sandbox).toBeFocused();
       await tabOutAndBack(page, environments, sandbox);
+      await page.keyboard.press('Shift+F10');
+      await expect(menu.getByRole('menuitem', { name: /^Pause\b/ })).toBeVisible();
+      await expect(menu.getByRole('menuitem', { name: /^Delete\b/ })).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(sandbox).toBeFocused();
       expect(boundary.writes).toEqual([]);
       expect(boundary.errors).toEqual([]);
     });

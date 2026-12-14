@@ -1,9 +1,23 @@
 use super::*;
 
-pub(super) struct ReopenReceiver {
+pub(in crate::sandbox::worker_tests::native_suspension_tests::reopen_retirement_tests) struct ReopenReceiver
+{
     pub(super) receiver: layer3_adapter::wire::v4::RuntimeIdentity,
     pub(super) calls: AtomicUsize,
     pub(super) provider: Arc<dyn SandboxAdapter>,
+}
+
+impl ReopenReceiver {
+    pub(in crate::sandbox::worker_tests::native_suspension_tests::reopen_retirement_tests) fn new(
+        receiver: layer3_adapter::wire::v4::RuntimeIdentity,
+        provider: Arc<dyn SandboxAdapter>,
+    ) -> Self {
+        Self {
+            receiver,
+            calls: AtomicUsize::new(0),
+            provider,
+        }
+    }
 }
 
 #[async_trait::async_trait]

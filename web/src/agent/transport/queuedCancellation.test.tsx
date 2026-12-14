@@ -155,3 +155,25 @@ it('checks current identity before retaining or sending a queued removal', async
   expect(Object.keys(sessionStorage).some((key) => key.includes(':queued-inputs:'))).toBe(false);
   view.unmount();
 });
+
+it.each(['bob', undefined])(
+  'discards a queued removal receipt if the account becomes %s during dispatch',
+  async (account) => {
+    const h = queuedHarness();
+    const view = await open(h);
+    h.cancelQueued.mockImplementationOnce(async (id, init) => {
+      h.currentUser.mockResolvedValue(account);
+      return json(queuedReceipt(id, JSON.parse(String(init?.body))));
+    });
+    await act(async () => {
+      await expect(
+        view.result.current.queuedInputs!.remove(view.result.current.queuedInputs!.items[0]!),
+      ).rejects.toThrow();
+    });
+    expect(h.cancelQueued).toHaveBeenCalledOnce();
+    expect(view.result.current.state.status).toBe('error');
+    expect(view.result.current.state).not.toHaveProperty('conversation');
+    expect(sessionStorage.length).toBe(0);
+    view.unmount();
+  },
+);

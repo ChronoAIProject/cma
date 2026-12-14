@@ -1,0 +1,142 @@
+name: "Required Web tests"
+on:
+  workflow_call: {}
+permissions:
+  contents: "read"
+  actions: "read"
+jobs:
+  web-units:
+    name: "Web units (${{ matrix.shard }}/4)"
+    runs-on: "ubuntu-latest"
+    defaults: &web_defaults
+      run:
+        working-directory: "web"
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - &web_checkout
+        uses: "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09"
+      - &web_node
+        uses: "actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38"
+        with:
+          node-version: "24.15.0"
+          package-manager-cache: false
+          cache: "${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' && 'npm' || '' }}"
+          cache-dependency-path: "web/package-lock.json"
+      - &web_locate_npm_cache
+        name: "Locate npm download cache"
+        if: "github.event_name != 'push' || github.ref != 'refs/heads/develop'"
+        id: npm-cache
+        run: |
+          directory=$(npm config get cache)
+          architecture=$(node -p 'process.arch')
+          printf 'directory=%s\narchitecture=%s\n' "$directory" "$architecture" >> "$GITHUB_OUTPUT"
+      - &web_restore_npm_cache
+        # Match setup-node's cache path and lockfile key so existing entries remain usable.
+        name: "Restore npm download cache"
+        if: "github.event_name != 'push' || github.ref != 'refs/heads/develop'"
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: ${{ steps.npm-cache.outputs.directory }}
+          key: node-cache-${{ runner.os }}-${{ steps.npm-cache.outputs.architecture }}-npm-${{ hashFiles('web/package-lock.json') }}
+      - &web_install
+        name: "Install (lockfile integrity)"
+        run: "npm ci"
+      -
+        name: "Run complete Web unit shard"
+        env:
+          SHARD: "${{ matrix.shard }}"
+        run: 'node scripts/ci-unit.mjs shard "$SHARD"'
+      -
+        name: "Upload Web unit shard report"
+        if: "!cancelled()"
+        uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+        with:
+          name: "web-unit-report-${{ github.run_attempt }}-shard-${{ matrix.shard }}"
+          path: "${{ runner.temp }}/web-unit-report/"
+          if-no-files-found: "error"
+          retention-days: 7
+  web-critical-coverage:
+    name: "Web critical coverage"
+    runs-on: "ubuntu-latest"
+    defaults: *web_defaults
+    timeout-minutes: 60
+    steps:
+      - *web_checkout
+      - *web_node
+      - *web_locate_npm_cache
+      - *web_restore_npm_cache
+      - *web_install
+      -
+        name: "Measure critical Web coverage"
+        run: "node scripts/ci-unit.mjs coverage"
+      -
+        name: "Upload critical Web coverage report"
+        if: "!cancelled()"
+        uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+        with:
+          name: "web-unit-report-${{ github.run_attempt }}-coverage"
+          path: "${{ runner.temp }}/web-unit-report/"
+          if-no-files-found: "error"
+          retention-days: 7
+  web-quality:
+    name: "Web lint and types"
+    runs-on: "ubuntu-latest"
+    defaults: *web_defaults
+    timeout-minutes: 15
+    steps:
+      - *web_checkout
+      - *web_node
+      - *web_locate_npm_cache
+      - *web_restore_npm_cache
+      -
+        name: "Install (lockfile integrity)"
+        id: npm-install
+        run: "npm ci"
+      -
+        name: "Lint"
+        timeout-minutes: 5
+        run: "npm run lint"
+      -
+        name: "Type check"
+        if: "!cancelled() && steps.npm-install.outcome == 'success'"
+        timeout-minutes: 5
+        run: "npm run typecheck"
+  web-result:
+    name: "Required Web test result"
+    if: "always()"
+    needs: [web-units, web-critical-coverage, web-quality]
+    runs-on: "ubuntu-latest"
+    timeout-minutes: 5
+    steps:
+      -
+        uses: "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09"
+      -
+        uses: "actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38"
+        with:
+          node-version: "24.15.0"
+          package-manager-cache: false
+      -
+        name: "Validate Stage-1 Web contracts"
+        if: "always()"
+        run: |
+          ruby .github/scripts/web-ci-workflow-contract.rb
+          python3 -B -m unittest discover -s .github/scripts/ci_tracks -p 'test_web_result.py'
+      -
+        name: "Download Web unit and coverage reports"
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: "${{ github.token }}"
+        run: |
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100" > "$RUNNER_TEMP/web-unit-jobs.json"
+          gh run download "$GITHUB_RUN_ID" --pattern 'web-unit-report-*' --dir "$RUNNER_TEMP/web-unit-reports"
+      -
+        name: "Require Web execution evidence"
+        if: "always()"
+        env:
+          NEEDS: "${{ toJSON(needs) }}"
+        run: "python3 -B .github/scripts/ci_tracks/web_result.py"

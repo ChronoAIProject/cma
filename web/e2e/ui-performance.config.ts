@@ -23,7 +23,13 @@ export default defineConfig({
   outputDir: process.env.CMA_UI_PERF_OUTPUT ?? mkdtempSync(join(tmpdir(), 'cma-ui-performance-')),
   projects: ['chromium', 'firefox', 'webkit'].map((browserName) => ({
     name: browserName,
-    use: { browserName: browserName as 'chromium' | 'firefox' | 'webkit' },
+    use: {
+      browserName: browserName as 'chromium' | 'firefox' | 'webkit',
+      launchOptions:
+        browserName === 'chromium'
+          ? { executablePath: process.env.CMA_E2E_BROWSER_PATH }
+          : undefined,
+    },
   })),
   use: {
     baseURL,

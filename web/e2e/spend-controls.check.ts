@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
 import { LocalUsageMetrics } from './usage-metrics.fixture';
-import { testBudget } from '../src/operator/spendTestFixtures';
+import { testBudget } from '../src/test/spendTestFixtures';
 import { ownerAmounts } from '../src/operator/spendBudget';
 import type { PlatformSettings } from '@cma/client';
 

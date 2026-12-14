@@ -26,7 +26,7 @@ async fn retirement_after_lost_suspend_response_deletes_the_stopped_crd_and_sett
     verify_retirement_of_suspended_runtime(true).await;
 }
 
-async fn wait_for_suspend(native: &fixture::NativeFixture) {
+pub(super) async fn wait_for_suspend(native: &fixture::NativeFixture) {
     loop {
         if native.api.state.lock().unwrap().rows[api::MEMBER]["spec"]["operatingMode"]
             == "Suspended"

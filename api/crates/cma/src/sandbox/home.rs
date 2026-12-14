@@ -178,10 +178,11 @@ pub(crate) fn original_home_targets(
 }
 
 pub(crate) fn retirement_home_intent(mut targets: Vec<HomeReleaseTarget>) -> Option<PendingIntent> {
-    if targets.len() > 1 {
+    if targets.len() > 1 || matches!(targets.first(), Some(HomeReleaseTarget::Dispatched(_))) {
         return Some(PendingIntent::HomeReleaseGroup(targets));
     }
     Some(match targets.pop()? {
+        HomeReleaseTarget::Dispatched(_) => unreachable!("dispatched Homes use grouped finality"),
         HomeReleaseTarget::Confirmed(home) => PendingIntent::HomeStorageRelease(home),
         HomeReleaseTarget::Reservation(reservation) => {
             PendingIntent::HomeReservationRelease(reservation)
@@ -254,6 +255,7 @@ pub(crate) fn retirement_home_payload_covers(
             .is_ok_and(|targets| targets.contains(target));
     }
     match target {
+        HomeReleaseTarget::Dispatched(_) => false,
         HomeReleaseTarget::Confirmed(expected) => {
             bson::deserialize_from_document::<HomeTarget>(payload.clone())
                 .is_ok_and(|stored| &stored == expected.as_ref())

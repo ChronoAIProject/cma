@@ -415,8 +415,7 @@ def test_default_theme_preserves_owner_entry(inner, case):
                 assert theme_fixture_entries(runtime, attempt_case) == runtime_before, (*attempt_case, "refusal changed runtime")
 
 
-launch_twice(*sys.argv[1:])
-test_default_theme_cold_and_recovery(*sys.argv[1:])
-test_kill_after_cleanup_unmarked(sys.argv[2])
-for owner_case in OWNER_THEME_COLLISIONS:
-    test_default_theme_preserves_owner_entry(sys.argv[2], owner_case)
+def test_owner_recovery(inner):
+    test_kill_after_cleanup_unmarked(inner)
+    for owner_case in OWNER_THEME_COLLISIONS:
+        test_default_theme_preserves_owner_entry(inner, owner_case)

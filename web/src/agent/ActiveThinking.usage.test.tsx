@@ -1,8 +1,9 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import type { V2AgentCursor, V2AgentEventKind } from '@cma/client';
 import { MessageStream } from './MessageStream';
-import { ContextRing } from './ContextRing';
+import { ComposerUsage } from './ComposerUsage';
+import { composerUsage } from './usage';
 import { conversationFromTranscript, foldAgentEvent, foldLiveEvent } from './conversation';
 import { foldV2Item } from './transport/projection';
 import type { ConversationState } from './model';
@@ -28,23 +29,13 @@ const usage: V2AgentEventKind = {
 const draw = (conversation: ConversationState) => (
   <>
     <MessageStream conversation={conversation} onApproval={vi.fn()} />
-    <ContextRing usage={conversation.usage} />
+    <ComposerUsage usage={composerUsage(conversation)} />
   </>
 );
 
-beforeEach(() => {
-  vi.stubGlobal(
-    'Worker',
-    class {
-      postMessage() {}
-      terminate() {}
-    },
-  );
-});
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
 });
 
 it.each(['responses', 'agui'] as const)(
@@ -86,20 +77,26 @@ it.each(['responses', 'agui'] as const)(
     const view = render(draw(observed));
     expect(screen.queryByLabelText('Turn input tokens: 13,963')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'View activity' }));
-    expect(screen.getByRole('button', { name: 'Context usage' })).toHaveAccessibleDescription(
+    expect(screen.getByRole('button', { name: 'Turn token usage' })).toHaveAccessibleDescription(
       /27,801 input · 107 output/,
+    );
+    expect(screen.getByRole('button', { name: 'Turn token usage' })).toHaveAccessibleDescription(
+      /This turn 13,963 input · 20 output/,
     );
     expect(observed.turnUsage?.['24']).toMatchObject({ inputTokens: 13963, outputTokens: 20 });
     await act(() => vi.advanceTimersByTimeAsync(700));
     expect(screen.queryByLabelText('Turn input tokens: 13,963')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Turn output tokens: 20')).not.toBeInTheDocument();
     view.rerender(draw(start(observed, 32)));
+    expect(screen.getByRole('button', { name: 'Turn token usage' })).toHaveAccessibleDescription(
+      /This turn Not reported/,
+    );
     fireEvent.click(screen.getByRole('button', { name: 'View activity' }));
     expect(screen.queryByLabelText('Turn input tokens: 13,963')).not.toBeInTheDocument();
     expect(
       screen.getByRole('region', { name: 'What the agent is working through' }),
     ).not.toHaveTextContent(/input|output|tokens/);
-    expect(screen.getByRole('button', { name: 'Context usage' })).toHaveAccessibleDescription(
+    expect(screen.getByRole('button', { name: 'Turn token usage' })).toHaveAccessibleDescription(
       /27,801 input · 107 output/,
     );
   },
@@ -127,7 +124,7 @@ it('keeps legacy context-only reports distinct from real token counts and report
   view.rerender(draw(observed));
   expect(screen.queryByLabelText('Turn input tokens: 81')).not.toBeInTheDocument();
   await act(() => vi.advanceTimersByTimeAsync(700));
-  expect(screen.getByRole('button', { name: 'Context usage' })).toHaveAccessibleDescription(
+  expect(screen.getByRole('button', { name: 'Turn token usage' })).toHaveAccessibleDescription(
     /81 input · 24 output/,
   );
 });

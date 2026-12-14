@@ -3,7 +3,6 @@ import type { Page } from '@playwright/test';
 import type { AnswerDeliverable } from '../src/api-client/index';
 import { LocalStartup } from './agent-startup-fixtures';
 
-export const evidence = '/Users/liuyitian/code/cma-ui-worktrees/evidence/ticket-08';
 const digest = (body: Buffer) => createHash('sha256').update(body).digest('hex');
 const unsafe =
   '<script>window.previewExecuted = true</script><svg onload="window.previewExecuted=true"></svg>';

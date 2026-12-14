@@ -174,10 +174,16 @@ for (const purpose of ['image_rotation', 'revive'] as const) {
       runtime_update: {
         ...boundary.sandbox.runtime_update!,
         state: 'up_to_date',
+        current_version: 'image-newer',
+        target_version: 'image-newer',
+        update_available: false,
         completed_at: localTime,
       },
     };
-    await expect(page.getByRole('main').getByText('Live', { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole('main').locator('header').getByText('Running', { exact: true }),
+    ).toBeVisible();
+    await expect(runtime.getByRole('status')).toHaveText('Runtime updated');
     expect(boundary.writes).toEqual([]);
     expect(boundary.unexpected).toEqual([]);
     expect(boundary.errors).toEqual([]);
