@@ -399,6 +399,7 @@ async fn bootstrap_v2_queue_survives_wait_and_first_prompt_barrier_then_dispatch
 
 #[tokio::test]
 async fn bootstrap_parent_failure_terminalizes_queued_v2_without_runtime_effects() {
+    use crate::store::agent_log_segments::startup_failure::bootstrap_failure;
     let fixture = BootstrapHarness::new().await;
     let h = &fixture.harness;
     let agent = fixture.admit(None).await;
@@ -422,7 +423,10 @@ async fn bootstrap_parent_failure_terminalizes_queued_v2_without_runtime_effects
             }),
         )
         .unwrap();
-    h.store.save_sandbox(revision, parent).await.unwrap();
+    h.store
+        .save_sandbox(revision, parent.clone())
+        .await
+        .unwrap();
     worker
         .run_one(&original.receipt.envelope.command_id)
         .await
@@ -436,14 +440,40 @@ async fn bootstrap_parent_failure_terminalizes_queued_v2_without_runtime_effects
     assert!(terminal.status.is_terminal());
     assert_eq!(terminal.receipt, original.receipt);
     assert!(terminal.work.dispatch.is_none());
-    h.run(&agent.id, SystemTime::now()).await;
-    let failed = h.stored(&agent.id).await;
+    // No startup worker can claim a failed parent. Create rollback must
+    // consume the initial, still unclaimed operation without opening a slot.
+    let mut current = h.stored(&agent.id).await;
+    let mut lease = h.store.startup_lease_for_test(&agent.id).unwrap();
+    current.hydrate_operation_lease(Some(lease.clone()));
+    let tree = h
+        .store
+        .get_worktree(&agent.worktree_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let project =
+        |agent: &Agent| bootstrap_failure(&parent, &h.workspace, agent, &tree, &parent.updated_at);
+    let result = project(&current).unwrap();
+    assert_eq!(result.worktree.status, WorktreeStatus::Failed);
+    let failed = result.agent;
+    assert!(failed.operation_lease().is_none());
     assert_eq!(failed.status, AgentStatus::Failed);
     assert_eq!(
         failed.failure.as_ref().unwrap().class,
         "agent_parent_failed"
     );
     assert!(failed.has_no_runtime_effects());
+    let mut foreign = current.clone();
+    foreign.origin = AgentOrigin::Lifecycle {
+        operation_id: "another-create".into(),
+    };
+    assert!(project(&foreign).is_err());
+    let mut opened = current.clone();
+    opened.conversation.conversation_id = Some("unexpected-runtime".into());
+    assert!(project(&opened).is_err());
+    lease.owner_member = "successor".into();
+    current.hydrate_operation_lease(Some(lease));
+    assert!(project(&current).is_err());
     assert!(probe.inputs().is_empty());
     assert_eq!(h.backend.requests().await.len(), before);
 }

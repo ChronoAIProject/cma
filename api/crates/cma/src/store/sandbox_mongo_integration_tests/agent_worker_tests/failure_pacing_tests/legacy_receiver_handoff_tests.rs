@@ -45,15 +45,20 @@ impl Handoff {
             .bind_native_runtime(&handle, "fixture-sandbox", &"a".repeat(64))
             .await
             .unwrap();
-        assert!(self
-            .authority
-            .run(
-                self.runtime
-                    .transport
-                    .exchange(&handle, l3::wire::RequestFrame::Resources,)
-            )
+        // Browser status is scoped to the Agent and negotiates its receiver.
+        let request = l3::wire::RequestFrame::Browser(l3::BrowserRequest {
+            sandbox_id: "fixture-sandbox".into(),
+            runtime_generation: 1,
+            boot_id: "a".repeat(32),
+            agent_id: l3::AgentSlot::new(self.agent.as_str()),
+            operation: l3::BrowserOperation::Status,
+            observer: None,
+            context_id: None,
+        });
+        self.authority
+            .run(self.runtime.transport.exchange(&handle, request))
             .await
-            .is_err());
+            .expect_err("a rejected receiver handshake must cancel the scoped owner");
         assert!(self.authority.receiver_cancelled());
         self.old.begin_drain().await;
     }

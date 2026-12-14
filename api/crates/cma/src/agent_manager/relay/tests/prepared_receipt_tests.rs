@@ -114,11 +114,11 @@ async fn lane_pair(replicas: &[Instance]) -> LanePair {
     }
 }
 
-async fn routed_pair(route: &PreparedRoute) -> LanePair {
+async fn routed_pair(route: &PreparedRoute) -> (LanePair, Vec<Instance>) {
     let wrap = route.clone();
     let (_, replicas) =
         cluster_with_middleware(2, Default::default(), move |router| wrap.layer(router)).await;
-    lane_pair(&replicas).await
+    (lane_pair(&replicas).await, replicas)
 }
 
 fn consumption(id: &str) -> PreparedConsumption {
@@ -179,7 +179,7 @@ async fn a_full_prepared_handoff_rejects_and_redelivers_the_same_receipt() {
     let metrics = recorder.handle();
     let _local = ::metrics::set_default_local_recorder(&recorder);
     let route = PreparedRoute::default();
-    let pair = routed_pair(&route).await;
+    let (pair, _replicas) = routed_pair(&route).await;
     let bucket = WarmPoolLane::Agent.shard_id();
     pair.owner.fixture_fill_prepared(WarmPoolLane::Agent);
     let roster = pair.owner.fixture_held_prepared();
@@ -232,7 +232,7 @@ async fn a_receipt_neither_owner_nor_sender_can_hold_is_abandoned_by_identity() 
     let metrics = recorder.handle();
     let _local = ::metrics::set_default_local_recorder(&recorder);
     let route = PreparedRoute::default();
-    let pair = routed_pair(&route).await;
+    let (pair, _replicas) = routed_pair(&route).await;
     pair.owner.fixture_fill_prepared(WarmPoolLane::Agent);
     pair.sender.fixture_fill_prepared(WarmPoolLane::Agent);
     let owner_roster = pair.owner.fixture_held_prepared();
@@ -258,7 +258,7 @@ async fn prepared_relay_preserves_receipt_on_404_and_retry_exhaustion() {
     ] {
         let route = PreparedRoute::default();
         route.inject.store(error.as_u16(), Ordering::SeqCst);
-        let pair = routed_pair(&route).await;
+        let (pair, _replicas) = routed_pair(&route).await;
         let (sender, owner) = (&pair.sender, &pair.owner);
         let bucket = WarmPoolLane::Agent.shard_id();
         let woken = owner.lane_notify(WorkKind::PreparedBuffer);

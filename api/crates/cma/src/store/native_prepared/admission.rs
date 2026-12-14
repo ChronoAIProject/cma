@@ -216,7 +216,10 @@ impl MongoSandboxStore {
                     .home
                     .as_deref()
                     .ok_or(SandboxStoreError::Conflict)?;
-                if marker != &cold_home_dispatch(ctx, &home.request)? {
+                if !crate::store::sandbox_admission::atomic_create::home_dispatch_matches(
+                    marker,
+                    &cold_home_dispatch(ctx, &home.request)?,
+                ) {
                     return Err(SandboxStoreError::Conflict);
                 }
                 true

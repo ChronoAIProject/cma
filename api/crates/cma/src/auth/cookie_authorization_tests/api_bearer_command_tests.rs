@@ -251,8 +251,10 @@ async fn exact_api_token_is_revalidated_for_execution_revival_and_current_member
                 )
             }
             "subject" => {
-                *fixture.identity.control.userinfo.write().await =
-                    Reply::json(json!({"sub":"another-subject","permissions":["cma:*"]}))
+                *fixture.identity.control.introspection.write().await = Reply::json(json!({
+                    "active": true, "sub": "another-subject", "token_type": "access",
+                    "exp": future_expiry(), "permissions": ["cma:sandbox:use"],
+                }))
             }
             "expiry" => provider_expiry(&fixture, 1).await,
             "membership" => {

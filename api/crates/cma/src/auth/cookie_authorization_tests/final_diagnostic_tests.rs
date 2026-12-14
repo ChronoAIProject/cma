@@ -81,7 +81,7 @@ fn request(id: &str, cookie: bool, path: &str) -> Request<Body> {
     request.body(Body::empty()).unwrap()
 }
 
-async fn assert_failure(response: Response, retry: Option<&str>) {
+async fn assert_failure(response: Response, retry: Option<&str>, path: &str) {
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
         response
@@ -90,15 +90,15 @@ async fn assert_failure(response: Response, retry: Option<&str>) {
             .map(|v| v.to_str().unwrap()),
         retry
     );
-    if retry.is_some() {
-        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
-    }
     let expected = if retry.is_some() {
         crate::auth::middleware::identity_failure()
     } else {
         crate::auth::middleware::store_failure()
     };
     let mut expected_headers = expected.headers().clone();
+    if path == "/auth/session" {
+        expected_headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    }
     let expected_body = to_bytes(expected.into_body(), 4096).await.unwrap();
     // Axum supplies Content-Length when the response passes through Router.
     expected_headers.insert(
@@ -114,16 +114,17 @@ async fn assert_failure(response: Response, retry: Option<&str>) {
 
 #[tokio::test]
 async fn final_store_failure_is_attributed_without_changing_public_response() {
+    let path = "/api/v1/admin/usage/metrics/view";
     let f = Fixture::new().await;
     f.store.set_unavailable(true);
     let app = app(f.auth.clone());
     let (response, events) = capture(app.clone().oneshot(request(
         "must-not-leak-store-request",
         true,
-        "/api/v1/admin/usage/metrics/view",
+        path,
     )))
     .await;
-    assert_failure(response.unwrap(), None).await;
+    assert_failure(response.unwrap(), None, path).await;
     assert_eq!(events.len(), 1);
     // The in-memory store does not annotate a dependency. Do not guess a cause.
     assert_eq!(
@@ -146,6 +147,8 @@ async fn final_store_failure_is_attributed_without_changing_public_response() {
 
 #[tokio::test]
 async fn shared_provider_failure_keeps_each_callers_request_hash() {
+    // Only session reads require both userinfo and introspection.
+    let path = "/auth/session";
     let f = Fixture::new().await;
     f.auth.metadata().await.unwrap();
     let gate = Arc::new(Gate::default());
@@ -159,27 +162,27 @@ async fn shared_provider_failure_keeps_each_callers_request_hash() {
     let before = f.control.requests.load(Ordering::SeqCst);
     let ((first, second, ()), events) = capture(async {
         tokio::join!(
-            app.clone().oneshot(request(
-                "must-not-leak-first",
-                false,
-                "/api/v1/admin/usage/metrics/view"
-            )),
-            app.clone().oneshot(request(
-                "must-not-leak-second",
-                false,
-                "/api/v1/admin/usage/metrics/view"
-            )),
+            app.clone()
+                .oneshot(request("must-not-leak-first", false, path)),
+            app.clone()
+                .oneshot(request("must-not-leak-second", false, path)),
             async {
-                gate.reached.notified().await;
-                introspection_gate.reached.notified().await;
+                tokio::time::timeout(Duration::from_secs(2), async {
+                    tokio::join!(
+                        gate.reached.notified(),
+                        introspection_gate.reached.notified()
+                    );
+                })
+                .await
+                .expect("the shared flight must reach both provider endpoints");
                 gate.release.notify_one();
                 introspection_gate.release.notify_one();
             }
         )
     })
     .await;
-    assert_failure(first.unwrap(), None).await;
-    assert_failure(second.unwrap(), None).await;
+    assert_failure(first.unwrap(), None, path).await;
+    assert_failure(second.unwrap(), None, path).await;
     assert_eq!(f.control.requests.load(Ordering::SeqCst) - before, 2);
     assert_eq!(events.len(), 2);
     for event in &events {
@@ -194,12 +197,7 @@ async fn shared_provider_failure_keeps_each_callers_request_hash() {
     // of which caller led the provider flight.
     f.control.userinfo.write().await.gate = None;
     f.control.introspection.write().await.gate = None;
-    let (_, repeated) = capture(app.oneshot(request(
-        "must-not-leak-first",
-        false,
-        "/api/v1/admin/usage/metrics/view",
-    )))
-    .await;
+    let (_, repeated) = capture(app.oneshot(request("must-not-leak-first", false, path))).await;
     assert_eq!(repeated.len(), 1);
     assert!(events
         .iter()
@@ -208,6 +206,7 @@ async fn shared_provider_failure_keeps_each_callers_request_hash() {
 
 #[tokio::test]
 async fn final_throttle_keeps_retry_headers_and_success_emits_no_failure() {
+    let path = "/auth/session";
     let f = Fixture::new().await;
     f.auth.metadata().await.unwrap();
     let app = app(f.auth.clone());
@@ -221,10 +220,10 @@ async fn final_throttle_keeps_retry_headers_and_success_emits_no_failure() {
     let (response, events) = capture(app.clone().oneshot(request(
         "must-not-leak-throttle",
         false,
-        "/auth/session",
+        path,
     )))
     .await;
-    assert_failure(response.unwrap(), Some("3")).await;
+    assert_failure(response.unwrap(), Some("3"), path).await;
     assert_eq!(events.len(), 1);
     assert_eq!(events[0]["fields"]["reason"], "http_429");
     f.control.introspection.write().await.status = StatusCode::OK;
@@ -254,13 +253,11 @@ async fn recovered_provider_attempt_emits_no_final_failure() {
     let before = f.control.requests.load(Ordering::SeqCst);
     let ((response, ()), events) = capture(async {
         tokio::join!(
-            app(f.auth.clone()).oneshot(request(
-                "must-not-leak-recovered",
-                false,
-                "/api/v1/admin/usage/metrics/view"
-            )),
+            app(f.auth.clone()).oneshot(request("must-not-leak-recovered", false, "/auth/session")),
             async {
-                gate.reached.notified().await;
+                tokio::time::timeout(Duration::from_secs(2), gate.reached.notified())
+                    .await
+                    .expect("the session must reach userinfo before retry");
                 let mut reply = f.control.userinfo.write().await;
                 reply.status = StatusCode::OK;
                 reply.gate = None;

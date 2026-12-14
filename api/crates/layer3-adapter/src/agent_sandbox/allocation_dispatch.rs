@@ -50,9 +50,8 @@ pub(super) fn request_digest(desired: &DynamicObject) -> Result<String> {
 #[derive(Clone)]
 pub(super) struct SingleCreateDispatch;
 
-/// POST `desired` once: the retrying clients never resend it, so its own
-/// answer, or none, is the only answer to it.
-pub(super) async fn send_once<K>(api: &Api<K>, desired: &K) -> Result<kube::Result<K>>
+/// Build the request before consuming a durable send right.
+pub(crate) fn single_create_request<K>(api: &Api<K>, desired: &K) -> Result<http::Request<Vec<u8>>>
 where
     K: kube::Resource + Clone + serde::Serialize + serde::de::DeserializeOwned,
 {
@@ -63,7 +62,18 @@ where
         .map_err(|_| rejected("invalid Create provider POST"))?;
     request.extensions_mut().insert("create");
     request.extensions_mut().insert(SingleCreateDispatch);
-    Ok(api.clone().into_client().request(request).await)
+    Ok(request)
+}
+
+pub(super) async fn send_once<K>(api: &Api<K>, desired: &K) -> Result<kube::Result<K>>
+where
+    K: kube::Resource + Clone + serde::Serialize + serde::de::DeserializeOwned,
+{
+    Ok(api
+        .clone()
+        .into_client()
+        .request(single_create_request(api, desired)?)
+        .await)
 }
 
 pub(super) async fn create(

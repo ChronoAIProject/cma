@@ -107,6 +107,17 @@ where
     let (latest, mut changes) = tokio::sync::watch::channel(Vec::new());
     let renewing = async {
         let period = Duration::from_millis(HEARTBEAT_INTERVAL_MS);
+        // A store timeout can coincide with membership expiry. The supervisor
+        // must report lost ownership once the local lease no longer permits work.
+        let failure = |error| RenewalFailure {
+            phase: "ownership_maintenance",
+            error: match error {
+                OwnershipError::Unavailable(_) if coordinator.membership_expired() => {
+                    OwnershipError::Stale
+                }
+                error => error,
+            },
+        };
         if coordinator.contains_failures() {
             let mut next_at = Instant::now() + period;
             loop {
@@ -120,13 +131,7 @@ where
                 }
                 use layer2_core::agent_ownership::MaintenanceStep;
                 let started = Instant::now();
-                match coordinator
-                    .maintain_step()
-                    .await
-                    .map_err(|error| RenewalFailure {
-                        phase: "ownership_maintenance",
-                        error,
-                    })? {
+                match coordinator.maintain_step().await.map_err(failure)? {
                     MaintenanceStep::Confirmed {
                         hints,
                         next_at: next,
@@ -148,20 +153,17 @@ where
                 return Ok(());
             }
             let started = Instant::now();
-            let candidates =
-                match coordinator
-                    .maintain_legacy_confirmed()
-                    .await
-                    .map_err(|error| RenewalFailure {
-                        phase: "ownership_maintenance",
-                        error,
-                    })? {
-                    Some(candidates) => {
-                        confirmed(started);
-                        candidates
-                    }
-                    None => Vec::new(),
-                };
+            let candidates = match coordinator
+                .maintain_legacy_confirmed()
+                .await
+                .map_err(failure)?
+            {
+                Some(candidates) => {
+                    confirmed(started);
+                    candidates
+                }
+                None => Vec::new(),
+            };
             latest.send_replace(candidates);
         }
     };

@@ -53,9 +53,7 @@ impl RuntimeFixture {
 
     async fn start(&self) -> (Router, RuntimeIdentity) {
         let supervisor =
-            crate::supervisor::Supervisor::start(self.config.clone(), Default::default())
-                .await
-                .unwrap();
+            crate::supervisor::Supervisor::restart_after_writer_release(&self.config).await;
         let identity = RuntimeIdentity {
             sandbox_id: self.config.sandbox_id.clone(),
             generation: self.config.generation,

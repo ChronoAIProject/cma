@@ -251,6 +251,35 @@ impl NativeHomeFinality {
     }
 }
 
+/// The scoped reads have finished. Only the first dispatcher may poll the POST.
+pub enum HomePreparation<'a> {
+    Existing(HomeVolumeReceipt),
+    Create(
+        futures_util::future::BoxFuture<
+            'a,
+            Result<(HomeVolumeReceipt, Option<crate::HomeProvisionReceipt>)>,
+        >,
+    ),
+}
+
+impl HomePreparation<'_> {
+    pub async fn finish(self) -> Result<(HomeVolumeReceipt, Option<crate::HomeProvisionReceipt>)> {
+        match self {
+            Self::Existing(receipt) => Ok((receipt, None)),
+            Self::Create(post) => post.await,
+        }
+    }
+
+    pub fn observed(self) -> Result<HomeVolumeReceipt> {
+        match self {
+            Self::Existing(receipt) => Ok(receipt),
+            Self::Create(_) => Err(AdapterError::Unavailable(
+                "original Home POST is unresolved".into(),
+            )),
+        }
+    }
+}
+
 /// Control-plane storage effects. Runtime teardown alone never releases a home.
 #[async_trait::async_trait]
 pub trait HomeVolumeStore: Send + Sync {
@@ -325,6 +354,16 @@ pub trait HomeVolumeStore: Send + Sync {
     /// implementations may retain the existing single-operation inventory.
     fn inventory_cursor(&self) -> Option<Box<dyn crate::InventoryCursor<HomeVolumeAttachment>>> {
         None
+    }
+    /// Complete read-only preparation before the worker claims a single send.
+    async fn plan_dispatch<'a>(
+        &'a self,
+        request: &'a HomeVolumeRequest,
+        _operation: &'a str,
+    ) -> Result<HomePreparation<'a>> {
+        Ok(HomePreparation::Create(Box::pin(async move {
+            Ok((self.prepare(request).await?, None))
+        })))
     }
     async fn prepare(&self, request: &HomeVolumeRequest) -> Result<HomeVolumeReceipt>;
     async fn verify(&self, attachment: &HomeVolumeAttachment) -> Result<()>;
