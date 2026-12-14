@@ -55,16 +55,5 @@ export function usageSummary(usage?: AgentUsage) {
     context,
     total: format.format(usage.inputTokens + usage.outputTokens),
     split: tokenSplit(usage),
-    turn: usage.currentTurn && tokenSplit(usage.currentTurn),
   };
-}
-
-export function usageDescriptionLines(usage?: AgentUsage): readonly string[] {
-  const { context, total, split, turn } = usageSummary(usage);
-  return [
-    `Context: ${context}. ${usageDefinitions.context}`,
-    `Total tokens: ${total}${split === undefined ? '' : ` (${split})`}. ${usageDefinitions.total}`,
-    turn === undefined ? '' : `This turn: ${turn}. ${usageDefinitions.turn}`,
-    usageDefinitions.billing,
-  ].filter(Boolean);
 }
