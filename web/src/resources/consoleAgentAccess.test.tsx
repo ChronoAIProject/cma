@@ -3,7 +3,7 @@ import { ApiError, createClient } from '@cma/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useConsoleAgentAccess } from './consoleAgentAccess';
 import { useAgentController } from '../agent/controller';
-import { harness } from '../agent/transport/controller.fixture';
+import { binding, harness } from '../agent/transport/controller.fixture';
 import { WIRE_AGENT } from '../test/rest';
 import { AGENT_DETAIL } from '../test/agent';
 
@@ -132,6 +132,28 @@ it('revalidates personal access without reloading usage and history for the same
     expect(access).toHaveBeenCalledTimes(22);
     expect(usage).toHaveBeenCalledOnce();
     expect(transcript).toHaveBeenCalledOnce();
+    await act(async () => {
+      h.durable(1, { type: 'turn_started', turn_sequence: 1 }, binding);
+      h.durable(2, {
+        type: 'usage_updated',
+        input_tokens: 850,
+        output_tokens: 54,
+        context_used: 620,
+        context_window: 10000,
+        turn_sequence: 1,
+        turn_input_tokens: 120,
+        turn_output_tokens: 12,
+      });
+    });
+    await advance(100);
+    expect(view.result.current.state).toMatchObject({
+      conversation: { usage: { inputTokens: 850, outputTokens: 54, contextUsed: 620 } },
+    });
+    expect(usage).toHaveBeenCalledOnce();
+    act(() => view.result.current.reload());
+    await advance(1);
+    expect(usage).toHaveBeenCalledTimes(2);
+    expect(transcript).toHaveBeenCalledTimes(2);
     view.unmount();
   } finally {
     vi.useRealTimers();
