@@ -201,6 +201,8 @@ export function useQueuedInputs(
       },
     );
     schedule.current = observer;
+    const pendingDiscovery = tracker.pendingDiscovery;
+    if (pendingDiscovery) observer.refresh(pendingDiscovery);
     return () => {
       observer.dispose();
       if (schedule.current === observer) schedule.current = undefined;
@@ -214,7 +216,10 @@ export function useQueuedInputs(
     if (previous.requestRevision !== requestRevision || previous.activeTurn !== activeTurn) {
       tracker?.refresh(false);
       schedule.current?.refresh('mutation');
-    } else if (previous.eventRevision !== eventRevision) schedule.current?.refresh('event');
+    } else if (previous.eventRevision !== eventRevision) {
+      tracker?.hint();
+      schedule.current?.refresh('event');
+    }
   }, [session, eventRevision, activeTurn, requestRevision, tracker]);
 
   let intents: readonly QueuedInputIntent[] = [];

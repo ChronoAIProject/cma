@@ -1,5 +1,8 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { QueryClientProvider, onlineManager } from '@tanstack/react-query';
+import { createReadRuntime } from '../../data/readRuntime';
+import { deferred } from '../../data/testing/deferred.test-support';
 import { AgentV2Session } from './client';
 import { harness, json, queuedPage } from './controller.fixture';
 import { agentTransportJournal } from './journal';
@@ -38,6 +41,63 @@ function fixture() {
   });
   return { ...h, journal, session };
 }
+
+it.each(['hint', 'refresh', 'idle'] as const)(
+  'preserves queue discovery across account suspension and reconnect (%s)',
+  async (work) => {
+    const h = fixture();
+    const { queryClient } = createReadRuntime();
+    const hook = renderHook(
+      ({ enabled, revision }) =>
+        useQueuedInputs(h.session, enabled, false, revision, unchangedIdentity),
+      {
+        initialProps: { enabled: true, revision: '0' },
+        wrapper: ({ children }) => (
+          <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+        ),
+      },
+    );
+    try {
+      await advance(0);
+      expect(h.listQueued).toHaveBeenCalledOnce();
+      const row = () => json(queuedPage('Queued before suspension'));
+      const late = deferred<Response>();
+      const revision = work === 'hint' ? '1' : '0';
+      h.listQueued.mockImplementation(async () => row());
+      if (work === 'hint') hook.rerender({ enabled: true, revision });
+      if (work === 'refresh') {
+        h.listQueued.mockReturnValueOnce(late.promise);
+        act(() => hook.result.current.refresh());
+        await advance(0);
+        expect(h.listQueued).toHaveBeenCalledTimes(2);
+      }
+
+      act(() => onlineManager.setOnline(false));
+      await act(async () => {
+        await queryClient.cancelQueries();
+        await queryClient.invalidateQueries({ refetchType: 'none' });
+      });
+      hook.rerender({ enabled: false, revision });
+      late.resolve(json(queuedPage('Retired reply')));
+      await advance(3000);
+      expect(hook.result.current.items).toEqual([]);
+      expect(h.listQueued).toHaveBeenCalledTimes(work === 'refresh' ? 2 : 1);
+
+      act(() => onlineManager.setOnline(true));
+      hook.rerender({ enabled: true, revision });
+      await advance(100);
+      expect(h.listQueued).toHaveBeenCalledTimes(work === 'hint' ? 2 : work === 'refresh' ? 3 : 1);
+      expect(hook.result.current.items.map(({ input }) => input)).toEqual(
+        work === 'idle' ? [] : ['Queued before suspension'],
+      );
+      expect(h.post).not.toHaveBeenCalled();
+    } finally {
+      hook.unmount();
+      onlineManager.setOnline(true);
+      queryClient.clear();
+    }
+  },
+);
 
 it.each(['hint', 'focus', 'visibility', 'refresh'])(
   'recovers queue discovery after a compatibility 404 through %s without remounting',

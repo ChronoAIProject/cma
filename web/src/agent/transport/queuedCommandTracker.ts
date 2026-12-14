@@ -33,6 +33,7 @@ export class QueuedCommandTracker {
   private discoveryRetryAt = 0;
   private discoveryPollAt = 0;
   private refreshRevision = 0;
+  private discoveryRequest?: { readonly reason: 'event' | 'mutation' };
   private queueRevision?: string;
   private discoveryNext = Infinity;
   private discoveryFailures = 0;
@@ -143,9 +144,18 @@ export class QueuedCommandTracker {
   }
 
   refresh(allowCompatibilityRetry = true) {
+    this.discoveryRequest = { reason: 'mutation' };
     this.refreshRevision += 1;
     this.discoveryPollAt = 0;
     if (allowCompatibilityRetry && this.discoveryFailures === 0) this.discoveryRetryAt = 0;
+  }
+
+  hint() {
+    this.discoveryRequest = { reason: this.discoveryRequest?.reason ?? 'event' };
+  }
+
+  get pendingDiscovery() {
+    return this.discoveryRequest?.reason;
   }
 
   beginMutation(item: QueuedInputRow) {
@@ -210,6 +220,7 @@ export class QueuedCommandTracker {
     if (Date.now() >= discoveryAfter) {
       const generation = this.generation;
       const refreshRevision = this.refreshRevision;
+      const discoveryRequest = this.discoveryRequest;
       try {
         const acknowledge = captureEvent?.();
         const page = await this.session.responses.listQueuedInputs(this.session.journal.agentId, {
@@ -251,6 +262,7 @@ export class QueuedCommandTracker {
           this.discoveryFailures = 0;
           this.discoveryRetryAt = 0;
           this.discoveryRetry = 2000;
+          if (this.discoveryRequest === discoveryRequest) this.discoveryRequest = undefined;
           acknowledge?.();
         }
         const revision = JSON.stringify(
