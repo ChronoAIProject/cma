@@ -1,7 +1,6 @@
 import type { ReactNode, RefObject } from 'react';
 import { AsyncStatus } from '../../ui/AsyncStatus';
 import { PressButton } from '../../ui/Button';
-import { focusElement } from '../../ui/focus/focusElement';
 import { FieldFrame } from '../../ui/forms/FormField';
 import { SearchInput } from '../../ui/Input';
 import type { projectServicePicker } from '../../data/profiles/pickers';
@@ -22,8 +21,7 @@ export function RequestableServiceFields({
   unavailable,
   disabled,
   failure,
-  onSelect,
-  onRemove,
+  onSelectionChange,
 }: {
   readonly searchId: string;
   readonly searchInput: RefObject<HTMLInputElement | null>;
@@ -39,8 +37,7 @@ export function RequestableServiceFields({
   readonly unavailable: boolean;
   readonly disabled: boolean;
   readonly failure: ReactNode;
-  readonly onSelect: (id: string) => void;
-  readonly onRemove: (id: string) => void;
+  readonly onSelectionChange: (id: string, selected: boolean, trigger: Element) => void;
 }) {
   const isInformational = ({ entry, pinned, selected, matches }: (typeof entries)[number]) =>
     pinned || (selected && !matches && catalogIds.has(entry.id) && granted.includes(entry.id));
@@ -71,7 +68,7 @@ export function RequestableServiceFields({
         </AsyncStatus>
         {entries
           .filter((row) => !isInformational(row))
-          .map(({ entry, selected, matches }) => {
+          .map(({ entry, selected }) => {
             const name = entry.name;
             const status = granted.includes(entry.id)
               ? 'Already granted'
@@ -90,12 +87,7 @@ export function RequestableServiceFields({
                   placement={styles.action}
                   aria-label={`${action} ${name}`}
                   isDisabled={disabled || unavailable}
-                  onPress={() => {
-                    if (selected) {
-                      if (!matches) focusElement(searchInput.current);
-                      onRemove(entry.id);
-                    } else onSelect(entry.id);
-                  }}
+                  onPress={(event) => onSelectionChange(entry.id, !selected, event.target)}
                 >
                   {action}
                 </PressButton>

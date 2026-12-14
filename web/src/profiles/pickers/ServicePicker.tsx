@@ -57,6 +57,13 @@ export function ServicePicker({
     search: searchTerm,
     catalog: services.listing,
   });
+  function changeSelection(id: string, selected: boolean, trigger: Element) {
+    if (!selected && trigger === trigger.ownerDocument.activeElement) {
+      const row = visibleEntries.find(({ entry }) => entry.id === id);
+      if (!row?.matches || !catalogIds.has(id)) focusElement(searchInput.current);
+    }
+    onChange(selected ? [...value, id] : value.filter((current) => current !== id));
+  }
   let resultText = '';
   const requestable = services.listing !== undefined && services.listing.kind !== 'unsupported';
   if (catalog === undefined) resultText = 'The service catalogue is unavailable.';
@@ -100,8 +107,7 @@ export function ServicePicker({
         unavailable={unavailable}
         disabled={disabled}
         failure={failure}
-        onSelect={(id) => onChange([...value, id])}
-        onRemove={(id) => onChange(value.filter((selected) => selected !== id))}
+        onSelectionChange={changeSelection}
       />
     );
   }
@@ -134,26 +140,16 @@ export function ServicePicker({
         {help}
       </p>
       <ul className="profile-service-list" aria-label="Services">
-        {visibleEntries.map(({ entry, pinned, selected, matches }) => (
+        {visibleEntries.map(({ entry, pinned, selected }) => (
           <li key={entry.id}>
             <label>
               <input
                 type="checkbox"
                 checked={selected || pinned}
                 disabled={disabled || unavailable || pinned}
-                onChange={(event) => {
-                  if (
-                    !event.target.checked &&
-                    (!matches || !catalogIds.has(entry.id)) &&
-                    event.target === document.activeElement
-                  )
-                    focusElement(searchInput.current);
-                  onChange(
-                    event.target.checked
-                      ? [...value, entry.id]
-                      : value.filter((id) => id !== entry.id),
-                  );
-                }}
+                onChange={(event) =>
+                  changeSelection(entry.id, event.currentTarget.checked, event.currentTarget)
+                }
               />
               <span title={[entry.name, entry.description].filter(Boolean).join(' — ')}>
                 <ReferenceLink
