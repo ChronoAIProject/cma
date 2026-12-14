@@ -22,8 +22,10 @@ async fn owned() -> (MongoAgentOwnership, OwnershipLease) {
     let mut store = fixture().await;
     store.receiver_diagnostics_enabled = true;
     store.register(member("diagnostic-member")).await.unwrap();
+    let id = AgentId("diagnostic-agent".into());
+    seed_fixture_agent(&store, &id).await;
     let owner = store
-        .acquire(&AgentId("diagnostic-agent".into()), "diagnostic-member")
+        .acquire(&id, "diagnostic-member")
         .await
         .unwrap()
         .unwrap();
@@ -70,6 +72,7 @@ async fn a_receiver_diagnostic_never_competes_with_or_waits_for_a_renewal() {
     let mut after = row(&store, &owner.token).await;
     assert!(after.remove("receiver_failure").is_some());
     assert_eq!(after, before);
+    store.database.drop().await.unwrap();
 }
 
 #[tokio::test]
@@ -240,11 +243,9 @@ async fn default_off_diagnostics_preserve_the_owner_record_and_refusal() {
     )
     .await
     .unwrap();
-    let authority = manager
-        .acquire(&AgentId("disabled-agent".into()))
-        .await
-        .unwrap()
-        .unwrap();
+    let id = AgentId("disabled-agent".into());
+    seed_fixture_agent(&store, &id).await;
+    let authority = manager.acquire(&id).await.unwrap().unwrap();
     let before = row(&store, &authority.token).await;
     assert!(
         store
