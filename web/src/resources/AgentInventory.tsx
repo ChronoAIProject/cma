@@ -2,7 +2,7 @@ import { AsyncStatus } from '../ui/AsyncStatus';
 import { useAccessSummaries } from './useAccessSummaries';
 import { SkeletonRows } from '../ui/Skeleton';
 import { ResourceAccessSummary } from './ResourceAccessSummary';
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import type { AgentCreationCategory, AgentProvenanceInventoryOptions } from '@cma/client';
 import type { ResourceViewsClient } from './client';
 import { useAgentInventoryList } from '../data/resourceLists';
@@ -11,6 +11,7 @@ import { useAgentInventoryRefresh } from './AgentInventoryRefresh';
 import { creationLabels } from '../agent/provenance';
 import { statusLabel, statusLabelFromWire } from '../vocabulary/status';
 import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
+import { isFocusAvailable } from '../ui/plate';
 import { Button } from '../ui/Button';
 import { Picker } from '../ui/Picker';
 import type { AppRoute } from '../routing/routes';
@@ -86,10 +87,14 @@ function Inventory({
     }),
     [organization, shared, category, status, channel, cursor],
   );
-  const inventory = useAgentInventoryList(client, options, cursor);
-  const scope = scopeValue(organization, shared);
-  const refresh = useAgentInventoryRefresh(scope, inventory.reload);
   const focusRoot = useRef<HTMLElement>(null);
+  const visible = useCallback(() => {
+    const root = focusRoot.current;
+    return root !== null && isFocusAvailable(root) && !root.closest('[aria-hidden="true"]');
+  }, []);
+  const inventory = useAgentInventoryList(client, options, cursor, visible, focusRoot);
+  const scope = scopeValue(organization, shared);
+  const refresh = useAgentInventoryRefresh(scope, inventory.reload, inventory.refreshExplicitly);
   const refreshButton = useRef<HTMLButtonElement>(null);
   const { itemRef } = useFocusRecovery({
     rootRef: focusRoot,
@@ -225,10 +230,10 @@ function Inventory({
         <AsyncStatus
           as="p"
           live="polite"
-          className="sr-only"
+          className={inventory.retryLater ? undefined : 'sr-only'}
           aria-label={reading ? loadingLabel : undefined}
         >
-          {reading ? loadingLabel : ''}
+          {inventory.refreshMessage || (reading ? loadingLabel : '')}
         </AsyncStatus>
         {inventory.state.status === 'loading' ? (
           <SkeletonRows rows={5} label={loadingLabel} />

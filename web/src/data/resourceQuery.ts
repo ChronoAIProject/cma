@@ -7,7 +7,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import type { EffectiveAccess } from '@cma/client';
+import { raceWithAbortSignal, type EffectiveAccess } from '@cma/client';
 import { useCmaClient } from '../api/context';
 import { detailReadSource } from '../api/detailReads';
 import { createQueryClient } from './queryClient';
@@ -23,6 +23,9 @@ import {
   type ResourcePoint,
 } from './resourceRefusal';
 import type { AuthorizedRead, AuthorizedValue } from './authorizedTypes';
+import type { Observation } from './authorizedObservation';
+import type { ReadResult } from './readScheduler';
+import { agentPointRetryKey, restoreResourcePoint } from './resourceRecheck';
 
 export { resourceScopeId } from './sourceIdentity';
 
@@ -70,6 +73,7 @@ function maskPublication<Value>(
 
 const focused = () => focusManager.isFocused() && !document.hidden;
 const rechecks = new WeakMap<Promise<unknown>, number>();
+const freshPublications = new WeakMap<Promise<unknown>, { value?: unknown }>();
 
 function useRefusalSource(source: object | undefined) {
   const client = useCmaClient();
@@ -96,13 +100,18 @@ export function useResourceQuery<Value>(
     readonly standaloneViewer?: string;
   },
 ) {
-  const { subject, epoch, enabled } = useResourceAuthority();
+  const { subject, epoch, enabled, session } = useResourceAuthority();
   const client = useResourceQueryClient();
   const { retryKey, key, read, standaloneViewer, ...query } = options;
   const viewer = subject ?? standaloneViewer ?? 'standalone';
   const sourceId = resourceScopeId(source);
   const refusalSource = useRefusalSource(source);
-  const scope = resourceRefusals(client, viewer, epoch, resourceScopeId(refusalSource));
+  const refusalSourceId = resourceScopeId(refusalSource);
+  const scope = resourceRefusals(client, viewer, epoch, refusalSourceId);
+  const recheckContext = useMemo(
+    () => ({ client, viewer, epoch, sourceId: refusalSourceId, scope, session, enabled }),
+    [client, viewer, epoch, refusalSourceId, scope, session, enabled],
+  );
   const revision = useSyncExternalStore(scope.subscribe, scope.snapshot);
   const { point, parent, filter, checksCapabilities } = resourceProjection(key);
   const resourceKey = ['resources', sourceId] as const;
@@ -118,21 +127,31 @@ export function useResourceQuery<Value>(
   ]);
   const projectionKey = hashKey(queryKey);
   const projectionEnabled = enabled && read !== undefined;
+  const pointRetryKey =
+    point?.[0] === 'agent' && (key[0] === 'agent-detail' || checksCapabilities)
+      ? agentPointRetryKey(refusalSourceId, point[1], checksCapabilities)
+      : undefined;
   const authorized = useAuthorizedQuery<Publication<Value>>(
     {
       ...query,
       identity: { userId: viewer, authEpoch: epoch },
       key: [...resourceKey, ...key],
-      retryKey: retryKey ? [...resourceKey, 'retry', ...retryKey] : [...resourceKey, ...key],
+      retryKey: retryKey
+        ? [...resourceKey, 'retry', ...retryKey]
+        : (pointRetryKey ?? [...resourceKey, ...key]),
+      retryWhen: pointRetryKey
+        ? (error) => error.retryAfterMs !== undefined || query.retryWhen?.(error) === true
+        : query.retryWhen,
       read:
         read &&
         (async (signal) => {
           const generation = scope.snapshot();
+          const promise = client.getQueryCache().get(projectionKey)?.promise;
+          const fresh = promise && freshPublications.get(promise);
           const refused = point && scope.current(point);
           const refusedParent = parent && scope.current(parent);
           if (refusedParent?.withdrawn) throw resourceRefusalError(refusedParent.status);
           if (refused?.withdrawn) {
-            const promise = client.getQueryCache().get(projectionKey)?.promise;
             if (!promise || rechecks.get(promise) !== refused.generation)
               throw resourceRefusalError(refused.status);
             rechecks.delete(promise);
@@ -166,7 +185,9 @@ export function useResourceQuery<Value>(
           if (parent && scope.blocks(parent, generation))
             throw resourceRefusalError(scope.current(parent)?.status);
           if (point && refused?.withdrawn)
-            publishedAt = scope.restore(point, refused, attempt, result.revalidateAt) ?? generation;
+            publishedAt =
+              restoreResourcePoint(scope, point, refused, attempt, result.revalidateAt) ??
+              generation;
           if (point && scope.blocks(point, publishedAt))
             throw resourceRefusalError(scope.current(point)?.status);
 
@@ -177,6 +198,7 @@ export function useResourceQuery<Value>(
             scope,
             generation,
           )!;
+          if (fresh) fresh.value = result.value;
           return { ...result, value: publication };
         }),
     },
@@ -216,6 +238,34 @@ export function useResourceQuery<Value>(
   }, [blocked, filter, masked, projectionEnabled, projectionKey, refreshAuthorized, scope]);
 
   const withdrawalGeneration = refused?.withdrawn ? refused.generation : undefined;
+  const refreshFresh = async (signal: AbortSignal) => {
+    const query = client.getQueryCache().get(projectionKey);
+    if (!query || !focused() || query.state.fetchStatus === 'paused') return;
+    const previous = query.promise;
+    if (query.state.fetchStatus !== 'idle' && previous)
+      await raceWithAbortSignal(signal, () =>
+        previous.then(
+          () => undefined,
+          () => undefined,
+        ),
+      );
+    signal.throwIfAborted();
+    if (!focused() || query.state.fetchStatus !== 'idle') return;
+    const before = query.promise;
+    refreshAuthorized('user');
+    const active = query.promise;
+    if (!active || active === before) return;
+    // Only the scheduler fetch started by this dispatch can supply discovery.
+    const fresh: { value?: unknown } = {};
+    freshPublications.set(active, fresh);
+    try {
+      const sample = (await raceWithAbortSignal(signal, () => active)) as
+        { result: ReadResult<Observation<Publication<Value>>> } | undefined;
+      if (sample?.result.value.kind === 'authorized') return fresh.value as Value | undefined;
+    } finally {
+      freshPublications.delete(active);
+    }
+  };
   const refresh = useCallback(
     (reason: Parameters<typeof refreshAuthorized>[0]) => {
       if (withdrawalGeneration === undefined) {
@@ -248,5 +298,5 @@ export function useResourceQuery<Value>(
     : authorized.state.status === 'ready'
       ? { ...authorized.state, value: masked!.value }
       : authorized.state;
-  return { ...authorized, state, refresh, reload, withdrawAndReload };
+  return { ...authorized, state, refresh, reload, withdrawAndReload, refreshFresh, recheckContext };
 }

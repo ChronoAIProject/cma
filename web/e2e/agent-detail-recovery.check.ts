@@ -74,15 +74,6 @@ for (const width of [390, 1600]) {
       await page.reload();
       await expect(heading).toBeFocused();
       await page.screenshot({ path: info.outputPath('agent-unavailable.png') });
-      await page.keyboard.press('Tab');
-      await expect(retry).toBeFocused();
-      await page.keyboard.press('Tab');
-      await expect(back).toBeFocused();
-      await page.keyboard.press('Enter');
-      await expect(page).toHaveURL('/agents');
-      const row = page.getByRole('link', { name: title, exact: true });
-      await row.press('Enter');
-      await expect(heading).toBeFocused();
       unavailable = false;
       const bootstrap = page.waitForResponse(
         (response) =>
@@ -93,11 +84,112 @@ for (const width of [390, 1600]) {
       await bootstrap;
       await expect(heading).toBeFocused();
       await expect(failure).not.toContainText(boundary.workspace.id);
+      await page.keyboard.press('Tab');
+      await expect(retry).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(back).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(page).toHaveURL('/agents');
+      const row = page.getByRole('link', { name: title, exact: true });
+      await row.press('Enter');
+      await expect(heading).toBeFocused();
       workspaceUnavailable = false;
       await retry.press('Enter');
       await expect(main.getByRole('heading', { name: title, exact: true })).toBeVisible();
       expect(boundary.errors).toEqual([]);
       expect(boundary.writes).toEqual([]);
+    });
+
+    test(`LOCAL Inventory Refresh recovers a re-granted Agent at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }) => {
+      const boundary = new LocalStartup();
+      const agentId = boundary.agent.id;
+      const detailPath = `/agents/${agentId}`;
+      let detailReads = 0;
+      let regranted = false;
+      let releaseDetail!: () => void;
+      const heldDetail = new Promise<void>((resolve) => {
+        releaseDetail = resolve;
+      });
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      await boundary.route(page, baseURL!);
+      await page.route('**/api/v1/agents/provenance?*', (route) =>
+        route.fulfill({
+          json: {
+            items: [
+              {
+                agent_id: agentId,
+                title,
+                status: 'ready',
+                creation_origin: 'manual',
+                created_at: localTime,
+                updated_at: localTime,
+              },
+            ],
+          },
+        }),
+      );
+      await page.route(`**/api/v1${detailPath}`, async (route) => {
+        detailReads++;
+        if (!regranted)
+          return route.fulfill({
+            status: 404,
+            json: { code: 'resource_not_found', detail: agentId },
+          });
+        await heldDetail;
+        return route.fulfill({ json: { ...boundary.agent, title } });
+      });
+
+      try {
+        await page.goto('/agents');
+        await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+        const main = page.getByRole('main');
+        const row = main.getByRole('link', { name: title, exact: true });
+        await row.press('Enter');
+        await expect(page).toHaveURL(detailPath);
+        await expect(main.getByRole('heading', { name: 'Agent unavailable' })).toBeFocused();
+        await main.getByRole('button', { name: 'Back to Agents' }).press('Enter');
+        await expect(page).toHaveURL('/agents');
+        const withdrawn = async () => {
+          await expect(row).toHaveCount(0);
+          await expect(page.locator('body')).not.toContainText(title);
+          await expect(page.locator('body')).not.toContainText(agentId);
+          await expect(
+            page.locator(`[title*="${title}"], [aria-label*="${title}"], [href*="${agentId}"]`),
+          ).toHaveCount(0);
+          await expect(page).not.toHaveTitle(new RegExp(title));
+        };
+        await withdrawn();
+
+        const refresh = main.getByRole('button', { name: 'Refresh', exact: true });
+        const before = detailReads;
+        await refresh.press('Enter');
+        const settled = main.getByText('Agent inventory refreshed.', { exact: true });
+        await expect(settled).toHaveCount(1);
+        expect(detailReads).toBe(before + 1);
+        await expect(refresh).toBeFocused();
+        await withdrawn();
+
+        regranted = true;
+        await refresh.press('Enter');
+        await expect.poll(() => detailReads).toBe(before + 2);
+        await withdrawn();
+        await expect(refresh).toBeFocused();
+        releaseDetail();
+        await expect(row).toBeVisible();
+        await expect(refresh).toBeFocused();
+        await row.press('Enter');
+        await expect(page).toHaveURL(detailPath);
+        await expect(main.getByRole('heading', { name: title, exact: true })).toBeVisible();
+        expect(boundary.errors).toEqual([]);
+        expect(boundary.writes).toEqual([]);
+      } finally {
+        releaseDetail();
+      }
     });
   }
 }
