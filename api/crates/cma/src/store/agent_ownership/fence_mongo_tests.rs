@@ -151,6 +151,7 @@ mod cancellation;
 mod cases;
 
 async fn seed_runtime_attachment(f: &Fixture) {
+    use crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home;
     use layer2_core::sandbox::store::{SandboxStore, WorkspaceStore, WorktreeStore};
     use layer2_core::sandbox::{Worktree, WorktreeStatus};
 
@@ -160,8 +161,10 @@ async fn seed_runtime_attachment(f: &Fixture) {
         .await
         .unwrap()
         .unwrap();
+    sandbox.lifecycle.home = Some(Box::new(native_home(&sandbox.id)));
     let boot = "a".repeat(32);
     let runtime = sandbox.runtime.as_mut().unwrap();
+    runtime.runtime_id = "agent-sandbox:member:sandbox-uid".into();
     runtime.boot_id = Some(boot.clone());
     let runtime_id = runtime.runtime_id.clone();
     let provision_generation = i64::try_from(runtime.provision_generation.unwrap()).unwrap();
@@ -206,6 +209,7 @@ async fn seed_runtime_attachment(f: &Fixture) {
         .await
         .unwrap();
     assert_eq!(inserted.modified_count, 1);
+    f.begin_command_observation();
 }
 
 #[tokio::test]
