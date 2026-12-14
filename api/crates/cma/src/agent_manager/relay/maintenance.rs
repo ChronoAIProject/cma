@@ -8,7 +8,10 @@ use axum::{
 };
 use layer2_core::{
     agent_ownership::PROTOCOL_VERSION,
-    sandbox::store::{AgentStore, SandboxStore},
+    sandbox::{
+        store::{AgentStore, SandboxStore},
+        RetainedRuntimeHydrator, Sandbox,
+    },
 };
 use layer3_adapter::{
     hosted::HostedControlTransport,
@@ -23,6 +26,7 @@ const MAX_REPLY: usize = 16 * 1024 * 1024;
 
 pub(super) struct Maintenance {
     store: Arc<crate::store::MongoSandboxStore>,
+    hydrator: Arc<dyn RetainedRuntimeHydrator>,
     transports: BTreeMap<String, Arc<dyn HostedControlTransport>>,
 }
 
@@ -45,6 +49,7 @@ impl Relay {
     pub(crate) fn install_controls(
         self: &Arc<Self>,
         store: Arc<crate::store::MongoSandboxStore>,
+        hydrator: Arc<dyn RetainedRuntimeHydrator>,
         controls: Controls,
     ) {
         let transports = controls
@@ -53,7 +58,11 @@ impl Relay {
             .collect();
         assert!(
             self.maintenance
-                .set(Maintenance { store, transports })
+                .set(Maintenance {
+                    store,
+                    hydrator,
+                    transports
+                })
                 .is_ok(),
             "maintenance relay installed twice"
         );
@@ -228,7 +237,11 @@ impl Relay {
         self.destination(id).await
     }
 
-    async fn check_lineage(&self, id: &AgentId, handle: &RuntimeHandle) -> Result<bool, ()> {
+    async fn check_lineage(
+        &self,
+        id: &AgentId,
+        handle: &RuntimeHandle,
+    ) -> Result<Option<Sandbox>, ()> {
         let maintenance = self.maintenance.get().ok_or(())?;
         let agent = tokio::time::timeout(Duration::from_secs(2), maintenance.store.get_agent(id))
             .await
@@ -241,7 +254,7 @@ impl Relay {
             {
                 return Err(());
             }
-            return Ok(false);
+            return Ok(None);
         };
         let sandbox = tokio::time::timeout(
             Duration::from_secs(2),
@@ -253,11 +266,12 @@ impl Relay {
         .ok_or(())?;
         if sandbox
             .runtime
+            .as_ref()
             .is_none_or(|runtime| runtime.runtime_id != handle.as_str())
         {
             return Err(());
         }
-        Ok(true)
+        Ok(Some(sandbox))
     }
 
     async fn control_call(
@@ -367,8 +381,8 @@ impl OwnerControlRouter for Relay {
     ) -> Option<layer3_adapter::Result<ResponseFrame>> {
         let id = AgentId(agent_target(request)?.into());
         match self.check_lineage(&id, handle).await {
-            Ok(false) => None,
-            Ok(true) => Some(
+            Ok(None) => None,
+            Ok(Some(_)) => Some(
                 self.control_call(transport, handle, request, &id)
                     .await
                     .map_err(|error| error.into_adapter("Agent owner control unavailable")),
@@ -389,25 +403,34 @@ pub(super) async fn serve(
     if agent_target(&call.request) != Some(authority.token.agent_id.as_str()) {
         return control_unavailable(Refusal::AuthorityChanged(AuthorityCheck::ExecutionAgent));
     }
-    if !matches!(
-        relay
-            .check_lineage(&authority.token.agent_id, &call.handle)
-            .await,
-        Ok(true)
-    ) {
-        return control_unavailable(Refusal::AuthorityChanged(AuthorityCheck::ControlLineage));
-    }
-    let Some(transport) = relay
-        .maintenance
-        .get()
-        .and_then(|maintenance| maintenance.transports.get(&call.transport))
+    let Ok(Some(sandbox)) = relay
+        .check_lineage(&authority.token.agent_id, &call.handle)
+        .await
     else {
+        return control_unavailable(Refusal::AuthorityChanged(AuthorityCheck::ControlLineage));
+    };
+    let Some(binding) = sandbox.runtime.as_ref() else {
+        return control_unavailable(Refusal::AuthorityChanged(AuthorityCheck::ControlLineage));
+    };
+    let Some((hydrator, transport)) = relay.maintenance.get().and_then(|maintenance| {
+        maintenance
+            .transports
+            .get(&call.transport)
+            .map(|transport| (&maintenance.hydrator, transport))
+    }) else {
         return control_unavailable(Refusal::ControlTransportMissing);
     };
-    match tokio::time::timeout(
-        Duration::from_secs(60),
-        transport.exchange(&call.handle, call.request),
-    )
+    match tokio::time::timeout(Duration::from_secs(60), async {
+        // The sender's process-local native binding does not travel with the signed frame.
+        hydrator
+            .hydrate(&sandbox, binding)
+            .await
+            .map_err(|err| (err, Refusal::ControlBindingUnavailable))?;
+        transport
+            .exchange(&call.handle, call.request)
+            .await
+            .map_err(|err| (err, Refusal::ControlExchangeFailed))
+    })
     .await
     {
         Ok(Ok(response)) => Json(Reply {
@@ -415,7 +438,7 @@ pub(super) async fn serve(
             response,
         })
         .into_response(),
-        Ok(Err(error)) => call_failure::response(error),
+        Ok(Err((error, reason))) => call_failure::response(error, reason),
         _ => control_unavailable(Refusal::ControlExchangeDeadline),
     }
 }

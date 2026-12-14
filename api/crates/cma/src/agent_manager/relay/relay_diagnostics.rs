@@ -28,6 +28,7 @@ pub(super) enum Refusal {
     ExecutionAuthorityMissing,
     LiveUpdatesUnavailable,
     ControlTransportMissing,
+    ControlBindingUnavailable,
     ControlExchangeFailed,
     ControlExchangeDeadline,
 }
@@ -63,6 +64,7 @@ impl Refusal {
             Self::ExecutionAuthorityMissing => "execution_authority_missing",
             Self::LiveUpdatesUnavailable => "live_updates_unavailable",
             Self::ControlTransportMissing => "control_transport_missing",
+            Self::ControlBindingUnavailable => "control_binding_unavailable",
             Self::ControlExchangeFailed => "control_exchange_failed",
             Self::ControlExchangeDeadline => "control_exchange_deadline",
         }

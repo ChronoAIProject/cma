@@ -162,6 +162,7 @@ fn owner_control_failure_preserves_runtime_status_and_distinguishes_lineage() {
                 reason: RuntimeCapacityReason::Exhausted,
             }
             .into(),
+            Refusal::ControlBindingUnavailable,
         );
         diagnostic.record_control_response(&capacity);
         assert_eq!(capacity.status(), StatusCode::TOO_MANY_REQUESTS);
@@ -169,8 +170,15 @@ fn owner_control_failure_preserves_runtime_status_and_distinguishes_lineage() {
         for response in [
             control_unavailable(Refusal::AuthorityChanged(AuthorityCheck::ControlLineage)),
             control_unavailable(Refusal::ControlTransportMissing),
-            call_failure::response(AdapterError::Unavailable("synthetic-detail".into())),
+            call_failure::response(
+                AdapterError::Unavailable("synthetic-detail".into()),
+                Refusal::ControlExchangeFailed,
+            ),
             control_unavailable(Refusal::ControlExchangeDeadline),
+            call_failure::response(
+                AdapterError::Rejected("synthetic-detail".into()),
+                Refusal::ControlBindingUnavailable,
+            ),
         ] {
             diagnostic.record_control_response(&response);
             assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
@@ -178,11 +186,12 @@ fn owner_control_failure_preserves_runtime_status_and_distinguishes_lineage() {
         }
     });
     let events = log.events("cma::agent_manager::control_relay");
-    assert_eq!(events.len(), 4);
+    assert_eq!(events.len(), 5);
     assert_eq!(events[0]["fields"]["authority_check"], "control_lineage");
     assert_eq!(events[1]["fields"]["reason"], "control_transport_missing");
     assert_eq!(events[2]["fields"]["reason"], "control_exchange_failed");
     assert_eq!(events[3]["fields"]["reason"], "control_exchange_deadline");
+    assert_eq!(events[4]["fields"]["reason"], "control_binding_unavailable");
     assert!(!events
         .iter()
         .any(|event| event.to_string().contains("synthetic-detail")));

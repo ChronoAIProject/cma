@@ -272,7 +272,10 @@ pub(super) fn relay(
         Some(stores.settings.concurrency()),
     )?;
     relay.install_public_access(crate::agent_manager::relay::PublicAccess::new(
-        auth, reads, access, adapter,
+        auth,
+        reads,
+        access,
+        adapter.clone(),
     ))?;
     relay.install_observation_policy(config.runtime_policy());
     if config.features.agent_settings_owner_relay {
@@ -286,7 +289,13 @@ pub(super) fn relay(
     {
         relay.enable_file_preview_peer_identity();
     }
-    relay.install_controls(stores.sandbox_model.clone(), controls);
+    let store = stores.sandbox_model.clone();
+    let hydrator = crate::sandbox::runtime_attachment::RuntimeHydrator::shared(
+        adapter,
+        &config.deployment_id,
+        store.clone(),
+    );
+    relay.install_controls(store, hydrator, controls);
     updates.install_live_source(relay.live_source());
     Ok(Some(relay))
 }
