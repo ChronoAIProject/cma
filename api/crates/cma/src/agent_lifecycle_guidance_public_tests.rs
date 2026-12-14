@@ -56,6 +56,8 @@ fn public_source_guidance_uses_non_api_urls_and_skips_refused_update_checks() {
             "git clone https://github.com/<owner>/<repo>",
             "https://raw.githubusercontent.com/<owner>/<repo>/<ref>/<path>",
             "https://github.com/<owner>/<repo>/releases/latest",
+            "Use only its HTTP 302 Location when it is the same HTTPS GitHub repository's /releases/tag/<tag> path.",
+            "Stop latest-release discovery if the redirect is missing or unexpected. Do not parse the release page.",
             "https://github.com/<owner>/<repo>/releases/download/<tag>/<asset>",
             "Keep GitHub API checks on authenticated routes",
             "honor its existing gh auth gate and skip behavior",
