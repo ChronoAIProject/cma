@@ -168,7 +168,7 @@ async fn verify_publication_handoff(fault: PublicationFault) {
     };
     let ready = tokio::time::timeout(
         retry_bound,
-        with_heartbeat(&fixture, async {
+        with_heartbeat(&fixture.coordinator, async {
             loop {
                 let current = harness.stored(&agent.id).await;
                 if current.status == AgentStatus::Ready {

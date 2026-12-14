@@ -13,7 +13,7 @@ use tokio::sync::{watch, Notify};
 // These fixtures run only the Agent worker. A missed wake or a retry can
 // outlast the member lease, so keep the owner live as the manager would.
 pub(super) async fn with_heartbeat<T>(
-    fixture: &Fixture,
+    coordinator: &layer2_core::agent_ownership::OwnershipCoordinator,
     work: impl std::future::Future<Output = T>,
 ) -> T {
     // The worker can hold the member row needed by a heartbeat. Keep polling
@@ -24,7 +24,7 @@ pub(super) async fn with_heartbeat<T>(
         ));
         loop {
             heartbeat.tick().await;
-            fixture.coordinator.maintain().await.unwrap();
+            coordinator.maintain().await.unwrap();
         }
     };
     tokio::select! {
@@ -155,7 +155,7 @@ async fn idle_reconciliation_pacing_recovers_the_same_connection_with_and_withou
         }
         tokio::time::timeout(
             Duration::from_secs(limit),
-            with_heartbeat(&fixture, async {
+            with_heartbeat(&fixture.coordinator, async {
                 while harness.registry.resolve(&target).is_none() {
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
@@ -251,7 +251,7 @@ async fn connection_contention_recovers_through_normal_worker_and_sends_input_on
     assert_eq!(original_open.request.request.rt_op_id, key.as_str());
     let recovered = tokio::time::timeout(
         Duration::from_secs(20),
-        with_heartbeat(&fixture, async {
+        with_heartbeat(&fixture.coordinator, async {
             loop {
                 if let Some(outcome) = fixture.try_run_startup_if_due(&agent.id).await.unwrap() {
                     if outcome == ScheduleOutcome::Completed {

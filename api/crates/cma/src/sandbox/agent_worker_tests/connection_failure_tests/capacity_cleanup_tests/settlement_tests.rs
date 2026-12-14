@@ -2,6 +2,8 @@ use super::direct_retry_tests::{make_retry_due, pending_stop};
 use super::*;
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::agent_worker::ScheduleOutcome;
+use crate::sandbox::agent_worker_tests::cleanup_scheduling_tests::ScopedDeleteFixture;
+use crate::sandbox::agent_worker_tests::connection_contention_tests::with_heartbeat;
 use crate::sandbox::agent_worker_tests::connection_recovery_cases::RetainedConnectionFixture;
 use crate::sandbox::agent_worker_tests::ledger_hold_tests::{self as hold, ReceiverEffect};
 use crate::sandbox::agent_worker_tests::{
@@ -191,8 +193,13 @@ async fn reconnect_case(bytes: bool) {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn full_history_close_failure_releases_lease_and_retries_original_effect() {
     let (scope, receiver) = hold::scoped_receiver().await;
+    with_heartbeat(&scope.coordinator, retry_close(&scope, &receiver)).await;
+    scope.database.drop().await.unwrap();
+}
+
+async fn retry_close(scope: &ScopedDeleteFixture, receiver: &hold::ReceiverBackend) {
     let h = &scope.harness;
-    let stopping = pending_stop(&scope, "capacity-close-retry").await;
+    let stopping = pending_stop(scope, "capacity-close-retry").await;
     let full = crate::store::fill_agent_capacity_fixture(&h.store, stopping, false).await;
     let candidate = scope.candidate(&full.id).await;
     let original = scope.lease(&full.id).await;
@@ -226,7 +233,7 @@ async fn full_history_close_failure_releases_lease_and_retries_original_effect()
         .await
         .unwrap();
     assert!(early.iter().all(|row| row.id != retry.id));
-    make_retry_due(&scope, &full.id).await;
+    make_retry_due(scope, &full.id).await;
     assert_eq!(scope.run(&candidate).await, ScheduleOutcome::Completed);
     let stopped = h.stored(&full.id).await;
     assert_eq!(stopped.status, AgentStatus::Stopped);
@@ -256,7 +263,6 @@ async fn full_history_close_failure_releases_lease_and_retries_original_effect()
             .count(),
         1
     );
-    scope.database.drop().await.unwrap();
 }
 
 async fn reopen(database: &str) -> MongoSandboxStore {
