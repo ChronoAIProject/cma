@@ -89,6 +89,27 @@ pub(crate) async fn assert_publication(
         .await
         .unwrap()
         .unwrap();
+    let mut expected_first = claim.agent.conversation.first_message.clone();
+    if published {
+        if let Some(first) = &mut expected_first {
+            first.fail_startup(agent.updated_at.clone()).unwrap();
+        }
+    }
+    assert_eq!(
+        agent.conversation.first_message, expected_first,
+        "confirmed purge must settle the original retained first message"
+    );
+    let record: layer2_core::sandbox::Agent =
+        mongodb::bson::deserialize_from_bson(row["record"].clone()).unwrap();
+    assert_eq!(
+        record
+            .conversation
+            .first_message
+            .as_ref()
+            .map(|first| first.state),
+        expected_first.as_ref().map(|first| first.state),
+        "the failed first message must be committed with the Agent"
+    );
     assert_eq!(row.contains_key(super::WITNESS), published);
     assert_eq!(row.contains_key("startup_open_payload"), !published);
     assert_eq!(row.contains_key("startup_open_provenance"), !published);
@@ -475,7 +496,7 @@ pub(crate) async fn check_replay_funding(
         .unwrap();
 }
 
-fn synthetic_purge_claim_and_context(
+pub(super) fn synthetic_purge_claim_and_context(
     member: &str,
 ) -> (
     AgentStartupClaim,
@@ -682,12 +703,38 @@ async fn member_permit_released_immediately_when_in_flight_purge_attempt_hits_de
     assert_eq!(started.elapsed(), budget);
 }
 
+pub(super) fn synthetic_purge_proof(
+    claim: &AgentStartupClaim,
+    context: &super::OperationContext,
+) -> super::StartupRollbackProof {
+    use super::StartupRollbackProof;
+    use crate::sandbox::worker::fenced_timeout::{
+        QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof,
+    };
+    StartupRollbackProof::Purged(
+        QuiescenceProof::confirm(
+            context,
+            QuiescenceEvidence::AgentSlot {
+                authority: QuiescenceAuthority {
+                    action_key: context.quiescence_key().as_str().into(),
+                    runtime_generation: context.runtime_generation,
+                    owner_member: context.lease.owner_member.clone(),
+                    owner_epoch: context.owner_epoch,
+                },
+                runtime_id: "purge-runtime".into(),
+                boot_id: "b".repeat(32),
+                slot: claim.agent.id.to_string(),
+                authority_fence: claim.lease.op_fence + 1,
+                surviving_processes: 0,
+            },
+        )
+        .unwrap(),
+    )
+}
+
 #[tokio::test]
 async fn saturated_quarantine_capacity_fails_purge_reservation_within_deadline_and_recovers() {
-    use crate::sandbox::worker::fenced_timeout::{
-        QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof, RollbackCause,
-    };
-    use crate::store::startup_open::StartupRollbackProof;
+    use crate::sandbox::worker::fenced_timeout::RollbackCause;
     use crate::store::transaction_terminal::{KillHook, QuarantineCapacity, QuarantinedSession};
     use layer2_core::sandbox::lifecycle::OpExecPhase;
     use layer2_core::sandbox::store::SandboxStoreError;
@@ -738,25 +785,7 @@ async fn saturated_quarantine_capacity_fails_purge_reservation_within_deadline_a
             .with_deadline_for_test(Duration::from_secs(2)),
     );
     let (claim, context) = synthetic_purge_claim_and_context(MEMBER);
-    let proof = StartupRollbackProof::Purged(
-        QuiescenceProof::confirm(
-            &context,
-            QuiescenceEvidence::AgentSlot {
-                authority: QuiescenceAuthority {
-                    action_key: context.quiescence_key().as_str().into(),
-                    runtime_generation: context.runtime_generation,
-                    owner_member: context.lease.owner_member.clone(),
-                    owner_epoch: context.owner_epoch,
-                },
-                runtime_id: "purge-runtime".into(),
-                boot_id: "b".repeat(32),
-                slot: claim.agent.id.to_string(),
-                authority_fence: claim.lease.op_fence + 1,
-                surviving_processes: 0,
-            },
-        )
-        .unwrap(),
-    );
+    let proof = synthetic_purge_proof(&claim, &context);
     let mut hold_claim = claim.clone();
     hold_claim.lease.phase = OpExecPhase::Executing;
     let mut hold_context = context.clone();

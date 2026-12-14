@@ -76,6 +76,12 @@ export function foldV2Item(state: ConversationState, item: V2AgentEventItem): Co
       ),
     };
   }
+  if (
+    (item.kind?.type === 'turn_cancelled' || item.kind?.type === 'turn_completed') &&
+    state.responseBinding?.turnSequence === item.kind.turn_sequence &&
+    state.activeRunId === String(item.kind.turn_sequence)
+  )
+    next = { ...next, lastClosedResponse: state.responseBinding };
   if (next.activeRunId === undefined) next = { ...next, responseBinding: undefined };
   if (
     next.livePrefixUnverifiedRun !== undefined &&

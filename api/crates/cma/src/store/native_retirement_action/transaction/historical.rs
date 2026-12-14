@@ -84,6 +84,7 @@ impl HistoricalObligations {
         &self,
         sandbox: &Sandbox,
         detached: Option<&SandboxHome>,
+        parent: &Document,
     ) -> Result<Vec<HomeReleaseTarget>, ApplyError> {
         let invalid = || child_error("original home obligations are not fully covered");
         let lifecycle = &sandbox.lifecycle;
@@ -115,9 +116,12 @@ impl HistoricalObligations {
             home.validate(&sandbox.id).map_err(child_error)?;
             native.extend(original_native_runtime_id(home));
             let prior_home = self.covers("legacy_home", home);
-            let targets = original_home_targets(home).map_err(child_error)?;
+            let mut targets = original_home_targets(home).map_err(child_error)?;
             if targets.is_empty() && !prior_home {
-                return Err(invalid());
+                if lifecycle.home.as_deref() != Some(home) {
+                    return Err(invalid());
+                }
+                targets.push(dispatched_home(parent, home)?);
             }
             for target in targets {
                 if let HomeReleaseTarget::Reservation(cleanup) = &target {
@@ -166,5 +170,100 @@ impl HistoricalObligations {
                 mongodb::bson::deserialize_from_bson::<T>(value.clone())
                     .is_ok_and(|observed| &observed == expected)
             })
+    }
+}
+
+fn dispatched_home(parent: &Document, home: &SandboxHome) -> Result<HomeReleaseTarget, ApplyError> {
+    use super::positive_integer;
+    use crate::store::outbox_debts::DispatchedHome;
+    use crate::store::sandbox_admission::atomic_create::{home_dispatch_matches, HOME_DISPATCH};
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    let invalid = || child_error("original Home dispatch does not match the retiring Create");
+    let lease: ActiveOpLease = mongodb::bson::deserialize_from_document(
+        parent
+            .get_document("op_lease")
+            .map_err(child_error)?
+            .clone(),
+    )
+    .map_err(child_error)?;
+    let dispatch = DispatchedHome {
+        request: home.request.clone(),
+        origin_fence: lease.originating_fence(),
+        operation_id: lease.op_id.clone(),
+        runtime_generation: positive_integer(parent, "runtime_generation")?,
+    };
+    if parent.get_str("status").ok() != Some("provisioning")
+        || lease.op_kind != MajorOpKind::ProvisionSandbox
+        || !home_dispatch_matches(
+            parent.get_document(HOME_DISPATCH).map_err(child_error)?,
+            &dispatch.marker().map_err(child_error)?,
+        )
+    {
+        return Err(invalid());
+    }
+    Ok(HomeReleaseTarget::Dispatched(Box::new(dispatch)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use layer2_core::{
+        sandbox::lifecycle::{ActiveOpLease, MajorOpKind},
+        SandboxId,
+    };
+    use layer3_adapter::{HomeVolumePolicy, HomeVolumeScope};
+    use mongodb::bson::{doc, serialize_to_document};
+
+    #[test]
+    fn receiptless_home_debt_requires_the_exact_superseded_dispatch() {
+        use crate::store::outbox_debts::DispatchedHome;
+        let id = SandboxId("sandbox-original".into());
+        let policy = HomeVolumePolicy {
+            mode: Default::default(),
+            capacity_gib: 1,
+            storage_class: "storage".into(),
+            template_name: "seed".into(),
+            template_generation: "seed-uid".into(),
+        };
+        let mut home = SandboxHome::reserve(&id, policy).unwrap();
+        home.request.scope =
+            Some(HomeVolumeScope::from_authority("kubernetes-pvc-v1", &["scope"]).unwrap());
+        let lease = ActiveOpLease::successor(
+            None,
+            "create-original".into(),
+            MajorOpKind::ProvisionSandbox,
+            "worker".into(),
+            0,
+        )
+        .unwrap();
+        let target = DispatchedHome {
+            request: home.request.clone(),
+            operation_id: lease.op_id.clone(),
+            origin_fence: lease.originating_fence(),
+            runtime_generation: 1,
+        };
+        let mut parent = doc! {"status":"provisioning", "op_lease":serialize_to_document(&lease).unwrap(), "runtime_generation":1_i64};
+        assert!(dispatched_home(&parent, &home).is_err());
+        for marker in [
+            target.marker().unwrap(),
+            crate::store::sandbox_admission::atomic_create::single_home_dispatch(
+                target.marker().unwrap(),
+            ),
+        ] {
+            parent.insert("op_create_home_dispatch", marker);
+            let stored = dispatched_home(&parent, &home).unwrap();
+            assert_eq!(
+                stored,
+                HomeReleaseTarget::Dispatched(Box::new(target.clone()))
+            );
+            assert!(matches!(
+                crate::sandbox::native_retire::retirement_home_intent(vec![stored]),
+                Some(crate::store::outbox_debts::PendingIntent::HomeReleaseGroup(
+                    _
+                ))
+            ));
+        }
+        parent.insert("runtime_generation", 2_i64);
+        assert!(dispatched_home(&parent, &home).is_err());
     }
 }

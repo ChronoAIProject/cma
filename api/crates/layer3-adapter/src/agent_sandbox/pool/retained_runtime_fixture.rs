@@ -85,7 +85,7 @@ impl AgentSandboxPools {
                 "uid":origin.pvc_uid, "resourceVersion":"9",
                 "labels":{"cma/pool-config":&origin.claim.request.pool.config_sha256[..52]},
                 "annotations":{"cma/home-layout":policy.native_layout()},
-                "ownerReferences":[{"apiVersion":API_VERSION, "kind":"Sandbox",
+                "ownerReferences":[{"apiVersion":member["apiVersion"], "kind":"Sandbox",
                     "controller":true, "name":name, "uid":origin.sandbox_uid}]
             },
             "spec":{

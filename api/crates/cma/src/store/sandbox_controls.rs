@@ -2,8 +2,8 @@
 //! existing model's lifecycle transition/event commit together; no runtime IO is
 //! performed here. Restarted workers cannot apply the same intent twice.
 use super::sandbox_mongo::{
-    commit_transaction, is_duplicate_key, is_transient, start_transaction, CommitOutcome,
-    MongoSandboxStore, TRANSACTION_ATTEMPTS,
+    commit_transaction, is_duplicate_key, is_transient, CommitOutcome, MongoSandboxStore,
+    TRANSACTION_ATTEMPTS,
 };
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use futures_util::TryStreamExt;
@@ -38,7 +38,7 @@ impl Change<'_> {
     }
 }
 
-enum ApplyError {
+pub(in crate::store) enum ApplyError {
     Domain(SandboxControlError),
     Driver(mongodb::error::Error),
 }
@@ -176,9 +176,6 @@ impl MongoSandboxStore {
             let mut session = self
                 .client
                 .start_session()
-                .await
-                .map_err(|_| SandboxControlError::Unavailable)?;
-            start_transaction(&mut session)
                 .await
                 .map_err(|_| SandboxControlError::Unavailable)?;
             let result = match transaction::apply(self, &change, &mut session).await {

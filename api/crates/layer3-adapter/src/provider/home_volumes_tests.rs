@@ -155,7 +155,7 @@ pub(super) async fn serve(replies: Vec<(u16, Value)>) -> Fixture {
         }
     });
     let config = kube::Config::new(format!("http://{address}").parse().unwrap());
-    let client = kube::Client::try_from(config).unwrap();
+    let client = crate::kube_requests::client(config).unwrap();
     Fixture {
         store: PersistentHomeVolumes::namespaced(
             client,

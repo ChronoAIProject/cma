@@ -2,3 +2,6 @@ dist
 node_modules
 coverage
 package-lock.json
+
+# Preserve the reviewed source of standalone design references.
+/design/references/*.html

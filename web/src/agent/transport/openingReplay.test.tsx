@@ -88,7 +88,7 @@ it('overlaps prepared replay with load admission and consumes each read only onc
   view.unmount();
 });
 
-it.each(['history', 'usage', 'head'] as const)(
+it.each(['history', 'usage', 'transcript', 'head'] as const)(
   'keeps early input publication while %s is pending',
   async (field) => {
     const pending = deferred<void>();
@@ -102,6 +102,11 @@ it.each(['history', 'usage', 'head'] as const)(
         vi.spyOn(h.client, 'readAgentUsage').mockImplementation(async () => {
           await pending.promise;
           return AGENT_USAGE;
+        });
+      else if (field === 'transcript')
+        vi.spyOn(h.client, 'readAgentTranscript').mockImplementation(async () => {
+          await pending.promise;
+          return { agentId: 'agt_1', turns: [], throughSeq: 0 };
         });
       else {
         const readHead = h.head.getMockImplementation()!;
@@ -123,12 +128,60 @@ it.each(['history', 'usage', 'head'] as const)(
     );
     await waitFor(() => expect(publish).toHaveBeenCalled());
     expect(publish.mock.calls[0]![0].historyLoading).toBe(true);
-    pending.resolve();
-    expect(await loading).toMatchObject({ historyLoading: false, historyUnavailable: false });
+    try {
+      if (field === 'usage' || field === 'transcript')
+        await waitFor(() =>
+          expect(publish).toHaveBeenCalledWith(
+            expect.objectContaining({
+              historyLoading: true,
+              conversation: expect.objectContaining({ agentCursor: cursor(0) }),
+            }),
+          ),
+        );
+    } finally {
+      pending.resolve();
+      expect(await loading).toMatchObject({ historyLoading: false, historyUnavailable: false });
+      view.unmount();
+    }
     expect(h.snapshot).toHaveBeenCalledOnce();
-    view.unmount();
   },
 );
+
+it('checks the owner again before publishing a matching head while usage is pending', async () => {
+  const usage = deferred<void>();
+  const { h, view } = await opening((h) => {
+    vi.spyOn(h.client, 'readAgentUsage').mockImplementation(async () => {
+      await usage.promise;
+      return AGENT_USAGE;
+    });
+  });
+  const publish = vi.fn(() => {
+    h.currentUser.mockResolvedValue('bob');
+  });
+  try {
+    await expect(
+      loadAgent(
+        h.client,
+        'agt_1',
+        new AbortController().signal,
+        false,
+        undefined,
+        lineage,
+        publish,
+      ),
+    ).rejects.toMatchObject({ name: 'IdentityChangedError' });
+    expect(publish).toHaveBeenCalled();
+    expect(publish).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversation: expect.objectContaining({ agentCursor: cursor(0) }),
+      }),
+    );
+    expect(h.post).not.toHaveBeenCalled();
+  } finally {
+    usage.resolve();
+    view.unmount();
+  }
+});
 
 it.each(['bob', undefined])(
   'refuses prefetched results when final authority becomes %s',

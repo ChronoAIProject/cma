@@ -3,7 +3,7 @@ import { renderWithQueryClient as render } from '../test/query';
 import { describe, expect, it } from 'vitest';
 import { WarmPools } from './WarmPools';
 import { operatorClient, warmPool } from './testFixtures';
-import { cell } from './warmPoolTestHelpers';
+import { cell } from '../test/warmPoolTestHelpers';
 
 describe('warm pool tables', () => {
   it('names each column, draws the status badge and edits the target in its own cell', async () => {

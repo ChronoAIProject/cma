@@ -315,21 +315,14 @@ async fn workspace_removal_survives_worker_recreation_and_ambiguous_child_stop()
             .unwrap();
         agent.work.settle(at.clone());
         store.save_agent(revision, agent.clone()).await.unwrap();
-        agent
-            .transition(AgentStatus::Deleted, at.clone(), None)
-            .unwrap();
-        store.save_agent(revision + 1, agent.clone()).await.unwrap();
-        let mut worktree = store
-            .get_worktree(&agent.worktree_id)
-            .await
-            .unwrap()
-            .unwrap();
-        worktree.status = WorktreeStatus::Removed;
-        worktree.revision += 1;
         store
-            .save_worktree(worktree.revision - 1, worktree)
+            .schedule_agent_delete(AgentDeleteRequest {
+                target: AgentControlTarget::from(&agent),
+                requested_at: at.clone(),
+            })
             .await
             .unwrap();
+        settlement_fixture::settle_memory_removal_control(&harness, &agent.id).await;
     }
     assert!(worker().run_one(&workspace.id, now).await.unwrap());
     assert!(!worker().run_one(&workspace.id, now).await.unwrap());

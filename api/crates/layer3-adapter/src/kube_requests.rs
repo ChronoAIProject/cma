@@ -8,8 +8,7 @@
 use std::task::{Context, Poll};
 
 use http::{Method, Request, Uri};
-use kube::client::{retry::RetryPolicy, ClientBuilder};
-use tower::{buffer::BufferLayer, retry::RetryLayer, Layer, Service};
+use tower::{Layer, Service};
 
 pub const KUBE_REQUESTS: &str = "cma_kube_requests_total";
 
@@ -43,22 +42,8 @@ pub fn initialize() {
     }
 }
 
-/// Build a client whose every attempt, including each retry, is counted.
-/// Retries keep the client's default server-retry policy.
-pub fn client(mut config: kube::Config) -> kube::Result<kube::Client> {
-    let retry = std::mem::take(&mut config.default_retry);
-    let builder = ClientBuilder::try_from(config)?.with_layer(&KubeRequestLayer);
-    if retry {
-        // The default stack erases its service type; the buffer lets the
-        // retry layer share that transport across attempts.
-        Ok(builder
-            .with_layer(&BufferLayer::new(1024))
-            .with_layer(&RetryLayer::new(RetryPolicy::server_retry()))
-            .build())
-    } else {
-        Ok(builder.build())
-    }
-}
+/// Count each attempt and preserve the single-send contract for marked Creates.
+pub use crate::agent_sandbox::connection::standard_client as client;
 
 /// Count each request that reaches the wrapped transport.
 #[derive(Clone, Copy, Debug, Default)]

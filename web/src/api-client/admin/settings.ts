@@ -46,7 +46,23 @@ const pauseSeconds = (value: unknown) => {
     throw new ProtocolError('pause_after_seconds must be between 60 and 86400');
   return number;
 };
+export const CONCURRENCY_LIMITS = {
+  ordinary_relay_requests: 4096,
+  file_preview_concurrency: 8,
+} as const;
+const concurrencyLimit = (key: keyof typeof CONCURRENCY_LIMITS) => (value: unknown) => {
+  const count = integer(value);
+  if (count < 1 || count > CONCURRENCY_LIMITS[key])
+    throw new ProtocolError(key + ' must be between 1 and ' + CONCURRENCY_LIMITS[key]);
+  return count;
+};
+const relayRequests = concurrencyLimit('ordinary_relay_requests');
+const filePreviews = concurrencyLimit('file_preview_concurrency');
 const sections = {
+  concurrency: object({
+    ordinary_relay_requests: nullable(relayRequests),
+    file_preview_concurrency: nullable(filePreviews),
+  }),
   usage_reporting: object({ measured_visible: boolean }),
   defaults: object({
     sandbox_profile: profileReference,
@@ -67,7 +83,11 @@ const sections = {
   triggers: object({ enabled: boolean, orchestration_paused: boolean }),
   marketplace: object({ enabled: boolean }),
 };
-const knownSettings = object({ ...sections, usage_reporting: optional(sections.usage_reporting) });
+const knownSettings = object({
+  ...sections,
+  concurrency: optional(sections.concurrency),
+  usage_reporting: optional(sections.usage_reporting),
+});
 type KnownSettings = Output<typeof knownSettings>;
 export type PlatformSettings = KnownSettings & Readonly<Record<string, unknown>>;
 export function platformSettings(value: unknown): PlatformSettings {
@@ -76,6 +96,7 @@ export function platformSettings(value: unknown): PlatformSettings {
   return {
     ...raw,
     ...known,
+    ...(known.concurrency && { concurrency: { ...record(raw.concurrency), ...known.concurrency } }),
     ...(known.usage_reporting === undefined
       ? {}
       : { usage_reporting: { ...record(raw.usage_reporting), ...known.usage_reporting } }),
@@ -102,7 +123,22 @@ export function platformSettings(value: unknown): PlatformSettings {
     marketplace: { ...record(raw.marketplace), ...known.marketplace },
   };
 }
+const capacitySplit = object({ ordinary: integer, reserved: integer });
 export const storedPlatformSettings = object({
+  runtime_capacity: optional(
+    object({
+      streams: capacitySplit,
+      requests: capacitySplit,
+      unpooled_requests: optional(capacitySplit),
+      connections: capacitySplit,
+    }),
+  ),
+  concurrency_defaults: optional(
+    object({
+      ordinary_relay_requests: optional(relayRequests),
+      file_preview_concurrency: optional(filePreviews),
+    }),
+  ),
   setting_changes: optional(
     dictionary(
       object({
@@ -128,6 +164,7 @@ export const replaceSettingsRequest = object({
 export type ReplaceSettingsRequest = Output<typeof replaceSettingsRequest>;
 
 const patchFields = object({
+  concurrency: optional(sections.concurrency),
   usage_reporting: optional(sections.usage_reporting),
   expected_revision: integer,
   defaults: optional(sections.defaults),

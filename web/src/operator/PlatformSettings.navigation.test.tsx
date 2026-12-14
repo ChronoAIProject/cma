@@ -5,7 +5,7 @@ import { QueryIdentity } from '../data/queryIdentity';
 import { needsNavigationConfirmation, requestNavigation } from '../routing/navigationGuard';
 import { renderWithQueryClient as render } from '../test/query';
 import { PlatformSettings } from './PlatformSettings';
-import { openSettingsEditors } from './settingsTestSupport';
+import { openSettingsEditors } from '../test/settingsTestSupport';
 import { operatorClient } from './testFixtures';
 
 const destination = { url: '/docs', state: null };

@@ -2,9 +2,10 @@
 //! The controller creates Pods; CMA submits and observes only its own resources.
 
 mod allocation_dispatch;
+pub(crate) use allocation_dispatch::single_create_request;
 mod allocation_rollback;
 mod assignment;
-mod connection;
+pub(crate) mod connection;
 pub(crate) mod funding;
 mod idle_bootstrap;
 mod lifecycle;

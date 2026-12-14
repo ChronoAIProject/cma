@@ -4,6 +4,7 @@ import { expect, it, vi } from 'vitest';
 import type { User } from './auth/types';
 import { CmaClientProvider } from './api/context';
 import { Console } from './Console';
+import { ToastRegion } from './ui/ToastRegion';
 import { agentClient, AGENT_DETAIL } from './test/agent';
 import { renderAgentRoute } from './test/renderAgentRoute';
 import { sandboxFixture } from './test/hierarchy';
@@ -22,8 +23,8 @@ it('acknowledges pause immediately and refreshes after admission without claimin
   let accept: () => void = () => {};
   const pauseSandbox = vi.fn(
     () =>
-      new Promise<void>((resolve) => {
-        accept = resolve;
+      new Promise<number>((resolve) => {
+        accept = () => resolve(6);
       }),
   );
   const client = agentClient({ pauseSandbox });
@@ -37,21 +38,27 @@ it('acknowledges pause immediately and refreshes after admission without claimin
         onNavigate={vi.fn()}
         onSignOut={vi.fn()}
       />
+      <ToastRegion />
     </CmaClientProvider>,
   );
   await actor.click(await screen.findByRole('button', { name: 'Pause' }));
-  expect(screen.getByText('Submitting pause request…')).toBeInTheDocument();
+  expect(
+    within(screen.getByRole('region', { name: 'Notifications' })).getByRole('status'),
+  ).toBeEmptyDOMElement();
   expect(screen.getByRole('button', { name: 'Pause' })).toBeDisabled();
   const reads = readSandbox.mock.calls.length;
   await act(async () => accept());
-  expect(screen.getByText('Pause request accepted.')).toBeVisible();
-  expect(screen.getByText('Waiting for the Sandbox to pause.')).not.toBeVisible();
+  expect(screen.getByRole('list', { name: 'Current notifications' })).toHaveTextContent(
+    'Pause request accepted.',
+  );
+  expect(screen.queryByText('Waiting for the Sandbox to pause.')).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Pause' })).toBeDisabled();
-  expect(screen.queryByText('Sandbox paused.')).not.toBeInTheDocument();
+  expect(
+    within(screen.getByRole('region', { name: 'Notifications' })).queryByText('Sandbox paused.'),
+  ).not.toBeInTheDocument();
   expect(readSandbox.mock.calls.length).toBeGreaterThan(reads);
-  await actor.click(screen.getByText('Operation progress'));
-  expect(screen.getByText('Waiting for the Sandbox to pause.')).toBeVisible();
-  expect(screen.getByRole('button', { name: 'View Sandbox progress' })).toBeVisible();
+  await actor.click(screen.getByText('Progress and history'));
+  expect(screen.getByText('Progress and history').closest('details')).toHaveAttribute('open');
   expect(pauseSandbox).toHaveBeenCalledTimes(1);
 });
 
@@ -122,7 +129,6 @@ it('keeps composer settings available while Environment and tree navigation rema
   await waitFor(() => expect(screen.getByRole('textbox', { name: 'Message' })).toHaveFocus());
   expect(screen.getByText('The repository is ready.')).toBeInTheDocument();
   const composer = within(screen.getByRole('form', { name: 'Message Agent' }));
-  await actor.click(await composer.findByRole('button', { name: /^Agent settings:/ }));
   expect(
     await composer.findByRole('button', { name: /^Model and reasoning effort/ }),
   ).toHaveTextContent('gpt-6 High');
@@ -174,10 +180,14 @@ it.each(['network', 'idempotency_in_flight', 'idempotency_recovery_required'])(
           onNavigate={vi.fn()}
           onSignOut={vi.fn()}
         />
+        <ToastRegion />
       </CmaClientProvider>,
     );
     await actor.click(await screen.findByRole('button', { name: 'Pause' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Connection lost');
+    expect(await screen.findByRole('list', { name: 'Current notifications' })).toHaveTextContent(
+      'We couldn’t confirm the pause request. Check Sandbox status before trying again.',
+    );
+    expect(screen.getByRole('button', { name: 'View Sandbox progress' })).toBeVisible();
     await actor.click(screen.getByRole('button', { name: 'Pause' }));
     await waitFor(() => expect(pauseSandbox).toHaveBeenCalledTimes(2));
     const first = pauseSandbox.mock.calls[0]!;

@@ -256,6 +256,7 @@ export function TreeRow({
                   className="tree-row__menu"
                   aria-label={`${action.label} ${actionTarget}`}
                   title={action.reason ?? action.label}
+                  tabIndex={collection ? -1 : undefined}
                   disabled={action.disabled}
                   onKeyDown={(event) => {
                     if (event.key === 'Enter' || event.key === ' ') event.stopPropagation();

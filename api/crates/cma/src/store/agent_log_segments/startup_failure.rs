@@ -36,9 +36,14 @@ use tokio::time::{timeout_at, Instant};
 mod claim;
 mod lineage;
 mod notice;
+mod parent;
 pub(in crate::store) use lineage::reject_lineage;
 pub(crate) use notice::startup_revision_filter;
 pub(in crate::store) use notice::{matches_startup_record, record_startup_sign_in_complete};
+#[cfg(test)]
+pub(crate) use parent::bootstrap_failure;
+pub(in crate::store) use parent::fail_bootstrap;
+pub(in crate::store) use worktree_refusal::hydrate_purged_first_message;
 mod projection;
 mod reconcile;
 mod reservation;

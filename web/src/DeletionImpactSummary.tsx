@@ -1,7 +1,9 @@
+import { deletionDisplayName } from './deletionDisplayName';
+import { targetId } from './useDeletionNoticeReconciliation';
 import { useEffect, useState } from 'react';
 import type { CmaWebClient } from './api/client';
 import type { WorkspaceDetail, WorkspaceSummary } from './api/types';
-import type { DeleteAction, DeletionObservation } from './deletion';
+import { deletionTarget, type DeleteAction, type DeletionObservation } from './deletion';
 import { usePresenceExiting } from './ui/Presence';
 import { statusLabel } from './vocabulary/status';
 import { agentVisual } from './brand/agentVisual';
@@ -87,7 +89,9 @@ function ImpactPreview({ client, viewerId, action, observation, available }: Imp
   }, [client, identity, available, action]);
   const current =
     available && impact?.identity === identity && impact.client === client ? impact : undefined;
-  const name = observation?.name;
+  const name = observation
+    ? deletionDisplayName(observation.name, targetId(action), deletionTarget(action))
+    : undefined;
   const agents =
     current?.details
       .flatMap((workspace) =>
@@ -128,14 +132,14 @@ function ImpactPreview({ client, viewerId, action, observation, available }: Imp
             {agents.map((agent) => (
               <span className="deletion-impact__row" role="listitem" key={agent.id}>
                 <AgentMascot visual={agentVisual({ status: agent.status })} size={16} decorative />
-                <strong>{taskTitle(agent)}</strong>
+                <strong>{deletionDisplayName(taskTitle(agent), agent.id, 'Agent')}</strong>
                 <span>Agent · {statusLabel(agent.status)}</span>
               </span>
             ))}
             {current?.workspaces.map((workspace) => (
               <span className="deletion-impact__row" role="listitem" key={workspace.id}>
                 <IconFolderClose16 />
-                <strong>{workspace.name || 'Workspace'}</strong>
+                <strong>{deletionDisplayName(workspace.name, workspace.id, 'Workspace')}</strong>
                 <span>Workspace</span>
               </span>
             ))}

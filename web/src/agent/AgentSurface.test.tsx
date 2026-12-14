@@ -230,11 +230,40 @@ it('holds approval and Stop response controls during history hydration', async (
       onNavigate={vi.fn()}
     />,
   );
-  expect(await screen.findByRole('button', { name: /^Agent settings:/ })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: 'Context usage' })).toBeInTheDocument();
   expect(screen.queryByLabelText('Sandbox resources')).not.toBeInTheDocument();
   expect(screen.getByRole('textbox', { name: 'Message' })).toBeEnabled();
   expect(screen.getByRole('button', { name: 'Allow' })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Stop response' })).toBeDisabled();
+});
+
+it('shows the same Stop in the header and active reply until the next turn', () => {
+  const draw = (stopping: boolean) => (
+    <AgentSurface
+      agentId="agt_1"
+      controller={controller(
+        {
+          status: 'ready',
+          detail: { ...AGENT_DETAIL, status: 'working' },
+          workspace: workspaceFixture(),
+          conversation: {
+            ...conversationFromTranscript(AGENT_TRANSCRIPT),
+            activeRunId: stopping ? 'first' : 'next',
+          },
+        },
+        undefined,
+        { stopRequest: stopping ? 'stopping' : undefined },
+      )}
+      onNavigate={vi.fn()}
+    />
+  );
+  const { rerender } = render(draw(true));
+  const banner = within(screen.getByRole('banner'));
+  expect(banner.queryByText('Working')).not.toBeInTheDocument();
+  expect(banner.getByText('Stopping')).toBeVisible();
+  rerender(draw(false));
+  expect(banner.getByText('Working')).toBeVisible();
+  expect(banner.queryByText('Stopping')).not.toBeInTheDocument();
 });
 
 it('holds approvals while saving and distinguishes pending admission from an actual active turn', async () => {
@@ -267,7 +296,7 @@ it('holds approvals while saving and distinguishes pending admission from an act
     savingStartedAt: '2026-09-08T00:00:00Z',
   };
   const { rerender } = render(draw({ inputAvailability }));
-  expect(await screen.findByRole('button', { name: /^Agent settings:/ })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: 'Context usage' })).toBeInTheDocument();
   expect(screen.queryByLabelText('Sandbox resources')).not.toBeInTheDocument();
   const draft = screen.getByRole('textbox', { name: 'Message' });
   fireEvent.change(draft, { target: { value: 'Keep my draft' } });
@@ -317,7 +346,7 @@ it('leaves focus alone while loading, then focuses the composer for a usable Age
     />,
   );
   expect(screen.getByRole('textbox', { name: 'Message' })).toHaveFocus();
-  expect(await screen.findByRole('button', { name: /^Agent settings:/ })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: 'Context usage' })).toBeInTheDocument();
   expect(screen.queryByLabelText('Sandbox resources')).not.toBeInTheDocument();
 });
 
@@ -361,7 +390,7 @@ it('names the full lineage and exposes messages, approvals, tools, reasoning, us
   expect(tool).toHaveTextContent('Duration unavailable');
   expect(screen.queryByText('Check the types.')).not.toBeInTheDocument();
   expect(screen.getByText('Conversation recovery')).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: /^Agent settings:/ })).toHaveAccessibleDescription(
+  expect(screen.getByRole('button', { name: 'Turn token usage' })).toHaveAccessibleDescription(
     /120 input/,
   );
   await actor.click(screen.getByRole('button', { name: 'Allow' }));
@@ -387,7 +416,7 @@ it('removes completed preparation while preserving active and failed preparation
     />
   );
   const { rerender } = render(draw(AGENT_DETAIL));
-  expect(await screen.findByRole('button', { name: /^Agent settings:/ })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: 'Context usage' })).toBeInTheDocument();
   expect(screen.queryByLabelText('Sandbox resources')).not.toBeInTheDocument();
   expect(screen.queryByRole('region', { name: 'Agent preparation' })).not.toBeInTheDocument();
   rerender(

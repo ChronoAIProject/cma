@@ -23,6 +23,14 @@ impl MongoSandboxStore {
         {
             return Ok(false);
         }
+        self.pending_legacy_reuse(&current.id, session).await
+    }
+
+    pub(in crate::store) async fn pending_legacy_reuse(
+        &self,
+        id: &layer2_core::SandboxId,
+        session: &mut ClientSession,
+    ) -> Result<bool, mongodb::error::Error> {
         let rows = majority_collection::<Document>(
             &self.client.database(&self.sandboxes.namespace().db),
             "bridge_allocations",
@@ -32,7 +40,7 @@ impl MongoSandboxStore {
         // interrupted/retired allocation may hold effects needing reconciliation.
         Ok(rows
             .find_one(doc! {
-                "record.placement.target.sandbox_id":current.id.as_str(),
+                "record.placement.target.sandbox_id":id.as_str(),
                 "channel_reuse":{"$exists":true},
                 "channel_reuse.phase":{"$ne":"ready"},
             })

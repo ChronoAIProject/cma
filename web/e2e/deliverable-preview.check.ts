@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
-import { evidence, previewBoundary } from './deliverable-preview-fixtures';
+import { previewBoundary } from './deliverable-preview-fixtures';
 
 for (const width of [1440, 390]) {
   test.describe(`${width}px`, () => {
@@ -8,7 +8,7 @@ for (const width of [1440, 390]) {
     test('preserves conversation, attachment and pending file save through preview and return focus', async ({
       page,
       baseURL,
-    }) => {
+    }, info) => {
       const { boundary, control } = await previewBoundary(page, baseURL!);
       await page.addInitScript(
         (mode) => localStorage.setItem('cma:appearance', mode),
@@ -63,7 +63,7 @@ for (const width of [1440, 390]) {
       expect(await readFile((await (await downloaded).path())!, 'utf8')).toBe(
         'Verified answer file',
       );
-      await page.screenshot({ path: `${evidence}/preview-${width}.png`, fullPage: true });
+      await page.screenshot({ path: info.outputPath('preview.png'), fullPage: true });
       control.releaseSave();
       await expect.poll(() => control.saved).toBe(true);
       if (width === 390) await preview.getByRole('button', { name: 'Close preview' }).tap();
@@ -89,7 +89,7 @@ for (const width of [1440, 390]) {
         true,
       );
       await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
-      await page.screenshot({ path: `${evidence}/file-save-${width}.png`, fullPage: true });
+      await page.screenshot({ path: info.outputPath('file-save.png'), fullPage: true });
       await page.getByRole('button', { name: 'Back to conversation', exact: true }).click();
       await page.getByRole('button', { name: 'Show Agent computer' }).click();
       await expect(page.getByRole('complementary', { name: 'Agent computer' })).toBeVisible();
@@ -112,7 +112,7 @@ for (const width of [1440, 390]) {
     test('isolates unsafe samples, renders a raster, falls back for PDF and clears revoked content', async ({
       page,
       baseURL,
-    }) => {
+    }, info) => {
       const { boundary, control } = await previewBoundary(page, baseURL!);
       await page.goto('/agents/agt_contract');
       if (await page.getByRole('button', { name: 'Back to conversation', exact: true }).isVisible())
@@ -145,7 +145,7 @@ for (const width of [1440, 390]) {
           ).toHaveCount(1);
         }
         expect(await page.evaluate(() => Object.hasOwn(window, 'previewExecuted'))).toBe(false);
-        await page.screenshot({ path: `${evidence}/${name}-${width}.png`, fullPage: true });
+        await page.screenshot({ path: info.outputPath(name + '.png'), fullPage: true });
         await preview.getByRole('button', { name: 'Close preview' }).click();
         await expect(card).toBeFocused();
       }
@@ -156,7 +156,7 @@ for (const width of [1440, 390]) {
       await expect(preview).toHaveCount(0);
       await expect(page.getByRole('textbox', { name: 'Contents of result.txt' })).toHaveCount(0);
       await expect(preview.getByRole('button', { name: 'Download result.txt' })).toHaveCount(0);
-      await page.screenshot({ path: `${evidence}/revoked-${width}.png`, fullPage: true });
+      await page.screenshot({ path: info.outputPath('revoked.png'), fullPage: true });
       expect(boundary.errors).toEqual([]);
       expect(boundary.unexpected).toEqual([]);
     });

@@ -92,6 +92,92 @@ it('retains admitted input when discovery omits it without outcome evidence', ()
   ).toEqual([message('b', true)]);
 });
 
+it.each([false, undefined])(
+  'keeps an acknowledged interrupt in the transcript during handoff (queued=%s)',
+  (queued) => {
+    const next = { ...message('b', queued), source: 'interrupt' as const };
+    const other = { ...row('c'), input: next.content };
+    const control = { ...queue(['b', 'c']), items: [row('b'), other] };
+    for (const state of [active('a'), conversation, active('b')]) {
+      const result = queuePresentation(state, [next], control);
+      expect(result.items).toEqual([other]);
+      expect(result.messages).toEqual([
+        expect.objectContaining({ id: 'b', content: next.content }),
+      ]);
+    }
+  },
+);
+
+it('keeps an interrupt visible if queue discovery beats its receipt', () => {
+  const next: OptimisticMessage = {
+    id: 'local',
+    state: 'sending',
+    content: row('b').input,
+    source: 'interrupt',
+    queued: false,
+    queueBeforeSend: ['older'],
+  };
+  const control = queue(['older', 'b']);
+  for (const state of [active('a'), active('b')]) {
+    const result = queuePresentation(state, [next], control);
+    expect(result.items).toEqual([row('older')]);
+    expect(result.messages).toEqual([next]);
+  }
+  const uncertain = { ...next, state: 'unconfirmed' as const };
+  expect(queuePresentation(active('a'), [uncertain], control).items).toEqual(control.items);
+});
+
+it('keeps status refresh available when a queued message disappears and its read fails', () => {
+  const outcomes = [{ ...row('b'), kind: 'unknown' as const, terminal: false }];
+  const result = queuePresentation(active('a'), [message('b', true)], { ...queue([]), outcomes });
+  expect(result.outcomes).toEqual(outcomes);
+  expect(result.messages).toEqual([]);
+});
+
+it.each(['unknown', 'waiting', 'starting', 'running', 'completed'] as const)(
+  'preserves an accepted queue entry when %s cannot replace its original text',
+  (kind) => {
+    const next = message('b', true);
+    const result = queuePresentation(active('a'), [next], {
+      ...queue([]),
+      outcomes: [
+        {
+          ...row('b'),
+          input: kind === 'unknown' ? undefined : next.content,
+          kind,
+          terminal: kind === 'completed',
+        },
+      ],
+    });
+    expect(result.messages).toEqual([next]);
+    expect(result.outcomes).toEqual([]);
+  },
+);
+
+it.each(['unknown', 'waiting', 'starting', 'running', 'completed'] as const)(
+  'keeps an accepted message while its command is %s and the durable frame has not arrived',
+  (kind) => {
+    const next = { ...message('b'), source: 'interrupt' as const };
+    const result = queuePresentation(active('a'), [next], {
+      ...queue([]),
+      outcomes: [{ ...row('b'), kind, terminal: kind === 'completed' }],
+    });
+    expect(result.messages).toEqual([next]);
+    expect(result.outcomes).toEqual([]);
+  },
+);
+
+it.each(['review', 'uncertain', 'failed'] as const)(
+  'shows a %s outcome for an accepted interruption that needs attention',
+  (kind) => {
+    const next = { ...message('b'), source: 'interrupt' as const };
+    const outcomes = [{ ...row('b'), kind, terminal: kind === 'failed' }];
+    const result = queuePresentation(active('a'), [next], { ...queue([]), outcomes });
+    expect(result.messages).toEqual([]);
+    expect(result.outcomes).toEqual(outcomes);
+  },
+);
+
 it('does not hide uncertain queue mutations behind an active input', () => {
   const control = queue(['b']);
   const recovery = { ...control, items: [{ ...row('b'), needsRecovery: true }] };

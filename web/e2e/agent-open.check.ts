@@ -259,10 +259,14 @@ test('LOCAL first text Send waits for its action check and the server receipt', 
       body: { input: message, stream: true },
     });
     expect(fixture.writes[0]?.key).toBeTruthy();
-    await expect(page.getByText('Sending…', { exact: true })).toBeVisible();
-    await expect(page.getByText('Sent', { exact: true })).toHaveCount(0);
+    const delivery = page
+      .getByRole('article')
+      .filter({ has: page.getByText(message, { exact: true }) })
+      .locator('.message__delivery');
+    await expect(delivery).toBeVisible();
+    await expect(delivery).toHaveText('Sending…');
     fixture.acceptInput();
-    await expect(page.getByText('Sent', { exact: true })).toHaveCount(1);
+    await expect(delivery).toHaveText('Sent');
     await expect(draft).toHaveValue('');
     expect(fixture.writes).toHaveLength(1);
     expect(fixture.boundary.writes).toEqual([]);

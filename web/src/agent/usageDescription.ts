@@ -17,18 +17,25 @@ export function contextFraction(usage: AgentUsage | undefined): number | undefin
   return Math.min(1, Math.max(0, usage.contextUsed / limit));
 }
 
-function tokenSplit({
+export function reportedCachedInput({
   inputTokens,
   cachedInputTokens,
-  outputTokens,
-}: Pick<AgentUsage, 'inputTokens' | 'cachedInputTokens' | 'outputTokens'>) {
+}: Pick<AgentUsage, 'inputTokens' | 'cachedInputTokens'>) {
+  return cachedInputTokens !== undefined &&
+    Number.isSafeInteger(cachedInputTokens) &&
+    cachedInputTokens >= 0 &&
+    cachedInputTokens <= inputTokens
+    ? cachedInputTokens
+    : undefined;
+}
+
+function tokenSplit(
+  tokens: Pick<AgentUsage, 'inputTokens' | 'cachedInputTokens' | 'outputTokens'>,
+) {
+  const { inputTokens, outputTokens } = tokens;
+  const cachedInputTokens = reportedCachedInput(tokens);
   const output = `${format.format(outputTokens)} output`;
-  if (
-    cachedInputTokens === undefined ||
-    !Number.isSafeInteger(cachedInputTokens) ||
-    cachedInputTokens < 0 ||
-    cachedInputTokens > inputTokens
-  ) {
+  if (cachedInputTokens === undefined) {
     return `${format.format(inputTokens)} input · ${output} · Cache split unknown`;
   }
   const uncached = inputTokens - cachedInputTokens;
@@ -48,16 +55,5 @@ export function usageSummary(usage?: AgentUsage) {
     context,
     total: format.format(usage.inputTokens + usage.outputTokens),
     split: tokenSplit(usage),
-    turn: usage.currentTurn && tokenSplit(usage.currentTurn),
   };
-}
-
-export function usageDescriptionLines(usage?: AgentUsage): readonly string[] {
-  const { context, total, split, turn } = usageSummary(usage);
-  return [
-    `Context: ${context}. ${usageDefinitions.context}`,
-    `Total tokens: ${total}${split === undefined ? '' : ` (${split})`}. ${usageDefinitions.total}`,
-    turn === undefined ? '' : `This turn: ${turn}. ${usageDefinitions.turn}`,
-    usageDefinitions.billing,
-  ].filter(Boolean);
 }

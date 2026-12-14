@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { Composer } from './Composer';
 
@@ -9,6 +10,41 @@ const props = () => ({
   inputAvailability: { allowed: true },
   onSend: vi.fn(),
   onStop: vi.fn(),
+});
+
+it('lets the owner type a draft immediately after clicking Stop', async () => {
+  const user = userEvent.setup();
+  const current = props();
+  let acknowledge!: () => void;
+  const onStop = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        acknowledge = resolve;
+      }),
+  );
+  render(
+    <>
+      <Composer {...current} queueWhileRunning onStop={onStop} />
+      <button>Other control</button>
+    </>,
+  );
+
+  await user.click(screen.getByRole('button', { name: /Stop.*response/ }));
+  const field = screen.getByRole('textbox', { name: 'Message' });
+  expect(field).toHaveFocus();
+  await user.keyboard('Next question');
+  expect(field).toHaveValue('Next question');
+  expect(screen.queryByRole('button', { name: 'Send message' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Queue message' })).toBeVisible();
+  expect(onStop).toHaveBeenCalledOnce();
+  expect(current.onSend).not.toHaveBeenCalled();
+
+  const other = screen.getByRole('button', { name: 'Other control' });
+  await user.click(other);
+  await act(async () => acknowledge());
+  expect(other).toHaveFocus();
+  expect(field).toHaveValue('Next question');
+  expect(current.onSend).not.toHaveBeenCalled();
 });
 
 it.each([{ controlsUnavailable: true }, { busy: true }, { stopping: true }])(
@@ -61,8 +97,11 @@ it('advertises Escape only in the message field and yields to commands and IME',
   act(() => screen.getByRole('button', { name: 'Desktop' }).focus());
   expect(screen.queryByText('Esc to stop')).not.toBeInTheDocument();
   const scope = screen.getByText('Running Sandbox commands may continue.');
-  expect(scope).toBeVisible();
-  expect(scope).not.toHaveClass('sr-only');
+  expect(scope).toHaveClass('sr-only');
+  expect(screen.getByRole('button', { name: 'Stop response' })).toHaveAttribute(
+    'title',
+    'Stop response. Running Sandbox commands may continue.',
+  );
   expect(screen.getByRole('button', { name: 'Stop response' })).toHaveAccessibleDescription(
     'Running Sandbox commands may continue.',
   );

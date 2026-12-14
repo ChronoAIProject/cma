@@ -220,6 +220,11 @@ class PolicyTests(unittest.TestCase):
                 self.assertTrue(result['web'] and result['repo'])
                 self.assertFalse(result['am'] or result['eg'])
 
+    def test_required_web_workflow_selects_web_without_rust_tracks(self):
+        result = select(['.github/workflows/ci-web-required.yml'], self.graph)
+        self.assertTrue(result['web'] and result['repo'])
+        self.assertFalse(result['am'] or result['eg'])
+
     def test_shared_screenshot_fixture_keeps_rust_coverage(self):
         result = select(['api/crates/layer1-public/tests/fixtures/public-contract/agents.json'], self.graph)
         self.assertTrue(result['web'] and result['am'] and result['eg'])

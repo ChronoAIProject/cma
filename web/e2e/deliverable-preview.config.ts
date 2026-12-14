@@ -1,4 +1,7 @@
 import { defineConfig } from '@playwright/test';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 export default defineConfig({
   testDir: '.',
@@ -8,7 +11,7 @@ export default defineConfig({
   forbidOnly: true,
   timeout: 45_000,
   reporter: 'list',
-  outputDir: '/Users/liuyitian/code/cma-ui-worktrees/evidence/ticket-08/playwright',
+  outputDir: mkdtempSync(join(tmpdir(), 'cma-deliverable-preview-')),
   use: {
     baseURL: process.env.CMA_PREVIEW_URL,
     serviceWorkers: 'block',

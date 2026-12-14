@@ -63,7 +63,7 @@ export function settingsFailure(error: unknown, reading = false): SettingsFailur
     return {
       kind: 'retry',
       retryAfterMs,
-      message: 'The update outcome is unconfirmed. Retry the same request to check it.',
+      message: 'Settings not confirmed.',
     };
   if (!reading && error instanceof ApiError && status === 409) {
     const message = recordedConflictMessage(error);
@@ -85,27 +85,14 @@ export function settingsFailure(error: unknown, reading = false): SettingsFailur
     return {
       kind: 'retry',
       retryAfterMs: retryAfterMs || readRetryDelay(error, 1),
-      message:
-        'Too many requests. Your changes are kept. Retry the same request when the wait ends.',
-    };
-  if (
-    !reading &&
-    status === 503 &&
-    error instanceof ApiError &&
-    error.code === 'agent_owner_unavailable'
-  )
-    return {
-      kind: 'retry',
-      retryAfterMs,
-      message:
-        'Agent Manager could not confirm the update with the server responsible for this Agent. Your changes are kept. Retry the same request when the connection recovers.',
+      message: 'Your changes are kept. Please wait a moment before retrying.',
     };
   return {
     kind: 'retry',
     retryAfterMs,
     message: reading
       ? 'Current settings could not be read. Your changes are kept. Refresh to try again.'
-      : 'The update outcome is unconfirmed. Retry the same request to check it.',
+      : 'Settings not confirmed.',
   };
 }
 

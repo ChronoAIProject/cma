@@ -227,7 +227,14 @@ impl HomeVolumeStore for PersistentHomeVolumes {
         request: &HomeVolumeRequest,
         operation_id: &str,
     ) -> Result<crate::HomeProvisionReceipt> {
-        self.prepare_original(request, operation_id).await
+        self.plan_claim(request, Some(operation_id), true)
+            .await?
+            .finish()
+            .await?
+            .1
+            .ok_or_else(|| {
+                AdapterError::Unavailable("missing original Home acknowledgement".into())
+            })
     }
 
     fn allocation_scope(&self) -> Option<HomeVolumeScope> {
@@ -272,31 +279,20 @@ impl HomeVolumeStore for PersistentHomeVolumes {
     }
 
     async fn prepare(&self, request: &HomeVolumeRequest) -> Result<HomeVolumeReceipt> {
-        self.validate_request_scope(request)?;
-        self.verify_template(&request.policy).await?;
-        let claim = match self.read(request).await? {
-            Some(claim) => claim,
-            None => {
-                let desired = identity::desired_claim(&self.namespace, &self.controller, request)?;
-                match self.claims.create(&PostParams::default(), &desired).await {
-                    Ok(claim) => claim,
-                    Err(error) => {
-                        // Creation can commit before its response is lost. A matching
-                        // physical row resolves that ambiguity without allocating again.
-                        match self.read(request).await? {
-                            Some(claim) => claim,
-                            None => return Err(failure("allocate durable home", error)),
-                        }
-                    }
-                }
-            }
-        };
-        if claim.metadata.deletion_timestamp.is_some() {
-            return Err(AdapterError::Unavailable(
-                "durable home is being released".into(),
-            ));
-        }
-        self.receipt(request, &claim)
+        Ok(self
+            .plan_claim(request, None, false)
+            .await?
+            .finish()
+            .await?
+            .0)
+    }
+
+    async fn plan_dispatch<'a>(
+        &'a self,
+        request: &'a HomeVolumeRequest,
+        operation: &'a str,
+    ) -> Result<crate::HomePreparation<'a>> {
+        self.plan_claim(request, Some(operation), false).await
     }
 
     async fn verify(&self, attachment: &HomeVolumeAttachment) -> Result<()> {
