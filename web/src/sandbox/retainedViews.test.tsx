@@ -1,4 +1,5 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { ApiError, createClient } from '@cma/client';
 import { CmaClientProvider } from '../api/context';
@@ -11,19 +12,22 @@ import { SandboxAccessPage } from '../resources/SandboxAccessPage';
 import { SandboxPage } from './SandboxPage';
 import { Console } from '../Console';
 import type { AppRoute } from '../routing/routes';
-import type { User } from '../auth/types';
+import type { AuthProvider, AuthState, User } from '../auth/types';
 import { AuthContextProvider } from '../auth/context';
+import { QueryIdentityProvider, ReadRuntimeProvider } from '../data/QueryIdentityProvider';
+import { bindAuthRuntime, createReadRuntime } from '../data/readRuntime';
+import type { SandboxDetail } from '../api/types';
+import { deferred } from '../data/testing/deferred.test-support';
 
-function deferred<Value>() {
-  let resolve!: (value: Value) => void;
-  let reject!: (reason: unknown) => void;
-  const promise = new Promise<Value>((done, fail) => {
-    resolve = done;
-    reject = fail;
-  });
-  return { promise, resolve, reject };
-}
 const sandbox = { ...sandboxFixture(), owner: 'owner' };
+const confirmedRuntime = {
+  state: 'up_to_date',
+  currentVersion: 'fixture/runtime:current',
+  latestVersion: 'fixture/runtime:current',
+  updateAvailable: false,
+  canUpdate: false,
+  preservesHome: true,
+} satisfies SandboxDetail['runtimeUpdate'];
 const permissions = {
   createWorkspace: true,
   createAgent: true,
@@ -36,6 +40,7 @@ const permissions = {
 };
 function fixture() {
   let detailStatus = 200;
+  let ownerDetail: SandboxDetail = sandbox;
   const grant = {
     capabilities: ['view_details'],
     owner: { kind: 'person' as const, is_current_person: true },
@@ -62,6 +67,7 @@ function fixture() {
           ...WIRE_SANDBOX_DETAIL,
           ...(shared.value ? { access: 'shared', name: 'Shared Sandbox', workspaces: [] } : {}),
           id: 'sbx_1',
+          revision: ownerDetail.revision,
           workspaces: (shared.value ? [] : WIRE_SANDBOX_DETAIL.workspaces).map((workspace) => ({
             ...workspace,
             sandbox_id: 'sbx_1',
@@ -71,7 +77,7 @@ function fixture() {
       throw new Error(`Unexpected path ${path}`);
     },
   });
-  const readSandbox = vi.fn(async () => sandbox);
+  const readSandbox = vi.fn(async () => ownerDetail);
   const client = agentClient({ resourceViews: sdk, readSandbox });
   const draw = (
     show: boolean,
@@ -87,12 +93,13 @@ function fixture() {
             client={activeClient.resourceViews}
             id={id}
             onNavigate={vi.fn()}
-            personal={(accessUncertain) => (
+            personal={(accessUncertain, accessRetry) => (
               <SandboxPage
                 client={activeClient}
                 sandboxId={id}
                 viewerId={owner}
                 accessUncertain={accessUncertain}
+                accessRetry={accessRetry}
                 revision={0}
                 permissions={permissions}
                 busy={false}
@@ -139,8 +146,128 @@ function fixture() {
     failDetail: (status: number) => {
       detailStatus = status;
     },
+    setOwnerDetail: (detail: SandboxDetail) => {
+      ownerDetail = detail;
+    },
   };
 }
+
+it.each(['restore', 'tab away', 'navigate', 'deny'] as const)(
+  'preserves only eligible Machine disclosure intent during held account renewal (%s)',
+  async (outcome) => {
+    const f = fixture();
+    const actor = userEvent.setup();
+    const detail: SandboxDetail = {
+      ...sandbox,
+      status: 'reviving',
+      runtimeUpdate: { ...confirmedRuntime, currentVersion: null },
+    };
+    f.setOwnerDetail(detail);
+    const identity: AuthState = {
+      status: 'authenticated',
+      user: { id: 'owner', handle: 'Owner', visitor: false, capabilities: [] },
+    };
+    const renewal = deferred<AuthState>();
+    const current = vi.fn<AuthProvider['current']>().mockResolvedValueOnce(identity);
+    current.mockReturnValueOnce(renewal.promise).mockResolvedValue(identity);
+    const provider = { current, signIn: vi.fn(), signOut: vi.fn() };
+    const runtime = createReadRuntime();
+    bindAuthRuntime(provider, runtime);
+    const draw = (show: boolean) => (
+      <ReadRuntimeProvider runtime={runtime}>
+        <AuthContextProvider provider={provider}>
+          <QueryIdentityProvider epoch={1}>
+            <button type="button">Other control</button>
+            {f.draw(show)}
+          </QueryIdentityProvider>
+        </AuthContextProvider>
+      </ReadRuntimeProvider>
+    );
+    const path = window.location.href;
+    window.history.replaceState(null, '', '/sandboxes/sbx_1?tab=machine');
+    try {
+      const view = render(draw(true));
+      const summary = await screen.findByText('Technical details', { selector: 'summary' });
+      act(() => {
+        summary.focus();
+        fireEvent.click(summary);
+      });
+      expect(summary.closest('details')).toHaveAttribute('open');
+      expect(summary).toHaveFocus();
+      if (outcome === 'tab away') {
+        await actor.tab();
+        expect(summary).not.toHaveFocus();
+      }
+
+      const updated = { ...detail, revision: detail.revision + 1 };
+      f.setOwnerDetail(updated);
+      if (outcome === 'deny') f.failDetail(403);
+      await act(async () => fireEvent.focus(window));
+      await waitFor(() => expect(current).toHaveBeenCalledTimes(2));
+      expect(summary.isConnected).toBe(false);
+      expect(screen.queryByRole('heading', { name: 'Atlas' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('region', { name: 'Runtime' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Pause' })).not.toBeInTheDocument();
+      expect(document.title).not.toContain('Atlas');
+
+      if (outcome === 'navigate') view.rerender(draw(false));
+      await act(async () => renewal.resolve(identity));
+      if (outcome === 'deny') {
+        await screen.findByRole('heading', { name: 'Sandbox unavailable' });
+        expect(screen.queryByRole('region', { name: 'Runtime' })).not.toBeInTheDocument();
+        expect(summary.isConnected).toBe(false);
+        return;
+      }
+      if (outcome === 'navigate') {
+        expect(screen.queryByRole('region', { name: 'Runtime' })).not.toBeInTheDocument();
+        view.rerender(draw(true));
+      }
+      const next = await screen.findByText('Technical details', { selector: 'summary' });
+      await expect(f.readSandbox.mock.results.at(-1)?.value).resolves.toEqual(updated);
+      if (outcome === 'restore') {
+        expect(next).toHaveFocus();
+        expect(next.closest('details')).toHaveAttribute('open');
+      } else {
+        expect(next).not.toHaveFocus();
+        expect(next.closest('details')).not.toHaveAttribute('open');
+      }
+      expect(screen.getAllByText('Runtime version unconfirmed')).toHaveLength(1);
+    } finally {
+      window.history.replaceState(null, '', path);
+    }
+  },
+);
+
+it('rechecks the owner lifecycle when fresh access sees a newer revision with the Machine tab open', async () => {
+  vi.useFakeTimers();
+  const previousLocation = window.location.href;
+  window.history.replaceState(null, '', '/sandboxes/sbx_1?tab=machine');
+  try {
+    const f = fixture();
+    f.setOwnerDetail({ ...sandbox, runtimeUpdate: confirmedRuntime });
+    render(f.authenticated());
+    await act(async () => {});
+    const summary = screen.getByText('Technical details', { selector: 'summary' });
+    act(() => {
+      summary.focus();
+      fireEvent.click(summary);
+    });
+    expect(screen.getByText('Runtime up to date')).toBeVisible();
+    f.setOwnerDetail({
+      ...sandbox,
+      revision: sandbox.revision + 1,
+      runtimeUpdate: { ...confirmedRuntime, currentVersion: null },
+    });
+    await act(() => vi.advanceTimersByTimeAsync(55_001));
+    expect(screen.getByText('Runtime version unconfirmed')).toBeVisible();
+    expect(screen.getByText('Technical details', { selector: 'summary' })).toBe(summary);
+    expect(summary.closest('details')).toHaveAttribute('open');
+    expect(summary).toHaveFocus();
+  } finally {
+    window.history.replaceState(null, '', previousLocation);
+    vi.useRealTimers();
+  }
+});
 
 it.each([401, 403, 404, 410])(
   'withdraws visible owner details on detail HTTP %s despite a current owner proof',
@@ -173,6 +300,7 @@ it('retains owner details under the independent proof and withdraws them when it
     await act(() => vi.advanceTimersByTimeAsync(60_001));
     expect(screen.getByRole('heading', { name: 'Atlas' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Pause' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Retry environment check' })).toBeEnabled();
     f.access.mockRejectedValue(new TypeError('network unavailable'));
     await act(() => vi.advanceTimersByTimeAsync(55_000));
     expect(screen.queryByRole('heading', { name: 'Atlas' })).not.toBeInTheDocument();

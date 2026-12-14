@@ -153,7 +153,14 @@ for (const width of [390, 1600]) {
           runtime_update: isConfirmed ? confirmed : unknown,
         };
         const read = boundary.waitForReadBody(page, new URL(`/api/v1${path}`, baseURL));
-        await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+        for (const hidden of [true, false])
+          await page.evaluate((hidden) => {
+            Object.defineProperties(document, {
+              hidden: { configurable: true, value: hidden },
+              visibilityState: { configurable: true, value: hidden ? 'hidden' : 'visible' },
+            });
+            document.dispatchEvent(new Event('visibilitychange'));
+          }, hidden);
         expect(await read).toMatchObject({ revision: boundary.sandbox.revision });
       };
 

@@ -1,5 +1,6 @@
 import { AgentMascot } from './brand/AgentMascot';
 import { Button } from './ui/Button';
+import { Alert } from './ui/Alert';
 import { IconNewChatOutline16 } from './ui/icons';
 import { TriggerPublisherPage } from './ConsolePages';
 import type { ConsoleProps } from './ConsoleTypes';
@@ -73,41 +74,35 @@ function useConsoleErrorToast(
   }, [viewerId, authEpoch, route, kind, failure, message]);
 }
 
-export function useConsoleFeedback({
-  viewerId,
-  authEpoch,
-  route,
-  error,
-  fileDownload,
-  active,
-}: {
-  viewerId: string;
-  authEpoch: number;
-  route: AppRoute;
-  error: string | undefined;
-  fileDownload: ReturnType<typeof useConsoleAgentAccess>['fileDownload'];
-  active: boolean;
-}) {
+export function useConsoleFeedback(
+  { viewerId, authEpoch, route }: { viewerId: string; authEpoch: number; route: AppRoute },
+  error: string | undefined,
+) {
   const resource = routePath(route);
   const actionMessage =
     error === historyExportFailed || error === historyExportTimedOut
       ? error
       : 'We couldn’t confirm your request. Check its status before trying again.';
-  useConsoleErrorToast(
-    viewerId,
-    authEpoch,
-    resource,
-    'action',
-    active ? error : undefined,
-    actionMessage,
-  );
-  useConsoleErrorToast(
-    viewerId,
-    authEpoch,
-    resource,
-    'download',
-    active ? fileDownload.message : undefined,
-    'The file could not be downloaded. Try again from Files.',
+  useConsoleErrorToast(viewerId, authEpoch, resource, 'action', error, actionMessage);
+}
+
+export function ConsoleDownloadInterruption({
+  notice,
+}: {
+  readonly notice: ReturnType<typeof useConsoleAgentAccess>['fileDownload']['notice'];
+}) {
+  if (!notice) return null;
+  return (
+    <Alert
+      tone="error"
+      actions={
+        <Button size="sm" onClick={notice.dismiss}>
+          Dismiss
+        </Button>
+      }
+    >
+      Download was interrupted. Try downloading the file again.
+    </Alert>
   );
 }
 

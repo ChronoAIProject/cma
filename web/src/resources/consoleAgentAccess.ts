@@ -7,6 +7,9 @@ import { useIdentityUncertain } from '../auth/context';
 import { clearOwnerDrafts } from '../agent/draftStorage';
 import { observedAccess } from '../auth/accessPolicy';
 import { parseRoute, type AppRouter } from '../routing/routes';
+import { useQuerySession } from '../data/queryIdentity';
+import { usePageFocused } from '../data/pageFocus';
+import { useFileDownloadNotice } from './useFileDownloadNotice';
 
 /** Keep personal routing and retained origin data inside the same access boundary. */
 export function useConsoleAgentAccess(
@@ -44,36 +47,19 @@ export function useConsoleAgentAccess(
     () => ({ authority, agentId, viewerId }),
     [authority, agentId, viewerId],
   );
-  const [downloadNotice, setDownloadNotice] = useState<{
-    scope: typeof downloadScope;
-    attempt?: object;
-    message?: string;
-  }>({ scope: downloadScope });
-  if (downloadNotice.scope !== downloadScope) setDownloadNotice({ scope: downloadScope });
-  const beginDownload = useCallback(() => {
-    const attempt = {};
-    setDownloadNotice((current) =>
-      current.scope === downloadScope ? { scope: downloadScope, attempt } : current,
-    );
-    return (message: string) => {
-      setDownloadNotice((current) =>
-        current.scope === downloadScope && current.attempt === attempt
-          ? { scope: downloadScope, message }
-          : current,
-      );
-    };
-  }, [downloadScope]);
+  const session = useQuerySession();
+  const pageFocused = usePageFocused();
+  const accessLost =
+    (agentAccess.state.status === 'error' && !agentAccess.state.transient) ||
+    (agentAccess.state.status === 'ready' &&
+      (agentAccess.state.value.detail.access !== 'shared' ||
+        agentAccess.state.value.access?.capabilities.includes('view_files') !== true));
+  const { notice, beginDownload, clear } = useFileDownloadNotice(downloadScope, accessLost);
   const reload = agentAccess.reload;
-  const onFileAccessChanged = useCallback(
-    (message?: string) => {
-      if (message)
-        setDownloadNotice((current) =>
-          current.scope === downloadScope ? { scope: downloadScope, message } : current,
-        );
-      reload();
-    },
-    [downloadScope, reload],
-  );
+  const onFileAccessChanged = useCallback(() => {
+    clear();
+    reload();
+  }, [clear, reload]);
   // A returning personal view already owns a transport. Its reopen path checks
   // identity itself; preparing another selection would add competing reads.
   const [opening, setOpening] = useState({
@@ -114,12 +100,17 @@ export function useConsoleAgentAccess(
     agentAccess.personalLineage,
     authEpoch,
   );
+  const showDownloadNotice =
+    visible &&
+    pageFocused &&
+    session.ready &&
+    session.signal !== undefined &&
+    !session.signal.aborted &&
+    session.subject === viewerId &&
+    session.epoch === authEpoch &&
+    (shared !== undefined || (agentAccess.state.status === 'error' && agentAccess.state.transient));
   const fileDownload = {
-    message: downloadNotice.scope === downloadScope ? downloadNotice.message : undefined,
-    dismiss: () =>
-      setDownloadNotice((current) =>
-        current === downloadNotice ? { scope: downloadScope } : current,
-      ),
+    notice: showDownloadNotice ? notice : undefined,
     sidePanel: { beginFileDownload: beginDownload, onAccessChanged: onFileAccessChanged },
   };
   return {
