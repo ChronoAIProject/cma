@@ -5,6 +5,10 @@ function headerClass(name: string) {
   return `${name} ${styles[name]}`;
 }
 
+export function PageHeaderChip({ children }: { readonly children: ReactNode }) {
+  return <span className={styles['page-header__chip']}>{children}</span>;
+}
+
 /** One step of the breadcrumb. Without an href it is plain text. */
 export interface Crumb {
   readonly label: string;
