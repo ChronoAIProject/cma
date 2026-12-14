@@ -78,6 +78,19 @@ async function show(failure?: Error) {
   };
 }
 
+it('shows only the list alert after explicit Refresh fails', async () => {
+  vi.useFakeTimers();
+  const { personal, personalRequests, failWith } = await show();
+  expect(personal.getByRole('link', { name: 'First page' })).toBeVisible();
+  failWith(new ApiError(503, 'Fixture read unavailable'));
+  fireEvent.click(personal.getByRole('button', { name: 'Refresh' }));
+  await tick(0);
+  expect(personalRequests()).toHaveLength(2);
+  expect(personal.getByRole('alert')).toBeVisible();
+  expect(personal.queryByText('Agent access could not be checked. Try again later.')).toBeNull();
+  expect(personal.queryByText('Agent inventory refreshed.')).toBeNull();
+});
+
 it.each([
   ['HTTP 503', new ApiError(503, 'Unavailable')],
   ['transport error', new TransportError('Disconnected')],

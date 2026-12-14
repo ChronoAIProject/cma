@@ -174,12 +174,12 @@ export function useAgentInventoryList(
     const generation = view.context.scope.snapshot();
     setFeedback({ view, message: 'Loading Agents' });
     const run = async () => {
-      let message = 'Agent inventory refreshed.';
+      let message = '';
       let retryLater = false;
       try {
         const page = await refreshFresh(signal);
-        if (!page) retryLater = true;
-        else if (!signal.aborted && visible()) {
+        if (page && !signal.aborted && visible()) {
+          message = 'Agent inventory refreshed.';
           const candidates = page.items.slice(0, 50).filter(({ agent_id }) => {
             const refused = view.context.scope.current(['agent', agent_id]);
             return refused?.withdrawn && refused.generation <= generation;
@@ -200,8 +200,8 @@ export function useAgentInventoryList(
           retryLater = deadline.aborted || outcomes.includes('retry');
         }
       } catch (error) {
-        if (!signal.aborted && classifyReadFailure(error) !== 'cancelled') retryLater = true;
-        else message = '';
+        if (message && !signal.aborted && classifyReadFailure(error) !== 'cancelled')
+          retryLater = true;
       } finally {
         visibility.disconnect();
         if (operation.current === controller) {
