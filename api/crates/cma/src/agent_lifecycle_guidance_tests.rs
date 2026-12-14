@@ -14,6 +14,7 @@ fn owner_edits_preserve_exact_managed_revision_and_owner_whitespace() {
         managed_v6(),
         managed_v7(),
         managed_v8(),
+        managed_v9(),
     ] {
         let owner = "  Keep citations.\n\nDo not change my formatting.\n";
         let original = compose_managed(Some(managed), owner);
