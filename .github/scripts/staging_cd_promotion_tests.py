@@ -4,7 +4,7 @@ import json
 import unittest
 from unittest.mock import Mock, patch
 
-from staging_cd_allocate import allocate_queue
+from staging_cd_allocate import allocate_queue, failed_publications
 from staging_cd_common import Refusal
 from staging_cd_promotion import (
     PAGE_SIZE, PREFIX, PROTECTED_WEB_JOB, WEB_OBSERVER_JOB, available_proofs, inventory, proof, push_scope, snapshot,
@@ -45,7 +45,8 @@ class PromotionTests(unittest.TestCase):
         self.api_rows[f"actions/runs/{run_id}/attempts/1"] = run
         return job, run
 
-    def plan(self, *, source=SECOND, event=THIRD, receipt=None, entries=None, pending=(), read_tags=None):
+    def plan(self, *, source=SECOND, event=THIRD, receipt=None, entries=None, pending=(), read_tags=None,
+             attempt=1, owner=None):
         api, store = Mock(), Mock()
         api.history.return_value = DevelopHistory(THIRD, [THIRD, SECOND, FIRST])
         api.tags.return_value = [fixture_tag(receipt or self.receipt)]
@@ -56,11 +57,74 @@ class PromotionTests(unittest.TestCase):
         queue = {"head": THIRD, "event_source": event, "changes": [
             {"source": source, "tree": self.receipt["identity"]["tree"], "deployables": ["cma-web"]}]
             if entries is None else entries}
-        matrix = allocate_queue(queue, api, store, 99, 1, read_proofs=lambda: inventory(self.read, ENVIRONMENT))
+        if owner:
+            api.request.return_value = owner
+        failed = {}
+        def read_proofs():
+            value = snapshot(self.read, ENVIRONMENT)
+            if value is None:
+                return {}
+            failed.update(value.failed)
+            return value.proofs
+
+        matrix = allocate_queue(queue, api, store, 99, attempt, failed_writers=failed, read_proofs=read_proofs)
         store.insert.assert_not_called()
-        if not pending:
+        if not pending and not owner:
             api.request.assert_not_called()
         return [task for row in matrix["include"] for task in json.loads(row["tasks"])]
+
+    def failed_writer(self):
+        name = PROTECTED_WEB_JOB + "Promote web / Deploy admitted components / Deploy set"
+        job, run = self.writer(90, name=name,
+                               conclusion="failure")
+        job["steps"].insert(0, {"name": "Verify and admit the immutable automatic set after setup",
+                                "conclusion": "success"})
+        job["started_at"] = "2026-01-03T10:00:00Z"
+        run["status"] = "completed"
+        job["head_sha"] = run["head_sha"] = self.rows[0]["sha"] = SECOND
+        return job, run
+
+    def test_failed_push_waits_for_an_explicit_rerun_or_new_release(self):
+        self.failed_writer()
+        self.assertEqual(self.plan(), [])
+        self.assertEqual(self.plan(attempt=2)[0]["mode"], "resume")
+        newer = fixture_receipt(component="web", source=THIRD, run_id=101)
+        self.assertEqual(self.plan(source=THIRD, receipt=newer)[0]["receipt"], newer)
+        self.assertFalse(snapshot(self.read, ENVIRONMENT).proofs)
+
+    def test_a_later_final_or_unsettled_publisher_is_not_an_earlier_failure(self):
+        job, run = self.failed_writer()
+        older = fixture_receipt(component="web", source=FIRST, run_id=88)
+        owner = dict(run, id=88, head_sha=FIRST, updated_at="2026-01-02T10:00:00Z")
+        self.assertEqual(self.plan(source=FIRST, receipt=older, owner=owner), [])
+        for updates in ({"updated_at": job["started_at"]}, {"updated_at": ""}, {"status": "in_progress"}):
+            self.assertEqual(self.plan(source=FIRST, receipt=older, owner=owner | updates)[0]["mode"], "resume")
+
+    def test_failed_workflow_does_not_hold_cancelled_or_unattempted_siblings(self):
+        _, run = self.failed_writer()
+        run["conclusion"] = "failure"
+        api = Mock()
+        job = {"run_id": 100, "run_attempt": 1, "head_sha": SECOND, "status": "completed",
+               "steps": [{"name": "Build once, scan every layer, and publish exact bytes", "conclusion": "failure"}],
+               "name": "Release runtime / Publish", "conclusion": "failure"}
+        jobs = [job, dict(job, name="Release am / Publish", conclusion="cancelled"),
+                dict(job, name="Release eg / Publish", steps=[])]
+        api.request.return_value = {"total_count": len(jobs), "jobs": jobs}
+        self.assertEqual(failed_publications(api, run, self.receipt["identity"]), {"runtime"})
+        job["head_sha"] = FIRST
+        self.assertEqual(failed_publications(api, run, self.receipt["identity"]), set())
+
+    def test_failure_needs_exact_complete_evidence_and_a_stable_deployment_listing(self):
+        job, run = self.failed_writer()
+        run["status"] = "in_progress"
+        self.assertEqual(self.plan()[0]["mode"], "resume")
+        run["status"] = "completed"
+        job["steps"][0]["conclusion"] = "skipped"
+        self.assertEqual(self.plan()[0]["mode"], "resume")
+        job["steps"][0]["conclusion"] = "success"
+        read = self.read
+        self.read = lambda path: [{"id": 92}] if path.endswith("per_page=1") else read(path)
+        self.assertEqual(self.plan()[0]["mode"], "resume")
 
     def test_cancelled_final_is_promoted_by_next_merge_until_verified(self):
         self.writer(1, conclusion="cancelled")

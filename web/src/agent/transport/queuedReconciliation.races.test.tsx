@@ -9,7 +9,8 @@ import {
   unavailable,
 } from './queuedReconciliation.fixture';
 import { json, accepted } from './controller.fixture';
-import { queuedReceipt, seedLegacyRemoval } from './queued.fixture';
+import { queuedReceipt } from './queued.fixture';
+import { seedLegacyRemoval } from '../../test/agent';
 import { commandStatus } from './controls.fixture';
 import type { ConversationMessage } from '../model';
 

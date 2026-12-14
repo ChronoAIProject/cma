@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { StoredPlatformSettings } from '@cma/client';
 import { focusWhenUnclaimed } from '../ui/focusWhenUnclaimed';
 import { Button } from '../ui/Button';
@@ -67,13 +67,12 @@ export function SettingCard({
   useLayoutEffect(() => {
     if (!hidden && window.location.hash === '#' + heading) focusWhenUnclaimed(headingRef.current);
   }, [heading, hidden]);
-  const focusEditor = useCallback((editor: HTMLDivElement | null) => {
-    editor?.focus();
-  }, []);
+  const editorRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (editing || !restoreEditFocus.current) return;
+    if (!editing && !restoreEditFocus.current) return;
     restoreEditFocus.current = false;
-    editButtonRef.current?.focus();
+    const target = editing ? editorRef.current : editButtonRef.current;
+    target?.focus();
   }, [editing]);
   const cancel = () => {
     if (disabled || !onCancel) return;
@@ -142,7 +141,7 @@ export function SettingCard({
       {editing && (
         <div
           className="operator-setting-editor"
-          ref={focusEditor}
+          ref={editorRef}
           tabIndex={-1}
           onKeyDown={(event) => {
             if (

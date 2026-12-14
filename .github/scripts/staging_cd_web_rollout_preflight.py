@@ -6,6 +6,7 @@ from hashlib import sha256
 import http.client
 import json
 from pathlib import Path
+from threading import get_ident
 import time
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -51,20 +52,26 @@ def validate_service(service, image, nginx_sha256):
         require(command == [HOOK_PATH], "Web preStop executable is missing from the effective service")
 
 
-def read(origin, path, *, evidence=None, timeout=10, response_limit=MAX_RESPONSE_BYTES):
+def read(origin, path, *, evidence=None, timeout=10, response_limit=MAX_RESPONSE_BYTES, connections=None):
     target = urlsplit(origin)
     loopback_http = target.scheme == "http" and target.hostname in ("127.0.0.1", "::1", "localhost")
     require(target.hostname and target.path in ("", "/") and target.username is None and target.password is None
             and not target.query and not target.fragment and (target.scheme == "https" or loopback_http),
             "Web preflight needs an HTTPS origin or a loopback probe")
     transport = http.client.HTTPSConnection if target.scheme == "https" else http.client.HTTPConnection
-    connection = transport(target.hostname, target.port, timeout=timeout)
+    key = (get_ident(), origin)
+    connection = connections.pop(key, None) if connections is not None else None
+    if connection is None:
+        connection = transport(target.hostname, target.port, timeout=timeout)
     marker = uuid4().hex
     observed = {"path": path, "marker": marker, "started_at": datetime.now(timezone.utc).isoformat()}
     if evidence is not None:
         evidence.append(observed)
     try:
-        connection.connect()
+        if connection.sock is None:
+            connection.connect()
+        else:
+            connection.sock.settimeout(timeout)
         observed["request_started_ns"] = time.time_ns()
         connection.request("GET", f"{path}?cma_web_preflight={marker}",
                            headers={"Cache-Control": "no-cache", "Accept-Encoding": "identity"})
@@ -80,10 +87,13 @@ def read(origin, path, *, evidence=None, timeout=10, response_limit=MAX_RESPONSE
         body = reply.read(limit + 1)
         require(len(body) <= limit, "Web response exceeds its read budget")
         observed["body_sha256"] = sha256(body).hexdigest()
+        if connections is not None and connection.sock is not None and reply.status == 200 and reply.isclosed():
+            connections[key] = connection
         return reply.status, media_type, cache, body
     finally:
         observed["finished_at"] = datetime.now(timezone.utc).isoformat()
-        connection.close()
+        if connections is None or key not in connections:
+            connection.close()
 
 
 def require_readiness(origin, *, draining, fetch):

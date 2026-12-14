@@ -11,6 +11,15 @@ const controller = {
 };
 afterEach(() => vi.restoreAllMocks());
 
+it('removes the history notice as soon as the conversation is ready', () => {
+  const view = render(
+    <AgentSurfaceIssue issue="Loading history" historyIncomplete onDismiss={vi.fn()} />,
+  );
+  expect(screen.getByText('Loading history')).toBeVisible();
+  view.rerender(<AgentSurfaceIssue historyIncomplete={false} onDismiss={vi.fn()} />);
+  expect(screen.queryByText('Loading history')).not.toBeInTheDocument();
+});
+
 it.each([
   { unavailable: true, starting: false, allowed: true, pending: undefined },
   { unavailable: false, starting: true, allowed: false, pending: undefined },
