@@ -244,6 +244,19 @@ pub(super) fn require(document: &Document) -> Result<(), String> {
 }
 
 pub(super) fn read<T: DeserializeOwned>(document: &Document) -> Result<T, String> {
+    decode(checked_record(document)?.clone())
+}
+
+/// Inventory consumes a private copy of each row after validating its envelope.
+pub(super) fn take_record<T: DeserializeOwned>(document: &mut Document) -> Result<T, String> {
+    checked_record(document)?;
+    let record = document
+        .get_document_mut("record")
+        .map_err(|_| "missing work record")?;
+    decode(std::mem::take(record))
+}
+
+fn checked_record(document: &Document) -> Result<&Document, String> {
     require(document)?;
     let record = document
         .get_document("record")
@@ -298,7 +311,10 @@ pub(super) fn read<T: DeserializeOwned>(document: &Document) -> Result<T, String
     if !valid_version || (protocol.is_some() && !renewed) {
         return Err("ordinary-work writer floor disagrees with envelope".into());
     }
-    let mut record = record.clone();
+    Ok(record)
+}
+
+fn decode<T: DeserializeOwned>(mut record: Document) -> Result<T, String> {
     checkpoint_capture::normalize_checkpoint_capture(&mut record)?;
     legacy_work_step::strip_historical_sandbox_work_step(&mut record)?;
     mongodb::bson::deserialize_from_document(record).map_err(|error| error.to_string())
@@ -371,7 +387,25 @@ mod tests {
             (PREPARED_VERSION, None, true),
             (PREPARED_VERSION, Some("renewed_v1"), true),
         ] {
-            assert!(read::<Document>(&record(version, protocol, proof)).is_ok());
+            let mut row = record(version, protocol, proof);
+            let expected = read::<Document>(&row).unwrap();
+            assert_eq!(take_record::<Document>(&mut row).unwrap(), expected);
+            assert!(row.get_document("record").unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn inventory_rejects_unknown_work_before_consuming_the_source() {
+        for mut row in [
+            record(99, None, false),
+            record(1, Some("renewed_v1"), false),
+            record(RENEWED_VERSION, None, false),
+            record(RENEWED_VERSION, Some("unsupported"), false),
+        ] {
+            let original = row.clone();
+            let error = read::<Document>(&row).unwrap_err();
+            assert_eq!(take_record::<Document>(&mut row).unwrap_err(), error);
+            assert_eq!(row, original);
         }
     }
 

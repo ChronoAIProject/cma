@@ -1,8 +1,8 @@
 //! Complete source decoders are reused once per resource per snapshot.
 use super::*;
 use crate::store::{
-    agent_reads::read_list_agent, resource_access::records, sandboxes::read_sandbox,
-    workspaces::read_workspace, worktrees::read_list_worktree,
+    agent_reads::read_list_agent, resource_access::records, sandboxes::read_list_sandbox,
+    workspaces::read_list_workspace, worktrees::read_list_worktree,
 };
 use layer2_core::resource_access::{ResourceLineage, ResourceSelector, ResourceTarget};
 use mongodb::bson::{RawBsonRef, RawDocument, RawDocumentBuf};
@@ -97,10 +97,10 @@ impl Sources {
     ) -> Result<Vec<ResourceAccessSnapshot>, ResourceAccessStoreError> {
         let Sources {
             agents,
-            trees: source_trees,
-            workspaces: source_workspaces,
-            sandboxes: source_sandboxes,
-            policies: source_policies,
+            trees: mut source_trees,
+            workspaces: mut source_workspaces,
+            sandboxes: mut source_sandboxes,
+            policies: mut source_policies,
             shares,
         } = self;
         let mut sandbox_shares: BTreeMap<String, Vec<_>> = BTreeMap::new();
@@ -129,14 +129,17 @@ impl Sources {
         let mut sandboxes = BTreeMap::new();
         let mut policies = BTreeMap::new();
         for (_, agent) in agents {
-            let tree = cached(&mut trees, &source_trees, agent.worktree_id.as_str(), |d| {
-                read_list_worktree(d.as_bytes()).map_err(|_| ResourceAccessStoreError::Corrupt)
-            })?;
+            let tree = cached(
+                &mut trees,
+                &mut source_trees,
+                agent.worktree_id.as_str(),
+                |d| read_list_worktree(d.as_bytes()).map_err(|_| ResourceAccessStoreError::Corrupt),
+            )?;
             let workspace = cached(
                 &mut workspaces,
-                &source_workspaces,
+                &mut source_workspaces,
                 agent.workspace_id.as_str(),
-                |d| read_workspace(d).map_err(|_| ResourceAccessStoreError::Corrupt),
+                |d| read_list_workspace(d).map_err(|_| ResourceAccessStoreError::Corrupt),
             )?;
             let key = agent.sandbox_id.as_str();
             if let Some(orphaned) = orphaned.as_deref_mut() {
@@ -158,18 +161,18 @@ impl Sources {
             }
             let sandbox = cached(
                 &mut sandboxes,
-                &source_sandboxes,
+                &mut source_sandboxes,
                 agent.sandbox_id.as_str(),
-                |d| read_sandbox(d).map_err(|_| ResourceAccessStoreError::Corrupt),
+                |d| read_list_sandbox(d).map_err(|_| ResourceAccessStoreError::Corrupt),
             )?;
             let policy = source_policies
-                .get(agent.sandbox_id.as_str())
-                .map(|_| {
+                .contains_key(agent.sandbox_id.as_str())
+                .then(|| {
                     cached(
                         &mut policies,
-                        &source_policies,
+                        &mut source_policies,
                         agent.sandbox_id.as_str(),
-                        records::read_policy,
+                        |d| records::read_policy(d),
                     )
                 })
                 .transpose()?;
@@ -218,14 +221,18 @@ fn insert<T>(
 
 fn cached<T: Clone, S>(
     cache: &mut BTreeMap<String, T>,
-    source: &BTreeMap<String, S>,
+    source: &mut BTreeMap<String, S>,
     id: &str,
-    decode: impl FnOnce(&S) -> Result<T, ResourceAccessStoreError>,
+    decode: impl FnOnce(&mut S) -> Result<T, ResourceAccessStoreError>,
 ) -> Result<T, ResourceAccessStoreError> {
     if let Some(record) = cache.get(id) {
         return Ok(record.clone());
     }
-    let record = decode(source.get(id).ok_or(ResourceAccessStoreError::Corrupt)?)?;
+    let record = decode(
+        source
+            .get_mut(id)
+            .ok_or(ResourceAccessStoreError::Corrupt)?,
+    )?;
     cache.insert(id.to_owned(), record.clone());
     Ok(record)
 }
@@ -248,6 +255,25 @@ mod tests {
         ] {
             let bytes = bad.to_vec().unwrap();
             assert!(frame(RawDocument::from_bytes(&bytes).unwrap()).is_err());
+        }
+    }
+
+    #[test]
+    fn shared_parent_is_decoded_once_and_stays_present_for_lineage_checks() {
+        let expected = doc! {"work": {}};
+        let mut rows = BTreeMap::from([(
+            "shared".to_owned(),
+            doc! {"document_schema_version": 1_i64, "record": &expected},
+        )]);
+        let mut cache = BTreeMap::new();
+        for _ in 0..2 {
+            let parent: Document = cached(&mut cache, &mut rows, "shared", |row| {
+                crate::store::work_schema::take_record(row)
+                    .map_err(|_| ResourceAccessStoreError::Corrupt)
+            })
+            .unwrap();
+            assert_eq!(parent, expected);
+            assert!(rows.contains_key("shared"));
         }
     }
 

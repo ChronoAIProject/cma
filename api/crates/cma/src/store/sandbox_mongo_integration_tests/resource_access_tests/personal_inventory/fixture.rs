@@ -148,6 +148,31 @@ impl Fixture {
     }
 }
 
+#[test]
+fn inventory_parent_reads_keep_query_checks_and_retirement_evidence() {
+    use crate::store::{sandboxes, workspaces};
+    let parent = sandbox("sbx_inventory");
+    let workspace = ready_workspace(&parent, "wks_inventory", "inventory");
+    let mut parent_row = sandboxes::sandbox_document(&parent, 0).unwrap();
+    let mut workspace_row = workspaces::workspace_document(&workspace).unwrap();
+    assert_eq!(
+        sandboxes::read_list_sandbox(&mut parent_row.clone()).unwrap(),
+        parent
+    );
+    assert_eq!(
+        workspaces::read_list_workspace(&mut workspace_row.clone()).unwrap(),
+        workspace
+    );
+    let mut sealed = parent_row.clone();
+    sealed.insert("channel_retirement_finalization", doc! {});
+    assert!(sandboxes::read_list_sandbox(&mut sealed).is_err());
+    assert_eq!(sealed.get("record"), parent_row.get("record"));
+    parent_row.insert("owner", "different");
+    workspace_row.insert("sandbox_id", "different");
+    assert!(sandboxes::read_list_sandbox(&mut parent_row).is_err());
+    assert!(workspaces::read_list_workspace(&mut workspace_row).is_err());
+}
+
 async fn seed(store: &MongoSandboxStore, rows: usize, distinct: bool, reader: usize) {
     let suffix = if reader == 0 {
         String::new()
