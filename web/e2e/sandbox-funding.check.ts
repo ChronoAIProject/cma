@@ -5,7 +5,8 @@ import { LocalUsageMetrics } from './usage-metrics.fixture';
 const retained = ['read_history', 'download_files', 'delete_sandbox', 'top_up'];
 const spending = ['create_sandbox', 'resume_sandbox', 'new_conversation', 'continue_compute'];
 const checkoutOrigin = 'https://identity.example';
-const checkoutConfigured = process.env.VITE_CMA_NYXID_CHECKOUT_ORIGIN === checkoutOrigin;
+const checkoutConfigured =
+  process.env.VITE_CMA_NYXID_CHECKOUT_ORIGIN?.replace(/\/$/, '') === checkoutOrigin;
 
 async function standingFixture(page: Page, origin: string) {
   const backend = new LocalStartup();

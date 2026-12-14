@@ -30,7 +30,11 @@ it.each([
 it('rejects a repeated top-up return destination', () => {
   const link = checkout(app + billingReturnPath);
   expect(
-    fundingCheckoutLink(link + '&return_to=' + encodeURIComponent(app + billingReturnPath), app, trusted),
+    fundingCheckoutLink(
+      link + '&return_to=' + encodeURIComponent(app + billingReturnPath),
+      app,
+      trusted,
+    ),
   ).toBeUndefined();
 });
 
