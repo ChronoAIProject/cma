@@ -57,6 +57,21 @@
   }
 }
 
+@media (min-width: 281px) and (max-height: 480px) {
+  .conversationViewport .conversationMessages:has(> .emptyStage) {
+    padding-block-end: 0;
+  }
+
+  .conversationViewport .emptyStage {
+    gap: var(--space-1);
+  }
+
+  /* The poster sets the panel's minimum when the prompt wraps in a short viewport. */
+  .conversationViewport .emptyStage > :first-child {
+    min-block-size: 0;
+  }
+}
+
 @media (max-width: 280px) and (max-height: 480px) {
   /* Leave room for the full composer while the empty poster can still scroll into view. */
   :has(> .historyFeedback:empty + .conversationViewport .emptyStage) {
@@ -66,6 +81,11 @@
   }
 
   .conversationViewport .conversationMessages:has(> .emptyStage) {
+    padding-block-end: 0;
     padding-inline: var(--space-1);
+  }
+
+  .conversationViewport .emptyStage > p {
+    line-height: 1.2;
   }
 }

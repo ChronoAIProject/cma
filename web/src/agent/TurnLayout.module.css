@@ -44,6 +44,26 @@
   }
 }
 
+@media (max-width: 280px) and (max-height: 440px) {
+  /* Keep the active row scrollable without taking the editor's top edge out of view. */
+  .viewport:has(> .activity) {
+    --compact-history-height: var(--space-8);
+    min-block-size: calc(var(--space-16) + var(--space-2));
+  }
+
+  .composer.composer textarea {
+    /* The compact field can show both wrapped placeholder lines at Larger text. */
+    block-size: calc(2lh + var(--space-2));
+    padding-block: var(--space-1);
+    line-height: 1.2;
+  }
+
+  .viewport:has(> .activity) + div .composer textarea {
+    block-size: calc(3lh + var(--space-2));
+    padding-inline: var(--space-1);
+  }
+}
+
 @container agent-conversation (max-width: 30rem) {
   .activity {
     padding-inline: 16px;
