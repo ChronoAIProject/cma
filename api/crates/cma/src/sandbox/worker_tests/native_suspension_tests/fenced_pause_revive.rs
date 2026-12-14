@@ -427,7 +427,7 @@ async fn seed_child(
     )
 }
 
-fn physical_count(fixture: &FencedNativeFixture, effect: &str) -> usize {
+pub(in crate::sandbox) fn physical_count(fixture: &FencedNativeFixture, effect: &str) -> usize {
     fixture
         .provider
         .backend

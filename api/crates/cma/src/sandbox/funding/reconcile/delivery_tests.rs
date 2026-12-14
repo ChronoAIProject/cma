@@ -296,3 +296,5 @@ async fn c6_unacknowledged_sixth_attempt_stops_delivery_until_lease_renewal() {
     server.abort();
     client.database(&name).drop().await.unwrap();
 }
+
+mod lifecycle_replay;

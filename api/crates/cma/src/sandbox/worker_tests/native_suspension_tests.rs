@@ -35,10 +35,10 @@ mod scheduling_tests;
 mod service_access;
 mod status_reuse_tests;
 use backend::NativeBackend;
-pub(super) use nonexecuting_recovery_tests::fenced_native::FencedNativeFixture;
+pub(in crate::sandbox) use nonexecuting_recovery_tests::fenced_native::FencedNativeFixture;
 
 /// The native pool fixture provisions this digest-pinned image.
-pub(in crate::sandbox::worker_tests) fn runtime_image() -> String {
+pub(in crate::sandbox) fn runtime_image() -> String {
     format!("registry.example/runtime@sha256:{}", "a".repeat(64))
 }
 
@@ -177,6 +177,8 @@ impl Fixture {
 
 #[path = "native_suspension_tests/fenced_pause_revive.rs"]
 mod fenced_pause_revive;
+pub(in crate::sandbox) use fenced_pause_revive::physical_count;
+pub(in crate::sandbox) use financial_idempotency::suspend_and_lose_reply;
 
 async fn retire_suspended_member(lost_suspend_response: bool) {
     use crate::sandbox::native_retire::terminal_agent;

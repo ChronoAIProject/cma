@@ -33,17 +33,17 @@ use receiver::Receiver;
 mod empty_bootstrap;
 
 /// Real numbered Sandbox operations with the deterministic native provider.
-pub(in crate::sandbox::worker_tests) struct FencedNativeFixture {
+pub(in crate::sandbox) struct FencedNativeFixture {
     pub(in super::super) provider: Fixture,
     database: mongodb::Database,
-    pub(in crate::sandbox::worker_tests) store: Arc<MongoSandboxStore>,
+    pub(in crate::sandbox) store: Arc<MongoSandboxStore>,
     custody: Arc<MongoSandboxCredentialStore>,
     funding: Arc<dyn SandboxFundingAdapter>,
     managed: Option<RoutedCredentialProvider>,
 }
 
 impl FencedNativeFixture {
-    pub(in crate::sandbox::worker_tests) async fn new() -> Self {
+    pub(in crate::sandbox) async fn new() -> Self {
         Self::new_with_commands(Vec::new()).await
     }
 
@@ -141,7 +141,7 @@ impl FencedNativeFixture {
         self.custody.clone()
     }
 
-    pub(in crate::sandbox::worker_tests) fn database(&self) -> mongodb::Database {
+    pub(in crate::sandbox) fn database(&self) -> mongodb::Database {
         self.database.clone()
     }
 
@@ -150,9 +150,7 @@ impl FencedNativeFixture {
             .await
     }
 
-    pub(in crate::sandbox::worker_tests) async fn create_without_bootstrap_agents(
-        &self,
-    ) -> Sandbox {
+    pub(in crate::sandbox) async fn create_without_bootstrap_agents(&self) -> Sandbox {
         let mut sandbox = self.provider.harness.create().await;
         let profiles = MongoProfileStore::open(self.database.client(), self.database.name())
             .await
@@ -302,7 +300,7 @@ impl FencedNativeFixture {
         Box::pin(self.step(id, now, image))
     }
 
-    pub(in crate::sandbox::worker_tests) async fn drive(
+    pub(in crate::sandbox) async fn drive(
         &self,
         id: &SandboxId,
         status: SandboxStatus,
@@ -344,7 +342,7 @@ impl FencedNativeFixture {
         );
     }
 
-    pub(in crate::sandbox::worker_tests) async fn pause(&self, active: &Sandbox) -> Sandbox {
+    pub(in crate::sandbox) async fn pause(&self, active: &Sandbox) -> Sandbox {
         self.store
             .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
                 active.id.clone(),
@@ -476,7 +474,7 @@ impl FencedNativeFixture {
         agent
     }
 
-    pub(in crate::sandbox::worker_tests) async fn finish(&self) {
+    pub(in crate::sandbox) async fn finish(&self) {
         self.database.drop().await.unwrap();
     }
 }
