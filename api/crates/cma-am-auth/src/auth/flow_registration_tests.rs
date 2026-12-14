@@ -452,7 +452,13 @@ async fn unseen_identity_callback_records_sign_in_without_aggregate_bootstrap() 
             assert_eq!(body["visitor"], true);
         }
         let replay = app.oneshot(callback_request()).await.unwrap();
-        assert_eq!(replay.status(), StatusCode::BAD_REQUEST);
+        if silent {
+            assert_eq!(replay.status(), StatusCode::SEE_OTHER);
+            assert_eq!(replay.headers()[header::LOCATION], "/");
+            assert!(!replay.headers().contains_key(header::SET_COOKIE));
+        } else {
+            assert_eq!(replay.status(), StatusCode::BAD_REQUEST);
+        }
         assert_eq!(
             *observed.users.lock().await,
             vec![PublicIdentity {
