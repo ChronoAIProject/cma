@@ -47,10 +47,13 @@ impl Episode {
             return None;
         }
         let full = now + Duration::from_millis(STORE_DEADLINE_MS);
-        // A delayed first call must not spend the final write window.
-        // Keep a single attempt when two usable windows no longer fit.
-        if self.failures == 0 && now + 2 * FINAL_HEARTBEAT_WINDOW <= self.confirmed_until {
-            return Some(full.min(self.confirmed_until - FINAL_HEARTBEAT_WINDOW));
+        // Cancelling a write can hold the permit until its session is settled.
+        // Leave up to one tick for cleanup and confirmation, splitting short
+        // leases only while two usable attempts still fit.
+        let remaining = self.confirmed_until - now;
+        if self.failures == 0 && remaining >= 2 * FINAL_HEARTBEAT_WINDOW {
+            let reserve = (remaining / 2).min(Duration::from_millis(HEARTBEAT_INTERVAL_MS));
+            return Some(full.min(self.confirmed_until - reserve));
         }
         if full > self.confirmed_until {
             self.final_attempted = true;
@@ -165,7 +168,7 @@ mod tests {
             let until = now + Duration::from_millis(remaining_ms);
             let episode = retry.begin(until).unwrap();
             let prior_attempt = now - Duration::from_millis(STORE_DEADLINE_MS);
-            let cutoff = now.min(until - FINAL_HEARTBEAT_WINDOW);
+            let cutoff = until - Duration::from_millis(HEARTBEAT_INTERVAL_MS);
             assert_eq!(episode.attempt_until(prior_attempt), Some(cutoff));
 
             let final_attempt = episode.unavailable(now);

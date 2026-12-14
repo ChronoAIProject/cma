@@ -3,9 +3,18 @@ use crate::agent_ownership::MaintenanceStep;
 
 #[tokio::test(start_paused = true)]
 async fn delayed_first_heartbeat_preserves_a_usable_retry_before_expiry() {
-    for elapsed in [300, 500, 501] {
+    for (lease_ms, retry_ms, elapsed) in [
+        (1_000, 500, 300),
+        (1_000, 500, 500),
+        (1_000, 500, 501),
+        // Settle the previous write, issue a new command, then confirm membership.
+        (1_720, 860, 200 + 100 + 250),
+        (2_101, 1_000, 999),
+        (2_101, 1_000, 1_000),
+        (2_101, 1_000, 1_001),
+    ] {
         let fixture = Fixture::with_policy(0, MaintenancePolicy::ContainFailures).await;
-        let until = Instant::now() + Duration::from_millis(2_101);
+        let until = Instant::now() + Duration::from_millis(lease_ms);
         *fixture.manager.member_deadline.lock().unwrap() = until;
         fixture.store.heartbeat_mode.store(11, Ordering::SeqCst);
         let Ok(MaintenanceStep::RetryAt(next)) = fixture.manager.maintain_step().await else {
@@ -13,7 +22,7 @@ async fn delayed_first_heartbeat_preserves_a_usable_retry_before_expiry() {
         };
         fixture.store.entered.notified().await;
         tokio::time::sleep_until(next).await;
-        assert_eq!(until - Instant::now(), Duration::from_millis(500));
+        assert_eq!(until - Instant::now(), Duration::from_millis(retry_ms));
         assert_eq!(*fixture.manager.member_deadline.lock().unwrap(), until);
         fixture.store.heartbeat_mode.store(12, Ordering::SeqCst);
         let retry = tokio::spawn({
@@ -25,7 +34,7 @@ async fn delayed_first_heartbeat_preserves_a_usable_retry_before_expiry() {
         fixture.store.resume.notify_one();
         let result = retry.await.unwrap();
         assert_eq!(fixture.store.heartbeat_starts.lock().unwrap().len(), 2);
-        if elapsed < 500 {
+        if elapsed < retry_ms {
             assert!(matches!(result, Ok(MaintenanceStep::Confirmed { .. })));
             assert!(fixture.manager.is_ready());
         } else {
