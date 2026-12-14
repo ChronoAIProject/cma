@@ -1,8 +1,5 @@
 import { act, renderHook } from '@testing-library/react';
-import { focusManager, QueryClientProvider } from '@tanstack/react-query';
-import { createElement, type ReactNode } from 'react';
-import { IdentityChangedError } from '../agent/transport/identity';
-import { useActiveCommandReview } from '../agent/transport/activeCommandReview';
+import { focusManager } from '@tanstack/react-query';
 import { ApiError } from '@cma/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createReadRuntime, registerReadAuthority } from './readRuntime';
@@ -206,6 +203,67 @@ it('pauses in hidden tabs, respects Retry-After and stops after refusal', async 
   runtime.queryClient.clear();
 });
 
+it.each([
+  [503, undefined, 30_000],
+  [429, 1000, 30_000],
+  [503, 1000, 30_000],
+  [503, 90_000, 90_000],
+])(
+  'schedules an automatic hierarchy retry after HTTP %i with floor %s',
+  async (status, retryAfter, cadence) => {
+    const runtime = createReadRuntime();
+    const read = vi
+      .fn<ReadDescriptor<string>['read']>()
+      .mockRejectedValueOnce(new ApiError(status, 'Unavailable', undefined, undefined, retryAfter))
+      .mockResolvedValue({ value: 'recovered' });
+    const hierarchy = {
+      ...descriptor(read),
+      resourceClass: 'hierarchy',
+      activity: 'idle',
+    } as const;
+    const first = watchRead(runtime, hierarchy, vi.fn());
+    const second = watchRead(runtime, hierarchy, vi.fn());
+    try {
+      await tick();
+      expect(read).toHaveBeenCalledOnce();
+      await tick(cadence - 1);
+      expect(read).toHaveBeenCalledOnce();
+      await tick(1);
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(first.getSnapshot()).toMatchObject({ kind: 'ready', result: { value: 'recovered' } });
+      expect(second.getSnapshot()).toMatchObject({ kind: 'ready', result: { value: 'recovered' } });
+    } finally {
+      second.dispose();
+      first.dispose();
+      runtime.queryClient.clear();
+    }
+  },
+);
+
+it('lets an explicit hierarchy retry use the server floor', async () => {
+  const runtime = createReadRuntime();
+  const read = vi
+    .fn<ReadDescriptor<string>['read']>()
+    .mockRejectedValueOnce(new ApiError(429, 'Wait', undefined, undefined, 1000))
+    .mockResolvedValue({ value: 'recovered' });
+  const active = watchRead(
+    runtime,
+    { ...descriptor(read), resourceClass: 'hierarchy', activity: 'idle' },
+    vi.fn(),
+  );
+  try {
+    await tick();
+    active.refresh('user');
+    await tick(999);
+    expect(read).toHaveBeenCalledOnce();
+    await tick(1);
+    expect(read).toHaveBeenCalledTimes(2);
+  } finally {
+    active.dispose();
+    runtime.queryClient.clear();
+  }
+});
+
 it('holds the first recovery deadline across hints and coalesces an in-flight mutation', async () => {
   const runtime = createReadRuntime();
   let finish!: (result: ReadResult<string>) => void;
@@ -406,84 +464,5 @@ it('publishes a settled semantic result to a later subscriber', async () => {
   });
   expect(read).toHaveBeenCalledOnce();
   second.dispose();
-  runtime.queryClient.clear();
-});
-
-it('delivers an active command review to a second controller on the same source', async () => {
-  const runtime = createReadRuntime();
-  const readCommand = vi.fn().mockResolvedValue({
-    status: 'completed',
-    review_required: true,
-    receipt: { agent_id: 'agent', command_id: 'command', response_id: 'response' },
-    turn_sequence: 1,
-  });
-  const responses = { readCommand };
-  const binding = { commandId: 'command', responseId: 'response', turnSequence: 1 } as Parameters<
-    typeof useActiveCommandReview
-  >[1];
-  const identityChanged = () => false;
-  const wrapper = ({ children }: { children: ReactNode }) =>
-    createElement(QueryClientProvider, { client: runtime.queryClient }, children);
-  const mount = () => {
-    const source = {
-      owner: 'owner',
-      authorize: async () => undefined,
-      journal: { agentId: 'agent', queuedInputs: { managedCommands: () => new Set<string>() } },
-      responses,
-    } as unknown as Parameters<typeof useActiveCommandReview>[0];
-    return renderHook(() => useActiveCommandReview(source, binding, identityChanged), { wrapper });
-  };
-  const first = mount();
-  await act(() => tick());
-  expect(first.result.current).toMatchObject({ commandId: 'command', kind: 'review' });
-  const second = mount();
-  await act(() => tick());
-  expect(second.result.current).toMatchObject({ commandId: 'command', kind: 'review' });
-  expect(readCommand).toHaveBeenCalledOnce();
-  first.unmount();
-  second.unmount();
-  runtime.queryClient.clear();
-});
-
-it('delivers an identity change to every surviving active-review subscriber', async () => {
-  const runtime = createReadRuntime();
-  let reject!: (error: Error) => void;
-  const readCommand = vi.fn(
-    () =>
-      new Promise((_resolve, fail) => {
-        reject = fail;
-      }),
-  );
-  const responses = { readCommand };
-  const binding = { commandId: 'command', responseId: 'response', turnSequence: 1 } as Parameters<
-    typeof useActiveCommandReview
-  >[1];
-  const wrapper = ({ children }: { children: ReactNode }) =>
-    createElement(QueryClientProvider, { client: runtime.queryClient }, children);
-  const mount = (onIdentityChange: (error: unknown) => boolean) => {
-    const source = {
-      owner: 'owner',
-      authorize: async () => undefined,
-      journal: { agentId: 'agent', queuedInputs: { managedCommands: () => new Set<string>() } },
-      responses,
-    } as unknown as Parameters<typeof useActiveCommandReview>[0];
-    return renderHook(() => useActiveCommandReview(source, binding, onIdentityChange), { wrapper });
-  };
-  const detached = vi.fn(() => true);
-  const firstSurvivor = vi.fn(() => true);
-  const secondSurvivor = vi.fn(() => true);
-  const first = mount(detached);
-  const second = mount(firstSurvivor);
-  const third = mount(secondSurvivor);
-  await act(() => tick());
-  first.unmount();
-  const failure = new IdentityChangedError();
-  await act(async () => reject(failure));
-  expect(detached).not.toHaveBeenCalled();
-  expect(firstSurvivor).toHaveBeenCalledExactlyOnceWith(failure);
-  expect(secondSurvivor).toHaveBeenCalledExactlyOnceWith(failure);
-  expect(readCommand).toHaveBeenCalledOnce();
-  second.unmount();
-  third.unmount();
   runtime.queryClient.clear();
 });

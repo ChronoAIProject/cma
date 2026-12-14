@@ -2,7 +2,13 @@ import { focusManager, type QueryState } from '@tanstack/react-query';
 import { ApiError, raceWithAbortSignal } from '@cma/client';
 import { classifyReadFailure, ReadRevisionBehind } from './readFailure';
 import { scheduledReadKey } from './readIdentity';
-import { readDelayUntil, readInterval, readIsDenied, readStaleTime } from './readPolicy';
+import {
+  hierarchyFailureDelay,
+  readDelayUntil,
+  readInterval,
+  readIsDenied,
+  readStaleTime,
+} from './readPolicy';
 import { readAuthority, type ReadRuntime } from './readRuntime';
 import type { ReadDescriptor, ReadObservation, ReadResult } from './readScheduler';
 
@@ -58,6 +64,18 @@ export function readOptions<T>(
     const retryAt = plan?.kind === 'pending' ? plan.retryAt : undefined;
     return Math.max(descriptor.notBefore ?? 0, retryAt ?? 0, failure()?.retryAt ?? 0);
   };
+  const automaticFloor = () => {
+    if (descriptor.resourceClass === 'hierarchy') {
+      const current = state();
+      const error = describeError(current);
+      if (current && error) {
+        // Resubscription, hints and foreground changes must keep the original failure deadline.
+        const delay = hierarchyFailureDelay(error, current.errorUpdatedAt);
+        return delay === false ? false : Math.max(floor(), current.errorUpdatedAt + delay);
+      }
+    }
+    return floor();
+  };
   const denied = () => {
     const error = state()?.error;
     return error instanceof ApiError && (readIsDenied(error.status) || error.status === 410)
@@ -67,8 +85,13 @@ export function readOptions<T>(
   const settled = () => recovery()?.kind === 'settled';
   const permitted = () =>
     admitted() && (recheck() || !denied()) && !settled() && floor() <= Date.now();
+  const automaticPermitted = () => permitted() && (automaticFloor() || 0) <= Date.now();
   const interval = () => {
     if (!admitted() || denied()?.status === 410) return false;
+    if (descriptor.resourceClass === 'hierarchy' && state()?.error) {
+      const due = automaticFloor();
+      return due === false || settled() ? false : readDelayUntil(due);
+    }
     if (!permitted() && floor() > Date.now() && !denied() && !settled())
       return readDelayUntil(floor());
     const sample = state()?.data;
@@ -118,17 +141,17 @@ export function readOptions<T>(
     },
     retry: false as const,
     structuralSharing: descriptor.resourceClass !== 'conversation',
-    retryOnMount: permitted(),
+    retryOnMount: automaticPermitted(),
     staleTime: readStaleTime(descriptor.resourceClass),
     refetchOnWindowFocus: () =>
-      permitted() &&
+      automaticPermitted() &&
       recovery() === undefined &&
       (descriptor.resourceClass === 'authority' ||
       (state()?.data?.result.activity ?? descriptor.activity) !== 'idle'
         ? ('always' as const)
         : true),
-    refetchOnReconnect: () => !authority.bootstrap && permitted(),
-    refetchOnMount: permitted,
+    refetchOnReconnect: () => !authority.bootstrap && automaticPermitted(),
+    refetchOnMount: automaticPermitted,
     refetchIntervalInBackground: false as const,
     // The watcher checks a bounded attempt again at dispatch, including after timer throttling.
     refetchInterval: descriptor.pendingActivity ? (false as const) : interval,
@@ -141,6 +164,7 @@ export function readOptions<T>(
     denied,
     settled,
     floor,
+    automaticFloor,
     recovery,
     failure,
     interval,

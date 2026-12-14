@@ -154,6 +154,7 @@ export function watchRead<T>(
     denied,
     settled,
     floor,
+    automaticFloor,
     recovery,
     failure,
     interval,
@@ -241,7 +242,12 @@ export function watchRead<T>(
       const interval = readInterval(descriptor, ready(data), data.unchanged);
       if (interval !== false) hintAt = dataUpdatedAt + interval;
     }
-    const due = Math.max(hintAt ?? 0, floor());
+    const retryAt = pending === 'user' ? floor() : automaticFloor();
+    if (retryAt === false && pending === 'foreground') {
+      pending = undefined;
+      return;
+    }
+    const due = Math.max(hintAt ?? 0, retryAt === false ? floor() : retryAt);
     if (due > Date.now()) {
       timer = setTimeout(runPending, readDelayUntil(due));
       return;
@@ -258,7 +264,8 @@ export function watchRead<T>(
   const wake = () => {
     const plan = recovery();
     if (plan?.kind === 'pending' && plan.nextAt !== undefined && !fetching) pending ??= 'event';
-    if (pending === undefined && floor() > Date.now() && !denied()) pending = 'foreground';
+    if (pending === undefined && (automaticFloor() || 0) > Date.now() && !denied())
+      pending = 'foreground';
     runPending();
     observer.setOptions(options);
   };
@@ -278,7 +285,7 @@ export function watchRead<T>(
     const current = snapshot();
     listener(current);
     if (current.kind === 'error' && denied()) pending = undefined;
-    if (pending === undefined && admitted() && floor() > Date.now() && !denied())
+    if (pending === undefined && admitted() && (automaticFloor() || 0) > Date.now() && !denied())
       pending = 'foreground';
     if (!started && (pending !== undefined || descriptor.pendingActivity)) {
       clearTimeout(timer);
@@ -287,7 +294,7 @@ export function watchRead<T>(
     }
   });
   listener(snapshot());
-  if (floor() > Date.now() && admitted() && !denied() && !settled()) {
+  if ((automaticFloor() || 0) > Date.now() && admitted() && !denied() && !settled()) {
     pending = 'foreground';
   }
   runPending();

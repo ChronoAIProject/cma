@@ -12,7 +12,8 @@ import { retryFloor } from './authorizedRetry';
 import { useQuerySession } from './queryIdentity';
 import { queryReadRuntime } from './readRuntime';
 import { scheduledReadKey } from './readIdentity';
-import { readIsDenied } from './readPolicy';
+import { hierarchyFailureDelay, readIsDenied } from './readPolicy';
+import { classifyReadFailure } from './readFailure';
 import {
   useScheduledRead,
   type ReadClass,
@@ -52,6 +53,11 @@ class AuthorizationRefusal extends ApiError {
 
 function nextCheck<Value>(value: Observation<Value>, resourceClass: ReadClass) {
   if (value.kind === 'authorized') return Math.min(value.refreshAt ?? Infinity, value.deadline);
+  if (resourceClass === 'hierarchy') {
+    const now = Date.now();
+    const delay = hierarchyFailureDelay(value.error, now);
+    return delay === false ? undefined : now + delay;
+  }
   return (
     value.error.retryAt ??
     (resourceClass === 'lifecycle' && value.error.transient ? Date.now() + 30_000 : undefined)
@@ -105,7 +111,13 @@ export function useAuthorizedQuery<Value>(
           signal: active,
           previous: previous?.value,
           retry: { client, scope: retryScope },
-          retryWhen,
+          retryWhen:
+            resourceClass === 'hierarchy'
+              ? (error) =>
+                  (error.retryAfterMs !== undefined &&
+                    classifyReadFailure(error) === 'temporary') ||
+                  retryWhen?.(error) === true
+              : retryWhen,
           authority: resourceClass === 'authority',
         });
         active.throwIfAborted();

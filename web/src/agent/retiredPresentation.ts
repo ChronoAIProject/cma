@@ -10,6 +10,7 @@ export function useConfirmedRetirement(
   const sandboxId = candidate?.detail.sandbox.id;
   const viewerId = candidate?.viewerId;
   const observation = useResourceQuery(client, {
+    retainStale: true,
     key: [
       'retirement-confirmation',
       viewerId ?? null,

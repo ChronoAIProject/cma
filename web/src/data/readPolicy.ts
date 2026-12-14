@@ -31,6 +31,14 @@ export function readDelayUntil(at: number): number {
   return Math.max(1, Math.min(2_147_483_647, at - Date.now()));
 }
 
+export function hierarchyFailureDelay(
+  failure: { transient?: boolean; httpStatus?: number; retryAt?: number },
+  now: number,
+): number | false {
+  if (!failure.transient || readIsDenied(failure.httpStatus)) return false;
+  return Math.max(30_000, (failure.retryAt ?? now) - now);
+}
+
 export function readInterval<T>(
   descriptor: Pick<ReadDescriptor<T>, 'resourceClass' | 'activity'>,
   observation: ReadObservation<T> | undefined,
@@ -44,6 +52,8 @@ export function readInterval<T>(
         : undefined;
   const activity = last?.activity ?? descriptor.activity;
   if (observation?.kind === 'error') {
+    if (descriptor.resourceClass === 'hierarchy')
+      return hierarchyFailureDelay(observation, Date.now());
     if (readIsDenied(observation.httpStatus)) return false;
     if (observation.retryAt !== undefined) return readDelayUntil(observation.retryAt);
     if (descriptor.resourceClass === 'lifecycle') return 5000;
