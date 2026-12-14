@@ -214,6 +214,15 @@ impl SandboxLifecycleResult {
                 Self::from_lease(lease, admission, now, false)
             } else if parked {
                 Self::from_lease(sandbox.operation_lease()?, None, now, true)
+            } else if sandbox.status == SandboxStatus::Paused {
+                let (fence, code) = sandbox.lifecycle.committed_revive_failure?;
+                let lease = sandbox.operation_lease()?;
+                if lease.op_fence != fence || sandbox.is_runtime_loss_revive(lease) {
+                    return None;
+                }
+                let mut result = Self::from_lease(lease, admission, now, true)?;
+                result.code = Some(code);
+                Some(result)
             } else if sandbox.status == SandboxStatus::Provisioning {
                 Self::from_admission(
                     format!("{}:create:{}", sandbox.id, sandbox.created_at),

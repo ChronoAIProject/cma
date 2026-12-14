@@ -1344,6 +1344,19 @@ fn revive_deadline_rollback_fails_the_wake_command_on_two_mib_workers() {
     let paused = on_fixture_thread(&setup, || revival.snapshot());
     assert_eq!(paused.sandbox.status, SandboxStatus::Paused);
     assert!(paused.sandbox.runtime.is_none());
+    let outcome = layer2_core::sandbox::SandboxLifecycleResult::observe(
+        &paused.sandbox,
+        None,
+        std::time::SystemTime::now(),
+        false,
+    )
+    .expect("published Revive failure must be observable on the retained Sandbox");
+    assert_eq!(
+        outcome.operation_id.as_deref(),
+        Some(revival.revive.lease.op_id.as_str())
+    );
+    assert_eq!(outcome.code, Some("sandbox_revive_timeout"));
+    assert!(!outcome.continuing);
     assert!(paused.sandbox.pending_followup_update().is_none());
     assert_eq!(
         paused.sandbox.retained_runtime_binding(),

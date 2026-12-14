@@ -46,6 +46,54 @@ fn rolled_back_revive_uses_the_proven_stopped_generation_for_the_same_receiver()
     lease.phase = OpExecPhase::FencingRollback;
     parent.hydrate_operation_lease(Some(lease));
     assert_eq!(committed_generation(&row, &parent, &runtime), Some(4));
+    fn observed(
+        parent: &Sandbox,
+        row: &Document,
+    ) -> Option<layer2_core::sandbox::SandboxLifecycleResult> {
+        let mut parent = parent.clone();
+        let mut row = row.clone();
+        row.insert(
+            "op_lease",
+            bson::serialize_to_document(parent.operation_lease().unwrap()).unwrap(),
+        );
+        crate::store::work_schema::hydrate_sandbox_operation(&mut parent, &row).unwrap();
+        layer2_core::sandbox::SandboxLifecycleResult::observe(
+            &parent,
+            None,
+            std::time::SystemTime::now(),
+            false,
+        )
+    }
+    for (cause, code) in [
+        ("deadline", "sandbox_revive_timeout"),
+        ("effect_refused", "runtime_unavailable"),
+    ] {
+        row.insert("op_rollback_cause", cause);
+        let result = observed(&parent, &row)
+            .expect("committed Revive rollback must identify its terminal outcome");
+        assert_eq!(result.code, Some(code));
+        assert_eq!(result.operation_id.as_deref(), Some("revive"));
+        assert_eq!(
+            result.state,
+            layer2_core::sandbox::SandboxLifecycleResultState::Failed
+        );
+        assert!(!result.continuing);
+        assert_eq!(result.retry_after_seconds, None);
+    }
+    for field in [
+        "op_terminal_result",
+        "op_revive_rollback_sha256",
+        "op_committed_phase",
+        "op_rollback_cause",
+    ] {
+        let mut incomplete = row.clone();
+        incomplete.remove(field);
+        assert!(observed(&parent, &incomplete).is_none(), "{field}");
+    }
+    let mut automatic = parent.clone();
+    automatic.lifecycle.op_lease.as_mut().unwrap().op_id =
+        parent.runtime_loss_operation_id(parent.revision);
+    assert!(observed(&automatic, &row).is_none());
     let different = RuntimeHandle::new("another-member");
     assert_eq!(committed_generation(&row, &parent, &different), None);
     for key in [
@@ -80,6 +128,7 @@ fn rolled_back_revive_uses_the_proven_stopped_generation_for_the_same_receiver()
         .unwrap()
         .insert("op_fence", 2_i64);
     assert_eq!(committed_generation(&row, &parent, &runtime), None);
+    assert!(observed(&parent, &row).is_none());
 }
 
 #[test]

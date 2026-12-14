@@ -162,6 +162,8 @@ pub(super) fn hydrate_sandbox_operation(
         Some(_) => return Err(invalid()),
     };
     sandbox.hydrate_operation_lease(lease);
+    sandbox.lifecycle.committed_revive_failure =
+        super::agent_receiver_pause::committed_revive_failure(sandbox, document);
     sandbox.lifecycle.owner_slot_released = owner_slot_released;
     sandbox.lifecycle.rollback_image = rollback_image;
     sandbox

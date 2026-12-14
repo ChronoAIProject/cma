@@ -221,6 +221,32 @@ fn valid_digest(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+/// Read the cause only after the retained Revive published its terminal receipt
+/// at the current fence. Entering rollback alone does not settle an operation.
+pub(super) fn committed_revive_failure(
+    sandbox: &Sandbox,
+    row: &Document,
+) -> Option<(u64, &'static str)> {
+    let lease = sandbox.operation_lease()?;
+    if sandbox.status != SandboxStatus::Paused
+        || sandbox.runtime.is_some()
+        || lease.op_kind != MajorOpKind::ReviveSandbox
+        || lease.phase != OpExecPhase::FencingRollback
+        || row.get_str("op_committed_phase").ok()? != "fencing_rollback"
+        || u64::try_from(super::work_schema::sandbox_terminal_receipt_fence(row).ok()??).ok()?
+            != lease.op_fence
+        || !valid_digest(row.get_str("op_revive_rollback_sha256").ok()?)
+    {
+        return None;
+    }
+    let code = match row.get_str("op_rollback_cause").ok()? {
+        "deadline" => "sandbox_revive_timeout",
+        "effect_refused" => "runtime_unavailable",
+        _ => return None,
+    };
+    Some((lease.op_fence, code))
+}
+
 fn committed_generation(row: &Document, sandbox: &Sandbox, runtime: &RuntimeHandle) -> Option<u64> {
     let lease = sandbox.operation_lease()?;
     if sandbox.status == SandboxStatus::Paused && lease.op_kind == MajorOpKind::ReviveSandbox {
@@ -229,17 +255,8 @@ fn committed_generation(row: &Document, sandbox: &Sandbox, runtime: &RuntimeHand
         let binding = sandbox.lifecycle.suspended_runtime.as_deref()?;
         let generation = binding.provision_generation?;
         let home = sandbox.retained_home_recovery()?;
-        let fence = super::work_schema::sandbox_terminal_receipt_fence(row).ok()??;
-        return (lease.phase == OpExecPhase::FencingRollback
-            && row.get_str("op_committed_phase").ok()? == "fencing_rollback"
-            && u64::try_from(fence).ok()? == lease.op_fence
-            && matches!(
-                row.get_str("op_rollback_cause").ok()?,
-                "deadline" | "effect_refused"
-            )
-            && valid_digest(row.get_str("op_revive_rollback_sha256").ok()?)
-            && sandbox.runtime.is_none()
-            && binding.runtime_id == runtime.as_str()
+        committed_revive_failure(sandbox, row)?;
+        return (binding.runtime_id == runtime.as_str()
             && binding.runtime_version == row.get_str("runtime_image").ok()?
             && generation > 0
             && generation == home.source_generation
