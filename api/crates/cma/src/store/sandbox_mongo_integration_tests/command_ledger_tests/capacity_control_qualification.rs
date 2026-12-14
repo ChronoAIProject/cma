@@ -46,7 +46,12 @@ struct Saturated {
 
 impl Saturated {
     async fn fill(store: MongoSandboxStore, peer_client: &Client, name: &str) -> Self {
+        use crate::store::sandbox_admission_mongo_integration_tests::owner_replicas::routed_store;
+
         let store = store.with_global_sandbox_limit(HOME_LIMIT);
+        let peer = routed_store(peer_client, name)
+            .await
+            .with_global_sandbox_limit(HOME_LIMIT);
         super::super::ceilings_tests::configure(
             &store,
             AdmissionCeilings {
@@ -57,12 +62,7 @@ impl Saturated {
             },
         )
         .await;
-        let peer = MongoSandboxStore::open(peer_client, name)
-            .await
-            .unwrap()
-            .with_global_sandbox_limit(HOME_LIMIT);
         store.install_sandbox_admission_routing_fixture().unwrap();
-        peer.install_sandbox_admission_routing_fixture().unwrap();
         assert_eq!(store.sandboxes.count_documents(doc! {}).await.unwrap(), 1);
         let first = admission(0, "capacity-owner-a");
         let second = admission(1, "capacity-owner-b");

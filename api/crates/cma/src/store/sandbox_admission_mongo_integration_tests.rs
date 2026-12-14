@@ -361,7 +361,7 @@ mod ceilings;
 mod pending_home_ceilings;
 
 #[path = "sandbox_owner_admission_mongo_tests.rs"]
-mod owner_replicas;
+pub(super) mod owner_replicas;
 
 #[path = "sandbox_admission/public_owner_mongo_tests.rs"]
 mod public_owner;
