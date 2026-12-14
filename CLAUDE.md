@@ -372,8 +372,15 @@ and `docs/` root paths must stay untracked.
 
 Build recipes live only at `web/Dockerfile`, `api/crates/cma/Dockerfile`,
 `api/crates/cmaeg/Dockerfile`, `api/crates/cma-journey-probe/Dockerfile`, and
-`api/crates/layer4-runtime/Dockerfile`. Their build context remains the repository
-root. Use build arguments for environment-specific image inputs; never encode
+`api/crates/layer4-runtime/Dockerfile`. Their build context is the repository root.
+
+The deployable image components are `api`, `web`, `runtime`, `cmaeg`, and
+`runtime-omarchy`. The two runtime images share
+`api/crates/layer4-runtime/Dockerfile` and use different build targets. The
+journey-probe recipe builds the staging verification image.
+See [the deployables manifest](.github/scripts/deployables.json).
+
+Use build arguments for environment-specific image inputs. Never encode
 private registry or project identities in a recipe. Synthetic deployment data
 is allowed only in explicit test-fixture directories and must contain no real
 identifiers or credentials.
@@ -566,17 +573,70 @@ Full procedure in private maintainer guidance.
 
 ---
 
-## 7. Frontend design authority
+## 7. Frontend rules
 
-1. Use one authority and reuse first. All interactive controls and feedback presentations belong in `web/src/ui/`. React Aria Components (version as in `web/package.json`) is the only unstyled interaction-primitive library. Use colocated `*.module.css` with zero new global CSS. Pages compose shared controls without ad-hoc replacements or one-off style overrides. Do not add Radix UI or a second headless or skinned component library.
+Follow the design and behavior contracts below. Use the current shared APIs
+and approved references during migration. Required Web checks apply when CI
+selects the Web track. See [the frontend design system](web/design/SYSTEM.md).
 
-2. Apply the red lines to every component. Expose no internal IDs, protocol words, or raw errors. Preserve layout stability with CLS <= 0.01 and no queue-jumping "Checking" placeholders. Use the single real palette in `web/src/styles/design-platform.css` with soft hairline borders. Text colors are not border colors.
+| Status | Checks | Scope |
+| --- | --- | --- |
+| M0 live after #6433 lands | Vitest units and critical coverage | Four unit shards and a separate coverage run for the designated auth and Agent transport sources. |
+| M0 live once B1 wires the checks into required Web CI | ESLint and application TypeScript | `npm run lint` and `npm run typecheck` run in the required Web workflow. |
+| M0 live once B2 wires the guard into required Web CI | CSS boundary guard | `web/scripts/css-boundaries.mjs` checks the non-module stylesheet count, module selectors and composition, and label tokens in borders and outlines. |
+| M4 phased | Full data-layer lint | Import direction, client construction, network APIs, and polling ownership. |
+| M5 phased | Route-table validation | Route round-trip tests and browser history ownership. |
+| M6 phased | Visual lint, design coverage, and Playwright PR smoke | Layout rules R1–R7, the `web/design/coverage.json` inventory and reference checks, and a required smoke project. |
 
-3. Keep one read-scheduling boundary. Route application data reads through the shared scheduling layer. Bare fetch and caller-owned polling or retry engines are forbidden (existing streaming-transport exemptions: see SYSTEM.md). Preserve the boundary's authority and cancellation guarantees.
+1. **Layers.** Keep domain-free primitives in `web/src/ui/`. Keep feature kits in
+   their feature directory, with dependencies on `ui/`, `vocabulary/`, and
+   their own models. Use React Aria Components as the only headless interaction
+   library, with imports confined to `ui/`. Existing ESLint rules cover package
+   import boundaries. M4 adds directory checks. Keep feature, `data/`, and
+   `api-client/` code out of `ui/`, `state/`, `routing/`, and `vocabulary/`.
+   Keep feature, `ui/`, and `shell/` code out of `data/`. Keep `api-client/`
+   independent of the rest of the application.
 
-4. Clean up obsolete tests during a deliberate redesign. Update or delete tests that enforce the superseded UI in the same change. Preserve behavioral, security, accessibility, and performance coverage.
+2. **Styles.** Use colocated `*.module.css` and reduce the count and size of legacy
+   global sheets as they migrate. Keep module selectors local and compose classes
+   within the same directory. Avoid selectors that match class attributes. Use
+   semantic colors and keep text tokens out of borders and outlines. Position
+   shared controls with layout-only `*Placement` classes. The M0 guard checks the
+   global stylesheet count against the comparison base and the ceiling of 136. It
+   also checks `:global` and `[class~=...]` selectors in modules, module composition,
+   and label tokens in border and outline declarations. Review stylesheet size,
+   literal colors, other class-attribute patterns, and placement declarations.
 
-5. Use `web/design/` as the authoritative visual reference source. Finalized public design assets are limited to the whitelist in [SYSTEM.md](web/design/SYSTEM.md), under `web/design/` only. Every UI change must pass its whole-page visual check before reporting. Component contracts and the detailed check live in SYSTEM.md.
+3. **Server state.** M4 consolidates server-state caching in TanStack Query
+   and application reads into domain hooks in `data/<domain>/`, `usePolledQuery`
+   for long-lived polls, and the Agent live transport. Pages use domain APIs
+   and leave SDK calls, client construction, and polling to their owners.
+   Keep transport authorization independent of tab focus. M4 adds the full
+   data-layer lint rules and polling-site checks.
+
+4. **Routes.** M5 moves pages, aliases, and shareable search and hash state
+   into `routing/table.ts`. Keep browser history writes within `routing/` as
+   routes migrate. M5 adds history lint and route-table round-trip tests.
+
+5. **Prototype first.** Review new route and state prototypes outside the
+   repository. Publish the approved reference with or before implementation
+   using the public whitelist. M6 moves the whitelist to
+   `web/design/coverage.json`, maps each route and state to a reference or
+   documented exemption, and adds inventory and structure checks.
+
+6. **Product surface.** Keep internal IDs, protocol terms, and raw errors
+   out of rendered content. Maintain CLS at or below 0.01 and keep nested
+   headings within the parent heading's type hierarchy. Review the actual
+   page in both themes and widths. M6 phases in visual lint rules R1–R7.
+   The JSX raw-error rule is part of the planned lint work.
+
+7. **Tests.** Update or delete superseded UI tests in the redesign pull
+   request. Record the dispositions and replacement coverage in the PR
+   description. Preserve behavioral, security, accessibility, and performance
+   coverage. Test rendered behavior through stable public selectors. Replace
+   class-name assertions and reads of source or stylesheet text as tests migrate.
+   The planned ESLint rule covers `node:fs` imports in tests. Baselines track
+   the remaining sites.
 
 ## 8. Commits
 
