@@ -2,7 +2,7 @@ import { ApiError } from '@cma/client';
 import type { QueryClient } from '@tanstack/react-query';
 import { classifyReadFailure } from './readFailure';
 
-export type ResourceKind = 'sandbox' | 'workspace' | 'agent';
+type ResourceKind = 'sandbox' | 'workspace' | 'agent';
 export type ResourcePoint = readonly [ResourceKind, string];
 
 interface Evidence {
