@@ -116,6 +116,16 @@ impl AgentCommandExecution for ScopedControl {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn periodic_tick_recovers_a_committed_cancel_without_a_wake_after_handoff() {
+    cancel_after_handoff(false).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn new_owner_picks_up_committed_interrupt_while_ordinary_scan_is_stalled_without_a_wake() {
+    cancel_after_handoff(true).await;
+}
+
+async fn cancel_after_handoff(stalled: bool) {
     let (client, name) = database("cancel_wake_handoff").await;
     let (store, mut agent, parent, _, _, _) = composed(&client, &name).await;
     agent.status = AgentStatus::Working;
@@ -145,7 +155,7 @@ async fn periodic_tick_recovers_a_committed_cancel_without_a_wake_after_handoff(
     .unwrap()
     .with_ownership(Some(first.clone()));
     let (old_observed, mut old_scans) = mpsc::channel(1);
-    let mut old_scheduler = crate::commands::CommandScheduler::new(old_worker)
+    let mut old_scheduler = crate::commands::CommandScheduler::new(old_worker.clone())
         .observe_discovery(old_observed, None)
         .driven();
     old_scheduler.poll().await;
@@ -157,7 +167,13 @@ async fn periodic_tick_recovers_a_committed_cancel_without_a_wake_after_handoff(
     let (observed, mut scans) = mpsc::channel(8);
     let (release, first_scan_release) = oneshot::channel();
     let (shutdown, signal) = watch::channel(false);
-    let scheduler = crate::commands::CommandScheduler::new(worker)
+    let scheduler = crate::commands::CommandScheduler::new(worker);
+    let scheduler = if stalled {
+        scheduler.with_control_pickup(store.clone(), Some(second.clone()))
+    } else {
+        scheduler
+    };
+    let scheduler = scheduler
         .with_cancel_wake(Some(Arc::new(Notify::new())))
         .observe_discovery(observed, Some(first_scan_release))
         .spawn(signal);
@@ -193,21 +209,39 @@ async fn periodic_tick_recovers_a_committed_cancel_without_a_wake_after_handoff(
     assert!(execution.0.lock().unwrap().is_empty());
 
     first.begin_drain().await;
+    // Keep the retiring scheduler alive with a real pre-handoff page. Deliver
+    // that page after the successor's terminal write to exercise late pickup.
+    let retiring = if stalled {
+        let (observed, mut pages) = mpsc::channel(4);
+        let (release, hold) = oneshot::channel();
+        let task = crate::commands::CommandScheduler::new(old_worker)
+            .with_control_pickup(old_store.clone(), Some(first.clone()))
+            .observe_discovery(observed, Some(hold))
+            .spawn(shutdown.subscribe());
+        let page = tokio::time::timeout(Duration::from_secs(5), pages.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(page.as_slice(), std::slice::from_ref(&id));
+        Some((release, pages, task))
+    } else {
+        None
+    };
     first
         .handoff(&first_authority, async { Ok(()) })
         .await
         .unwrap();
     let owner = second.acquire(&agent.id).await.unwrap().unwrap();
     assert!(owner.token.epoch > first_authority.token.epoch);
-    release.send(()).unwrap();
-
-    // The advisory notification is unset. Only a periodic tick can discover
-    // the pending receipt after the successor completes its initial pass.
-    let discovery = tokio::time::timeout(Duration::from_secs(5), scans.recv())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(discovery.as_slice(), std::slice::from_ref(&id));
+    let mut release = Some(release);
+    if !stalled {
+        release.take().unwrap().send(()).unwrap();
+        let discovery = tokio::time::timeout(Duration::from_secs(5), scans.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(discovery.as_slice(), std::slice::from_ref(&id));
+    }
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             if store
@@ -225,18 +259,106 @@ async fn periodic_tick_recovers_a_committed_cancel_without_a_wake_after_handoff(
     })
     .await
     .unwrap();
+    if let Some(release) = release {
+        assert!(
+            scans.try_recv().is_err(),
+            "ordinary discovery is still held"
+        );
+        release.send(()).unwrap();
+    }
     assert!(tokio::time::timeout(Duration::from_secs(5), scans.recv())
         .await
         .unwrap()
         .unwrap()
         .is_empty());
+    let retiring = if let Some((release, mut pages, task)) = retiring {
+        release.send(()).unwrap();
+        assert!(tokio::time::timeout(Duration::from_secs(5), pages.recv())
+            .await
+            .unwrap()
+            .unwrap()
+            .is_empty());
+        Some(task)
+    } else {
+        None
+    };
+    shutdown.send(true).unwrap();
+    scheduler.await.unwrap();
+    if let Some(task) = retiring {
+        task.await.unwrap();
+    }
     assert_eq!(
         execution.0.lock().unwrap().as_slice(),
         &[(id.clone(), owner.token.clone())]
     );
     eprintln!("committed_before_handoff=true wake_sent=false old_epoch={} successor_epoch={} successor_executions=1",
         first_authority.token.epoch, owner.token.epoch);
-    shutdown.send(true).unwrap();
-    scheduler.await.unwrap();
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn pending_interrupt_page_respects_owner_claim_deadline_and_cursor() {
+    let (client, name) = database("pending_interrupt_page").await;
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let later = "2090-01-01T00:00:00Z";
+    let past = "2000-01-01T00:00:00Z";
+    let mut rows = Vec::new();
+    for (i, (kind, agent, status, deadline)) in [
+        ("interrupt", "owner", "queued", later),
+        ("interrupt", "owner", "queued", later),
+        ("interrupt", "peer", "queued", later),
+        ("message", "owner", "queued", later),
+        ("interrupt", "owner", "queued", past),
+        ("interrupt", "owner", "completed", later),
+        ("interrupt", "owner", "queued", later),
+        ("interrupt", "owner", "queued", later),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut work = doc! {};
+        if i == 6 {
+            work.insert("lease", doc! {"expires_at":later});
+        }
+        if i == 7 {
+            work.insert("dispatch", doc! {});
+        }
+        let id = format!("cmd_page_{i}");
+        rows.push(doc! {"_id": &id, "agent_id":agent, "agent_order": i as i64,
+        "scope": &id, "key_sha256": &id, "status":status, "queue_deadline":deadline,
+        "record":{"receipt":{"envelope":{"command":{"type":kind}}},"work":work}});
+    }
+    store.agent_commands.insert_many(rows).await.unwrap();
+    let owner = || Some(vec!["owner".to_owned()]);
+    let (first, next) = store.pending_interrupts(owner(), None, 1).await.unwrap();
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].id.as_str(), "cmd_page_0");
+    let (second, next) = store
+        .pending_interrupts(owner(), Some(next.unwrap()), 1)
+        .await
+        .unwrap();
+    assert_eq!(second.len(), 1);
+    assert_eq!(second[0].id.as_str(), "cmd_page_1");
+    let (empty, end) = store
+        .pending_interrupts(owner(), Some(next.unwrap()), 1)
+        .await
+        .unwrap();
+    assert!(empty.is_empty() && end.is_none());
+    assert!(store
+        .pending_interrupts(Some(Vec::new()), None, 50)
+        .await
+        .unwrap()
+        .0
+        .is_empty());
+    assert_eq!(
+        store
+            .pending_interrupts(None, None, 50)
+            .await
+            .unwrap()
+            .0
+            .len(),
+        3
+    );
     client.database(&name).drop().await.unwrap();
 }

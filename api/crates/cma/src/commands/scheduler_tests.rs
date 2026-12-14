@@ -127,6 +127,7 @@ impl Probe {
     fn scheduler(self: &Arc<Self>, concurrency: usize) -> CommandScheduler {
         CommandScheduler {
             worker: self.clone(),
+            pickup: None,
             interval: POLL_INTERVAL,
             concurrency,
             drain_timeout: Duration::from_secs(5),
@@ -494,4 +495,40 @@ async fn remote_interrupt_scan_retries_and_keeps_paging_when_ordinary_work_is_fu
     shutdown.send(true).unwrap();
     release.notify_waiters();
     scheduler.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn independent_pickup_observes_reserved_slot_limit_with_duplicate_discovery() {
+    let probe = Arc::new(Probe::default());
+    let release = Arc::new(Notify::new());
+    for i in 0..10 {
+        probe.put(&format!("message-{i}"), Behavior::Wait(release.clone()));
+    }
+    let mut work = ScheduledWork::new(probe.clone(), 8, false);
+    let page = PageRequest {
+        limit: PAGE_SIZE,
+        cursor: None,
+    };
+    work.enqueue(probe.discover(&page, false).await.unwrap().items);
+    work.fill_slots();
+    settle().await;
+    assert_eq!(probe.active.load(Ordering::SeqCst), 7);
+
+    let stop = probe.put("stop", Behavior::Wait(release.clone()));
+    probe.interrupts.lock().unwrap().insert(stop.clone());
+    let controls = probe.discover(&page, true).await.unwrap().items;
+    work.enqueue(controls.clone());
+    work.enqueue(controls.clone());
+    assert_eq!(work.queued.iter().filter(|row| row.id == stop).count(), 1);
+    work.fill_slots();
+    settle().await;
+    work.enqueue(controls);
+    assert!(work.queued.iter().all(|row| row.id != stop));
+    assert_eq!(probe.count(&stop), 1);
+    assert_eq!(probe.active.load(Ordering::SeqCst), 8);
+    release.notify_waiters();
+    while let Some(result) = work.tasks.join_next_with_id().await {
+        work.completed(result);
+    }
+    assert_eq!(probe.peak.load(Ordering::SeqCst), 8);
 }

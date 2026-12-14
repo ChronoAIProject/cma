@@ -13,15 +13,19 @@ use tokio::sync::{broadcast, watch, Notify};
 use tokio::task::{Id, JoinError, JoinHandle, JoinSet};
 use tokio::time::{Instant, MissedTickBehavior};
 
+#[path = "scheduler_pickup.rs"]
+mod pickup;
+use pickup::ControlPickup;
+
 const PAGE_SIZE: u16 = 50;
-// At idle, at most four indexed discovery scans per second per replica. Existing
-// single-discovery, pagination and eight-command backpressure remain bounded.
+// Each discovery lane has at most one outstanding read on the shared tick.
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
 const CANCEL_WAKE_SPACING: Duration = Duration::from_millis(50);
 pub(super) const MAX_DEFERRED: usize = 4_096;
 
 pub(crate) struct CommandScheduler {
     worker: Arc<dyn CommandScheduleWork>,
+    pickup: Option<ControlPickup>,
     interval: Duration,
     concurrency: usize,
     drain_timeout: Duration,
@@ -70,6 +74,7 @@ impl CommandScheduler {
     pub(crate) fn new(worker: Arc<AgentCommandWorker>) -> Self {
         Self {
             worker,
+            pickup: None,
             interval: POLL_INTERVAL,
             concurrency: 8,
             drain_timeout: Duration::from_secs(3),
@@ -118,7 +123,8 @@ impl CommandScheduler {
         let admitted = self.admitted;
         let cancel_wake = self.cancel_wake;
         let turn_terminal = self.turn_terminal;
-        let work = ScheduledWork::new(self.worker, self.concurrency, self.reconcile_pacing);
+        let mut work = ScheduledWork::new(self.worker, self.concurrency, self.reconcile_pacing);
+        work.pickup = self.pickup;
         crate::worker_supervision::spawn(
             work,
             activity,
@@ -158,6 +164,9 @@ impl CommandScheduler {
                                 if let Some(result) = result { work.completed(result); }
                             }
                             _ = ticker.tick() => {
+                                if work.polling || work.discovery_empty || !work.queued.is_empty() || work.cursor.is_some() {
+                                    work.poll_controls();
+                                }
                                 if admitted.is_none() || !work.discovery_empty {
                                     work.poll();
                                 }
@@ -230,15 +239,18 @@ async fn notified(wake: &Option<Arc<Notify>>) {
 
 enum TaskKind {
     Discover,
+    ControlPickup,
     Command(ScheduledAgentCommand, bool),
 }
 enum TaskOutput {
+    Controls(Vec<ScheduledAgentCommand>, Option<(String, String)>),
     Discovered(Page<ScheduledAgentCommand>, bool),
     Completed(Duration),
 }
 type TaskResult = Result<TaskOutput, CommandLedgerError>;
 
 struct ScheduledWork {
+    pickup: Option<ControlPickup>,
     activity: Option<crate::worker_supervision::Activity>,
     worker: Arc<dyn CommandScheduleWork>,
     concurrency: usize,
@@ -263,6 +275,7 @@ impl ScheduledWork {
     ) -> Self {
         Self {
             activity: None,
+            pickup: None,
             worker,
             concurrency,
             tasks: JoinSet::new(),
@@ -379,7 +392,10 @@ impl ScheduledWork {
             Ok((id, _)) => *id,
             Err(error) => error.id(),
         };
-        let phase = if matches!(self.kinds.get(&id), Some(TaskKind::Discover)) {
+        let phase = if matches!(
+            self.kinds.get(&id),
+            Some(TaskKind::Discover | TaskKind::ControlPickup)
+        ) {
             "discovery"
         } else {
             "execution"
@@ -422,7 +438,7 @@ impl ScheduledWork {
                         .insert(id, (now + delay, item.turn_wait_agent));
                 }
             }
-            None => {}
+            Some(TaskKind::ControlPickup) | None => {}
         }
         match result {
             Ok((_, Ok(TaskOutput::Discovered(page, interrupts_only)))) => {
@@ -435,24 +451,13 @@ impl ScheduledWork {
                         self.cursor.is_none() && page.next.is_none() && page.items.is_empty();
                     self.cursor = page.next;
                 }
-                self.queued.extend(
-                    page.items
-                        .into_iter()
-                        .filter(|item| {
-                            !self.in_flight.contains(&item.id)
-                                && !self.not_before.contains_key(&item.id)
-                        })
-                        .filter(|item| {
-                            let skip = item.dispatched
-                                && item.reconcile_current
-                                && self.reconciliation.current(&item.id, Instant::now());
-                            if skip {
-                                crate::telemetry::command_reconcile::Outcome::SkippedCurrent
-                                    .record();
-                            }
-                            !skip
-                        }),
-                );
+                self.enqueue(page.items);
+            }
+            Ok((_, Ok(TaskOutput::Controls(items, next)))) => {
+                if let Some(pickup) = &mut self.pickup {
+                    pickup.cursor = next;
+                }
+                self.enqueue(items);
             }
             Ok((_, Ok(TaskOutput::Completed(_)))) => {}
             Ok((_, Err(CommandLedgerError::StaleClaim | CommandLedgerError::Conflict))) => {}
