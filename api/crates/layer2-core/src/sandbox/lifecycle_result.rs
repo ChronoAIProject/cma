@@ -51,9 +51,11 @@ impl super::SandboxService {
         } else {
             None
         };
-        let failed_admission = if sandbox.status == SandboxStatus::Failed {
+        let admission = if sandbox.status == SandboxStatus::Failed
+            || SandboxLifecycleAdmission::uses_command_receipt(sandbox)
+        {
             self.store
-                .failed_lifecycle_admission(sandbox)
+                .lifecycle_result_admission(sandbox)
                 .await
                 .map_err(|_| {
                     super::SandboxServiceError::Unavailable(
@@ -66,7 +68,7 @@ impl super::SandboxService {
         Ok(SandboxLifecycleResult::observe_with_admission(
             sandbox,
             retirement.as_deref(),
-            failed_admission.as_ref(),
+            admission.as_ref(),
             SystemTime::now(),
             caller.require(crate::Capability::DeleteOwnSandbox).is_ok(),
         ))
@@ -123,7 +125,7 @@ impl SandboxLifecycleResult {
     pub fn observe_with_admission(
         sandbox: &Sandbox,
         retirement_admitted_at: Option<&str>,
-        failed_admission: Option<&SandboxLifecycleAdmission>,
+        admission: Option<&SandboxLifecycleAdmission>,
         now: SystemTime,
         owner_can_retire: bool,
     ) -> Option<Self> {
@@ -150,7 +152,7 @@ impl SandboxLifecycleResult {
             return Some(result);
         }
         let mut result = if sandbox.status == SandboxStatus::Failed {
-            failed_admission
+            admission
                 .and_then(|admission| {
                     Self::from_admission(
                         admission.operation_id.clone(),
@@ -163,7 +165,12 @@ impl SandboxLifecycleResult {
         } else {
             let parked = runtime_update_parked(sandbox);
             let mut result = if let Some(lease) = sandbox.in_flight_operation() {
-                Self::from_lease(lease, now, false)
+                match admission.filter(|proof| proof.operation_id == lease.op_id) {
+                    Some(proof) => {
+                        Self::from_admission(lease.op_id.clone(), &proof.requested_at, now, false)
+                    }
+                    None => Self::from_lease(lease, now, false),
+                }
             } else if parked {
                 Self::from_lease(sandbox.operation_lease()?, now, true)
             } else if sandbox.status == SandboxStatus::Provisioning {

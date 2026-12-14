@@ -155,13 +155,19 @@ for (const fail of [false, true]) {
       expect(reads).toBeGreaterThanOrEqual(fail ? 3 : 1);
       expect(reads).toBeLessThanOrEqual(fail ? 3 : 2);
       if (fail) {
+        const queueWarning = page.locator('.queued-messages__error').filter({
+          has: page.getByRole('button', { name: 'Refresh queue', exact: true }),
+        });
         await expect(
-          page.getByText('The message queue could not be refreshed. Your messages are retained.'),
+          queueWarning.getByText(
+            'The message queue could not be refreshed. Your messages are retained.',
+            {
+              exact: true,
+            },
+          ),
         ).toBeVisible();
         busy = false;
-        await expect(
-          page.getByText('The message queue could not be refreshed. Your messages are retained.'),
-        ).toHaveCount(0, { timeout: 10000 });
+        await expect(queueWarning).toHaveCount(0, { timeout: 10000 });
       }
       await info.attach('queue-observations', {
         body: JSON.stringify({ initialFailure: fail, reads, events: tokens }),

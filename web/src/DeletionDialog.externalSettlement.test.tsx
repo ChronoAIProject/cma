@@ -1,3 +1,4 @@
+import { ToastRegion } from './ui/ToastRegion';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DeletionDialog } from './DeletionDialog';
@@ -80,6 +81,7 @@ function fixture(target: 'Agent' | 'Sandbox' = 'Agent') {
       <>
         {actions.overlay}
         {actions.notice}
+        <ToastRegion />
         <button disabled={!actions.viewDeletionStatus} onClick={actions.viewDeletionStatus}>
           Reopen request
         </button>
@@ -112,7 +114,7 @@ async function open(f: ReturnType<typeof fixture>, initial = f.request) {
     const progress = screen.getByRole('dialog', { name: 'Deletion progress' });
     fireEvent.click(
       within(progress).getByRole('button', {
-        name: `View ${f.target === 'Sandbox' ? 'Sandbox' : 'Agent'} deletion status (1)`,
+        name: `View deletion status for ${f.target === 'Sandbox' ? 'Sandbox' : 'Agent'} 1`,
       }),
     );
     await act(() => vi.advanceTimersByTimeAsync(0));

@@ -1,5 +1,9 @@
 import { act, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createClient, RequestAborted } from '@cma/client';
+import { createAgentTransport } from './client';
+import { QueuedCommandTracker } from './queuedCommandTracker';
+import { IdentityChangedError } from './identity';
 import { useQueuedInputs } from './queuedInputsStatus';
 import { json } from './controller.fixture';
 import {
@@ -10,6 +14,7 @@ import {
 } from './queuedReconciliation.fixture';
 import { queuePresentation } from '../queuePresentation';
 import { QueuedInputOutcomes } from '../QueuedInputOutcomes';
+import { queuedOutcomeText } from './queuedCommandOutcomes';
 import type { ConversationState } from '../model';
 
 beforeEach(() => {
@@ -106,6 +111,88 @@ it.each(['queued', 'starting'] as const)(
     hook.unmount();
   },
 );
+
+it('does not repeat a failed run in the queue before or after a follow-up', async () => {
+  const h = reconciliationHarness();
+  h.journal.queuedInputs.remember(['cmd_1']);
+  h.command.mockImplementation(async (id) =>
+    json({ ...status(id, 'completed'), status: 'failed', failure: 'execution_failed' }),
+  );
+  const hook = renderHook(() => useQueuedInputs(h.session, true, false, '0', identity));
+  await advance();
+  const queue = hook.result.current;
+  expect(queue.outcomes).toContainEqual(
+    expect.objectContaining({ kind: 'delivered', terminal: true }),
+  );
+  for (const input of [undefined, 'Earlier message']) {
+    const restored = { ...queue, outcomes: queue.outcomes.map((item) => ({ ...item, input })) };
+    for (const activeRunId of [undefined, '2']) {
+      const { outcomes } = queuePresentation({ ...empty, activeRunId }, [], restored);
+      expect(outcomes).toEqual([]);
+    }
+  }
+  expect(h.command).toHaveBeenCalledOnce();
+  expect(h.fetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0);
+  hook.unmount();
+});
+
+it('retires an unresolved send notice only for the matching durable turn result', async () => {
+  const h = reconciliationHarness();
+  h.journal.queuedInputs.remember(['cmd_1']);
+  h.command.mockImplementation(async (id) =>
+    json({ ...status(id, 'starting'), status: 'failed', failure: 'execution_failed' }),
+  );
+  const delivered = {
+    id: 'event:2',
+    runId: '1',
+    role: 'user',
+    status: 'complete',
+    content: 'My message',
+    commandId: 'cmd_1',
+    responseId: 'resp_1',
+  } as const;
+  const reply = {
+    id: 'event:3',
+    runId: '1',
+    role: 'assistant',
+    status: 'complete',
+    content: 'My answer',
+    finalAnswer: true,
+  } as const;
+  function View({
+    messages,
+    turnOutcomes = { '1': 'completed' },
+  }: Pick<ConversationState, 'messages' | 'turnOutcomes'>) {
+    const queue = useQueuedInputs(h.session, true, false, '0', identity);
+    const { outcomes } = queuePresentation({ ...empty, messages, turnOutcomes }, [], queue);
+    return <QueuedInputOutcomes items={outcomes} onRefresh={queue.refresh} />;
+  }
+  const view = render(<View messages={[]} />);
+  await advance();
+  expect(screen.getByRole('article', { name: 'Previously submitted message' })).toBeVisible();
+  view.rerender(<View messages={[delivered]} turnOutcomes={{ '1': 'failed' }} />);
+  expect(screen.queryByRole('region', { name: 'Message status' })).not.toBeInTheDocument();
+  view.rerender(<View messages={[delivered]} turnOutcomes={{ '1': 'interrupted' }} />);
+  expect(screen.queryByRole('region', { name: 'Message status' })).not.toBeInTheDocument();
+  for (const messages of [
+    [{ ...delivered, commandId: 'cmd_2' }, reply],
+    [{ ...delivered, responseId: 'resp_2' }, reply],
+    [{ ...delivered, liveOnly: true }, reply],
+    [delivered],
+    [delivered, { ...reply, finalAnswer: false }],
+    [delivered, { ...reply, liveOnly: true }],
+    [delivered, { ...reply, runId: '2' }],
+  ]) {
+    view.rerender(<View messages={messages} />);
+    expect(screen.getByText(queuedOutcomeText.failed)).toBeVisible();
+  }
+  view.rerender(<View messages={[delivered, reply]} turnOutcomes={{ '1': 'failed' }} />);
+  expect(screen.queryByRole('region', { name: 'Message status' })).not.toBeInTheDocument();
+  view.rerender(<View messages={[delivered, reply]} />);
+  expect(screen.queryByRole('region', { name: 'Message status' })).not.toBeInTheDocument();
+  expect(h.command).toHaveBeenCalledOnce();
+  expect(h.fetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0);
+});
 
 it('shows Needs review for an admitted command and stops automatic status reads', async () => {
   const h = reconciliationHarness();
@@ -273,6 +360,87 @@ it('discards a late status after the session is replaced or access is disabled',
   expect(hook.result.current.outcomes).toEqual([]);
   expect(next.command).not.toHaveBeenCalled();
   hook.unmount();
+});
+
+it.each([1, 2, 8])('uses adjacent read proofs to reconcile %i commands', async (count) => {
+  const h = reconciliationHarness();
+  const session = await createAgentTransport(createClient({ fetch: h.fetch }), {
+    storage: sessionStorage,
+    currentUser: h.currentUser,
+  }).open('agt_1');
+  h.currentUser.mockClear();
+  h.journal.queuedInputs.remember(Array.from({ length: count }, (_, i) => `cmd_${i + 1}`));
+  const tracker = new QueuedCommandTracker(session!);
+  await tracker.observe(new AbortController().signal, false, identity);
+  expect(h.list).toHaveBeenCalledOnce();
+  expect(h.command).toHaveBeenCalledTimes(count);
+  expect(tracker.snapshot().outcomes).toHaveLength(count);
+  // One opening check, one after discovery, then one after each concurrent pair.
+  expect(h.currentUser).toHaveBeenCalledTimes(2 + Math.ceil(count / 2));
+});
+
+it.each(['expired', 'invalidated'] as const)(
+  'refuses the next command read with an %s proof and a changed account',
+  async (change) => {
+    const h = reconciliationHarness();
+    h.journal.queuedInputs.remember(['cmd_1']);
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1000);
+    vi.spyOn(h.journal.queuedInputs, 'remember').mockImplementation(() => {
+      if (change === 'expired') {
+        now.mockReturnValue(1251);
+        h.currentUser.mockResolvedValue('bob');
+      } else h.journal.invalidate();
+    });
+    const tracker = new QueuedCommandTracker(h.session);
+    await expect(
+      tracker.observe(
+        new AbortController().signal,
+        false,
+        (error) => error instanceof IdentityChangedError,
+      ),
+    ).rejects.toBeInstanceOf(IdentityChangedError);
+    expect(h.command).not.toHaveBeenCalled();
+  },
+);
+
+it('rechecks identity after a failed read while another worker is still waiting', async () => {
+  const h = reconciliationHarness();
+  h.journal.queuedInputs.remember(['cmd_1', 'cmd_2', 'cmd_3']);
+  const delayed = deferred<Response>();
+  h.command
+    .mockImplementationOnce(async () => {
+      h.currentUser.mockResolvedValue('bob');
+      return unavailable(503);
+    })
+    .mockReturnValueOnce(delayed.promise);
+  const tracker = new QueuedCommandTracker(h.session);
+  await expect(
+    tracker.observe(
+      new AbortController().signal,
+      false,
+      (error) => error instanceof IdentityChangedError,
+    ),
+  ).rejects.toBeInstanceOf(IdentityChangedError);
+  delayed.resolve(json(status(2, 'completed')));
+  await advance();
+  expect(h.command.mock.calls.map(([id]) => id)).toEqual([1, 2]);
+  expect(tracker.snapshot().outcomes).toEqual([]);
+});
+
+it('stops an adjacent batch if the first command read aborts observation', async () => {
+  const h = reconciliationHarness();
+  h.journal.queuedInputs.remember(['cmd_1', 'cmd_2']);
+  const request = new AbortController();
+  h.command.mockImplementationOnce(async () => {
+    request.abort();
+    return json(status(1, 'completed'));
+  });
+  const tracker = new QueuedCommandTracker(h.session);
+  await expect(tracker.observe(request.signal, false, identity)).rejects.toBeInstanceOf(
+    RequestAborted,
+  );
+  expect(h.command).toHaveBeenCalledOnce();
+  expect(tracker.snapshot().outcomes).toEqual([]);
 });
 
 it('requires authorization after reading a restored command before publishing its outcome', async () => {

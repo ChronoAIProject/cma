@@ -60,7 +60,7 @@ it.each(['identity', 'get'])('aborts the sibling if the private %s read fails', 
   expect(read).toHaveBeenCalledTimes(1);
   expect(authorize.mock.calls[0]?.[0]?.aborted).toBe(true);
   expect(read.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
-  expect(hook.result.current.notice).toContain('status is unavailable');
+  expect(hook.result.current.notice).toContain('Reload the conversation');
   expect(h.stop.takeIfCurrent()).toBeUndefined();
   hook.unmount();
 });
@@ -216,7 +216,7 @@ it.each(['get', 'post-read identity'])(
   },
 );
 
-it('clears the delivery notice when the turn ends before the status read returns', async () => {
+it('keeps routine Stop delivery quiet and ignores a late status for a finished turn', async () => {
   const h = fixture();
   const completion = deferred<Response>();
   h.command.mockImplementationOnce(async () => json(commandStatus(null)));
@@ -226,10 +226,12 @@ it('clears the delivery notice when the turn ends before the status read returns
   const hook = renderHook(() => useControlStatus(h.session, binding, ignoreIdentityChange, h.stop));
   await advance(250);
   expect(h.command).toHaveBeenCalledTimes(2);
-  expect(hook.result.current.notice).toContain('being delivered');
+  expect(hook.result.current.stopRequest).toBe('stopping');
+  expect(hook.result.current.notice).toBeUndefined();
   h.isCurrent.mockReturnValue(false);
   binding = undefined;
   hook.rerender();
+  expect(hook.result.current.stopRequest).toBeUndefined();
   expect(hook.result.current.notice).toBeUndefined();
   await act(async () => completion.resolve(json(commandStatus(null, 1, true))));
   expect(completed).not.toHaveBeenCalled();
@@ -293,7 +295,8 @@ it.each([
     await advance(fast ? 250 : 0);
     const attempts = fast ? 2 : 1;
     expect(read).toHaveBeenCalledTimes(attempts);
-    expect(hook.result.current.notice).toContain('status is unavailable');
+    expect(hook.result.current.notice).toBeUndefined();
+    expect(hook.result.current.stopRequest).toBe('stopping');
     await advance((retryAfter ?? 2000) - 1);
     act(() => window.dispatchEvent(new Event('focus')));
     expect(read).toHaveBeenCalledTimes(attempts);

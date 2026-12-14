@@ -1,4 +1,4 @@
-import { openSettingsEditors } from './settingsTestSupport';
+import { openSettingsEditors } from '../test/settingsTestSupport';
 import { fireEvent, screen } from '@testing-library/react';
 import { renderWithQueryClient as render } from '../test/query';
 import userEvent from '@testing-library/user-event';

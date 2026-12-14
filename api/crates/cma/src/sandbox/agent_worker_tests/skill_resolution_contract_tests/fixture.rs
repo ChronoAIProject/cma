@@ -6,7 +6,7 @@ use crate::auth::persistence::SecretValue;
 use crate::sandbox::credential::{
     CredentialError, CredentialMaterial, SandboxCredentialController,
 };
-use layer2_core::agent_ownership::test_support::MemoryOwnershipStore;
+use layer2_core::agent_ownership::{test_support::MemoryOwnershipStore, OwnershipCoordinator};
 
 pub(super) struct Custody {
     material: Mutex<Option<CredentialMaterial>>,
@@ -108,13 +108,19 @@ pub(super) fn reply(request: crate::dependency_test_support::Exchange, version: 
 }
 
 pub(super) async fn ready(peer: &mut Peer) -> (Harness, Agent, Arc<Custody>) {
-    let (harness, agent, custody, _) = ready_with_ownership(peer).await;
+    let (harness, agent, custody, _, _) = ready_with_ownership(peer).await;
     (harness, agent, custody)
 }
 
 pub(super) async fn ready_with_ownership(
     peer: &mut Peer,
-) -> (Harness, Agent, Arc<Custody>, Arc<MemoryOwnershipStore>) {
+) -> (
+    Harness,
+    Agent,
+    Arc<Custody>,
+    Arc<MemoryOwnershipStore>,
+    Arc<OwnershipCoordinator>,
+) {
     let custody = Custody::new();
     let resolver = crate::sandbox::agent_skills::test_support::scoped_peer(peer, custody.clone());
     let mut harness = Harness::with_upgrade_support(resolver.clone()).await;
@@ -131,7 +137,7 @@ pub(super) async fn ready_with_ownership(
         operations: AgentOperationService::new(harness.store.clone(), harness.registry.clone()),
     };
     let mut config = AgentWorkerConfig::new(coordinator.instance_id.clone(), DEPLOYMENT_ID)
-        .with_ownership(Some(coordinator));
+        .with_ownership(Some(coordinator.clone()));
     config.lease_duration = Duration::from_secs(60);
     config.retry_delay = Duration::from_secs(1);
     config.open_timeout = Duration::from_secs(2);
@@ -151,7 +157,7 @@ pub(super) async fn ready_with_ownership(
     let (ready, ()) = tokio::join!(harness.drive_ready(&admitted.id), async {
         reply(peer.next().await, "1.0")
     },);
-    (harness, ready, custody, ownership)
+    (harness, ready, custody, ownership, coordinator)
 }
 
 pub(super) fn operations(harness: &Harness) -> (Arc<AgentOperationService>, Caller) {

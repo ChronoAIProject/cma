@@ -1,10 +1,11 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError, createClient, type AgentEnvironment } from '@cma/client';
 import { CmaClientProvider } from '../api/context';
 import type { ReadOptions } from '../api/client';
 import { computerClient } from '../api/rest/computer';
 import { agentClient, AGENT_DETAIL } from '../test/agent';
+import { taskExperience } from '../test/taskExperience';
 import { AgentSidePanel } from './AgentSidePanel';
 import {
   available,
@@ -18,6 +19,25 @@ import {
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+it('reads screen permissions only when the screen is visible and rechecks on return', async () => {
+  const policy = taskExperience('owner-a');
+  const read = vi.spyOn(policy, 'read');
+  const client = agentClient({ files: files(async () => environment), taskExperience: policy });
+  const view = render(panel(client, null));
+  view.rerender(panel(client, 'files'));
+  view.rerender(panel(client, 'activity'));
+  await act(async () => {});
+  expect(read).not.toHaveBeenCalled();
+  view.rerender(panel(client, 'browser'));
+  await waitFor(() => expect(read).toHaveBeenCalledOnce());
+  view.rerender(panel(client, 'files'));
+  fireEvent.focus(window);
+  await act(async () => {});
+  expect(read).toHaveBeenCalledOnce();
+  view.rerender(panel(client, 'browser'));
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
 });
 
 it.each([

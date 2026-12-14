@@ -86,6 +86,7 @@ function PreparationHost(
     operation?.agent_id === agentId;
   const first = detail?.firstMessage;
   const started = Boolean(
+    detail?.status === 'working' ||
     ready?.conversation.latestTurnId ||
     ready?.conversation.activeRunId ||
     ready?.conversation.messages.length ||
@@ -159,7 +160,8 @@ function PreparationHost(
         <AsyncStatus kind="loading" message="Checking setup access…" />
       </section>
     );
-  if (!preparing || !detail)
+  if (!preparing || !detail) {
+    const needsDraftBinding = intent && (pendingDraft.text || pendingDraft.error);
     return (
       <ActiveAgentSurface
         {...props}
@@ -178,18 +180,20 @@ function PreparationHost(
                 epoch={props.firstSendContext?.authEpoch}
               />
             ) : null}
-            {intent && (pendingDraft.text || pendingDraft.error) ? (
+            {needsDraftBinding ? (
               <PreparationDraft
                 draft={pendingDraft}
                 unavailableReason="Your original setup is still being checked. Keep or copy this follow-up while its saved binding is verified."
               />
             ) : null}
             {followup.feedback}
+            {authorized && started && !needsDraftBinding ? null : followup.statusNotice}
             {!hasRequest ? followup.details : null}
           </>
         }
       />
     );
+  }
   const review = setupEnvironmentRoute(
     detail.status,
     detail.sandbox.id,
@@ -246,6 +250,7 @@ function PreparationHost(
         notices={
           <>
             {followup.feedback}
+            {followup.statusNotice}
             <AgentCommandNotices
               controller={controller}
               unavailable={!authorized}

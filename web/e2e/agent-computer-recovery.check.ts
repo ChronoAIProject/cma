@@ -83,7 +83,7 @@ test('LOCAL Computer recovers across independent control-plane outage windows an
     await fixture.open(page);
     await computer.getByRole('tab', { name: 'Files', exact: true }).click();
     await expect(computer).toContainText('We couldn’t check file availability.');
-    await page.getByRole('button', { name: /^Agent settings:/ }).click();
+    await page.getByRole('button', { name: /^Model and reasoning effort:/ }).click();
     await expect.poll(() => fixture.count('models', 503)).toBeGreaterThan(0);
     await expect(computer.getByText(operationText, { exact: true })).toHaveCount(0);
 
@@ -104,7 +104,7 @@ test('LOCAL Computer recovers across independent control-plane outage windows an
       await page.reload();
       await fixture.open(page);
       await fixture.recovered(page);
-      await page.getByRole('button', { name: /^Agent settings:/ }).click();
+      await page.getByRole('button', { name: /^Model and reasoning effort:/ }).click();
       await expect
         .poll(() =>
           fixture.requests.filter(

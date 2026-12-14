@@ -8,17 +8,26 @@ import { noteReplayWait, terminalFrameTiming } from './terminalTiming';
 
 type StopReplayWake = Pick<StopObservation, 'subscribe' | 'takeIfCurrent'>;
 
-function delay(ms: number, signal: AbortSignal, stop?: StopReplayWake): Promise<void> {
+function delay(
+  ms: number,
+  signal: AbortSignal,
+  stop?: StopReplayWake,
+): Promise<number | undefined> {
+  const due = performance.now() + ms;
   return new Promise((resolve) => {
+    let scheduledAt: number | undefined;
     const wake = () => {
-      if (stop?.takeIfCurrent() !== undefined) finish();
+      if (stop?.takeIfCurrent() !== undefined) {
+        scheduledAt = due;
+        finish();
+      }
     };
     const finish = () => {
       clearTimeout(timer);
       unsubscribe?.();
       document.removeEventListener('visibilitychange', wake);
       signal.removeEventListener('abort', finish);
-      resolve();
+      resolve(scheduledAt);
     };
     const timer = setTimeout(finish, ms);
     const unsubscribe = stop?.subscribe(wake);
@@ -42,6 +51,7 @@ export async function followV2Agent(
   let cursor = afterCursor;
   let retry = 250;
   let failures = 0;
+  let ordinaryAt: number | undefined;
   let generation = 0;
   let notice: ReturnType<typeof setTimeout> | undefined;
   const visibility = new ReadinessWake();
@@ -103,17 +113,22 @@ export async function followV2Agent(
         failure = error;
         reconnecting();
       }
-      failures = progressed ? 1 : failures + 1;
-      retry = progressed ? 250 : Math.min(retry * 2, 10000);
-      // Only a clean EOF leaves a delay that a Stop hint can shorten.
-      const wait = rateLimitDelay(failure, retry * (0.5 + Math.random() * 0.5), failures);
+      let wait: number;
+      if (graceful && !progressed && ordinaryAt !== undefined) {
+        // An empty early read still owes the original reconnect at its scheduled time.
+        wait = Math.max(0, ordinaryAt - performance.now());
+      } else {
+        failures = progressed ? 1 : failures + 1;
+        retry = progressed ? 250 : Math.min(retry * 2, 10000);
+        wait = rateLimitDelay(failure, retry * (0.5 + Math.random() * 0.5), failures);
+      }
       noteReplayWait(
         generation,
         graceful ? 'eof' : attempt?.signal.aborted ? 'aborted' : 'error',
         wait,
         failure instanceof ApiError ? failure.retryAfterMs : undefined,
       );
-      await delay(wait, signal, graceful ? stop : undefined);
+      ordinaryAt = await delay(wait, signal, graceful ? stop : undefined);
     }
   } finally {
     clearTimeout(notice);

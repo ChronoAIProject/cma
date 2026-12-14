@@ -167,7 +167,7 @@ it('groups a fresh inventory result without fetching details and preserves task 
   expect(sandboxNavigation([base], (value) => value, 'failed').visible).toEqual([base]);
   for (const [taskStatus, presentedStatus, label] of [
     ['completed', 'completed', 'Turn ended'],
-    ['stopped', 'interrupted', 'Response interrupted'],
+    ['stopped', 'interrupted', 'Turn ended'],
     ['failed', 'failed', 'Failed'],
     ['working', 'needs_attention', 'Needs attention'],
   ] as const) {

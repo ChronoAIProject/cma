@@ -27,8 +27,6 @@ export function DeletionReference({ request }: { readonly request: DeletionReque
   const [copy, setCopy] = useState<'copied' | 'failed'>();
   return (
     <div className="deletion-reference">
-      <span>Request reference</span>
-      <code>{request.key}</code>
       <Button
         size="sm"
         icon={<IconCopyOutline16 />}
@@ -41,13 +39,13 @@ export function DeletionReference({ request }: { readonly request: DeletionReque
             );
         }}
       >
-        Copy reference
+        Copy support reference
       </Button>
       {copy === undefined ? null : (
         <p role="status">
           {copy === 'copied'
-            ? 'Reference copied.'
-            : 'Copy unavailable. Select the full reference above.'}
+            ? 'Support reference copied.'
+            : 'Couldn’t copy the support reference. Try again.'}
         </p>
       )}
     </div>
@@ -211,9 +209,7 @@ export function DeletionStatusPanel({
         </p>
       ) : null}
       {observation?.failure === undefined || complete ? null : (
-        <p role="alert">
-          Cleanup reported: {observation.failure.detail}. Deletion is not complete.
-        </p>
+        <p role="alert">Deletion hasn’t finished. Open Cleanup progress for the latest status.</p>
       )}
       {complete ||
       commandError === undefined ||
@@ -231,6 +227,8 @@ export function DeletionStatusPanel({
           entries={activityEntries(
             observation?.agentEvents ?? observation?.events ?? [],
             request.action.kind === 'delete_agent' ? 'agent' : 'sandbox',
+          ).map(({ agentId, ...entry }) =>
+            agentId === undefined ? entry : { ...entry, message: `Agent: ${entry.message}` },
           )}
           syncedAt={observation?.observedAt}
           stale={!complete && readError !== undefined}

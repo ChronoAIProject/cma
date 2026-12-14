@@ -2,6 +2,15 @@
 # keeps nextest's built-in defaults.
 experimental = ["wrapper-scripts"]
 
+# Slot and workspace finality inspect the whole Linux process table.
+[scripts.wrapper.runtime-pid-namespace]
+command = { command-line = "../.github/scripts/runtime-test-namespace.sh", relative-to = "workspace-root" }
+
+[[profile.ci-unit.scripts]]
+platform = 'cfg(target_os = "linux")'
+filter = 'binary_id(=layer4-runtime::bin/layer4-runtime) and test(/^(command|link|supervisor|writer_process)::/)'
+run-wrapper = "runtime-pid-namespace"
+
 # Ordinary disposable-Mongo PR partitions (mongo-contract-tests.sh count:i/n,
 # reached through --shard 1/8 ... 8/8) and the isolated ranked-projection and
 # response-replay measurements select this profile.

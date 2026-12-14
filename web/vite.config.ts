@@ -75,6 +75,9 @@ export default defineConfig(({ command, mode }) => {
       exclude: [
         ...configDefaults.exclude,
         'e2e/owner-timing/run.test.mjs',
+        'scripts/ci-browser-inventory.test.mjs',
+        'scripts/ci-native-replay-bridge.test.mjs',
+        'scripts/ci-pinned-browser.test.mjs',
         'scripts/migration-counts.test.mjs',
       ],
       globals: true,

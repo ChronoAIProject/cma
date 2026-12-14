@@ -15,6 +15,24 @@ const examples = JSON.parse(
   ),
 ) as Record<string, Record<string, unknown>[]>;
 
+it('rejects a non-string Telegram bot ID in either source position', () => {
+  const channel = ChannelCreateRequestSchema(examples.ChannelCreateRequest![0]);
+  const sources = ['first', 'second'].map((bot_id) => ({
+    type: 'telegram',
+    bot_id,
+    admission: { type: 'all' },
+  }));
+  for (const index of [0, 1]) {
+    const input = {
+      ...channel,
+      sources: sources.map((source, position) =>
+        position === index ? { ...source, bot_id: 7 } : source,
+      ),
+    };
+    expect(() => ChannelCreateRequestSchema(input)).toThrow('sources: bot_id: expected a string');
+  }
+});
+
 it('preserves absent legacy fields and validates an additive create choice, saved marker and discovery', () => {
   for (const [name, schema, field] of [
     ['ChannelCreateRequest', ChannelCreateRequestSchema, 'durable_custom_execution'],

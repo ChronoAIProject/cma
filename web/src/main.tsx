@@ -1,6 +1,9 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { createReadRuntime, bindAuthRuntime } from './data/readRuntime';
+import { ReadRuntimeProvider } from './data/QueryIdentityProvider';
+import { ToastRegion } from './ui/ToastRegion';
 import { AuthContextProvider } from './auth/context';
 import { createNyxidAuthProvider } from './auth/nyxid';
 import { currentTransportUser } from './auth/retryMetadata';
@@ -37,6 +40,8 @@ if (!container) {
  */
 if (prepareHistoryDocument()) {
   const identityProvider = createNyxidAuthProvider();
+  const runtime = createReadRuntime();
+  bindAuthRuntime(identityProvider, runtime);
   const sdk = createClient();
   const client = createRestWebClient(sdk, {
     storage: sessionStorage,
@@ -60,18 +65,21 @@ if (prepareHistoryDocument()) {
     },
   }).render(
     <StrictMode>
-      <AuthContextProvider provider={identityProvider}>
-        <CmaClientProvider
-          client={client}
-          profiles={profiles}
-          creation={creation}
-          operator={operator}
-          publisher={publisher}
-          publicClient={publicClient}
-        >
-          <App />
-        </CmaClientProvider>
-      </AuthContextProvider>
+      <ReadRuntimeProvider runtime={runtime}>
+        <AuthContextProvider provider={identityProvider}>
+          <CmaClientProvider
+            client={client}
+            profiles={profiles}
+            creation={creation}
+            operator={operator}
+            publisher={publisher}
+            publicClient={publicClient}
+          >
+            <App />
+            <ToastRegion />
+          </CmaClientProvider>
+        </AuthContextProvider>
+      </ReadRuntimeProvider>
     </StrictMode>,
   );
 }

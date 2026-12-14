@@ -1,5 +1,5 @@
 import type { StoredPlatformSettings, WarmPoolList, WarmPoolView } from '@cma/client';
-import { testBudget } from '../src/operator/spendTestFixtures';
+import { testBudget } from '../src/test/spendTestFixtures';
 
 export const ADMIN_CAPABILITIES = [
   'use_own_sandboxes',

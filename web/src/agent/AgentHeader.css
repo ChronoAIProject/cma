@@ -161,6 +161,24 @@ a.agent-toolbar__pill:hover {
   .agent-toolbar {
     padding-inline: 8px;
   }
+  @media (max-height: 440px) {
+    .agent-toolbar {
+      row-gap: 0;
+    }
+    .agent-toolbar__actions {
+      flex-wrap: nowrap;
+      width: 100%;
+    }
+    .agent-toolbar__actions button {
+      min-width: 0;
+      flex: 1;
+      padding: 0;
+    }
+    /* The live row already shows the running phase and clock. */
+    .agent-surface:has(.active-thinking) .agent-toolbar__status > span[data-tone='active'] {
+      display: none;
+    }
+  }
 }
 
 .agent-toolbar__actions button[aria-controls='agent-files-panel'][aria-expanded='true'] {

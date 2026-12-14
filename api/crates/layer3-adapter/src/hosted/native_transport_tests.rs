@@ -399,7 +399,8 @@ async fn serve_forwarder(
         } else {
             b"CMA-EXEC-1\n"
         });
-        if ws.send(Message::Binary(marker)).await.is_err() {
+        // A relay startup failure has no readiness marker on either exec attempt.
+        if !matches!(mode, Mode::ErrorChannel) && ws.send(Message::Binary(marker)).await.is_err() {
             return;
         }
         if matches!(mode, Mode::BufferedExit) {
@@ -433,7 +434,13 @@ async fn serve_forwarder(
         };
         error.extend_from_slice(detail.as_bytes());
         let _ = ws.send(Message::Binary(error)).await;
-        while ws.next().await.is_some_and(|value| value.is_ok()) {}
+        while let Some(Ok(frame)) = ws.next().await {
+            if let Message::Binary(bytes) = frame {
+                if let Some(stdin) = bytes.strip_prefix(&[0]) {
+                    state.runtime_bytes.fetch_add(stdin.len(), Ordering::SeqCst);
+                }
+            }
+        }
         return;
     }
     if matches!(mode, Mode::BufferedHistoryExit) {

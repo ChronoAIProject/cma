@@ -58,14 +58,15 @@ async fn periodic_cleanup_progresses_while_heartbeat_is_unavailable() {
     tokio::time::sleep(Duration::from_millis(9_001)).await;
     let observations = observations.lock().unwrap().clone();
     assert!(observations.len() >= 3);
-    assert_eq!(observations[0].0 - started, Duration::from_secs(3));
+    let period = Duration::from_millis(HEARTBEAT_INTERVAL_MS);
+    assert_eq!(observations[0].0 - started, period);
     let seen: std::collections::BTreeSet<_> = observations
         .iter()
         .flat_map(|(_, ids)| ids.iter().cloned())
         .collect();
     assert_eq!(seen.len(), 9);
     for pair in observations.windows(2) {
-        assert!(pair[1].0 - pair[0].0 <= Duration::from_secs(3));
+        assert!(pair[1].0 - pair[0].0 <= period);
     }
     assert!(coordinator.is_ready());
     assert!(pending.iter().all(|authority| !authority.is_current()));

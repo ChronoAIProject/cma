@@ -1,3 +1,4 @@
+import { ToastRegion } from './ui/ToastRegion';
 import { act, render, fireEvent, screen, renderHook } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
@@ -126,6 +127,7 @@ it.each(['Agent preflight', 'parent preflight', 'Delete reply', 'Delete refusal'
         <>
           {actions.overlay}
           {actions.notice}
+          <ToastRegion />
         </>
       );
     }
@@ -167,6 +169,6 @@ it.each(['Agent preflight', 'parent preflight', 'Delete reply', 'Delete refusal'
     expect(writes).not.toHaveBeenCalled();
     writes.mockRestore();
     expect(restoreDeletions('owner')).toEqual([]);
-    expect(screen.queryByRole('region', { name: 'Deletion request' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Current notifications' })).not.toBeInTheDocument();
   },
 );

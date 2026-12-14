@@ -354,7 +354,7 @@ pub trait HostedControlTransport: Send + Sync {
         _: &RuntimeHandle,
         _: &str,
         _: &str,
-        _: &mut (dyn FnMut() + Send),
+        _: &mut (dyn FnMut() -> crate::Result<()> + Send),
     ) -> crate::Result<()> {
         Err(crate::AdapterError::Unsupported(
             "native runtime publication is unavailable".into(),

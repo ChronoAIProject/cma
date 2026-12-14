@@ -1354,19 +1354,20 @@ async fn d1_outbox_home_group_preserves_each_original_allocation() {
     else {
         panic!("expected group claim");
     };
-    let finality = targets
-        .into_iter()
-        .map(|target| HomeReleaseFinality {
-            observed: matches!(target, HomeReleaseTarget::Reservation(_))
-                .then(|| reservation.clone()),
-            evidence_id: match &target {
-                HomeReleaseTarget::Confirmed(_) => "confirmed-absence",
-                HomeReleaseTarget::Reservation(_) => "unclaimed-reservation",
-            }
-            .into(),
-            target,
-        })
-        .collect::<Vec<_>>();
+    let finality = vec![
+        HomeReleaseFinality {
+            target: HomeReleaseTarget::Confirmed(Box::new(confirmed)),
+            evidence_id: "confirmed-absence".into(),
+            dispatched: None,
+            observed: None,
+        },
+        HomeReleaseFinality {
+            target: HomeReleaseTarget::Reservation(Box::new(reservation.clone())),
+            evidence_id: "unclaimed-reservation".into(),
+            dispatched: None,
+            observed: Some(reservation),
+        },
+    ];
     for invalid in [
         AttemptResult::Settled {
             evidence_id: "generic".into(),

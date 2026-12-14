@@ -22,6 +22,7 @@ export function useHistoryExport(
     pending: boolean;
     error?: string;
     notice?: string;
+    completionId?: string;
   }>({ scope, pending: false });
   useLayoutEffect(() => {
     current.current = scope;
@@ -58,6 +59,7 @@ export function useHistoryExport(
         setResult({
           scope,
           pending: true,
+          completionId: crypto.randomUUID(),
           notice: source.toolEvents
             ? `Exported recorded messages, tool activity and turn outcomes through sequence ${source.transcript.throughSeq}.`
             : `Exported recorded messages and turn outcomes through sequence ${source.transcript.throughSeq}.`,
@@ -86,5 +88,6 @@ export function useHistoryExport(
     pending: result.scope === scope && result.pending,
     error: result.scope === scope ? result.error : undefined,
     notice: result.scope === scope ? result.notice : undefined,
+    completionId: result.scope === scope ? result.completionId : undefined,
   };
 }

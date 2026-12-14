@@ -25,41 +25,8 @@ pub(crate) enum HomeReleaseFailure {
 const AUTHORITY_MISMATCH: HomeReleaseFailure =
     HomeReleaseFailure::Permanent(AttemptError::AuthorityMismatch);
 
-/// Supply the original allocation's lasting admission fence and retained provider authority.
-/// The implementation must verify exact owner, Sandbox and effect custody.
-#[async_trait::async_trait]
-pub(crate) trait HomeRetirementAuthority: Send + Sync {
-    async fn fence_allocator(
-        &self,
-        debt: &DebtCandidate,
-        target: &HomeReleaseTarget,
-        effect: &str,
-        current: &(dyn Fn() -> bool + Send + Sync),
-    ) -> Result<(), HomeReleaseFailure>;
-
-    /// Qualify every recorded source, including a binding or reservation without a home.
-    /// An absent document or unqualified provider lookup supplies no release authority.
-    async fn recover_migrated(
-        &self,
-        debt: &DebtCandidate,
-        recorded: &Document,
-    ) -> Result<RecoveredHome, HomeReleaseFailure>;
-
-    /// Keep new provider identities across lost replies, member handoff and retries.
-    /// Read back any earlier discovery and refuse conflicting identities.
-    async fn checkpoint_cleanup(
-        &self,
-        claim: &ClaimToken,
-        effect: &str,
-        prior: &NativePoolCleanup,
-        observed: &NativePoolCleanup,
-    ) -> Result<NativePoolCleanup, HomeReleaseFailure>;
-}
-
-pub(crate) struct RecoveredHome {
-    pub target: HomeReleaseTarget,
-    pub reservation_operation: Option<String>,
-}
+mod authority;
+pub(crate) use authority::{HomeRetirementAuthority, RecoveredHome};
 
 pub(crate) struct HomeRelease {
     adapter: Arc<dyn SandboxAdapter>,
@@ -142,6 +109,19 @@ impl HomeRelease {
         current: &(dyn Fn() -> bool + Send + Sync),
     ) -> Result<HomeReleaseFinality, HomeReleaseFailure> {
         let (original, attachment) = match &target {
+            HomeReleaseTarget::Dispatched(home) => {
+                let storage = self.adapter.home_volumes().ok_or_else(proof_unavailable)?;
+                let receipt = self
+                    .authority
+                    .release_dispatched(debt, home, storage, current)
+                    .await?;
+                return Ok(HomeReleaseFinality {
+                    target,
+                    evidence_id: digest(&receipt)?,
+                    dispatched: Some(Box::new(receipt)),
+                    observed: None,
+                });
+            }
             HomeReleaseTarget::Confirmed(home) => {
                 let (cleanup, attachment) = confirmed(&debt.sandbox_id, home)?;
                 (cleanup, Some(attachment))
@@ -210,6 +190,7 @@ impl HomeRelease {
         Ok(HomeReleaseFinality {
             target,
             evidence_id,
+            dispatched: None,
             observed: attachment.is_none().then_some(durable),
         })
     }
@@ -222,6 +203,7 @@ fn verify_migrated_target(
     recovered: &RecoveredHome,
 ) -> Result<(), HomeReleaseFailure> {
     let cleanup = match &recovered.target {
+        HomeReleaseTarget::Dispatched(_) => return Err(AUTHORITY_MISMATCH),
         HomeReleaseTarget::Confirmed(target) => confirmed(&target.home.sandbox_id, target)?.0,
         HomeReleaseTarget::Reservation(cleanup) => cleanup.as_ref().clone(),
     };
@@ -458,7 +440,7 @@ fn require_extension(
     Ok(())
 }
 
-fn require_current(current: &dyn Fn() -> bool) -> Result<(), HomeReleaseFailure> {
+pub(super) fn require_current(current: &dyn Fn() -> bool) -> Result<(), HomeReleaseFailure> {
     if current() {
         Ok(())
     } else {
@@ -466,7 +448,7 @@ fn require_current(current: &dyn Fn() -> bool) -> Result<(), HomeReleaseFailure>
     }
 }
 
-fn proof_unavailable() -> HomeReleaseFailure {
+pub(super) fn proof_unavailable() -> HomeReleaseFailure {
     HomeReleaseFailure::Retry(AttemptError::ProofUnavailable)
 }
 

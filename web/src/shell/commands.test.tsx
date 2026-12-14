@@ -91,7 +91,7 @@ describe('shellCommands', () => {
     expect(list.find(({ id }) => id === 'sandbox:sbx_1')).toMatchObject({
       group: 'Sandboxes',
       label: 'Atlas',
-      hint: 'Live',
+      hint: 'Running',
     });
     expect(list.find(({ id }) => id === 'workspace:wsp_1')).toMatchObject({
       group: 'Workspaces',
@@ -169,7 +169,7 @@ describe('shellCommands', () => {
       matches[0]!.run();
       expect(onNavigate).toHaveBeenLastCalledWith(route);
     }
-    expect(filterCommands(list, 'Atlas Live').map(({ id }) => id)).toEqual(['sandbox:sbx_1']);
+    expect(filterCommands(list, 'Atlas Running').map(({ id }) => id)).toEqual(['sandbox:sbx_1']);
     expect(filterCommands(list, 'sandbox sbx_1').map(({ id }) => id)).toEqual(['sandbox:sbx_1']);
     for (const query of ['action:new-agent', 'go:agent-manager', 'agent:agt_1', 'agt_not_visible'])
       expect(filterCommands(list, query)).toEqual([]);

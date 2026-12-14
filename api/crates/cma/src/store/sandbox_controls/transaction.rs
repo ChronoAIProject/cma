@@ -1,7 +1,8 @@
-use super::super::sandbox_mongo::{MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
+use super::super::sandbox_mongo::MongoSandboxStore;
 use super::super::{resource_access, sandbox_events, sandboxes};
 use super::atomic_pause_revive::{conflict, corrupt, guarded_error, numeric_matches};
 use super::{records, ApplyError, Change};
+use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use crate::store::sandbox_mongo::signed;
 use crate::store::sandbox_transactions::ApplyError as RetainedApplyError;
 use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
@@ -22,108 +23,24 @@ pub(super) async fn apply(
     change: &Change<'_>,
     session: &mut ClientSession,
 ) -> Result<SandboxControlRecord, ApplyError> {
-    let (record, proof) = match change {
+    let mut scope = TransactionScope::start(session).await?;
+    let record = match change {
         Change::Reserve(record, proof, new_commitment) => {
-            return reserve(store, record, proof, *new_commitment, session).await
+            return reserve(store, record, proof, *new_commitment, scope.release()).await
         }
-        Change::Apply(record, proof) => (*record, Some(*proof)),
-        Change::Reject(record, _) => (*record, None),
+        Change::Reject(record, _) | Change::Apply(record, _) => *record,
     };
-    require_queued(store, record, session).await?;
+    require_queued(store, record, &mut scope).await?;
     let at = layer2_core::now_rfc3339();
     let next = match change {
         Change::Reject(_, reason) => record.rejected(*reason, &at)?,
-        Change::Apply(..) => {
-            let proof = proof.expect("apply carries proof");
-            if proof.envelope() != &record.envelope {
-                return Err(SandboxControlError::Conflict.into());
-            }
-            let snapshot =
-                resource_access::read_execution_snapshot(store, &record.envelope.target(), session)
-                    .await?;
-            proof
-                .validate_snapshot(&snapshot)
-                .map_err(|_| SandboxControlError::Conflict)?;
-            // Serialize policy mutation and concurrent resource activity even
-            // for an already-satisfied command that only writes a receipt.
-            resource_access::fence_lineage(store, &snapshot, session).await?;
-            let plan = plan_sandbox_control(record, &snapshot.lineage.sandbox, &at, None)?;
-            let plan = if let SandboxControlPlan::Transition { sandbox, .. } = &plan {
-                if store
-                    .legacy_reuse_blocks_quiescence(&snapshot.lineage.sandbox, sandbox, session)
-                    .await?
-                {
-                    SandboxControlPlan::Reject(SandboxControlFailure::NotEligible)
-                } else {
-                    plan
-                }
+        Change::Apply(_, proof) => {
+            let current = scope.fence_sandbox_control(store, record, proof).await?;
+            if let Some(reason) = record.execution_refusal(&current, &at)? {
+                record.rejected(reason, &at)?
             } else {
-                plan
-            };
-            let mut next = record.clone();
-            next.revision = 2;
-            match plan {
-                SandboxControlPlan::Reject(reason) => next = record.rejected(reason, &at)?,
-                SandboxControlPlan::NoChange { disposition } => {
-                    next.status = SandboxControlStatus::Applied {
-                        at: at.clone(),
-                        sandbox_revision: snapshot.lineage.sandbox.revision,
-                        disposition,
-                    };
-                    next.execution_audit =
-                        Some(proof.audit().map_err(|_| SandboxControlError::Conflict)?);
-                }
-                SandboxControlPlan::Transition { sandbox, event } => {
-                    let fields = sandboxes::sandbox_replacement_fields(&sandbox)
-                        .map_err(|_| SandboxControlError::Corrupt)?;
-                    let result = store.sandboxes.update_one(
-                        crate::store::work_schema::query(doc! { "channel_reuse_cleanup_execution": { "$exists": false }, "_id": sandbox.id.as_str(), "revision": snapshot.lineage.sandbox.revision as i64, "document_schema_version": DOCUMENT_SCHEMA_VERSION }),
-                        crate::store::work_lease_update::replacement(fields),
-                    ).session(&mut *session).await?;
-                    if result.matched_count != 1 {
-                        return Err(SandboxControlError::Conflict.into());
-                    }
-                    crate::store::sandbox_usage::save::record_saved(
-                        store,
-                        session,
-                        &sandbox,
-                        snapshot.lineage.sandbox.revision,
-                    )
-                    .await
-                    .map_err(|error| match error {
-                        sandbox_events::TransactionEventError::Driver(error) => {
-                            ApplyError::Driver(error)
-                        }
-                        sandbox_events::TransactionEventError::Domain(_) => {
-                            ApplyError::Domain(SandboxControlError::Corrupt)
-                        }
-                    })?;
-                    sandbox_events::append_in_transaction(
-                        store,
-                        session,
-                        &sandbox.id,
-                        at.clone(),
-                        event,
-                    )
-                    .await
-                    .map_err(|error| match error {
-                        sandbox_events::TransactionEventError::Driver(error) => {
-                            ApplyError::Driver(error)
-                        }
-                        sandbox_events::TransactionEventError::Domain(_) => {
-                            ApplyError::Domain(SandboxControlError::Corrupt)
-                        }
-                    })?;
-                    next.status = SandboxControlStatus::Applied {
-                        at,
-                        sandbox_revision: sandbox.revision,
-                        disposition: SandboxControlDisposition::Scheduled,
-                    };
-                    next.execution_audit =
-                        Some(proof.audit().map_err(|_| SandboxControlError::Conflict)?);
-                }
+                stage_control(store, scope, record, proof, &current, &at).await?
             }
-            next
         }
         Change::Reserve(..) => unreachable!(),
     };
@@ -140,6 +57,87 @@ pub(super) async fn apply(
         return Err(SandboxControlError::Conflict.into());
     }
     Ok(next)
+}
+
+async fn stage_control(
+    store: &MongoSandboxStore,
+    scope: TransactionScope<'_>,
+    record: &SandboxControlRecord,
+    proof: &SandboxControlAuthorization,
+    current: &Sandbox,
+    at: &str,
+) -> Result<SandboxControlRecord, ApplyError> {
+    use layer2_core::sandbox::store::{
+        SandboxLifecycleCommand, SandboxLifecycleCommandDisposition as Disposition,
+        SandboxLifecycleCommandResult,
+    };
+    let (revision, disposition) = match record.envelope.command {
+        SandboxControl::Pause | SandboxControl::Revive => {
+            let command = match record.envelope.command {
+                SandboxControl::Pause => SandboxLifecycleCommand::pause(
+                    current.id.clone(),
+                    current.owner.clone(),
+                    at.into(),
+                    None,
+                ),
+                _ => SandboxLifecycleCommand::revive(
+                    current.id.clone(),
+                    current.owner.clone(),
+                    at.into(),
+                    layer2_core::sandbox::SandboxReviveCause::ExplicitRequest,
+                ),
+            };
+            let result = store
+                .stage_owner_lifecycle_command(scope, current, record, &command)
+                .await
+                .map_err(lifecycle_error)?;
+            let SandboxLifecycleCommandResult::Accepted(outcome) = result else {
+                return Ok(record.rejected(SandboxControlFailure::NotEligible, at)?);
+            };
+            let disposition = match outcome.disposition {
+                Disposition::Scheduled => SandboxControlDisposition::Scheduled,
+                Disposition::AlreadyScheduled => SandboxControlDisposition::AlreadyScheduled,
+                Disposition::AlreadySatisfied => SandboxControlDisposition::AlreadySatisfied,
+            };
+            (outcome.sandbox.revision, disposition)
+        }
+        SandboxControl::Retire => {
+            // A fresh retirement needs the numbered retirement seal and its child effects.
+            // Preserve the existing refusal of an unfenced retirement.
+            if !matches!(
+                current.status,
+                SandboxStatus::Retiring | SandboxStatus::Retired
+            ) {
+                return Err(SandboxControlError::Conflict.into());
+            }
+            (
+                current.revision,
+                SandboxControlDisposition::AlreadySatisfied,
+            )
+        }
+    };
+    let mut next = record.clone();
+    next.revision = 2;
+    next.status = SandboxControlStatus::Applied {
+        at: at.into(),
+        sandbox_revision: revision,
+        disposition,
+    };
+    next.execution_audit = Some(proof.audit().map_err(|_| SandboxControlError::Conflict)?);
+    Ok(next)
+}
+
+fn lifecycle_error(error: RetainedApplyError) -> ApplyError {
+    match error {
+        RetainedApplyError::Driver(error) => ApplyError::Driver(error),
+        RetainedApplyError::Domain(SandboxStoreError::Unavailable(_)) => {
+            SandboxControlError::Unavailable.into()
+        }
+        RetainedApplyError::Domain(
+            SandboxStoreError::Corrupt(_) | SandboxStoreError::InvalidTransaction(_),
+        ) => SandboxControlError::Corrupt.into(),
+        RetainedApplyError::Domain(_) => SandboxControlError::Conflict.into(),
+    }
 }
 
 async fn reserve(
@@ -205,16 +203,17 @@ async fn reserve(
 async fn require_queued(
     store: &MongoSandboxStore,
     expected: &SandboxControlRecord,
-    session: &mut ClientSession,
+    scope: &mut TransactionScope<'_>,
 ) -> Result<(), ApplyError> {
     expected.validate()?;
     if !expected.queued() {
         return Err(SandboxControlError::Conflict.into());
     }
-    let actual = store
-        .sandbox_controls
-        .find_one(doc! { "_id": expected.envelope.command_id.as_str() })
-        .session(session)
+    let actual = scope
+        .find_one(
+            &store.sandbox_controls,
+            doc! { "_id": expected.envelope.command_id.as_str() },
+        )
         .await?
         .ok_or(SandboxControlError::Conflict)?;
     if &records::read(&actual)? != expected {

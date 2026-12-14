@@ -129,7 +129,10 @@ export class RedesignDeletionFixture {
 
   async openStatus(page: Page) {
     await page.goto('/agent-manager');
-    await page.getByRole('button', { name: 'View deletion status', exact: true }).click();
+    await page
+      .getByRole('list', { name: 'Current notifications' })
+      .getByRole('button', { name: 'View status', exact: true })
+      .click();
     await page.clock.runFor(250);
     await page
       .getByRole('button', { name: 'View Sandbox deletion status (1)', exact: true })

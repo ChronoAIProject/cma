@@ -1,0 +1,15 @@
+.cardSurface {
+  min-width: 0;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-layer-1);
+  box-shadow: var(--dsw-shadow-lv1);
+}
+
+.cardBody {
+  padding: 16px;
+}
+
+.cardList > * + * {
+  border-block-start: 1px solid var(--dsw-alias-border-l2);
+}

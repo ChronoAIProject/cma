@@ -4,7 +4,7 @@ import { createClient } from '@cma/client';
 import { AgentV2Session } from './client';
 import { agentTransportJournal, clearAgentTransport } from './journal';
 import { useQueuedInputs } from './queuedInputsStatus';
-import { queuedObservation, queuedReceipt } from './queued.fixture';
+import { queuedObservation, queuedReceipt, seedLegacyRemoval } from './queued.fixture';
 import { commandStatus } from './controls.fixture';
 import { json } from './controller.fixture';
 
@@ -191,6 +191,40 @@ function queueHarness(observedCommandStatus: 'queued' | 'cancelled' = 'cancelled
   };
 }
 const identity = () => false;
+it.each(['edit', 'remove', 'legacy removal'])(
+  'checks the account once before %s and again before accepting the result',
+  async (action) => {
+    const h = queueHarness('queued');
+    if (action === 'legacy removal')
+      seedLegacyRemoval('agt_1', {
+        responseId: 'resp_one',
+        commandId: null,
+        key: 'retained-key',
+        body: { source_command_id: 'cmd_one', expected_command_revision: 7 },
+      });
+    const hook = renderHook(() => useQueuedInputs(h.session, true, true, '0', identity));
+    await waitFor(() => expect(hook.result.current.items).toHaveLength(3));
+    const authorize = vi.spyOn(h.session, 'authorize');
+    h.fetch.mockClear();
+    const first = hook.result.current.items[0]!;
+    await act(() => {
+      if (action === 'edit') return hook.result.current.edit(first, 'Changed');
+      if (action === 'remove') return hook.result.current.remove(first);
+      return hook.result.current.recover(first);
+    });
+    const index = h.fetch.mock.calls.findIndex(([, init]) => init?.method === 'POST');
+    expect(index).toBeGreaterThanOrEqual(0);
+    const sent = h.fetch.mock.invocationCallOrder[index]!;
+    if (action !== 'legacy removal')
+      expect(h.fetch.mock.calls.some(([url]) => String(url).endsWith('/command-reviews'))).toBe(
+        false,
+      );
+    expect(authorize.mock.invocationCallOrder.filter((order) => order < sent)).toHaveLength(1);
+    expect(authorize.mock.invocationCallOrder[1]).toBeGreaterThan(sent);
+    hook.unmount();
+  },
+);
+
 it('edits an entry in place including attachment paths, then removes another without changing neighbors', async () => {
   const h = queueHarness();
   const hook = renderHook(() => useQueuedInputs(h.session, true, true, '0', identity));

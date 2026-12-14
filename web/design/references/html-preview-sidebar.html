@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HTML Preview Sidebar</title>
+  <link rel="stylesheet" href="../../src/styles/design-platform.css">
+  <!-- Open with ?state=filtered, ?state=code or ?state=error for a specific example. Use ?theme=light or ?theme=dark to override system preference. -->
+  <style>
+    .preview-reference { margin: 0; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); font: 400 14px/22px system-ui, sans-serif; color-scheme: light; }
+    .preview-reference[data-ds-dark-theme] { color-scheme: dark; }
+    .preview-reference *, .preview-reference *::before, .preview-reference *::after { box-sizing: border-box; }
+    .preview-reference [hidden] { display: none !important; }
+    .preview-reference :is(h1, h2, p, pre, figure) { margin: 0; }
+    .preview-reference :is(button, a) { font: inherit; color: inherit; }
+    .preview-reference :is(button, a, [tabindex]):focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+    .preview-reference .context { width: min(100%, 518.4px); padding: 16px 28px; }
+    .preview-reference .context-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding-bottom: 12px; margin-bottom: 16px; border-bottom: 1px solid var(--dsw-alias-border-l2); }
+    .preview-reference .context h1 { font-size: 20px; line-height: 26px; font-weight: 600; }
+    .preview-reference .context p { color: var(--dsw-alias-label-secondary); }
+    .preview-reference .files { display: grid; gap: 8px; margin-top: 12px; }
+    .preview-reference .file { display: flex; align-items: center; gap: 10px; max-width: 100%; min-height: 62px; padding: 10px 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); text-align: start; cursor: pointer; }
+    .preview-reference .file[data-current] { box-shadow: inset 3px 0 var(--dsw-alias-brand-primary); }
+    .preview-reference .file-mark { display: grid; place-items: center; width: 32px; height: 32px; flex: none; border-radius: 8px; background: var(--dsw-alias-bg-layer-2); font-size: 12px; font-weight: 650; }
+    .preview-reference .file-copy { display: grid; gap: 2px; min-width: 0; }
+    .preview-reference .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .preview-reference :is(.file-meta, .source, .preview-footer) { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; }
+    .preview-reference .panel { position: fixed; inset: 0 0 0 auto; width: 64%; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; overflow: hidden; border: 0; box-shadow: inset 1px 0 var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-1); color: inherit; }
+    .preview-reference .panel[open] { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 48px 44px minmax(0, 1fr) 34px; }
+    .preview-reference .panel[data-expanded] { width: 100%; }
+    .preview-reference .panel::backdrop { background: transparent; }
+    .preview-reference :is(.preview-header, .preview-toolbar) { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-inline: 18px 14px; box-shadow: inset 0 -1px var(--dsw-alias-border-l2); }
+    .preview-reference .identity { display: flex; align-items: center; min-width: 0; gap: 8px; }
+    .preview-reference .identity h2 { min-width: 0; font-size: 15px; line-height: 20px; font-weight: 600; }
+    .preview-reference .source { flex: none; padding: 0 8px; border-radius: 999px; background: var(--dsw-alias-bg-layer-2); }
+    .preview-reference .segment { display: flex; gap: 2px; padding: 2px; border-radius: 10px; background: var(--dsw-alias-bg-layer-2); box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l2); }
+    .preview-reference .actions { display: flex; gap: 4px; }
+    .preview-reference .control { display: inline-grid; place-items: center; min-width: 36px; min-height: 36px; padding: 0 12px; border: 1px solid transparent; border-radius: 8px; background: transparent; text-decoration: none; white-space: nowrap; cursor: pointer; }
+    .preview-reference .control.icon { width: 36px; flex: none; padding: 0; }
+    .preview-reference .icon svg, .preview-reference .warning svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    .preview-reference .control[aria-selected="true"] { border-color: var(--dsw-alias-border-l3); background: var(--dsw-alias-bg-layer-1); font-weight: 600; }
+    .preview-reference .control:hover, .preview-reference .file:hover { background: var(--dsw-alias-interactive-bg-hover); }
+    .preview-reference .stage { position: relative; min-height: 0; min-width: 0; padding: 16px 18px 10px; }
+    .preview-reference .canvas { width: 100%; height: 100%; overflow: auto; scrollbar-gutter: stable; border: 1px solid var(--dsw-alias-border-l3); border-radius: 10px; }
+    .preview-reference .canvas:focus-visible { outline-offset: 2px; }
+    .preview-reference .document { scrollbar-gutter: stable both-edges; background: var(--dsw-alias-preview-light-bg); color: var(--dsw-alias-preview-light-label); color-scheme: light; }
+    .preview-reference .document[data-filtered] { padding-bottom: 56px; }
+    .preview-reference .report { max-width: 684px; margin: auto; display: grid; gap: 16px; padding: 28px 32px; font-size: 15px; line-height: 26px; }
+    .preview-reference .report header { display: grid; gap: 4px; padding-bottom: 12px; border-bottom: 1px solid var(--dsw-static-zinc-300); }
+    .preview-reference .report h2 { font-size: 20px; line-height: 26px; font-weight: 600; }
+    .preview-reference .report :is(figcaption, header p) { font-size: 13px; line-height: 20px; }
+    .preview-reference .chart { display: block; width: 100%; border-radius: 6px; background: var(--dsw-static-moss-100); }
+    .preview-reference .chart rect { fill: var(--dsw-static-moss-600); }
+    .preview-reference .chart path { stroke: var(--dsw-static-zinc-600); }
+    .preview-reference .chart text { fill: var(--dsw-alias-preview-light-label); font-size: 14px; text-anchor: middle; }
+    .preview-reference .report figcaption { margin-top: 8px; }
+    .preview-reference .report table { width: 100%; border-collapse: collapse; text-align: start; font-size: 14px; line-height: 22px; }
+    .preview-reference .report :is(th, td) { padding: 6px; border-bottom: 1px solid var(--dsw-static-zinc-300); text-align: start; }
+    .preview-reference .code { padding: 16px; border-color: var(--dsw-alias-border-l4); background: var(--dsw-alias-bg-sunken); font: 400 13px/20px ui-monospace, monospace; }
+    .preview-reference .code pre { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .preview-reference .warning { position: absolute; inset: auto 26px 18px; display: flex; align-items: center; gap: 8px; height: 44px; padding-inline: 12px; border: 1px solid var(--dsw-alias-state-warn-secondary); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); font-size: 13px; line-height: 20px; }
+    .preview-reference .warning svg { color: var(--dsw-alias-state-warn-primary); }
+    .preview-reference .error { display: grid; place-items: center; }
+    .preview-reference .error-content { display: grid; justify-items: center; gap: 12px; padding: 16px; text-align: center; }
+    .preview-reference .error-content h2 { font-size: 15px; line-height: 20px; font-weight: 600; }
+    .preview-reference .error-content p { font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-secondary); }
+    .preview-reference .error-content .control { border-color: var(--dsw-alias-brand-primary); background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-button-primary-foreground); font-weight: 600; }
+    .preview-reference .error-content .control:hover { background: var(--dsw-alias-button-primary-hover); }
+    .preview-reference .preview-footer { display: flex; align-items: center; padding-inline: 18px; box-shadow: inset 0 1px var(--dsw-alias-border-l2); }
+    @media (max-width: 860px) {
+      .preview-reference .context { padding-inline: 16px; }
+      .preview-reference .panel { width: 100%; }
+      .preview-reference .panel[open] { grid-template-rows: 52px 52px minmax(0, 1fr) 48px; }
+      .preview-reference .panel::backdrop { background: var(--dsw-alias-bg-mask-1); }
+      .preview-reference :is(.preview-header, .preview-toolbar, .preview-footer, .stage) { padding-inline: 16px; }
+      .preview-reference .control { min-width: 44px; min-height: 44px; }
+      .preview-reference .control.icon { width: 44px; }
+      .preview-reference .expand { display: none; }
+      .preview-reference .document { scrollbar-gutter: stable; }
+      .preview-reference .report { padding: 16px; }
+      .preview-reference .warning { inset-inline: 24px; height: 64px; }
+      .preview-reference .document[data-filtered] { padding-bottom: 76px; }
+    }
+  </style>
+</head>
+<body class="preview-reference">
+  <main class="context" aria-labelledby="conversation-title">
+    <header class="context-header">
+      <h1 id="conversation-title">Weekly operations check</h1>
+      <button class="control icon" type="button" id="theme" aria-label="Use dark theme" title="Use dark theme">◐</button>
+    </header>
+    <p>The weekly report shows availability and response times through Thursday.</p>
+    <div class="files" aria-label="Report files">
+      <button class="file" type="button" data-file="clean" aria-haspopup="dialog">
+        <span class="file-mark" aria-hidden="true">HTML</span><span class="file-copy"><strong class="truncate">weekly-operations-report-service-availability-and-response-times.html</strong><span class="file-meta">Live file</span></span>
+      </button>
+      <button class="file" type="button" data-file="filtered" aria-haspopup="dialog">
+        <span class="file-mark" aria-hidden="true">HTML</span><span class="file-copy"><strong>filtered-report.html</strong><span class="file-meta">Live file</span></span>
+      </button>
+      <button class="file" type="button" data-file="error" aria-haspopup="dialog">
+        <span class="file-mark" aria-hidden="true">HTML</span><span class="file-copy"><strong>weekly-operations-draft.html</strong><span class="file-meta">Draft file</span></span>
+      </button>
+    </div>
+  </main>
+
+  <dialog class="panel" id="preview-panel" aria-labelledby="preview-title">
+    <header class="preview-header">
+      <div class="identity"><h2 class="truncate" id="preview-title"></h2><span class="source">Live file</span></div>
+      <button class="control icon" type="button" id="close-preview" aria-label="Close preview" title="Close preview" autofocus>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+      </button>
+    </header>
+    <div class="preview-toolbar">
+      <div class="segment" role="tablist" aria-label="HTML view">
+        <button class="control" type="button" id="tab-preview" role="tab" aria-controls="document-pane" aria-selected="true">Preview</button>
+        <button class="control" type="button" id="tab-code" role="tab" aria-controls="code-pane" aria-selected="false" tabindex="-1">Code</button>
+      </div>
+      <div class="actions">
+        <button class="control icon expand" type="button" aria-label="Expand preview" title="Expand preview" aria-pressed="false">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5L9.2 6.8M2.5 13.5l4.3-4.3"/></svg>
+        </button>
+        <a class="control icon" id="download" aria-label="Download original file" title="Download original file" download>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v8M5 7.5l3 3 3-3M2.5 13h11"/></svg>
+        </a>
+      </div>
+    </div>
+    <section class="stage" aria-label="Preview contents">
+      <div class="canvas document" id="document-pane" role="tabpanel" aria-labelledby="tab-preview" tabindex="0">
+        <article class="report">
+          <header><h2 id="report-title">Weekly operations report</h2><p>Week of December 7 · Synthetic data</p></header>
+          <p>Availability reached 99.96%. Typical response times improved through Thursday.</p>
+          <figure>
+            <svg class="chart" viewBox="0 0 360 126" role="img" aria-label="Median response time by day. Monday 167 ms, Tuesday 145 ms, Wednesday 131 ms, Thursday 116 ms.">
+              <path d="M36 92H336"/>
+              <rect x="62" y="23" width="44" height="69"/>
+              <rect x="133" y="32" width="44" height="60"/>
+              <rect x="204" y="38" width="44" height="54"/>
+              <rect x="275" y="44" width="44" height="48"/>
+              <text x="84" y="112">Mon</text><text x="155" y="112">Tue</text><text x="226" y="112">Wed</text><text x="297" y="112">Thu</text>
+            </svg>
+            <figcaption>Median response time fell from 167 ms to 116 ms.</figcaption>
+          </figure>
+          <table>
+            <thead><tr><th scope="col">Measure</th><th scope="col">Result</th></tr></thead>
+            <tbody><tr><td>Availability</td><td>99.96%</td></tr><tr><td>Incidents</td><td>1 resolved</td></tr></tbody>
+          </table>
+        </article>
+        <div class="error-content" hidden>
+          <h2>Couldn’t open the preview.</h2>
+          <p>Try again or download the file.</p>
+          <button class="control" type="button" id="retry">Try again</button>
+        </div>
+      </div>
+      <div class="canvas code" id="code-pane" role="tabpanel" aria-labelledby="tab-code" tabindex="0" hidden><pre></pre></div>
+      <div class="warning" role="status" hidden>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2L14.2 13H1.8L8 2.2zM8 6.2v3.2M8 11.3h.01"/></svg>
+        <span>Some interactive features are disabled in this preview.</span>
+      </div>
+    </section>
+    <footer class="preview-footer">Static preview. Download the original file to use interactive features.</footer>
+  </dialog>
+
+  <script>
+    const query = new URLSearchParams(location.search);
+    const panel = document.querySelector('#preview-panel');
+    const title = document.querySelector('#preview-title');
+    const closePreview = document.querySelector('#close-preview');
+    const download = document.querySelector('#download');
+    const expand = document.querySelector('.expand');
+    const theme = document.querySelector('#theme');
+    const documentPane = document.querySelector('#document-pane');
+    const codePane = document.querySelector('#code-pane');
+    const report = document.querySelector('.report');
+    const reportTitle = document.querySelector('#report-title');
+    const warning = document.querySelector('.warning');
+    const errorContent = document.querySelector('.error-content');
+    const tabs = Array.from(panel.querySelectorAll('[role="tab"]'));
+    const files = Array.from(document.querySelectorAll('[data-file]'));
+    let dark = query.has('theme') ? query.get('theme') === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+    let trigger;
+    let downloadUrl;
+    let filtered = false;
+
+    function applyTheme() {
+      document.body.toggleAttribute('data-ds-dark-theme', dark);
+      const label = dark ? 'Use light theme' : 'Use dark theme';
+      theme.setAttribute('aria-label', label);
+      theme.title = label;
+    }
+
+    function showTab(tab) {
+      for (const item of tabs) {
+        item.setAttribute('aria-selected', String(item === tab));
+        item.tabIndex = item === tab ? 0 : -1;
+      }
+      documentPane.hidden = tab.id !== 'tab-preview';
+      codePane.hidden = !documentPane.hidden;
+      warning.hidden = !filtered || documentPane.hidden;
+    }
+
+    function showError(failed) {
+      documentPane.classList.toggle('error', failed);
+      documentPane.classList.toggle('document', !failed);
+      errorContent.hidden = !failed;
+      report.hidden = failed;
+    }
+
+    function expandPanel(expanded) {
+      panel.toggleAttribute('data-expanded', expanded);
+      expand.setAttribute('aria-pressed', String(expanded));
+      expand.title = expanded ? 'Restore preview width' : 'Expand preview';
+    }
+
+    function openFile(button, initialTab = tabs[0]) {
+      trigger = button;
+      for (const file of files) file.toggleAttribute('data-current', file === button);
+      filtered = button.dataset.file === 'filtered';
+      const failed = button.dataset.file === 'error';
+      const name = button.querySelector('strong').textContent;
+      title.textContent = name;
+      title.title = name;
+      panel.querySelector('.source').textContent = failed ? 'Draft file' : 'Live file';
+      reportTitle.textContent = filtered ? 'Filtered operations report' : 'Weekly operations report';
+      const markup = [
+        '<!doctype html>',
+        '<html lang="en">',
+        '<meta charset="utf-8">',
+        '<meta name="viewport" content="width=device-width, initial-scale=1">',
+        '<title>' + reportTitle.textContent + '</title>',
+        report.cloneNode(true).outerHTML.replace(' hidden=""', ''),
+        '</html>'
+      ].join('\n');
+      codePane.querySelector('pre').textContent = markup;
+      if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+      downloadUrl = URL.createObjectURL(new Blob([markup], { type: 'text/html' }));
+      download.href = downloadUrl;
+      download.download = name;
+      documentPane.toggleAttribute('data-filtered', filtered);
+      showError(failed);
+      showTab(initialTab);
+      expandPanel(false);
+      button.focus({ preventScroll: true });
+      panel.showModal();
+      documentPane.scrollTop = 0;
+      codePane.scrollTop = 0;
+    }
+
+    files.forEach(button => button.addEventListener('click', () => openFile(button)));
+    closePreview.addEventListener('click', () => panel.close());
+    panel.addEventListener('close', () => {
+      URL.revokeObjectURL(downloadUrl);
+      downloadUrl = null;
+      trigger.focus({ preventScroll: true });
+    });
+    expand.addEventListener('click', () => expandPanel(!panel.hasAttribute('data-expanded')));
+    theme.addEventListener('click', () => { dark = !dark; applyTheme(); });
+    document.querySelector('#retry').addEventListener('click', () => {
+      showError(false);
+      documentPane.focus({ preventScroll: true });
+    });
+    for (const tab of tabs) tab.addEventListener('click', () => showTab(tab));
+    panel.querySelector('[role="tablist"]').addEventListener('keydown', event => {
+      const current = tabs.indexOf(event.target);
+      if (current < 0 || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+      event.preventDefault();
+      const index = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+        : (current + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+      showTab(tabs[index]);
+      tabs[index].focus();
+    });
+
+    applyTheme();
+    const state = query.get('state');
+    if (state !== 'closed') {
+      openFile(files.find(file => file.dataset.file === state) || files[0], state === 'code' ? tabs[1] : tabs[0]);
+    }
+  </script>
+</body>
+</html>

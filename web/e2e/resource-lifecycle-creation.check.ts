@@ -243,7 +243,9 @@ for (const layout of limitFocusLayouts) {
     const register = page.getByRole('button', { name: 'Create account', exact: true });
     const recheck = page.getByRole('button', { name: 'Check account options' });
     const start = page.getByRole('button', { name: 'Try it', exact: true });
-    await expect(page.getByRole('alert')).toContainText(/Too many requests.*Try again after.*UTC/);
+    await expect(page.getByRole('main').getByRole('alert')).toContainText(
+      /Too many requests.*Try again after.*UTC/,
+    );
     await expect(register).toHaveCount(0);
     await expect(recheck).toBeDisabled();
     await expect(start).toBeDisabled();

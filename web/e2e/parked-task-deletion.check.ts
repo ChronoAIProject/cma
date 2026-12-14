@@ -141,7 +141,9 @@ for (const parkedStatus of ['active', 'paused'] as const) {
       expect(deletes).toHaveLength(1);
       await pending.getByRole('button', { name: 'Check request', exact: true }).click();
     }
-    await expect(page.getByText('Deleting 1 environment')).toBeVisible();
+    await expect(
+      page.getByRole('list', { name: 'Current notifications' }).getByText('Deleting 1 environment'),
+    ).toBeVisible();
     expect(deletes).toHaveLength(uncertain ? 2 : 1);
     expect(deletes[0]).toMatchObject({
       path: `/api/v1/sandboxes/${boundary.sandbox.id}`,
@@ -151,8 +153,11 @@ for (const parkedStatus of ['active', 'paused'] as const) {
     expect(deletes[0]!.key).toBeTruthy();
     if (uncertain) expect(deletes[1]).toEqual(deletes[0]);
     await page.reload();
-    await page.getByRole('button', { name: 'View deletion status', exact: true }).click();
-    await page.getByRole('button', { name: /View Sandbox deletion status/ }).click();
+    await page
+      .getByRole('list', { name: 'Current notifications' })
+      .getByRole('button', { name: 'Deletion status', exact: true })
+      .click();
+    await page.getByRole('button', { name: /View deletion status for Sandbox/ }).click();
     const progress = page.getByRole('dialog', { name: 'Deleting Sandbox', exact: true });
     await expect(progress).toBeVisible();
     await expect(page.getByRole('dialog', { name: 'Sandbox deleted', exact: true })).toHaveCount(0);
