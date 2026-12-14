@@ -1,15 +1,10 @@
 import { useConcurrentCommands } from '../data/command';
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { settingsFailure, settingsWriteFailure, type SettingsFailure } from './settingsFailure';
 import { settingsJournalError, type SettingsIntentJournal } from './settingsIntent';
-import {
-  watchRead,
-  useReadRuntime,
-  type ReadResult,
-  type ReadSubscription,
-} from '../data/readScheduler';
+import { watchRead, useReadRuntime, type ReadSubscription } from '../data/readScheduler';
 import { useResourceAuthority, resourceScopeId } from '../data/resourceQuery';
-import { retrySchedule } from './transport/readRetry';
+import { createSettingsRead, type SettingsSample } from './settingsRead';
 import {
   completeStoredIntent,
   hideDeniedContent,
@@ -66,9 +61,20 @@ export function useSettingsEditor<View, Proposal, Body>(
   const journal = useRef<SettingsIntentJournal<Body> | undefined>(undefined);
   const readRuntime = useReadRuntime();
   const authorityContext = useResourceAuthority();
-  type Sample = { kind: 'snapshot'; view: View } | { kind: 'failure'; failure: SettingsFailure };
+  type Sample = SettingsSample<View>;
   const observer = useRef<ReadSubscription<Sample | undefined>>(undefined);
   const { source, agentId, viewerId, operation } = adapter.resource;
+  const plan = useMemo(
+    () => ({
+      source,
+      agentId,
+      viewerId,
+      operation,
+      epoch: authorityContext.epoch,
+      ...createSettingsRead<View>(),
+    }),
+    [source, agentId, viewerId, operation, authorityContext.epoch],
+  );
   const canRead =
     active &&
     authorityContext.enabled &&
@@ -147,7 +153,6 @@ export function useSettingsEditor<View, Proposal, Body>(
   }, [adapter, active, publish, startWrite, writeReadScope]);
   useEffect(() => {
     if (!canRead) return;
-    let failures = 0;
     let delivered: Sample | undefined;
     let editRevision = current.current.editRevision;
     const read = watchRead(
@@ -166,43 +171,13 @@ export function useSettingsEditor<View, Proposal, Body>(
         activity: 'pending',
         enabled: true,
         forgetOnDispose: true,
-        read: async (signal): Promise<ReadResult<Sample | undefined>> => {
-          const delay = Math.max(current.current.retryAt - Date.now(), request.current ? 100 : 0);
-          if (delay > 0) {
-            const due = Date.now() + delay;
-            return { value: undefined, recovery: { kind: 'pending', nextAt: due, retryAt: due } };
-          }
-          try {
-            const view = await load(signal);
-            signal.throwIfAborted();
-            failures = 0;
-            const pending = adapter.pending(view) || current.current.intent?.phase === 'pending';
-            return {
-              value: { kind: 'snapshot', view },
-              recovery: {
-                kind: 'pending',
-                nextAt: pending ? Date.now() + 2000 : undefined,
-                hintAt: Date.now() + (pending ? 2000 : 1000),
-              },
-            };
-          } catch (cause) {
-            signal.throwIfAborted();
-            const failure = settingsFailure(cause, true);
-            const due =
-              Date.now() +
-              (failure.kind === 'denied'
-                ? failure.retryAfterMs
-                : retrySchedule(cause, ++failures).next);
-            return {
-              value: { kind: 'failure', failure },
-              recovery: {
-                kind: 'pending',
-                nextAt: failure.kind === 'denied' ? undefined : due,
-                retryAt: due,
-              },
-            };
-          }
-        },
+        read: (signal) =>
+          plan.read(
+            signal,
+            load,
+            (view) => adapter.pending(view) || current.current.intent?.phase === 'pending',
+            Math.max(current.current.retryAt, request.current ? Date.now() + 100 : 0),
+          ),
       },
       (observation) => {
         const reading =
@@ -224,7 +199,7 @@ export function useSettingsEditor<View, Proposal, Body>(
               failure,
               confirmed: false,
               refreshRequired: true,
-              retryAt: failure.retryAfterMs ? Date.now() + failure.retryAfterMs : 0,
+              retryAt: sample.retryAt,
             };
             return failure.kind === 'denied' && adapter.retention?.emptyReentry !== undefined
               ? hideDeniedContent(next, journal.current)
@@ -285,6 +260,7 @@ export function useSettingsEditor<View, Proposal, Body>(
     canRead,
     publish,
     readRuntime,
+    plan,
     authorityContext.subject,
     authorityContext.epoch,
     authorityContext.session,
@@ -470,7 +446,11 @@ export function useSettingsEditor<View, Proposal, Body>(
       : state.failure,
     edit,
     apply,
-    refresh: () => observer.current?.refresh('user'),
+    refresh: () => {
+      if (!observer.current) return;
+      plan.requestRetry();
+      observer.current.refresh('user');
+    },
     waiting,
     pending,
     busy: state.reading || state.saving,
