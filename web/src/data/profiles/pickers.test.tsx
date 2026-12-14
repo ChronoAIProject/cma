@@ -1,9 +1,11 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { PropsWithChildren } from 'react';
 import { expect, it, vi } from 'vitest';
+import { createProfileViewsClient } from '../../api/profiles';
+import { transport } from '../../api-client/tests/resource-fixtures';
 import type { SkillCatalogClient } from '../../profiles/client';
 import { QueryAuthorityEpoch } from '../queryIdentity';
-import { resolveListing, useKnownChoices, usePickerSkills } from './pickers';
+import { resolveListing, useKnownChoices, usePickerServices, usePickerSkills } from './pickers';
 
 it('never exposes cached picker labels at a different authority epoch', () => {
   let epoch = 0;
@@ -85,4 +87,50 @@ it('distinguishes an exact complete miss from unverified membership and preserve
     kind: 'granted',
     label: 'Service unavailable',
   });
+});
+
+it('loads unconnected requestable services through the scoped read and keeps legacy reads separate', async () => {
+  const t = transport();
+  const entry = { id: 'paper-review', catalog_id: 'catalog-review', name: 'Paper Review' };
+  const expected = [{ id: entry.id, catalogId: entry.catalog_id, name: entry.name }];
+  t.answer({
+    view: 'requestable',
+    complete: true,
+    items: [{ ...entry, auth_method: 'none', connected: false }],
+  });
+  const { authoring } = createProfileViewsClient(t.client);
+  const scoped = renderHook(() => usePickerServices(authoring, 'requestable', 'agt-example'));
+  await waitFor(() =>
+    expect(scoped.result.current.catalog).toEqual({
+      kind: 'complete',
+      items: expected,
+    }),
+  );
+  expect(scoped.result.current.data).toEqual(expected);
+  t.answer([entry]);
+  const legacy = renderHook(() => usePickerServices(authoring));
+  await waitFor(() => expect(legacy.result.current.data).toEqual(expected));
+  expect(t.calls.map(({ url }) => new URL(url).search)).toEqual(['?view=requestable', '']);
+});
+
+it('uses the legacy flow only after unsupported negotiation and leaves failed reads unavailable', async () => {
+  const t = transport();
+  t.fetch.mockResolvedValueOnce(Response.json([]));
+  t.answer([{ id: 'existing', name: 'Existing Service' }]);
+  const { authoring } = createProfileViewsClient(t.client);
+  const hook = renderHook(({ agent }) => usePickerServices(authoring, 'requestable', agent), {
+    initialProps: { agent: 'agt-first' },
+  });
+  await waitFor(() => expect(hook.result.current.catalog.kind).toBe('unsupported'));
+  expect(hook.result.current.data).toMatchObject([{ id: 'existing' }]);
+  t.answer({ status: 503, code: 'catalog_unavailable', detail: 'Catalog unavailable' }, 503);
+  hook.rerender({ agent: 'agt-second' });
+  expect(hook.result.current.catalog.kind).toBe('checking');
+  await waitFor(() => expect(hook.result.current.catalog.kind).toBe('unavailable'));
+  expect(hook.result.current.data).toBeUndefined();
+  expect(t.fetch.mock.calls.map(([url]) => new URL(String(url)).search)).toEqual([
+    '?view=requestable',
+    '',
+    '?view=requestable',
+  ]);
 });
