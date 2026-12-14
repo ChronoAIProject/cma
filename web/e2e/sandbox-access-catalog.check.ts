@@ -1,8 +1,120 @@
 import { test, expect } from '@playwright/test';
+import { join } from 'node:path';
 import { LocalStartup } from './agent-startup-fixtures';
 
 const baseline = ['chrono-llm-public', 'ornn-api'];
 const expanded = ['api-github', ...baseline];
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`LOCAL requestable catalog stages Lean4Human in ${colorScheme}`, async ({
+    page,
+    baseURL,
+  }) => {
+    const viewport = process.env.CMA_PICKER_CAPTURE_MOBILE
+      ? { width: 390, height: 844 }
+      : { width: 1440, height: 900 };
+    await page.setViewportSize(viewport);
+    await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+    await page.addInitScript((theme) => localStorage.setItem('cma:appearance', theme), colorScheme);
+    const boundary = new LocalStartup();
+    boundary.agent = { ...boundary.agent, reach: baseline };
+    boundary.sandbox = { ...boundary.sandbox, status: 'active', nyxid_services: baseline };
+    await boundary.route(page, baseURL!);
+    const catalogViews: (string | null)[] = [];
+    await page.route('**/api/v1/profile-authoring/services*', (route) => {
+      catalogViews.push(new URL(route.request().url()).searchParams.get('view'));
+      return route.fulfill({
+        json: {
+          view: 'requestable',
+          complete: true,
+          items: [
+            { id: 'chrono-llm-public', catalog_id: 'catalog-model', name: 'CMA model access' },
+            { id: 'ornn-api', catalog_id: 'catalog-ornn', name: 'Ornn' },
+            {
+              id: 'lean4human',
+              catalog_id: 'catalog-lean4human',
+              name: 'Lean4Human',
+              auth_method: 'none',
+              connected: false,
+            },
+          ],
+        },
+      });
+    });
+    await page.route('**/auth/connections/check', (route) => {
+      const services = route.request().postDataJSON().target.services as string[] | undefined;
+      const missing = services?.includes('lean4human') ?? false;
+      return route.fulfill({
+        json: {
+          owner: 'local-owner',
+          ready: !missing,
+          checked_at: '2026-12-01T00:00:00Z',
+          services: [],
+        },
+      });
+    });
+    await page.route('**/api/agent-manager/v1/agents/*/service-access', () => {
+      throw new Error('Selecting services must not write access');
+    });
+
+    await page.goto('/sandboxes/sbx_route?tab=access');
+    await page.getByText('Add or remove tools', { exact: true }).click();
+    if (colorScheme === 'dark') {
+      await expect(page.locator('body')).toHaveAttribute('data-ds-dark-theme', '');
+    } else {
+      await expect(page.locator('body')).not.toHaveAttribute('data-ds-dark-theme', '');
+    }
+    const access = page.getByRole('region', { name: 'Authorized tools' });
+    const search = access.getByRole('searchbox', { name: 'Search services' });
+    const select = access.getByRole('button', { name: 'Select Lean4Human' });
+    const remove = access.getByRole('button', { name: 'Remove Lean4Human' });
+    const fixed = access.getByRole('list', { name: 'Services' });
+    const save = access.getByRole('button', { name: 'Save scope' });
+    await expect(fixed.getByText('CMA model access')).toBeVisible();
+    await expect(fixed.getByRole('listitem').filter({ hasText: 'Ornn' })).toContainText('Required');
+    await expect(access.getByRole('checkbox')).toHaveCount(0);
+
+    const captures = process.env.CMA_PICKER_CAPTURES;
+    const capture = async (state: string) => {
+      if (!captures) return;
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      });
+      await page.screenshot({
+        path: join(captures, `app-${state}-${viewport.width}-${colorScheme}.png`),
+        animations: 'disabled',
+      });
+    };
+    await search.fill('Lean4Human');
+    await expect(access.getByText('1 service matches your search.', { exact: true })).toBeVisible();
+    await expect(access.getByText('Connection required', { exact: true })).toBeVisible();
+    await expect(select).toBeEnabled();
+    await capture('p1');
+    await search.fill('Library sync');
+    await expect(access.getByText('No services match your search.', { exact: true })).toBeVisible();
+    await expect(select).toHaveCount(0);
+    await expect(fixed.getByRole('listitem').filter({ hasText: 'Ornn' })).toContainText('Required');
+    await capture('p1-no-match');
+
+    await search.fill('Lean4Human');
+    await select.press('Enter');
+    await expect(access.getByText('Selected for review · Connection required')).toBeVisible();
+    await expect(save).toBeDisabled();
+    await expect(
+      access.getByRole('button', { name: 'Connect services before saving' }),
+    ).toBeVisible();
+    await capture('p1-selected');
+    await search.fill('Library sync');
+    await remove.press('Enter');
+    await expect(remove).toHaveCount(0);
+    await expect(search).toBeFocused();
+    await expect(save).toBeDisabled();
+    expect(catalogViews).toContain('requestable');
+    expect(boundary.writes).toEqual([]);
+    expect(boundary.errors).toEqual([]);
+  });
+}
 
 test('LOCAL live Sandbox catalog recovery requires explicit Save and rereads the confirmed shared scope', async ({
   page,
@@ -61,7 +173,7 @@ test('LOCAL live Sandbox catalog recovery requires explicit Save and rereads the
   await expect(
     access.getByText('The catalog is temporarily unavailable. Try again.'),
   ).toBeVisible();
-  const search = access.getByRole('textbox', { name: 'Search services' });
+  const search = access.getByLabel('Search services', { exact: true });
   const github = access.getByRole('checkbox', { name: 'GitHub' });
   await expect(search).toBeDisabled();
   await expect(page.locator('body')).not.toContainText('private-catalog-diagnostic');
