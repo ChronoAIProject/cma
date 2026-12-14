@@ -6,6 +6,15 @@ import type { ControlRecord } from './controlRecord';
 import type { RequestRecovery } from './requestRecovery';
 import { isIdentityChanged } from './identity';
 
+export class SteeringNotSubmittedError extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : 'The steering request could not be submitted.', {
+      cause,
+    });
+    this.name = 'SteeringNotSubmittedError';
+  }
+}
+
 export async function submitV2Control(
   session: AgentV2Session,
   target: ConversationState['responseBinding'],
@@ -47,6 +56,7 @@ async function submitV2ControlAttempt(
   if (target === undefined) throw new Error('This turn does not support response controls.');
   const retained = session.journal.readControl();
   let intent: ControlRecord;
+  const retainOnDispatch = retained?.commandId !== null && command.type === 'steer';
   if (retained?.commandId === null) {
     if (
       retained.responseId !== target.responseId ||
@@ -71,7 +81,7 @@ async function submitV2ControlAttempt(
     if (command.type === 'cancel' && !observed.runtime_support.cancel)
       throw new Error('This Agent’s runtime does not support stopping this response.');
     beforeFreshSubmit?.();
-    intent = session.journal.retainControl({
+    const prepared: ControlRecord = {
       key,
       responseId: target.responseId,
       commandId: null,
@@ -80,19 +90,19 @@ async function submitV2ControlAttempt(
         expected_agent_revision: observed.agent_revision,
         command,
       },
-    });
+    };
+    intent = retainOnDispatch ? prepared : session.journal.retainControl(prepared);
   }
   try {
     return await send(session, intent, recovery, {
       lookupReceipt: retained?.commandId === null,
       clearDefinitiveRefusal: false,
+      retainOnDispatch,
       beforeFreshSubmit: retained?.commandId === null ? undefined : beforeFreshSubmit,
     });
   } catch (error) {
-    if (error instanceof FundingDispatchDenied) {
-      session.journal.refusedControl(intent.key);
+    if (error instanceof FundingDispatchDenied || error instanceof SteeringNotSubmittedError)
       throw error;
-    }
     if (
       allowRevisionRetry &&
       !recovery.retried &&
@@ -256,6 +266,7 @@ async function send(
   options: {
     lookupReceipt: boolean;
     clearDefinitiveRefusal?: boolean;
+    retainOnDispatch?: boolean;
     beforeFreshSubmit?: () => void;
   },
 ) {
@@ -269,7 +280,7 @@ async function send(
   const authorizeRetained = async () => {
     await authorize(session, body.command, signal);
     recovery.checkDeadline();
-    if (!retainsControl(session, intent))
+    if ((!options.retainOnDispatch || lookupReceipt) && !retainsControl(session, intent))
       throw new Error('The retained control changed while its receipt was being recovered.');
   };
   const sendAttempt = async () => {
@@ -292,7 +303,14 @@ async function send(
         if (accepted === undefined) await authorizeRetained();
       }
       if (accepted === undefined) {
-        if (!lookupReceipt) options.beforeFreshSubmit?.();
+        if (!lookupReceipt) {
+          options.beforeFreshSubmit?.();
+          if (options.retainOnDispatch) {
+            const retained = session.journal.retainControl(intent);
+            if (retained.key !== intent.key)
+              throw new Error('Recover your pending action before requesting a different action.');
+          }
+        }
         lookupReceipt = true;
         try {
           accepted = await session.responses.submitControl(
@@ -333,6 +351,11 @@ async function send(
     const failure = signal.aborted ? signal.reason : error;
     // The action owner must close the view before React rereads an invalidated journal.
     if (isIdentityChanged(failure)) throw error;
+    if (!lookupReceipt && body.command.type === 'steer') {
+      if (retainsControl(session, intent)) session.journal.refusedControl(intent.key);
+      if (error instanceof FundingDispatchDenied) throw error;
+      throw new SteeringNotSubmittedError(error);
+    }
     if (busy && !(failure instanceof ApiError && [401, 403].includes(failure.status))) {
       observe?.({ phase: 'needs-recovery', automaticRetryEnded: true }, failure);
     } else observe?.();

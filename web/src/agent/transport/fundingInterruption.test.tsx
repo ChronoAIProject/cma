@@ -1,9 +1,12 @@
+import type { PropsWithChildren } from 'react';
+import { SandboxFundingContext } from '../../data/sandboxStanding';
+import { submitV2Control } from './controls';
 import { ApiError } from '@cma/client';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useAgentController } from '../controller';
 import { FundingDispatchDenied } from '../../data/fundingDispatchDenied';
-import { fundingRefusal } from '../../test/sandboxFunding';
+import { fundingRefusal, fundingState } from '../../test/sandboxFunding';
 import { binding, harness, item, json, page } from './controller.fixture';
 import { observation } from './controls.fixture';
 import { submitV2Interruption } from './interruption';
@@ -144,4 +147,142 @@ it('recovers a lost interrupt response with the original key after funding is bl
   expect(
     h.interrupt.mock.calls.map(([, init]) => new Headers(init?.headers).get('idempotency-key')),
   ).toEqual(['funding-replay', 'funding-replay']);
+});
+
+it.each(['interrupt', 'steer'] as const)(
+  'keeps an unsent %s from dispatching during blocked recovery after remount',
+  async (mode) => {
+    const h = activeHarness();
+    let funding = fundingState('eligible');
+    const wrapper = ({ children }: PropsWithChildren) => (
+      <SandboxFundingContext value={funding}>{children}</SandboxFundingContext>
+    );
+    const mount = () => renderHook(() => useAgentController(h.client, 'agt_1'), { wrapper });
+    const first = mount();
+    await waitFor(() => expect(first.result.current.inputAvailability.allowed).toBe(true));
+    const state = first.result.current.state;
+    if (state.status !== 'ready' || !state.v2) throw new Error('Expected V2 session');
+    const { v2, conversation } = state;
+    let preflightCompleted = false;
+    const authMethod = mode === 'interrupt' ? 'authorizeCancel' : 'authorize';
+    const authorize = v2[authMethod].bind(v2);
+    vi.spyOn(v2, authMethod).mockImplementation(async (signal) => {
+      if (preflightCompleted) throw new ApiError(503, 'Final authorization unavailable');
+      await authorize(signal);
+    });
+    const guard = () => {
+      preflightCompleted = true;
+    };
+    const signal = new AbortController().signal;
+    const attempt = () =>
+      mode === 'interrupt'
+        ? submitV2Interruption(
+            v2,
+            conversation.responseBinding,
+            'Keep draft',
+            'held-key',
+            signal,
+            guard,
+          )
+        : submitV2Control(
+            v2,
+            conversation.responseBinding,
+            { type: 'steer', text: 'Keep draft' },
+            'held-key',
+            signal,
+            guard,
+          );
+    await act(async () => {
+      await expect(attempt()).rejects.toThrow('Final authorization unavailable');
+    });
+    expect(h.interrupt).not.toHaveBeenCalled();
+    expect(h.control).not.toHaveBeenCalled();
+    first.unmount();
+    funding = fundingState('restricted');
+    const reloaded = mount();
+    await waitFor(() => expect(reloaded.result.current.inputAvailability.allowed).toBe(true));
+    await act(async () => {
+      await reloaded.result.current.recoverPending?.();
+    });
+    expect(h.interrupt).not.toHaveBeenCalled();
+    expect(h.control).not.toHaveBeenCalled();
+    const journal = agentTransportJournal(sessionStorage, 'alice', 'agt_1');
+    expect(journal.interruption.read()).toBeNull();
+    expect(journal.readControl()).toBeNull();
+  },
+);
+
+it('forwards a recovery 402 while preserving uncertainty about the dispatched pair', async () => {
+  const h = activeHarness();
+  const reportRefusal = vi.fn();
+  h.interrupt
+    .mockRejectedValueOnce(new TypeError('Lost reply'))
+    .mockResolvedValueOnce(fundingResponse(402));
+  const funding = { ...fundingState('eligible'), reportRefusal };
+  const { result } = renderHook(() => useAgentController(h.client, 'agt_1'), {
+    wrapper: ({ children }: PropsWithChildren) => (
+      <SandboxFundingContext value={funding}>{children}</SandboxFundingContext>
+    ),
+  });
+  await waitFor(() => expect(result.current.inputAvailability.allowed).toBe(true));
+  await act(async () => {
+    await result.current.interruptWithMessage?.('Keep draft');
+  });
+  const journal = agentTransportJournal(sessionStorage, 'alice', 'agt_1');
+  const retained = journal.interruption.read();
+  expect(retained?.receipt).toBeNull();
+  reportRefusal.mockClear();
+  await act(async () => {
+    await result.current.recoverPending?.();
+  });
+  expect(reportRefusal).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: 402 }));
+  expect(journal.interruption.read()).toEqual(retained);
+});
+
+it('keeps a confirmed-abort Send pending until an explicit retry is eligible', async () => {
+  const h = activeHarness();
+  h.post.mockResolvedValueOnce(
+    json(
+      {
+        error: {
+          type: 'invalid_request_error',
+          code: 'agent_command_admission_aborted',
+          message: 'Admission aborted.',
+          param: null,
+        },
+      },
+      409,
+    ),
+  );
+  let funding = fundingState('eligible');
+  const { result, rerender } = renderHook(() => useAgentController(h.client, 'agt_1'), {
+    wrapper: ({ children }: PropsWithChildren) => (
+      <SandboxFundingContext value={funding}>{children}</SandboxFundingContext>
+    ),
+  });
+  await waitFor(() => expect(result.current.inputAvailability.allowed).toBe(true));
+  await act(async () => {
+    await result.current.send('Keep draft', vi.fn());
+  });
+  const journal = agentTransportJournal(sessionStorage, 'alice', 'agt_1');
+  const retained = journal.read();
+  expect(retained).toMatchObject({ state: 'pending' });
+  funding = fundingState('restricted');
+  rerender();
+  await act(async () => {
+    await result.current.recoverPending?.();
+  });
+  expect(h.inputReceipt).toHaveBeenCalledOnce();
+  expect(h.post).toHaveBeenCalledOnce();
+  expect(journal.read()).toEqual(retained);
+  funding = fundingState('eligible');
+  rerender();
+  await act(async () => {
+    await result.current.recoverPending?.();
+  });
+  expect(h.post).toHaveBeenCalledTimes(2);
+  expect(
+    h.post.mock.calls.map(([init]) => new Headers(init?.headers).get('idempotency-key')),
+  ).toEqual([retained?.key, retained?.key]);
+  expect(journal.read()).toMatchObject({ state: 'accepted', key: retained?.key });
 });

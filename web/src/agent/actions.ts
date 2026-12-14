@@ -18,7 +18,7 @@ import { agentRestartReady } from './controlReadiness';
 import { inputRateLimited } from './transport/submit';
 import { recoverPendingAgentAction } from './recoverPendingAction';
 import { runId } from './transport/runId';
-import { submitV2Control } from './transport/controls';
+import { SteeringNotSubmittedError, submitV2Control } from './transport/controls';
 import * as interruption from './transport/interruption';
 export function useAgentActions({
   agentId,
@@ -46,12 +46,6 @@ export function useAgentActions({
 }: AgentActionOptions) {
   const canSpend = useFundingDispatchGuard();
   const reportFundingRefusal = useContext(SandboxFundingContext)?.reportRefusal;
-  const reportFailure = useActionFailureReporter({
-    v2,
-    onIdentityChange,
-    errorMessage,
-    setActionError,
-  });
   const [initialSend, setInitialSend] = useState<'send' | ConversationState['responseBinding']>();
   const context = useMemo(
     () => ({
@@ -74,6 +68,15 @@ export function useAgentActions({
       currentContext.current = undefined;
     };
   }, [context]);
+  const ownsAction = useCallback(() => currentContext.current === context, [context]);
+  const reportFailure = useActionFailureReporter({
+    v2,
+    onIdentityChange,
+    errorMessage,
+    setActionError,
+    ownsAction,
+    reportFundingRefusal,
+  });
   const run = useCallback(
     async (
       approval: { readonly id: string; readonly decision: ApprovalDecision } | string,
@@ -328,6 +331,7 @@ export function useAgentActions({
           !recoveringInput &&
           (error instanceof DraftBindingError ||
             error instanceof interruption.InterruptionNotSubmittedError ||
+            error instanceof SteeringNotSubmittedError ||
             isV2InputRefusal(error, submittedMode))
         )
           onRefused?.(
@@ -482,7 +486,7 @@ export function useAgentActions({
       setActionError,
       setRequestRevision,
       resetInitialSend: () => setInitialSend(undefined),
-      canRetryAborted: () => currentContext.current === context && canSpend(),
+      canRetryAborted: () => ownsAction() && canSpend(),
       reportFailure,
     });
   };
