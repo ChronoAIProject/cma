@@ -11,10 +11,14 @@ pub(in crate::store) async fn read(
     sequence: u64,
     session: &mut ClientSession,
 ) -> Result<Option<AgentLogFinalAnswer>, SandboxStoreError> {
-    if !is_segmented(store, agent, session).await? {
+    let (current, segmented) = snapshot_format(store, agent, session).await?;
+    if !agent.has_same_output_head(&current) {
+        return Err(SandboxStoreError::SequenceConflict);
+    }
+    if !segmented {
         return Ok(None);
     }
-    let source = capture::capture(store, agent, session, capture::CaptureMode::Snapshot)
+    let source = capture::capture(store, &current, session, capture::CaptureMode::Snapshot)
         .await
         .map_err(segment_error)?;
     if sequence == 0 || sequence > source.through() {
