@@ -247,6 +247,15 @@ pub trait OwnershipStore: Send + Sync {
     ) -> Result<Option<OwnershipLease>, OwnershipError> {
         self.renew(token).await.map(Some)
     }
+    /// A receiver has already issued a challenge. Only a known aborted write
+    /// may use the remaining time in that challenge for normal conflict retry.
+    async fn renew_for_challenge_until(
+        &self,
+        token: &OwnershipToken,
+        _until: tokio::time::Instant,
+    ) -> Result<Option<OwnershipLease>, OwnershipError> {
+        bounded(self.renew_for_custody(token)).await
+    }
     fn supports_batch_renewal(&self) -> bool {
         false
     }

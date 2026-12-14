@@ -23,6 +23,7 @@ use std::{sync::atomic::Ordering::SeqCst, time::Instant};
 mod backend;
 mod conditional_edits;
 mod home;
+mod renewal_contention;
 mod runtime;
 use backend::FileBackend;
 use runtime::{Challenge, Runtime, HANDLE};

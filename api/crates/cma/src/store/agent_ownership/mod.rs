@@ -36,7 +36,6 @@ pub(crate) use startup::active_member;
 
 pub(in crate::store) const MEMBERS: &str = "cma_agent_manager_members";
 pub(super) const OWNERS: &str = "cma_agent_manager_owners";
-
 #[derive(Clone)]
 pub(crate) struct MongoAgentOwnership {
     client: Client,
@@ -364,7 +363,7 @@ impl OwnershipStore for MongoAgentOwnership {
     }
 
     async fn renew(&self, token: &OwnershipToken) -> Result<OwnershipLease, OwnershipError> {
-        self.renew_owner(token)
+        self.renew_for_custody(token)
             .await?
             .ok_or_else(|| unavailable("renewal admission deadline exceeded"))
     }
@@ -373,7 +372,15 @@ impl OwnershipStore for MongoAgentOwnership {
         &self,
         token: &OwnershipToken,
     ) -> Result<Option<OwnershipLease>, OwnershipError> {
-        self.renew_owner(token).await
+        self.renew_owner_until(token, None).await
+    }
+
+    async fn renew_for_challenge_until(
+        &self,
+        token: &OwnershipToken,
+        until: tokio::time::Instant,
+    ) -> Result<Option<OwnershipLease>, OwnershipError> {
+        self.renew_owner_until(token, Some(until)).await
     }
 
     fn supports_batch_renewal(&self) -> bool {

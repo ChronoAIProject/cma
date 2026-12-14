@@ -9,6 +9,7 @@ use layer2_core::{
     sandbox_shard_id,
 };
 use mongodb::options::ReturnDocument;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -74,7 +75,7 @@ impl MongoAgentOwnership {
         placement: &dyn ParentPlacement,
     ) -> Result<Option<OwnershipLease>, OwnershipError> {
         self.ensure_owner_row(&target.agent_id).await?;
-        self.change(Change::Acquire(target, instance, placement))
+        self.change(Change::Acquire(target, instance, placement), None)
             .await
     }
 
@@ -121,35 +122,53 @@ impl MongoAgentOwnership {
         }
     }
 
-    pub(super) async fn renew_owner(
+    pub(super) async fn renew_owner_until(
         &self,
         token: &OwnershipToken,
+        until: Option<Instant>,
     ) -> Result<Option<OwnershipLease>, OwnershipError> {
-        self.change(Change::Renew(RenewalDiagnostic::new(token)))
+        self.change(Change::Renew(RenewalDiagnostic::new(token)), until)
             .await
     }
 
     pub(super) async fn release_owner(&self, token: &OwnershipToken) -> Result<(), OwnershipError> {
-        self.change(Change::Release(token)).await.map(|_| ())
+        self.change(Change::Release(token), None).await.map(|_| ())
     }
 
     async fn change(
         &self,
         mut change: Change<'_>,
+        challenge: Option<Instant>,
     ) -> Result<Option<OwnershipLease>, OwnershipError> {
         let mut last_conflict = None;
         let started = Instant::now();
-        let deadline = started + Duration::from_millis(STORE_DEADLINE_MS);
+        let ordinary = started + Duration::from_millis(STORE_DEADLINE_MS);
+        let until = challenge.unwrap_or(ordinary);
+        let deadline = ordinary.min(until);
+        let conflicted = AtomicBool::new(false);
         if let Some(diagnostic) = change.renewal() {
             if self.uses_member_admission(&diagnostic.token().instance_id) {
                 diagnostic.observe_admission(started, deadline);
             }
         }
-        let result = tokio::time::timeout_at(
-            deadline,
-            self.change_with_retry(&mut change, &mut last_conflict, deadline),
-        )
-        .await;
+        let result = {
+            let retry = self.change_with_retry(
+                &mut change,
+                &mut last_conflict,
+                deadline,
+                until,
+                &conflicted,
+            );
+            tokio::pin!(retry);
+            let first = tokio::time::timeout_at(deadline, &mut retry).await;
+            if first.is_err() && until > deadline && conflicted.load(Ordering::Relaxed) {
+                // Continue polling the same operation. No second transaction
+                // or renewal is started by the change in waiter cutoff.
+                tokio::time::timeout_at(until, retry).await
+            } else {
+                first
+            }
+        };
         if let Some(diagnostic) = change.renewal() {
             let outcome = match &result {
                 Ok(Ok(Some(_))) => None,
@@ -189,7 +208,9 @@ impl MongoAgentOwnership {
         &self,
         change: &mut Change<'_>,
         last_conflict: &mut Option<String>,
-        deadline: Instant,
+        mut deadline: Instant,
+        challenge_until: Instant,
+        conflicted: &AtomicBool,
     ) -> Result<Option<OwnershipLease>, OwnershipError> {
         let mut delay = Duration::from_millis(5);
         let mut transfer_from = match change {
@@ -254,6 +275,12 @@ impl MongoAgentOwnership {
                     let backoff = Instant::now();
                     // A competing transaction can retain the shared member row across retries.
                     *last_conflict = Some(error.to_string());
+                    if challenge_until > deadline
+                        && crate::store::sandbox_mongo::is_transaction_write_conflict(&error)
+                    {
+                        deadline = challenge_until;
+                        conflicted.store(true, Ordering::Relaxed);
+                    }
                     tokio::time::sleep(delay).await;
                     delay = (delay * 2).min(Duration::from_millis(100));
                     if let Some(diagnostic) = change.renewal() {

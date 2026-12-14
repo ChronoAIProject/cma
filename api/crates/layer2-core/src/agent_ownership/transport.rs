@@ -129,7 +129,18 @@ impl TransportAuthority for Authority {
     }
 
     async fn renew_for_challenge(&self) -> layer3_adapter::Result<()> {
-        if !self.is_current() {
+        self.renew_for_challenge_until(
+            tokio::time::Instant::now() + Duration::from_millis(super::STORE_DEADLINE_MS),
+        )
+        .await
+    }
+
+    async fn renew_for_challenge_until(
+        &self,
+        until: tokio::time::Instant,
+    ) -> layer3_adapter::Result<()> {
+        let until = until.min(self.established_deadline().ok_or_else(stale)?);
+        if until <= tokio::time::Instant::now() {
             return Err(stale());
         }
         let store = self.store.as_ref().ok_or_else(stale)?;
@@ -144,9 +155,16 @@ impl TransportAuthority for Authority {
                 },
                 async {
                     let renewed = if self.policy == super::MaintenancePolicy::ContainFailures {
-                        self.renew_store_owned().await
+                        self.renew_challenged_owner(until).await
                     } else {
-                        bounded(store.renew(&self.token)).await
+                        store
+                            .renew_for_challenge_until(&self.token, until)
+                            .await
+                            .and_then(|lease| {
+                                lease.ok_or_else(|| {
+                                    OwnershipError::Unavailable("renewal was not issued".into())
+                                })
+                            })
                     };
                     renewed.inspect_err(|error| {
                         self.receiver_error("receiver_store_renew", error);
@@ -154,6 +172,9 @@ impl TransportAuthority for Authority {
                 },
             )?;
             lease_returned = true;
+            if tokio::time::Instant::now() >= until || !self.is_current() {
+                return Err(OwnershipError::Stale);
+            }
             if lease.token != self.token {
                 self.receiver_error("receiver_same_token", &OwnershipError::Stale);
                 return Err(OwnershipError::Stale);
