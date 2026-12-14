@@ -21,7 +21,6 @@ use crate::agent_manager::relay::{authentication::Proof, Relay, WorkKind, PROOF}
 pub(super) enum PokeKind {
     Lane(WorkKind),
     Command,
-    StartupRefresh,
 }
 
 /// A peer request whose proof verified, holding its inbound permit.

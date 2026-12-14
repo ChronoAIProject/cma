@@ -193,7 +193,6 @@ impl ControlPlaneComposition {
             .sandbox_model
             .install_post_commit_wake(wake.clone())
             .map_err(|error| error.to_string())?;
-        wake.spawn_startup_peer_refresh();
         let admin = runtime_inventory::admin_state_for_mode(
             config.features,
             Arc::clone(&settings),

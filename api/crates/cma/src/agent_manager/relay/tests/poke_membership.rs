@@ -84,6 +84,44 @@ async fn first_signed_hint_waits_for_registration_and_current_placement_once() {
         .is_none());
 }
 
+#[tokio::test]
+async fn a_joining_replica_can_wake_the_first_command_without_a_startup_hint() {
+    let (_, replicas) = cluster(5).await;
+    let (old, new) = (&replicas[0], &replicas[4]);
+    let (receiver, _, router) = install_registered_router(old);
+    let (sender, _, _) = install_registered_router(new);
+    let admitted = std::sync::Arc::new(tokio::sync::Notify::new());
+    receiver.attach_command_admitted(admitted.clone());
+    let view = sender.fixture_view().unwrap();
+    let sandbox = (0..10_000)
+        .map(|index| layer2_core::SandboxId(format!("sbx-first-command-{index}")))
+        .find(|id| {
+            view.owner_of(layer2_core::sandbox_shard_id(id.as_str()))
+                .is_some_and(|owner| owner.instance_id == old.coordinator.instance_id)
+        })
+        .unwrap();
+    assert!(old.coordinator.is_ready() && new.coordinator.is_ready());
+    assert!(admitted.notified().now_or_never().is_none());
+
+    // The first real hint can arrive before the membership change stream.
+    sender.command_committed(&sandbox);
+    tokio::time::timeout(std::time::Duration::from_secs(1), async {
+        old.coordinator.membership_refresh_requested().await;
+        assert!(admitted.notified().now_or_never().is_none());
+        old.coordinator.refresh_membership_view().await.unwrap();
+        router
+            .replace_membership(
+                &old.coordinator.subscribe_membership().borrow(),
+                Instant::now(),
+            )
+            .unwrap();
+        admitted.notified().await;
+    })
+    .await
+    .unwrap();
+    assert!(admitted.notified().now_or_never().is_none());
+}
+
 #[tokio::test(start_paused = true)]
 async fn unconfirmed_sender_cannot_wake_an_incumbent_or_block_it_indefinitely() {
     let (_, replicas) = cluster(2).await;
