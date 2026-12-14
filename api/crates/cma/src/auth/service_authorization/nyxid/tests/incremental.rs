@@ -64,6 +64,20 @@ async fn unsupported_consent_list_starts_exact_split_origin_incremental_authoriz
         .map(|(_, id)| id.as_ref())
         .collect::<std::collections::BTreeSet<_>>();
     assert_eq!(ids, [DRIVE, GITHUB].into());
+    let drive = service(DRIVE, "api-drive");
+    let github = service(GITHUB, "api-github");
+    let resources: Vec<_> = pairs
+        .iter()
+        .filter(|(name, _)| name == "resource")
+        .map(|(_, uri)| uri.as_ref())
+        .collect();
+    assert_eq!(
+        resources,
+        [
+            drive["resource_uri"].as_str().unwrap(),
+            github["resource_uri"].as_str().unwrap(),
+        ]
+    );
     assert!(f.peer.exchange.lock().await.is_empty());
 }
 
@@ -85,33 +99,100 @@ async fn other_consent_errors_block_before_authorization() {
 }
 
 #[tokio::test]
-async fn incremental_callback_honours_only_ids_on_the_verified_exchanged_token() {
-    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-
+async fn unsupported_consent_list_without_error_code_blocks() {
     let f = Fixture::new().await;
     set_consent_refusal(&f, "credential_type_unsupported", StatusCode::FORBIDDEN).await;
-    f.peer.identity.lock().await["scope"] = json!("openid proxy");
-    f.peer.identity.lock().await["resource"] = json!([
+    f.peer
+        .consents
+        .lock()
+        .await
+        .as_object_mut()
+        .unwrap()
+        .remove("error_code");
+
+    assert!(matches!(start(&f).await, Err(RecoveryError::Unknown)));
+}
+
+#[tokio::test]
+async fn unsupported_consent_list_with_wrong_error_code_blocks() {
+    let f = Fixture::new().await;
+    for code in [json!(1003), json!("1002")] {
+        set_consent_refusal(&f, "credential_type_unsupported", StatusCode::FORBIDDEN).await;
+        f.peer.consents.lock().await["error_code"] = code;
+
+        assert!(matches!(start(&f).await, Err(RecoveryError::Unknown)));
+    }
+}
+
+async fn redeem_with_grant(
+    f: &Fixture,
+    claims: Value,
+    resources: Option<Value>,
+) -> Result<Option<ConsentIdentity>, StoreError> {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+
+    set_consent_refusal(f, "credential_type_unsupported", StatusCode::FORBIDDEN).await;
+    let mut identity = identity();
+    identity["scope"] = json!("openid proxy");
+    if let Some(resources) = resources {
+        identity["resource"] = resources;
+    }
+    *f.peer.identity.lock().await = identity;
+    let claims = URL_SAFE_NO_PAD.encode(claims.to_string());
+    *f.peer.exchanged_access.lock().await = format!("synthetic.{claims}.signature");
+    let mut intent = f.intent();
+    intent.requested = intent.required.clone();
+
+    f.authority()
+        .redeem(
+            &f.auth,
+            &intent,
+            "fixture-code",
+            &SecretValue::new("fixture-verifier".into()),
+        )
+        .await
+}
+
+#[tokio::test]
+async fn incremental_callback_requires_resource_evidence() {
+    let f = Fixture::new().await;
+    assert!(matches!(
+        redeem_with_grant(&f, json!({"allowed_service_ids": [DRIVE, GITHUB]}), None).await,
+        Err(StoreError::Unavailable(_))
+    ));
+}
+
+#[tokio::test]
+async fn incremental_callback_requires_service_id_evidence() {
+    let f = Fixture::new().await;
+    let resources = json!([
         service(DRIVE, "api-drive")["resource_uri"],
         service(GITHUB, "api-github")["resource_uri"],
     ]);
-    let mut intent = f.intent();
-    intent.requested = intent.required.clone();
+    assert!(matches!(
+        redeem_with_grant(&f, json!({}), Some(resources)).await,
+        Err(StoreError::Unavailable(_))
+    ));
+}
+
+#[tokio::test]
+async fn incremental_callback_requires_matching_resources_and_service_ids() {
+    let f = Fixture::new().await;
+    let drive = service(DRIVE, "api-drive");
+    let github = service(GITHUB, "api-github");
+    let other = service("00000000-0000-4000-8000-000000000003", "api-other");
+    let resources = json!([drive["resource_uri"], github["resource_uri"]]);
+    let wrong_resource = json!([drive["resource_uri"], other["resource_uri"]]);
+    let wrong_id = json!([DRIVE, other["id"]]);
+    let ids = json!([DRIVE, GITHUB]);
+    let intent = f.intent();
     let original = f.store.subject(&intent.subject).await.unwrap().unwrap();
-    for (ids, missing) in [
-        (vec![DRIVE], [ServiceId::new("api-github")].into()),
-        (vec![DRIVE, GITHUB], std::collections::BTreeSet::new()),
+    for (ids, resources, missing) in [
+        (wrong_id, resources.clone(), intent.requested.clone()),
+        (ids.clone(), wrong_resource, intent.requested.clone()),
+        (ids, resources, std::collections::BTreeSet::new()),
     ] {
-        let claims = URL_SAFE_NO_PAD.encode(json!({"allowed_service_ids": ids}).to_string());
-        *f.peer.exchanged_access.lock().await = format!("synthetic.{claims}.signature");
-        let verified = f
-            .authority()
-            .redeem(
-                &f.auth,
-                &intent,
-                "fixture-code",
-                &SecretValue::new("fixture-verifier".into()),
-            )
+        let verified = redeem_with_grant(&f, json!({"allowed_service_ids": ids}), Some(resources))
             .await
             .unwrap()
             .unwrap();

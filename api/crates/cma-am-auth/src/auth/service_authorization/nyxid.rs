@@ -236,9 +236,9 @@ impl GrantAuthority for Nyxid {
                 }
             } else {
                 query.append_pair("scope", "openid profile email roles proxy");
-                for id in &intent.requested {
-                    query.append_pair("resource", &services[id].resource_uri);
-                }
+            }
+            for id in &intent.requested {
+                query.append_pair("resource", &services[id].resource_uri);
             }
         }
         Ok(Some(url))

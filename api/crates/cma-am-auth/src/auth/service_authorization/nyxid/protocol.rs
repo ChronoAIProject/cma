@@ -63,7 +63,7 @@ pub(super) async fn read_consent(
     if status == reqwest::StatusCode::FORBIDDEN {
         let error: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| unavailable())?;
         if error["error"] == "forbidden"
-            && error.get("error_code").is_none_or(|code| code == 1002)
+            && error["error_code"].as_u64() == Some(1002)
             && error["details"]["reason"] == "credential_type_unsupported"
             && error["details"]["credential_type"] == "oauth_client"
         {
@@ -349,27 +349,21 @@ impl Introspection {
         }
         // The caller already introspected this exact access token with the pinned provider.
         let grant = read_confirmed_service_grant(value)?;
-        let ids = grant.allowed_service_ids.as_deref();
-        let resources = self.resource.as_deref();
-        if ids.is_none() && resources.is_none() {
+        let (Some(ids), Some(resources)) = (grant.allowed_service_ids, &self.resource) else {
+            return Err(unavailable());
+        };
+        if ids.len() > 1024 || resources.len() > 1024 {
             return Err(unavailable());
         }
-        if ids.is_some_and(|ids| ids.len() > 1024)
-            || resources.is_some_and(|uris| uris.len() > 1024)
-        {
-            return Err(unavailable());
-        }
-        services
+        Ok(services
             .iter()
-            .filter_map(|(id, service)| {
-                let matches_id = ids.is_none_or(|ids| {
-                    uuid::Uuid::parse_str(&service.id).is_ok_and(|id| ids.contains(&id))
-                });
-                let matches_resource =
-                    resources.is_none_or(|uris| uris.contains(&service.resource_uri));
-                (!(matches_id && matches_resource)).then_some(Ok(id.clone()))
+            .filter(|(_, service)| {
+                let matches_id =
+                    uuid::Uuid::parse_str(&service.id).is_ok_and(|id| ids.contains(&id));
+                !(matches_id && resources.contains(&service.resource_uri))
             })
-            .collect()
+            .map(|(id, _)| id.clone())
+            .collect())
     }
 
     pub fn matches(&self, issuer: &Url, client: &str, subject: &SubjectId) -> bool {
