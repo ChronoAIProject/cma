@@ -110,7 +110,7 @@ it('opens only a durable request, keeps required scopes fixed, and submits only 
     .mockResolvedValue({ ...request, status: 'applying' });
   show();
   await screen.findByRole('dialog', { name: 'Agent key access' });
-  expect(screen.getByText(request.reason)).toBeVisible();
+  expect(screen.queryByText(request.reason)).not.toBeInTheDocument();
   expect(
     screen.getByText(
       'Approving GitHub service access does not change the selected connection or add GitHub permissions.',
