@@ -83,11 +83,6 @@ impl Fixture {
         }
     }
 
-    async fn native() -> Self {
-        let mut fixture = Self::new().await;
-        fixture.backend.pools = Some(super::native_pool_tests::pools(&fixture.harness, &[]));
-        fixture
-    }
     fn home_policy(&self) -> layer3_adapter::HomeVolumePolicy {
         if self.backend.pools.is_some() {
             layer3_adapter::HomeVolumePolicy {
@@ -177,20 +172,6 @@ impl Fixture {
             "lifecycle did not reach {status:?}: status={:?}, work={:?}, failure={:?}",
             stored.status, stored.work, stored.failure
         );
-    }
-    async fn pause(&self, active: &Sandbox, now: &mut SystemTime) -> Sandbox {
-        self.harness
-            .store
-            .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
-                active.id.clone(),
-                active.owner.clone(),
-                rfc3339_at(*now),
-                None,
-            ))
-            .await
-            .unwrap();
-        self.drive(&active.id, now, SandboxStatus::Paused, &runtime_image())
-            .await
     }
 }
 
