@@ -269,6 +269,8 @@ for (const theme of ['dark', 'light']) {
         if (width === 720)
           await expect(stage.locator(':scope > :first-child')).toBeInViewport({ ratio: 1 });
         await expect(composer).toBeInViewport({ ratio: 1 });
+        const draftBox = await composer.boundingBox();
+        expect(await composer.evaluate((field) => field.scrollHeight - field.clientHeight)).toBe(0);
         await page.screenshot({
           path: info.outputPath(`conversation-empty-${theme}-${width}.png`),
         });
@@ -290,6 +292,7 @@ for (const theme of ['dark', 'light']) {
         await expect(page.getByText('The project is ready.', { exact: true })).toBeInViewport();
         await expect(stage).toHaveCount(0);
         await expect(composer).toBeInViewport({ ratio: 1 });
+        expect(await composer.boundingBox()).toEqual(draftBox);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
           true,
         );

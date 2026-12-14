@@ -68,6 +68,11 @@ export class AgentV2Session {
     return this.admittedInputs.values();
   }
 
+  /** Control receipts rerender the view but do not admit another queued input. */
+  get admittedInputCount() {
+    return this.admittedInputs.size;
+  }
+
   constructor(
     private readonly sdk: Cma,
     readonly journal: AgentTransportJournal,

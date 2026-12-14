@@ -43,7 +43,7 @@ export function useAgentController(
   const runtime = useReadRuntime();
   const [revision, setRevision] = useState(0);
   const [replayRevision, setReplayRevision] = useState(0);
-  const [requestRevision, setRequestRevision] = useState(0);
+  const [, setRequestRevision] = useState(0);
   const preparationHint = useRef<(() => void) | undefined>(undefined);
   const [pending, setPending] = useState<AgentCommand>();
   const [actionError, setActionError, recoverInputError] = useAgentActionError();
@@ -353,7 +353,7 @@ export function useAgentController(
     activeTurn,
     state.status === 'ready' ? queueObservationRevision(state.conversation) : '',
     onIdentityChange,
-    requestRevision,
+    v2?.admittedInputCount,
     conversation?.messages,
     responseTarget,
   );

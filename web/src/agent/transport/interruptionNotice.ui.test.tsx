@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../../api/context';
@@ -43,6 +43,47 @@ function Agent({ client }: { client: CmaWebClient }) {
     </CmaClientProvider>
   );
 }
+
+it('reads feedback for completed answers, not tools or the interrupted turn', async () => {
+  const h = harness();
+  const readMessageFeedback = vi.fn(async () => []);
+  const client = { ...h.client, readMessageFeedback, setMessageFeedback: vi.fn() };
+  render(<Agent client={client} />);
+  await waitFor(() => expect(h.streaming).toBe(true));
+  await act(async () => h.durable(1, { type: 'turn_started', turn_sequence: 1 }, binding));
+  await act(async () =>
+    h.durable(2, {
+      type: 'tool_started',
+      call_id: 'read',
+      kind: 'read',
+      title: 'Read file',
+      status: 'running',
+    }),
+  );
+  await act(async () =>
+    h.durable(3, { type: 'tool_updated', call_id: 'read', status: 'completed', title: null }),
+  );
+  await act(async () => h.durable(4, { type: 'turn_cancelled', turn_sequence: 1 }));
+  await act(async () => {
+    h.durable(5, { type: 'turn_started', turn_sequence: 5 });
+    h.durable(6, { type: 'message', role: 'assistant', content: 'First answer' });
+  });
+  expect(readMessageFeedback).not.toHaveBeenCalled();
+  await act(async () => h.durable(7, { type: 'turn_completed', turn_sequence: 5 }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Helpful' })).toBeEnabled());
+  expect(readMessageFeedback).toHaveBeenCalledOnce();
+  await act(async () => h.durable(8, { type: 'turn_started', turn_sequence: 8 }));
+  await act(async () =>
+    h.durable(9, { type: 'message', role: 'assistant', content: 'Second answer' }),
+  );
+  expect(readMessageFeedback).toHaveBeenCalledOnce();
+  await act(async () => h.durable(10, { type: 'turn_completed', turn_sequence: 8 }));
+  await waitFor(() => expect(readMessageFeedback).toHaveBeenCalledTimes(2));
+  await act(async () => h.durable(11, { type: 'conversation_available' }));
+  await waitFor(() => expect(readMessageFeedback).toHaveBeenCalledTimes(3));
+  await act(async () => h.durable(11, { type: 'conversation_available' }));
+  expect(readMessageFeedback).toHaveBeenCalledTimes(3);
+});
 
 it.each(['Stop', 'Interrupt with message'] as const)(
   'keeps cancellation notices out of every render during %s and snapshot replay',

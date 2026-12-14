@@ -190,6 +190,47 @@ it.each(['unmatched Stop', 'settled Stop', 'approval'] as const)(
   },
 );
 
+it.each(['ended', 'running'] as const)(
+  'checks the exact %s Stop target across a multi-turn snapshot',
+  async (state) => {
+    const h = state === 'ended' ? activeHarness() : activeHarness(3, 'resp_other');
+    h.control.mockRejectedValueOnce(new TypeError('lost receipt'));
+    const first = renderHook(() => useAgentController(h.client, 'agt_1'));
+    await waitFor(() => expect(first.result.current.inputAvailability.allowed).toBe(true));
+    await act(() => first.result.current.interrupt());
+    expect(first.result.current.pendingControl).toBe(true);
+    first.unmount();
+    h.snapshot.mockImplementation(async () =>
+      json(
+        page(
+          [
+            item(1, { type: 'turn_started', turn_sequence: 1 }, binding),
+            item(2, { type: 'turn_cancelled', turn_sequence: 1 }),
+            item(
+              3,
+              { type: 'turn_started', turn_sequence: 3 },
+              { ...binding, response_id: 'resp_other', turn_sequence: 3 },
+            ),
+            ...(state === 'ended' ? [item(4, { type: 'turn_completed', turn_sequence: 3 })] : []),
+          ],
+          state === 'ended' ? 4 : 3,
+        ),
+      ),
+    );
+    const opened = renderHook(() => useAgentController(h.client, 'agt_1'));
+    await waitFor(() =>
+      expect(opened.result.current.state).toMatchObject({
+        historyLoading: false,
+        historyUnavailable: false,
+        conversation: { turnOutcomes: { '1': 'interrupted' } },
+      }),
+    );
+    expect(opened.result.current.pendingControl).toBe(state === 'running');
+    expect(h.control).toHaveBeenCalledOnce();
+    opened.unmount();
+  },
+);
+
 it.each([401, 403])('preserves an access error (%i) when a Stop target closes', async (status) => {
   const h = activeHarness();
   h.control.mockResolvedValueOnce(

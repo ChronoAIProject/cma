@@ -38,7 +38,7 @@ function foldDurableEvent(state: ConversationState, event: AgentEvent): Conversa
       return {
         ...(kind.type === 'turn_started'
           ? startTurn(next, String(number(kind.turn_sequence) ?? event.seq), event.appendedAt)
-          : next),
+          : { ...next, conversationOpenedSequence: event.seq }),
         recovery: next.recovery.filter(
           (notice) => !notice.id.startsWith('sign-in:') && notice.id !== 'live-sign-in',
         ),

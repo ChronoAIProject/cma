@@ -150,10 +150,10 @@ export function useControlStatus(
     if (session === undefined || commandId === undefined || actionKey === undefined) return;
     let retry = 1000;
     let failures = 0;
+    let recheckTerminalStop = false;
     let previous: string | undefined;
     let fastUntil: number | undefined;
     let earlyRead: { ordinaryAt: number; expiresAt: number } | undefined;
-    let recheckFailedStop = false;
     const observer: ReturnType<typeof watchRecovery> = watchRecovery<ControlEvidence>(
       readRuntime,
       {
@@ -171,26 +171,29 @@ export function useControlStatus(
         onHidden: () => {
           fastUntil = undefined;
           if (earlyRead) earlyRead = { ...earlyRead, expiresAt: 0 };
-          if (recheckFailedStop) observer.refresh('foreground');
+          if (recheckTerminalStop) observer.refresh('foreground');
         },
       },
       async (signal, publish, evidence) => {
         let key: string | undefined;
         try {
           const intent = retainedAction(session);
-          if (intent?.commandId !== commandId) return;
+          if (intent?.commandId !== commandId || intent.key !== actionKey) return;
           key = intent.key;
-          if (
+          const target = intent.cancel ? { ...intent, journal: session.journal } : undefined;
+          const active = target !== undefined && stop?.isCurrent(target);
+          // A terminal Stop may still be visible until the turn ends. On focus
+          // check the account without polling the command or the queue again.
+          const terminalEvidence =
             intent.cancel &&
             evidence?.kind === 'command' &&
             evidence.key === key &&
-            failedDelivery(evidence.command)
-          ) {
+            commandIsTerminal(evidence.command);
+          if (recheckTerminalStop || terminalEvidence) {
+            if (stop && !active) return;
             await session.authorizeForeground(readRuntime, authorityContext.epoch, signal);
             return { cooldown: 0 };
           }
-          const target = intent.cancel ? { ...intent, journal: session.journal } : undefined;
-          const active = target !== undefined && stop?.isCurrent(target);
           if (target && stop?.admitted(target) && !intent.interruption)
             fastUntil = Date.now() + 3000;
           const fastAttempt = earlyRead;
@@ -228,9 +231,10 @@ export function useControlStatus(
           )
             throw new Error('The action receipt changed its conversation target.');
           publish({ kind: 'command', key: intent.key, command });
-          // The retained failed Stop needs foreground authority without another receipt read.
-          if (commandIsTerminal(command))
-            return intent.cancel && failedDelivery(command) ? { cooldown: 0 } : undefined;
+          if (commandIsTerminal(command)) {
+            recheckTerminalStop = Boolean(active || (intent.cancel && failedDelivery(command)));
+            return recheckTerminalStop ? { cooldown: 0 } : undefined;
+          }
           failures = 0;
           // An extra probe leaves the ordinary deadline and progress baseline intact.
           const remaining = fastAttempt ? fastAttempt.ordinaryAt - Date.now() : 0;
@@ -300,7 +304,11 @@ export function useControlStatus(
         }
         const { command } = evidence;
         if (command.turn_sequence !== null && command.turn_sequence !== intent.turnSequence) return;
-        recheckFailedStop = intent.cancel && failedDelivery(command);
+        recheckTerminalStop =
+          intent.cancel &&
+          commandIsTerminal(command) &&
+          (failedDelivery(command) ||
+            stop?.isCurrent({ ...intent, journal: session.journal }) === true);
         setResult({
           session,
           id: commandId,

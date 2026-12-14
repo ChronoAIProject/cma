@@ -40,6 +40,25 @@ export class LocalStartup {
   private createdWorkspace?: WorkspaceDetail;
   private readBodies?: WeakMap<Request, string>;
 
+  async addSiblingDirectory(page: Page) {
+    const sibling = {
+      ...this.workspace,
+      id: 'wks_sibling',
+      name: 'Sibling',
+      path: '/home/cma/sibling',
+      agents: [],
+      agent_count: 0,
+      worktrees: [],
+    };
+    this.sandbox = {
+      ...this.sandbox,
+      workspaces: [...this.sandbox.workspaces, sibling],
+    };
+    await page.route(`**/api/v1/workspaces/${sibling.id}`, (route) =>
+      route.fulfill({ json: sibling }),
+    );
+  }
+
   async waitForReadBody(page: Page, url: URL): Promise<unknown> {
     const bodies = (this.readBodies ??= new WeakMap());
     const response = await page.waitForResponse((response) => {

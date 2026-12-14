@@ -1,7 +1,7 @@
 import { parseRecord, type InputRecord, type TransportRecord } from './journalRecord';
 import type { ControlRecord } from './controlRecord';
 import { IdentityChangedError } from './identity';
-import type { AnswerContext } from '@cma/client';
+import type { AnswerContext, V2AgentEventItem } from '@cma/client';
 import { QueuedCancellationJournal } from './queuedJournal';
 import { QueuedInputJournal } from './queuedInputJournal';
 import { InterruptionJournal } from './interruptionJournal';
@@ -298,17 +298,34 @@ export class AgentTransportJournal {
   }
 
   /** A durable turn end satisfies only a standalone Stop, never an accompanying input. */
-  settleStop(responseId: string, turnSequence: number): boolean {
+  settleStop(
+    responseId: string,
+    turnSequence: number,
+    snapshot?: readonly V2AgentEventItem[],
+  ): boolean {
     const current = this.current();
     const control = current?.control;
-    if (
-      !current ||
-      control?.commandId !== null ||
-      control.body.command.type !== 'cancel' ||
-      control.responseId !== responseId ||
-      control.body.turn_sequence !== turnSequence
-    )
+    if (!current || control?.commandId !== null || control.body.command.type !== 'cancel')
       return false;
+    if (control.responseId !== responseId || control.body.turn_sequence !== turnSequence) {
+      // A reopened snapshot can contain several completed replies after the lost Stop.
+      const target = control.body.turn_sequence;
+      let bound = false;
+      const closed = snapshot?.some(({ kind, response_binding }) => {
+        if (kind?.type === 'turn_started')
+          bound =
+            kind.turn_sequence === target &&
+            response_binding?.turn_sequence === target &&
+            response_binding.response_id === control.responseId;
+        if (kind?.type === 'turn_failed') bound = false;
+        return (
+          bound &&
+          (kind?.type === 'turn_completed' || kind?.type === 'turn_cancelled') &&
+          kind.turn_sequence === target
+        );
+      });
+      if (!closed) return false;
+    }
     try {
       this.save({ ...current, control: null });
     } catch (error) {

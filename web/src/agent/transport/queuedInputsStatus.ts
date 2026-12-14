@@ -81,11 +81,14 @@ export function useQueuedInputs(
   }, [tracker, enabled, activeTurn, messages]);
   const readRuntime = useReadRuntime();
   const schedule = useRef<Pick<ReturnType<typeof watchRecovery>, 'refresh'>>(undefined);
-  const refresh = useCallback(() => {
+  const refreshQueue = useCallback(() => {
     tracker?.refresh();
     schedule.current?.refresh('mutation');
+  }, [tracker]);
+  const refresh = useCallback(() => {
+    refreshQueue();
     setReviewRevision((revision) => revision + 1);
-  }, [tracker, setReviewRevision]);
+  }, [refreshQueue, setReviewRevision]);
   const observed = useRef({ session, eventRevision, activeTurn, requestRevision });
   const current = stored?.tracker === tracker ? stored?.view : undefined;
   const bump = useCallback(
@@ -268,7 +271,10 @@ export function useQueuedInputs(
     errors.current.delete(item.responseId);
     bump();
     let retryingRemoval = false;
+    let confirmed = false;
     try {
+      // Retention and dispatch are synchronous after this check. Both send
+      // paths recheck the account after I/O before settling the journal.
       await session.authorize(request.signal);
       session.journal.queuedInputs.remember([item.commandId]);
       const legacy = session.journal.queuedCancellation.read();
@@ -278,7 +284,7 @@ export function useQueuedInputs(
         legacy.responseId === item.responseId
       ) {
         retryingRemoval = legacy.body.source_command_id === item.commandId;
-        const result = await recoverQueuedCancellation(session, request.signal);
+        const result = await recoverQueuedCancellation(session, legacy, request.signal);
         request.signal.throwIfAborted();
         tracker.finishMutation(item, result ? { response: result } : undefined, retryingRemoval);
         publish();
@@ -308,6 +314,7 @@ export function useQueuedInputs(
       request.signal.throwIfAborted();
       tracker.finishMutation(item, result, retryingRemoval);
       publish();
+      confirmed = result !== undefined && kind !== 'recover';
     } catch (error) {
       if (!request.signal.aborted) tracker.finishMutation(item, undefined, retryingRemoval);
       if (!request.signal.aborted && !onIdentityChange(error))
@@ -317,7 +324,8 @@ export function useQueuedInputs(
       if (actions.current.get(item.responseId) === request) {
         actions.current.delete(item.responseId);
         bump();
-        refresh();
+        if (confirmed) refreshQueue();
+        else refresh();
       }
     }
   };

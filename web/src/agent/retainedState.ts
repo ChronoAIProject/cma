@@ -72,7 +72,11 @@ export function useRetainedAgentState(
             previous.conversation.lastClosedResponse !== closed)
         ) {
           // Clear the old Stop before publishing the terminal turn and enabling its successor.
-          const retired = next.v2.journal.settleStop(closed.responseId, closed.turnSequence);
+          const retired = next.v2.journal.settleStop(
+            closed.responseId,
+            closed.turnSequence,
+            next.v2Items,
+          );
           const wasActive =
             previous.status === 'ready' &&
             previous.v2 === next.v2 &&
