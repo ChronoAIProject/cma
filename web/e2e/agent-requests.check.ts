@@ -25,7 +25,7 @@ test('LOCAL slow composer refresh and visibility preserve valid input', async ({
         configurable: true,
         get: () => (value ? 'hidden' : 'visible'),
       });
-      document.dispatchEvent(new Event('visibilitychange'));
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
     }, hidden);
   try {
     await fixture.route(page, baseURL!);
@@ -124,7 +124,7 @@ test('LOCAL readiness, idle and visibility request counts', async ({ page, baseU
         configurable: true,
         get: () => 'hidden',
       });
-      document.dispatchEvent(new Event('visibilitychange'));
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
     });
     await page.waitForTimeout(1000);
     observed.begin('hidden');
@@ -139,7 +139,7 @@ test('LOCAL readiness, idle and visibility request counts', async ({ page, baseU
         configurable: true,
         get: () => 'visible',
       });
-      document.dispatchEvent(new Event('visibilitychange'));
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
       for (let i = 0; i < 20; i++) window.dispatchEvent(new Event('focus'));
     });
     await expect(input).toHaveValue('Retained draft');
@@ -335,7 +335,7 @@ for (const managed of [false, true]) {
           configurable: true,
           get: () => 'hidden',
         });
-        document.dispatchEvent(new Event('visibilitychange'));
+        document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
       });
       await page.waitForTimeout(1000);
       observed.begin('hiddenTree');

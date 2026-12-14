@@ -159,7 +159,7 @@ for (const width of [390, 1600]) {
               hidden: { configurable: true, value: hidden },
               visibilityState: { configurable: true, value: hidden ? 'hidden' : 'visible' },
             });
-            document.dispatchEvent(new Event('visibilitychange'));
+            document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
           }, hidden);
         expect(await read).toMatchObject({ revision: boundary.sandbox.revision });
       };

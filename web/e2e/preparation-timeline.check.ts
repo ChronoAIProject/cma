@@ -147,13 +147,13 @@ for (const theme of ['light', 'dark'] as const) {
         await page.screenshot({ path: info.outputPath('timeline-running.png'), fullPage: true });
         await page.evaluate(() => {
           Object.defineProperty(document, 'hidden', { configurable: true, value: true });
-          document.dispatchEvent(new Event('visibilitychange'));
+          document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
         });
         await page.clock.setSystemTime(at(-3600));
         await page.clock.runFor(4_000);
         await page.evaluate(() => {
           Object.defineProperty(document, 'hidden', { configurable: true, value: false });
-          document.dispatchEvent(new Event('visibilitychange'));
+          document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
           window.dispatchEvent(new Event('focus'));
         });
         await expect.poll(elapsedSeconds).toBeGreaterThanOrEqual(before + 3);

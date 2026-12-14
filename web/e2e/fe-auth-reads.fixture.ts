@@ -49,7 +49,7 @@ export async function emulateHidden(page: Page, hidden: boolean) {
       Reflect.deleteProperty(document, 'visibilityState');
       Reflect.deleteProperty(document, 'hidden');
     }
-    document.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
     if (!next) {
       window.dispatchEvent(new Event('focus'));
       window.dispatchEvent(new Event('online'));
