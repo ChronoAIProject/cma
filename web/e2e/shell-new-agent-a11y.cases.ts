@@ -87,6 +87,67 @@ export async function assertNewAgentCommandSemantics(page: Page, chromium = true
 }
 
 export function registerNewAgentAccessibilityCases() {
+  for (const [width, height] of [
+    [1440, 900],
+    [390, 844],
+  ] as const) {
+    for (const theme of ['light', 'dark'] as const) {
+      test(`LOCAL disabled New agent help leaves navigation reachable at ${width}px in ${theme}`, async ({
+        page,
+        baseURL,
+      }) => {
+        await page.setViewportSize({ width, height });
+        await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+        await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+        const boundary = new LocalStartup();
+        await boundary.route(page, baseURL!);
+        await page.route('**/api/v1/organizations', (route) =>
+          route.fulfill({
+            json: { items: [{ id: 'org', role: 'viewer', display_name: 'Research' }] },
+          }),
+        );
+        await page.route('**/api/v1/agents/provenance?**', (route) =>
+          route.fulfill({ json: { items: [] } }),
+        );
+        await page.goto('/organizations/org/agents');
+        if (width === 390) {
+          await page.getByRole('button', { name: 'Show navigation', exact: true }).click();
+        }
+        const sidebar = page.getByRole('complementary', { name: 'Application navigation' });
+        const home = sidebar.getByRole('link', { name: 'CMA home' });
+        const hide = sidebar.getByRole('button', { name: 'Hide navigation', exact: true });
+        const search = sidebar.getByRole('button', { name: 'Search', exact: true });
+        const create = sidebar.getByRole('button', { name: 'New agent', exact: true });
+        await expect(create).toHaveAccessibleDescription('Switch to Personal to create an Agent.');
+        await hide.focus();
+        await page.keyboard.press('Tab');
+        await expect(create).toBeFocused();
+        const tooltip = page.getByRole('tooltip');
+        await expect(tooltip).toHaveText('Switch to Personal to create an Agent.');
+        await expect(tooltip).toBeInViewport({ ratio: 1 });
+
+        for (const [label, control] of [
+          ['CMA home', home],
+          ['Hide navigation', hide],
+          ['Search', search],
+        ] as const) {
+          await expect(control).toBeVisible();
+          await expect
+            .poll(
+              () =>
+                control.evaluate((node) => {
+                  const { x, y, width, height } = node.getBoundingClientRect();
+                  return node.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+                }),
+              label,
+            )
+            .toBe(true);
+        }
+        await expect(tooltip).toBeVisible();
+      });
+    }
+  }
+
   for (const [label, width, height] of [
     ['desktop 2560px', 2560, 1318],
     ['desktop 1280px', 1280, 900],

@@ -26,7 +26,7 @@ interface TooltipProps {
   readonly trigger: TooltipTriggerElement;
   readonly children: ReactNode;
   readonly className: string;
-  readonly placement?: 'top start' | 'top end';
+  readonly placement?: 'top start' | 'top end' | 'bottom start';
   readonly offset?: number;
   readonly anchorRef?: RefObject<HTMLElement | null>;
   readonly style?: CSSProperties;

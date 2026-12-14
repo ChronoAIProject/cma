@@ -116,6 +116,8 @@ export function Sidebar({
             <>
               <Tooltip
                 className={styles.creationTooltip!}
+                placement="bottom start"
+                offset={56}
                 isDisabled={newAgent.unavailableReason === undefined}
                 pressToToggle
                 trigger={
