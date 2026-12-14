@@ -5,6 +5,7 @@ use layer3_adapter::provider::PersistentHomeVolumes;
 use mongodb::bson::{doc, Document};
 use serde_json::{json, Value};
 
+mod detached;
 mod lost_dispatch;
 mod unresolved;
 
@@ -169,7 +170,11 @@ async fn take_over(fixture: &ColdHomeFixture) -> OperationContext {
     let Confirmed::Applied(next) = fixture
         .store
         .sandbox_phases("provisioning")
-        .claim_expired_operation(&previous, "successor", previous.owner_epoch + 1)
+        .claim_expired_operation(
+            &previous,
+            &format!("successor-{}", previous.owner_epoch + 1),
+            previous.owner_epoch + 1,
+        )
         .await
         .unwrap()
     else {

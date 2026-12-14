@@ -25,9 +25,7 @@ use layer3_adapter::{
         NativePoolClaim, NativePoolClaimRequest, NativePoolControl, NativePoolHomeOrigin,
         NativePoolSpec,
     },
-    runtime_bootstrap::RUNTIME_BOOTSTRAP_LABEL,
     HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeRequest, HomeVolumeStore,
-    RuntimeImage, RUNTIME_CONTRACT_LABEL, RUNTIME_CONTRACT_VERSION,
 };
 use mongodb::{
     bson::{doc, Document},
@@ -204,12 +202,17 @@ impl NativeHomes {
 
     /// The exact confirmed home a native allocation recorded for this Sandbox.
     fn confirmed_home(&self, sandbox: &str) -> HomeTarget {
+        self.home_with_mode(sandbox, HomeVolumeMode::NativeVctEmptyV1)
+    }
+
+    fn home_with_mode(&self, sandbox: &str, mode: HomeVolumeMode) -> HomeTarget {
+        let uid = sandbox.replace('_', "-");
         let home = HomeVolumeRequest {
             volume_id: format!("{sandbox}-volume"),
             sandbox_id: sandbox.into(),
             scope: self.storage.allocation_scope(),
             policy: HomeVolumePolicy {
-                mode: HomeVolumeMode::NativeVctEmptyV1,
+                mode,
                 storage_class: "fixture-class".into(),
                 capacity_gib: 64,
                 template_name: String::new(),
@@ -222,17 +225,10 @@ impl NativeHomes {
             .plan(&NativePoolSpec {
                 cold_canary: false,
                 generation: 0,
-                image: RuntimeImage {
-                    uri: format!("fixture.invalid/runtime@sha256:{}", "a".repeat(64)),
-                    labels: [
-                        (RUNTIME_BOOTSTRAP_LABEL.into(), "1".into()),
-                        (
-                            RUNTIME_CONTRACT_LABEL.into(),
-                            RUNTIME_CONTRACT_VERSION.to_string(),
-                        ),
-                    ]
-                    .into(),
-                },
+                image: layer3_adapter::released_image(format!(
+                    "fixture.invalid/runtime@sha256:{}",
+                    "a".repeat(64)
+                )),
                 cpu_millis: 1000,
                 memory_mib: 1024,
                 home: home.policy.clone(),
@@ -260,27 +256,56 @@ impl NativeHomes {
         let claim = NativePoolClaim {
             request,
             name: format!("cma-claim-{}", &suffix[..48]),
-            uid: format!("{sandbox}-claim"),
+            uid: format!("{uid}-claim"),
             resource_version: "1".into(),
             sandbox_name: Some(ALLOCATION.into()),
         };
         HomeTarget {
             allocation_id: ALLOCATION.into(),
-            allocation_uid: format!("{sandbox}-allocation"),
+            allocation_uid: format!("{uid}-allocation"),
             receipt: Some(HomeVolumeReceipt {
                 volume_id: home.volume_id.clone(),
                 request_sha256: home.computed_sha256(),
                 storage_reference: format!("home-{ALLOCATION}"),
-                storage_generation: format!("{sandbox}-pvc"),
+                storage_generation: format!("{uid}-pvc"),
                 native_authority: Some(Box::new(NativePoolHomeOrigin {
                     claim,
-                    sandbox_uid: format!("{sandbox}-allocation"),
-                    pvc_uid: format!("{sandbox}-pvc"),
+                    sandbox_uid: format!("{uid}-allocation"),
+                    pvc_uid: format!("{uid}-pvc"),
                 })),
             }),
             home,
         }
     }
+}
+
+pub(crate) async fn absent_native_allocation(
+    sandbox: &str,
+) -> (
+    Arc<dyn layer3_adapter::SandboxAdapter>,
+    HomeTarget,
+    tokio::task::JoinHandle<()>,
+) {
+    let (base, server) = serve(Arc::new(Peer::default())).await;
+    let adapter = Arc::new(NativeHomes::new(&base));
+    let mut home = adapter.home_with_mode(sandbox, HomeVolumeMode::NativeVctFullHomeV2);
+    let claim = &mut home
+        .receipt
+        .as_mut()
+        .unwrap()
+        .native_authority
+        .as_mut()
+        .unwrap()
+        .claim;
+    claim.name = format!(
+        "cma-claim-{}",
+        layer2_core::DeterministicKeyTree::pool_claim_name(
+            "fixture-controller",
+            sandbox,
+            claim.request.runtime_generation,
+        )
+    );
+    (adapter, home, server)
 }
 
 #[async_trait::async_trait]
