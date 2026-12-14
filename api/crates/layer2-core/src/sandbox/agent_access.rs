@@ -64,6 +64,12 @@ pub enum AgentAccessError {
     Conflict,
     #[error("GitHub access changed before approval. Review the current Sandbox and choose a connection again.")]
     StaleGithubApproval,
+    #[error("the service is no longer listed for access requests")]
+    CatalogUnlisted,
+    #[error("the service listing changed before access was approved")]
+    CatalogChanged,
+    #[error("the requestable service catalog is temporarily unavailable")]
+    CatalogUnavailable,
     #[error("service access is temporarily unavailable")]
     Unavailable,
 }

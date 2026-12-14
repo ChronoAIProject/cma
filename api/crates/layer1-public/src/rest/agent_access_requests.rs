@@ -314,6 +314,14 @@ fn problem(error: AgentAccessError) -> Response {
         AgentAccessError::StaleGithubApproval => {
             (StatusCode::CONFLICT, "agent_access_stale_github_approval")
         }
+        AgentAccessError::CatalogChanged => (StatusCode::CONFLICT, "agent_access_catalog_changed"),
+        AgentAccessError::CatalogUnlisted => {
+            (StatusCode::CONFLICT, "agent_access_service_unlisted")
+        }
+        AgentAccessError::CatalogUnavailable => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "agent_access_catalog_unavailable",
+        ),
         AgentAccessError::Unavailable => {
             (StatusCode::SERVICE_UNAVAILABLE, "agent_access_unavailable")
         }

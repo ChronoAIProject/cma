@@ -41,6 +41,7 @@ fn ready() -> (AgentAccessRecord, Agent, Sandbox) {
     let record = AgentAccessRecord {
         scope_mode: Default::default(),
         expected_scope_revision: None,
+        catalog_bindings: None,
         id: "access-request-original".into(),
         requester: AgentAccessRequester {
             agent_id: agent.id.clone(),

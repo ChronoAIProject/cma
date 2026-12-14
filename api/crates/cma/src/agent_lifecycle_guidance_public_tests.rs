@@ -34,6 +34,11 @@ fn public_github_guidance_is_selected_for_fresh_and_prepared_admission() {
         assert!(guidance.contains(DOCUMENTS_V1));
         assert_eq!(guidance.contains(BROWSER_RECOVERY_V1), browser);
         assert!(!guidance.contains(GITHUB_API_V1));
+        if browser {
+            assert!(guidance.contains(CATALOG_SERVICE_RECOVERY_V1));
+            assert!(!guidance.contains(MANUAL_SERVICE_RECOVERY_V1));
+            assert!(managed_v9().contains(MANUAL_SERVICE_RECOVERY_V1));
+        }
         assert_eq!(prepared_admission_instructions(&flags), guidance);
         assert!(is_prepared_prompt(guidance));
 
@@ -51,7 +56,8 @@ fn public_source_variants_keep_distinct_prepared_identities_and_owner_bytes() {
             public,
             entry
                 .existing
-                .replacen(GITHUB_API_V1, PUBLIC_GITHUB_SOURCE_V1, 1),
+                .replacen(GITHUB_API_V1, PUBLIC_GITHUB_SOURCE_V1, 1)
+                .replacen(MANUAL_SERVICE_RECOVERY_V1, CATALOG_SERVICE_RECOVERY_V1, 1),
         );
         assert_eq!(
             prepared_revision(entry.existing),

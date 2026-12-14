@@ -216,6 +216,28 @@
       "default_test": {"path": "api/crates/cma/src/agent_lifecycle_guidance_public_tests.rs", "symbol": "public_github_guidance_is_selected_for_fresh_and_prepared_admission"}
     },
     {
+      "id": "agent_manager:CHRONO_REQUESTABLE_SERVICE_CATALOG_V1_ENABLED",
+      "key": "CHRONO_REQUESTABLE_SERVICE_CATALOG_V1_ENABLED",
+      "service": "agent_manager",
+      "kind": "bool",
+      "default": {"literal": false},
+      "definition": {"path": "api/crates/cma/src/config/features.rs", "symbol": "from_lookup"},
+      "read_sites": [{"path": "api/crates/cma/src/config/feature_switches.rs", "symbol": "SUPPORTED"}, {"path": "api/crates/cma/src/config/features.rs", "symbol": "from_lookup"}],
+      "owner_role": "application",
+      "lifecycle": "startup",
+      "supported_environments": ["development", "staging", "production"],
+      "restart": "service_rollout",
+      "allowed_values": [false, true],
+      "dependencies": [],
+      "rollback_class": "restore_input",
+      "issues": [6489],
+      "expiry_policy": "not_supported",
+      "exposure": "safe",
+      "read_contract": {"origin": "rust", "default_sources": ["am-flag"], "boundary": "read"},
+      "status": "active",
+      "default_test": {"path": "api/crates/cma/src/trigger/connections_nyxid/catalog/requestable/tests.rs", "symbol": "requestable_catalog_requires_explicit_activation"}
+    },
+    {
       "id": "agent_manager:CHRONO_AGENT_SESSION_GUIDANCE_V8_ENABLED",
       "key": "CHRONO_AGENT_SESSION_GUIDANCE_V8_ENABLED",
       "service": "agent_manager",

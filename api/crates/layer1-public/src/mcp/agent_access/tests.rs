@@ -14,6 +14,8 @@ use tower::ServiceExt;
 
 #[path = "availability_tests.rs"]
 mod availability_tests;
+#[path = "catalog_tests.rs"]
+mod catalog_tests;
 #[path = "deliverable_error_tests.rs"]
 mod deliverable_error_tests;
 #[path = "deliverable_tests.rs"]
@@ -28,6 +30,8 @@ struct Stub {
     confirmed: AtomicBool,
     setup: AtomicUsize,
     calls: AtomicUsize,
+    catalog: AtomicBool,
+    searches: AtomicUsize,
     proposals: Mutex<Vec<(AgentAccessRequester, AgentAccessProposal)>>,
     failure: Mutex<Option<AgentAccessError>>,
     returned: Mutex<Option<AgentAccessRequest>>,
@@ -42,6 +46,8 @@ impl Stub {
             confirmed: AtomicBool::new(confirmed),
             setup: AtomicUsize::new(0),
             calls: AtomicUsize::new(0),
+            catalog: AtomicBool::new(false),
+            searches: AtomicUsize::new(0),
             proposals: Mutex::new(vec![]),
             failure: Mutex::new(None),
             returned: Mutex::new(None),
@@ -72,6 +78,28 @@ impl AgentAccessToolAuthenticator for Stub {
 }
 #[async_trait::async_trait]
 impl AgentAccessToolAdmission for Stub {
+    fn supports_catalog_lookup(&self) -> bool {
+        self.catalog.load(Ordering::SeqCst)
+    }
+
+    async fn search_catalog(
+        &self,
+        identity: AgentAccessRequester,
+        lookup: layer2_core::sandbox::agent_access_catalog::CatalogLookup,
+    ) -> Result<layer2_core::sandbox::agent_access_catalog::CatalogSearch, AgentAccessError> {
+        use layer2_core::sandbox::agent_access_catalog::{RequestableCatalog, RequestableService};
+
+        assert_eq!(identity, requester());
+        self.searches.fetch_add(1, Ordering::SeqCst);
+        RequestableCatalog::new(vec![RequestableService {
+            catalog_id: "catalog-notes".into(),
+            slug: "notes".into(),
+            name: "Notes".into(),
+            approval_fingerprint: "a".repeat(64),
+        }])?
+        .lookup(&lookup, &[])
+    }
+
     async fn request(
         &self,
         identity: AgentAccessRequester,

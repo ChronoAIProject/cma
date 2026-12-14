@@ -49,6 +49,9 @@ pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> R
             ))
             .await;
         }
+        if call.name == super::catalog::NAME && state.admission.supports_catalog_lookup() {
+            return Box::pin(super::catalog::invoke(state, requester, id, call.arguments)).await;
+        }
         if call.name != TOOL {
             return rpc_error(id, -32602, "Unknown tool");
         }
@@ -73,6 +76,13 @@ pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> R
                     }
                     AgentAccessError::OwnerAuthorityRequired | AgentAccessError::ServiceConnectionRequired | AgentAccessError::StaleGithubApproval => {
                         "The owner must authorize the requested service and backing resources"
+                    }
+                    AgentAccessError::CatalogChanged => "The service listing changed. Verify the listing before requesting access.",
+                    AgentAccessError::CatalogUnlisted => {
+                        return result(id, super::catalog::reply(json!({"status":"unlisted"})));
+                    }
+                    AgentAccessError::CatalogUnavailable => {
+                        return result(id, super::catalog::reply(json!({"status":"unavailable","retryable":true})));
                     }
                     AgentAccessError::Unavailable => {
                         "Access request could not be confirmed; retry with the same request_key"
@@ -151,6 +161,7 @@ pub(super) fn tools_list(
     has_documents: bool,
     has_deliverables: bool,
     has_computer_recovery: bool,
+    has_catalog: bool,
 ) -> Value {
     let mut tools = list();
     let entries = tools["tools"].as_array_mut().expect("static tool list");
@@ -162,6 +173,9 @@ pub(super) fn tools_list(
     }
     if has_computer_recovery {
         entries.push(super::computer_recovery::tool());
+    }
+    if has_catalog {
+        entries.push(super::catalog::tool());
     }
     tools
 }

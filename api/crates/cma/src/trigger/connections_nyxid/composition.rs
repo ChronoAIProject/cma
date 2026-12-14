@@ -1,5 +1,11 @@
 use std::sync::Arc;
 
+use layer2_core::profiles::authoring::AuthoringCredential;
+use layer2_core::sandbox::{
+    agent_access::AgentAccessError,
+    agent_access_catalog::{RequestableCatalog, RequestableCatalogSource},
+};
+
 use layer2_core::trigger_domain::{
     BrokerHandoff, BrokerHandoffState, ServiceConnectionBroker, ServiceConnectionError,
     ServiceConnectionMetadata, ServiceConnectionMode, ServiceRequirement, ServiceRequirementState,
@@ -23,6 +29,32 @@ pub(crate) struct CmaServiceConnectionBroker {
 enum BrokerMode {
     Provider(Box<NyxidServiceConnectionBroker>),
     Trusted,
+}
+
+#[async_trait::async_trait]
+impl RequestableCatalogSource for CmaServiceConnectionBroker {
+    async fn requestable_catalog(
+        &self,
+        owner: &SubjectId,
+        credential: Option<&AuthoringCredential>,
+    ) -> Result<RequestableCatalog, AgentAccessError> {
+        let BrokerMode::Provider(broker) = &self.mode else {
+            return Err(AgentAccessError::Unavailable);
+        };
+        broker
+            .read_requestable_catalog(owner, credential)
+            .await
+            .map_err(|error| {
+                let kind = match error {
+                    ServiceConnectionError::NotFound => "not_found",
+                    ServiceConnectionError::Refused => "refused",
+                    ServiceConnectionError::Unavailable(_) => "unavailable",
+                    ServiceConnectionError::Malformed(_) => "malformed",
+                };
+                tracing::warn!(kind, "Requestable service catalog read failed");
+                AgentAccessError::Unavailable
+            })
+    }
 }
 
 impl CmaServiceConnectionBroker {
