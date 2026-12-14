@@ -337,8 +337,17 @@ impl AuthState {
                 if let Some(cookie) = session_routes::request_cookie(headers, AUTH_COOKIE) {
                     let id = SecretDigest::identify(AUTH_COOKIE_DOMAIN, cookie);
                     if let Some((login, state)) = self.read_browser_session(&id).await? {
+                        let ordinary_read = bearer_use == bearer_authorization::BearerUse::Read
+                            && browser_proof.is_none();
                         return self
-                            .resolve_browser_session(id, login, state, browser_proof, read_only)
+                            .resolve_browser_session(
+                                id,
+                                login,
+                                state,
+                                browser_proof,
+                                read_only,
+                                ordinary_read,
+                            )
                             .await;
                     }
                 }

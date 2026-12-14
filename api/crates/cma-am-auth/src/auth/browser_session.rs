@@ -37,6 +37,7 @@ impl AuthState {
         state: Option<SubjectAuthState>,
         browser_proof: Option<&mut Option<relay::BrowserRelayProof>>,
         read_only: bool,
+        ordinary_read: bool,
     ) -> Result<Option<RequestAuth>, StoreError> {
         if login.expires_at <= SystemTime::now() {
             if !read_only {
@@ -72,7 +73,7 @@ impl AuthState {
         }
         let deadline = Instant::now() + PROVIDER_VERIFICATION_TIMEOUT;
         let result = match self
-            .verify_browser_attempt(&id, &login, &state, deadline)
+            .verify_browser_attempt(&id, &login, &state, deadline, ordinary_read)
             .await
         {
             Ok(result) => result,
@@ -166,7 +167,7 @@ impl AuthState {
         metrics::counter!(counter, "outcome" => "retry").increment(1);
         // A token may expire between the generation check and verification.
         Ok(self
-            .verify_browser_attempt(id, &login, &state, deadline)
+            .verify_browser_attempt(id, &login, &state, deadline, false)
             .await?
             .filter(|(_, receipt)| receipt.is_some()))
     }
@@ -177,6 +178,7 @@ impl AuthState {
         login: &BrowserLogin,
         state: &SubjectAuthState,
         deadline: Instant,
+        ordinary_read: bool,
     ) -> Result<Option<(RequestAuth, Option<BrowserVerification>)>, CustodyError> {
         let budget = deadline.saturating_duration_since(Instant::now());
         if budget.is_zero() {
@@ -188,6 +190,7 @@ impl AuthState {
             &login.subject,
             state,
             budget,
+            ordinary_read,
             &mut receipt,
         )
         .await?;

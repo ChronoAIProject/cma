@@ -20,6 +20,8 @@ mod agent_key_diagnostic_tests;
 mod budget_tests;
 #[path = "bearer_authorization_tests/capacity_diagnostic_tests.rs"]
 mod capacity_diagnostic_tests;
+#[path = "bearer_authorization_tests/cookie_read_tests.rs"]
+mod cookie_read_tests;
 #[path = "bearer_authorization_tests/epoch_tests.rs"]
 mod epoch_tests;
 #[path = "bearer_authorization_tests/inventory_admission_tests.rs"]

@@ -89,6 +89,7 @@ pub async fn verify(
         .map_err(|failure| failure.error)
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub(super) async fn verify_detailed(
     auth: &AuthState,
     metadata: Option<&ProviderMetadata>,

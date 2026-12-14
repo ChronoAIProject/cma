@@ -319,6 +319,9 @@ async fn verify_subject_introspection_only(
                         "identity provider advertises no introspection endpoint".into(),
                     )
                 })?;
+                if expected_subject.is_some() {
+                    claims(Endpoint::Introspection, response.require_live_access())?;
+                }
                 let subject = response.subject()?;
                 if expected_subject.is_some_and(|expected| expected != subject) {
                     return claims(
