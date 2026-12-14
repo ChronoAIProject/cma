@@ -113,7 +113,14 @@ function RouteArrival({
 }) {
   const marker = useRef<HTMLTemplateElement>(null);
   const navigation = useContext(RouteNavigationContext);
+  const committed = useRef<typeof navigation>(undefined);
   const completed = useRef<{ sequence: number; attempt: number }>(null);
+  useLayoutEffect(() => {
+    committed.current = active ? navigation : undefined;
+    return () => {
+      committed.current = undefined;
+    };
+  }, [active, navigation]);
   useEffect(() => {
     const root = marker.current?.parentElement;
     if (
@@ -133,7 +140,7 @@ function RouteArrival({
     };
 
     const arrive = () => {
-      if (publication && !publication.allowed()) return true;
+      if (committed.current !== navigation || (publication && !publication.allowed())) return true;
       const error = root.querySelector('[data-route-error]');
       if ((!ready.current || ready.current.style.display === 'none') && !error) return false;
       const heading = focus
