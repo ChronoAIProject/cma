@@ -5,6 +5,7 @@ import { createProfileViewsClient } from '../../api/profiles';
 import { transport } from '../../api-client/tests/resource-fixtures';
 import type { SkillCatalogClient } from '../../profiles/client';
 import { QueryAuthorityEpoch } from '../queryIdentity';
+import { deferred } from '../testing/deferred.test-support';
 import { resolveListing, useKnownChoices, usePickerServices, usePickerSkills } from './pickers';
 
 it('never exposes cached picker labels at a different authority epoch', () => {
@@ -133,4 +134,40 @@ it('uses the legacy flow only after unsupported negotiation and leaves failed re
     '',
     '?view=requestable',
   ]);
+});
+
+it('ignores a requestable catalog that settles after the authority epoch changes', async () => {
+  const t = transport();
+  const previous = deferred<Response>();
+  t.fetch.mockReturnValueOnce(previous.promise);
+  t.answer({ view: 'requestable', complete: true, items: [] });
+  const { authoring } = createProfileViewsClient(t.client);
+  let epoch = 0;
+  const wrapper = ({ children }: PropsWithChildren) => (
+    <QueryAuthorityEpoch value={epoch}>{children}</QueryAuthorityEpoch>
+  );
+  const { result, rerender } = renderHook(
+    () => usePickerServices(authoring, 'requestable', 'agt-example'),
+    { wrapper },
+  );
+  await waitFor(() => expect(t.fetch).toHaveBeenCalledOnce());
+
+  epoch = 1;
+  rerender();
+  await waitFor(() => expect(result.current.catalog).toEqual({ kind: 'complete', items: [] }));
+  expect(t.fetch.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+
+  await act(async () => {
+    previous.resolve(
+      Response.json({
+        view: 'requestable',
+        complete: true,
+        items: [{ id: 'paper-review', catalog_id: 'catalog-review', name: 'Paper Review' }],
+      }),
+    );
+  });
+  expect(resolveListing('paper-review', result.current.catalog, new Set())).toEqual({
+    kind: 'unlisted',
+  });
+  expect(t.fetch).toHaveBeenCalledTimes(2);
 });
