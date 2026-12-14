@@ -41,28 +41,50 @@ pub(in crate::store) async fn settle_interrupted_first_message(
     session: &mut ClientSession,
 ) -> Result<(), ApplyError> {
     use layer2_core::sandbox::{AgentLogKind, FirstMessageDelivery};
-    let Some(first) = &current.conversation.first_message else {
+    if !logs.iter().any(|entry| {
+        matches!(
+            entry.kind,
+            AgentLogKind::FirstMessageChanged {
+                state: FirstMessageDelivery::Failed,
+                ..
+            }
+        )
+    }) {
+        return Ok(());
+    }
+    settle_bound_interruption(store, current, &[], session).await
+}
+
+pub(super) async fn settle_bound_interruption(
+    store: &MongoSandboxStore,
+    current: &layer2_core::sandbox::Agent,
+    pending: &[AdmittedAgentCommand],
+    session: &mut ClientSession,
+) -> Result<(), ApplyError> {
+    use layer2_core::sandbox::agent_io::{AgentResponseStatus, CommandFailureCode};
+    let Some(first) = current
+        .conversation
+        .first_message
+        .as_ref()
+        .filter(|first| !first.is_terminal())
+    else {
         return Ok(());
     };
     let Some(binding) = first.common_binding.as_ref() else {
         return Ok(());
     };
-    if first.is_terminal()
-        || !logs.iter().any(|entry| {
-            matches!(
-                entry.kind,
-                AgentLogKind::FirstMessageChanged {
-                    state: FirstMessageDelivery::Failed,
-                    ..
-                }
-            )
-        })
+    let id = &binding.receipt().envelope.command_id;
+    if let Some(command) = pending
+        .iter()
+        .find(|c| &c.receipt.envelope.command_id == id)
     {
+        binding.require_command(command)?;
+        if command.work.dispatch.as_ref().map(|d| d.turn_sequence) != first.turn_sequence {
+            return Err(CommandLedgerError::Conflict.into());
+        }
         return Ok(());
     }
-    use layer2_core::sandbox::agent_io::{AgentResponseStatus, CommandFailureCode};
-    let (command, outcome) =
-        apply_observed(store, &binding.receipt().envelope.command_id, session).await?;
+    let (command, outcome) = Box::pin(apply_observed(store, id, session)).await?;
     binding.require_command(&command)?;
     let cancelled =
         command.status == AgentResponseStatus::Cancelled && command.work.failure.is_none();
