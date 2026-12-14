@@ -241,7 +241,19 @@ async fn historical_owner_stop(
         stopped.owner_restart_first_message_turn(),
         current.conversation.active_turn
     );
-    replace_agent_fixture(&f.store, &stopped).await;
+    // The modern checkpoint hashes the replaced final event. The full audit
+    // below builds the historical checkpoint from the retained rows.
+    let restored_agent = f
+        .store
+        .agents
+        .update_one(
+            doc! {"_id": stopped.id.as_str(), "revision": i64::try_from(stopped.revision).unwrap()},
+            doc! {"$set": crate::store::agents::agent_replacement_fields(&stopped).unwrap(),
+            "$unset": {(INTEGRITY_FIELD): ""}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(restored_agent.modified_count, 1);
     let restored = f
         .store
         .agent_command_orders
