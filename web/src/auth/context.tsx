@@ -220,7 +220,7 @@ export function AuthContextProvider({
         if (!live || suspended || signedOut.current || leaving !== undefined) return;
         observeSignOut();
         if (signedOut.current) return;
-        if (next.status === 'authenticated' && !confirm(attempt)) {
+        if (next.status !== 'error' && !confirm(attempt)) {
           accountWatch?.refresh('foreground');
           return;
         }
@@ -325,7 +325,8 @@ export function AuthContextProvider({
       observeSignOut(true);
       if (event.persisted && !signedOut.current) {
         hideCachedPage(event);
-        refresh();
+        if (accountWatch) accountWatch.refresh('foreground');
+        else refresh();
       }
     };
     channel?.addEventListener('message', broadcast);

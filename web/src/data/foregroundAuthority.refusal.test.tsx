@@ -65,3 +65,53 @@ it.each([401, 403, 404])(
     expect(a).toHaveTextContent('error');
   },
 );
+
+it('keeps the sibling retry floor across foreground account renewal', async () => {
+  vi.useFakeTimers();
+  const jitter = vi.spyOn(Math, 'random').mockReturnValue(0);
+  try {
+    const provider = {
+      current: vi.fn<AuthProvider['current']>().mockResolvedValue(account),
+      signIn: vi.fn(),
+      signOut: vi.fn(),
+    };
+    const runtime = createReadRuntime();
+    bindAuthRuntime(provider, runtime);
+    const read = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError(429, 'Wait', undefined, undefined, 90_000))
+      .mockResolvedValue({ value: 'eligible' });
+    function Reader() {
+      const query = useAuthorizedQuery({
+        identity: { userId: 'owner', authEpoch: 1 },
+        key: ['floor-control'],
+        resourceClass: 'hierarchy',
+        read,
+      });
+      return <output>{query.state.status}</output>;
+    }
+    const view = render(
+      <ReadRuntimeProvider runtime={runtime}>
+        <AuthContextProvider provider={provider}>
+          <QueryIdentityProvider epoch={1}>
+            <Reader />
+          </QueryIdentityProvider>
+        </AuthContextProvider>
+      </ReadRuntimeProvider>,
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    expect(read).toHaveBeenCalledOnce();
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    await act(async () => fireEvent.focus(window));
+    expect(provider.current).toHaveBeenCalledTimes(2);
+    await act(async () => vi.advanceTimersByTimeAsync(88_999));
+    expect(read).toHaveBeenCalledOnce();
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('ready')).toBeVisible();
+    view.unmount();
+  } finally {
+    jitter.mockRestore();
+    vi.useRealTimers();
+  }
+});
