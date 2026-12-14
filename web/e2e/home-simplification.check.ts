@@ -11,6 +11,19 @@ async function tabTo(control: Locator) {
   await expect(control.and(control.page().locator(':focus-visible'))).toBeFocused();
 }
 
+function addActiveConversation(fixture: LocalAgentV2) {
+  fixture.append({ type: 'turn_started', turn_sequence: 1 });
+  fixture.append({ type: 'message', role: 'user', content: 'Prepare the project.' });
+  fixture.append({ type: 'message', role: 'assistant', content: 'The project is ready.' });
+  fixture.append({
+    type: 'tool_started',
+    call_id: 'compact_tool',
+    title: 'Check the project',
+    kind: 'execute',
+    status: 'in_progress',
+  });
+}
+
 for (const theme of ['dark', 'light']) {
   const dot = theme === 'dark' ? /rgb\(38, 51, 42\) 1px/ : /rgb\(213, 224, 208\) 1px/;
   for (const width of [390, 1440]) {
@@ -355,16 +368,7 @@ for (const theme of ['dark', 'light']) {
       const fixture = new LocalAgentV2();
       try {
         await fixture.route(page, baseURL);
-        fixture.append({ type: 'turn_started', turn_sequence: 1 });
-        fixture.append({ type: 'message', role: 'user', content: 'Prepare the project.' });
-        fixture.append({ type: 'message', role: 'assistant', content: 'The project is ready.' });
-        fixture.append({
-          type: 'tool_started',
-          call_id: 'compact_tool',
-          title: 'Check the project',
-          kind: 'execute',
-          status: 'in_progress',
-        });
+        addActiveConversation(fixture);
         await page.goto('/agents/agt_contract');
         await expect(page.getByText('Running a tool', { exact: true })).toBeVisible();
         const editor = page.getByRole('textbox', { name: 'Message', exact: true });
@@ -401,6 +405,73 @@ for (const theme of ['dark', 'light']) {
         const attach = page.getByRole('button', { name: 'Attach files', exact: true });
         await expect(attach).toBeFocused();
         await expect(attach).toBeInViewport({ ratio: 1 });
+        expect(fixture.writes).toEqual([]);
+      } finally {
+        await fixture.close(page);
+      }
+    });
+
+    test(`LOCAL active conversation activity ${theme} ${textSize} fits at 195x422`, async ({
+      page,
+      baseURL,
+    }) => {
+      if (!baseURL) throw new Error('The active conversation fixture requires a preview URL');
+      await page.setViewportSize({ width: 195, height: 422 });
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.addInitScript(
+        ({ theme, textSize }) => {
+          localStorage.setItem('cma:appearance', theme);
+          localStorage.setItem('cma:system-text-size', textSize);
+        },
+        { theme, textSize },
+      );
+      const fixture = new LocalAgentV2();
+      try {
+        await fixture.route(page, baseURL);
+        addActiveConversation(fixture);
+        await page.goto('/agents/agt_contract');
+        const phase = page.getByText('Running a tool', { exact: true });
+        const timer = page.locator('.thinking__elapsed');
+        const activity = page.getByRole('button', { name: 'View activity', exact: true });
+        const hint = page.getByText(
+          'Stop is unavailable because this turn has no bound response.',
+          {
+            exact: true,
+          },
+        );
+        await expect(phase).toBeVisible();
+        await page.evaluate(() => document.fonts.ready);
+        await expect(phase).toBeInViewport({ ratio: 1 });
+        await expect(timer).toHaveText(/\d+[ms]/);
+        await expect(timer).toBeInViewport({ ratio: 1 });
+        await expect(activity).toBeInViewport({ ratio: 1 });
+        await expect(hint).toBeInViewport({ ratio: 1 });
+        await expect(
+          page.getByRole('button', { name: /^Stop response/ }),
+        ).toHaveAccessibleDescription(
+          'Stop is unavailable because this turn has no bound response.',
+        );
+        await tabTo(activity);
+        await expect(activity).toBeFocused();
+        await expect(activity).not.toHaveCSS('box-shadow', 'none');
+        const ringFits = await activity.evaluate((element) => {
+          const bounds = element.getBoundingClientRect();
+          const clip = element.closest('.active-thinking')?.getBoundingClientRect();
+          const ring = 4; // Outer spread in the shared focus-ring token.
+          return (
+            clip !== undefined &&
+            bounds.top - ring >= clip.top &&
+            bounds.bottom + ring <= clip.bottom &&
+            bounds.left - ring >= clip.left &&
+            bounds.right + ring <= clip.right
+          );
+        });
+        expect(ringFits).toBe(true);
+        await page.keyboard.press('Enter');
+        await expect(activity).toHaveAttribute('aria-expanded', 'true');
+        await page.keyboard.press('Enter');
+        await expect(activity).toHaveAttribute('aria-expanded', 'false');
+        await expect(activity).toBeInViewport({ ratio: 1 });
         expect(fixture.writes).toEqual([]);
       } finally {
         await fixture.close(page);
