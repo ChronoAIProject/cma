@@ -3,6 +3,7 @@ import type {
   ProfilesClient,
   RepositoryResolver,
   ServiceCatalogClient,
+  ServiceCatalogEntry,
   SkillCatalogClient,
   WorkspaceLocation,
 } from '../../profiles/client';
@@ -19,6 +20,28 @@ function useSettledSearch(key: string) {
     return () => clearTimeout(timer);
   }, [key]);
   return settled === key;
+}
+
+export type CatalogRead =
+  | { readonly kind: 'complete'; readonly items: readonly ServiceCatalogEntry[] }
+  | { readonly kind: 'checking' | 'unavailable' | 'unsupported' };
+
+export type Listing =
+  | { readonly kind: 'requestable' | 'granted'; readonly label: string }
+  | { readonly kind: 'checking' | 'unlisted' | 'unavailable' };
+
+export function resolveListing(
+  service: string,
+  catalog: CatalogRead,
+  granted: ReadonlySet<string>,
+): Listing {
+  const entry =
+    catalog.kind === 'complete' ? catalog.items.find(({ id }) => id === service) : undefined;
+  if (granted.has(service)) return { kind: 'granted', label: entry?.name ?? 'Service unavailable' };
+  if (entry) return { kind: 'requestable', label: entry.name };
+  if (catalog.kind === 'complete') return { kind: 'unlisted' };
+  if (catalog.kind === 'checking') return { kind: 'checking' };
+  return { kind: 'unavailable' };
 }
 
 export function usePickerServices(catalog: ServiceCatalogClient | undefined) {

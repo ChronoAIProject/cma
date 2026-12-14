@@ -3,7 +3,7 @@ import type { PropsWithChildren } from 'react';
 import { expect, it, vi } from 'vitest';
 import type { SkillCatalogClient } from '../../profiles/client';
 import { QueryAuthorityEpoch } from '../queryIdentity';
-import { useKnownChoices, usePickerSkills } from './pickers';
+import { resolveListing, useKnownChoices, usePickerSkills } from './pickers';
 
 it('never exposes cached picker labels at a different authority epoch', () => {
   let epoch = 0;
@@ -47,4 +47,42 @@ it('cancels an old skill search while debouncing the replacement search', async 
   await waitFor(() => expect(hook.result.current.loading).toBe(false));
   expect(hook.result.current.items).toEqual([]);
   expect(searchSkills.mock.calls.map(([query]) => query)).toEqual(['old', 'new']);
+});
+
+it('resolves eligible unconnected services and retained grants by their catalog labels', () => {
+  const service = {
+    id: 'paper-review',
+    catalogId: 'catalog-review',
+    name: 'Paper Review',
+    auth_method: 'none',
+    connected: false,
+  };
+  const catalog = { kind: 'complete', items: [service] } as const;
+  expect(resolveListing(service.id, catalog, new Set())).toEqual({
+    kind: 'requestable',
+    label: 'Paper Review',
+  });
+  expect(resolveListing(service.id, catalog, new Set([service.id]))).toEqual({
+    kind: 'granted',
+    label: 'Paper Review',
+  });
+});
+
+it('distinguishes an exact complete miss from unverified membership and preserves grants', () => {
+  const id = 'paper-review';
+  const noGrants = new Set<string>();
+  expect(resolveListing(id, { kind: 'complete', items: [] }, noGrants)).toEqual({
+    kind: 'unlisted',
+  });
+  expect(resolveListing(id, { kind: 'checking' }, noGrants)).toEqual({ kind: 'checking' });
+  expect(resolveListing(id, { kind: 'unavailable' }, noGrants)).toEqual({
+    kind: 'unavailable',
+  });
+  expect(resolveListing(id, { kind: 'unsupported' }, noGrants)).toEqual({
+    kind: 'unavailable',
+  });
+  expect(resolveListing(id, { kind: 'complete', items: [] }, new Set([id]))).toEqual({
+    kind: 'granted',
+    label: 'Service unavailable',
+  });
 });
