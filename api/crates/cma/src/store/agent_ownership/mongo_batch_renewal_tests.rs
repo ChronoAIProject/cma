@@ -96,6 +96,71 @@ fn failpoint_count(reply: &Document) -> i64 {
 
 #[tokio::test]
 #[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
+async fn batch_renewal_opens_with_exact_owners_and_commits_the_reported_expiry() {
+    use mongodb::event::{command::CommandEvent, EventHandler};
+    use std::sync::{Arc, Mutex};
+
+    let store = fixture().await;
+    let mut tokens = owners(&store).await;
+    tokens.reverse();
+    let commands = Arc::new(Mutex::new(Vec::new()));
+    let observed = commands.clone();
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+    let mut options = ClientOptions::parse(uri).await.unwrap();
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        if let CommandEvent::Started(event) = event {
+            if event.command.get_bool("autocommit").ok() == Some(false) {
+                let collection = event
+                    .command
+                    .get_str(&event.command_name)
+                    .unwrap_or_default()
+                    .to_owned();
+                observed
+                    .lock()
+                    .unwrap()
+                    .push((event.command_name, collection));
+            }
+        }
+    }));
+    let measured = MongoAgentOwnership::open(
+        &Client::with_options(options).unwrap(),
+        store.database.name(),
+    )
+    .await
+    .unwrap();
+    commands.lock().unwrap().clear();
+    let before = store.server_now().await.unwrap();
+    let RenewalBatch::Committed(receipts) = measured.renew_batch(&tokens).await.unwrap() else {
+        panic!("every exact owner should renew")
+    };
+    let after = store.server_now().await.unwrap();
+    assert_eq!(
+        commands
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(name, coll)| (name.as_str(), coll.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("find", OWNERS),
+            ("update", MEMBERS),
+            ("update", OWNERS),
+            ("commitTransaction", "")
+        ]
+    );
+    let (_, stored) = snapshots(&store, &tokens).await;
+    assert_eq!(receipts.len(), tokens.len());
+    for ((receipt, row), token) in receipts.iter().zip(&stored).zip(&tokens) {
+        assert_eq!(&receipt.token, token);
+        assert_eq!(receipt, &super::super::owner_from(row).unwrap());
+        let sampled = receipt.expires_at_ms - layer2_core::agent_ownership::DEFAULT_LEASE_MS as i64;
+        assert!((before..=after).contains(&sampled));
+    }
+    store.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
 async fn batch_renewal_partial_match_preserves_original_records_and_exact_epochs() {
     let store = fixture().await;
     let tokens = owners(&store).await;
@@ -385,17 +450,12 @@ async fn batch_renewal_cancellation_releases_the_member_fence_without_writes() {
     let app = format!("batch-cancellation-{}", uuid::Uuid::new_v4().simple());
     let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
     let mut options = ClientOptions::parse(uri).await.unwrap();
-    let readback = Arc::new(tokio::sync::Notify::new());
-    let observed = readback.clone();
+    let owner_write = Arc::new(tokio::sync::Notify::new());
+    let observed = owner_write.clone();
     options.app_name = Some(app.clone());
     options.command_event_handler = Some(EventHandler::callback(move |event| {
         if let CommandEvent::Started(event) = event {
-            if event.command.get_str("find").ok() == Some(OWNERS)
-                && event
-                    .command
-                    .get_document("filter")
-                    .is_ok_and(|filter| filter.contains_key("$or"))
-            {
+            if event.command.get_str("update").ok() == Some(OWNERS) {
                 observed.notify_one();
             }
         }
@@ -408,13 +468,13 @@ async fn batch_renewal_cancellation_releases_the_member_fence_without_writes() {
     .unwrap();
     let admin = store.client.database("admin");
     admin.run_command(doc! {"configureFailPoint": "failCommand", "mode": {"skip": 1}, "data": {
-        "appName": app, "failCommands": ["find"], "blockConnection": true, "blockTimeMS": 350,
+        "appName": app, "failCommands": ["update"], "blockConnection": true, "blockTimeMS": 350,
     }}).await.unwrap();
     let attempt = tokio::spawn({
         let tokens = tokens.clone();
         async move { faulted.renew_batch(&tokens).await }
     });
-    tokio::time::timeout(Duration::from_secs(1), readback.notified())
+    tokio::time::timeout(Duration::from_secs(1), owner_write.notified())
         .await
         .unwrap();
     attempt.abort();
@@ -425,7 +485,7 @@ async fn batch_renewal_cancellation_releases_the_member_fence_without_writes() {
         .unwrap();
     assert_eq!(snapshots(&store, &tokens).await, original);
     // A fresh transaction acquires the shared member write fence despite the
-    // cancelled readback. The cancelled batch did not commit its revisions.
+    // cancelled owner write. The cancelled batch did not commit its revisions.
     assert!(matches!(
         store.renew_batch(&tokens).await,
         Ok(RenewalBatch::Committed(_))
@@ -577,7 +637,7 @@ fn assert_owner_commands(commands: &Commands, size: usize, policy: &str, writes:
     eprintln!("policy={policy} owner_count={size} owner_commands={owner_commands:?}");
     let expected: &[(&str, bool)] = match (size, writes) {
         (0, _) => &[],
-        (_, true) => &[("update", true), ("find", false)],
+        (_, true) => &[("find", false), ("update", true)],
         (_, false) => &[("find", false)],
     };
     assert_eq!(owner_commands, expected, "{trace:?}");
