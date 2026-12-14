@@ -57,9 +57,9 @@ it.each(['hint', 'focus', 'visibility', 'refresh'])(
     else if (trigger === 'focus') act(() => window.dispatchEvent(new Event('focus')));
     else {
       const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
-      act(() => document.dispatchEvent(new Event('visibilitychange')));
+      act(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
       visibility.mockReturnValue('visible');
-      act(() => document.dispatchEvent(new Event('visibilitychange')));
+      act(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
     }
     await advance(trigger === 'refresh' ? 100 : 1000);
     expect(h.listQueued).toHaveBeenCalledTimes(2);
@@ -340,14 +340,14 @@ it('backs off an unchanged action, pauses while hidden and promptly observes com
   expect(h.command.mock.calls.length).toBeLessThanOrEqual(10);
   expect(h.currentUser).toHaveBeenCalledTimes(2 * h.command.mock.calls.length);
   visible = false;
-  act(() => document.dispatchEvent(new Event('visibilitychange')));
+  act(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
   const count = h.command.mock.calls.length;
   await advance(60000);
   expect(h.command).toHaveBeenCalledTimes(count);
   h.command.mockImplementation(async () => json(commandStatus(null, 1, true)));
   visible = true;
   act(() => {
-    document.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
     window.dispatchEvent(new Event('focus'));
   });
   await advance(0);

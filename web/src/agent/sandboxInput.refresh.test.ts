@@ -55,13 +55,13 @@ it.each([3000, 80_000])(
     await act(() => vi.advanceTimersByTimeAsync(3000));
     act(() => {
       hidden = true;
-      document.dispatchEvent(new Event('visibilitychange'));
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
     });
     await act(() => vi.advanceTimersByTimeAsync(hiddenMs));
     expect(read).toHaveBeenCalledTimes(1);
     await act(async () => {
       hidden = false;
-      document.dispatchEvent(new Event('visibilitychange'));
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
     });
     expect(read).toHaveBeenCalledTimes(hiddenMs === 3000 ? 1 : 2);
     expect(hook.result.current.inputAvailability.allowed).toBe(hiddenMs === 3000);
@@ -120,14 +120,14 @@ it('checks the monotonic deadline on return even if background timers were suspe
   await act(() => vi.advanceTimersByTimeAsync(0));
   act(() => {
     hidden = true;
-    document.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
   });
   read.mockImplementation(() => new Promise(() => {}));
   vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 80_000);
   vi.setSystemTime(Date.now() + 80_000);
   await act(async () => {
     hidden = false;
-    document.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
   });
   expect(hook.result.current.inputAvailability.allowed).toBe(false);
   expect(hook.result.current.inputAvailability.notice).toBe('Checking Sandbox status.');
@@ -170,13 +170,13 @@ it('does not restart a paused-send window on return after the monotonic deadline
   expect(read).toHaveBeenCalledTimes(3);
   act(() => {
     hidden.mockReturnValue(true);
-    document.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
   });
   vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 35_000);
   vi.setSystemTime(Date.now() + 35_000);
   await act(async () => {
     hidden.mockReturnValue(false);
-    document.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
   });
   await act(() => vi.advanceTimersByTimeAsync(20_000));
   expect(read).toHaveBeenCalledTimes(3);

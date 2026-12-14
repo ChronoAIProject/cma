@@ -124,10 +124,10 @@ it.each(['alice', 'another-account'])(
       expect(h.command).toHaveBeenCalledOnce();
       expect(provider.current).toHaveBeenCalledOnce();
       hidden.mockReturnValue(true);
-      fireEvent(document, new Event('visibilitychange'));
+      fireEvent(document, new Event('visibilitychange', { bubbles: true }));
       expect(provider.current).toHaveBeenCalledOnce();
       hidden.mockReturnValue(false);
-      fireEvent(document, new Event('visibilitychange'));
+      fireEvent(document, new Event('visibilitychange', { bubbles: true }));
       await waitFor(() => expect(provider.current).toHaveBeenCalledTimes(2));
       expect(screen.getByText('delivery-failed')).toBeInTheDocument();
       await act(async () => reply.resolve(verified(nextAccount)));

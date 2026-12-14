@@ -442,21 +442,21 @@ it('pauses hidden access-request reads and resumes without overlapping an unfini
   expect(accessRequests.list).not.toHaveBeenCalled();
   hidden.mockReturnValue(false);
   await act(async () => {
-    document.dispatchEvent(new Event('visibilitychange'));
-    document.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
   });
   await act(() => vi.advanceTimersByTimeAsync(10000));
   expect(accessRequests.list).toHaveBeenCalledTimes(1);
   hidden.mockReturnValue(true);
   await act(async () => {
-    document.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
     resolveRead([]);
   });
   await act(() => vi.advanceTimersByTimeAsync(10000));
   expect(accessRequests.list).toHaveBeenCalledTimes(1);
   hidden.mockReturnValue(false);
   await act(async () => {
-    document.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
   });
   expect(accessRequests.list).toHaveBeenCalledTimes(2);
   await act(() => vi.advanceTimersByTimeAsync(59999));
@@ -465,7 +465,7 @@ it('pauses hidden access-request reads and resumes without overlapping an unfini
   expect(accessRequests.list).toHaveBeenCalledTimes(3);
   unmount();
   await act(async () => {
-    document.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
   });
   await act(() => vi.advanceTimersByTimeAsync(10000));
   expect(accessRequests.list).toHaveBeenCalledTimes(3);

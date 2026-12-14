@@ -185,12 +185,12 @@ it('offers a read-only check after delivery failure and drops it when the sign-i
   const commandReads = h.command.mock.calls.length;
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
   const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
-  await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+  await act(async () => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
   expect(view.result.current.stopPresentation?.phase).toBe('delivery-failed');
   h.currentUser.mockResolvedValue('someone-else');
   hidden.mockReturnValue(false);
   visibility.mockReturnValue('visible');
-  await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+  await act(async () => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
   await waitFor(() => expect(view.result.current.state.status).toBe('error'));
   expect(view.result.current.stopPresentation).toBeUndefined();
   act(check);

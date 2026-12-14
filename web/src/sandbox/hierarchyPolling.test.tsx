@@ -98,12 +98,12 @@ for (const surface of ['Sandbox', 'Workspace'] as const) {
     const view = render(f.draw());
     await tick(130_000);
     const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
-    act(() => document.dispatchEvent(new Event('visibilitychange')));
+    act(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
     const before = f.readSandbox.mock.calls.length;
     await tick(60_000);
     expect(f.readSandbox).toHaveBeenCalledTimes(before);
     hidden.mockReturnValue(false);
-    await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+    await act(async () => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
     expect(f.readSandbox).toHaveBeenCalledTimes(before + 1);
     await tick(14999);
     expect(f.readSandbox).toHaveBeenCalledTimes(before + 1);

@@ -237,12 +237,12 @@ it('does not overlap reads and defers hidden-page refresh until visible', async 
     resolveRead(sandboxFixture());
   });
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
-  act(() => document.dispatchEvent(new Event('visibilitychange')));
+  act(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
   await act(() => vi.advanceTimersByTimeAsync(60_000));
   expect(readSandbox).toHaveBeenCalledTimes(1);
   hidden.mockReturnValue(false);
   await act(async () => {
-    document.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
   });
   expect(readSandbox).toHaveBeenCalledTimes(2);
   view.unmount();

@@ -98,7 +98,7 @@ it('keeps the Retry-After floor when every observer temporarily disables the sam
     first.result.current.reload();
     second.result.current.reload();
     window.dispatchEvent(new Event('focus'));
-    document.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
   });
   await act(() => vi.advanceTimersByTimeAsync(19_999));
   expect(read).toHaveBeenCalledTimes(1);

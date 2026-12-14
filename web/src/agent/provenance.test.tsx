@@ -134,7 +134,7 @@ it('waits until the page is visible to fetch optional facts', async () => {
   const { result } = renderHook(() => useAgentProvenance('agt_one', true), { wrapper });
   expect(readAgentProvenance).not.toHaveBeenCalled();
   visibility.mockReturnValue('visible');
-  await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+  await act(async () => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
   expect(result.current.status).toBe('ready');
 });
 

@@ -168,13 +168,13 @@ it.each([0, 60_000])(
       <SandboxActionObservation client={client} request={request} enabled onSettled={settled} />,
       { queryClient: runtime.queryClient },
     );
-    fireEvent(document, new Event('visibilitychange'));
+    fireEvent(document, new Event('visibilitychange', { bubbles: true }));
     await tick();
     expect(readSandbox).toHaveBeenCalledTimes(1);
     expect(settled).not.toHaveBeenCalled();
     await tick(1);
     hidden.mockReturnValue(false);
-    fireEvent(document, new Event('visibilitychange'));
+    fireEvent(document, new Event('visibilitychange', { bubbles: true }));
     await tick();
     expect(readSandbox).toHaveBeenCalledTimes(2);
     expect(settled).toHaveBeenCalledExactlyOnceWith(true);

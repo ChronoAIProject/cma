@@ -210,7 +210,7 @@ it('holds input after returning to a hidden tab until a new foreground read comp
   await act(() => vi.advanceTimersByTimeAsync(60_000));
   act(() => {
     hidden = true;
-    document.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
   });
   expect(result.current.allowed).toBe(true);
   await act(() => vi.advanceTimersByTimeAsync(20000));
@@ -218,7 +218,7 @@ it('holds input after returning to a hidden tab until a new foreground read comp
   expect(readSandbox).toHaveBeenCalledTimes(2);
   act(() => {
     hidden = false;
-    document.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
   });
   await act(async () => {
     resolveRead(sandboxFixture());

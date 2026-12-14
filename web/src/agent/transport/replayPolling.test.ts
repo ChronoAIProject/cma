@@ -93,7 +93,7 @@ it('keeps an existing stream but suspends reconnects while hidden', async () => 
   await vi.advanceTimersByTimeAsync(30000);
   expect(events).not.toHaveBeenCalled();
   hidden.mockReturnValue(false);
-  document.dispatchEvent(new Event('visibilitychange'));
+  document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
   await vi.advanceTimersByTimeAsync(0);
   expect(events).toHaveBeenCalledOnce();
   hidden.mockReturnValue(true);

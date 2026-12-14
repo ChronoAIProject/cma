@@ -263,52 +263,69 @@ it('requires a fresh point response even with an older successful detail read in
   );
 });
 
-it.each(['filter', 'page', 'hidden', 'foreground', 'offline', 'unmount', 'subject', 'epoch'])(
-  'discards a held proof when the initiating %s changes',
-  async (change) => {
-    const f = fixture();
-    let epoch = 0;
-    const Wrapper = ({ children }: PropsWithChildren) => (
-      <f.Wrapper>
-        <QueryAuthorityEpoch value={epoch}>{children}</QueryAuthorityEpoch>
-      </f.Wrapper>
-    );
-    f.deny();
-    const held = deferred<ReturnType<typeof detail>>();
-    f.read.mockReturnValueOnce(held.promise);
-    const view = f.mount(false, Wrapper);
-    await waitFor(() => expectMasked(view.result.current.state));
-    act(() => {
-      view.result.current.refreshExplicitly();
-    });
-    await waitFor(() => expect(f.read).toHaveBeenCalledOnce());
-    const signal = f.read.mock.calls[0]?.[1]?.signal;
-    if (change === 'filter') view.rerender({ status: 'paused' });
-    if (change === 'page') {
-      f.list.mockResolvedValue({ items: [] });
-      view.rerender({ cursor: 'agent-z' });
-    }
-    if (change === 'hidden') f.visible.mockReturnValue(false);
-    if (change === 'foreground') act(() => focusManager.setFocused(false));
-    if (change === 'offline') act(() => onlineManager.setOnline(false));
-    if (change === 'unmount') view.unmount();
-    if (change === 'subject') {
-      auth.subject = 'another-viewer';
-      view.rerender({});
-    }
-    if (change === 'epoch') {
-      epoch += 1;
-      view.rerender({});
-    }
-    if (change !== 'hidden') expect(signal?.aborted).toBe(true);
-    await act(async () => held.resolve(detail()));
-    expect(f.scope(0, 'viewer').current(f.point())?.withdrawn).toBe(true);
-    if (change === 'foreground') act(() => focusManager.setFocused(true));
-    if (change === 'offline') act(() => onlineManager.setOnline(true));
-    expect(f.read).toHaveBeenCalledOnce();
-    expect(f.access).not.toHaveBeenCalled();
-  },
-);
+it.each([
+  'filter',
+  'page',
+  'hidden',
+  'tab hidden',
+  'foreground',
+  'offline',
+  'unmount',
+  'subject',
+  'epoch',
+])('discards a held proof when the initiating %s changes', async (change) => {
+  const f = fixture();
+  let epoch = 0;
+  const Wrapper = ({ children }: PropsWithChildren) => (
+    <f.Wrapper>
+      <QueryAuthorityEpoch value={epoch}>{children}</QueryAuthorityEpoch>
+    </f.Wrapper>
+  );
+  f.deny();
+  const held = deferred<ReturnType<typeof detail>>();
+  f.read.mockReturnValueOnce(held.promise);
+  const view = f.mount(false, Wrapper);
+  await waitFor(() => expectMasked(view.result.current.state));
+  act(() => {
+    view.result.current.refreshExplicitly();
+  });
+  await waitFor(() => expect(f.read).toHaveBeenCalledOnce());
+  const signal = f.read.mock.calls[0]?.[1]?.signal;
+  if (change === 'filter') view.rerender({ status: 'paused' });
+  if (change === 'page') {
+    f.list.mockResolvedValue({ items: [] });
+    view.rerender({ cursor: 'agent-z' });
+  }
+  if (change === 'hidden') f.visible.mockReturnValue(false);
+  const visibility = vi.spyOn(document, 'visibilityState', 'get');
+  if (change === 'tab hidden') {
+    visibility.mockReturnValue('hidden');
+    act(() => fireEvent(document, new Event('visibilitychange', { bubbles: true })));
+    expect(view.result.current.refreshMessage).toBe('');
+  }
+  if (change === 'foreground') act(() => focusManager.setFocused(false));
+  if (change === 'offline') act(() => onlineManager.setOnline(false));
+  if (change === 'unmount') view.unmount();
+  if (change === 'subject') {
+    auth.subject = 'another-viewer';
+    view.rerender({});
+  }
+  if (change === 'epoch') {
+    epoch += 1;
+    view.rerender({});
+  }
+  if (change !== 'hidden') expect(signal?.aborted).toBe(true);
+  await act(async () => held.resolve(detail()));
+  expect(f.scope(0, 'viewer').current(f.point())?.withdrawn).toBe(true);
+  if (change === 'tab hidden') {
+    visibility.mockReturnValue('visible');
+    act(() => fireEvent(document, new Event('visibilitychange', { bubbles: true })));
+  }
+  if (change === 'foreground') act(() => focusManager.setFocused(true));
+  if (change === 'offline') act(() => onlineManager.setOnline(true));
+  expect(f.read).toHaveBeenCalledOnce();
+  expect(f.access).not.toHaveBeenCalled();
+});
 
 it('uses the authenticated viewer and canonical source without clearing other scopes', async () => {
   const f = fixture();

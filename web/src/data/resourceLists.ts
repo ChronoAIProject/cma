@@ -10,6 +10,7 @@ import { resourceRefusalStatus } from './resourceRefusal';
 import { recheckWithdrawnAgent } from './resourceRecheck';
 import { classifyReadFailure } from './readFailure';
 import { beginReadLifetime } from './authorizedObservation';
+import { subscribeToPageFocus } from './pageFocus';
 export function useSharedAgentList(
   client: ResourceViewsClient,
   cursor: string | undefined,
@@ -137,14 +138,12 @@ export function useAgentInventoryList(
         setFeedback(undefined);
       }
     };
-    const release = focusManager.subscribe(pause);
+    const release = subscribeToPageFocus(pause);
     const releaseOnline = onlineManager.subscribe(pause);
-    document.addEventListener('visibilitychange', pause);
     return () => {
       cancel();
       release();
       releaseOnline();
-      document.removeEventListener('visibilitychange', pause);
     };
   }, [view]);
 

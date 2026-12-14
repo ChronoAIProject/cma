@@ -252,9 +252,9 @@ it.each(['hidden', 'target', 'expired', 'rebuild'])(
     expect(h.command).toHaveBeenCalledOnce();
     if (change === 'hidden') {
       hidden = true;
-      act(() => document.dispatchEvent(new Event('visibilitychange')));
+      act(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
       hidden = false;
-      act(() => document.dispatchEvent(new Event('visibilitychange')));
+      act(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
     } else if (change === 'target') {
       h.isCurrent.mockReturnValue(false);
     } else if (change === 'expired') {

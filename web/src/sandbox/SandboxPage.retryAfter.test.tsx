@@ -10,7 +10,7 @@ import { SandboxPage } from './SandboxPage';
 
 const tick = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms));
 const sandboxId = WIRE_SANDBOX_DETAIL.id;
-const foreground = () => fireEvent(document, new Event('visibilitychange'));
+const foreground = () => fireEvent(document, new Event('visibilitychange', { bubbles: true }));
 
 afterEach(() => {
   vi.useRealTimers();

@@ -26,7 +26,7 @@ it('closes the legacy stream while hidden and resumes from the last applied curs
   await act(async () => {
     hidden.mockReturnValue(true);
     visibility.mockReturnValue('hidden');
-    document.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
     window.dispatchEvent(new Event('focus'));
   });
   expect(options.signal?.aborted).toBe(true);
@@ -34,7 +34,7 @@ it('closes the legacy stream while hidden and resumes from the last applied curs
   await act(async () => {
     hidden.mockReturnValue(false);
     visibility.mockReturnValue('visible');
-    document.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
     window.dispatchEvent(new Event('focus'));
   });
   expect(replayAgent).toHaveBeenCalledTimes(2);

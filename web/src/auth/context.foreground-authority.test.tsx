@@ -68,20 +68,22 @@ it.each(['focus', 'visibilitychange'])(
     const visibility = vi.spyOn(document, 'visibilityState', 'get');
     if (event === 'visibilitychange') {
       visibility.mockReturnValue('hidden');
-      await act(async () => fireEvent(document, new Event(event)));
+      await act(async () => fireEvent(document, new Event(event, { bubbles: true })));
       expect(abort).toHaveBeenCalledOnce();
       expect(current).toHaveBeenCalledOnce();
     }
     visibility.mockReturnValue('visible');
     const after = Date.now();
     const target = event === 'focus' ? window : document;
-    await act(async () => fireEvent(target, new Event(event)));
+    const dispatch = () =>
+      fireEvent(target, new Event(event, { bubbles: event === 'visibilitychange' }));
+    await act(async () => dispatch());
     expect(abort).toHaveBeenCalledOnce();
     expect(current).toHaveBeenCalledTimes(2);
     const shared = readCurrentAccount(provider, undefined, after);
     await act(async () => {
-      fireEvent(target, new Event(event));
-      fireEvent(target, new Event(event));
+      dispatch();
+      dispatch();
     });
     expect(read).toHaveBeenCalledOnce();
     expect(screen.getByText('owner')).toBeVisible();
@@ -102,9 +104,9 @@ it('keeps an older foreground attempt from restoring reads after a second suspen
   const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
   await act(async () => fireEvent.focus(window));
   visibility.mockReturnValue('hidden');
-  await act(async () => fireEvent(document, new Event('visibilitychange')));
+  await act(async () => fireEvent(document, new Event('visibilitychange', { bubbles: true })));
   visibility.mockReturnValue('visible');
-  await act(async () => fireEvent(document, new Event('visibilitychange')));
+  await act(async () => fireEvent(document, new Event('visibilitychange', { bubbles: true })));
   await waitFor(() => expect(current).toHaveBeenCalledTimes(3));
   await act(async () => old.resolve(owner('owner')));
   expect(read).toHaveBeenCalledOnce();

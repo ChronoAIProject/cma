@@ -210,9 +210,9 @@ it.each([true, false])(
     (focused ? progress : workspaces).focus();
 
     const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
-    act(() => fireEvent(document, new Event('visibilitychange')));
+    act(() => fireEvent(document, new Event('visibilitychange', { bubbles: true })));
     hidden.mockReturnValue(false);
-    await act(async () => fireEvent(document, new Event('visibilitychange')));
+    await act(async () => fireEvent(document, new Event('visibilitychange', { bubbles: true })));
     hidden.mockRestore();
     expect(progress).not.toBeInTheDocument();
     expect(focused ? screen.getByRole('heading', { level: 1 }) : workspaces).toHaveFocus();

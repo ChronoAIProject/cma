@@ -68,11 +68,16 @@ it.each(['focus', 'visibilitychange'])(
     const visibility = vi.spyOn(document, 'visibilityState', 'get');
     if (event === 'visibilitychange') {
       visibility.mockReturnValue('hidden');
-      await act(async () => fireEvent(document, new Event(event)));
+      await act(async () => fireEvent(document, new Event(event, { bubbles: true })));
       expect(load).toHaveBeenCalledOnce();
     }
     visibility.mockReturnValue('visible');
-    await act(async () => fireEvent(event === 'focus' ? window : document, new Event(event)));
+    await act(async () =>
+      fireEvent(
+        event === 'focus' ? window : document,
+        new Event(event, { bubbles: event === 'visibilitychange' }),
+      ),
+    );
     await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
     fireEvent.change(model, { target: { value: 'local edit' } });
     fireEvent.change(model, { target: { value: defaults.model } });

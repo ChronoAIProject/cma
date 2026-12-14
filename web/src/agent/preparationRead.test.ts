@@ -181,13 +181,13 @@ it('backs off unchanged preparation, suspends hidden reads and stops after Ready
   expect(read.mock.calls.length).toBeLessThanOrEqual(9);
   expect(h.snapshot).not.toHaveBeenCalled();
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
-  document.dispatchEvent(new Event('visibilitychange'));
+  document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
   const count = read.mock.calls.length;
   await vi.advanceTimersByTimeAsync(30000);
   expect(read).toHaveBeenCalledTimes(count);
   read.mockResolvedValue(h.detail);
   hidden.mockReturnValue(false);
-  document.dispatchEvent(new Event('visibilitychange'));
+  document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
   await vi.advanceTimersByTimeAsync(1000);
   expect((await completed).value?.detail.status).toBe('ready');
   const finished = read.mock.calls.length;

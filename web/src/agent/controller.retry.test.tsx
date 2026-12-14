@@ -38,11 +38,11 @@ it.each(['detail', 'usage'] as const)(
     await act(() => vi.advanceTimersByTimeAsync(19_999));
     expect(read).toHaveBeenCalledTimes(1);
     hidden.mockReturnValue(true);
-    act(() => document.dispatchEvent(new Event('visibilitychange')));
+    act(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
     await act(() => vi.advanceTimersByTimeAsync(60_000));
     expect(read).toHaveBeenCalledTimes(1);
     hidden.mockReturnValue(false);
-    act(() => document.dispatchEvent(new Event('visibilitychange')));
+    act(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(read).toHaveBeenCalledTimes(2);
     expect(hook.result.current.state.status).toBe('ready');

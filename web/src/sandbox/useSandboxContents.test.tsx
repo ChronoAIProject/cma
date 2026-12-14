@@ -129,7 +129,7 @@ it('suspends while hidden, resumes immediately and never overlaps a slow child r
   const f = fixture();
   await tick();
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
-  act(() => document.dispatchEvent(new Event('visibilitychange')));
+  act(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
   await tick(60_000);
   expect(f.readWorkspace).toHaveBeenCalledTimes(1);
   let resolve!: (workspace: WorkspaceDetail) => void;
@@ -140,10 +140,10 @@ it('suspends while hidden, resumes immediately and never overlaps a slow child r
       }),
   );
   hidden.mockReturnValue(false);
-  act(() => document.dispatchEvent(new Event('visibilitychange')));
+  act(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
   await tick(60_000);
   expect(f.readWorkspace).toHaveBeenCalledTimes(2);
-  act(() => document.dispatchEvent(new Event('visibilitychange')));
+  act(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
   expect(f.readWorkspace).toHaveBeenCalledTimes(2);
   await act(async () => resolve(workspaceFixture()));
   await tick(60_000);
