@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { QueryClientProvider, onlineManager } from '@tanstack/react-query';
+import { ReadRuntimeProvider } from '../../data/QueryIdentityProvider';
 import { createReadRuntime } from '../../data/readRuntime';
 import { deferred } from '../../data/testing/deferred.test-support';
 import { AgentV2Session } from './client';
@@ -46,14 +46,15 @@ it.each(['hint', 'refresh', 'idle'] as const)(
   'preserves queue discovery across account suspension and reconnect (%s)',
   async (work) => {
     const h = fixture();
-    const { queryClient } = createReadRuntime();
+    const runtime = createReadRuntime();
+    const { queryClient } = runtime;
     const hook = renderHook(
       ({ enabled, revision }) =>
         useQueuedInputs(h.session, enabled, false, revision, unchangedIdentity),
       {
         initialProps: { enabled: true, revision: '0' },
         wrapper: ({ children }) => (
-          <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+          <ReadRuntimeProvider runtime={runtime}>{children}</ReadRuntimeProvider>
         ),
       },
     );
@@ -72,7 +73,7 @@ it.each(['hint', 'refresh', 'idle'] as const)(
         expect(h.listQueued).toHaveBeenCalledTimes(2);
       }
 
-      act(() => onlineManager.setOnline(false));
+      act(() => window.dispatchEvent(new Event('offline')));
       await act(async () => {
         await queryClient.cancelQueries();
         await queryClient.invalidateQueries({ refetchType: 'none' });
@@ -83,7 +84,7 @@ it.each(['hint', 'refresh', 'idle'] as const)(
       expect(hook.result.current.items).toEqual([]);
       expect(h.listQueued).toHaveBeenCalledTimes(work === 'refresh' ? 2 : 1);
 
-      act(() => onlineManager.setOnline(true));
+      act(() => window.dispatchEvent(new Event('online')));
       hook.rerender({ enabled: true, revision });
       await advance(100);
       expect(h.listQueued).toHaveBeenCalledTimes(work === 'hint' ? 2 : work === 'refresh' ? 3 : 1);
@@ -92,8 +93,8 @@ it.each(['hint', 'refresh', 'idle'] as const)(
       );
       expect(h.post).not.toHaveBeenCalled();
     } finally {
+      act(() => window.dispatchEvent(new Event('online')));
       hook.unmount();
-      onlineManager.setOnline(true);
       queryClient.clear();
     }
   },
