@@ -49,7 +49,7 @@ it('keeps settled hierarchy idle and refreshes on a revision or explicit request
   expect(client.listSandboxes).toHaveBeenCalledTimes(3);
 });
 
-it('retains the hierarchy on a transient failure and recovers on the next explicit refresh', async () => {
+it('retains the hierarchy on a transient failure and recovers at the automatic deadline', async () => {
   vi.useFakeTimers();
   const { client, sandbox, workspace } = setup();
   const { result } = renderHook(() => useNavigation(client));
@@ -62,15 +62,17 @@ it('retains the hierarchy on a transient failure and recovers on the next explic
     items: [{ sandbox, workspaces: [workspace] }],
     refreshError: 'Sandbox status could not be refreshed. Try again.',
   });
-  await act(() => vi.advanceTimersByTimeAsync(60000));
+  await act(() => vi.advanceTimersByTimeAsync(29_999));
   expect(client.listSandboxes).toHaveBeenCalledTimes(2);
-  await act(async () => result.current.refresh());
+  await act(() => vi.advanceTimersByTimeAsync(1));
   expect(client.listSandboxes).toHaveBeenCalledTimes(3);
   expect(result.current).toMatchObject({
     status: 'ready',
     items: [{ sandbox, workspaces: [workspace] }],
   });
   expect(result.current).not.toHaveProperty('refreshError');
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(client.listSandboxes).toHaveBeenCalledTimes(3);
 });
 
 it('resets after visibility changes while an aborted read is still settling', async () => {
