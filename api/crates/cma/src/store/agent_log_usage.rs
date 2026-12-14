@@ -34,7 +34,7 @@ impl MongoSandboxStore {
         // the legacy physical scan budget. Keep creation and conversation
         // boundaries because UsageFold uses them to validate generations.
         let (current, segmented) =
-            agent_log_segment_reads::usage_source(self, expected, &mut session).await?;
+            agent_log_segment_reads::output_source(self, expected, &mut session).await?;
         match agent_log_segment_reads::selected(self, &current, &mut session, is_usage_entry).await
         {
             Ok(Some(entries)) => {

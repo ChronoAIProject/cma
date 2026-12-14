@@ -62,7 +62,7 @@ async fn snapshot_format(
     Ok((agent, segments::read_format(&row)?.is_some()))
 }
 
-pub(super) async fn usage_source(
+pub(super) async fn output_source(
     store: &MongoSandboxStore,
     expected: &Agent,
     session: &mut ClientSession,
@@ -79,7 +79,7 @@ pub(super) async fn projected_usage(
     expected: &Agent,
     session: &mut ClientSession,
 ) -> Result<Option<AgentUsageReading>, SandboxStoreError> {
-    let (current, segmented) = usage_source(store, expected, session).await?;
+    let (current, segmented) = output_source(store, expected, session).await?;
     if !segmented {
         return super::agent_opening_reads::usage(store, &current, session).await;
     }

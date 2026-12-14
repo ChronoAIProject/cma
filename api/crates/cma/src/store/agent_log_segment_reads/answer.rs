@@ -11,10 +11,7 @@ pub(in crate::store) async fn read(
     sequence: u64,
     session: &mut ClientSession,
 ) -> Result<Option<AgentLogFinalAnswer>, SandboxStoreError> {
-    let (current, segmented) = snapshot_format(store, agent, session).await?;
-    if !agent.has_same_output_head(&current) {
-        return Err(SandboxStoreError::SequenceConflict);
-    }
+    let (current, segmented) = output_source(store, agent, session).await?;
     if !segmented {
         return Ok(None);
     }
