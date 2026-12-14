@@ -148,5 +148,6 @@ export interface ConversationState {
   readonly agentStatus?: AgentStatus;
   readonly agentStatusAt?: string;
   readonly livePausedNotice?: string | null;
+  readonly conversationOpenedSequence?: number;
   readonly cursor: number;
 }

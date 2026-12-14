@@ -79,6 +79,10 @@ it('reads feedback for completed answers, not tools or the interrupted turn', as
   expect(readMessageFeedback).toHaveBeenCalledOnce();
   await act(async () => h.durable(10, { type: 'turn_completed', turn_sequence: 8 }));
   await waitFor(() => expect(readMessageFeedback).toHaveBeenCalledTimes(2));
+  await act(async () => h.durable(11, { type: 'conversation_available' }));
+  await waitFor(() => expect(readMessageFeedback).toHaveBeenCalledTimes(3));
+  await act(async () => h.durable(11, { type: 'conversation_available' }));
+  expect(readMessageFeedback).toHaveBeenCalledTimes(3);
 });
 
 it.each(['Stop', 'Interrupt with message'] as const)(

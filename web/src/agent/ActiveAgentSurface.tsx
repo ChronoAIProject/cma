@@ -11,7 +11,7 @@ import { SessionSettings, useSettingsBeforeSend } from './SessionSettings';
 import { composerUsage } from './usage';
 import { settingsApplyBlock } from './settingsApplyBlock';
 import { modelCatalogReady } from './modelReadiness';
-import { latestFeedbackAnswer, useMessageFeedback } from './useMessageFeedback';
+import { feedbackRevision, useMessageFeedback } from './useMessageFeedback';
 import { OwnerMessageStream } from './OwnerMessageStream';
 import timeline from './TurnLayout.module.css';
 import { ToolCallLine } from './ToolCallRows';
@@ -94,8 +94,7 @@ export function ActiveAgentSurface({
   const originLabel = useOwnerCreationLabel(provenance, owner, state.status === 'ready');
   const ownerMismatch = viewerId !== undefined && owner !== undefined && viewerId !== owner;
   const readOnly = accessUncertain || ownerMismatch;
-  const cursor =
-    state.status === 'ready' ? latestFeedbackAnswer(state.conversation.messages) : undefined;
+  const cursor = state.status === 'ready' ? feedbackRevision(state.conversation) : undefined;
   const feedbackReady = !readOnly && cursor !== undefined;
   const feedback = useMessageFeedback(agentId, viewerId, !ownerMismatch, cursor, feedbackReady);
   const connection = useAgentConnectionReadiness(
