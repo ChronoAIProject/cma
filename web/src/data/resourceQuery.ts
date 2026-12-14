@@ -1,9 +1,26 @@
-import { QueryClientContext } from '@tanstack/react-query';
-import { useContext, useState } from 'react';
+import { focusManager, hashKey, QueryClientContext } from '@tanstack/react-query';
+import {
+  useCallback,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import type { EffectiveAccess } from '@cma/client';
 import { createQueryClient } from './queryClient';
 import { useQuerySession } from './queryIdentity';
 import { useAuthorizedQuery } from './useAuthorizedQuery';
 import { resourceScopeId } from './sourceIdentity';
+import { scheduledReadKey } from './readIdentity';
+import { resourceProjection } from './resourceProjection';
+import {
+  resourceRefusalError,
+  resourceRefusals,
+  resourceRefusalStatus,
+  type ResourcePoint,
+} from './resourceRefusal';
+import type { AuthorizedRead, AuthorizedValue } from './authorizedTypes';
 
 export { resourceScopeId } from './sourceIdentity';
 
@@ -11,7 +28,7 @@ export function useResourceQueryClient() {
   const shared = useContext(QueryClientContext);
   // Standalone resource views already accept an explicit client.
   const [local] = useState(() => (shared ? undefined : createQueryClient()));
-  return shared ?? local;
+  return shared ?? local!;
 }
 
 export function useResourceAuthority() {
@@ -21,23 +38,190 @@ export function useResourceAuthority() {
 
 type QueryOptions<Value> = Parameters<typeof useAuthorizedQuery<Value>>[0];
 
+interface ResourceEvidence {
+  readonly withdrawn: (point: ResourcePoint) => boolean;
+  readonly report: (point: ResourcePoint, error: unknown) => void;
+}
+
+interface Publication<Value> {
+  readonly value: Value;
+  readonly generation: number;
+  readonly affected: number;
+}
+
+function maskPublication<Value>(
+  sample: Publication<Value> | undefined,
+  filter: ReturnType<typeof resourceProjection>['filter'],
+  scope: ReturnType<typeof resourceRefusals>,
+  revision: number,
+) {
+  let affected = sample?.affected ?? 0;
+  if (!sample || !filter) return { value: sample?.value, affected };
+  const generation = Math.min(sample.generation, revision);
+  const value = filter(sample.value, (target) => {
+    const evidence = scope.current(target);
+    if (evidence?.withdrawn) affected = Math.max(affected, evidence.generation);
+    return scope.blocks(target, generation);
+  }) as Value;
+  return { value, affected };
+}
+
+const focused = () => focusManager.isFocused() && !document.hidden;
+const rechecks = new WeakSet<Promise<unknown>>();
+
+export function useResourceRefusals(source: object | undefined) {
+  const { subject, epoch } = useResourceAuthority();
+  const client = useResourceQueryClient();
+  return resourceRefusals(client, subject ?? 'standalone', epoch, resourceScopeId(source));
+}
+
 export function useResourceQuery<Value>(
   source: object | undefined,
-  options: Omit<QueryOptions<Value>, 'identity'> & {
+  options: Omit<QueryOptions<Value>, 'identity' | 'read'> & {
+    readonly read:
+      | ((signal: AbortSignal, evidence: ResourceEvidence) => Promise<AuthorizedValue<Value>>)
+      | undefined;
     readonly observerOwned?: boolean;
   },
 ) {
-  const { subject, epoch } = useResourceAuthority();
+  const { subject, epoch, enabled } = useResourceAuthority();
   const client = useResourceQueryClient();
-  const { retryKey, key, ...query } = options;
-  const resourceKey = ['resources', resourceScopeId(source)];
-  return useAuthorizedQuery(
+  const { retryKey, key, read, ...query } = options;
+  const viewer = subject ?? 'standalone';
+  const sourceId = resourceScopeId(source);
+  const scope = resourceRefusals(client, viewer, epoch, sourceId);
+  const revision = useSyncExternalStore(scope.subscribe, scope.snapshot);
+  const { point, parent, filter, checksCapabilities } = resourceProjection(key);
+  const resourceKey = ['resources', sourceId] as const;
+  const queryKey = scheduledReadKey([
+    viewer,
+    epoch,
+    'manager',
+    'resource',
+    'resources',
+    'read',
+    sourceId,
+    ...key,
+  ]);
+  const projectionKey = hashKey(queryKey);
+  const projectionEnabled = enabled && read !== undefined;
+  const authorized = useAuthorizedQuery<Publication<Value>>(
     {
       ...query,
-      identity: { userId: subject ?? 'standalone', authEpoch: epoch },
+      identity: { userId: viewer, authEpoch: epoch },
       key: [...resourceKey, ...key],
       retryKey: retryKey ? [...resourceKey, 'retry', ...retryKey] : [...resourceKey, ...key],
+      read:
+        read &&
+        (async (signal) => {
+          const generation = scope.snapshot();
+          const refused = point && scope.current(point);
+          const refusedParent = parent && scope.current(parent);
+          if (refusedParent?.withdrawn) throw resourceRefusalError(refusedParent.status);
+          if (refused?.withdrawn) {
+            const promise = client.getQueryCache().get(projectionKey)?.promise;
+            if (!promise || !rechecks.delete(promise)) throw resourceRefusalError(refused.status);
+          }
+          const report = (target: ResourcePoint, error: unknown) => {
+            signal.throwIfAborted();
+            const status = resourceRefusalStatus(error);
+            if (status !== undefined) scope.refuse(target, generation, status);
+          };
+          let result: AuthorizedValue<Value>;
+          try {
+            result = await read(signal, {
+              withdrawn: (target) => scope.current(target)?.withdrawn === true,
+              report,
+            });
+            signal.throwIfAborted();
+            if (
+              checksCapabilities &&
+              !(result.value as EffectiveAccess).capabilities.includes('view_details')
+            )
+              throw resourceRefusalError();
+          } catch (error) {
+            if (point) report(point, error);
+            throw error;
+          }
+          let publishedAt = generation;
+          if (parent && scope.blocks(parent, generation))
+            throw resourceRefusalError(scope.current(parent)?.status);
+          if (point && refused?.withdrawn)
+            publishedAt = scope.restore(point, refused, result.revalidateAt) ?? generation;
+          if (point && scope.blocks(point, publishedAt))
+            throw resourceRefusalError(scope.current(point)?.status);
+
+          let affected = 0;
+          const value = filter
+            ? (filter(result.value, (target) => {
+                const evidence = scope.current(target);
+                if (evidence?.withdrawn) affected = Math.max(affected, evidence.generation);
+                return scope.blocks(target, generation);
+              }) as Value)
+            : result.value;
+          return { ...result, value: { value, generation: publishedAt, affected } };
+        }),
     },
     client,
   );
+  const sample = authorized.state.status === 'ready' ? authorized.state.value : undefined;
+  const masked = useMemo(
+    () => maskPublication(sample, filter, scope, revision),
+    // The external store increments revision when masking can change for this sample.
+    // eslint-disable-next-line react-hooks/preserve-manual-memoization
+    [sample, filter, scope, revision],
+  );
+  const refused = point && scope.current(point);
+  const parentRefused = parent && scope.current(parent);
+  const blocked =
+    projectionEnabled &&
+    [refused, parentRefused].find(
+      (evidence) =>
+        evidence && (evidence.withdrawn || (sample && evidence.generation > sample.generation)),
+    );
+  const { refresh: refreshAuthorized, withdrawAndReload: withdrawAuthorized } = authorized;
+  useLayoutEffect(() => {
+    if (
+      !blocked &&
+      projectionEnabled &&
+      focused() &&
+      scope.refreshOnce(projectionKey, masked.affected)
+    )
+      refreshAuthorized('event');
+  }, [blocked, masked.affected, projectionEnabled, projectionKey, refreshAuthorized, scope]);
+
+  const withdrawalGeneration = refused?.withdrawn ? refused.generation : undefined;
+  const refresh = useCallback(
+    (reason: Parameters<typeof refreshAuthorized>[0]) => {
+      if (withdrawalGeneration === undefined) {
+        refreshAuthorized(reason);
+        return;
+      }
+      if (reason !== 'user' || !focused()) return;
+      const query = client.getQueryCache().get(projectionKey);
+      const previous = query?.promise;
+      refreshAuthorized('user');
+      const active = query?.promise;
+      // The scheduler starts an eligible Retry synchronously. Bind the grant to
+      // that fetch, so queued or automatic reads cannot consume it later.
+      if (active && active !== previous) rechecks.add(active);
+    },
+    [client, projectionKey, refreshAuthorized, withdrawalGeneration],
+  );
+  const reload = useCallback(() => refresh('user'), [refresh]);
+  const withdrawAndReload = useCallback(() => {
+    if (withdrawalGeneration === undefined) withdrawAuthorized();
+    else reload();
+  }, [reload, withdrawAuthorized, withdrawalGeneration]);
+  const state: AuthorizedRead<Value> = blocked
+    ? {
+        status: 'error',
+        httpStatus: blocked.status,
+        message: resourceRefusalError(blocked.status).message,
+        retryAt: authorized.state.status === 'error' ? authorized.state.retryAt : undefined,
+      }
+    : authorized.state.status === 'ready'
+      ? { ...authorized.state, value: masked.value as Value }
+      : authorized.state;
+  return { ...authorized, state, refresh, reload, withdrawAndReload };
 }

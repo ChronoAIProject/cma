@@ -4,17 +4,15 @@ import type {
   EffectiveAccess,
 } from '@cma/client';
 import type { ResourceViewsClient } from './client';
+import { resourceRefusalError } from '../data/resourceRefusal';
 
 function deadline(access: EffectiveAccess, started: number) {
   const expires = Math.min(
     started + 55_000,
     access.revalidate_at == null ? Infinity : Date.parse(access.revalidate_at),
   );
-  if (
-    !access.capabilities.includes('view_details') ||
-    !Number.isFinite(expires) ||
-    expires <= Date.now()
-  )
+  if (!access.capabilities.includes('view_details')) throw resourceRefusalError();
+  if (!Number.isFinite(expires) || expires <= Date.now())
     throw new Error('Current resource access is unavailable.');
   return expires;
 }

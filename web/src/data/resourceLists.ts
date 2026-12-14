@@ -1,10 +1,11 @@
-import { ApiError, type AgentProvenanceInventoryOptions } from '@cma/client';
+import type { AgentProvenanceInventoryOptions } from '@cma/client';
 import { useCallback } from 'react';
 import { isInventoryTaskStatus } from '../shell/navigationStatuses';
 import { isLifecycleActionStatus } from '../shell/taskStatus';
 import { taskTitle } from '../shell/taskTitle';
 import type { ResourceViewsClient } from '../resources/client';
 import { useResourceQuery } from './resourceQuery';
+import { resourceRefusalStatus } from './resourceRefusal';
 export function useSharedAgentList(
   client: ResourceViewsClient,
   cursor: string | undefined,
@@ -16,7 +17,7 @@ export function useSharedAgentList(
     resourceClass: 'hierarchy',
     key: ['shared-agents', cursor ?? null, organization ?? null, shared, statusFilter],
     retainStale: true,
-    read: async (signal: AbortSignal) => {
+    read: async (signal, evidence) => {
       // Leave time to commit the authorized inventory before its 15-second read deadline.
       const deadline = performance.now() + 12_000;
       const page = await client.agents.provenanceInventory({
@@ -53,6 +54,8 @@ export function useSharedAgentList(
           const remaining = Math.floor(deadline - performance.now());
           if (remaining <= 0) return;
           const row = items[next++]!;
+          const point = ['agent', row.agent_id] as const;
+          if (evidence.withdrawn(point)) continue;
           try {
             const detail = await client.agents.readAccessible(row.agent_id, {
               signal,
@@ -62,8 +65,10 @@ export function useSharedAgentList(
             titles.set(row.agent_id, taskTitle({ id: detail.id, title: detail.title }));
           } catch (error) {
             signal.throwIfAborted();
-            if (error instanceof ApiError && [401, 403, 404, 410].includes(error.status))
+            if (resourceRefusalStatus(error) !== undefined) {
+              evidence.report(point, error);
               refused.add(row.agent_id);
+            }
           }
         }
       };

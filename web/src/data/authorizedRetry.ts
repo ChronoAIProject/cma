@@ -1,4 +1,5 @@
 import { focusManager, type QueryClient } from '@tanstack/react-query';
+import { clearResourceRefusals } from './resourceRefusal';
 
 interface RetryFloor {
   readonly retryAt: number;
@@ -43,6 +44,7 @@ export function clearObservedRetryFloor(
 
 export function clearAuthorizedRetries(client: QueryClient) {
   floors.delete(client);
+  clearResourceRefusals(client);
 }
 
 export async function waitForRetryFloor(client: QueryClient, scope: string, signal: AbortSignal) {
