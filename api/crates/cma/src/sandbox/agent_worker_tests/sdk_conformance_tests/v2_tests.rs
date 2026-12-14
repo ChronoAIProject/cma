@@ -178,7 +178,15 @@ pub(super) fn compose<S: FixtureStore>(
     worker_holder: &str,
 ) -> (Router, Arc<AgentCommandWorker>) {
     let authority = Arc::new(Authority(harness.workspace.owner.clone()));
-    compose_with_authority(harness, services, context, worker_holder, authority, None)
+    compose_with_authority(
+        harness,
+        services,
+        context,
+        worker_holder,
+        authority,
+        None,
+        None,
+    )
 }
 pub(super) fn compose_with_authority<S: FixtureStore, A>(
     harness: &Harness<S>,
@@ -187,6 +195,7 @@ pub(super) fn compose_with_authority<S: FixtureStore, A>(
     worker_holder: &str,
     authority: Arc<A>,
     bindings: Option<Arc<layer2_core::sandbox::binding::BindingAccessService>>,
+    cancel_wake: Option<Arc<tokio::sync::Notify>>,
 ) -> (Router, Arc<AgentCommandWorker>)
 where
     A: OrganizationAuthority + AgentCommandAdmissionAuthority + AgentCommandAuthorizer + 'static,
@@ -198,7 +207,8 @@ where
     let access = Arc::new(access);
     let services = services.with_resource_access(access.clone());
     let commands =
-        AgentCommandService::new(harness.store.clone(), access.clone(), authority.clone());
+        AgentCommandService::new(harness.store.clone(), access.clone(), authority.clone())
+            .with_cancel_wake(cancel_wake);
     let services = services.with_commands(commands.clone());
     let worker = resource_command_worker(
         harness,

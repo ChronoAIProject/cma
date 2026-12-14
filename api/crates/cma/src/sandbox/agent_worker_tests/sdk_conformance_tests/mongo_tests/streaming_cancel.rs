@@ -8,6 +8,7 @@ mod fixture;
 use fixture::with_mongo;
 
 mod atomicity;
+mod control_pickup;
 mod replacement;
 use replacement::Cutoff;
 
@@ -21,6 +22,7 @@ enum Scenario {
     RuntimeMetadata,
     LostAcknowledgement,
     Replacement(Cutoff),
+    ControlPickup { delayed: bool, send_next: bool },
 }
 
 #[tokio::test]
@@ -47,8 +49,16 @@ async fn exercise(
     name: &str,
     agent: Agent,
     scenario: Scenario,
+    coordinator: Arc<layer2_core::agent_ownership::OwnershipCoordinator>,
 ) {
-    if matches!(scenario, Scenario::Replacement(_)) {
+    if matches!(
+        scenario,
+        Scenario::Replacement(_)
+            | Scenario::ControlPickup {
+                send_next: true,
+                ..
+            }
+    ) {
         crate::store::agent_log_segments::startup_failure::tests::configure_funding(
             &client.database(name),
             &agent.owner,
@@ -68,8 +78,26 @@ async fn exercise(
         ..harness
     };
     let probe = runtime_tests::RuntimeProbe::interruptible();
-    let (router, worker) =
-        conversation_router_with_probe(&harness, Some(probe.clone()), "stream-cancel-worker").await;
+    let wake = Arc::new(tokio::sync::Notify::new());
+    // A paired request on a peer has no process-local wake at the owning scheduler.
+    let admission_wake = matches!(
+        scenario,
+        Scenario::ControlPickup {
+            send_next: false,
+            ..
+        }
+    )
+    .then(|| wake.clone());
+    let (services, context) = projection_components(&harness, Some(probe.clone())).await;
+    let (router, worker) = v2_tests::compose_with_authority(
+        &harness,
+        services,
+        context,
+        "stream-cancel-worker",
+        Arc::new(v2_tests::Authority(harness.workspace.owner.clone())),
+        None,
+        admission_wake,
+    );
     let router = authenticated(router, &harness);
     let request = Route::ResponsesV2.request(&agent.id, "Continue until interrupted.");
     let posting = router.clone();
@@ -152,6 +180,24 @@ async fn exercise(
     );
     assert_eq!(observed["runtime_support"]["cancel"], true);
     let revision = observed["agent_revision"].as_u64().unwrap();
+
+    if let Scenario::ControlPickup { delayed, send_next } = scenario {
+        control_pickup::exercise(
+            &harness,
+            &router,
+            worker.with_ownership(Some(coordinator)),
+            &original,
+            &active,
+            &controls_path,
+            revision,
+            probe,
+            wake,
+            delayed,
+            send_next,
+        )
+        .await;
+        return;
+    }
 
     if let Scenario::Replacement(mode) = scenario {
         let db = client.database(name);
@@ -277,6 +323,7 @@ async fn exercise(
     // Commit the runtime update after the HTTP observation and before Cancel.
     let runtime_update = match scenario {
         Scenario::Text | Scenario::LostAcknowledgement | Scenario::Replacement(_) => chunk(NEXT),
+        Scenario::ControlPickup { .. } => unreachable!("handled above"),
         Scenario::RuntimeMetadata => ConversationUpdate::Metadata(ConversationMetadata {
             working_directory: Some(WORKING_DIRECTORY.into()),
             ..Default::default()

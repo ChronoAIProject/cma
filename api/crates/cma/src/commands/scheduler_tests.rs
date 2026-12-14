@@ -27,7 +27,7 @@ impl CommandScheduler {
         self.worker = Arc::new(ObservedWork {
             inner: self.worker,
             observations,
-            first_scan_release: Mutex::new(first_scan_release),
+            first_scan_release: tokio::sync::Mutex::new(first_scan_release),
         });
         self
     }
@@ -36,7 +36,7 @@ impl CommandScheduler {
 struct ObservedWork {
     inner: Arc<dyn CommandScheduleWork>,
     observations: tokio::sync::mpsc::Sender<Vec<AgentCommandId>>,
-    first_scan_release: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+    first_scan_release: tokio::sync::Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
 }
 
 #[async_trait::async_trait]
@@ -50,9 +50,15 @@ impl CommandScheduleWork for ObservedWork {
         let _ = self
             .observations
             .try_send(result.items.iter().map(|item| item.id.clone()).collect());
-        let release = self.first_scan_release.lock().unwrap().take();
-        if let Some(release) = release {
+        // A timed-out discovery can be replaced while the fixture is holding
+        // pickup. Keep the gate until its sender explicitly releases it.
+        if interrupts_only {
+            return Ok(result);
+        }
+        let mut gate = self.first_scan_release.lock().await;
+        if let Some(release) = gate.as_mut() {
             release.await.expect("first discovery release");
+            gate.take();
         }
         Ok(result)
     }

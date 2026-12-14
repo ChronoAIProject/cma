@@ -53,6 +53,7 @@ impl BindingServer {
             "binding-http-worker",
             auth.clone(),
             Some(bindings),
+            None,
         );
         let router = router.layer(middleware::from_fn_with_state(
             auth,
