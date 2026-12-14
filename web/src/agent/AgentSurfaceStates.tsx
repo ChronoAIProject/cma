@@ -6,7 +6,7 @@ import { Button } from '../ui/Button';
 import { PageHeader } from '../ui/PageHeader';
 import { Alert } from '../ui/Alert';
 import { focusWhenUnclaimed } from '../ui/focusWhenUnclaimed';
-import { Presence } from '../ui/Presence';
+import { Presence, presenceAttributes, usePresence } from '../ui/Presence';
 import { IconCloseOutline16 } from '../ui/icons';
 import { ConnectionWizard } from '../connections/ConnectionWizard';
 import { isConnectionReport, type ConnectionReport } from '../connections/client';
@@ -66,13 +66,14 @@ export function AgentConnectionSetup({
 }
 
 export function AgentHistoryRetry({ issue }: { readonly issue?: string }) {
+  const { present, exiting } = usePresence(issue !== undefined);
   return (
     <div className={styles.historyFeedback}>
-      {issue === undefined ? null : (
-        <p className="agent-surface__history-notice">
-          <AsyncStatus as="span" kind="refresh" message={issue} />
+      {present ? (
+        <p className="agent-surface__history-notice" {...presenceAttributes(exiting)}>
+          {issue !== undefined ? <AsyncStatus as="span" kind="refresh" message={issue} /> : null}
         </p>
-      )}
+      ) : null}
     </div>
   );
 }

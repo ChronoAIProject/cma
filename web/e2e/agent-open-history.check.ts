@@ -222,9 +222,7 @@ for (const viewport of viewports) {
         const loading = page.getByRole('main').getByText('Loading conversation activity.', {
           exact: true,
         });
-        const notice = page
-          .locator('p.agent-surface__history-notice')
-          .filter({ hasText: retryMessage });
+        const notice = page.locator('p.agent-surface__history-notice[data-presence]');
         const previousAnswer = page.getByText('Previous recorded answer', { exact: true });
         const emptyStage = page.locator('.conversation-empty');
         try {
@@ -283,14 +281,25 @@ for (const viewport of viewports) {
             path: info.outputPath(`history-retry-${viewport.width}-${theme}-${textSize}.png`),
           });
 
+          const draft = page.getByRole('textbox', { name: 'Message', exact: true });
+          const send = page.getByRole('button', { name: 'Send message', exact: true });
+          await draft.fill('Unsent history recovery draft');
+          await expect(send).toBeEnabled();
           await history.waiting;
           history.release();
           if (ordinaryMotion) {
             await expect(notice).toHaveAttribute('data-presence', 'exiting');
             await expect(notice).toHaveAttribute('inert', '');
+            await expect(notice).toHaveAttribute('aria-hidden', 'true');
+            await expect(notice).toBeEmpty();
           }
+          await expect(page.getByRole('main').getByText(retryMessage, { exact: true })).toHaveCount(
+            0,
+          );
           await expect(notice).toHaveCount(0);
           await expect(loading).toHaveCount(0);
+          await expect(draft).toHaveValue('Unsent history recovery draft');
+          await expect(send).toBeEnabled();
           await expect(previousAnswer).toBeVisible();
           const recovered = await historyAnchors(page);
           if (viewport.width === 1440 || viewport.width === 390)

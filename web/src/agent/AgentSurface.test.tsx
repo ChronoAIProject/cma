@@ -36,14 +36,7 @@ it('shows authorized history while later pages load and preserves the editable d
   });
   function HydratingAgent() {
     const controller = useAgentController(client, 'agt_1');
-    return (
-      <AgentSurface
-        agentId="agt_1"
-        controller={controller}
-
-        onNavigate={vi.fn()}
-      />
-    );
+    return <AgentSurface agentId="agt_1" controller={controller} onNavigate={vi.fn()} />;
   }
   render(
     <CmaClientProvider client={client}>
@@ -51,7 +44,9 @@ it('shows authorized history while later pages load and preserves the editable d
     </CmaClientProvider>,
   );
   expect(await screen.findByText('The repository is ready.')).toBeInTheDocument();
-  const loadingNotice = screen.getByText('Loading conversation activity.').closest('p');
+  const loadingMessage = screen.getByText('Loading conversation activity.');
+  expect(loadingMessage).toBeVisible();
+  const loadingNotice = loadingMessage.closest('p');
   expect(loadingNotice).toBeInTheDocument();
   expect(loadingNotice).toHaveClass('sr-only');
   const draft = screen.getByRole('textbox', { name: 'Message' });
@@ -84,12 +79,7 @@ it('preserves a draft and visible history while incomplete event activity retrie
     return (
       <>
         <button onClick={controller.reload}>Reload conversation</button>
-        <AgentSurface
-          agentId="agt_1"
-          controller={controller}
-
-          onNavigate={vi.fn()}
-        />
+        <AgentSurface agentId="agt_1" controller={controller} onNavigate={vi.fn()} />
       </>
     );
   }
@@ -101,10 +91,11 @@ it('preserves a draft and visible history while incomplete event activity retrie
   try {
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(screen.getByText('The repository is ready.')).toBeInTheDocument();
-    const retryNotice = screen.getByText('Earlier activity could not be loaded. Retrying…');
-    expect(retryNotice).toBeVisible();
-    expect(retryNotice.closest('p')).toBeInTheDocument();
-    expect(retryNotice.closest('p')).not.toHaveClass('sr-only');
+    const retryMessage = screen.getByText('Earlier activity could not be loaded. Retrying…');
+    expect(retryMessage).toBeVisible();
+    const retryNotice = retryMessage.closest('p');
+    expect(retryNotice).toBeInTheDocument();
+    expect(retryNotice).not.toHaveClass('sr-only');
     await act(() => vi.advanceTimersByTimeAsync(1));
     expect(announcement).toHaveBeenCalledWith(
       'Earlier activity could not be loaded. Retrying…',
@@ -116,11 +107,17 @@ it('preserves a draft and visible history while incomplete event activity retrie
     expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
     unavailable = false;
     await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(retryNotice).toHaveAttribute('data-presence', 'exiting');
+    expect(retryNotice).toHaveAttribute('inert');
+    expect(retryNotice).toHaveAttribute('aria-hidden', 'true');
+    expect(retryNotice).toBeEmptyDOMElement();
+    expect(retryMessage).not.toBeInTheDocument();
     expect(
       screen.queryByText('Earlier activity could not be loaded. Retrying…'),
     ).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
     await act(() => vi.advanceTimersByTimeAsync(200));
+    expect(retryNotice).not.toBeInTheDocument();
     expect(
       screen.queryByText('Earlier activity could not be loaded. Retrying…'),
     ).not.toBeInTheDocument();
