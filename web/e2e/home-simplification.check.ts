@@ -254,6 +254,7 @@ for (const theme of ['dark', 'light']) {
           expect(toolbar.y + toolbar.height).toBeLessThanOrEqual(history.y);
         } else await expect(poster).toBeInViewport({ ratio: 1 });
         await expect(composer).toBeInViewport({ ratio: 1 });
+        const draftBox = await composer.boundingBox();
         await page.screenshot({
           path: info.outputPath(`conversation-empty-${theme}-${width}.png`),
         });
@@ -275,6 +276,7 @@ for (const theme of ['dark', 'light']) {
         await expect(page.getByText('The project is ready.', { exact: true })).toBeInViewport();
         await expect(stage).toHaveCount(0);
         await expect(composer).toBeInViewport({ ratio: 1 });
+        expect(await composer.boundingBox()).toEqual(draftBox);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
           true,
         );
