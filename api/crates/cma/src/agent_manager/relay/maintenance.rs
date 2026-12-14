@@ -104,7 +104,7 @@ impl Relay {
             .ok_or(())?;
         if member.instance_id == self.coordinator.instance_id {
             self.coordinator
-                .acquire(id)
+                .acquire_for_relay(id)
                 .await
                 .map_err(|_| ())?
                 .ok_or(())?;

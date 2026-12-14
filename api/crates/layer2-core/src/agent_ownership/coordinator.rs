@@ -213,9 +213,22 @@ impl OwnershipCoordinator {
         target: Option<&AgentPlacementTarget>,
     ) -> Result<Option<Arc<Authority>>, OwnershipError> {
         if self.contains_failures() {
-            self.acquire_contained(id, target).await
+            self.acquire_contained(id, target, false).await
         } else {
             self.acquire_legacy(id, target).await
+        }
+    }
+
+    /// An addressed request can arrive after a grant commits and before the
+    /// acquiring task publishes it locally. Join that task without a new write.
+    pub async fn acquire_for_relay(
+        &self,
+        id: &AgentId,
+    ) -> Result<Option<Arc<Authority>>, OwnershipError> {
+        if self.contains_failures() {
+            self.acquire_contained(id, None, true).await
+        } else {
+            self.acquire_legacy(id, None).await
         }
     }
 
@@ -227,7 +240,7 @@ impl OwnershipCoordinator {
         token: &OwnershipToken,
         request_sha256: &str,
     ) -> Result<Option<Arc<Authority>>, OwnershipError> {
-        let acquire = self.acquire(id);
+        let acquire = self.acquire_for_relay(id);
         if token.agent_id == *id && self.store.receiver_diagnostics_enabled() {
             super::receiver_diagnostics::trace_acquisition(token, request_sha256, acquire).await
         } else {

@@ -264,7 +264,7 @@ impl Relay {
                         .acquire_observed_owner(id, &owner.token, &request_sha256)
                         .await
                 }
-                _ => self.coordinator.acquire(id).await,
+                _ => self.coordinator.acquire_for_relay(id).await,
             };
             result
                 .map_err(|_| Refusal::AuthorityChanged(AuthorityCheck::LocalAcquireError))?

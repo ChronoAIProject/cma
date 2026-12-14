@@ -210,6 +210,28 @@ async fn stale_acquisition_results_do_not_replace_pending_or_newer_epoch_custody
 }
 
 #[tokio::test(start_paused = true)]
+async fn relay_wait_is_bounded_and_never_starts_another_grant_or_holds_up_drain() {
+    let manager = coordinator().await;
+    let id = AgentId("agt_waiting".into());
+    let held = manager.agent_acquisitions.try_lock(&id).unwrap();
+    let waiting = manager.acquire_for_relay(&id);
+    tokio::pin!(waiting);
+    assert!(futures_util::poll!(&mut waiting).is_pending());
+    assert!(manager.acquisition.try_write().is_ok());
+    tokio::time::advance(Duration::from_millis(STORE_DEADLINE_MS + 1)).await;
+    assert!(waiting.await.unwrap().is_none());
+    assert!(manager.store.owner(&id).await.unwrap().is_none());
+    let pending = manager.acquire_for_relay(&id);
+    tokio::pin!(pending);
+    assert!(futures_util::poll!(&mut pending).is_pending());
+    manager.stop_admission();
+    drop(held);
+    assert!(pending.await.unwrap().is_none());
+    assert!(manager.owned.lock().unwrap().is_empty());
+    assert!(manager.store.owner(&id).await.unwrap().is_none());
+}
+
+#[tokio::test(start_paused = true)]
 async fn acquisition_defers_under_contention_and_does_not_spend_capacity_on_a_refusal() {
     let manager = coordinator().await;
     let id = AgentId("agt_test".into());
@@ -406,11 +428,12 @@ impl OwnershipStore for BlockingFirstAgentStore {
         id: &AgentId,
         instance: &str,
     ) -> Result<Option<OwnershipLease>, OwnershipError> {
+        let granted = self.inner.acquire(id, instance).await?;
         if *id == self.blocked_agent {
             self.entered.notify_one();
             self.release.notified().await;
         }
-        self.inner.acquire(id, instance).await
+        Ok(granted)
     }
     async fn renew(&self, token: &OwnershipToken) -> Result<OwnershipLease, OwnershipError> {
         self.inner.renew(token).await
@@ -471,6 +494,12 @@ async fn distinct_agents_acquire_concurrently_without_blocking_each_other_and_fi
 
     // A second attempt for the SAME agent defers while A is in flight...
     assert!(manager.acquire(&agent_a).await.unwrap().is_none());
+    // A relay that already saw the committed owner must not treat the gap
+    // before local publication as a refusal.
+    let observed = store.owner(&agent_a).await.unwrap().unwrap().token;
+    let control = manager.acquire_observed_owner(&agent_a, &observed, "fixture");
+    tokio::pin!(control);
+    assert!(futures_util::poll!(&mut control).is_pending());
     // ...while a DISTINCT agent acquires immediately without blocking on A!
     let authority_b = tokio::time::timeout(Duration::from_secs(1), manager.acquire(&agent_b))
         .await
@@ -485,6 +514,11 @@ async fn distinct_agents_acquire_concurrently_without_blocking_each_other_and_fi
 
     store.release.notify_one();
     let authority_a = task_a.await.unwrap().unwrap().unwrap();
+    let joined = control.await.unwrap().unwrap();
+    assert!(Arc::ptr_eq(&authority_a, &joined));
     assert_eq!(authority_a.token.agent_id, agent_a);
-    assert_eq!(woken.lock().unwrap().as_slice(), &[agent_b, agent_a]);
+    assert_eq!(
+        woken.lock().unwrap().as_slice(),
+        &[agent_b, agent_a.clone()]
+    );
 }

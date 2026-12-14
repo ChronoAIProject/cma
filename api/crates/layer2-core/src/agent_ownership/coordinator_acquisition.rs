@@ -11,6 +11,7 @@ impl OwnershipCoordinator {
         &self,
         id: &AgentId,
         target: Option<&AgentPlacementTarget>,
+        wait_for_publication: bool,
     ) -> Result<Option<Arc<Authority>>, OwnershipError> {
         if !self.is_ready() {
             acquisition_refused("coordinator_not_ready");
@@ -24,6 +25,18 @@ impl OwnershipCoordinator {
             return Ok(None);
         };
         let Some(_agent_lock) = self.agent_acquisitions.try_lock(id) else {
+            if wait_for_publication {
+                drop(_admission);
+                let Ok(_published) = tokio::time::timeout(
+                    Duration::from_millis(STORE_DEADLINE_MS),
+                    self.agent_acquisitions.lock(id),
+                )
+                .await
+                else {
+                    return Ok(None);
+                };
+                return Ok(self.local(id).await);
+            }
             acquisition_refused("agent_acquisition_busy");
             return Ok(None);
         };
