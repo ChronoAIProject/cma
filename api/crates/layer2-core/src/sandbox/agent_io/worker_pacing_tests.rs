@@ -145,17 +145,20 @@ fn fast_claim_rechecks_preserve_controls_and_other_sources() {
     );
 }
 
-#[test]
-fn unclaimed_cooldown_clamps_control_retry_and_recheck_delays_to_queue_deadline() {
+fn queued(
+    command: AgentCommand,
+    admitted: SystemTime,
+    deadline: SystemTime,
+) -> AdmittedAgentCommand {
     let mut env = envelope();
-    env.command = AgentCommand::Interrupt;
+    env.command = command;
     env.request_fingerprint = env.command.fingerprint().unwrap();
-    let now = SystemTime::now();
-    let command = |admitted: SystemTime, deadline: SystemTime| AdmittedAgentCommand {
+    let interrupt = env.command == AgentCommand::Interrupt;
+    AdmittedAgentCommand {
         queued_input: None,
         receipt: AdmissionReceipt {
-            envelope: env.clone(),
-            response_id: None,
+            envelope: env,
+            response_id: (!interrupt).then(crate::ids::AgentResponseId::generate),
             admitted_at: rfc3339_at(admitted),
             agent_order: 1,
             event_cursor: 1,
@@ -164,9 +167,60 @@ fn unclaimed_cooldown_clamps_control_retry_and_recheck_delays_to_queue_deadline(
         queue_deadline: rfc3339_at(deadline),
         status: AgentResponseStatus::Queued,
         revision: 1,
-        target_turn: Some(1),
+        target_turn: interrupt.then_some(1),
         work: Default::default(),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn short_lease_defers_plain_and_interrupt_successors_without_refreshing_deadlines() {
+    use crate::agent_ownership::{
+        Authority, OwnershipToken, HEARTBEAT_INTERVAL_MS, PROTOCOL_VERSION,
     };
+    use tokio::time::Instant;
+
+    let now = SystemTime::now();
+    let window = Duration::from_millis(HEARTBEAT_INTERVAL_MS);
+    for command in [
+        AgentCommand::Interrupt,
+        AgentCommand::message("plain"),
+        AgentCommand::Message {
+            input: AgentInput::text("next"),
+            order: AgentInputOrder::InterruptAfterTurn { turn_sequence: 1 },
+            metadata: Default::default(),
+        },
+    ] {
+        let candidate = queued(command, now, now + Duration::from_secs(60));
+        candidate.validate().unwrap();
+        let owner = Authority::new(
+            OwnershipToken {
+                agent_id: candidate.receipt.envelope.agent_id.clone(),
+                instance_id: "owner".into(),
+                epoch: 1,
+                protocol: PROTOCOL_VERSION,
+            },
+            Instant::now() + window,
+        );
+        let scope = ownership::WriteScope::Owned(owner.clone());
+        let prompt = candidate.receipt.envelope.command != AgentCommand::Interrupt;
+        assert_eq!(scope.prompt_cooldown(&candidate), prompt.then_some(window));
+        let mut expired = candidate.clone();
+        expired.receipt.admitted_at = rfc3339_at(now - Duration::from_secs(60));
+        expired.queue_deadline = rfc3339_at(now - Duration::from_secs(1));
+        assert_eq!(
+            scope.prompt_cooldown(&expired),
+            prompt.then_some(Duration::ZERO)
+        );
+        owner.renew_until(Instant::now() + 2 * window).unwrap();
+        assert_eq!(scope.prompt_cooldown(&candidate), None);
+        assert!(expired.queue_expired(&now_rfc3339()));
+    }
+}
+
+#[test]
+fn unclaimed_cooldown_clamps_control_retry_and_recheck_delays_to_queue_deadline() {
+    let now = SystemTime::now();
+    let command = |admitted, deadline| queued(AgentCommand::Interrupt, admitted, deadline);
     let expired = command(now - Duration::from_secs(60), now - Duration::from_secs(1));
     assert_eq!(
         unclaimed_cooldown(&expired, Duration::from_millis(500)),

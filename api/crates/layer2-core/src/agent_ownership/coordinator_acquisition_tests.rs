@@ -130,11 +130,22 @@ async fn delayed_acquisition_cannot_publish_with_lost_membership_or_wrong_identi
     );
     assert!(result.unwrap().is_none());
     assert!(manager.local(&id).await.is_none());
-    let owned = manager.owned.lock().unwrap();
-    let retained = owned[&id].authority.as_ref().unwrap();
+    let retained = {
+        let owned = manager.owned.lock().unwrap();
+        assert!(owned[&id].acquisition.is_none());
+        owned[&id].authority.clone().unwrap()
+    };
     assert_eq!(&retained.token, &valid.token);
     assert!(retained.retirement_pending());
-    assert!(owned[&id].acquisition.is_none());
+    // A later healthy heartbeat cannot publish this discarded acquisition.
+    let renewed = started + Duration::from_secs(15);
+    *manager.member_deadline.lock().unwrap() = renewed;
+    assert!(manager.is_ready());
+    assert_eq!(retained.renew_until(renewed), Err(OwnershipError::Stale));
+    assert!(retained.is_unpublished());
+    assert!(!retained.can_start_prompt());
+    assert!(manager.local(&id).await.is_none());
+    assert_eq!(retained.run(async {}).await, Err(OwnershipError::Stale));
 }
 
 #[tokio::test(start_paused = true)]
