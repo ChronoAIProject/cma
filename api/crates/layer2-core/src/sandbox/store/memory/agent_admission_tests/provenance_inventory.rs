@@ -109,6 +109,31 @@ async fn provenance_inventory_filters_legacy_evidence_and_pages_past_excluded_ca
 }
 
 #[tokio::test]
+async fn provenance_inventory_rejects_another_agents_valid_creation_record() {
+    let store = ready_store(3).await;
+    let first = create(&store, 0, AgentOrigin::Manual).await;
+    create(&store, 1, AgentOrigin::Manual).await;
+    let mut scan = store
+        .scan_personal_agent_provenance_inventory(
+            &owner().subject,
+            &Default::default(),
+            &PageRequest::new(2, None).unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(scan.complete.len(), 2);
+    let other = scan.complete.pop().unwrap();
+    let row = &mut scan.complete[0];
+    row.validate(&first).unwrap();
+    row.state.creation = other.state.creation;
+    row.state.validate().unwrap();
+    assert!(matches!(
+        row.validate(&first),
+        Err(SandboxStoreError::Corrupt(_))
+    ));
+}
+
+#[tokio::test]
 async fn provenance_inventory_keeps_retained_deleted_agents_and_refuses_corrupt_lookahead() {
     let store = Arc::new(ready_store(3).await);
     let first = create(&store, 0, AgentOrigin::Manual).await;

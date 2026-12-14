@@ -222,26 +222,19 @@ impl AgentProvenanceInventoryService {
                 return Err(error);
             }
         };
-        let records = snapshots
+        let validated = snapshots
             .iter()
             .zip(&authorized)
-            .map(|(snapshot, held)| {
-                let id = held
+            .try_for_each(|(snapshot, held)| {
+                let id = &held
                     .snapshot
                     .lineage
                     .agent
                     .as_ref()
                     .ok_or(ResourceAccessStoreError::Corrupt)?
-                    .id
-                    .clone();
-                snapshot.validate(&id).map_err(store_error)?;
-                let creation = snapshot
-                    .provenance
-                    .creation_provenance(&id)
-                    .map_err(store_error)?;
-                Ok::<_, ResourceAccessError>((creation, snapshot.state.summary()))
-            })
-            .collect::<Result<Vec<_>, _>>();
+                    .id;
+                snapshot.validate(id).map_err(store_error)
+            });
 
         // Revalidate even a failed provenance projection. Management authority
         // and private creator/source references play no role in this inventory.
@@ -282,11 +275,12 @@ impl AgentProvenanceInventoryService {
         for (_, held) in &parent_decisions {
             held.decision.require(READ_CAPABILITY)?;
         }
-        let records = records?;
-        let mut rows = Vec::with_capacity(records.len());
-        for (((record, channel_usage), snapshot), original) in
-            records.into_iter().zip(current).zip(snapshots.iter())
-        {
+        validated?;
+        let mut rows = Vec::with_capacity(snapshots.len());
+        for (original, snapshot) in snapshots.into_iter().zip(current) {
+            // validate already matched this creation record to the captured evidence.
+            let channel_usage = original.state.summary();
+            let record = original.state.creation;
             super::provenance_service::require_identity(&record, &snapshot)?;
             let agent = snapshot
                 .lineage
