@@ -439,11 +439,20 @@ async fn agent_reconciliation_continuation_revisits_prefix_after_repeated_stalls
     let budget = BackgroundBudget::with_concurrency(1);
     let mut sweep = ConnectionSweep::default();
     let work = sliced_work(budget.clone(), Duration::from_secs(1));
-    assert!(work
-        .run_resumable(|| connections.reconcile_slice_in(&scope, SystemTime::now(), &mut sweep))
-        .await
-        .is_err());
+    let deadline = Err(layer2_core::sandbox::store::SandboxStoreError::Unavailable(
+        "agent_reconciliation_test background deadline exceeded".into(),
+    ));
+    assert_eq!(
+        work.run_resumable(|| connections.reconcile_slice_in(
+            &scope,
+            SystemTime::now(),
+            &mut sweep
+        ))
+        .await,
+        deadline
+    );
     assert_eq!(first_probe.visits.load(Ordering::Relaxed), 1);
+    assert_eq!(blocked_probe.visits.load(Ordering::Relaxed), 1);
     let inserted = retained_connection_agent(&fixture, "000_inserted", AgentStatus::Ready).await;
 
     // Reconciliation backoff can exceed the member lease. Keep the normal
@@ -459,10 +468,18 @@ async fn agent_reconciliation_continuation_revisits_prefix_after_repeated_stalls
         let started = tokio::time::Instant::now();
         let next = work.next_run_at();
         assert!(started < next, "a stalled admission must retain backoff");
-        tokio::select! {
-            result = work.run_resumable(|| connections.reconcile_slice_in(&scope, SystemTime::now(), &mut sweep)) => assert!(result.is_err()),
+        let result = tokio::select! {
+            result = work.run_resumable(|| connections.reconcile_slice_in(&scope, SystemTime::now(), &mut sweep)) => result,
             () = &mut heartbeat => unreachable!(),
-        }
+        };
+        let (pages, candidates) = sweep.visited();
+        eprintln!(
+            "RECONCILIATION_STALL attempt={expected} elapsed_ms={} pages={pages} candidates={candidates} prefix_visits={} blocked_visits={}",
+            next.elapsed().as_millis(),
+            first_probe.visits.load(Ordering::Relaxed),
+            blocked_probe.visits.load(Ordering::Relaxed)
+        );
+        assert_eq!(result, deadline);
         assert!(tokio::time::Instant::now() >= next);
         assert_eq!(
             first_probe.visits.load(Ordering::Relaxed),
