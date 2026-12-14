@@ -16,6 +16,16 @@ use tokio::{
 };
 
 const MAX_REQUEST_HEADERS: usize = 16 * 1024;
+const DISCOVERY: &str = "/apis/extensions.agents.x-k8s.io/v1beta1";
+const TEMPLATES: &str =
+    "/apis/extensions.agents.x-k8s.io/v1beta1/namespaces/fixture/sandboxtemplates";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Stage {
+    Waiting,
+    Discovery,
+    Template,
+}
 
 pub(in crate::startup::recovery) fn provider_response(path: &str) -> serde_json::Value {
     use serde_json::json;
@@ -35,7 +45,7 @@ pub(in crate::startup::recovery) fn provider_response(path: &str) -> serde_json:
             })
         }
         "/apis/agents.x-k8s.io/v1beta1" => vec![resource("sandboxes", "Sandbox")],
-        "/apis/extensions.agents.x-k8s.io/v1beta1" => vec![
+        DISCOVERY => vec![
             resource("sandboxclaims", "SandboxClaim"),
             resource("sandboxwarmpools", "SandboxWarmPool"),
             resource("sandboxtemplates", "SandboxTemplate"),
@@ -55,7 +65,7 @@ pub(in crate::startup::recovery) fn provider_response(path: &str) -> serde_json:
 pub(super) async fn serve(
     listener: TcpListener,
     held: watch::Receiver<bool>,
-    observed: watch::Sender<u32>,
+    observed: watch::Sender<Stage>,
     db: Database,
 ) -> io::Result<()> {
     let first_flushed = Arc::new(AtomicBool::new(false));
@@ -76,7 +86,7 @@ pub(super) async fn serve(
 async fn handle(
     stream: TcpStream,
     mut held: watch::Receiver<bool>,
-    observed: watch::Sender<u32>,
+    observed: watch::Sender<Stage>,
     db: Database,
     first_flushed: Arc<AtomicBool>,
 ) -> io::Result<()> {
@@ -98,10 +108,23 @@ async fn handle(
         }
     }
     let mut request = request_line.split_ascii_whitespace();
-    let path = match (request.next(), request.next()) {
-        (Some("GET"), Some(path)) if path.starts_with("/apis/") || path == "/version" => {
-            path.split('?').next().unwrap()
+    let method = request.next();
+    let path = request
+        .next()
+        .and_then(|p| p.split('?').next())
+        .unwrap_or_default();
+    match (method, path) {
+        (Some("POST"), TEMPLATES) => {
+            // No template publication can settle while readiness is sampled.
+            observed.send_replace(Stage::Template);
+            return std::future::pending().await;
         }
+        (Some("GET"), path) if path.ends_with("/sandboxes") || path.ends_with("/sandboxclaims") => {
+            return Err(io::Error::other(
+                "unexpected fleet inventory during native recovery",
+            ));
+        }
+        (Some("GET"), path) if path.starts_with("/apis/") || path == "/version" => {}
         _ => {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -109,9 +132,8 @@ async fn handle(
             ))
         }
     };
-    let watched = path.ends_with("/sandboxes");
-    if watched {
-        observed.send_modify(|count| *count += 1);
+    if path == DISCOVERY {
+        observed.send_replace(Stage::Discovery);
         held.wait_for(|released| *released).await.map_err(|_| {
             io::Error::new(
                 io::ErrorKind::BrokenPipe,
@@ -129,7 +151,7 @@ async fn handle(
     stream.write_all(response.as_bytes()).await?;
     stream.write_all(&body).await?;
     stream.flush().await?;
-    if watched && !first_flushed.swap(true, Ordering::AcqRel) {
+    if path == DISCOVERY && !first_flushed.swap(true, Ordering::AcqRel) {
         profile::mark_inventory(&db, true)
             .await
             .map_err(|error| io::Error::other(error.to_string()))?;

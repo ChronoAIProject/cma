@@ -127,7 +127,7 @@ pub(super) mod mongo {
         assert_eq!(before.get("record"), canonical.get("record"));
         fixture.db.run_command(doc! {"profile":2}).await.unwrap();
         let (release, held) = watch::channel(false);
-        let (inventory_seen, mut observed) = watch::channel(0_u32);
+        let (inventory_seen, mut observed) = watch::channel(inventory_stub::Stage::Waiting);
         let inventory = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let inventory_addr = inventory.local_addr().unwrap();
         let mut authority_log = profile::AuthorityLog::enable(&fixture.db).await;
@@ -144,17 +144,52 @@ pub(super) mod mongo {
         let mut process =
             fixture.launch_readiness_sample(&bind, &inventory_addr.to_string(), "isolated");
         let http = http();
+        // Provider discovery gates membership. Warm Pool v2 does not inventory
+        // the Sandbox fleet, and its template publisher runs after admission.
+        timeout(
+            Duration::from_secs(35),
+            observed.wait_for(|stage| *stage == inventory_stub::Stage::Discovery),
+        )
+        .await
+        .expect("runtime discovery must begin")
+        .expect("runtime discovery listener stopped");
+        StartupBindingCheckpoint::assert_empty(&fixture.db).await;
+        authority_log.check_control(&fixture.db, &fixture.uri).await;
+        profile::mark_inventory(&fixture.db, false).await.unwrap();
+        let releasing = Instant::now();
+        release.send_replace(true);
+        // The first scoped page can complete before the first HTTP poll.
+        // Read Mongo's bounded command log while the workers are starting.
+        let authority = tokio::spawn(async move {
+            let observed = timeout(Duration::from_secs(10), async {
+                while !authority_log.saw_released_page().await? {
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+                Ok::<Duration, &'static str>(releasing.elapsed())
+            })
+            .await;
+            authority_log.restore().await;
+            observed
+                .expect("reconciliation reads authority after provider discovery")
+                .expect("reconciliation authority ordering")
+        });
         let first = until_ready(&http, &origin, "/readyz", &mut process, started).await;
         println!("readyz_gate_sample elapsed_us={}", first.as_micros());
         let first_response = profile::clock(&fixture.db).await;
         let ready = until_ready(&http, &origin, "/ready", &mut process, started).await;
         profile::assert_no_startup_ddl(&fixture.db, launched, first_response).await;
         profile::assert_no_historical_scan(&fixture.db, launched, first_response).await;
-        let reconciliation_started = observed.wait_for(|count| *count > 0);
-        timeout(Duration::from_secs(35), reconciliation_started)
+        let template_pending = observed.wait_for(|stage| *stage == inventory_stub::Stage::Template);
+        if timeout(Duration::from_secs(35), template_pending)
             .await
-            .expect("supervised initialization must call inventory")
-            .unwrap();
+            .expect("warm pool template publication must start")
+            .is_err()
+        {
+            panic!(
+                "provider stopped before template publication: {:?}",
+                surface.await
+            );
+        }
         for path in ["/readyz", "/ready"] {
             let response = http.get(format!("{origin}{path}")).send().await.unwrap();
             assert_eq!(response.status(), StatusCode::OK);
@@ -176,24 +211,10 @@ pub(super) mod mongo {
             Some(before),
             "reading readiness cannot advance any resource fence",
         );
-        authority_log.check_control(&fixture.db, &fixture.uri).await;
         let checkpoint =
             StartupBindingCheckpoint::capture(&fixture.db, &origin, INITIAL_PLACEMENT_REVISION)
                 .await;
-        profile::mark_inventory(&fixture.db, false).await.unwrap();
-        let releasing = Instant::now();
-        release.send_replace(true);
-        let authority = timeout(Duration::from_secs(10), async {
-            while !authority_log.saw_released_page().await? {
-                tokio::time::sleep(Duration::from_millis(25)).await;
-            }
-            Ok::<Duration, &'static str>(releasing.elapsed())
-        })
-        .await;
-        authority_log.restore().await;
-        let elapsed = authority
-            .expect("reconciliation reads authority after inventory is released")
-            .expect("reconciliation authority ordering");
+        let elapsed = authority.await.expect("authority log observer");
         timeout_at(
             Clock::from_std(releasing) + Duration::from_secs(30),
             async {
