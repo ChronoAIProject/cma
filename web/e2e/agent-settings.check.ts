@@ -253,7 +253,7 @@ test('LOCAL composer and Details use model and skill catalogs in responsive cont
   await page.route('**/api/agent-manager/v1/agents/agt_contract/settings', (route) => {
     if (route.request().method() === 'PATCH')
       Object.assign(settings, route.request().postDataJSON());
-    return route.fulfill({ json: settings });
+    return route.fulfill({ json: { ...settings, pending: false } });
   });
   await page.route('**/api/v1/agents/agt_contract/models', (route) =>
     route.fulfill({
