@@ -270,8 +270,14 @@ impl AuthState {
         &self,
         headers: &HeaderMap,
     ) -> Result<Option<RequestAuth>, StoreError> {
-        self.resolve_request_with_proxy_inventory(headers, false, None, false, false)
-            .await
+        self.resolve_request_with_proxy_inventory(
+            headers,
+            false,
+            None,
+            false,
+            bearer_authorization::BearerUse::Request,
+        )
+        .await
     }
 
     async fn resolve_request_with_proxy_inventory(
@@ -280,7 +286,7 @@ impl AuthState {
         personal_inventory: bool,
         browser_proof: Option<&mut Option<relay::BrowserRelayProof>>,
         read_only: bool,
-        need_profile: bool,
+        bearer_use: bearer_authorization::BearerUse,
     ) -> Result<Option<RequestAuth>, StoreError> {
         if self.rejects_unverified_proxy_headers(headers) {
             return Ok(None);
@@ -339,14 +345,7 @@ impl AuthState {
                 let Some(token) = bearer else {
                     return Ok(None);
                 };
-                let usage = if need_profile {
-                    bearer_authorization::BearerUse::Profile
-                } else if personal_inventory {
-                    bearer_authorization::BearerUse::Inventory
-                } else {
-                    bearer_authorization::BearerUse::Request
-                };
-                identity::request_for_bearer_use(self, token, usage).await
+                identity::request_for_bearer_use(self, token, bearer_use).await
             }
         }
     }

@@ -11,7 +11,7 @@ use axum::{
 };
 use layer1_public::{AuthenticatedSubject, DelegatedCredential};
 
-use super::AuthState;
+use super::{bearer_authorization::BearerUse, AuthState};
 use layer2_core::dependency_diagnostics::{
     self as diagnostics, Dependency, Failure, Operation, Reason,
 };
@@ -149,14 +149,21 @@ async fn attach_subject_inner(
                 .is_some(),
             _ => false,
         });
-    let need_profile = request.uri().path() == "/auth/session";
+    // Pace ordinary reads independently of the proxy's personal inventory grant.
+    let bearer_use = if request.uri().path() == "/auth/session" {
+        BearerUse::Profile
+    } else if matches!(request.method().as_str(), "GET" | "HEAD") && !lookup {
+        BearerUse::Read
+    } else {
+        BearerUse::Request
+    };
     // Keep the resolver's state out of each diagnostic scope's future.
     let resolution = Box::pin(auth.resolve_request_with_proxy_inventory(
         request.headers(),
         personal_inventory,
         (capture_relay || lookup || browser_command).then_some(&mut browser_proof),
         lookup,
-        need_profile,
+        bearer_use,
     ));
     let ((resolved, failure), retry_after) = super::identity_throttle::capture(
         layer2_core::diagnostic_context::DiagnosticContext::current()

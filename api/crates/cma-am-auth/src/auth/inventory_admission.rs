@@ -1,4 +1,4 @@
-//! Bound and spread distinct bearer verifications from concurrent personal inventory reads.
+//! Bound and spread distinct bearer verifications from concurrent reads.
 use std::{
     sync::atomic::{AtomicU32, Ordering},
     time::Duration,
@@ -14,7 +14,7 @@ const START_MS: u64 = 750;
 const END_MS: u64 = 2500;
 pub(super) const MAX_DELAY: Duration = Duration::from_millis(END_MS);
 const IMMEDIATE: usize = 8;
-// List leaders include both paced callers and the batch doing live checks.
+// Read leaders include both paced callers and the batch doing live checks.
 pub(super) const MAX_INVENTORY: usize = 2 * MAX_VERIFICATIONS;
 
 pub(super) struct InventoryAdmission {

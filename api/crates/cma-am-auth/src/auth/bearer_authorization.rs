@@ -19,7 +19,7 @@ const MAX_VERIFICATION_FLIGHTS: usize = 256;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum BearerUse {
     Request,
-    Inventory,
+    Read,
     Profile,
 }
 
@@ -27,7 +27,7 @@ impl BearerUse {
     fn key(self, credential: &str) -> SecretDigest {
         let domain = match self {
             Self::Profile => "independent-bearer-profile-verification",
-            Self::Inventory | Self::Request => "independent-bearer-verification",
+            Self::Read | Self::Request => "independent-bearer-verification",
         };
         SecretDigest::identify(domain, credential)
     }
@@ -196,12 +196,13 @@ async fn verify_optional_metadata(
     let flight = auth.bearer_verifications.acquire(&key);
     #[cfg(test)]
     let flight = auth.bearer_verifications.acquire(&key).await;
-    if usage != BearerUse::Inventory {
-        // A control sharing the bearer can start a queued list leader immediately.
+    let paced = usage != BearerUse::Request;
+    if !paced {
+        // A control sharing the bearer can start a queued read immediately.
         flight.expedited.notify_one();
     }
-    // Queuing inventory must preserve the budget for a fresh provider verification.
-    let caller_budget = if usage == BearerUse::Inventory {
+    // Queuing reads must preserve the budget for a fresh provider verification.
+    let caller_budget = if paced {
         timeout + super::inventory_admission::MAX_DELAY
     } else {
         timeout
@@ -211,7 +212,7 @@ async fn verify_optional_metadata(
         caller_budget,
         flight.result.get_or_init(|| async {
             led.store(true, std::sync::atomic::Ordering::Relaxed);
-            let _inventory_permit = if usage == BearerUse::Inventory {
+            let _inventory_permit = if paced {
                 Some(auth.inventory_admission.admit(&flight.expedited).await?)
             } else {
                 None

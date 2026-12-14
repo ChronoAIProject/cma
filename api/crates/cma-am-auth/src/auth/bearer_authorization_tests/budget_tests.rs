@@ -14,7 +14,17 @@ async fn cold_discovery_is_shared_across_one_hundred_independently_verified_subj
                 format!("Bearer fixture-{i}").parse().unwrap(),
             );
             let request = auth
-                .resolve_request_with_proxy_inventory(&headers, false, None, false, i % 2 == 0)
+                .resolve_request_with_proxy_inventory(
+                    &headers,
+                    false,
+                    None,
+                    false,
+                    if i % 2 == 0 {
+                        BearerUse::Profile
+                    } else {
+                        BearerUse::Read
+                    },
+                )
                 .await
                 .unwrap()
                 .unwrap();

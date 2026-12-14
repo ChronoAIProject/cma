@@ -1,6 +1,63 @@
 use super::*;
 use crate::auth::RequestAuth;
 
+#[tokio::test]
+async fn browser_reads_join_one_paced_batch_while_control_expedites_its_bearer() {
+    use axum::{body::Body, http::Request, middleware::from_fn_with_state};
+    use tower::ServiceExt;
+
+    let f = Fixture::new().await;
+    let gate = f.block().await;
+    let app = Router::new()
+        .fallback(|| async { StatusCode::OK })
+        .layer(from_fn_with_state(
+            f.auth.clone(),
+            crate::auth::middleware::attach_subject,
+        ));
+    let send = |method: &str, path: &str, index: usize| {
+        let req = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("authorization", format!("Bearer paced-{index}"))
+            .body(Body::empty())
+            .unwrap();
+        tokio::spawn(app.clone().oneshot(req))
+    };
+    let mut requests: Vec<_> = (0..8).map(|i| send("GET", "/api/v1/agents", i)).collect();
+    f.arrived(8).await;
+    for (method, path) in [
+        ("GET", "/api/v1/account/quota"),
+        ("HEAD", "/api/v1/account/quota"),
+        ("GET", "/api/v1/usage"),
+        ("GET", "/api/v2/ui/transport"),
+        ("GET", "/api/v2/ui/task-experience"),
+        ("GET", "/api/v1/defaults"),
+        ("GET", "/api/v1/agents/provenance"),
+        ("GET", "/auth/session"),
+    ] {
+        requests.push(send(method, path, requests.len()));
+    }
+    let arrivals = &f.control.arrivals;
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), arrivals.acquire())
+            .await
+            .is_err(),
+        "ordinary reads must not bypass the initial batch"
+    );
+    requests.push(send("POST", "/api/v1/agents/agent/stop", 8));
+    tokio::time::timeout(Duration::from_millis(200), arrivals.acquire())
+        .await
+        .expect("stop must expedite a queued read")
+        .unwrap()
+        .forget();
+    gate.release.add_permits(requests.len());
+    for request in requests {
+        assert_eq!(request.await.unwrap().unwrap().status(), StatusCode::OK);
+    }
+    assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 16);
+    assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 1);
+}
+
 fn request(
     f: &Fixture,
     token: &str,
@@ -10,7 +67,12 @@ fn request(
     let mut headers = HeaderMap::new();
     headers.insert("authorization", format!("Bearer {token}").parse().unwrap());
     tokio::spawn(async move {
-        auth.resolve_request_with_proxy_inventory(&headers, inventory, None, false, false)
+        let usage = if inventory {
+            BearerUse::Read
+        } else {
+            BearerUse::Request
+        };
+        auth.resolve_request_with_proxy_inventory(&headers, inventory, None, false, usage)
             .await
     })
 }
@@ -118,7 +180,7 @@ async fn inventory_admission_leaves_the_live_verification_budget_intact() {
             None,
             token,
             Duration::from_millis(300),
-            BearerUse::Inventory,
+            BearerUse::Read,
         )
         .await
     });
