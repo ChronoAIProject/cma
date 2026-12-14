@@ -1,4 +1,5 @@
-import { screen, within } from '@testing-library/react';
+import { ToastRegion } from '../ui/ToastRegion';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { navigationFixture } from '../test/hierarchy';
@@ -290,10 +291,11 @@ describe('Sandbox navigation tree', () => {
     const onAction = vi.fn();
     const onViewDeletion = vi.fn();
     renderTree({ items: navigationFixture('retiring'), onAction, onViewDeletion });
+    render(<ToastRegion />);
     await user.click(screen.getByText('Cleaning up 1 sandbox'));
-    await user.click(screen.getByRole('button', { name: 'Copy identifier for Atlas' }));
+    await user.click(screen.getByRole('button', { name: 'Copy support reference for Atlas' }));
     expect(write).toHaveBeenCalledExactlyOnceWith('sbx_1');
-    expect(screen.getByRole('status')).toHaveTextContent('Identifier copied.');
+    expect(screen.getByRole('status')).toHaveTextContent('Support reference copied.');
     expect(onAction).not.toHaveBeenCalled();
     expect(onViewDeletion).not.toHaveBeenCalled();
     write.mockRestore();

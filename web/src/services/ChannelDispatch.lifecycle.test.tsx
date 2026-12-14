@@ -9,8 +9,10 @@ import type { Channel } from './channelTypes';
 
 const captured = vi.hoisted(() => new Map<string, () => void>());
 vi.mock('../ui/Button', async (importOriginal) => {
-  const { Button } = await importOriginal<typeof import('../ui/Button')>();
+  const actual = await importOriginal<typeof import('../ui/Button')>();
+  const { Button } = actual;
   return {
+    ...actual,
     Button: (props: ComponentProps<typeof Button>) => {
       if (typeof props.children === 'string' && props.onClick && !captured.has(props.children))
         captured.set(props.children, () => props.onClick!({} as never));

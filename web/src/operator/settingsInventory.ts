@@ -1,6 +1,11 @@
 import type { PlatformSettings } from '@cma/client';
 import { cloudAmounts, ownerAmounts, platformAmounts, spendBudget } from './spendBudget';
-import { scalarDefinitions, scalarDisplay } from './scalarSettings';
+import {
+  scalarDefinitions,
+  scalarDisplay,
+  supportsSetting,
+  type StartupLimits,
+} from './scalarSettings';
 import { storedSetting } from './settingsSections';
 
 type Value = string | number;
@@ -27,7 +32,10 @@ function amounts<K extends string>(
   return (Object.keys(labels) as K[]).map((key) => [labels[key], values[key]]);
 }
 
-export function settingsInventory(settings: PlatformSettings): readonly Setting[] {
+export function settingsInventory(
+  settings: PlatformSettings,
+  defaults?: StartupLimits,
+): readonly Setting[] {
   const budget = spendBudget(settings.model_budget);
   const platform = budget?.platform;
   const cloud = platform?.cloud;
@@ -127,12 +135,14 @@ export function settingsInventory(settings: PlatformSettings): readonly Setting[
       description: 'Pinned Agent Profile for historical default-based workflows.',
       readOnly: historical,
     },
-    ...scalarDefinitions.map((definition) => ({
-      id: definition.id,
-      title: definition.label,
-      description: definition.description,
-      value: scalarDisplay(settings, definition),
-    })),
+    ...scalarDefinitions
+      .filter((field) => supportsSetting(field.id, settings))
+      .map((definition) => ({
+        id: definition.id,
+        title: definition.label,
+        description: definition.description,
+        value: scalarDisplay(settings, definition, defaults),
+      })),
     {
       ...storedSetting('marketplace'),
       value: state(settings.marketplace.enabled),

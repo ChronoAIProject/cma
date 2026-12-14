@@ -7,6 +7,7 @@ import { subscribeToPageFocus } from '../data/pageFocus';
 import { useQuerySession } from '../data/queryIdentity';
 import { isTransientReadCancellation, useTransientRead } from '../data/transientRead';
 import { pendingFeedback, retainFeedback } from './feedbackRecovery';
+import type { ConversationState } from './model';
 import { useFeedbackReasons, type FeedbackReasonControls } from './useFeedbackReasons';
 
 function feedbackError(cause: unknown, fallback: string) {
@@ -31,6 +32,15 @@ export interface MessageFeedbackControls {
   readonly error?: string;
   readonly reload: () => void;
   readonly setVote: (messageId: string, vote: MessageVote) => void;
+}
+
+/** A conversation notification may carry a vote from another window. */
+export function feedbackRevision({ messages, conversationOpenedSequence }: ConversationState) {
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index];
+    if (message?.finalAnswer && message.sequence !== undefined)
+      return Math.max(message.sequence, conversationOpenedSequence ?? 0);
+  }
 }
 
 /** Feedback is separate owner data; it never submits or steers a conversation. */
@@ -84,7 +94,7 @@ export function useMessageFeedback(
   useLayoutEffect(() => {
     const previous = lastConversation.current;
     lastConversation.current = { scope, cursor };
-    // Durable progress can invalidate the vote snapshot without replacing the
+    // A new answer or an external vote invalidates the snapshot without replacing the
     // Agent or viewer that owns a pending write.
     if (previous.scope === scope && previous.cursor !== cursor) refresh.current?.invalidate();
   }, [scope, cursor]);

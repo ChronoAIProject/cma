@@ -458,7 +458,7 @@ for (const width of [1440, 390]) {
     });
     await recover.focus();
     await recover.press('Enter');
-    await expect(page.getByRole('alert')).toContainText('could not be saved');
+    await expect(page.getByRole('main').getByRole('alert')).toContainText('could not be saved');
     await expect(recover).toBeFocused();
     await expect(page.getByLabel('Subject', { exact: true })).toHaveValue('  草稿 [subject]  ');
     expect(

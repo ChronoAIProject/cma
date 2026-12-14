@@ -41,6 +41,7 @@ const environment = {
   workers,
   root: process.cwd(),
   revision: process.env.GITHUB_SHA,
+  responseCompatEnabled: Boolean(process.env.CMA_RESPONSE_COMPAT_URL),
 };
 console.log(
   `Node ${environment.node}, ${environment.arch}, ${environment.cpus} CPUs, ${parallelism} available, ${workers} workers`,
@@ -73,6 +74,7 @@ if (mode === 'shard') {
   );
 } else {
   // Discover files without collecting test bodies or executing the correctness suite twice.
+  writeFileSync(join(report, 'coverage-selection.json'), JSON.stringify(criticalTests));
   const discovery = vitest(['list', '--filesOnly', `--json=${join(report, 'discovery.json')}`]);
   process.exitCode =
     discovery ||

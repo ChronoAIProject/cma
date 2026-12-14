@@ -28,7 +28,7 @@ const baseline = process.env.CMA_COMPLETION_BASELINE === '1';
 
 for (const transport of ['agui', 'responses'] as const) {
   for (const width of [1440, 390]) {
-    test(`LOCAL ${transport} confirmed duration and persistent composer at ${width}px`, async ({
+    test(`LOCAL ${transport} confirmed turn outcome and persistent composer at ${width}px`, async ({
       page,
       baseURL,
     }) => {
@@ -130,6 +130,9 @@ for (const transport of ['agui', 'responses'] as const) {
           width === 390 ? 'dark' : 'light',
         );
         const field = page.getByRole('textbox', { name: 'Message', exact: true });
+        const completion = page
+          .locator('.agent-surface__conversation')
+          .getByText('Turn completed.', { exact: true });
         await expect(field).toBeEnabled();
         await expect.poll(() => connections).toBeGreaterThan(0);
         await field.fill('Keep my draft and attachment while settings and header change.');
@@ -145,12 +148,13 @@ for (const transport of ['agui', 'responses'] as const) {
           fullPage: true,
         });
         if (baseline) return;
-        const summary = page.getByRole('button', { name: /^Agent settings:/ });
-        await expect(summary).toHaveAttribute('aria-expanded', 'false');
+        const chip = page.getByRole('button', { name: /^Model and reasoning effort:/ });
+        const dialog = page.getByRole('dialog', { name: 'Model and reasoning effort' });
+        await expect(chip).toHaveAttribute('aria-expanded', 'false');
         const original = await field.elementHandle();
-        await summary.focus();
+        await chip.focus();
         await page.keyboard.press('Enter');
-        await expect(page.getByRole('region', { name: 'Agent settings' })).toBeVisible();
+        await expect(dialog.getByRole('radiogroup', { name: 'Model' })).toBeVisible();
         await expect(
           page.getByRole('button', { name: 'Permission mode', exact: true }),
         ).toBeVisible();
@@ -158,13 +162,14 @@ for (const transport of ['agui', 'responses'] as const) {
           path: `${directory}/${transport}-settings-${width}.png`,
           fullPage: true,
         });
-        await summary.press('Space');
-        await expect(summary).toHaveAttribute('aria-expanded', 'false');
+        await page.keyboard.press('Escape');
+        await expect(dialog).toHaveCount(0);
+        await expect(chip).toHaveAttribute('aria-expanded', 'false');
         expect(await field.evaluate((element, previous) => element === previous, original)).toBe(
           true,
         );
         await expect(page.getByText('notes.txt', { exact: true })).toBeVisible();
-        await expect(page.getByText(/Done in/)).toHaveCount(0);
+        await expect(completion).toHaveCount(0);
         terminal = true;
         if (transport === 'agui') stream!.write(proof.completed.tail);
         else
@@ -172,7 +177,7 @@ for (const transport of ['agui', 'responses'] as const) {
             stream!.write(
               `event: cma.agent.event\nid: ${item.cursor}\ndata: ${JSON.stringify({ ...item, agent_id: 'agt_contract', incarnation: proof.completed.responses.incarnation })}\n\n`,
             );
-        await expect(page.locator('header').getByRole('status')).toHaveText('Done in 4m');
+        await expect(completion).toHaveCount(1);
         expect(await field.evaluate((element, previous) => element === previous, original)).toBe(
           true,
         );
@@ -181,7 +186,7 @@ for (const transport of ['agui', 'responses'] as const) {
         );
         await expect(page.getByText('notes.txt', { exact: true })).toBeVisible();
         await field.fill('Long draft line\n'.repeat(70));
-        await summary.click();
+        await chip.click();
         await expect(
           page.getByRole('button', { name: 'Send message', exact: true }),
         ).toBeInViewport();
@@ -189,7 +194,7 @@ for (const transport of ['agui', 'responses'] as const) {
           true,
         );
         if (width === 390) {
-          expect((await summary.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+          expect((await chip.boundingBox())!.height).toBeGreaterThanOrEqual(44);
           expect(
             (await page
               .getByRole('button', { name: 'Permission mode', exact: true })
@@ -201,11 +206,11 @@ for (const transport of ['agui', 'responses'] as const) {
           fullPage: true,
         });
         await page.reload();
-        await expect(page.locator('header').getByRole('status')).toHaveText('Done in 4m');
+        await expect(completion).toHaveCount(1);
         outcome = 'interrupted';
         await page.reload();
         await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible();
-        await expect(page.getByText(/Done in/)).toHaveCount(0);
+        await expect(completion).toHaveCount(0);
         expect((v2?.boundary ?? boundary).errors).toEqual([]);
         expect((v2?.boundary ?? boundary).unexpected).toEqual([]);
       } finally {

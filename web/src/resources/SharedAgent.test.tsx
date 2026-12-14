@@ -68,6 +68,7 @@ it('opens a narrow shared deep link without private ancestry, runtime or persona
   expect(screen.getByRole('note')).toHaveTextContent('Shared by Alex Chen');
   expect(screen.getByRole('note')).toHaveTextContent('View-only access');
   expect(screen.queryByRole('button', { name: 'Permission mode' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /^Model and reasoning effort:/ })).toBeNull();
   for (const read of [
     test.readAgent,
     test.readWorkspace,
@@ -96,21 +97,22 @@ it('allows a writable shared Agent to change settings and checks current access 
   });
   test.show();
   const user = userEvent.setup();
-  await user.click(await screen.findByRole('button', { name: /^Agent settings:/ }));
+  const permission = await screen.findByRole('button', { name: 'Permission mode' });
   expect(screen.getByRole('note')).toHaveTextContent('View and write access');
-  await user.click(screen.getByRole('button', { name: 'Permission mode' }));
+  await user.click(permission);
   await user.click(screen.getByRole('menuitemradio', { name: 'Guarded' }));
   await user.click(screen.getByRole('button', { name: 'Apply settings' }));
   await screen.findByText('Settings applied to this Agent.');
   expect(update).toHaveBeenCalledOnce();
   expect(update.mock.calls[0]?.[1]).toMatchObject({ permission_mode: 'guarded' });
-  await user.click(screen.getByRole('button', { name: 'Permission mode' }));
+  await user.click(permission);
   await user.click(screen.getByRole('menuitemradio', { name: 'Autonomous' }));
   test.state.capabilities = ['view_details', 'view_history'];
   await user.click(screen.getByRole('button', { name: 'Apply settings' }));
   await screen.findByText(/Your current access does not allow interaction/);
   expect(update).toHaveBeenCalledOnce();
   expect(screen.queryByRole('button', { name: 'Permission mode' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /^Model and reasoning effort:/ })).toBeNull();
 });
 
 it('allows current admin interaction through the public SDK and removes it on downgrade', async () => {
@@ -118,6 +120,11 @@ it('allows current admin interaction through the public SDK and removes it on do
   test.show();
   const user = userEvent.setup();
   const composer = await screen.findByRole('textbox', { name: 'Message' });
+  const form = within(screen.getByRole('form', { name: 'Message Agent' }));
+  expect(form.getByRole('button', { name: 'Context usage' })).toBeVisible();
+  expect(form.getByRole('button', { name: 'Turn token usage' })).toBeVisible();
+  expect(form.queryByRole('button', { name: /^Model and reasoning effort:/ })).toBeNull();
+  expect(form.queryByRole('button', { name: 'Permission mode' })).toBeNull();
   await user.type(composer, 'Review as the current admin');
   await user.click(screen.getByRole('button', { name: 'Send message' }));
   await waitFor(() =>

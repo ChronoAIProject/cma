@@ -315,6 +315,7 @@ pub(super) fn read_agent(document: &Document) -> Result<Agent, SandboxStoreError
             "agent query fields disagree with its aggregate".into(),
         ));
     }
+    super::agent_log_segments::startup_failure::hydrate_purged_first_message(document, &mut agent);
     Ok(agent)
 }
 

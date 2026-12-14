@@ -1,27 +1,71 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { useState } from 'react';
-import { DeletionNotice, DeletionProgress } from './DeletionNotice';
+import { DeletionProgress } from './DeletionProgress';
+import { useDeletionToast } from './useDeletionNotice';
+import { ToastRegion } from './ui/ToastRegion';
+import { invalidateToasts } from './state/toasts';
 import type { DeletionRequest } from './deletion';
+import { sandboxFixture } from './test/hierarchy';
 
+afterEach(() => invalidateToasts({}));
+
+const sentinel = '02468ace13579bdf02468ace13579bdf';
+const rawError = 'SYNTHETIC_RAW_ERROR: upstream deletion failed';
+const protocolName = 'Preference-Applied';
 const requests: DeletionRequest[] = [
-  { action: { kind: 'delete_sandbox', sandboxId: 'environment' }, key: 'first', accepted: true },
+  { action: { kind: 'delete_sandbox', sandboxId: sentinel }, key: 'first', accepted: true },
   { action: { kind: 'delete_agent', agentId: 'task' }, key: 'second', accepted: false },
   { action: { kind: 'remove_workspace', workspaceId: 'workspace' }, key: 'third', accepted: true },
 ];
+
+it.each([
+  ['safe name', 'Research environment', 'Research environment'],
+  ['ID only', sentinel, 'Sandbox 1'],
+  ['raw error only', rawError, 'Sandbox 1'],
+  ['raw error and ID', `${rawError} ${sentinel}`, 'Sandbox 1'],
+  ['protocol only', protocolName, 'Sandbox 1'],
+])('uses human receipt copy for a %s and retains the exact request', (_, name, label) => {
+  const request = requests[0]!;
+  const sandbox = { ...sandboxFixture('retiring'), id: sentinel, name };
+  const onViewStatus = vi.fn();
+  render(
+    <DeletionProgress
+      requests={[request]}
+      navigation={{ status: 'ready', items: [{ sandbox, workspaces: [] }] }}
+      onClose={vi.fn()}
+      onViewStatus={onViewStatus}
+    />,
+  );
+  const modal = screen.getByRole('dialog', { name: 'Deletion progress' });
+  expect(modal.outerHTML).not.toContain(rawError);
+  expect(modal.outerHTML).not.toContain(sentinel);
+  expect(modal.outerHTML).not.toContain(protocolName);
+  expect(within(modal).getByText(label, { exact: true })).toBeVisible();
+  fireEvent.click(
+    within(modal).getByRole('button', { name: 'View deletion status for Sandbox 1' }),
+  );
+  expect(onViewStatus).toHaveBeenCalledExactlyOnceWith(request);
+});
 
 it('keeps every mixed and unconfirmed request reachable with its original identity', () => {
   const select = vi.fn();
   function Notices({ pending }: { readonly pending: readonly DeletionRequest[] }) {
     const [open, setOpen] = useState(false);
+    useDeletionToast({
+      viewerId: 'owner',
+      authEpoch: 0,
+      authorized: true,
+      requests: pending,
+      isStopped: () => false,
+      eligible: pending.length > 0,
+      disabled: false,
+      onOpen: () => setOpen(true),
+      onDismiss: vi.fn(),
+    });
     return (
       <>
-        <DeletionNotice
-          requests={pending}
-          disabled={false}
-          onViewStatus={() => setOpen(true)}
-          onDismiss={vi.fn()}
-        />
+        <ToastRegion />
         {open && pending.length > 0 ? (
           <DeletionProgress
             requests={pending}
@@ -36,47 +80,52 @@ it('keeps every mixed and unconfirmed request reachable with its original identi
     );
   }
   const view = render(<Notices pending={requests} />);
-  expect(screen.getByRole('status')).toHaveTextContent('3 deletion requests · 1 unconfirmed');
+  expect(screen.getByRole('status')).toHaveTextContent('We couldn’t confirm 1 deletion request');
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   for (const [index, request] of requests.entries()) {
-    fireEvent.click(screen.getByRole('button', { name: 'View status' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Deletion status' }));
     const progress = screen.getByRole('dialog', { name: 'Deletion progress' });
     expect(within(progress).getAllByRole('listitem')).toHaveLength(3);
-    expect(
-      within(progress).getByText(
-        'Sandbox delete request accepted. Open the receipt to check the current cleanup status.',
-      ),
-    ).toBeVisible();
-    expect(within(progress).getByText('Agent delete request is not confirmed.')).toBeVisible();
-    expect(
-      within(progress).getByText(
-        'Workspace delete request accepted. Cleanup continues in the background.',
-      ),
-    ).toBeVisible();
     const row = within(progress).getAllByRole('listitem')[index]!;
-    expect(within(row).getByRole('code')).toHaveTextContent(
-      ['environment', 'task', 'workspace'][index]!,
+    expect(row).toHaveTextContent(
+      request.accepted
+        ? 'Your deletion request was accepted. Select View deletion status to check progress.'
+        : 'We couldn’t confirm the deletion request. Select View deletion status to check what happened.',
     );
+    expect(progress.outerHTML).not.toContain(sentinel);
+    expect(
+      within(row).getByText(`${['Sandbox', 'Agent', 'Workspace'][index]} ${index + 1}`),
+    ).toBeVisible();
     fireEvent.click(within(row).getByRole('button'));
     expect(select).toHaveBeenLastCalledWith(request);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   }
   view.rerender(<Notices pending={requests.slice(1)} />);
-  expect(screen.getByRole('status')).toHaveTextContent('2 deletion requests · 1 unconfirmed');
-  fireEvent.click(screen.getByRole('button', { name: 'View status' }));
+  expect(screen.getByRole('status')).toHaveTextContent('We couldn’t confirm 1 deletion request');
+  fireEvent.click(screen.getByRole('button', { name: 'Deletion status' }));
   view.rerender(<Notices pending={[]} />);
-  expect(screen.queryByRole('region')).not.toBeInTheDocument();
+  expect(screen.queryByRole('list', { name: 'Current notifications' })).not.toBeInTheDocument();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(select).toHaveBeenCalledTimes(3);
 });
 
 it('keeps status unavailable while another action owns the dialog', () => {
   const openStatus = vi.fn();
-  render(
-    <DeletionNotice requests={requests} disabled onViewStatus={openStatus} onDismiss={vi.fn()} />,
-  );
-  const open = screen.getByRole('button', { name: 'View status' });
-  expect(open).toBeDisabled();
-  fireEvent.click(open);
+  function Notice() {
+    useDeletionToast({
+      viewerId: 'owner',
+      authEpoch: 0,
+      authorized: true,
+      requests,
+      isStopped: () => false,
+      eligible: true,
+      disabled: true,
+      onOpen: openStatus,
+      onDismiss: vi.fn(),
+    });
+    return <ToastRegion />;
+  }
+  render(<Notice />);
+  expect(screen.queryByRole('button', { name: 'Deletion status' })).not.toBeInTheDocument();
   expect(openStatus).not.toHaveBeenCalled();
 });

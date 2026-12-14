@@ -21,6 +21,7 @@ export function sameStopResponse(
   const live = current.conversation.responseBinding;
   return (
     shown?.responseId === live?.responseId &&
+    shown?.commandId === live?.commandId &&
     shown?.turnSequence === live?.turnSequence &&
     (shown === undefined || current.conversation.activeRunId === String(shown.turnSequence))
   );

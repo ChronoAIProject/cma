@@ -1,3 +1,4 @@
+import { ToastRegion } from './ui/ToastRegion';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
@@ -90,6 +91,7 @@ function fixture() {
         </button>
         {actions.overlay}
         {actions.notice}
+        <ToastRegion />
       </>
     );
   }

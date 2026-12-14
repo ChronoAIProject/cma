@@ -14,6 +14,19 @@ pub struct SandboxLifecycleAdmission {
 }
 
 impl SandboxLifecycleAdmission {
+    /// A queued control keeps its durable receipt identity when it takes custody.
+    pub fn uses_command_receipt(sandbox: &Sandbox) -> bool {
+        matches!(
+            sandbox.status,
+            SandboxStatus::Pausing | SandboxStatus::Reviving | SandboxStatus::Failed
+        ) && sandbox.operation_lease().is_some_and(|lease| {
+            matches!(
+                lease.op_kind,
+                MajorOpKind::PauseSandbox | MajorOpKind::ReviveSandbox
+            ) && lease.op_id.starts_with("scmd_")
+        })
+    }
+
     pub fn is_boundary(event: &SandboxEvent) -> bool {
         matches!(
             event.kind,
@@ -25,12 +38,12 @@ impl SandboxLifecycleAdmission {
     }
 
     /// The latest three lifecycle boundaries, newest first, must come from the
-    /// same snapshot as the failed aggregate. Completion invalidates old admissions.
+    /// same snapshot as the executing or failed aggregate. Completion invalidates old admissions.
     pub fn event<'a>(
         sandbox: &Sandbox,
         transitions: &'a [SandboxEvent],
     ) -> Option<&'a SandboxEvent> {
-        if sandbox.status != SandboxStatus::Failed {
+        if sandbox.status != SandboxStatus::Failed && !Self::uses_command_receipt(sandbox) {
             return None;
         }
         let lease = sandbox.operation_lease()?;
@@ -55,7 +68,8 @@ impl SandboxLifecycleAdmission {
             SandboxStatus::Rotating => MajorOpKind::UpdateSandboxImage,
             _ => return None,
         };
-        if lease.op_kind != expected_kind
+        if (sandbox.status != SandboxStatus::Failed && (failed_from.is_some() || sandbox.status != to))
+            || lease.op_kind != expected_kind
             || failed_from.is_some_and(|from| from != to)
             || event.sandbox_id != sandbox.id
             || crate::seconds_from_rfc3339(&event.appended_at).is_none()

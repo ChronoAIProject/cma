@@ -123,6 +123,50 @@ it('preserves legacy custody with input refusal recovery switched off', async ()
   expect(h.session.journal.read()?.state).toBe('pending');
 });
 
+it.each(['rate_limited', 'agent_command_queue_full'])(
+  'retries the original message only on an explicit action after %s',
+  async (code) => {
+    feature.enabled = false;
+    const h = await setup();
+    const onAccepted = vi.fn();
+    h.post.mockResolvedValueOnce(refusal(code)).mockResolvedValueOnce(accepted());
+    h.inputReceipt.mockImplementation(async () => json(null));
+    await expect(h.session.send('draft', onAccepted)).rejects.toThrow();
+    const reopened = await h.open();
+    const deadline = reopened.pending().inputRetryAt!;
+    expect(deadline).toBeGreaterThan(Date.now());
+    expect(await reopened.recover(onAccepted, undefined, true)).toBe(false);
+    expect(h.post).toHaveBeenCalledOnce();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(deadline);
+    try {
+      expect(await reopened.recover(onAccepted)).toBe(false);
+      expect(h.post).toHaveBeenCalledOnce();
+      expect(await reopened.recover(onAccepted, undefined, true)).toBe(true);
+      expect(h.post).toHaveBeenCalledTimes(2);
+      const first = h.post.mock.calls[0]![0];
+      const retry = h.post.mock.calls[1]![0];
+      expect(key(retry)).toBe(key(first));
+      expect(retry?.body).toBe(first?.body);
+      expect(JSON.parse(String(retry?.body))).toEqual({ input: 'draft', stream: true });
+      expect(onAccepted).toHaveBeenCalledOnce();
+    } finally {
+      now.mockRestore();
+    }
+  },
+);
+
+it('checks the receipt even during cooldown and never resends a delivered message', async () => {
+  feature.enabled = false;
+  const h = await setup();
+  h.post.mockResolvedValueOnce(refusal('agent_command_queue_full'));
+  await expect(h.session.send('draft', vi.fn())).rejects.toThrow();
+  h.inputReceipt.mockResolvedValueOnce(json(commandStatus('resp_1', 1, true)));
+  const onAccepted = vi.fn();
+  expect(await h.session.recover(onAccepted, undefined, true)).toBe(true);
+  expect(onAccepted).toHaveBeenCalledOnce();
+  expect(h.post).toHaveBeenCalledOnce();
+});
+
 it.each(['accepted', 'superseded', 'identity'] as const)(
   'does not release custody for a late null after the input became %s',
   async (change) => {

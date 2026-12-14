@@ -1,0 +1,25 @@
+.emptyState {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 16px;
+  overflow-wrap: anywhere;
+}
+
+.emptyStateCopy {
+  display: grid;
+  gap: 8px;
+}
+
+.emptyStateTitle {
+  font: var(--dsw-font-s-14);
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+
+.emptyStateDescription {
+  font: var(--dsw-font-xs-13);
+  color: var(--dsw-alias-label-secondary);
+}
