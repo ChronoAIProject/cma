@@ -21,29 +21,31 @@ const visualViewports = [
 ] as const;
 const themes = ['light', 'dark'] as const;
 
-test('fails on an isolated transport error and permits only the hidden stream abort', () => {
-  const origin = 'http://localhost';
-  const page = new EventEmitter();
-  const activity = recordReadActivity(page as unknown as Page, origin);
-  const request = (path: string, errorText: string) => ({
-    url: () => `${origin}${path}`,
-    method: () => 'GET',
-    failure: () => ({ errorText }),
-  });
-  const stream = request('/api/v2/agents/agt_contract/events', 'net::ERR_ABORTED');
-  page.emit('request', stream);
-  activity.expectCancellation('hidden');
-  page.emit('requestfailed', stream);
-  expect(activity.diagnostics().expectedRequestFailures).toEqual([
-    { category: 'aborted', phase: 'hidden', route: '/api/v2/agents/:agent/events' },
-  ]);
-  activity.assertClean();
+for (const cancellation of ['net::ERR_ABORTED', 'NS_BINDING_ABORTED']) {
+  test(`fails on a transport error and permits the hidden stream abort (${cancellation})`, () => {
+    const origin = 'http://localhost';
+    const page = new EventEmitter();
+    const activity = recordReadActivity(page as unknown as Page, origin);
+    const request = (path: string, errorText: string) => ({
+      url: () => `${origin}${path}`,
+      method: () => 'GET',
+      failure: () => ({ errorText }),
+    });
+    const stream = request('/api/v2/agents/agt_contract/events', cancellation);
+    page.emit('request', stream);
+    activity.expectCancellation('hidden');
+    page.emit('requestfailed', stream);
+    expect(activity.diagnostics().expectedRequestFailures).toEqual([
+      { category: 'aborted', phase: 'hidden', route: '/api/v2/agents/:agent/events' },
+    ]);
+    activity.assertClean();
 
-  const sandbox = request('/api/v1/sandboxes/sbx_route', 'net::ERR_CONNECTION_RESET');
-  page.emit('request', sandbox);
-  page.emit('requestfailed', sandbox);
-  expect(() => activity.assertClean()).toThrow('connection-reset');
-});
+    const sandbox = request('/api/v1/sandboxes/sbx_route', 'net::ERR_CONNECTION_RESET');
+    page.emit('request', sandbox);
+    page.emit('requestfailed', sandbox);
+    expect(() => activity.assertClean()).toThrow('connection-reset');
+  });
+}
 
 test('keeps the visible and hidden idle conversation within the read budget', checkIdleReadBudget);
 

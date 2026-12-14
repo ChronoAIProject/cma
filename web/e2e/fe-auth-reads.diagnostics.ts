@@ -131,7 +131,7 @@ export function recordReadActivity(page: Page, baseURL: string) {
     const observed = requests.get(request);
     const error = request.failure()?.errorText;
     const category =
-      error === 'net::ERR_ABORTED'
+      error === 'net::ERR_ABORTED' || error === 'NS_BINDING_ABORTED'
         ? 'aborted'
         : error === 'net::ERR_CONNECTION_RESET'
           ? 'connection-reset'
