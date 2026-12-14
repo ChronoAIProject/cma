@@ -6,7 +6,21 @@ use layer2_core::{
     sandbox::agent_io::{CommandLedgerError, ScheduledAgentCommand},
     AgentId,
 };
-use mongodb::{bson::doc, options::Hint};
+use mongodb::bson::doc;
+
+pub(in crate::store) fn pending_interrupt_index() -> mongodb::IndexModel {
+    mongodb::IndexModel::builder()
+        .keys(doc! {"queue_deadline": 1, "_id": 1, "agent_id": 1})
+        .options(
+            mongodb::options::IndexOptions::builder()
+                .name("agent_command_pending_interrupt".to_owned())
+                .partial_filter_expression(
+                    doc! {"status":"queued", "record.receipt.envelope.command.type":"interrupt"},
+                )
+                .build(),
+        )
+        .build()
+}
 
 pub(crate) type ControlCursor = (String, String);
 
@@ -23,16 +37,18 @@ impl MongoSandboxStore {
         let now = layer2_core::now_rfc3339();
         let mut filter = doc! {
             "status": "queued", "record.receipt.envelope.command.type": "interrupt",
-            "queue_deadline": {"$gt": &now}, "record.work.dispatch": null,
+            "_id": {"$type": "string"}, "queue_deadline": {"$gt": &now, "$not":{"$type":"array"}},
+            "record.work.dispatch": null,
             "$or": [{"record.work.lease": null}, {"record.work.lease.expires_at": {"$lte": &now}}],
             "$expr": {"$not": [super::reconcile_park::blocks_discovery()]},
         };
-        let index = if let Some(ids) = owners {
-            filter.insert("agent_id", doc! {"$in": ids});
-            "agent_command_queue"
-        } else {
-            "agent_command_work_scan"
-        };
+        // Query type predicates also match array elements. A projected identity
+        // must itself be a string for both owner-scoped and standalone pickup.
+        let mut agent = doc! {"$type":"string", "$not":{"$type":"array"}};
+        if let Some(ids) = owners {
+            agent.insert("$in", ids);
+        }
+        filter.insert("agent_id", agent);
         if let Some((deadline, id)) = after {
             filter.insert(
                 "$and",
@@ -47,7 +63,6 @@ impl MongoSandboxStore {
             .find(filter)
             .sort(doc! {"queue_deadline": 1, "_id": 1})
             .projection(doc! {"_id": 1, "agent_id": 1, "queue_deadline": 1})
-            .hint(Hint::Name(index.into()))
             .limit(i64::from(limit))
             .max_time(crate::worker_supervision::DISCOVERY_DEADLINE)
             .await

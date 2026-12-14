@@ -389,3 +389,4 @@ async fn principal_scoped_command_replay_survives_authority_change_and_reopen() 
     );
     client.database(&name).drop().await.unwrap();
 }
+mod pickup_backlog_tests;

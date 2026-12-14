@@ -26,8 +26,10 @@ impl CommandScheduler {
 impl ScheduledWork {
     // A committed interrupt must still be discoverable while a stale ordinary page is pending
     // or after its post-commit wake was lost. Both reads feed the same bounded execution queue.
-    pub(super) fn poll_controls(&mut self) {
-        let Some(pickup) = &self.pickup else { return };
+    pub(super) async fn poll_controls(&mut self) -> bool {
+        let Some(pickup) = &self.pickup else {
+            return false;
+        };
         if self.in_flight.len() >= self.concurrency
             || self.queued.iter().any(|item| item.interrupt)
             || self
@@ -35,25 +37,28 @@ impl ScheduledWork {
                 .values()
                 .any(|kind| matches!(kind, TaskKind::ControlPickup))
         {
-            return;
+            return true;
         }
         let store = pickup.store.clone();
-        let ownership = pickup.ownership.clone();
+        let owners = match &pickup.ownership {
+            Some(owner) if owner.is_ready() => {
+                let ids: Vec<_> = owner
+                    .owned()
+                    .await
+                    .into_iter()
+                    .filter(|authority| authority.is_current())
+                    .map(|authority| authority.token.agent_id.to_string())
+                    .collect();
+                if ids.is_empty() {
+                    return false;
+                }
+                Some(ids)
+            }
+            Some(_) => return false,
+            None => None,
+        };
         let cursor = pickup.cursor.clone();
         let task = self.tasks.spawn(async move {
-            let owners = match ownership {
-                Some(owner) if owner.is_ready() => Some(
-                    owner
-                        .owned()
-                        .await
-                        .into_iter()
-                        .filter(|authority| authority.is_current())
-                        .map(|authority| authority.token.agent_id.to_string())
-                        .collect(),
-                ),
-                Some(_) => return Ok(TaskOutput::Controls(Vec::new(), None)),
-                None => None,
-            };
             let (items, next) = crate::worker_supervision::discover(
                 None,
                 store.pending_interrupts(owners, cursor, PAGE_SIZE),
@@ -63,6 +68,7 @@ impl ScheduledWork {
             Ok(TaskOutput::Controls(items, next))
         });
         self.kinds.insert(task.id(), TaskKind::ControlPickup);
+        true
     }
 
     pub(super) fn enqueue(&mut self, items: Vec<ScheduledAgentCommand>) {

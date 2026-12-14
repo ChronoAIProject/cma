@@ -538,3 +538,6 @@ async fn independent_pickup_observes_reserved_slot_limit_with_duplicate_discover
     }
     assert_eq!(probe.peak.load(Ordering::SeqCst), 8);
 }
+
+#[path = "scheduler_backlog_tests.rs"]
+mod backlog;

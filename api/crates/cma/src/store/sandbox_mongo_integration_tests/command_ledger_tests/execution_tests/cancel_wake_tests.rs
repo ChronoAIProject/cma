@@ -329,36 +329,132 @@ async fn pending_interrupt_page_respects_owner_claim_deadline_and_cursor() {
         "scope": &id, "key_sha256": &id, "status":status, "queue_deadline":deadline,
         "record":{"receipt":{"envelope":{"command":{"type":kind}}},"work":work}});
     }
+    let mut bad_id = rows[0].clone();
+    bad_id.insert("_id", 42);
+    bad_id.insert("scope", "bad_id");
+    bad_id.insert("agent_order", 42);
+    rows.push(bad_id);
+    let mut bad_agent = rows[0].clone();
+    bad_agent.insert("_id", "cmd_bad_agent");
+    bad_agent.insert("agent_id", 42);
+    bad_agent.insert("scope", "bad_agent");
+    rows.push(bad_agent);
+    let mut array_agent = rows[0].clone();
+    array_agent.insert("_id", "cmd_bad_array");
+    array_agent.insert("agent_id", vec!["owner"]);
+    array_agent.insert("scope", "array_agent");
+    array_agent.insert("agent_order", 43);
+    rows.push(array_agent);
     store.agent_commands.insert_many(rows).await.unwrap();
-    let owner = || Some(vec!["owner".to_owned()]);
-    let (first, next) = store.pending_interrupts(owner(), None, 1).await.unwrap();
-    assert_eq!(first.len(), 1);
-    assert_eq!(first[0].id.as_str(), "cmd_page_0");
-    let (second, next) = store
-        .pending_interrupts(owner(), Some(next.unwrap()), 1)
+    for indexed in [false, true] {
+        if indexed {
+            store
+                .agent_commands
+                .create_index(crate::store::agent_commands::pending_interrupt_index())
+                .await
+                .unwrap();
+        }
+        let owner = || Some(vec!["owner".to_owned()]);
+        let (first, next) = store.pending_interrupts(owner(), None, 1).await.unwrap();
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].id.as_str(), "cmd_page_0");
+        let (second, next) = store
+            .pending_interrupts(owner(), Some(next.unwrap()), 1)
+            .await
+            .unwrap();
+        assert_eq!(second.len(), 1);
+        assert_eq!(second[0].id.as_str(), "cmd_page_1");
+        let (empty, end) = store
+            .pending_interrupts(owner(), Some(next.unwrap()), 1)
+            .await
+            .unwrap();
+        assert!(empty.is_empty() && end.is_none());
+        assert!(store
+            .pending_interrupts(Some(Vec::new()), None, 50)
+            .await
+            .unwrap()
+            .0
+            .is_empty());
+        assert_eq!(
+            store
+                .pending_interrupts(None, None, 50)
+                .await
+                .unwrap()
+                .0
+                .len(),
+            3
+        );
+    }
+    // Leave the malformed rows in place ahead of two full, equal-deadline
+    // pages. The cursor must traverse every valid control exactly once.
+    let src = store
+        .agent_commands
+        .find_one(doc! {"_id":"cmd_page_0"})
+        .await
+        .unwrap()
+        .unwrap();
+    store
+        .agent_commands
+        .delete_many(doc! {"_id":{"$type":"string","$regex":"^cmd_page_"}})
         .await
         .unwrap();
-    assert_eq!(second.len(), 1);
-    assert_eq!(second[0].id.as_str(), "cmd_page_1");
-    let (empty, end) = store
-        .pending_interrupts(owner(), Some(next.unwrap()), 1)
+    let mut rows = Vec::new();
+    for i in 0..100 {
+        let mut row = src.clone();
+        let id = format!("cmd_batch_{i:03}");
+        row.insert("_id", &id);
+        row.insert("scope", &id);
+        row.insert("agent_order", 100 + i);
+        rows.push(row);
+    }
+    store.agent_commands.insert_many(rows).await.unwrap();
+    for scope in [Some(vec!["owner".to_owned()]), None] {
+        let mut cursor = None;
+        for page in 0..2 {
+            let (rows, next) = store
+                .pending_interrupts(scope.clone(), cursor, 50)
+                .await
+                .unwrap();
+            assert_eq!(rows.len(), 50);
+            for (i, row) in rows.iter().enumerate() {
+                assert_eq!(row.id.as_str(), format!("cmd_batch_{:03}", page * 50 + i));
+            }
+            cursor = Some(next.unwrap());
+        }
+        let (empty, end) = store.pending_interrupts(scope, cursor, 50).await.unwrap();
+        assert!(empty.is_empty() && end.is_none());
+    }
+    store
+        .agent_commands
+        .delete_many(doc! {"_id":{"$regex":"^cmd_batch_"}})
         .await
         .unwrap();
-    assert!(empty.is_empty() && end.is_none());
     assert!(store
-        .pending_interrupts(Some(Vec::new()), None, 50)
+        .pending_interrupts(None, None, 50)
         .await
         .unwrap()
         .0
         .is_empty());
-    assert_eq!(
-        store
-            .pending_interrupts(None, None, 50)
-            .await
-            .unwrap()
-            .0
-            .len(),
-        3
-    );
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn backlog_chooses_one_discovery_and_zero_owners_fall_back() {
+    let (client, name) = database("single_control_scan").await;
+    let (store, agent, _, execution, _, _) = composed(&client, &name).await;
+    let (store, owner) = replica(&store, "backlog-member", 2).await;
+    let worker = AgentCommandWorker::new(store.clone(), execution, "worker".into())
+        .unwrap()
+        .with_ownership(Some(owner.clone()));
+    for owned in [false, true] {
+        if owned {
+            owner.acquire(&agent.id).await.unwrap().unwrap();
+        }
+        crate::commands::CommandScheduler::new(worker.clone())
+            .with_control_pickup(store.clone(), Some(owner.clone()))
+            .assert_single_backlog_discovery(owned)
+            .await;
+    }
     client.database(&name).drop().await.unwrap();
 }

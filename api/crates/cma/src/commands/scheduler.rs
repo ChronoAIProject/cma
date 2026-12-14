@@ -164,14 +164,10 @@ impl CommandScheduler {
                                 if let Some(result) = result { work.completed(result); }
                             }
                             _ = ticker.tick() => {
-                                if work.polling || work.discovery_empty || !work.queued.is_empty() || work.cursor.is_some() {
-                                    work.poll_controls();
-                                }
-                                if admitted.is_none() || !work.discovery_empty {
-                                    work.poll();
-                                }
+                                let ordinary_due = admitted.is_none() || !work.discovery_empty;
+                                work.tick(ordinary_due).await;
                             }
-                            _ = idle_discovery.tick(), if admitted.is_some() && work.discovery_empty => work.poll(),
+                            _ = idle_discovery.tick(), if admitted.is_some() && work.discovery_empty && work.can_wake() => work.poll(),
                             agent = async {
                                 if let Some(wake) = &mut turn_terminal {
                                     wake.recv().await.ok()
@@ -189,13 +185,13 @@ impl CommandScheduler {
                             _ = async {
                                 tokio::time::sleep_until(next_cancel_scan).await;
                                 notified(&cancel_wake).await;
-                            }, if cancel_wake.is_some() && work.can_poll() => {
+                            }, if cancel_wake.is_some() && work.can_wake() => {
                                 if !*shutdown.borrow() {
                                     work.poll();
                                     work.next_cancel_scan = Instant::now() + CANCEL_WAKE_SPACING;
                                 }
                             }
-                            _ = notified(&admitted), if admitted.is_some() && work.can_poll() => {
+                            _ = notified(&admitted), if admitted.is_some() && work.can_wake() => {
                                 if !*shutdown.borrow() {
                                     work.poll();
                                 }
@@ -298,6 +294,23 @@ impl ScheduledWork {
             && !self.queued.iter().any(|item| item.interrupt)
     }
 
+    fn can_wake(&self) -> bool {
+        self.can_poll() && (self.pickup.is_none() || self.queued.is_empty())
+    }
+
+    async fn tick(&mut self, ordinary_due: bool) {
+        let backlog = !self.queued.is_empty();
+        if (self.polling || self.discovery_empty || backlog || self.cursor.is_some())
+            && self.poll_controls().await
+            && backlog
+        {
+            return;
+        }
+        if ordinary_due {
+            self.poll();
+        }
+    }
+
     fn poll(&mut self) {
         let now = Instant::now();
         self.not_before.retain(|_, (deadline, _)| *deadline > now);
@@ -346,18 +359,24 @@ impl ScheduledWork {
 
     fn fill_slots(&mut self) {
         while self.in_flight.len() < self.concurrency {
-            // An interrupt in flight already occupies its reserved slot.
-            // Otherwise keep one slot free for it behind slow ordinary work.
-            let next = if self.concurrency > 2
-                && self.in_flight.len() + 1 == self.concurrency
-                && !self
-                    .kinds
-                    .values()
-                    .any(|kind| matches!(kind, TaskKind::Command(item, _) if item.interrupt))
-            {
-                self.queued.iter().position(|item| item.interrupt)
-            } else {
+            // Share available slots between backlogged classes, FIFO within
+            // each class. Keep the last slot for a late first interrupt.
+            let active = self.in_flight.len();
+            let interrupts = self
+                .kinds
+                .values()
+                .filter(|kind| matches!(kind, TaskKind::Command(item, _) if item.interrupt))
+                .count();
+            let prefer_interrupt = interrupts * 2 <= active;
+            let reserved =
+                self.concurrency > 2 && active + 1 == self.concurrency && interrupts == 0;
+            let next = if !reserved && self.queued.len() <= self.concurrency - active {
                 Some(0)
+            } else {
+                self.queued
+                    .iter()
+                    .position(|item| item.interrupt == prefer_interrupt)
+                    .or_else(|| (!reserved).then_some(0))
             };
             let Some(item) = next.and_then(|index| self.queued.remove(index)) else {
                 break;

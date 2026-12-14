@@ -40,6 +40,7 @@ pub(in crate::store) mod worker_apply;
 
 pub(super) use indexes::ensure_indexes;
 pub(super) use lane_records::read as read_command_lane;
+pub(in crate::store) use pickup::pending_interrupt_index;
 #[cfg(test)]
 pub(super) use records::document as command_document;
 pub(super) use records::read as read_command;
