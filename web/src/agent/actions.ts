@@ -150,11 +150,13 @@ export function useAgentActions({
       setActionError(undefined);
       let accepted = false;
       let recoveringInput = false;
+      let submittedMode = mode;
       let legacyKey: string | undefined;
       let retainedInput: InputErrorOwner | undefined;
       try {
         if (session !== undefined) {
           const sendInput = async (text: string, beforeSubmit?: () => void) => {
+            submittedMode = 'send';
             recoveringInput = session.journal.read()?.state === 'pending';
             setInitialSend(recoveringInput ? undefined : 'send');
             const result = await session.send(
@@ -326,12 +328,7 @@ export function useAgentActions({
           !recoveringInput &&
           (error instanceof DraftBindingError ||
             error instanceof interruption.InterruptionNotSubmittedError ||
-            isV2InputRefusal(
-              error,
-              mode === 'steer' && current.conversation.responseBinding === undefined
-                ? 'send'
-                : mode,
-            ))
+            isV2InputRefusal(error, submittedMode))
         )
           onRefused?.(
             answerContext &&

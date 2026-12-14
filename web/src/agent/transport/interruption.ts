@@ -231,9 +231,11 @@ async function send(
   };
   // A conflict can follow a committed pair. Only replay the original request
   // until the server confirms that neither command was admitted.
-  const result = await recovery.retry(async (retry) => {
+  let dispatched = false;
+  const result = await recovery.retry(async () => {
     await authorize();
-    if (retry === 0) beforeFreshSubmit?.();
+    if (!dispatched) beforeFreshSubmit?.();
+    dispatched = true;
     return session.responses.interruptWithInput(
       session.journal.agentId,
       intent.responseId,
