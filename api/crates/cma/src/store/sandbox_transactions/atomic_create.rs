@@ -408,6 +408,8 @@ impl MongoSandboxStore {
     }
 }
 
+#[path = "atomic_create/home_custody.rs"]
+mod home_custody;
 #[path = "atomic_create/progress.rs"]
 mod progress;
 #[path = "atomic_create/receiver.rs"]

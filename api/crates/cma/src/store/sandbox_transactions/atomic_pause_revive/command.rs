@@ -49,10 +49,11 @@ pub(super) struct LifecycleCommandReceipt {
 }
 
 #[derive(Clone, Copy)]
-enum LifecycleAdmission<'a, 'm> {
+pub(super) enum LifecycleAdmission<'a, 'm> {
     Command,
     DurableControl(&'a SandboxControlRecord),
     LostRevive(&'a WorkScope<'m>),
+    Financial(&'a str),
 }
 
 #[path = "command_successor.rs"]
@@ -98,7 +99,7 @@ impl MongoSandboxStore {
         }
     }
 
-    async fn commit_lifecycle_command(
+    pub(super) async fn commit_lifecycle_command(
         &self,
         current: &Sandbox,
         command: &SandboxLifecycleCommand,
@@ -108,12 +109,19 @@ impl MongoSandboxStore {
             LifecycleAdmission::LostRevive(scope) => {
                 (TRANSACTION_ATTEMPTS, Some(scope.member_instance_id))
             }
-            LifecycleAdmission::Command | LifecycleAdmission::DurableControl(_) => (1, None),
+            LifecycleAdmission::Command
+            | LifecycleAdmission::DurableControl(_)
+            | LifecycleAdmission::Financial(_) => (1, None),
+        };
+        let stage = if matches!(authority, LifecycleAdmission::Financial(_)) {
+            "financial_hold"
+        } else {
+            "lost_revive"
         };
         for attempt in 0..limit {
             backoff(attempt).await;
             let (mut session, admission) = self
-                .open_admitted_session(member, store_deadline(), "lost_revive")
+                .open_admitted_session(member, store_deadline(), stage)
                 .await
                 .map_err(AdmittedOpenError::into_conflict)?;
             let outcome = with_member_permit(admission, async {
@@ -209,6 +217,12 @@ impl MongoSandboxStore {
         if read_sandbox(&row).map_err(ApplyError::Domain)? != *expected {
             return Err(conflict());
         }
+        if !super::financial::admission_allowed(expected, command, &row, authority) {
+            return Ok((
+                SandboxLifecycleCommandResult::NotEligible(expected.clone()),
+                None,
+            ));
+        }
         if let LifecycleAdmission::LostRevive(startup) = authority {
             if !lost_revive::settled_dispatch(expected, &row)? {
                 return Ok((
@@ -295,7 +309,11 @@ impl MongoSandboxStore {
                                 at: &command.requested_at,
                                 cause: match cause {
                                     SandboxLifecyclePauseCause::Manual => {
-                                        RetainedPauseCause::Manual
+                                        if matches!(authority, LifecycleAdmission::Financial(_)) {
+                                            RetainedPauseCause::Financial
+                                        } else {
+                                            RetainedPauseCause::Manual
+                                        }
                                     }
                                     SandboxLifecyclePauseCause::PrepaidFunding => {
                                         RetainedPauseCause::PrepaidFunding
@@ -308,7 +326,12 @@ impl MongoSandboxStore {
                         .await?;
                     match cohort {
                         Some(staged) => staged,
-                        None if matches!(authority, LifecycleAdmission::DurableControl(_)) => {
+                        None if matches!(
+                            authority,
+                            LifecycleAdmission::DurableControl(_)
+                                | LifecycleAdmission::Financial(_)
+                        ) =>
+                        {
                             return Ok((
                                 SandboxLifecycleCommandResult::NotEligible(expected.clone()),
                                 None,
@@ -344,8 +367,10 @@ impl MongoSandboxStore {
             }
         } else {
             let session = scope.release();
-            self.stage_lifecycle_cancellation(session, &row, expected, &candidate, &event)
-                .await?;
+            self.stage_lifecycle_cancellation(
+                session, &row, expected, &candidate, &event, authority,
+            )
+            .await?;
             (session, candidate)
         };
         let previous = row
@@ -395,11 +420,12 @@ impl MongoSandboxStore {
         expected: &Sandbox,
         next: &Sandbox,
         event: &SandboxEventKind,
+        authority: LifecycleAdmission<'_, '_>,
     ) -> Result<(), ApplyError> {
         let old_lease = expected.in_flight_operation().ok_or_else(conflict)?;
         let new_lease = next.in_flight_operation().ok_or_else(conflict)?;
         let old_custody = row.get("op_lease").cloned().ok_or_else(conflict)?;
-        let predicate = lifecycle_admission_filter(
+        let mut predicate = lifecycle_admission_filter(
             expected.id.as_str(),
             Some(old_lease.op_fence),
             expected.status.as_str(),
@@ -412,6 +438,9 @@ impl MongoSandboxStore {
             },
         )
         .map_err(guarded_error)?;
+        if matches!(authority, LifecycleAdmission::Financial(_)) {
+            predicate.insert("op_runtime_transition_permit", doc! { "$exists": false });
+        }
         let predicate = crate::store::work_publication::sandbox(predicate, expected.id.as_str())
             .map_err(ApplyError::Domain)?;
         let mut fields = sandbox_replacement_fields(next).map_err(ApplyError::Domain)?;

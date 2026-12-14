@@ -195,9 +195,11 @@ pub(super) fn retained_scope_error(error: PhaseBError) -> RetainedEffectError {
     }
 }
 
-pub(super) fn retained_phase_b_error(error: AdapterError) -> PhaseBError {
+pub(in crate::sandbox) fn retained_phase_b_error(error: AdapterError) -> PhaseBError {
     match error {
-        AdapterError::StaleFence { .. } => PhaseBError::CustodyLost,
+        AdapterError::StaleFence { .. } | AdapterError::RuntimePodAuthorityLost => {
+            PhaseBError::CustodyLost
+        }
         AdapterError::Unavailable(_)
         | AdapterError::InputAuthorityUnavailable(_)
         | AdapterError::NativeClaimNotReady(_)
@@ -205,5 +207,14 @@ pub(super) fn retained_phase_b_error(error: AdapterError) -> PhaseBError {
             PhaseBError::RetryAfter(std::time::Duration::from_secs(1))
         }
         _ => PhaseBError::Fatal,
+    }
+}
+
+pub(in crate::sandbox) fn spending_phase_b_error(
+    error: crate::sandbox::funding::FundingError,
+) -> PhaseBError {
+    match error {
+        crate::sandbox::funding::FundingError::Unfunded(_) => PhaseBError::Fatal,
+        _ => PhaseBError::RetryAfter(std::time::Duration::from_secs(1)),
     }
 }

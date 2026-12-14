@@ -1,3 +1,8 @@
+use super::super::transaction::{retained_operation_fields, validate_retained_admission};
+use super::{
+    command_apply_error, conflict, corrupt, numeric_matches, RetainedAgentPublication,
+    RetainedPause, RetainedPauseCause, SameImageRevive,
+};
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::{atomic_update::receiver_epoch, ApplyError};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, AdmissionRequest, MajorOpKind};
@@ -5,12 +10,6 @@ use layer2_core::sandbox::store::{SandboxLifecycleAgentMutation, SandboxStoreErr
 use layer2_core::sandbox::{Agent, AgentLogKind, AgentStatus, Sandbox, SandboxReviveCause};
 use mongodb::bson::{self, doc, Bson, Document};
 use mongodb::ClientSession;
-
-use super::super::transaction::{retained_operation_fields, validate_retained_admission};
-use super::{
-    command_apply_error, conflict, corrupt, numeric_matches, RetainedAgentPublication,
-    RetainedPause, RetainedPauseCause, SameImageRevive,
-};
 
 impl MongoSandboxStore {
     /// Stage the parent of Op 6 in the session used to settle its children.
@@ -59,6 +58,7 @@ impl MongoSandboxStore {
         let (cause, eligible_at) = match request.cause {
             RetainedPauseCause::Manual => ("manual", Bson::Null),
             RetainedPauseCause::PrepaidFunding => ("prepaid_funding", Bson::Null),
+            RetainedPauseCause::Financial => (super::financial::CAUSE, Bson::Null),
             RetainedPauseCause::Inactivity { eligible_at } => {
                 let at = layer2_core::seconds_from_rfc3339(request.at).ok_or_else(conflict)?;
                 if layer2_core::seconds_from_rfc3339(eligible_at).is_none_or(|time| time > at)
@@ -419,6 +419,12 @@ impl MongoSandboxStore {
         request: SameImageRevive<'_>,
         lease: &ActiveOpLease,
     ) -> Result<Sandbox, ApplyError> {
+        if !super::financial::revive_allowed(expected, row, request.cause)
+            || (request.pending_followup_update.is_some()
+                && super::financial::financial_pause(expected, row))
+        {
+            return Err(conflict());
+        }
         let image = expected
             .retained_runtime_binding()
             .map(|binding| binding.runtime_version.as_str())

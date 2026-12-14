@@ -133,6 +133,17 @@ pub fn validate_agent_conversation_admission(
     {
         return Err(SandboxStoreError::Conflict);
     }
+    if parent.has_financial_hold()
+        && (skill_admission
+            || mutation.agent_logs.iter().any(|kind| {
+                matches!(
+                    kind,
+                    AgentLogKind::OwnerMessage { .. } | AgentLogKind::TurnStarted { .. }
+                )
+            }))
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
     if parent.lifecycle.checkpoint_capture.is_some() {
         return Err(SandboxStoreError::CheckpointInProgress);
     }

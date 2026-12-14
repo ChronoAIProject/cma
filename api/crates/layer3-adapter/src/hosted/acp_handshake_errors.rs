@@ -7,6 +7,7 @@ pub(super) fn protected_setup_failure(error: AdapterError, phase: &'static str) 
     let category = match error {
         AdapterError::AccessRevoked => return AdapterError::AccessRevoked,
         stale @ AdapterError::StaleFence { .. } => return stale,
+        AdapterError::RuntimePodAuthorityLost => return AdapterError::RuntimePodAuthorityLost,
         AdapterError::InputAuthorityUnavailable(_) => AdapterError::InputAuthorityUnavailable,
         AdapterError::PromptNotWritten(_) => AdapterError::PromptNotWritten,
         AdapterError::Unavailable(_)

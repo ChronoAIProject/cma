@@ -3,6 +3,7 @@
 use std::time::{Duration, SystemTime};
 
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use layer2_core::sandbox::financial_admission::SpendingAction;
 use layer2_core::sandbox::{RuntimeBinding, Sandbox, SandboxStoreError};
 use layer3_adapter::agent_sandbox::with_initial_native_home_readiness_recheck;
 use layer3_adapter::RuntimeProvisionRequest;
@@ -11,11 +12,17 @@ use tokio::time::Instant;
 use super::fenced_timeout::{OperationContext, PhaseBError};
 use super::initial_runtime::InitialRuntimePurpose;
 use super::native_create::{provider_failure, retry};
-use super::support::funding_failure;
+use super::support::create_funding_error;
 use super::{require_sandbox_provider_placement, SandboxWorker};
 use crate::sandbox::home_native::INITIAL_CREATE_ASSIGNMENT;
 use crate::sandbox::provision_pool_v2::ProvisionPoolV2Error;
 use crate::store::MongoSandboxStore;
+
+mod progress;
+mod spending;
+use progress::{
+    cold_home_recheck_deadline, confirm_allocation_dispatch, confirmed_dispatch, save_progress,
+};
 
 pub(in crate::sandbox) struct HomeTxnBarrier(Option<tokio::sync::watch::Sender<bool>>);
 
@@ -52,6 +59,16 @@ impl SandboxWorker {
             return Ok(None);
         }
         require_sandbox_provider_placement(ctx)?;
+        if self.funding.checks_current_spending()
+            && store
+                .confirm_unbound_cold_create(ctx)
+                .await
+                .map_err(|_| retry(ctx))?
+        {
+            // A refusal before the first dispatch marker lets rollback prove
+            // that no allocation request reached the provider.
+            self.require_create_spending(ctx, &parent).await?;
+        }
         let use_journal = store
             .has_journaled_cold_allocation(ctx)
             .await
@@ -203,6 +220,7 @@ impl SandboxWorker {
                     // Warm Pool v2 has no canary lane. Fence the release before starting a
                     // fresh adoption, unless Txn-1 already guarded a pool before cutover.
                     if guarded_pool_id.is_none() {
+                        self.require_create_spending(ctx, &parent).await?;
                         if let (Some(source), Some(release)) =
                             (&self.config.released, &request.released)
                         {
@@ -339,10 +357,37 @@ impl SandboxWorker {
                 {
                     return Err(PhaseBError::Fatal);
                 }
-                confirmed_dispatch(
-                    ctx,
-                    store.begin_cold_home_dispatch(ctx, &home.request).await,
-                )?;
+                let recorded = self
+                    .require_unrecorded_home_spending(store, ctx, &parent, &home.request)
+                    .await?;
+                if recorded {
+                    require_sandbox_provider_placement(ctx)?;
+                    let recovered = spending::recover_dispatched_home(adapter, home)
+                        .await
+                        .map_err(|error| self.cold_home_failure(&parent, ctx, error, started))?;
+                    parent.lifecycle.home = Some(Box::new(recovered));
+                    save_progress(store, ctx, &mut parent, None).await?;
+                    home_bound = true;
+                    continue;
+                }
+                let dispatch = if self.funding.checks_current_spending() {
+                    // Another attempt may have recorded the same Home while
+                    // we checked standing. Only the first writer may prepare it.
+                    store
+                        .begin_first_cold_home_dispatch(ctx, &home.request)
+                        .await
+                } else {
+                    store.begin_cold_home_dispatch(ctx, &home.request).await
+                };
+                confirmed_dispatch(ctx, dispatch)?;
+            }
+            if parent.lifecycle.home.as_deref().is_some_and(|home| {
+                home.native_pool
+                    .as_ref()
+                    .is_some_and(|pool| pool.claim.is_none())
+            }) {
+                self.require_unrecorded_claim_spending(store, ctx, &parent, journaled)
+                    .await?;
             }
             let recheck_deadline = if self.initial_home_recheck_enabled(&parent, ctx.attempt) {
                 cold_home_recheck_deadline(store, ctx, &parent).await?
@@ -372,6 +417,7 @@ impl SandboxWorker {
             parent.lifecycle.home = Some(Box::new(next));
             save_progress(store, ctx, &mut parent, None).await?;
         }
+        self.require_create_spending(ctx, &parent).await?;
         let mut request = self.cold_provision_request(ctx, &parent).await?;
         let runtime_version = request
             .spec
@@ -382,13 +428,7 @@ impl SandboxWorker {
             .funding
             .ensure_coverage(&parent, SystemTime::now())
             .await
-            .map_err(|error| {
-                if funding_failure(error).is_retryable() {
-                    retry(ctx)
-                } else {
-                    PhaseBError::Fatal
-                }
-            })?;
+            .map_err(|error| create_funding_error(ctx, error))?;
         if journaled {
             confirmed_dispatch(ctx, store.begin_journaled_cold_create_allocation(ctx).await)?;
         } else {
@@ -418,77 +458,5 @@ impl SandboxWorker {
         parent.lifecycle.runtime_generation_high_water = ctx.runtime_generation;
         save_progress(store, ctx, &mut parent, None).await?;
         Ok(parent)
-    }
-}
-
-async fn cold_home_recheck_deadline(
-    store: &MongoSandboxStore,
-    ctx: &OperationContext,
-    parent: &Sandbox,
-) -> Result<Option<Instant>, PhaseBError> {
-    // Sample time before the read so the read's latency consumes the lease budget.
-    let sampled_at = Instant::now();
-    let now_ms = store
-        .sandbox_phases("provisioning")
-        .server_time_ms()
-        .await
-        .map_err(|_| retry(ctx))?;
-    let current = store
-        .read_executing_create(ctx)
-        .await
-        .map_err(|_| retry(ctx))?
-        .ok_or(PhaseBError::CustodyLost)?;
-    if current.runtime.is_some() || current.lifecycle.home != parent.lifecycle.home {
-        return Err(retry(ctx));
-    }
-    let lease = current.operation_lease().ok_or(PhaseBError::CustodyLost)?;
-    let remaining_ms = lease
-        .lease_until_ms
-        .min(lease.deadline_at_ms)
-        .saturating_sub(now_ms);
-    Ok(u64::try_from(remaining_ms)
-        .ok()
-        .and_then(|remaining| sampled_at.checked_add(Duration::from_millis(remaining))))
-}
-
-async fn confirm_allocation_dispatch(
-    store: &MongoSandboxStore,
-    ctx: &OperationContext,
-) -> Result<(), PhaseBError> {
-    confirmed_dispatch(ctx, store.begin_cold_create_allocation(ctx).await)
-}
-
-fn confirmed_dispatch(
-    ctx: &OperationContext,
-    outcome: Result<TransitionOutcome, SandboxStoreError>,
-) -> Result<(), PhaseBError> {
-    match outcome.map_err(|_| retry(ctx))? {
-        TransitionOutcome::Applied => Ok(()),
-        TransitionOutcome::StaleFence => Err(PhaseBError::CustodyLost),
-        TransitionOutcome::Superseded => Err(retry(ctx)),
-    }
-}
-
-async fn save_progress(
-    store: &MongoSandboxStore,
-    ctx: &OperationContext,
-    parent: &mut Sandbox,
-    release: Option<&layer3_adapter::ReleasedRuntime>,
-) -> Result<(), PhaseBError> {
-    let revision = parent.revision;
-    parent.revision = revision.checked_add(1).ok_or(PhaseBError::Fatal)?;
-    parent.updated_at = parent.updated_at.clone().max(layer2_core::now_rfc3339());
-    let outcome = match release {
-        Some(release) => {
-            store
-                .save_cold_create_progress_against_release(ctx, revision, parent, release)
-                .await
-        }
-        None => store.save_cold_create_progress(ctx, revision, parent).await,
-    };
-    match outcome.map_err(|_| retry(ctx))? {
-        TransitionOutcome::Applied => Ok(()),
-        TransitionOutcome::StaleFence => Err(PhaseBError::CustodyLost),
-        TransitionOutcome::Superseded => Err(retry(ctx)),
     }
 }

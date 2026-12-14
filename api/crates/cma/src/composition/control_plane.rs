@@ -89,6 +89,7 @@ impl ControlPlaneComposition {
             projections
                 .agents()
                 .attach_financial_admission(authority.clone())?;
+            stores.sandbox_model.attach_financial_admission_fence();
         }
         let bindings = bindings::BindingComposition::new(
             &stores,

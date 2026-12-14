@@ -1,5 +1,6 @@
 //! Native retained-home effects for same-image Revive.
 
+use layer2_core::sandbox::financial_admission::SpendingAction;
 use layer2_core::sandbox::store::{SandboxLifecycleMutation, SandboxStoreError};
 use layer2_core::sandbox::{
     Sandbox, SandboxCredentialAuthority, SandboxCredentialState, SandboxStatus,
@@ -9,7 +10,9 @@ use layer3_adapter::{AdapterError, RuntimeHandle, RuntimeStatus};
 use std::sync::Arc;
 
 use super::reopen_owned::{ReopenAttempt, ReopenAuthority, RetainedReopenBatch};
-use super::support::{model_error, retained_phase_b_error, RetainedEffectError};
+use super::support::{
+    model_error, retained_phase_b_error, spending_phase_b_error, RetainedEffectError,
+};
 use super::SandboxWorker;
 use crate::sandbox::credential::ManagedSandboxCredentials;
 use crate::sandbox::worker::fenced_timeout::{
@@ -189,6 +192,10 @@ impl SandboxWorker {
             .ok()
             .and_then(|ms| SystemTime::UNIX_EPOCH.checked_add(Duration::from_millis(ms)))
             .ok_or(PhaseBError::Fatal)?;
+        self.funding
+            .require_spending(sandbox, SpendingAction::ResumeSandbox)
+            .await
+            .map_err(spending_phase_b_error)?;
         let (material, renewed_credential) = if let Some(generation) = inputs.credential_renewal {
             let managed = managed.ok_or(PhaseBError::Fatal)?;
             let material = managed

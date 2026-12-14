@@ -131,6 +131,7 @@ pub fn error_kind(error: &AdapterError) -> &'static str {
         Rejected(_) => "rejected",
         InitializeWorkspaceDiscarded(_) => "workspace_initialize_discarded",
         StaleFence { .. } => "stale_fence",
+        RuntimePodAuthorityLost => "runtime_pod_authority_lost",
         AdmittedSandboxSpecDrift => "sandbox_spec_drift",
         NativePoolBindingUidMismatch => "native_pool_binding_uid_mismatch",
         NativePoolTargetWatermarkDrift => "target_watermark_drift",

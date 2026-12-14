@@ -13,6 +13,7 @@ use layer2_core::{
         FinancialAdmission, FinancialAdmissionError, FinancialPayer, RestrictionReason,
         SpendingAction,
     },
+    sandbox::store::SandboxStore,
     SandboxId, SubjectId,
 };
 use mongodb::{
@@ -399,7 +400,29 @@ impl FinancialAdmission for FinancialAuthority {
                     .await?
                     .ok_or(StandingError::Unavailable)?,
             };
-            self.refresh_within_budget(&owner, None).await
+            let observation = self.refresh_within_budget(&owner, None).await?;
+            if let FinancialPayer::Sandbox { id, owner } = payer {
+                let sandbox = self
+                    .store
+                    .get_sandbox(id)
+                    .await
+                    .map_err(|_| StandingError::Unavailable)?
+                    .filter(|sandbox| &sandbox.owner == owner)
+                    .ok_or(StandingError::Unavailable)?;
+                // Top-up can admit new work after the hold is cleared on the
+                // aggregate. A fresh provider read alone cannot retract a pause.
+                if observation.standing.funding_state
+                    != super::standing_wire::FundingState::Restricted
+                    && sandbox
+                        .lifecycle
+                        .financial_hold
+                        .as_deref()
+                        .is_some_and(|hold| &hold.intent().owner == owner && hold.restricted())
+                {
+                    return Err(StandingError::Unavailable);
+                }
+            }
+            Ok::<_, StandingError>(observation)
         })
         .await
         .map_err(|_| FinancialAdmissionError::Unavailable)?

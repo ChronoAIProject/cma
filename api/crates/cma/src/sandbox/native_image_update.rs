@@ -406,7 +406,9 @@ fn store_error(error: SandboxStoreError) -> PhaseBError {
 
 pub(super) fn classify_adapter_error(error: &AdapterError) -> PhaseBError {
     match error {
-        AdapterError::StaleFence { .. } => PhaseBError::CustodyLost,
+        AdapterError::StaleFence { .. } | AdapterError::RuntimePodAuthorityLost => {
+            PhaseBError::CustodyLost
+        }
         AdapterError::Unavailable(_) => PhaseBError::RetryAfter(Duration::from_secs(1)),
         _ => PhaseBError::Fatal,
     }
@@ -420,6 +422,32 @@ fn adapter_error(error: AdapterError) -> PhaseBError {
 mod tests {
     use super::{classify_adapter_error, AdapterError, Duration, PhaseBError};
     use layer3_adapter::RuntimeTargetStartupExit;
+
+    #[test]
+    fn post_admission_pod_authority_loss_is_distinct_from_standing() {
+        use crate::sandbox::funding::FundingError;
+        use crate::sandbox::worker::lifecycle::support::{
+            retained_phase_b_error, spending_phase_b_error,
+        };
+
+        let lost = AdapterError::RuntimePodAuthorityLost.context("fixture provider mutation");
+        assert!(matches!(
+            retained_phase_b_error(lost.clone()),
+            PhaseBError::CustodyLost
+        ));
+        assert!(matches!(
+            classify_adapter_error(&lost),
+            PhaseBError::CustodyLost
+        ));
+        assert!(matches!(
+            spending_phase_b_error(FundingError::Unfunded("fixture restriction".into())),
+            PhaseBError::Fatal
+        ));
+        assert!(matches!(
+            spending_phase_b_error(FundingError::Retryable("fixture outage".into())),
+            PhaseBError::RetryAfter(delay) if delay == Duration::from_secs(1)
+        ));
+    }
 
     #[test]
     fn target_startup_exit_refuses_immediately_while_unavailable_retries() {

@@ -38,6 +38,7 @@ pub(in crate::sandbox::worker_tests) struct NativeBackend {
     pub home_destroyed: Arc<AtomicBool>,
     pub lose_suspend: Arc<AtomicBool>,
     pub lose_resume: Arc<AtomicBool>,
+    pub lose_resume_pod_authority: Arc<AtomicBool>,
     pub lose_delete: Arc<AtomicBool>,
     pub reject_reopen: Arc<AtomicBool>,
     pub fail_reopen_transiently: Arc<AtomicBool>,

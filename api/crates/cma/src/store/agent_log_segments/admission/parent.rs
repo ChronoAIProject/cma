@@ -18,6 +18,9 @@ pub(super) async fn advance_parent_for_child(
     cause: SandboxReviveCause,
     scope: &mut TransactionScope<'_>,
 ) -> Result<(Sandbox, Option<SandboxEvent>), ApplyError> {
+    if current.has_financial_hold() {
+        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+    }
     if current.status != SandboxStatus::Paused {
         let mut next = current.clone();
         let event = admission

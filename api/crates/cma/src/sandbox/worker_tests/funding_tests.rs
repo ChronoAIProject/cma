@@ -306,6 +306,7 @@ async fn retirement_funding_replays_frozen_evidence_after_local_ack_write_failur
     retirement_funding::exercise(true).await;
 }
 
+mod pending_lifecycle;
 mod retirement_funding;
 
 #[tokio::test]

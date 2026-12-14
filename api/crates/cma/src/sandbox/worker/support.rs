@@ -365,6 +365,14 @@ pub(super) fn funding_failure(error: FundingError) -> WorkerFailure {
     }
 }
 
+pub(super) fn create_funding_error(ctx: &OperationContext, error: FundingError) -> PhaseBError {
+    if funding_failure(error).is_retryable() {
+        super::native_create::retry(ctx)
+    } else {
+        PhaseBError::Fatal
+    }
+}
+
 fn safe_detail(detail: &str) -> String {
     let filtered = detail
         .chars()

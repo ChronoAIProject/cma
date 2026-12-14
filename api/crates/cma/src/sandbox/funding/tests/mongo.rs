@@ -171,7 +171,7 @@ async fn funding_mongo_cas_restart_retained_zero_evidence_and_due_recovery() {
             agent.conversation.last_seq + 1
         );
     }
-    let disabled = production(None, store.clone(), adapter.clone(), "test".into(), None).unwrap();
+    let disabled = production(None, store.clone(), adapter.clone(), "test".into()).unwrap();
     assert_eq!(
         disabled.ensure_coverage(&active, at(start)).await.unwrap(),
         None
@@ -188,7 +188,6 @@ async fn funding_mongo_cas_restart_retained_zero_evidence_and_due_recovery() {
         store,
         adapter,
         "test".into(),
-        None,
     )
     .unwrap();
     client.database(&name).drop().await.unwrap();

@@ -7,22 +7,106 @@
 
 use super::*;
 use crate::sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::complete_retained_revive_on_boot;
+use layer2_core::sandbox::financial_admission::hold::{HoldIntent, HoldStanding};
 use layer2_core::sandbox::store::{
     SandboxImageRotationRequest, SandboxMaintenanceOutcome, SandboxMaintenanceStore,
 };
 use layer2_core::sandbox::SandboxEventKind;
+use mongodb::bson::{doc, Document};
 
 pub(in super::super) async fn run_paused_followup(target_fails: bool) {
+    run_paused_followup_with_hold(
+        target_fails.then_some(BootFault::StartupRejected),
+        StandingDuringUpdate::Absent,
+    )
+    .await;
+}
+
+#[derive(Clone, Copy)]
+enum BootFault {
+    StartupRejected,
+    PodAuthorityLost,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StandingDuringUpdate {
+    Absent,
+    Stable,
+    RenewBeforeImageAdmission,
+}
+
+fn eligible_observation(sandbox: &Sandbox, standing_revision: u64) -> HoldIntent {
+    HoldIntent::for_observation(
+        sandbox,
+        &HoldStanding {
+            owner: &sandbox.owner,
+            account_ref: "fixture-rollback-finance",
+            standing_revision,
+            policy_version: "fixture-v1",
+            valid_until_ms: 4_102_444_800_000,
+            restriction: None,
+        },
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable Mongo replica set"]
+async fn image_update_failed_boot_and_rollback_preserve_financial_hold() {
+    run_paused_followup_with_hold(
+        Some(BootFault::StartupRejected),
+        StandingDuringUpdate::Stable,
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable Mongo replica set"]
+async fn image_update_rollback_preserves_newer_financial_standing() {
+    run_paused_followup_with_hold(
+        Some(BootFault::StartupRejected),
+        StandingDuringUpdate::RenewBeforeImageAdmission,
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable Mongo replica set"]
+async fn image_boot_with_changed_pod_keeps_hold_and_allows_one_current_launch() {
+    run_paused_followup_with_hold(
+        Some(BootFault::PodAuthorityLost),
+        StandingDuringUpdate::Stable,
+    )
+    .await;
+}
+
+async fn run_paused_followup_with_hold(fault: Option<BootFault>, standing: StandingDuringUpdate) {
+    let target_fails = matches!(fault, Some(BootFault::StartupRejected));
     let (client, db, store) = database().await;
     store.install_sandbox_admission_routing_fixture().unwrap();
     let store = Arc::new(store);
-    let paused = store
+    let mut paused = store
         .seed_retained_paused_sandbox(if target_fails {
             "sbx-b4-followup-rollback"
         } else {
             "sbx-b4-followup-target"
         })
         .await;
+    // This fixture represents an established retained runtime. The direct
+    // receipt driver starts after scheduling and needs its persisted owner epoch.
+    crate::dependency_test_support::owner_epoch_contract::seed_owner_epoch(
+        &client, &db, &paused, 1,
+    )
+    .await;
+    if standing != StandingDuringUpdate::Absent {
+        paused = store
+            .apply_financial_hold(eligible_observation(&paused, 4), 1_000)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    let before_hold = paused.lifecycle.financial_hold.clone();
+    let mut expected_hold = before_hold.clone();
     let original = paused.retained_runtime_binding().unwrap().clone();
     let id = paused.id.clone();
     let shard = layer2_core::sandbox_shard_id(id.as_str());
@@ -53,6 +137,7 @@ pub(in super::super) async fn run_paused_followup(target_fails: bool) {
         .unwrap();
     assert_eq!(revive.lease.op_kind, MajorOpKind::ReviveSandbox);
     assert_eq!(revive.lease.owner_member, "fixture-member");
+    assert_eq!(revive.owner_epoch, 1);
     assert_eq!(reviving.status, SandboxStatus::Reviving);
     assert_eq!(reviving.in_flight_operation(), Some(&revive.lease));
     assert_eq!(reviving.pending_followup_update(), Some(TARGET));
@@ -61,9 +146,36 @@ pub(in super::super) async fn run_paused_followup(target_fails: bool) {
 
     // Op 7 publication commits Active, then admits Op 8 and wakes dispatch.
     drain(&store.sandbox_admitted).await;
-    let revived_boot = "e".repeat(32);
-    let rotating =
-        complete_retained_revive_on_boot(store.clone(), &revive, &reviving, &revived_boot).await;
+    let renewed_before_admission = standing == StandingDuringUpdate::RenewBeforeImageAdmission;
+    let revived_boot = if renewed_before_admission { "c" } else { "e" }.repeat(32);
+    let rotating = if renewed_before_admission {
+        // A restarted worker can observe fresh standing after Revive commits
+        // and before the follow-up reserves the next runtime generation.
+        let active = store
+            .publish_original_image_without_followup_fixture(&revive, &reviving)
+            .await;
+        assert_eq!(active.status, SandboxStatus::Active);
+        assert_eq!(active.pending_followup_update(), Some(TARGET));
+        let newer = eligible_observation(&active, 5);
+        let persisted = store
+            .apply_financial_hold(newer.clone(), 1_001)
+            .await
+            .unwrap()
+            .unwrap();
+        let hold = persisted.lifecycle.financial_hold.as_ref().unwrap();
+        assert_eq!(hold.intent(), &newer);
+        expected_hold = persisted.lifecycle.financial_hold;
+        assert_eq!(
+            store
+                .schedule_image_rotation(request.clone())
+                .await
+                .unwrap(),
+            SandboxMaintenanceOutcome::Scheduled,
+        );
+        store.get_sandbox(&id).await.unwrap().unwrap()
+    } else {
+        complete_retained_revive_on_boot(store.clone(), &revive, &reviving, &revived_boot).await
+    };
     tokio::time::timeout(Duration::from_secs(1), store.sandbox_admitted.notified())
         .await
         .expect("the admitted Op 8 must wake the dispatcher");
@@ -83,6 +195,7 @@ pub(in super::super) async fn run_paused_followup(target_fails: bool) {
         .unwrap()
         .unwrap();
     assert_eq!(persisted, rotating);
+    assert_eq!(rotating.lifecycle.financial_hold, expected_hold);
     assert_eq!(rotating.status, SandboxStatus::Rotating);
     assert_eq!(rotating.in_flight_operation(), Some(&update.lease));
     assert_eq!(rotating.pending_followup_update(), None);
@@ -138,6 +251,23 @@ pub(in super::super) async fn run_paused_followup(target_fails: bool) {
         "test".into(),
     ));
     let events = store.sandbox_events(&id, 0, 200).await.unwrap();
+    if matches!(fault, Some(BootFault::PodAuthorityLost)) {
+        adapter.lose_pod_authority.store(true, Ordering::SeqCst);
+        assert_eq!(
+            execute_fixture_update(&worker, &store, &update, &effects)
+                .await
+                .unwrap(),
+            Outcome::Superseded,
+        );
+        let retained = store.get_sandbox(&id).await.unwrap().unwrap();
+        assert_eq!(retained.status, SandboxStatus::Rotating);
+        assert_eq!(retained.lifecycle.financial_hold, before_hold);
+        assert_eq!(
+            retained.in_flight_operation().unwrap().op_id,
+            update.lease.op_id
+        );
+        assert_eq!(adapter.mutations().1, 0);
+    }
     let (writer, expected_image, expected_boot) = if target_fails {
         // The target boot is refused: fence it, then restart the image Op 7
         // revived, recorded in `rollback_image`, on the same home.
@@ -153,6 +283,8 @@ pub(in super::super) async fn run_paused_followup(target_fails: bool) {
             .await
             .unwrap()
             .unwrap();
+        let fenced = store.get_sandbox(&id).await.unwrap().unwrap();
+        assert_eq!(fenced.lifecycle.financial_hold, expected_hold);
         assert_eq!(fencing.lease.phase, OpExecPhase::FencingRollback);
         assert_eq!(fencing.keys(), update.keys());
         adapter.refuse_status.store(false, Ordering::SeqCst);
@@ -176,6 +308,7 @@ pub(in super::super) async fn run_paused_followup(target_fails: bool) {
     let active = store.get_sandbox(&id).await.unwrap().unwrap();
     let current = active.runtime.as_ref().unwrap();
     assert_eq!(active.status, SandboxStatus::Active);
+    assert_eq!(active.lifecycle.financial_hold, expected_hold);
     assert!(active.in_flight_operation().is_none());
     assert_eq!(active.pending_followup_update(), None);
     assert_eq!(active.lifecycle.home, paused.lifecycle.home);
@@ -244,6 +377,52 @@ pub(in super::super) async fn run_paused_followup(target_fails: bool) {
         }
     );
     assert_eq!(adapter.topology(), topology);
+
+    if standing != StandingDuringUpdate::Absent {
+        let database = client.database(&db);
+        let usage = database.collection::<Document>("sandbox_usage");
+        let usage_events = database.collection::<Document>("sandbox_usage_events");
+        let state_filter = doc! {"_id": id.as_str()};
+        let event_filter = doc! {"sandbox_id": id.as_str()};
+        let before_usage = usage.find_one(state_filter.clone()).await.unwrap().unwrap();
+        let usage_event_count = usage_events
+            .count_documents(event_filter.clone())
+            .await
+            .unwrap();
+        let provider_mutations = adapter.mutations();
+
+        // A worker can retry the last admitted operation after the terminal
+        // receipt committed but its acknowledgement was lost.
+        assert_eq!(
+            Box::pin(worker.execute_admitted(&store, &writer, &effects))
+                .await
+                .unwrap(),
+            Outcome::Superseded
+        );
+        assert_eq!(adapter.mutations(), provider_mutations);
+        assert_eq!(
+            store.get_sandbox(&id).await.unwrap().as_ref(),
+            Some(&active)
+        );
+        assert_eq!(store.sandbox_events(&id, 0, 200).await.unwrap(), after);
+        assert_eq!(
+            store
+                .read_settled_image_update(&active)
+                .await
+                .unwrap()
+                .unwrap()
+                .receipt_sha256,
+            settled.receipt_sha256
+        );
+        assert_eq!(
+            usage.find_one(state_filter).await.unwrap(),
+            Some(before_usage)
+        );
+        assert_eq!(
+            usage_events.count_documents(event_filter).await.unwrap(),
+            usage_event_count
+        );
+    }
     client.database(&db).drop().await.unwrap();
 }
 

@@ -6,6 +6,9 @@ use layer2_core::profiles::store::WorkspaceProfileStore as _;
 use layer2_core::sandbox::store::{AgentLogStore, WorktreeStore};
 use layer2_core::sandbox::{Agent, AgentLogKind, Workspace, Worktree};
 
+#[path = "financial_idempotency.rs"]
+mod financial_idempotency;
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn native_pause_resume_survives_lost_responses_and_each_control_plane_restart() {

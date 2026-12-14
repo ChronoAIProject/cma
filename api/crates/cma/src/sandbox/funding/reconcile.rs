@@ -9,6 +9,7 @@ use futures_util::{stream, StreamExt};
 use layer2_core::{
     sandbox::{
         financial_admission::hold::{FundingControl, HoldResult},
+        financial_admission::{FinancialAdmissionError, FinancialPayer, SpendingAction},
         store::SandboxStore,
         Sandbox,
     },
@@ -31,7 +32,7 @@ use intent::{ObservationRef, Record};
 const PAGE: u32 = 64;
 const IO: Duration = Duration::from_secs(2);
 
-pub(super) struct StandingReconciler {
+pub(in crate::sandbox) struct StandingReconciler {
     legacy: Arc<dyn SandboxFundingAdapter>,
     authority: Arc<FinancialAuthority>,
     control: Option<Arc<dyn FundingControl>>,
@@ -39,7 +40,7 @@ pub(super) struct StandingReconciler {
 }
 
 impl StandingReconciler {
-    pub(super) fn new(
+    pub(in crate::sandbox) fn new(
         legacy: Arc<dyn SandboxFundingAdapter>,
         authority: Arc<FinancialAuthority>,
         control: Option<Arc<dyn FundingControl>>,
@@ -182,7 +183,7 @@ impl StandingReconciler {
         let records = self.records();
         row.validate(&row.current.sandbox_id)?;
         let next_retry = row.retry_at;
-        let Some(payload) = row.due(now_ms, now)? else {
+        let Some(mut payload) = row.due(now_ms, now)? else {
             // A process can disappear after claiming the last attempt and
             // before recording its result. Preserve that row for operators.
             if row.retry_at != next_retry && intent::save(&records, &mut row).await? {
@@ -212,8 +213,20 @@ impl StandingReconciler {
         let wall = super::standing::wall_ms().map_err(standing_failure)?;
         let key = payload.delivery_key().ok_or(FundingError::Conflict)?;
         let clock = now_ms.max(wall);
-        let matching_runtime =
-            sandbox.filter(|sandbox| payload.matches_runtime(sandbox, &row.current, clock));
+        let matching_runtime = sandbox.filter(|sandbox| {
+            if let Some(expiry) = sandbox.lifecycle.financial_hold.as_deref()
+                .and_then(|hold| hold.rebase_expiry(sandbox, &payload, clock))
+            {
+                payload = expiry;
+                return true;
+            }
+            payload.matches_runtime(sandbox, &row.current, clock)
+                || layer2_core::sandbox::financial_admission::hold::LifecycleFinancialHold::reconcile(
+                    sandbox,
+                    payload.clone(),
+                    clock,
+                ) == Err(HoldResult::AlreadyApplied)
+        });
         // The retained reference carries the C4 kind without changing the C6 wire.
         let matching_kind = if let Some(sandbox) = matching_runtime.filter(|_| current) {
             self.authority
@@ -248,6 +261,31 @@ impl StandingReconciler {
 
 #[async_trait::async_trait]
 impl SandboxFundingAdapter for StandingReconciler {
+    fn checks_current_spending(&self) -> bool {
+        self.authority.admission().is_some()
+    }
+
+    async fn require_spending(
+        &self,
+        sandbox: &Sandbox,
+        action: SpendingAction,
+    ) -> Result<(), FundingError> {
+        if let Some(admission) = self.authority.admission() {
+            admission
+                .require_current(FinancialPayer::for_sandbox(sandbox), action)
+                .await
+                .map_err(|error| match error {
+                    FinancialAdmissionError::Restricted { .. } => {
+                        FundingError::Unfunded("Sandbox spending is restricted".into())
+                    }
+                    FinancialAdmissionError::Unavailable => {
+                        FundingError::Retryable("Sandbox financial authority unavailable".into())
+                    }
+                })?;
+        }
+        Ok(())
+    }
+
     async fn ensure_coverage(
         &self,
         sandbox: &Sandbox,

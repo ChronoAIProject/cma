@@ -80,6 +80,10 @@ impl HostedBackend for NativeBackend {
             pause.entered.notify_one();
             pause.release.notified().await;
         }
+        if self.lose_resume_pod_authority.swap(false, Ordering::SeqCst) {
+            self.calls.push("resume-pod-authority-lost");
+            return Err(layer3_adapter::AdapterError::RuntimePodAuthorityLost);
+        }
         self.resume(handle, previous, next).await
     }
     fn retained_startup_policy(

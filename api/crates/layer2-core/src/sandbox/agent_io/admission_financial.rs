@@ -1,6 +1,6 @@
 use crate::sandbox::{
     financial_admission::{FinancialAdmission, FinancialPayer, SpendingAction},
-    AgentApprovalDecision, AgentOperationError, Sandbox,
+    AgentOperationError, Sandbox,
 };
 
 use super::{AgentCommand, AgentCommandService};
@@ -10,17 +10,9 @@ impl AgentCommandService {
         &self,
         command: &AgentCommand,
     ) -> Option<&dyn FinancialAdmission> {
-        self.financial_admission.as_deref().filter(|_| {
-            matches!(
-                command,
-                AgentCommand::Message { .. }
-                    | AgentCommand::Steer { .. }
-                    | AgentCommand::AnswerApproval {
-                        decision: AgentApprovalDecision::Allow,
-                        ..
-                    }
-            )
-        })
+        self.financial_admission
+            .as_deref()
+            .filter(|_| command.requires_current_funding())
     }
 
     pub(in crate::sandbox::agent_io) async fn require_financial_current(

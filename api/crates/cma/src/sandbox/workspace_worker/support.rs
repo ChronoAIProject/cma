@@ -234,6 +234,7 @@ pub(super) fn failure(error: AdapterError) -> WorkerFailure {
         | AdapterError::NativePoolDrainUnrecordedClaim
         | AdapterError::NativePoolDrainAttachedMember
         | AdapterError::NativePoolConfigurationDrift
+        | AdapterError::RuntimePodAuthorityLost
         | AdapterError::DesktopStarting
         | AdapterError::DesktopFailed
         | AdapterError::SkillUpgradeRefused(_)

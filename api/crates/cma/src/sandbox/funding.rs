@@ -2,7 +2,7 @@
 use crate::{config::SandboxBillingConfig, store::MongoSandboxStore};
 use async_trait::async_trait;
 use layer2_core::{
-    sandbox::Sandbox,
+    sandbox::{financial_admission::SpendingAction, Sandbox},
     sandbox_usage::{Allocation, UsageEvent},
     SandboxId,
 };
@@ -15,10 +15,11 @@ use std::{
 mod admission;
 mod evidence;
 pub(crate) mod financial_authority;
+pub(super) mod lifecycle;
 mod model;
 mod mongo;
 mod nyxid;
-mod reconcile;
+pub(super) mod reconcile;
 mod runtime_scope;
 mod standing;
 mod standing_wire;
@@ -67,6 +68,18 @@ pub(crate) trait FundingControl: Send + Sync {
 
 #[async_trait]
 pub(crate) trait SandboxFundingAdapter: Send + Sync {
+    fn checks_current_spending(&self) -> bool {
+        false
+    }
+
+    async fn require_spending(
+        &self,
+        _sandbox: &Sandbox,
+        _action: SpendingAction,
+    ) -> Result<(), FundingError> {
+        Ok(())
+    }
+
     /// Returns the confirmed exclusive cutoff for the provider creation/resume.
     async fn ensure_coverage(
         &self,
@@ -322,7 +335,6 @@ pub(crate) fn production(
     store: Arc<MongoSandboxStore>,
     adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
     deployment: String,
-    financial: Option<Arc<financial_authority::FinancialAuthority>>,
 ) -> Result<Arc<dyn SandboxFundingAdapter>, String> {
     let legacy: Arc<dyn SandboxFundingAdapter> = if let Some(config) = config {
         tracing::info!(producer_id = %config.producer_id, "NyxID Sandbox funding enabled");
@@ -338,10 +350,7 @@ pub(crate) fn production(
     } else {
         Arc::new(NoopFundingAdapter)
     };
-    Ok(match financial {
-        Some(authority) => reconcile::StandingReconciler::new(legacy, authority, None),
-        None => legacy,
-    })
+    Ok(legacy)
 }
 
 pub(crate) struct FundingRenewalWorker {

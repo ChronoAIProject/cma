@@ -77,6 +77,8 @@ pub enum AdapterError {
     /// Returned before receipt lookup when the runtime has newer authority.
     #[error("runtime authority fence is stale (current fence {current_fence})")]
     StaleFence { current_fence: u64 },
+    #[error("Sandbox Pod changed before HTTP reuse")]
+    RuntimePodAuthorityLost,
     #[error("skill upgrade refused: {0}")]
     SkillUpgradeRefused(crate::AgentSkillUpgradeRefusal),
     #[error("runtime rejected conflicting operation identity: {0}")]
@@ -157,6 +159,7 @@ impl AdapterError {
             absent @ Self::NativePoolDefinitionAbsent { .. } => absent,
             Self::AccessRevoked => Self::AccessRevoked,
             stale @ Self::StaleFence { .. } => stale,
+            Self::RuntimePodAuthorityLost => Self::RuntimePodAuthorityLost,
             refusal @ Self::SkillUpgradeRefused(_) => refusal,
             Self::OperationIdentityConflict(message) => {
                 context(Self::OperationIdentityConflict, message, detail)

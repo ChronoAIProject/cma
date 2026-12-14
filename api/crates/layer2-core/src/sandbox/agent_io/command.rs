@@ -65,6 +65,18 @@ impl AgentCommand {
         }
     }
 
+    pub const fn requires_current_funding(&self) -> bool {
+        matches!(
+            self,
+            Self::Message { .. }
+                | Self::Steer { .. }
+                | Self::AnswerApproval {
+                    decision: AgentApprovalDecision::Allow,
+                    ..
+                }
+        )
+    }
+
     pub fn canonical(&self) -> Result<Self, AgentOperationError> {
         super::AnswerContext::from_command(self)
             .map_err(|_| invalid("answer context is invalid"))?;

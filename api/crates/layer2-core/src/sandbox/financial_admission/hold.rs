@@ -3,6 +3,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{SandboxId, SubjectId};
 
+mod lifecycle;
+pub use lifecycle::LifecycleFinancialHold;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DesiredHold {
@@ -158,9 +161,7 @@ impl HoldIntent {
         current: &Self,
         now_ms: u64,
     ) -> bool {
-        self.sandbox_id == sandbox.id
-            && self.owner == sandbox.owner
-            && runtime_generation(sandbox) == Some(self.runtime_generation)
+        self.matches_target(sandbox)
             && self.expected_sandbox_revision == sandbox.revision
             && match self.identity().map(|identity| identity.action) {
                 Some(HoldAction::Restrict) => self == current,
@@ -170,6 +171,12 @@ impl HoldIntent {
                 }
                 None => false,
             }
+    }
+
+    pub fn matches_target(&self, sandbox: &super::super::Sandbox) -> bool {
+        self.sandbox_id == sandbox.id
+            && self.owner == sandbox.owner
+            && runtime_generation(sandbox) == Some(self.runtime_generation)
     }
 }
 
