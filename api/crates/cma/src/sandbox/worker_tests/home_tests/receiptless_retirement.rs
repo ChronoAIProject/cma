@@ -11,6 +11,7 @@ use layer2_core::{sandbox_shard_id, CompensationDebtKind, OutboxStatus};
 use mongodb::bson::{doc, Document};
 
 mod delayed_home;
+mod revocation;
 mod usage;
 
 use delayed_home::DelayedHome;
@@ -83,6 +84,7 @@ enum Reply {
 
 async fn retire_over_prepare(reply: Reply) {
     let mut fixture = ColdHomeFixture::new(Vec::new()).await;
+    fixture.accept_managed_key().await;
     let provider = Arc::new(DelayedHome {
         homes: fixture.homes.clone(),
         completed: Arc::new(Notify::new()),
@@ -251,6 +253,7 @@ async fn retire_over_prepare(reply: Reply) {
             provider.deleted.lock().unwrap().as_slice(),
             ["original-disk"]
         );
+        revocation::settle_retirement(&fixture, &peer, &target).await;
         usage::assert_final_release(&peer, &writer, &target).await;
     } else {
         require_pending(&release, &writer, &debt, &claimed).await;
