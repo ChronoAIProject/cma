@@ -2,7 +2,7 @@ use super::*;
 use layer2_core::agent_ownership::{
     test_support::MemoryOwnershipStore, AgentPlacementTarget, HeartbeatError, MaintenancePolicy,
     Membership, OwnershipLease, OwnershipStore, OwnershipToken, ParentPlacement, RenewalBatch,
-    DEFAULT_MAX_OWNED_AGENTS,
+    DEFAULT_MAX_OWNED_AGENTS, MEMBER_LEASE_MS,
 };
 use std::sync::atomic::AtomicUsize;
 use tokio::sync::oneshot;
@@ -628,9 +628,8 @@ async fn membership_expiry_precedes_a_simultaneous_batch_error_without_stop() {
                 .await
                 .expect("heartbeat must start while the owner is live")
                 .unwrap();
-            // Leave room to start the batch before containment reserves the
-            // final 500 ms for a member heartbeat.
-            receipt.members[0].expires_at_ms = receipt.now_ms + 1_000;
+            // The in-memory store gives members the longer owner lease.
+            receipt.members[0].expires_at_ms = receipt.now_ms + MEMBER_LEASE_MS as i64;
             release.send(receipt).unwrap();
 
             let release = tokio::time::timeout_at(owner_until, held_batch)
