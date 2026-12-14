@@ -24,7 +24,8 @@ WORKFLOWS = {".github/workflows/staging-cd.yml": ("push", "infrastructure"),
 # finished writers, components any listed writer covered, components whose
 # newest writer is unfinished, and when the oldest examined writer was created
 # (None when the listing holds every deployment).
-Snapshot = collections.namedtuple("Snapshot", "proofs observed running since")
+Snapshot = collections.namedtuple("Snapshot", "proofs observed running since failed", defaults=[None])
+FailedWriter = collections.namedtuple("FailedWriter", "source run_id attempt started_at")
 # Failures that leave the controller outcome unknown.
 UNAVAILABLE = (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError)
 
@@ -94,7 +95,14 @@ def observation(deployment, request):
             return blocked
     elif job["name"] != "deploy / Deploy set":
         return blocked
-    return scope, job_proof(job, scope, source)
+    result = job_proof(job, scope, source)
+    if (result == "" and run["event"] == "push" and len(scope) == 1 and job["conclusion"] == "failure"
+            and status.get("state") == "failure" and run.get("status") == "completed"):
+        steps = {step["name"]: step["conclusion"] for step in job["steps"]}
+        if (steps.get("Verify and admit the immutable automatic set after setup") == "success"
+                and steps.get("Coordinate the immutable deployment set") == "failure"):
+            result = FailedWriter(source, run_id, job["run_attempt"], job.get("started_at"))
+    return scope, result
 
 
 def push_scope(name):
@@ -164,7 +172,7 @@ def snapshot(request, environment, *, fence_request=None):
     """Read each lane's newest writer, keeping only the contiguous prefix examined."""
     require(matches(r"[a-z0-9-]+", environment), "Invalid staging environment")
     listing = f"deployments?environment={environment}&per_page="
-    remaining, evidence, running = set(TARGETS), {}, set()
+    remaining, evidence, running, failed = set(TARGETS), {}, set(), {}
     newest_ids, since = None, None
     try:
         for rows in deployment_pages(request, listing, environment):
@@ -176,7 +184,9 @@ def snapshot(request, environment, *, fence_request=None):
                 batch = rows[start:start + 8]
                 for scope, result in parallel_read(lambda row: observation(row, request), batch):
                     for component in remaining & scope:
-                        if result:
+                        if isinstance(result, FailedWriter):
+                            failed[component] = result
+                        elif result:
                             evidence[component] = result
                         elif result is None:
                             running.add(component)
@@ -197,7 +207,7 @@ def snapshot(request, environment, *, fence_request=None):
     newest = (fence_request or request)(listing + "1")
     if not isinstance(newest, list) or [row.get("id") for row in newest[:1]] != newest_ids:
         return None  # A writer started while the snapshot was being read.
-    return Snapshot(evidence, TARGETS - remaining, running, since)
+    return Snapshot(evidence, TARGETS - remaining, running, since, failed)
 
 
 def read_snapshot(token, environment, *, seconds=10):
@@ -211,7 +221,7 @@ def read_snapshot(token, environment, *, seconds=10):
                     fence_request=lambda path: client(FENCE_SECONDS)(path))
 
 
-def available_proofs(token, environment):
+def available_proofs(token, environment, *, failed=None):
     try:
         value = read_snapshot(token, environment)
     except UNAVAILABLE:
@@ -219,4 +229,6 @@ def available_proofs(token, environment):
         # final. It never grants a reservation, a version or admission.
         print("Staging controller verification unavailable; final receipts require promotion")
         return {}
+    if value is not None and failed is not None:
+        failed.update(value.failed or {})
     return {} if value is None else value.proofs

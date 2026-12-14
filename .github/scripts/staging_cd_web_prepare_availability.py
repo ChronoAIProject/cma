@@ -62,6 +62,29 @@ def probe(origin, entry, *, deadline, fetch, started):
     return row | {"result": result, "expected_sha256": asset["sha256"]}
 
 
+def sample_catalog(origin, catalog, deadline, fetch, started, counts, record):
+    # Keep sockets within one sweep. Later phases must reach a fresh serving cohort.
+    connections = {}
+    if fetch is read:
+        fetch = partial(read, connections=connections)
+    attempt = partial(probe, origin, deadline=deadline, fetch=fetch, started=started)
+    try:
+        with ThreadPoolExecutor(max_workers=8) as requests:
+            futures = [requests.submit(attempt, entry) for entry in catalog.items()]
+            for future in as_completed(futures):
+                row = future.result()
+                if row is None:
+                    continue
+                counts["attempts"] += 1
+                counts["failures"] += row["result"] != "ok"
+                counts["http_404"] += row.get("status") == 404
+                counts["http_503"] += row.get("status") == 503
+                record(row)
+    finally:
+        for connection in connections.values():
+            connection.close()
+
+
 def watch_prepare(origin, incumbent, prepare, *, incumbent_sha256, prepare_sha256,
                   incumbent_image, prepare_image, deadline, rollout, record, fetch=read):
     """Bracket a caller's submit-and-wait operation in one monotonic budget.
@@ -86,62 +109,53 @@ def watch_prepare(origin, incumbent, prepare, *, incumbent_sha256, prepare_sha25
     in_window_starts = 0
     started, settled = Event(), Event()
 
-    with ThreadPoolExecutor(max_workers=8) as requests:
-        def sweep(phase, catalog, number):
-            attempt = partial(probe, origin, deadline=deadline, fetch=fetch, started=started)
-            futures = [requests.submit(attempt, entry) for entry in catalog.items()]
-            for future in as_completed(futures):
-                row = future.result()
-                if row is None:
-                    continue
-                tally = counts[phase]
-                tally["attempts"] += 1
-                tally["failures"] += row["result"] != "ok"
-                tally["http_404"] += row.get("status") == 404
-                tally["http_503"] += row.get("status") == 503
-                if phase == "overlap" and "request_started_ns" in row:
-                    overlap_starts.append(row["request_started_ns"])
-                record(row | {"type": "asset", "phase": phase, "sweep": number})
-            remaining(deadline)
+    def sweep(phase, catalog, number):
+        def observe(row):
+            if phase == "overlap" and "request_started_ns" in row:
+                overlap_starts.append(row["request_started_ns"])
+            record(row | {"type": "asset", "phase": phase, "sweep": number})
 
-        def sample_overlap():
-            number = 1
-            while True:
-                sweep("overlap", incumbent, number)
-                if settled.is_set():
-                    return
-                number += 1
+        sample_catalog(origin, catalog, deadline, fetch, started, counts[phase], observe)
+        remaining(deadline)
 
-        passed = False
-        try:
-            sweep("stock", incumbent, 1)
-            require(not counts["stock"]["failures"], "Web stock asset availability failed")
-            started.clear()
-            with ThreadPoolExecutor(max_workers=1) as monitor:
-                overlap = monitor.submit(sample_overlap)
-                try:
-                    if not started.wait(remaining(deadline)):
-                        overlap.result()
-                        raise Refusal("Web overlap sampling did not start")
-                    entered_ns = time.time_ns()
-                    window = rollout()
-                    returned_ns = time.time_ns()
-                    submit_ns, settle_ns = window if window is not None else (entered_ns, returned_ns)
-                    require(entered_ns <= submit_ns <= settle_ns <= returned_ns, "Web prepare rollout timing is invalid")
-                finally:
-                    settled.set()
-                overlap.result()
-            in_window_starts = sum(submit_ns <= started_ns < settle_ns for started_ns in overlap_starts)
-            sweep("prepare", prepare, 1)
-            require(not any(tally["failures"] for tally in counts.values()),
-                    "Web prepare asset availability failed")
-            require(in_window_starts > 0, "Web prepare overlap had no requests started during the rollout")
-            passed = True
-        finally:
-            phases = {phase: {key: tally[key] for key in ("attempts", "failures", "http_404", "http_503")}
-                      for phase, tally in counts.items()}
-            record({"type": "result", "passed": passed, "phases": phases, "submit_ns": submit_ns,
-                    "settle_ns": settle_ns, "in_window_starts": in_window_starts})
+    def sample_overlap():
+        number = 1
+        while True:
+            sweep("overlap", incumbent, number)
+            if settled.is_set():
+                return
+            number += 1
+
+    passed = False
+    try:
+        sweep("stock", incumbent, 1)
+        require(not counts["stock"]["failures"], "Web stock asset availability failed")
+        started.clear()
+        with ThreadPoolExecutor(max_workers=1) as monitor:
+            overlap = monitor.submit(sample_overlap)
+            try:
+                if not started.wait(remaining(deadline)):
+                    overlap.result()
+                    raise Refusal("Web overlap sampling did not start")
+                entered_ns = time.time_ns()
+                window = rollout()
+                returned_ns = time.time_ns()
+                submit_ns, settle_ns = window if window is not None else (entered_ns, returned_ns)
+                require(entered_ns <= submit_ns <= settle_ns <= returned_ns, "Web prepare rollout timing is invalid")
+            finally:
+                settled.set()
+            overlap.result()
+        in_window_starts = sum(submit_ns <= started_ns < settle_ns for started_ns in overlap_starts)
+        sweep("prepare", prepare, 1)
+        require(not any(tally["failures"] for tally in counts.values()),
+                "Web prepare asset availability failed")
+        require(in_window_starts > 0, "Web prepare overlap had no requests started during the rollout")
+        passed = True
+    finally:
+        phases = {phase: {key: tally[key] for key in ("attempts", "failures", "http_404", "http_503")}
+                  for phase, tally in counts.items()}
+        record({"type": "result", "passed": passed, "phases": phases, "submit_ns": submit_ns,
+                "settle_ns": settle_ns, "in_window_starts": in_window_starts})
 
 
 def verify_prepared(origin, catalog, *, catalog_sha256, deadline, record, fetch=read):
@@ -157,18 +171,8 @@ def verify_prepared(origin, catalog, *, catalog_sha256, deadline, record, fetch=
     passed = False
     try:
         remaining(deadline)
-        attempt = partial(probe, origin, deadline=deadline, fetch=fetch, started=Event())
-        with ThreadPoolExecutor(max_workers=8) as requests:
-            futures = [requests.submit(attempt, entry) for entry in catalog.items()]
-            for future in as_completed(futures):
-                row = future.result()
-                if row is None:
-                    continue
-                counts["attempts"] += 1
-                counts["failures"] += row["result"] != "ok"
-                counts["http_404"] += row.get("status") == 404
-                counts["http_503"] += row.get("status") == 503
-                record(row | {"type": "asset", "phase": "prepared"})
+        sample_catalog(origin, catalog, deadline, fetch, Event(), counts,
+                       lambda row: record(row | {"type": "asset", "phase": "prepared"}))
         remaining(deadline)
         require(counts["attempts"] == len(catalog) and not counts["failures"],
                 "Web prepared asset availability failed")

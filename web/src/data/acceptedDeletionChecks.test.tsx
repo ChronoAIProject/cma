@@ -77,6 +77,19 @@ it.each([
   expect(restoreDeletions('other-owner')).toEqual([request]);
 });
 
+it('releases pending timers while hidden and preserves the original first deadline', async () => {
+  const { readSandbox } = setup();
+  await advance(1000);
+  visibility(true);
+  expect(vi.getTimerCount()).toBe(0);
+  await advance(500);
+  visibility(false);
+  await advance(499);
+  expect(readSandbox).not.toHaveBeenCalled();
+  await advance(1);
+  expect(readSandbox).toHaveBeenCalledOnce();
+});
+
 it('pauses while hidden, cancels an in-flight check and wakes on visibility', async () => {
   visibility(true);
   const { readSandbox } = setup();

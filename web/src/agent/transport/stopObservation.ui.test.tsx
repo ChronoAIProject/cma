@@ -333,7 +333,7 @@ it.each(['live replay', 'Check status'] as const)(
       act(async () => fireEvent.click(screen.getByRole('button', { name: 'Check status' })));
     const send = () => screen.queryByRole('button', { name: 'Send message' });
 
-    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    await act(() => h.advanceWithHeartbeats(30_000));
     expect(send()).toBeEnabled();
     expect(streams()).toBe(1);
     expect(h.snapshot).toHaveBeenCalledTimes(snapshots);
@@ -342,7 +342,7 @@ it.each(['live replay', 'Check status'] as const)(
       expect(send()).toBeEnabled();
       expect(h.snapshot).toHaveBeenCalledTimes(snapshots + 1);
     }
-    await act(() => vi.advanceTimersByTimeAsync(78_000));
+    await act(() => h.advanceWithHeartbeats(78_000));
     expect(send()).toBeEnabled();
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue(draft);
     const terminal = { type: 'turn_cancelled', turn_sequence: 1 } as const;
