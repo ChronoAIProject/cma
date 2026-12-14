@@ -217,9 +217,10 @@ async fn seed_runtime_attachment(f: &Fixture) {
 async fn connection_recovery_survives_same_member_renewal_contention() {
     let f = Fixture::new().await;
     seed_runtime_attachment(&f).await;
+    let other = seed_fixture_agent(&f.independent, &AgentId("another-renewing-agent".into())).await;
     let renewing = f
         .independent
-        .acquire(&AgentId("another-renewing-agent".into()), "original")
+        .acquire(&other.agent_id, "original")
         .await
         .unwrap()
         .unwrap();
