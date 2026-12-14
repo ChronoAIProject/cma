@@ -8,15 +8,15 @@ import sys
 import tempfile
 from pathlib import Path
 
-from cd_target import PRODUCTION, STAGING, controller, name as target_name
+from cd_target import PRODUCTION, STAGING, name as target_name
 from prod_cd_select import release_bounds
 from ci_outcome import entry, error_site, report
 from staging_cd_admission import event_identity
 from staging_cd_applied import configured_group
-from staging_cd_checkout import checkout_path
+from staging_cd_checkout import PROCESS_KEYS, private_script
 from staging_cd_clock import (CONTROLLER_TOTAL_ENV, STAGING_AM_RELEASE_TOTAL_SECONDS,
                               TERMINATION_GRACE_SECONDS, controller_seconds, elapsed, remaining)
-from staging_cd_common import Refusal, matches, require
+from staging_cd_common import Refusal, require
 from staging_cd_policy import selected as deploy_selection
 from staging_cd_process import ProcessTimeout, run as run_process
 from staging_cd_receipts import canonical
@@ -31,11 +31,11 @@ from staging_cd_history import DevelopHistory
 from staging_cd_watermark import (SUPERSEDED, eligible_receipts, later_final_sources, record_withheld,
                                   require_current_versions, require_released_versions)
 from staging_cd_pointer_deploy import run as run_release
-from staging_cd_deploy_result import read as read_component_result, retain as retain_component_result
+from staging_cd_deploy_result import persist, read as read_component_result
+import staging_cd_smoke_result as smoke_result
 
 IDENTITY_KEYS = ("GITHUB_REPOSITORY", "GITHUB_REF", "GITHUB_EVENT_NAME",
                  "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT")
-PROCESS_KEYS = ("PATH", "LANG", "LC_ALL", "RUNNER_TEMP")
 RUNTIME_PROOF_KEYS = ("ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
                       "CD_RUNTIME_POINTER_PROOF_PUBLIC_KEY")
 DISABLED = 100
@@ -54,7 +54,6 @@ RESULTS = {0: PENDING_RUNTIME_CHECK,
            30: "FAIL: deployment not admitted; no mutation attempted",
            40: "FAIL: deployment input or configuration error",
            50: "FAIL: qualified components passed controller checks; incompatible peers were withheld"}
-
 
 PRECONDITIONS = {"mode", "checkout", "policy", "credentials-format", "budget", "authority"}
 # Outcome tokens the public log may carry; anything else stays "unreported".
@@ -80,29 +79,6 @@ def precondition(reason, refusal_code=30):
     except Exception as error:
         # Unexpected setup errors retain the caller's configuration-error status.
         raise NotAdmitted(reason, 40) from error
-
-
-def private_script(env, run_command=subprocess.run):
-    revision = env.get("CD_INFRA_REF")
-    require(matches(r"[0-9a-f]{40}", revision), "Private checkout must use an immutable commit")
-    root = checkout_path(env)
-    require(root.is_dir(), "Private checkout is absent")
-    current = root
-    directory = controller(env)
-    for part in (*directory, "scripts", "deploy_set.py"):
-        current = current / part
-        require(not current.is_symlink(), "Private entry point links are forbidden")
-    require(current.is_file(), "Private deployment entry point is absent")
-    child_env = {k: env[k] for k in PROCESS_KEYS if k in env}
-    child_env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0")
-    for args, expected in ((["rev-parse", "HEAD"], revision),
-                           (["status", "--porcelain", "--untracked-files=all", "--", "/".join(directory)], "")):
-        result = run_command(["git", "-C", str(root), *args], env=child_env,
-                             capture_output=True, text=True, timeout=30, check=False)
-        require(result.returncode == 0 and result.stdout.strip() == expected,
-                "Private checkout differs from the reviewed commit")
-    return current
-
 
 
 def execute(script, release_file, mode, started, env, *, timeout=None, target=STAGING, limit=None):
@@ -226,7 +202,8 @@ def controller_receipts(receipts, transition, script, directory, started, env, c
 
 def deploy(env, masker, script_reader=private_script, runner=None,
            tool_reader=tool_environment, policy_reader=deploy_selection, on_disabled=lambda: None,
-           on_private_refusal=None, on_unverified=None, on_rolled_back=None, on_overtaken=lambda _keys: None):
+           on_private_refusal=None, on_unverified=None, on_rolled_back=None,
+           on_overtaken=lambda _keys: None, on_smoke_failures=lambda _failures: None):
     event_identity(env)
     value = validate_set(document(env.get("CD_RELEASE_SET")))
     mode, started = env.get("CD_DEPLOY_MODE"), env.get("CD_STARTED_AT")
@@ -261,10 +238,12 @@ def deploy(env, masker, script_reader=private_script, runner=None,
     child_env.update({key: env[key] for key in RUNTIME_PROOF_KEYS if key in env})
     if on_private_refusal is not None or on_unverified is not None or on_rolled_back is not None:
         child_env["CD_REPORT_REFUSAL"] = "1"
+        if target == STAGING:
+            child_env["CD_REPORT_SMOKE"] = "1"
     # A set has independent source SHAs; the file is the sole source authority.
     # App tokens, registry credentials, keys and Actions command files stay out.
     receipts = {key: value["receipts"][key] for key in selected}
-    result = None
+    result, failures = None, {}
     private_reason = None
     group_outcome = 0
     verification = None
@@ -297,6 +276,12 @@ def deploy(env, masker, script_reader=private_script, runner=None,
             runner = partial(execute, limit=limit)
         try:
             code = run_release(runner, script, path, request, receipts, started, mode, target, env, child_env, limit, masker)
+            if target == STAGING and code in (10, 20, 30):
+                failures = smoke_result.read_release(
+                    path, request, receipts,
+                    pointer_enabled=env.get("CD_RUNTIME_POINTER_PUBLICATION_ENABLED") == "true",
+                )
+                on_smoke_failures(failures)
             if code == 20 and on_unverified is not None:
                 verification = read_verification(path.with_name("verification-code"), request)
             if code == 10 and on_rolled_back is not None:
@@ -323,15 +308,12 @@ def deploy(env, masker, script_reader=private_script, runner=None,
         if on_unverified is not None:
             on_unverified(*(verification or ("phase-budget", "unreported")))
         return 20
-    if result is not None:
-        try:
-            retain_component_result(result, env)
-            from staging_cd_deploy_result import emit
-            emit(result, request, code, env)
-        except (OSError, ValueError, KeyError, TypeError):
-            if on_unverified is not None:
-                on_unverified("result", "unreported")
-            return 20
+    try:
+        persist(result, request, code, failures, env)
+    except (OSError, ValueError, KeyError, TypeError):
+        if on_unverified is not None:
+            on_unverified("result", "unreported")
+        return 20
     if verification is not None:
         on_unverified(*verification)
     if private_reason is not None:
@@ -370,7 +352,6 @@ def explain(outcome, reason, private, verification, recovery, release, site, rai
         return report("deploy-contract", "contract-read-failed", subject="deploy")
     return None
 
-
 # Transient, yet an immediate retry is wrong: interrupted is an operator's
 # cancel or stop, which a retry would undo, and fence is another project's
 # rollout in the shared namespace, which an immediate re-admission meets again.
@@ -404,9 +385,8 @@ def automatic_retry(outcome, private, reason, env):
 def main():
     outcome, skipped = 40, False
     reason, private, site, raised = None, None, None, False
-    verification = "unreported"
-    recovery = "unreported"
-    release = "unreported"
+    verification = recovery = release = "unreported"
+    smoke_failures = {}
     overtaken_keys = []
     try:
         entry_elapsed = elapsed(os.environ.get("CD_STARTED_AT"))
@@ -435,7 +415,7 @@ def main():
         try:
             outcome = deploy(os.environ, masker, on_disabled=disabled, on_private_refusal=private_refusal,
                              on_unverified=unverified, on_rolled_back=rolled_back,
-                             on_overtaken=overtaken_keys.extend)
+                             on_overtaken=overtaken_keys.extend, on_smoke_failures=smoke_failures.update)
         except NotAdmitted as refusal:
             outcome = refusal.code
             # The precondition's own check, never the wrapper, names the line.
@@ -447,6 +427,7 @@ def main():
             raise
         return outcome in (0, DISABLED, SUPERSEDED_BY_NEWER_FINAL)
     result = run_private(operation, None, subject="deploy", explain=False)
+    smoke_result.emit(smoke_failures)
     if result == 0 and outcome == SUPERSEDED_BY_NEWER_FINAL:
         # Nothing was deployed; fixed component tokens only cross this boundary.
         print(f"SKIP deployment reason={OVERTAKEN} components={','.join(overtaken_keys)}: "

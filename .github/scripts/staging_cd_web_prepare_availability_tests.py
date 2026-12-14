@@ -3,7 +3,6 @@ import json
 from pathlib import Path
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
 from threading import Event, Thread
 import time
 import unittest
@@ -86,17 +85,36 @@ class WebPrepareAvailabilityTests(unittest.TestCase):
         self.assertEqual(self.rows[-1]["attempts"], len(PREPARE))
 
     def test_prepared_cohort_rejects_first_attempt_errors(self):
-        for status, body in ((404, b"missing"), (503, b"unavailable"), (200, b"x" * len(STOCK["chunk-old.js"]))):
+        for status, body, delta in (
+            (404, b"missing", None),
+            (503, b"unavailable", None),
+            (200, b"x", 1 - len(STOCK["chunk-old.js"])),
+            (200, b"x" * len(STOCK["chunk-old.js"]), 0),
+        ):
             with self.subTest(status=status):
                 self.requests.clear()
                 self.serve = lambda name: (status, body) if name == "chunk-old.js" else self.serve_prepare(name)
-                with self.assertRaisesRegex(Refusal, "prepared asset availability failed"):
+                with self.assertRaisesRegex(Refusal, "prepared asset availability failed") as raised:
                     self.verify_current()
+                self.assertEqual(
+                    raised.exception.smoke_observation, ("smoke_web_prepared_union_assets", status, delta)
+                )
                 self.assertEqual(len(self.requests), len(PREPARE))
                 self.assertFalse(self.rows[-1]["passed"])
                 self.assertEqual(self.rows[-1]["failures"], 1)
                 self.assertEqual(self.rows[-1]["http_404"], int(status == 404))
                 self.assertEqual(self.rows[-1]["http_503"], int(status == 503))
+
+    def test_prepared_transport_timeout_carries_only_its_class(self):
+        def timeout(*_args, **_kwargs):
+            raise TimeoutError("synthetic private response")
+
+        with self.assertRaisesRegex(Refusal, "prepared asset availability failed") as raised:
+            verify_prepared(self.origin, self.prepare, catalog_sha256=sha256(self.prepare),
+                            deadline=time.monotonic() + 5, record=self.rows.append, fetch=timeout)
+        self.assertEqual(
+            raised.exception.smoke_observation, ("smoke_web_prepared_union_assets", "timeout", None)
+        )
 
     def test_prepared_cohort_rejects_wrong_catalog_and_expired_deadline(self):
         self.serve = self.serve_prepare
@@ -158,8 +176,11 @@ class WebPrepareAvailabilityTests(unittest.TestCase):
             settled.set()
             return submit_ns, settle_ns
 
-        with self.assertRaisesRegex(Refusal, "had no requests started during the rollout"):
+        with self.assertRaisesRegex(Refusal, "had no requests started during the rollout") as raised:
             self.watch(rollout, fetch=fetch)
+        self.assertEqual(
+            raised.exception.smoke_observation, ("smoke_web_prepare_overlap_in_window", None, None)
+        )
         result = self.rows[-1]
         self.assertFalse(result["passed"])
         self.assertEqual(result["in_window_starts"], 0)
@@ -251,57 +272,15 @@ class WebPrepareAvailabilityTests(unittest.TestCase):
             self.watch(rollout)
         self.assertEqual(self.rows[-1]["phases"]["prepare"]["failures"], 1)
 
-    def test_cli_uses_fresh_handoff_files_and_journals_the_result(self):
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            stock, prepare, ready, submitted, settled, journal = (
-                root / name for name in ("stock.json", "prepare.json", "ready", "submitted", "settled", "evidence.jsonl")
-            )
-            stock.write_bytes(catalog_bytes(STOCK))
-            prepare.write_bytes(catalog_bytes(PREPARE))
-            arguments = [
+    def test_direct_invocation_refuses_without_echoing_arguments(self):
+        process = subprocess.run(
+            [
                 sys.executable, "-B", str(Path(__file__).with_name("staging_cd_web_prepare_availability.py")),
-                "--origin", self.origin, "--incumbent-catalog", str(stock), "--prepare-catalog", str(prepare),
-                "--incumbent-sha256", sha256(self.stock), "--prepare-sha256", sha256(self.prepare),
-                "--incumbent-image", STOCK_IMAGE, "--prepare-image", PREPARE_IMAGE,
-                "--ready-file", str(ready), "--submit-file", str(submitted), "--settled-file", str(settled),
-                "--evidence", str(journal),
-                "--seconds", "30",
-            ]
-            with subprocess.Popen(arguments, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
-                try:
-                    deadline = time.monotonic() + 15
-                    while not ready.is_file() and process.poll() is None and time.monotonic() < deadline:
-                        time.sleep(0.01)
-                    if not ready.is_file():
-                        if process.poll() is None:
-                            process.kill()
-                        _, stderr = process.communicate(timeout=10)
-                        self.fail(f"Prepare check did not begin sampling: {stderr}")
-                    submit_ns = time.time_ns()
-                    submitted.write_text(f"{submit_ns}\n")
-                    while time.monotonic() < deadline:
-                        if any(row.get("request_started_ns", 0) >= submit_ns
-                               for row in map(json.loads, journal.read_text().splitlines()[:-1])):
-                            break
-                        time.sleep(0.01)
-                    else:
-                        self.fail("No overlap request started after the submit marker")
-                    self.serve = self.serve_prepare
-                    status = root / "status"
-                    status.write_text(f"prepared {time.time_ns()}\n")
-                    status.rename(settled)
-                    stdout, stderr = process.communicate(timeout=10)
-                    self.assertEqual(process.returncode, 0, stderr)
-                    self.assertIn("PASS", stdout)
-                finally:
-                    if process.poll() is None:
-                        process.kill()
-            original = journal.read_text()
-            self.assertTrue(json.loads(original.splitlines()[-1])["passed"])
-            replay = subprocess.run(arguments, text=True, capture_output=True, timeout=10)
-            self.assertEqual(replay.returncode, 1)
-            self.assertEqual(journal.read_text(), original)
+                "--fixture-private-argument",
+            ],
+            text=True, capture_output=True, timeout=5,
+        )
+        self.assertEqual((process.returncode, process.stdout, process.stderr), (2, "", ""))
 
 
 if __name__ == "__main__":

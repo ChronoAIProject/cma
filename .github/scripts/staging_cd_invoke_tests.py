@@ -153,7 +153,7 @@ class InvokeTests(unittest.TestCase):
                     runner.side_effect = refuse
 
                 def operation(values, masker, on_disabled, on_private_refusal, on_unverified, on_rolled_back,
-                              on_overtaken=None):
+                              on_overtaken=None, on_smoke_failures=None):
                     return real_deploy(values, masker, reader, runner,
                                        policy_reader=policy, on_disabled=on_disabled, on_private_refusal=on_private_refusal)
 
@@ -208,7 +208,7 @@ class InvokeTests(unittest.TestCase):
         real_deploy = invoke.deploy
 
         def operation(values, masker, on_disabled, on_private_refusal, on_unverified, on_rolled_back,
-                      on_overtaken=None):
+                      on_overtaken=None, on_smoke_failures=None):
             return real_deploy(values, masker, reader, runner, policy_reader=policy, on_disabled=on_disabled,
                                on_private_refusal=on_private_refusal, on_unverified=on_unverified)
 
@@ -508,7 +508,7 @@ class InvokeTests(unittest.TestCase):
             summary.write_text("Infrastructure revision: `" + "c" * 40 + "`\n")
             env["GITHUB_STEP_SUMMARY"] = str(summary)
             def operation(_env, _masker, on_disabled, on_private_refusal, on_unverified, on_rolled_back,
-                          on_overtaken=None):
+                          on_overtaken=None, on_smoke_failures=None):
                 return code if code in (0, 10, 20, 30, 40) else 20
             for code in (0, 10, 20, 30, 40, 1):
                 output = io.StringIO()
@@ -650,7 +650,7 @@ class InvokeTests(unittest.TestCase):
 
     def test_disabled_main_exits_success_with_skip_summary_and_no_deployed_claim(self):
         def operation(_env, _masker, on_disabled, on_private_refusal, on_unverified, on_rolled_back,
-                      on_overtaken=None):
+                      on_overtaken=None, on_smoke_failures=None):
             on_disabled()
             return invoke.DISABLED
         with tempfile.TemporaryDirectory() as directory:
