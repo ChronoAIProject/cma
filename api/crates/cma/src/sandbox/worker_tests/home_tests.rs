@@ -208,39 +208,6 @@ pub(super) fn adapter(harness: &Harness, homes: Arc<Homes>) -> Arc<dyn SandboxAd
     )
 }
 
-pub(super) fn worker(harness: &Harness, homes: Arc<Homes>, holder: &str) -> Arc<SandboxWorker> {
-    worker_with_adapter(harness, adapter(harness, homes), holder)
-}
-
-fn worker_with_adapter(
-    harness: &Harness,
-    adapter: Arc<dyn SandboxAdapter>,
-    holder: &str,
-) -> Arc<SandboxWorker> {
-    worker_with_image(harness, adapter, holder, runtime_image())
-}
-
-pub(super) fn worker_with_image(
-    harness: &Harness,
-    adapter: Arc<dyn SandboxAdapter>,
-    holder: &str,
-    runtime_image: String,
-) -> Arc<SandboxWorker> {
-    SandboxWorker::new(
-        SandboxWorkerDependencies {
-            store: harness.store.clone(),
-            adapter,
-            credentials: harness.credentials.clone(),
-            workspaces: Arc::new(WorkspaceRecorder {
-                actions: harness.actions.clone(),
-            }),
-            registry: harness.registry.clone(),
-        },
-        SandboxWorkerConfig::new(holder, "test", runtime_image, harness.policy.clone())
-            .with_home_policy(Some(home_policy())),
-    )
-}
-
 #[tokio::test]
 async fn lost_allocation_response_reuses_the_same_prepared_disk_without_issuing_credentials() {
     use layer2_core::sandbox::SandboxHome;
