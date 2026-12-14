@@ -131,8 +131,11 @@ pub(in crate::store) fn validate_mutation(
         || actual_last_seq != mutation.expected_last_seq
         || mutation.agent.conversation.last_seq != next_last_seq
         || current.conversation.conversation_id != mutation.agent.conversation.conversation_id
-        || current.conversation.runtime_generation != Some(mutation.runtime_generation)
-        || mutation.agent.conversation.runtime_generation != Some(mutation.runtime_generation)
+        || InterruptBindReject::RuntimeGeneration.when(
+            current.conversation.runtime_generation != Some(mutation.runtime_generation)
+                || mutation.agent.conversation.runtime_generation
+                    != Some(mutation.runtime_generation),
+        )
         || immutable_fields_changed(current, &mutation.agent)
         || mutation.agent.validate_conversation().is_err()
     {

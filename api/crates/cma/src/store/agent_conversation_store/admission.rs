@@ -1,4 +1,5 @@
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use layer2_core::sandbox::agent_io::InterruptBindReject;
 use layer2_core::sandbox::store::{
     validate_agent_conversation_admission, AgentConversationMutation, SandboxStoreError,
 };
@@ -27,6 +28,7 @@ pub(super) async fn require_current(
             .as_ref()
             .is_some_and(|fence| fence.require_current().is_err())
     {
+        InterruptBindReject::Authorization.record();
         let _ = session.abort_guarded().await;
         return Err(SandboxStoreError::Conflict);
     }
@@ -69,6 +71,7 @@ pub(super) async fn validate_and_fence(
         (_, None) => None,
     };
     validate_agent_conversation_admission(current, parent.as_ref(), mutation)
+        .inspect_err(|_| InterruptBindReject::ParentFence.record())
         .map_err(ApplyError::Domain)?;
     let Some(mut parent) = parent else {
         return Ok(());
@@ -87,10 +90,20 @@ pub(super) async fn validate_and_fence(
         store
             .bindings
             .conversation_authority(fence.binding_authority(), session)
-            .await?;
-        let snapshot = execution_snapshot.ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
+            .await
+            .map_err(ApplyError::from)
+            .inspect_err(|error| {
+                if matches!(error, ApplyError::Domain(_)) {
+                    InterruptBindReject::Authorization.record();
+                }
+            })?;
+        let snapshot = execution_snapshot.ok_or_else(|| {
+            InterruptBindReject::Authorization.record();
+            ApplyError::Domain(SandboxStoreError::Conflict)
+        })?;
         fence
             .validate_snapshot(&snapshot)
+            .inspect_err(|_| InterruptBindReject::Authorization.record())
             .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?;
     } else if mutation.command_claim.is_some() && mutation.trigger_execution_fence.is_none() {
         let policy = store
@@ -106,6 +119,7 @@ pub(super) async fn validate_and_fence(
                     ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string()))
                 })?;
             if !personal {
+                InterruptBindReject::Authorization.record();
                 return Err(ApplyError::Domain(SandboxStoreError::Conflict));
             }
         }
@@ -147,6 +161,7 @@ pub(super) async fn validate_and_fence(
             })?;
         Ok(())
     } else {
+        InterruptBindReject::ParentFence.record();
         Err(ApplyError::Domain(SandboxStoreError::Conflict))
     }
 }

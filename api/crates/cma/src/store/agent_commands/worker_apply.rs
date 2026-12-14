@@ -1,6 +1,6 @@
 use layer2_core::sandbox::agent_io::{
     command_ready_for_claim, AdmittedAgentCommand, AgentCommand, CommandClaim, CommandClaimRequest,
-    CommandLane, CommandLedgerError,
+    CommandLane, CommandLedgerError, InterruptBindReject,
 };
 use layer2_core::{sandbox::Agent, AgentId};
 use mongodb::bson::{doc, Document};
@@ -82,17 +82,26 @@ pub(super) async fn load_claim(
         .find_one(doc! { "_id": claim.agent_id.as_str() })
         .session(&mut *session)
         .await?
-        .ok_or(CommandLedgerError::StaleClaim)?;
+        .ok_or_else(|| {
+            InterruptBindReject::LaneClaim.record();
+            CommandLedgerError::StaleClaim
+        })?;
     let lane = lane_records::read(&lane, claim.agent_id.as_str())?;
-    lane.require_claim(claim, now)?;
+    lane.require_claim(claim, now)
+        .inspect_err(|_| InterruptBindReject::LaneClaim.record())?;
     let row = store
         .agent_commands
         .find_one(doc! { "_id": claim.command_id.as_str() })
         .session(&mut *session)
         .await?
-        .ok_or(CommandLedgerError::StaleClaim)?;
+        .ok_or_else(|| {
+            InterruptBindReject::CommandClaim.record();
+            CommandLedgerError::StaleClaim
+        })?;
     let command = records::read(&row)?;
-    command.require_claim(claim, now)?;
+    command
+        .require_claim(claim, now)
+        .inspect_err(|_| InterruptBindReject::CommandClaim.record())?;
     if lane.lease != command.work.lease {
         return Err(CommandLedgerError::Corrupt.into());
     }

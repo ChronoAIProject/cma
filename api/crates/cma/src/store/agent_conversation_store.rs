@@ -4,7 +4,7 @@ use crate::store::agent_log_telemetry::ScanCaller;
 use crate::store::agent_ownership::admission::{store_deadline, AdmittedOpenError};
 use crate::store::transaction_terminal::{run_admitted, GuardedTerminal as _};
 use layer2_core::ids::AgentId;
-use layer2_core::sandbox::agent_io::CommandClaim;
+use layer2_core::sandbox::agent_io::{CommandClaim, InterruptBindReject};
 use layer2_core::sandbox::agent_live_skills::AgentSkillInstallStatus;
 use layer2_core::sandbox::store::{
     AgentConversationMutation, AgentConversationStore, SandboxStoreError,
@@ -197,9 +197,10 @@ async fn commit_conversation_inner(
         {
             Ok(opened) => opened,
             Err(AdmittedOpenError::Timeout) => {
+                InterruptBindReject::MemberAdmission.record();
                 return Err(SandboxStoreError::Unavailable(
                     "member write admission deadline exceeded".into(),
-                ))
+                ));
             }
             Err(AdmittedOpenError::Driver(error)) if is_transient(&error) => {
                 timing.driver_error(&error);
@@ -239,6 +240,7 @@ async fn commit_conversation_inner(
             let receipt = match applied {
                 Ok(receipt) => receipt,
                 Err(ApplyError::Domain(error)) => {
+                    InterruptBindReject::Publication.record();
                     let _ = session.abort_guarded().await;
                     return Err(error);
                 }

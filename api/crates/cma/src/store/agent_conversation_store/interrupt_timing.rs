@@ -1,6 +1,6 @@
 //! One content-free record after a slow, failed or cancelled interrupt bind.
 use super::SandboxStoreError;
-use layer2_core::sandbox::agent_io::{CommandClaim, INTERRUPT_TIMING_TARGET};
+use layer2_core::sandbox::agent_io::{CommandClaim, InterruptBindReject, INTERRUPT_TIMING_TARGET};
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -98,6 +98,8 @@ impl Drop for Report<'_> {
             return;
         }
         let micros = |stage: Stage| self.elapsed[stage as usize].as_micros() as u64;
+        let rejection =
+            InterruptBindReject::first(self.command).filter(|_| self.outcome != "committed");
         tracing::warn!(target: INTERRUPT_TIMING_TARGET, parent: None,
             event = "interrupt_store_timing",
             command_id = %format_args!("{:.128}", self.command),
@@ -111,6 +113,8 @@ impl Drop for Report<'_> {
             transaction_us = micros(Stage::Transaction),
             reconciliation_us = micros(Stage::Reconciliation),
             attempts = self.attempts, write_conflicts = self.write_conflicts,
+            bind_reject_at = rejection.map(|(stage, _)| tracing::field::debug(stage)),
+            queue_remaining_ms = rejection.map(|(_, remaining)| remaining),
             "Measured interrupt store bind");
     }
 }

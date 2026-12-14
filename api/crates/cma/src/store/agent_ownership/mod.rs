@@ -6,6 +6,7 @@ use layer2_core::agent_ownership::{
     Membership, OwnershipError, OwnershipFailure, OwnershipLease, OwnershipStore, OwnershipToken,
     ParentPlacement, ReconciliationOwner, DEFAULT_LEASE_MS, MEMBER_LEASE_MS, PROTOCOL_VERSION,
 };
+use layer2_core::sandbox::agent_io::InterruptBindReject;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::{sandbox_shard_id, AgentId, SandboxId};
 use mongodb::bson::{doc, Document};
@@ -185,6 +186,7 @@ impl MongoAgentOwnership {
             .await
             .map_err(|error| write_error("manager_member", error))?;
         if member.matched_count != 1 {
+            InterruptBindReject::ManagerMember.record();
             return Err(FenceError::Domain(SandboxStoreError::Conflict));
         }
         let matched = self
@@ -200,6 +202,7 @@ impl MongoAgentOwnership {
         if matched == 1 {
             Ok(())
         } else {
+            InterruptBindReject::AgentOwner.record();
             Err(FenceError::Domain(SandboxStoreError::Conflict))
         }
     }

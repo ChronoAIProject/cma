@@ -22,6 +22,7 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Logs {
 
 #[tokio::test(start_paused = true)]
 async fn interrupt_measurements_accumulate_only_completed_stages_before_one_report() {
+    use crate::sandbox::agent_io::InterruptBindReject;
     let logs = Logs::default();
     let subscriber = tracing_subscriber::fmt()
         .json()
@@ -36,12 +37,22 @@ async fn interrupt_measurements_accumulate_only_completed_stages_before_one_repo
         fence: 1,
     };
     let mut timing = InterruptTiming::new(Some(&claim));
+    timing.queue_deadline = Some("2000-01-01T00:00:00Z");
     for result in [Err("private-conflict"), Ok(())] {
         timing
             .lookup(tokio::time::advance(Duration::from_millis(7)))
             .await;
         let attempted = timing
             .bind(async {
+                let id = claim.command_id.as_str();
+                assert_eq!(InterruptBindReject::first(id), None);
+                if InterruptBindReject::QueueExpired.when(result.is_err()) {
+                    let (reason, remaining) = InterruptBindReject::first(id).unwrap();
+                    assert_eq!(reason, InterruptBindReject::QueueExpired);
+                    assert!(remaining < 0);
+                } else {
+                    assert_eq!(InterruptBindReject::first(id), None);
+                }
                 tokio::time::advance(Duration::from_millis(2)).await;
                 result
             })

@@ -90,7 +90,8 @@ pub use input::{AgentAttachmentReference, AgentContent, AgentInput};
 mod preparation_diagnostics;
 pub(super) use preparation_diagnostics::InterruptTiming;
 pub use preparation_diagnostics::{
-    command_access_error_kind, observe_command_preparation, INTERRUPT_TIMING_TARGET,
+    command_access_error_kind, observe_command_preparation, InterruptBindReject,
+    INTERRUPT_TIMING_TARGET,
 };
 
 pub use lane::{command_ready_for_claim, CommandLane};

@@ -305,6 +305,7 @@ impl AgentOperationService {
     ) -> Result<AgentOperationReceipt, AgentOperationError> {
         self.require_owner_authority(caller)?;
         let mut timing = super::agent_io::InterruptTiming::new(self.command_claim.as_ref());
+        timing.queue_deadline = admitted.map(|command| command.queue_deadline.as_str());
         // The first bind validates the issuing snapshot in the transaction.
         // A conflict must fetch a new snapshot. The writer always reauthorizes.
         let mut issued = admitted.and_then(|command| {

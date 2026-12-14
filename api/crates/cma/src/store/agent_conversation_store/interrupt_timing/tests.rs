@@ -99,6 +99,55 @@ async fn one_slow_claim_aggregates_attempts_and_distinguishes_each_stage() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn first_bind_rejection_survives_rollback_and_is_scoped_to_one_command() {
+    let (logs, _guard) = capture();
+    let (claim, event) = fixture();
+    let command = claim.command_id.as_str();
+    for (deadline, reason) in [
+        ("2099-01-01T00:00:00Z", InterruptBindReject::ManagerMember),
+        ("2000-01-01T00:00:00Z", InterruptBindReject::QueueExpired),
+    ] {
+        InterruptBindReject::observe(command, deadline, async {
+            let (_, mut timer) = classify_write_admission(Some(&claim), Some(&event));
+            timer.enter(Stage::Transaction);
+            assert_eq!(InterruptBindReject::first(command), None);
+            reason.record();
+            let first = InterruptBindReject::first(command).unwrap();
+            assert_eq!(first.0, reason);
+            assert_eq!(first.1 < 0, reason == InterruptBindReject::QueueExpired);
+            assert_eq!(InterruptBindReject::first("other-command"), None);
+            advance(Duration::from_secs(2)).await;
+            InterruptBindReject::Publication.record();
+            assert_eq!(InterruptBindReject::first(command), Some(first));
+            timer.finish(&Err::<(), _>(SandboxStoreError::Conflict));
+            drop(timer);
+            let text = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+            let line = text.lines().last().unwrap();
+            assert!(
+                line.contains(&format!("bind_reject_at={reason:?}")),
+                "{line}"
+            );
+            assert!(
+                line.contains(&format!("queue_remaining_ms={}", first.1)),
+                "{line}"
+            );
+            assert!(!line.contains("private"));
+        })
+        .await;
+        assert_eq!(InterruptBindReject::first(command), None);
+    }
+    assert_eq!(
+        logs.0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|&&byte| byte == b'\n')
+            .count(),
+        2
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn ordinary_mutations_unclaimed_interrupts_and_fast_success_are_silent() {
     let (logs, _guard) = capture();
     let (claim, mut event) = fixture();
