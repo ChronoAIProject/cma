@@ -40,6 +40,7 @@ export function fundingState(kind: 'off' | 'eligible' | 'restricted'): SandboxFu
     hasCurrentLease: kind !== 'off',
     blocked: kind === 'restricted',
     canSpend: () => kind !== 'restricted',
+    canFollowReturn: () => false,
     checking: false,
     unavailable: false,
     recheck: async () => undefined,

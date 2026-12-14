@@ -88,6 +88,21 @@ function observe(fence: Fence, standing: SandboxStanding, subject: string): Obse
   return observation;
 }
 
+export function matchesEligibleStanding(
+  expected: SandboxStanding,
+  current: SandboxStanding | undefined,
+) {
+  return (
+    expected.funding_state !== 'restricted' &&
+    current?.funding_state === expected.funding_state &&
+    current.account_ref === expected.account_ref &&
+    current.service_id === expected.service_id &&
+    current.standing_revision === expected.standing_revision &&
+    current.owner_ref.subject === expected.owner_ref.subject &&
+    current.owner_ref.issuer === expected.owner_ref.issuer
+  );
+}
+
 export function useSandboxStanding(api: Reader | undefined, active: boolean) {
   const source = api ?? fallback;
   const cache = useQueryClient();
@@ -97,6 +112,7 @@ export function useSandboxStanding(api: Reader | undefined, active: boolean) {
   const visible = useReadVisible(active && api !== undefined && subject !== undefined);
   const scopeToken = useMemo(() => ({ scopeId }), [scopeId]);
   const fences = useRef(new WeakMap<object, Fence>());
+  const [refusalScope, setRefusalScope] = useState<object>();
   const getFence = useCallback(() => {
     const previous = fences.current.get(scopeToken);
     if (previous) return previous;
@@ -119,9 +135,12 @@ export function useSandboxStanding(api: Reader | undefined, active: boolean) {
           timeoutMs: 2000,
         });
         signal.throwIfAborted();
-        if (result.enabled) return observe(fence, result.standing, subject);
-        fences.current.delete(scopeToken);
-        return { kind: 'disabled' };
+        const observation = result.enabled
+          ? observe(fence, result.standing, subject)
+          : { kind: 'disabled' as const };
+        if (!result.enabled) fences.current.delete(scopeToken);
+        setRefusalScope((scope) => (scope === scopeToken ? undefined : scope));
+        return observation;
       } catch (error) {
         // During mixed-version rollout an older server has no standing route.
         if (!fence.confirmed && !fence.refusal && error instanceof ApiError && error.status === 404)
@@ -148,9 +167,12 @@ export function useSandboxStanding(api: Reader | undefined, active: boolean) {
       const allowed = () => {
         if (!authority.canRead()) return false;
         if (source !== 'return') return true;
-        const { confirmed, failed } = getFence();
+        const { confirmed, failed, refusal } = getFence();
         return (
-          confirmed !== undefined && !failed && performance.now() < confirmed.observation.expires
+          confirmed !== undefined &&
+          !failed &&
+          !refusal &&
+          performance.now() < confirmed.observation.expires
         );
       };
       if (!visible || !allowed()) return;
@@ -170,15 +192,22 @@ export function useSandboxStanding(api: Reader | undefined, active: boolean) {
   const canSpend = useCallback(() => {
     if (!authority.canRead()) return false;
     const { confirmed, refusal, failed } = getFence();
+    if (refusal) return false;
     if (!confirmed) return true;
     const { observation } = confirmed;
     return (
-      !refusal &&
       !failed &&
       performance.now() < observation.expires &&
       observation.standing.funding_state !== 'restricted'
     );
   }, [authority, getFence]);
+  const canFollowReturn = useCallback(
+    (expected: SandboxStanding) => {
+      if (!canSpend()) return false;
+      return matchesEligibleStanding(expected, getFence().confirmed?.observation.standing);
+    },
+    [canSpend, getFence],
+  );
   const reportRefusal = useCallback(
     (error: unknown) => {
       if (!(error instanceof SandboxFundingError) || !authority.canRead()) return;
@@ -195,10 +224,11 @@ export function useSandboxStanding(api: Reader | undefined, active: boolean) {
         (minimum === undefined || BigInt(standing_revision) >= BigInt(minimum))
       ) {
         fence.refusal = { account: account_ref, revision: standing_revision, reason: reason_code };
+        setRefusalScope(scopeToken);
       }
       void recheck();
     },
-    [authority, getFence, recheck],
+    [authority, getFence, recheck, scopeToken],
   );
   useEffect(() => {
     if (!visible) return;
@@ -225,17 +255,19 @@ export function useSandboxStanding(api: Reader | undefined, active: boolean) {
   const unavailable = enabled && stale;
   const standing = visible && !checking && !unavailable ? current?.standing : undefined;
   const previous = visible ? current?.standing : undefined;
-  const blocked = enabled && (stale || previous?.funding_state === 'restricted');
+  const refused = refusalScope === scopeToken;
+  const blocked = enabled && (stale || refused || previous?.funding_state === 'restricted');
   return {
     standing,
     scope: scopeToken,
     enabled,
-    hasCurrentLease: enabled && !stale,
+    hasCurrentLease: enabled && !stale && !refused,
     checking: visible && checking,
     unavailable,
     previous,
     blocked,
     canSpend,
+    canFollowReturn,
     recheck,
     reportRefusal,
   };

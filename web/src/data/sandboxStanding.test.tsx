@@ -228,3 +228,53 @@ it('does not reopen spending on a normal reading at the definitive refusal revis
   await waitFor(() => expect(hook.result.current.checking).toBe(false));
   expect(hook.result.current.blocked).toBe(true);
 });
+
+it.each(['disabled', 'newer', 'owner change'] as const)(
+  'fences a pre-discovery denial until %s without presenting billing before discovery',
+  async (resolution) => {
+    const first = deferred<Reply>();
+    const recovery = deferred<Reply>();
+    const read = vi
+      .fn<Read>()
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce(decision('normal', '43'))
+      .mockReturnValueOnce(recovery.promise);
+    const source = { read };
+    const hook = renderHook(() => useSandboxStanding(source, true));
+    await waitFor(() => expect(read).toHaveBeenCalledOnce());
+    act(() => hook.result.current.reportRefusal(fundingRefusal()));
+    const write = vi.fn();
+    if (hook.result.current.canSpend()) write();
+    expect(write).not.toHaveBeenCalled();
+    expect(hook.result.current.enabled).toBe(false);
+    await waitFor(() => expect(hook.result.current.checking).toBe(false));
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(hook.result.current.canSpend()).toBe(false);
+    if (resolution === 'owner change') {
+      subject = 'owner-b';
+      recovery.resolve({ enabled: false });
+      hook.rerender();
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+    } else {
+      act(() => {
+        void hook.result.current.recheck();
+      });
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+      await act(async () =>
+        recovery.resolve(resolution === 'disabled' ? { enabled: false } : decision('normal', '44')),
+      );
+    }
+    await waitFor(() => expect(hook.result.current.canSpend()).toBe(true));
+  },
+);
+
+it('keeps spending open during first discovery after an authority-free 503', async () => {
+  const read = vi.fn<Read>().mockResolvedValue({ enabled: false });
+  const source = { read };
+  const hook = renderHook(() => useSandboxStanding(source, true));
+  act(() => hook.result.current.reportRefusal(fundingRefusal(503)));
+  expect(hook.result.current.canSpend()).toBe(true);
+  await waitFor(() => expect(hook.result.current.checking).toBe(false));
+  expect(hook.result.current.enabled).toBe(false);
+  expect(hook.result.current.canSpend()).toBe(true);
+});
