@@ -227,6 +227,7 @@ impl MongoSandboxStore {
         let mut ownership =
             MongoAgentOwnership::open_existing(&self.client, &self.agents.namespace().db)?;
         ownership.startup_document_containment = self.startup_document_containment;
+        ownership.heartbeat_client = self.heartbeat_client.take();
         if member_write_admission {
             ownership.admission = Some(std::sync::Arc::new(
                 super::admission::MemberAdmission::new(instance.clone()),

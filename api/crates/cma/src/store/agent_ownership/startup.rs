@@ -89,6 +89,7 @@ impl MongoAgentOwnership {
     ) -> Self {
         Self {
             client: client.clone(),
+            heartbeat_client: None,
             receiver_diagnostics_enabled,
             startup_document_containment: false,
             admission: None,
@@ -102,6 +103,7 @@ impl MongoAgentOwnership {
         let database = client.database(self.database.name());
         Self {
             client: client.clone(),
+            heartbeat_client: self.heartbeat_client.clone(),
             receiver_diagnostics_enabled: self.receiver_diagnostics_enabled,
             startup_document_containment: self.startup_document_containment,
             admission: self.admission.clone(),
@@ -109,6 +111,16 @@ impl MongoAgentOwnership {
             owners: majority_collection(&database, OWNERS),
             database,
         }
+    }
+
+    // A separate admission queue cannot protect a heartbeat waiting on
+    // the business connection pool. The renewal and majority read are serial.
+    pub(in crate::store) fn heartbeat_client(
+        mut options: mongodb::options::ClientOptions,
+    ) -> mongodb::error::Result<Client> {
+        options.min_pool_size = Some(1);
+        options.max_pool_size = Some(1);
+        Client::with_options(options)
     }
 
     #[cfg(feature = "qualification-hooks")]

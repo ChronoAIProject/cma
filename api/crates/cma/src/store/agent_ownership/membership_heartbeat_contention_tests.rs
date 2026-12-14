@@ -13,6 +13,21 @@ impl Fixture {
             .unwrap();
     }
 
+    async fn occupy_business_pool(&self, commands: &[&str]) -> tokio::task::JoinHandle<()> {
+        let count = self
+            .fault_commands(
+                commands,
+                doc! {"blockConnection": true, "blockTimeMS": 2_000_i32},
+            )
+            .await;
+        let members = self.store.members.clone();
+        let busy = tokio::spawn(async move {
+            members.find_one(doc! {}).await.unwrap();
+        });
+        self.wait_for_fault(count).await;
+        busy
+    }
+
     async fn lock_member(&self) -> (MemberPermit, ClientSession) {
         let permit = self
             .store
@@ -40,6 +55,43 @@ impl Fixture {
         self.take_commands();
         (permit, session)
     }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI"]
+async fn heartbeat_confirms_while_the_business_connection_pool_is_full() {
+    let fixture = Fixture::with_pool_size(Some(1)).await;
+    let busy = fixture.occupy_business_pool(&["find"]).await;
+    let view = fixture.heartbeat(800).await;
+    let still_busy = !busy.is_finished();
+    busy.await.unwrap();
+    fixture.finish().await;
+
+    assert!(still_busy);
+    let view = view.unwrap();
+    assert!(view.members.iter().any(|member| {
+        member.instance_id == MEMBER && !member.draining && member.is_live(view.now_ms)
+    }));
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI"]
+async fn cancelled_heartbeat_cleans_up_and_retries_before_business_connections_return() {
+    let fixture = Fixture::with_pool_size(Some(1)).await;
+    let busy = fixture.occupy_business_pool(&["find", WRITE]).await;
+    fixture.take_commands();
+    let first = fixture.heartbeat(450).await;
+    let next = fixture.heartbeat(800).await;
+    let commands = fixture.take_commands();
+    let still_busy = !busy.is_finished();
+    busy.await.unwrap();
+    fixture.finish().await;
+
+    assert_eq!(first, Err(HeartbeatError::Deadline));
+    assert!(still_busy);
+    assert!(next.is_ok(), "{next:?}");
+    let observed: Vec<_> = commands.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(observed, [WRITE, "killSessions", WRITE, "find"]);
 }
 
 #[tokio::test]

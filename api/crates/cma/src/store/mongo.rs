@@ -203,14 +203,14 @@ impl MongoStores {
         if policy.shared_observation {
             super::isolation::verify_observation(&client.database(database)).await?;
         }
-        Self::open_configured(
+        let mut stores = Self::open_configured(
             client,
             database,
             deployment,
             auth_encryption_key,
             activity_retention,
             StoreStartup {
-                isolated_client_options: Some(options),
+                isolated_client_options: Some(options.clone()),
                 checkpoint_storage: Arc::new(super::checkpoint_storage::RetiredCheckpointStorage),
                 runtime,
                 schema: super::schema::StartupObserver::new(policy.startup_schema),
@@ -220,7 +220,14 @@ impl MongoStores {
                 startup_document_containment: policy.startup_document_containment,
             },
         )
-        .await
+        .await?;
+        if policy.agent_manager_replicas {
+            Arc::make_mut(&mut stores.sandbox_model).heartbeat_client = Some(
+                super::agent_ownership::MongoAgentOwnership::heartbeat_client(options)
+                    .map_err(|error| StoreError::Unavailable(error.to_string()))?,
+            );
+        }
+        Ok(stores)
     }
 
     #[cfg(test)]

@@ -39,6 +39,7 @@ pub(super) const OWNERS: &str = "cma_agent_manager_owners";
 #[derive(Clone)]
 pub(crate) struct MongoAgentOwnership {
     client: Client,
+    heartbeat_client: Option<Client>,
     database: Database,
     members: Collection<Document>,
     owners: Collection<Document>,
@@ -259,7 +260,15 @@ impl OwnershipStore for MongoAgentOwnership {
         instance_id: &str,
         until: tokio::time::Instant,
     ) -> Result<(tokio::time::Instant, Membership), HeartbeatError> {
-        self.bounded_heartbeat(instance_id, until).await
+        let store = self
+            .heartbeat_client
+            .as_ref()
+            .map(|client| self.with_client(client));
+        store
+            .as_ref()
+            .unwrap_or(self)
+            .bounded_heartbeat(instance_id, until)
+            .await
     }
 
     async fn membership(&self) -> Result<Membership, OwnershipError> {

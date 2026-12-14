@@ -24,12 +24,20 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> Self {
+        Self::with_pool_size(None).await
+    }
+
+    async fn with_pool_size(pool_size: Option<u32>) -> Self {
         let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI")
             .expect("requires a disposable failpoint-enabled Mongo replica set");
         let admin = Client::with_uri_str(&uri).await.unwrap();
         let app = format!("deadline_{}", uuid::Uuid::new_v4().simple());
         let commands = Arc::new(Mutex::new(Vec::new()));
         let mut options = ClientOptions::parse(&uri).await.unwrap();
+        if let Some(size) = pool_size {
+            options.max_pool_size = Some(size);
+            options.min_pool_size = Some(size);
+        }
         options.app_name = Some(app.clone());
         let seen = commands.clone();
         let heartbeat_commands = Arc::new(Mutex::new((None, None)));
@@ -49,8 +57,9 @@ impl Fixture {
                     .push((event.command_name, event.command));
             }
         }));
-        let client = Client::with_options(options).unwrap();
+        let client = Client::with_options(options.clone()).unwrap();
         let mut store = MongoAgentOwnership::open(&client, &app).await.unwrap();
+        store.heartbeat_client = Some(MongoAgentOwnership::heartbeat_client(options).unwrap());
         store
             .register(Member {
                 instance_id: MEMBER.into(),
@@ -74,19 +83,23 @@ impl Fixture {
         }
     }
 
-    async fn fault(&self, command: &str, mut effect: Document) -> i64 {
+    async fn fault(&self, command: &str, effect: Document) -> i64 {
+        self.fault_commands(&[command], effect).await
+    }
+
+    async fn fault_commands(&self, commands: &[&str], mut effect: Document) -> i64 {
         effect.insert("appName", self.app.as_str());
-        effect.insert("failCommands", vec![command]);
+        effect.insert("failCommands", commands.to_vec());
         // A retryable insert can read the server's own transaction table.
         // Only delay the application-level membership command.
-        if command != "killSessions" {
+        if !commands.contains(&"killSessions") {
             effect.insert("namespace", self.store.members.namespace().to_string());
         }
         let reply = self
             .admin
             .database("admin")
             .run_command(doc! {
-                "configureFailPoint": "failCommand", "mode": {"times": 1_i32}, "data": effect,
+                "configureFailPoint": "failCommand", "mode": {"times": commands.len() as i32}, "data": effect,
             })
             .await
             .unwrap();
