@@ -50,7 +50,7 @@ pub(crate) struct ReadBudget {
     policy: Option<Arc<cma_runtime_policy::SnapshotCell>>,
     slots: Arc<Semaphore>,
     bulk_waiters: Semaphore,
-    bulk_progress: AtomicUsize,
+    progress: [AtomicUsize; 5],
     previews: Arc<Semaphore>,
     preview_progress: AtomicUsize,
     metadata: Arc<Semaphore>,
@@ -71,7 +71,7 @@ impl ReadBudget {
             policy: None,
             slots: Arc::new(Semaphore::new(CONCURRENT_READS)),
             bulk_waiters: Semaphore::new(usize::from(DEFAULT_ORDINARY_RELAY_REQUESTS) / 2),
-            bulk_progress: AtomicUsize::new(0),
+            progress: [const { AtomicUsize::new(0) }; 5],
             previews: Arc::new(Semaphore::new(PREVIEWS)),
             preview_progress: AtomicUsize::new(0),
             metadata: Arc::new(Semaphore::new(OBSERVATIONS)),
@@ -114,7 +114,7 @@ impl ReadBudget {
 
     // Preserve FIFO position while the same queue advances. Give up when
     // clients hold every frame or the overall transfer deadline expires.
-    async fn wait_for_transfer(
+    async fn wait_for_read(
         next: impl std::future::Future<Output = Option<OwnedSemaphorePermit>>,
         progress: &AtomicUsize,
         deadline: Instant,
@@ -142,11 +142,10 @@ impl ReadBudget {
         deadline: Instant,
         preview: bool,
     ) -> Option<OwnedSemaphorePermit> {
-        let wait_until = deadline.min(Instant::now() + ADMISSION_WAIT);
         if preview {
             // The relay bounds outstanding file calls. No response memory,
             // downstream operation or rate-limit charge is held while queued.
-            return Self::wait_for_transfer(
+            return Self::wait_for_read(
                 self.preview_permit(),
                 &self.preview_progress,
                 deadline,
@@ -166,19 +165,13 @@ impl ReadBudget {
         }
         // Waiters hold no response buffer and do not enter the handler.
         let _waiter = waiters.try_acquire().ok()?;
-        if lane == Lane::Bulk {
-            return Self::wait_for_transfer(
-                async { slots.clone().acquire_owned().await.ok() },
-                &self.bulk_progress,
-                deadline,
-                ADMISSION_WAIT,
-            )
-            .await;
-        }
-        tokio::time::timeout_at(wait_until, slots.clone().acquire_owned())
-            .await
-            .ok()?
-            .ok()
+        Self::wait_for_read(
+            async { slots.clone().acquire_owned().await.ok() },
+            &self.progress[lane as usize],
+            deadline,
+            ADMISSION_WAIT,
+        )
+        .await
     }
 }
 

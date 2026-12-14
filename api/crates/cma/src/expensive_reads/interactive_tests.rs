@@ -5,6 +5,81 @@ const TRANSCRIPT: &str = "/api/v1/agents/{id}/transcript";
 const CHAT: &str = "/api/v1/agents/a/transcript";
 
 #[tokio::test(start_paused = true)]
+async fn a_hundred_users_can_read_while_small_queues_keep_moving() {
+    use layer1_public::AuthenticatedSubject;
+    use layer2_core::SubjectId;
+
+    let budget = ReadBudget::new(true);
+    for route in ["usage", "resources", "files/tree", "artifacts"] {
+        let template = format!("/api/v1/agents/{{id}}/{route}");
+        let router = protected(
+            Router::new().route(
+                &template,
+                get(
+                    |axum::Extension(user): axum::Extension<AuthenticatedSubject>| async move {
+                        tokio::time::sleep(Duration::from_millis(500)).await;
+                        user.subject().as_str().to_owned()
+                    },
+                ),
+            ),
+            budget.clone(),
+        );
+        let started = Instant::now();
+        let results = join_all((0..100).map(|i| {
+            let app = router.clone();
+            async move {
+                let user = format!("reader-{i}");
+                let request = Request::builder()
+                    .uri(format!("/api/v1/agents/{i}/{route}"))
+                    .extension(AuthenticatedSubject(SubjectId::new(&user)))
+                    .body(Body::empty())
+                    .unwrap();
+                let response = app.oneshot(request).await.unwrap();
+                response.status() == StatusCode::OK
+                    && to_bytes(response.into_body(), 32).await.unwrap() == user
+            }
+        }))
+        .await;
+        assert_eq!(results.iter().filter(|&&ok| ok).count(), 100, "{route}");
+        assert_eq!(started.elapsed(), Duration::from_millis(3500));
+        assert_eq!(budget.observations.available_permits(), OBSERVATIONS);
+        assert_eq!(budget.metadata.available_permits(), OBSERVATIONS);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn unrelated_read_progress_does_not_extend_a_stalled_queue() {
+    let budget = ReadBudget::new(false);
+    let _held = budget
+        .observations
+        .clone()
+        .acquire_many_owned(OBSERVATIONS as u32)
+        .await
+        .unwrap();
+    let deadline = Instant::now() + READ_TIMEOUT;
+    let start = Instant::now();
+    let other = async {
+        for _ in 0..4 {
+            let metadata = budget
+                .metadata
+                .clone()
+                .acquire_many_owned(OBSERVATIONS as u32)
+                .await
+                .unwrap();
+            let release = async {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+                drop(metadata);
+            };
+            let (read, ()) = tokio::join!(budget.acquire(Lane::Metadata, deadline, false), release);
+            assert!(read.is_some());
+        }
+    };
+    let (read, ()) = tokio::join!(budget.acquire(Lane::Observation, deadline, false), other);
+    assert!(read.is_none());
+    assert_eq!(start.elapsed(), ADMISSION_WAIT);
+}
+
+#[tokio::test(start_paused = true)]
 async fn preview_readers_keep_their_place_while_other_users_make_progress() {
     use layer1_public::AuthenticatedSubject;
     use layer2_core::SubjectId;
