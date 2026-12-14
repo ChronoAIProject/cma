@@ -581,10 +581,16 @@ pub(super) mod mongo {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set with failpoints"]
     async fn interrupted_markerless_cutover_resumes_before_startup() {
+        use crate::store::runtime_routing::MongoRuntimeRouting;
+
         let (provider, surface) = mongo_regressions::provider().await;
-        for operation in ["getMore", "update"] {
-            let fixture = Fixture::start(32, false).await;
-            fixture.seed_migrated_runtime_routes(32).await;
+        // Cross the cutover batch boundary to force a cursor read after find.
+        for (operation, count) in [
+            ("getMore", MongoRuntimeRouting::CUTOVER_BATCH + 1),
+            ("update", 1),
+        ] {
+            let fixture = Fixture::start(count, false).await;
+            fixture.seed_migrated_runtime_routes(count).await;
             let routes = fixture.db.collection::<Document>("runtime_backend_routes");
             let marker = doc! {"_id":"provider-routing-initialized:fixture"};
             routes.delete_one(marker.clone()).await.unwrap();
@@ -600,7 +606,7 @@ pub(super) mod mongo {
                     .unwrap();
             }
             let admin = fixture.db.client().database("admin");
-            admin
+            let armed = admin
                 .run_command(doc! {
                     "configureFailPoint":"failCommand", "mode":{"times":1}, "data":{
                         "failCommands":[operation], "appName":"fixture-routing-migrator",
@@ -610,12 +616,10 @@ pub(super) mod mongo {
                 })
                 .await
                 .unwrap();
-            use crate::store::runtime_routing::MongoRuntimeRouting;
-            assert!(
-                MongoRuntimeRouting::prepare_native_cutover(&fixture.migration_db, "fixture")
-                    .await
-                    .is_err()
-            );
+            let result =
+                MongoRuntimeRouting::prepare_native_cutover(&fixture.migration_db, "fixture").await;
+            require_migration_fault(&admin, &armed, operation).await;
+            assert!(result.is_err(), "{operation} must interrupt the cutover");
             assert!(routes.find_one(marker.clone()).await.unwrap().is_none());
             assert_startup_refused(
                 &fixture,
@@ -678,12 +682,7 @@ pub(super) mod mongo {
             .await
             .unwrap();
         assert_startup_refused(&fixture, "Invalid lifecycle migration completion").await;
-        let count = armed
-            .get_i64("count")
-            .or_else(|_| armed.get_i32("count").map(i64::from))
-            .unwrap();
-        admin.run_command(doc! {"waitForFailPoint":"failCommand", "timesEntered":count + 1, "maxTimeMS":2_000})
-            .await.expect("the marker update must consume the write concern failpoint");
+        require_migration_fault(&admin, &armed, "marker update").await;
         assert!(fixture
             .db
             .collection::<Document>("runtime_backend_routes")
@@ -695,6 +694,15 @@ pub(super) mod mongo {
             "appName":profile::APP, "command.find":atomic_lifecycle::LEDGER, "command.filter._id":completion,
         }).await.unwrap(), 1);
         fixture.cleanup().await;
+    }
+
+    async fn require_migration_fault(admin: &mongodb::Database, armed: &Document, operation: &str) {
+        let count = armed
+            .get_i64("count")
+            .or_else(|_| armed.get_i32("count").map(i64::from))
+            .unwrap();
+        admin.run_command(doc! {"waitForFailPoint":"failCommand", "timesEntered":count + 1, "maxTimeMS":2_000})
+            .await.unwrap_or_else(|error| panic!("migration did not reach {operation}: {error}"));
     }
 
     pub(in crate::startup::recovery) async fn until_ready(
