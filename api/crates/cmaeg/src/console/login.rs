@@ -194,6 +194,15 @@ pub(crate) async fn callback(
             return clear_login(pages::unavailable());
         }
     };
+    // Requests with an existing cookie already hold admission in the guard.
+    // A first sign-in needs it only after leaving the token exchange queue.
+    let registration = cookies::get(&headers, cookies::SESSION)
+        .is_none()
+        .then_some(login.state.as_str());
+    let Ok(_permit) = console.sessions().request_permit(registration).await else {
+        console.sessions().revoke_unused(tokens.refresh);
+        return clear_login(pages::unavailable());
+    };
     // The id_token is discarded unread: identity is NyxID's users/me, and
     // PKCE plus state already bind the code to this browser. REST's rule and
     // its 3 s timeout name the session subject, and fill REST's per-token
