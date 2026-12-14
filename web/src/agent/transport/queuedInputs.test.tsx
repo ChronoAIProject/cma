@@ -4,7 +4,8 @@ import { createClient } from '@cma/client';
 import { AgentV2Session } from './client';
 import { agentTransportJournal, clearAgentTransport } from './journal';
 import { useQueuedInputs } from './queuedInputsStatus';
-import { queuedObservation, queuedReceipt, seedLegacyRemoval } from './queued.fixture';
+import { queuedObservation, queuedReceipt } from './queued.fixture';
+import { seedLegacyRemoval } from '../../test/agent';
 import { commandStatus } from './controls.fixture';
 import { json } from './controller.fixture';
 

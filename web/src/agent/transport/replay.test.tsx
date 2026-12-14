@@ -276,6 +276,42 @@ it('does not silently discard unfinished text when an idle reconnect follows can
   unmount();
 });
 
+it('keeps a quiet live stream and resumes a silent one from the last committed event', async () => {
+  const h = harness();
+  const { result, unmount } = renderHook(() => useAgentController(h.client, 'agt_1'));
+  await waitFor(() => expect(h.streaming).toBe(true));
+  vi.useFakeTimers();
+  const reads = () => h.fetch.mock.calls.filter(([url]) => String(url).includes('/events?'));
+  await act(async () => {
+    h.durable(1, { type: 'turn_started', turn_sequence: 1 }, binding);
+    h.live('text_delta', 'Partial', 1);
+    await h.advanceWithHeartbeats(75_000);
+  });
+  expect(reads()).toHaveLength(1);
+  expect(h.cancel).not.toHaveBeenCalled();
+  await act(async () => vi.advanceTimersByTimeAsync(46_000));
+  expect(h.cancel).toHaveBeenCalledOnce();
+  expect(reads()).toHaveLength(2);
+  expect(String(reads()[1]![0])).toContain('after_cursor=' + cursor(1));
+  await act(async () => {
+    h.durable(2, { type: 'message', role: 'assistant', content: 'Partial to complete' });
+    h.durable(3, { type: 'turn_completed', turn_sequence: 1 });
+    await vi.advanceTimersByTimeAsync(3000);
+  });
+  expect(result.current.state).toMatchObject({
+    conversation: {
+      agentCursor: cursor(3),
+      messages: [expect.objectContaining({ content: 'Partial to complete' })],
+      recovery: [],
+    },
+  });
+  expect(result.current.actionError).toBeUndefined();
+  expect(h.post).not.toHaveBeenCalled();
+  unmount();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(reads()).toHaveLength(2);
+});
+
 it('reconnects a typed stream failure from applied durable activity without replaying input', async () => {
   const h = harness();
   const { result, unmount } = renderHook(() => useAgentController(h.client, 'agt_1'));

@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { seedLegacyRemoval } from './queued.fixture';
+import { seedLegacyRemoval } from '../../test/agent';
 import { agentTransportJournal, clearAgentTransport } from './journal';
 
 beforeEach(() => sessionStorage.clear());
