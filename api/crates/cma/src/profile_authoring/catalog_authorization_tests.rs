@@ -65,7 +65,9 @@ async fn requestable_service_view_is_negotiated_and_uses_presented_owner_authori
     };
     use tower::ServiceExt as _;
 
-    struct Catalog;
+    struct Catalog {
+        id: String,
+    }
     #[async_trait::async_trait]
     impl RequestableCatalogSource for Catalog {
         async fn requestable_catalog(
@@ -76,9 +78,9 @@ async fn requestable_service_view_is_negotiated_and_uses_presented_owner_authori
             assert_eq!(*subject, owner());
             assert!(credential.is_some_and(|value| value.value() == "fixture-request-authority"));
             RequestableCatalog::new(vec![RequestableService {
-                catalog_id: "catalog-notes".into(),
-                slug: "notes".into(),
-                name: "Notes".into(),
+                catalog_id: self.id.clone(),
+                slug: "lean4human".into(),
+                name: "Lean4Human".into(),
                 approval_fingerprint: "a".repeat(64),
             }])
         }
@@ -90,6 +92,7 @@ async fn requestable_service_view_is_negotiated_and_uses_presented_owner_authori
         200,
         json!({"services":[{"id":"retained","slug":"retained","name":"Retained","is_active":true}]}),
     );
+    let catalog_id = uuid::Uuid::new_v4().to_string();
     for enabled in [false, true] {
         let source = upstream.source(Some(TestTokens::new(Some("fixture-owner-authority"))));
         let service = ProfileAuthoringService::new(
@@ -97,7 +100,9 @@ async fn requestable_service_view_is_negotiated_and_uses_presented_owner_authori
             Arc::new(source),
         );
         let service = if enabled {
-            service.with_requestable_catalog(Arc::new(Catalog))
+            service.with_requestable_catalog(Arc::new(Catalog {
+                id: catalog_id.clone(),
+            }))
         } else {
             service
         };
@@ -138,7 +143,7 @@ async fn requestable_service_view_is_negotiated_and_uses_presented_owner_authori
                 assert_eq!(
                     value,
                     json!({"view":"requestable","complete":true,
-                        "items":[{"id":"notes","catalog_id":"catalog-notes","name":"Notes"}]})
+                        "items":[{"id":"lean4human","catalog_id":catalog_id,"name":"Lean4Human"}]})
                 );
             } else {
                 assert_eq!(
