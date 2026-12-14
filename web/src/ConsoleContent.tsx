@@ -30,6 +30,7 @@ import { consoleLinks } from './ConsoleLinks';
 import { ShellCommandMenu } from './shell/ShellCommandMenu';
 import {
   consoleManagesTitle,
+  ConsoleDownloadInterruption,
   ConsolePublisherView,
   NotFoundView,
   useConsoleDraftAccess,
@@ -153,14 +154,10 @@ export function ConsoleContent({
     authEpoch,
     navigation,
   );
-  useConsoleFeedback({
-    viewerId: user.id,
-    authEpoch,
-    route,
-    error: actions.error,
-    fileDownload,
-    active: visible && !accessUncertain,
-  });
+  useConsoleFeedback(
+    { viewerId: user.id, authEpoch, route },
+    visible && !accessUncertain ? actions.error : undefined,
+  );
   const environments = useEnvironmentNavigation(
     navigation,
     actions.deletingSandboxIds,
@@ -479,6 +476,7 @@ export function ConsoleContent({
               canOpenOperations={canOpenOperations(user.capabilities)}
             />
             {actions.notice}
+            <ConsoleDownloadInterruption notice={fileDownload.notice} />
             <RouteBoundary
               route={route}
               managesTitle={consoleManagesTitle(route)}
