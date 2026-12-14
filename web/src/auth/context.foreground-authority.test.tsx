@@ -6,7 +6,7 @@ import { bindAuthRuntime, createReadRuntime } from '../data/readRuntime';
 import { useResourceAuthority } from '../data/resourceQuery';
 import { useTransientRead } from '../data/transientRead';
 import { useEffect } from 'react';
-import { AuthContextProvider } from './context';
+import { AuthContextProvider, useAuth } from './context';
 import { readCurrentAccount } from './retryMetadata';
 import type { AuthProvider, AuthState } from './types';
 
@@ -28,6 +28,7 @@ function mount() {
     return new Promise<string>(() => {});
   });
   function View() {
+    const { signOut } = useAuth();
     const authority = useResourceAuthority();
     const start = useTransientRead();
     useEffect(() => {
@@ -38,7 +39,12 @@ function mount() {
       });
       return request.cancel;
     }, [authority.enabled, authority.subject, start]);
-    return <output>{authority.subject ?? 'checking'}</output>;
+    return (
+      <>
+        <output>{authority.subject ?? 'checking'}</output>
+        <button onClick={() => void signOut()}>Sign out</button>
+      </>
+    );
   }
   const view = render(
     <ReadRuntimeProvider runtime={runtime}>
@@ -145,3 +151,26 @@ it('leaves the protected lifetime intact across a regular account heartbeat', as
     vi.useRealTimers();
   }
 });
+
+it.each(['sign out', 'unmount'])(
+  'does not resume protected reads when the user chooses to %s during account renewal',
+  async (action) => {
+    const { view, current, provider, read, abort } = mount();
+    await waitFor(() => expect(read).toHaveBeenCalledOnce());
+    const held = deferred<AuthState>();
+    current.mockReturnValueOnce(held.promise);
+    await act(async () => fireEvent.focus(window));
+    expect(current).toHaveBeenCalledTimes(2);
+    expect(abort).toHaveBeenCalledOnce();
+    if (action === 'sign out') {
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Sign out' })));
+      expect(provider.signOut).toHaveBeenCalledOnce();
+    } else {
+      view.unmount();
+    }
+    await act(async () => held.resolve(owner('owner')));
+    expect(read).toHaveBeenCalledOnce();
+    expect(abort).toHaveBeenCalledOnce();
+    expect(screen.queryByText('owner')).not.toBeInTheDocument();
+  },
+);
