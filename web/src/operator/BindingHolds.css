@@ -23,7 +23,7 @@
 }
 .binding-holds__incomplete {
   padding: var(--space-3);
-  border-left: 2px solid var(--dsw-alias-label-secondary);
+  border-left: 2px solid var(--dsw-alias-border-l4);
   background: var(--dsw-alias-bg-layer-1);
 }
 .binding-holds__groups,
