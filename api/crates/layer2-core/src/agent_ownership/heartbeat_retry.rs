@@ -61,22 +61,28 @@ impl Episode {
             let reserve = (remaining / 2).min(Duration::from_millis(HEARTBEAT_INTERVAL_MS));
             return Some(full.min(self.confirmed_until - reserve));
         }
-        if full > self.confirmed_until {
+        // Keep the whole call budget, but a quick refusal can still leave a
+        // spaced retry. Latch only when such a retry can no longer fit.
+        if remaining < self.next_spacing() + FINAL_HEARTBEAT_WINDOW {
             self.final_attempted = true;
         }
         Some(full.min(self.confirmed_until))
     }
 
+    fn next_spacing(&self) -> Duration {
+        match self.failures {
+            0 => FIRST_RETRY_SPACING,
+            1 => Duration::from_millis(500),
+            _ => Duration::from_millis(1_000),
+        }
+    }
+
     pub(super) fn unavailable(&mut self, now: Instant) -> Instant {
+        let spacing = self.next_spacing();
         self.failures = self.failures.saturating_add(1);
         if self.final_attempted {
             return self.confirmed_until;
         }
-        let spacing = match self.failures {
-            1 => FIRST_RETRY_SPACING,
-            2 => Duration::from_millis(500),
-            _ => Duration::from_millis(1_000),
-        };
         let final_window = self.confirmed_until - FINAL_HEARTBEAT_WINDOW;
         // Count a slow first call toward the spacing when only the final
         // attempt fits. It stays latched and bounded by the old lease.

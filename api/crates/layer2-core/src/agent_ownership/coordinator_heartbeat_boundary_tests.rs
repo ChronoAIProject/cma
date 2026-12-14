@@ -2,6 +2,39 @@ use super::*;
 use crate::agent_ownership::MaintenanceStep;
 
 #[tokio::test(start_paused = true)]
+async fn a_transient_retry_before_the_final_window_preserves_a_last_attempt() {
+    let fixture = Fixture::with_policy(0, MaintenancePolicy::ContainFailures).await;
+    let manager = &fixture.manager;
+    let until = Instant::now() + Duration::from_millis(2600);
+    *manager.member_deadline.lock().unwrap() = until;
+    fixture.store.heartbeat_mode.store(11, Ordering::SeqCst);
+    let first = manager.maintain_step();
+    tokio::pin!(first);
+    assert!(futures_util::poll!(&mut first).is_pending());
+    tokio::time::advance(Duration::from_millis(1398)).await;
+    fixture.store.resume.notify_one();
+    let MaintenanceStep::RetryAt(retry) = first.await.unwrap() else {
+        panic!("expected a transient error");
+    };
+    tokio::time::sleep_until(retry).await;
+    fixture.store.heartbeat_mode.store(7, Ordering::SeqCst);
+    let MaintenanceStep::RetryAt(last) = manager.maintain_step().await.unwrap() else {
+        panic!("expected a transient refusal");
+    };
+    assert_eq!(last - retry, Duration::from_millis(500));
+    assert!(last < until, "a short refusal spent the remaining lease");
+    assert_eq!(*manager.member_deadline.lock().unwrap(), until);
+    fixture.store.heartbeat_mode.store(0, Ordering::SeqCst);
+    tokio::time::sleep_until(last).await;
+    assert!(matches!(
+        manager.maintain_step().await.unwrap(),
+        MaintenanceStep::Confirmed { .. }
+    ));
+    assert_eq!(fixture.store.heartbeat_starts.lock().unwrap().len(), 3);
+    assert!(manager.is_ready());
+}
+
+#[tokio::test(start_paused = true)]
 async fn delayed_first_heartbeat_preserves_a_usable_retry_before_expiry() {
     for (lease_ms, retry_ms, elapsed) in [
         (1_000, 500, 300),
