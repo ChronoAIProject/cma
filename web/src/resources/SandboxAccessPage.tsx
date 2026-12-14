@@ -25,6 +25,7 @@ import { useSignIn } from '../auth/context';
 import styles from '../sandbox/SandboxPage.module.css';
 import { useSandboxControl } from './useSandboxControl';
 import { SandboxControls } from './SandboxControls';
+import { ResourceAccessRetry } from './ResourceAccessRetry';
 import './SharedHierarchy.css';
 import '../sandbox/SandboxPage.css';
 
@@ -38,7 +39,7 @@ export function SandboxAccessPage({
   readonly client?: ResourceViewsClient;
   readonly commandScope?: object;
   readonly id: string;
-  readonly personal: ReactNode | ((accessUncertain: boolean) => ReactNode);
+  readonly personal: ReactNode | ((accessUncertain: boolean, retry?: ReactNode) => ReactNode);
   readonly onNavigate: (route: AppRoute) => void;
 }) {
   const views = useOwnerViews();
@@ -73,10 +74,22 @@ export function SandboxAccessPage({
     commandScope ?? scope,
   );
   const showPersonal = client === undefined || current.personal !== 'withdrawn';
+  const retry = (
+    <ResourceAccessRetry
+      pending={gate.state === 'checking' || current.retrying}
+      retryAt={gate.retryAt}
+      onRetry={current.reload}
+    >
+      {gate.state === 'error' ? 'Retry environment check' : 'Check Sandbox access'}
+    </ResourceAccessRetry>
+  );
   useDocumentTitle(shared?.detail.name, showPersonal ? 'inherit' : 'task');
   if (showPersonal)
     return typeof personal === 'function'
-      ? personal(client !== undefined && current.personal !== 'fresh')
+      ? personal(
+          client !== undefined && current.personal !== 'fresh',
+          gate.state === 'error' ? retry : undefined,
+        )
       : personal;
   if (current.state.status !== 'ready' || !shared) {
     const pending = gate.state === 'checking' || current.retrying;
@@ -96,21 +109,13 @@ export function SandboxAccessPage({
           }
           onNavigate={onNavigate}
           actions={
-            <Button
-              aria-busy={pending || undefined}
-              aria-disabled={pending || undefined}
-              onClick={() => {
-                if (pending) return;
-                if (needsSignIn) void signIn(routePath({ kind: 'sandbox', sandboxId: id }));
-                else current.reload();
-              }}
-            >
-              {needsSignIn
-                ? 'Sign in'
-                : gate.state === 'error'
-                  ? 'Retry environment check'
-                  : 'Check Sandbox access'}
-            </Button>
+            needsSignIn ? (
+              <Button onClick={() => void signIn(routePath({ kind: 'sandbox', sandboxId: id }))}>
+                Sign in
+              </Button>
+            ) : (
+              retry
+            )
           }
         />
         <SandboxPlaceholderBody pending={pending} label="Opening Sandbox" message={message} />

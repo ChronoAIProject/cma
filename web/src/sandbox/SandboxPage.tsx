@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from 'react';
 import type { CmaWebClient } from '../api/client';
 import { detailReadSource } from '../api/detailReads';
@@ -58,6 +59,7 @@ export function SandboxPage({
   onNavigate,
   viewerId,
   accessUncertain = false,
+  accessRetry,
 }: {
   readonly client: CmaWebClient;
   readonly sandboxId: string;
@@ -69,6 +71,7 @@ export function SandboxPage({
   readonly onNavigate: (route: AppRoute) => void;
   readonly viewerId?: string;
   readonly accessUncertain?: boolean;
+  readonly accessRetry?: ReactNode;
 }) {
   const busy = submitting || lifecycleBusy;
   const views = useOwnerViews();
@@ -329,6 +332,7 @@ export function SandboxPage({
         meta={<span>Shared environment for your Agents</span>}
         actions={
           <>
+            {accessRetry}
             {runtime !== undefined && sandboxHasParkedRuntimeUpdate(sandbox) ? (
               <Button
                 size="sm"

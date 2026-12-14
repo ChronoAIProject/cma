@@ -255,12 +255,13 @@ export function ConsoleContent({
         id={route.sandboxId}
         commandScope={sandboxCommandScope}
         onNavigate={onNavigate}
-        personal={(accessUncertain) => (
+        personal={(accessUncertain, accessRetry) => (
           <SandboxPage
             client={client}
             sandboxId={route.sandboxId}
             viewerId={user.id}
             accessUncertain={accessUncertain}
+            accessRetry={accessRetry}
             revision={revision}
             permissions={permissions}
             busy={actions.pending || actions.deletingSandboxIds.has(route.sandboxId)}

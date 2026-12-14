@@ -16,6 +16,7 @@ for (const resource of ['sandbox', 'workspace'] as const) {
     const routePath = resource === 'sandbox' ? '/sandboxes/sbx_route' : '/workspaces/wks_route';
     let unavailable = false;
     let refusals = 0;
+    let firstRefusalAt: number | undefined;
     await fixture.route(page, baseURL!);
     await page.route('**/api/v1/resource-access/workspace/wks_route', (route) =>
       route.fulfill({
@@ -29,10 +30,12 @@ for (const resource of ['sandbox', 'workspace'] as const) {
     );
     await page.route(`**/api/v1${routePath}`, async (route) => {
       if (!unavailable) return route.fallback();
+      firstRefusalAt ??= performance.now();
       refusals++;
+      const beforeFloor = performance.now() < firstRefusalAt + 3000;
       return route.fulfill({
         status: 503,
-        headers: { 'retry-after': '3', 'cache-control': 'no-store' },
+        headers: { ...(beforeFloor ? { 'retry-after': '3' } : {}), 'cache-control': 'no-store' },
         contentType: 'application/problem+json',
         body: JSON.stringify({
           type: 'https://spec.chrono-ai.fun/cma/1.0/problems/identity-unavailable',
@@ -48,19 +51,32 @@ for (const resource of ['sandbox', 'workspace'] as const) {
     await expect(page.locator('main h1')).toHaveText(fixture[resource].name);
     unavailable = true;
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await expect.poll(() => refusals, { timeout: 30_000 }).toBeGreaterThan(0);
+    await expect.poll(() => refusals, { timeout: 10_000 }).toBeGreaterThan(0);
     expect(fixture.writes).toEqual([]);
-    const reconnecting = page.getByText('Progress could not be refreshed. Reconnecting.', {
-      exact: true,
+    const recheck = page.getByRole('button', {
+      name: resource === 'sandbox' ? 'Retry environment check' : 'Check Workspace access',
     });
-    await expect(reconnecting).toBeVisible();
-    await expect(page.locator('main h1')).toHaveText(fixture[resource].name);
+    await expect(recheck).toBeVisible();
+    await expect(recheck).toBeDisabled();
+    await recheck.press('Enter');
+    await recheck.press('Enter');
+    await expect(recheck).toBeEnabled({ timeout: 10_000 });
     const recoveredName = `Freshly verified ${resource}`;
     if (resource === 'sandbox') fixture.sandbox = { ...fixture.sandbox, name: recoveredName };
     else fixture.workspace = { ...fixture.workspace, name: recoveredName };
     unavailable = false;
-    await expect(page.locator('main h1')).toHaveText(recoveredName, { timeout: 35_000 });
-    await expect(reconnecting).toHaveCount(0);
+    const [retryRead] = await Promise.all([
+      page.waitForResponse(
+        (response) =>
+          response.request().method() === 'GET' &&
+          new URL(response.url()).pathname === `/api/v1${routePath}` &&
+          response.ok(),
+        { timeout: 10_000 },
+      ),
+      recheck.press('Enter'),
+    ]);
+    expect(await retryRead.json()).toMatchObject({ name: recoveredName });
+    await expect(page.locator('main h1')).toHaveText(recoveredName, { timeout: 10_000 });
     expect(fixture.writes).toEqual([]);
     expect(fixture.errors).toEqual([]);
     expect(fixture.unexpected).toEqual([]);

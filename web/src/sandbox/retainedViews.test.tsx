@@ -87,12 +87,13 @@ function fixture() {
             client={activeClient.resourceViews}
             id={id}
             onNavigate={vi.fn()}
-            personal={(accessUncertain) => (
+            personal={(accessUncertain, accessRetry) => (
               <SandboxPage
                 client={activeClient}
                 sandboxId={id}
                 viewerId={owner}
                 accessUncertain={accessUncertain}
+                accessRetry={accessRetry}
                 revision={0}
                 permissions={permissions}
                 busy={false}
@@ -173,6 +174,7 @@ it('retains owner details under the independent proof and withdraws them when it
     await act(() => vi.advanceTimersByTimeAsync(60_001));
     expect(screen.getByRole('heading', { name: 'Atlas' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Pause' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Retry environment check' })).toBeEnabled();
     f.access.mockRejectedValue(new TypeError('network unavailable'));
     await act(() => vi.advanceTimersByTimeAsync(55_000));
     expect(screen.queryByRole('heading', { name: 'Atlas' })).not.toBeInTheDocument();
