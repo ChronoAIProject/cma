@@ -1,11 +1,9 @@
 import type { ReactNode, RefObject } from 'react';
-import { Button } from 'react-aria-components/Button';
-import { Input } from 'react-aria-components/Input';
 import { AsyncStatus } from '../../ui/AsyncStatus';
-import { buttonClassName } from '../../ui/Button';
+import { PressButton } from '../../ui/Button';
 import { focusElement } from '../../ui/focus/focusElement';
 import { FieldFrame } from '../../ui/forms/FormField';
-import { Presence } from '../../ui/Presence';
+import { SearchInput } from '../../ui/Input';
 import type { projectServicePicker } from '../../data/profiles/pickers';
 import styles from './RequestableServiceFields.module.css';
 
@@ -46,11 +44,9 @@ export function RequestableServiceFields({
   return (
     <div className={styles.fields}>
       <FieldFrame className={styles.searchField} id={searchId} label="Search services">
-        <Input
-          className={styles.searchInput}
+        <SearchInput
           ref={searchInput}
           id={searchId}
-          type="search"
           value={query}
           aria-describedby={scopeHelp ? `${resultId} ${helpId}` : resultId}
           disabled={unavailable}
@@ -85,8 +81,9 @@ export function RequestableServiceFields({
                   <strong>{name}</strong>
                   <p className={styles.meta}>{status}</p>
                 </div>
-                <Button
-                  className={buttonClassName('outline', 'md', false, styles.action)}
+                <PressButton
+                  variant="outline"
+                  placement={styles.action}
                   aria-label={`${action} ${name}`}
                   isDisabled={disabled || unavailable}
                   onPress={() => {
@@ -97,11 +94,11 @@ export function RequestableServiceFields({
                   }}
                 >
                   {action}
-                </Button>
+                </PressButton>
               </div>
             );
           })}
-        <Presence>{failure}</Presence>
+        {failure}
       </div>
       {scopeHelp ? (
         <p id={helpId} className={styles.meta}>

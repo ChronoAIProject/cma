@@ -62,7 +62,7 @@ export function projectServicePicker({
   const fixedIds = new Set(fixed.map(({ id }) => id));
   const selectedIds = new Set(selected);
   const selectable = entries.filter(({ id }) => !fixedIds.has(id) && !isCodexConnection(id));
-  const projected = [
+  const projected: ServiceCatalogEntry[] = [
     ...fixed.map(({ id, reason }): ServiceCatalogEntry => {
       if (catalog === undefined || catalog.kind === 'unsupported')
         return { id, name: id, description: reason };

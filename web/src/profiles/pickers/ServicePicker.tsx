@@ -68,18 +68,21 @@ export function ServicePicker({
     else
       resultText = `${matchCount} ${matchCount === 1 ? 'service matches' : 'services match'} your search${requestable ? '.' : ''}`;
   }
-  const failure =
-    error === undefined ? null : (
-      <CatalogFailureNotice
-        failure={error}
-        showDiagnostics={!requestable}
-        disabled={disabled}
-        onRetry={() => {
-          focusElement(document.getElementById(resultId));
-          services.retry();
-        }}
-      />
-    );
+  const failure = (
+    <Presence>
+      {error === undefined ? null : (
+        <CatalogFailureNotice
+          failure={error}
+          showDiagnostics={!requestable}
+          disabled={disabled}
+          onRetry={() => {
+            focusElement(document.getElementById(resultId));
+            services.retry();
+          }}
+        />
+      )}
+    </Presence>
+  );
   if (requestable) {
     return (
       <RequestableServiceFields
@@ -165,7 +168,7 @@ export function ServicePicker({
           </li>
         ))}
       </ul>
-      <Presence>{failure}</Presence>
+      {failure}
     </FieldFrame>
   );
 }
