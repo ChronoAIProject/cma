@@ -34,6 +34,7 @@ const suites = [
       "resource-cpu-label",
       "resource-lifecycle-history",
       "resource-lifecycle-deletion",
+      "environment-tree-controls",
       "agent-stop-deletion",
       "paused-agent-delete-guidance",
       "parked-runtime-status",
@@ -135,13 +136,15 @@ for (const suite of suites) {
   test(`Web runs every ${suite.config} case using the existing build and an owned preview`, () =>
     verify(workflow, config, suite));
   if (suite.config === "resource-lifecycle") {
-    test("resource-lifecycle cannot omit files-batch-status", () => {
+    test("resource-lifecycle rejects missing and extra specs", () => {
       const omitted = config.replace(/^ *'files-batch-status\.check\.ts',\n/m, "");
       assert.notEqual(omitted, config);
-      assert.throws(() => verify(workflow, omitted, suite), {
-        code: "ERR_ASSERTION",
-        operator: "deepStrictEqual",
-      });
+      const extra = config.replace("testMatch: [", "testMatch: ['extra.check.ts',");
+      for (const changed of [omitted, extra])
+        assert.throws(() => verify(workflow, changed, suite), {
+          code: "ERR_ASSERTION",
+          operator: "deepStrictEqual",
+        });
     });
   }
   test(`${suite.config} cannot be omitted, filtered, masked or retried`, () => {

@@ -14,6 +14,21 @@ import {
 } from './inventory.mjs';
 import { loadUiDescriptors } from './load.mjs';
 
+const catalogueConfig = 'e2e/component-catalogue.config.ts';
+const asyncStatusTitle = 'AsyncStatus announces the sample only after the demo action';
+const originalAsyncStatusCase = JSON.stringify([
+  catalogueConfig,
+  '',
+  'e2e/component-catalogue.check.ts',
+  asyncStatusTitle,
+]);
+const movedAsyncStatusCase = JSON.stringify([
+  catalogueConfig,
+  '',
+  'e2e/component-catalogue-feedback.check.ts',
+  asyncStatusTitle,
+]);
+
 export function loadCoverageBaseline(
   revision,
   cwd = fileURLToPath(new URL('../../../', import.meta.url)),
@@ -105,7 +120,12 @@ export function verifyCoverageFloor(base, current = contracts) {
   for (const config of browserConfigs(previous)) {
     const currentCases = browserCoordinates(config, current);
     for (const key of browserCoordinates(config, previous).keys())
-      assert.ok(currentCases.has(key), `Removed required browser case: ${key}`);
+      // c1a0e5acf5 moved this exact case before its registration was updated.
+      assert.ok(
+        currentCases.has(key) ||
+          (key === originalAsyncStatusCase && currentCases.has(movedAsyncStatusCase)),
+        `Removed required browser case: ${key}`,
+      );
   }
   const allowances = new Map(previous.exceptions.map((entry) => [entry.id, entry]));
   for (const entry of current.exceptions) {

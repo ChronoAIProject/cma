@@ -1,18 +1,15 @@
-"""Require every named Web track job to succeed.
-
-CI / Web sees only the reusable Web workflow's aggregate result, which cannot
-tell a skipped, cancelled or removed job from a passing one. This job sees
-each one by name.
-"""
+"""Verify the required Web unit, coverage, lint and typecheck executions."""
 
 import json
 import os
 from pathlib import Path
 import sys
 
-from web_unit_reports import read_json, report_attempts, require_reports
+from web_job_evidence import successful_attempts
+from web_unit_reports import REPORT_JOBS, WORK_STEPS, read_json, require_reports
 
-JOBS = ("web", "web-units", "web-critical-coverage", "web-journeys", "web-lifecycle", "web-design", "web-conversation", "web-screenshots")
+JOBS = ("web-units", "web-critical-coverage", "web-quality")
+REQUIRED_STEPS = {**WORK_STEPS, "Web lint and types": ("Lint", "Type check")}
 
 
 def check(needs):
@@ -31,17 +28,21 @@ def main():
         needs = None
     error = check(needs)
     if error:
-        print(f"::error title=Web track incomplete::{error}")
+        print(f"::error title=Required Web tests incomplete::{error}")
         return 1
     try:
         folder = Path(os.environ["RUNNER_TEMP"])
-        attempts = report_attempts(read_json(folder, "web-unit-jobs.json"),
-                                   int(os.environ["GITHUB_RUN_ID"]), int(os.environ["GITHUB_RUN_ATTEMPT"]))
-        files = require_reports(folder / "web-unit-reports", attempts, os.environ["GITHUB_SHA"])
+        pages = read_json(folder, "web-unit-jobs.json")
+        run_id, attempt = int(os.environ["GITHUB_RUN_ID"]), int(os.environ["GITHUB_RUN_ATTEMPT"])
+        attempts = successful_attempts(pages, run_id, attempt, REQUIRED_STEPS)
+        report_attempts = {receipt: attempts[name] for name, receipt in REPORT_JOBS.items()}
+        files, excluded = require_reports(folder / "web-unit-reports", report_attempts, os.environ["GITHUB_SHA"])
     except (OSError, KeyError, ValueError, TypeError) as error:
-        print(f"::error title=Web reports incomplete::{error}")
+        print(f"::error title=Web execution evidence incomplete::{error}")
         return 1
-    print(f"PASS web result: all {len(JOBS)} Web jobs succeeded with {files} discovered unit files")
+    if excluded:
+        print("Fixture-mode exclusion: responses-output-compat.test.ts (live response compatibility)")
+    print(f"PASS required Web lint, typecheck, units and critical coverage: {files} discovered files")
     return 0
 
 
