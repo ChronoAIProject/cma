@@ -235,8 +235,8 @@ fn profile_authoring_documents_read_only_queries_and_exact_response_shapes() {
         (
             "get",
             "services",
-            "AuthoringServiceView",
-            vec!["401", "403", "503"],
+            "AuthoringServicesResponse",
+            vec!["400", "401", "403", "503"],
         ),
         (
             "get",
@@ -255,11 +255,6 @@ fn profile_authoring_documents_read_only_queries_and_exact_response_shapes() {
         let operation = operation(&document, method, &path);
         assert_eq!(operation["security"].as_array().unwrap().len(), 2);
         let success = &operation["responses"]["200"]["content"]["application/json"]["schema"];
-        let success = if suffix == "services" {
-            &success["items"]
-        } else {
-            success
-        };
         assert_eq!(success["$ref"], format!("#/components/schemas/{schema}"));
         for status in statuses {
             assert_eq!(
@@ -278,6 +273,32 @@ fn profile_authoring_documents_read_only_queries_and_exact_response_shapes() {
                 .iter()
                 .any(|parameter| parameter["name"] == "Idempotency-Key")));
     }
+    let services = operation(&document, "get", "/api/v1/profile-authoring/services");
+    let parameters = services["parameters"].as_array().unwrap();
+    assert_eq!(parameters.len(), 1);
+    assert_eq!(parameters[0]["name"], "view");
+    assert_eq!(parameters[0]["in"], "query");
+    assert_eq!(parameters[0]["required"], false);
+    let schemas = &document["components"]["schemas"];
+    let responses = schemas["AuthoringServicesResponse"]["oneOf"]
+        .as_array()
+        .unwrap();
+    assert_eq!(responses.len(), 2);
+    assert_eq!(
+        responses[0]["items"]["$ref"],
+        "#/components/schemas/AuthoringServiceView"
+    );
+    let requestable = &responses[1];
+    assert_eq!(requestable["properties"]["view"]["type"], "string");
+    assert_eq!(requestable["properties"]["complete"]["type"], "boolean");
+    assert_eq!(
+        requestable["properties"]["items"]["items"]["$ref"],
+        "#/components/schemas/RequestableServiceView"
+    );
+    assert_eq!(
+        schemas["RequestableServiceView"]["required"],
+        serde_json::json!(["id", "catalog_id", "name"])
+    );
     let skills = operation(&document, "get", "/api/v1/profile-authoring/skills");
     let parameters = skills["parameters"].as_array().unwrap();
     assert_eq!(parameters.len(), 3);
