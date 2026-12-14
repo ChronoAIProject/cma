@@ -344,7 +344,10 @@ export function ActiveAgentSurface({
           {lifecycleFeedback}
         </div>
         <AgentHistoryRetry issue={historyRetry} />
-        <div className={`${timeline.viewport} ${styles.conversationViewport}`}>
+        <div
+          className={`${timeline.viewport} ${styles.conversationViewport}`}
+          data-response-bound={conversation.responseBinding ? '' : undefined}
+        >
           <OwnerMessageStream
             taskAcceptance={accessUncertain ? undefined : detail.taskAcceptance}
             onTaskDeliveryConfirmed={controller.refreshDetail}
