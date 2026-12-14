@@ -51,10 +51,8 @@ it('shows authorized history while later pages load and preserves the editable d
     </CmaClientProvider>,
   );
   expect(await screen.findByText('The repository is ready.')).toBeInTheDocument();
-  const loadingNotice = screen
-    .getByText('Loading conversation activity.')
-    .closest('[data-presence]');
-  expect(loadingNotice).toBeInTheDocument();
+  const loadingNotice = screen.getByText('Loading conversation activity.');
+  expect(loadingNotice).toBeVisible();
   const draft = screen.getByRole('textbox', { name: 'Message' });
   expect(draft).toBeEnabled();
   fireEvent.change(draft, { target: { value: 'Keep this draft' } });
@@ -64,11 +62,8 @@ it('shows authorized history while later pages load and preserves the editable d
   expect(loadingNotice).toBeInTheDocument();
   await act(async () => finish({ items: [] }));
   await waitFor(() => expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled());
-  // Retain the node: a busy test worker can finish the exit before waitFor resolves.
-  expect(loadingNotice).toHaveAttribute('inert');
-  await waitFor(() =>
-    expect(screen.queryByText('Loading conversation activity.')).not.toBeInTheDocument(),
-  );
+  expect(loadingNotice).not.toBeInTheDocument();
+  expect(screen.queryByText('Loading conversation activity.')).not.toBeInTheDocument();
   expect(screen.getByRole('textbox', { name: 'Message' })).toBe(draft);
   expect(draft).toHaveValue('Keep this draft');
   expect(screen.getAllByText('The repository is ready.')).toHaveLength(1);
@@ -105,11 +100,7 @@ it('preserves a draft and visible history while incomplete event activity retrie
   try {
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(screen.getByText('The repository is ready.')).toBeInTheDocument();
-    expect(
-      screen
-        .getByText('Earlier activity could not be loaded. Retrying…')
-        .closest('[data-presence]'),
-    ).toBeInTheDocument();
+    expect(screen.getByText('Earlier activity could not be loaded. Retrying…')).toBeVisible();
     const draft = screen.getByRole('textbox', { name: 'Message' });
     expect(draft).toBeEnabled();
     fireEvent.change(draft, { target: { value: 'Retain this unsubmitted draft' } });
@@ -117,10 +108,8 @@ it('preserves a draft and visible history while incomplete event activity retrie
     unavailable = false;
     await act(() => vi.advanceTimersByTimeAsync(5000));
     expect(
-      screen
-        .getByText('Earlier activity could not be loaded. Retrying…')
-        .closest('[data-presence]'),
-    ).toHaveAttribute('inert');
+      screen.queryByText('Earlier activity could not be loaded. Retrying…'),
+    ).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
     await act(() => vi.advanceTimersByTimeAsync(200));
     expect(
@@ -235,6 +224,35 @@ it('holds approval and Stop response controls during history hydration', async (
   expect(screen.getByRole('textbox', { name: 'Message' })).toBeEnabled();
   expect(screen.getByRole('button', { name: 'Allow' })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Stop response' })).toBeDisabled();
+});
+
+it('shows the same Stop in the header and active reply until the next turn', () => {
+  const draw = (stopping: boolean) => (
+    <AgentSurface
+      agentId="agt_1"
+      controller={controller(
+        {
+          status: 'ready',
+          detail: { ...AGENT_DETAIL, status: 'working' },
+          workspace: workspaceFixture(),
+          conversation: {
+            ...conversationFromTranscript(AGENT_TRANSCRIPT),
+            activeRunId: stopping ? 'first' : 'next',
+          },
+        },
+        undefined,
+        { stopRequest: stopping ? 'stopping' : undefined },
+      )}
+      onNavigate={vi.fn()}
+    />
+  );
+  const { rerender } = render(draw(true));
+  const banner = within(screen.getByRole('banner'));
+  expect(banner.queryByText('Working')).not.toBeInTheDocument();
+  expect(banner.getByText('Stopping')).toBeVisible();
+  rerender(draw(false));
+  expect(banner.getByText('Working')).toBeVisible();
+  expect(banner.queryByText('Stopping')).not.toBeInTheDocument();
 });
 
 it('holds approvals while saving and distinguishes pending admission from an actual active turn', async () => {

@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { WarmPools } from './WarmPools';
 import { isDrainedHistoricalPool } from './WarmPoolRuntime';
 import { operatorClient, warmPool } from './testFixtures';
-import { cell } from './warmPoolTestHelpers';
+import { cell } from '../test/warmPoolTestHelpers';
 
 const previousImage = `registry.example/cma-runtime@sha256:${'b'.repeat(64)}`;
 const desktopImage = `registry.example/cma-runtime-omarchy@sha256:${'d'.repeat(64)}`;

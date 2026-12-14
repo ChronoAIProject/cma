@@ -210,6 +210,7 @@ mod resource_access;
 mod retained_reopen;
 pub(crate) mod retirement_archive;
 mod sandbox_admission;
+pub(crate) use sandbox_admission::atomic_create::HomeDispatch;
 #[cfg(test)]
 pub(crate) mod sandbox_admission_mongo_integration_tests;
 pub(crate) mod sandbox_billing;

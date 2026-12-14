@@ -243,7 +243,7 @@ impl SandboxWorker {
         batch(
             ReopenAuthority {
                 lease,
-                originating_fence: lease.op_fence,
+                originating_fence: lease.originating_fence(),
                 owner_epoch: 1,
                 runtime,
                 attempt: ReopenAttempt::Revive,

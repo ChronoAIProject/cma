@@ -44,9 +44,12 @@ for (const theme of ['light', 'dark']) {
         await expect(field).toHaveAttribute('placeholder', /follow-up.*queued/);
         await field.focus();
         await page.getByRole('button', { name: 'Steering mode: Queue' }).click();
+        const modes = page.getByRole('menu', { name: 'Steering mode' });
+        await expect(modes).toBeInViewport({ ratio: 1 });
         await page.getByRole('menuitemradio', { name: /Interrupt/ }).click();
         await expect(field).toHaveAttribute('placeholder', 'Interrupt with a new message');
         await page.getByRole('button', { name: 'Steering mode: Interrupt' }).click();
+        await expect(modes).toBeInViewport({ ratio: 1 });
         await page.getByRole('menuitemradio', { name: /Queue/ }).click();
         await expect(field).toHaveAttribute('placeholder', /follow-up.*queued/);
         await page.screenshot({
@@ -176,6 +179,9 @@ for (const theme of ['light', 'dark']) {
       await expect
         .poll(() => transcript.evaluate((element) => element.clientHeight))
         .toBeGreaterThanOrEqual(64);
+      for (const control of [activity, field, stop]) {
+        await expect(control).toBeInViewport({ ratio: 1 });
+      }
       // Let the transcript's resize observer settle before tabbing through history.
       await page.evaluate(
         () =>
@@ -185,14 +191,17 @@ for (const theme of ['light', 'dark']) {
       );
       await page.getByRole('button', { name: 'More Agent actions' }).focus();
       for (const control of [
-        activity,
         transcript.getByRole('button', { name: /Continue original work/ }),
         transcript.getByRole('button', { name: 'View in Operations' }),
+        activity,
       ]) {
         await page.keyboard.press('Tab');
         await expect(control).toBeFocused();
         await expect(control).toBeInViewport({ ratio: 1 });
       }
+      const remove = page.getByRole('button', { name: 'Remove queued message 1', exact: true });
+      await remove.focus();
+      await expect(remove).toBeInViewport({ ratio: 1 });
       await page.setViewportSize({ width: 390, height: 844 });
       await activity.click();
       await expect(page.locator('.thinking__activity')).toContainText('Continue original work');

@@ -259,6 +259,16 @@ done
         }
     }
 
+    // The shell writes its marker before reading stdin. EOF lets it finish that
+    // write and exit even if the test runs ahead of the newly launched shell.
+    async fn finish_batch_agent(bridge: &crate::bridge::Bridge) {
+        bridge.seal_slot_ingress().await;
+        tokio::time::timeout(std::time::Duration::from_secs(5), bridge.wait_reaped())
+            .await
+            .expect("batch fixture Agent must exit on EOF")
+            .unwrap();
+    }
+
     async fn retained_batch() -> (
         Fixture,
         Arc<Supervisor>,
@@ -394,7 +404,8 @@ done
         let first_left = first_left.unwrap().unwrap();
         let second_left = second_left.unwrap().unwrap();
         assert!(Arc::ptr_eq(&first_left, &second_left));
-        assert!(right.unwrap().is_some());
+        let right = right.unwrap().unwrap();
+        tokio::join!(finish_batch_agent(&first_left), finish_batch_agent(&right));
         assert!(!supervisor.has_dormant_slot("left").await);
         assert!(!supervisor.has_dormant_slot("right").await);
         assert_eq!(
@@ -610,6 +621,7 @@ done
             &supervisor.bridge("left").await.unwrap()
         ));
         assert!(supervisor.has_dormant_slot("right").await);
+        finish_batch_agent(&left).await;
         assert_eq!(
             std::fs::read(fixture.root.join("left")).unwrap(),
             b"spawn\n"
@@ -632,14 +644,8 @@ done
         assert_eq!(overlap.code, "mutation_ledger_writer_held");
         for slot in ["left", "right"] {
             // Materialize and reap the old processes without clearing their durable writer records.
-            original
-                .ensure_bridge(slot)
-                .await
-                .unwrap()
-                .unwrap()
-                .terminate()
-                .await
-                .unwrap();
+            let bridge = original.ensure_bridge(slot).await.unwrap().unwrap();
+            finish_batch_agent(&bridge).await;
         }
         drop(original);
 
@@ -668,9 +674,9 @@ done
         assert!(successor.has_dormant_slot("right").await);
         assert!(successor.bridge("left").await.is_none());
         assert!(successor.bridge("right").await.is_none());
-        assert!(successor.ensure_bridge("left").await.unwrap().is_some());
-        assert!(successor.ensure_bridge("right").await.unwrap().is_some());
         for slot in ["left", "right"] {
+            let bridge = successor.ensure_bridge(slot).await.unwrap().unwrap();
+            finish_batch_agent(&bridge).await;
             assert_eq!(
                 std::fs::read(fixture.root.join(slot)).unwrap(),
                 b"spawn\nspawn\n"
@@ -737,7 +743,8 @@ done
                 binding.writer.as_ref().map(|w| w.boot.as_str()),
                 Some(supervisor.boot_id())
             );
-            assert!(supervisor.ensure_bridge(name).await.unwrap().is_some());
+            let bridge = supervisor.ensure_bridge(name).await.unwrap().unwrap();
+            finish_batch_agent(&bridge).await;
         }
         assert!(SlotBinding::read(&fixture.config, &bad.agent_id)
             .unwrap()

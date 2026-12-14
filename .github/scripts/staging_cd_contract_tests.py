@@ -13,10 +13,10 @@ from staging_cd_receipts import annotation, canonical, IDENTITY_LABEL, parse_ann
 from staging_cd_receipts_tests import fixture_receipt
 
 
-def fixture_source(root):
-    values = {VERSION_FILE: json.dumps({"schema": "cma-runtime-versions-v1", "runtime_contract": "4",
+def fixture_source(root, *, runtime_contract="4"):
+    values = {VERSION_FILE: json.dumps({"schema": "cma-runtime-versions-v1", "runtime_contract": runtime_contract,
                                        "bootstrap": "1", "home_layout": "2"}),
-              RECIPE: 'LABEL dev.chrono.cma.runtime-contract="4" '
+              RECIPE: f'LABEL dev.chrono.cma.runtime-contract="{runtime_contract}" '
                       'dev.chrono.cma.runtime-bootstrap="1" dev.chrono.cma.home-layout="2"'}
     for path, content in values.items():
         target = Path(root) / path

@@ -25,8 +25,13 @@ impl OwnershipCoordinator {
 
     pub(super) async fn refresh_membership(
         &self,
+        on_planned_stop: impl FnOnce(&'static str) -> Result<(), OwnershipError>,
     ) -> Result<Option<RenewalHeartbeat>, OwnershipError> {
         if !self.is_ready() {
+            if self.unexpired_planned_stop() {
+                on_planned_stop("member_readiness")?;
+                return Ok(None);
+            }
             return Err(self.maintenance_error("member_readiness", None, OwnershipError::Stale));
         }
         let started = Instant::now();
@@ -60,11 +65,20 @@ impl OwnershipCoordinator {
         membership
             .require_compatible()
             .map_err(|error| self.maintenance_error("member_protocol", None, error))?;
-        let member = membership
+        let mut rows = membership
             .members
             .iter()
-            .find(|member| member.instance_id == self.instance_id)
+            .filter(|member| member.instance_id == self.instance_id);
+        let member = rows
+            .next()
             .ok_or_else(|| self.maintenance_error("member_lookup", None, OwnershipError::Stale))?;
+        if rows.next().is_some() {
+            return Err(self.maintenance_error(
+                "member_lookup",
+                None,
+                OwnershipError::Invalid("duplicate local member incarnation".into()),
+            ));
+        }
         if member.draining {
             return Err(self.maintenance_error("member_drain", None, OwnershipError::Stale));
         }
@@ -72,6 +86,11 @@ impl OwnershipCoordinator {
             .map_err(|error| self.maintenance_error("member_store_deadline", None, error))?;
         {
             let mut current = self.member_deadline.lock().unwrap();
+            if self.planned_legacy_stop() && Instant::now() < *current {
+                self.publish_membership(started, &membership, member_deadline)?;
+                on_planned_stop("member_local_deadline")?;
+                return Ok(None);
+            }
             if *current <= Instant::now() || self.is_draining() || *self.failed.borrow() {
                 return Err(self.maintenance_error(
                     "member_local_deadline",
@@ -242,7 +261,7 @@ impl OwnershipCoordinator {
         member_deadline: Instant,
     ) -> Result<(), OwnershipError> {
         let mut previous_started = self.membership_sample_started.lock().unwrap();
-        if sample_started_at < *previous_started {
+        if sample_started_at < *previous_started && !self.is_draining() {
             return Ok(());
         }
         membership.require_compatible()?;
@@ -269,6 +288,10 @@ impl OwnershipCoordinator {
                 .checked_add(Duration::from_millis(remaining as u64))
                 .ok_or(OwnershipError::Stale)?;
             valid_until = valid_until.min(expires);
+        }
+        // A stopped tick still checks the receipt, but cannot restore the withdrawn view.
+        if self.is_draining() {
+            return Ok(());
         }
         *previous_started = sample_started_at;
         self.membership_updates.send_modify(|update| {
@@ -333,160 +356,5 @@ fn eligible_ids(membership: &Membership) -> Vec<&str> {
 }
 
 #[cfg(test)]
-mod membership_tests {
-    use super::super::activation::membership_test_support::SampleStore;
-    use super::*;
-
-    fn member(id: &str, expires_at_ms: i64) -> Member {
-        Member {
-            instance_id: id.into(),
-            protocol: super::super::super::PROTOCOL_VERSION,
-            relay_address: "fixture".into(),
-            expires_at_ms,
-            draining: false,
-            owned_agents: 0,
-            max_owned_agents: 16,
-        }
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn membership_counts_implicit_expiry_and_reconfirmation() {
-        let local = member("a", 1000);
-        let coordinator = OwnershipCoordinator::prepare(
-            Arc::new(crate::agent_ownership::test_support::MemoryOwnershipStore::default()),
-            local.clone(),
-        );
-        let updates = coordinator.subscribe_membership();
-        assert_eq!(updates.borrow().counters(), (0, 0));
-        let started = Instant::now();
-        let lease_end = started + Duration::from_secs(1);
-        let mut sample = Membership {
-            now_ms: 0,
-            members: vec![local, member("b", 30)],
-        };
-        coordinator
-            .publish_membership(started, &sample, lease_end)
-            .unwrap();
-        let MembershipUpdate::Confirmed(first) = updates.borrow().clone() else {
-            panic!("expected confirmed membership");
-        };
-        assert_eq!(first.valid_until, started + Duration::from_millis(30));
-        assert_eq!((first.sequence, first.routing_generation), (1, 1));
-
-        sample.members.reverse();
-        sample.members[0].owned_agents = 3;
-        coordinator
-            .publish_membership(started, &sample, lease_end)
-            .unwrap();
-        assert_eq!(updates.borrow().counters(), (2, 1));
-
-        tokio::time::advance(Duration::from_millis(30)).await;
-        sample.now_ms = 30;
-        coordinator
-            .publish_membership(Instant::now(), &sample, lease_end)
-            .unwrap();
-        assert_eq!(updates.borrow().counters(), (3, 3));
-
-        coordinator.stop_admission();
-        assert!(matches!(
-            *updates.borrow(),
-            MembershipUpdate::Unavailable { .. }
-        ));
-        assert_eq!(updates.borrow().counters(), (4, 4));
-    }
-
-    #[tokio::test]
-    async fn membership_refresh_requests_are_coalesced() {
-        let coordinator = OwnershipCoordinator::prepare(
-            Arc::new(crate::agent_ownership::test_support::MemoryOwnershipStore::default()),
-            member("a", 1000),
-        );
-        coordinator.request_membership_refresh();
-        coordinator.request_membership_refresh();
-        coordinator.membership_refresh_requested().await;
-        assert!(
-            tokio::time::timeout(Duration::ZERO, coordinator.membership_refresh_requested())
-                .await
-                .is_err()
-        );
-    }
-
-    fn sample(members: Vec<Member>) -> Membership {
-        Membership { now_ms: 0, members }
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn contradictory_live_membership_refuses_activation_and_withdraws_heartbeat() {
-        let local = member("local", 10_000);
-        let peer = member("peer", 10_000);
-        let contradictory = sample(vec![
-            local.clone(),
-            peer.clone(),
-            Member {
-                draining: true,
-                ..peer.clone()
-            },
-        ]);
-        let invalid_store = SampleStore::new(contradictory.clone());
-        let invalid = OwnershipCoordinator::prepare(invalid_store, local.clone());
-        let updates = invalid.subscribe_membership();
-        assert!(matches!(
-            invalid.activate().await,
-            Err(OwnershipError::Invalid(_))
-        ));
-        assert!(!invalid.is_registered());
-        assert!(matches!(
-            *updates.borrow(),
-            MembershipUpdate::Unavailable { .. }
-        ));
-
-        let store = SampleStore::new(sample(vec![local.clone(), peer]));
-        let coordinator = OwnershipCoordinator::register(store.clone(), local)
-            .await
-            .unwrap();
-        let updates = coordinator.subscribe_membership();
-        assert!(matches!(*updates.borrow(), MembershipUpdate::Confirmed(_)));
-        store.enqueue().send(contradictory).unwrap();
-        assert!(matches!(
-            coordinator.maintain().await,
-            Err(OwnershipError::Invalid(_))
-        ));
-        assert!(!coordinator.is_ready());
-        assert_eq!(updates.borrow().counters(), (2, 2));
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn overlapping_non_batch_heartbeats_cannot_publish_out_of_order() {
-        let local = member("local", 10_000);
-        let store = SampleStore::new(sample(vec![local.clone()]));
-        let coordinator = OwnershipCoordinator::register(store.clone(), local.clone())
-            .await
-            .unwrap();
-        let updates = coordinator.subscribe_membership();
-        let old = store.enqueue();
-        store
-            .enqueue()
-            .send(sample(vec![local.clone(), member("newer", 19_000)]))
-            .unwrap();
-
-        let first = tokio::spawn({
-            let coordinator = coordinator.clone();
-            async move { coordinator.maintain().await }
-        });
-        store.started.acquire().await.unwrap().forget();
-        let mut second = Box::pin(coordinator.maintain());
-        assert!(futures_util::poll!(&mut second).is_pending());
-        assert_eq!(store.started.available_permits(), 0);
-
-        old.send(sample(vec![local, member("older", 13_000)]))
-            .unwrap();
-        first.await.unwrap().unwrap();
-        assert_eq!(updates.borrow().counters(), (2, 2));
-        second.await.unwrap();
-        let MembershipUpdate::Confirmed(current) = updates.borrow().clone() else {
-            panic!("expected confirmed membership");
-        };
-        assert_eq!(eligible_ids(&current.membership), ["local", "newer"]);
-        assert_eq!((current.sequence, current.routing_generation), (3, 3));
-    }
-}
+#[path = "coordinator_membership_tests.rs"]
+mod membership_tests;

@@ -167,8 +167,8 @@ pub use home_snapshot_view::{
     HomeSnapshotViewStore,
 };
 pub use home_volume::{
-    HomeVolumeAttachment, HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeRequest,
-    HomeVolumeScope, HomeVolumeStore, NativeHomeFinality,
+    HomePreparation, HomeVolumeAttachment, HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt,
+    HomeVolumeRequest, HomeVolumeScope, HomeVolumeStore, NativeHomeFinality,
 };
 pub use home_volume_router::RoutedHomeVolumes;
 pub use prepared_agent_status::{PreparedAgentStatus, PreparedAgentStatusRequest};

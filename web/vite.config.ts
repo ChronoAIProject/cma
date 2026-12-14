@@ -79,6 +79,8 @@ export default defineConfig(({ command, mode }) => {
         'scripts/ci-native-replay-bridge.test.mjs',
         'scripts/ci-pinned-browser.test.mjs',
         'scripts/migration-counts.test.mjs',
+        'scripts/css-boundaries.test.mjs',
+        'scripts/css-collisions.test.mjs',
       ],
       globals: true,
       // Components under test render real DOM and use browser focus behavior.

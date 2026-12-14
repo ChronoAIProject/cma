@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Menu } from './Menu';
-import { holdOverlayExit } from './overlayTestAnimation';
+import { holdOverlayExit } from '../test/overlayTestAnimation';
 import { Presence } from './Presence';
 
 afterEach(() => {

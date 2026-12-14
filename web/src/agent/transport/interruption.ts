@@ -3,7 +3,7 @@ import { isModelBudgetRefusal } from '../../vocabulary/limits';
 import type { AgentResourceState } from '../controllerTypes';
 import type { ConversationState } from '../model';
 import type { AgentV2Session } from './client';
-import { busyResponseControl, observeCancelTarget } from './controls';
+import { observeCancelTarget, retryResponseControl } from './controls';
 import type { InterruptionRecord } from './interruptionJournal';
 import type { RequestRecovery } from './requestRecovery';
 
@@ -15,6 +15,34 @@ export class InterruptionNotSubmittedError extends Error {
     });
     this.name = 'InterruptionNotSubmittedError';
   }
+}
+
+/** Settings or connection checks can outlive the reply shown at click time. */
+export function completedInterruptTarget(
+  original: AgentResourceState,
+  current: AgentResourceState,
+): original is Extract<AgentResourceState, { status: 'ready' }> {
+  if (
+    original.status !== 'ready' ||
+    current.status !== 'ready' ||
+    !original.v2 ||
+    current.v2 !== original.v2 ||
+    current.detail.id !== original.detail.id ||
+    current.conversation.agentIncarnation !== original.conversation.agentIncarnation
+  )
+    return false;
+  const run = original.conversation.activeRunId;
+  if (
+    !run ||
+    !original.conversation.responseBinding ||
+    String(original.conversation.responseBinding.turnSequence) !== run ||
+    current.conversation.activeRunId !== undefined ||
+    current.conversation.latestTurnId !== run ||
+    current.conversation.turnOutcomes?.[run] !== 'completed'
+  )
+    return false;
+  const pending = current.v2.pending();
+  return pending.input === undefined && !pending.control;
 }
 
 export function confirmOrdinaryInput(
@@ -71,6 +99,8 @@ async function submitV2InterruptionAttempt(
       error.code === 'response_interrupt_not_admitted'
     ) {
       session.journal.interruption.refused(intent.key);
+      // A retained request can bypass the first-reply observation entirely.
+      session.takeFirstReplyControls();
       return submitV2InterruptionAttempt(session, target, text, retryKey(), recovery, false);
     }
     if (isInterruptionRefusal(error)) session.journal.interruption.refused(intent.key);
@@ -102,7 +132,7 @@ async function prepare(
       throw new Error('Recover your pending interruption before sending another input.');
     intent = previous;
   } else {
-    const observed = await observeCancelTarget(session, target.responseId, recovery);
+    const observed = await observeCancelTarget(session, target, recovery);
     if (
       observed.target?.response_id !== target.responseId ||
       observed.target.turn_sequence !== target.turnSequence
@@ -180,22 +210,15 @@ async function send(
   };
   // A conflict can follow a committed pair. Only replay the original request
   // until the server confirms that neither command was admitted.
-  const result = await recovery.retry(
-    async () => {
-      await authorize();
-      return session.responses.interruptWithInput(
-        session.journal.agentId,
-        intent.responseId,
-        intent.body,
-        { idempotencyKey: intent.key, signal, timeoutMs: recovery.timeoutMs },
-      );
-    },
-    (error) =>
-      busyResponseControl(error) ||
-      (error instanceof ApiError &&
-        error.status === 409 &&
-        error.code === 'response_control_conflict'),
-  );
+  const result = await recovery.retry(async () => {
+    await authorize();
+    return session.responses.interruptWithInput(
+      session.journal.agentId,
+      intent.responseId,
+      intent.body,
+      { idempotencyKey: intent.key, signal, timeoutMs: recovery.timeoutMs },
+    );
+  }, retryResponseControl);
   await recovery.retry(authorize);
   session.journal.interruption.accepted(intent.key, {
     controlId: result.control.receipt.command_id,

@@ -4,7 +4,12 @@ import { bubbles, optimisticSetup, setup } from '../AgentSurface.optimistic.fixt
 import { ApiError } from '@cma/client';
 import { useAgentController } from '../controller';
 import { binding, cursor, harness, item, json, page } from './controller.fixture';
-import { commandStatus, controlReceipt, interruptionReceipt } from './controls.fixture';
+import {
+  commandStatus,
+  controlReceipt,
+  interruptionReceipt,
+  observation,
+} from './controls.fixture';
 import { deferred } from './load.test.fixture';
 
 optimisticSetup();
@@ -14,6 +19,14 @@ afterEach(() => {
 });
 
 const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+function originalReply(h: ReturnType<typeof harness>) {
+  const original = { ...binding, response_id: 'resp_original', command_id: 'cmd_original' };
+  h.observe.mockResolvedValueOnce(
+    json(observation(original.response_id, 1, 10, original.command_id)),
+  );
+  return original;
+}
 
 async function active() {
   const h = harness();
@@ -139,6 +152,98 @@ it.each([429, 503])('respects Retry-After when the early read gets HTTP %i', asy
   view.unmount();
 });
 
+it.each(['Queue', 'Interrupt'] as const)(
+  'sends one ordinary successor after Stop admission in %s mode before the old terminal',
+  async (mode) => {
+    const { h, view, field } = await setup();
+    const button = (name: string) => screen.getByRole('button', { name });
+    const type = (value: string) => fireEvent.change(field, { target: { value } });
+    const original = originalReply(h);
+    type('');
+    await act(async () => h.durable(1, { type: 'turn_started', turn_sequence: 1 }, original));
+    if (mode === 'Interrupt') {
+      fireEvent.click(button('Steering mode: Queue'));
+      fireEvent.click(screen.getByRole('menuitemradio', { name: /Interrupt/ }));
+    }
+    const admission = deferred<Response>();
+    const status = deferred<Response>();
+    h.control.mockReturnValue(admission.promise);
+    h.command.mockReturnValue(status.promise);
+    await act(async () => fireEvent.click(button('Stop response')));
+    expect(h.control).toHaveBeenCalledOnce();
+    type('Continue here');
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(h.post).not.toHaveBeenCalled();
+    expect(h.interrupt).not.toHaveBeenCalled();
+    const [id, request] = h.control.mock.calls[0]!;
+    const control = controlReceipt(id, JSON.parse(String(request?.body)));
+    await act(async () =>
+      admission.resolve(json({ ...control, control: commandStatus(null) }, 202)),
+    );
+    expect(field).toHaveValue('Continue here');
+    expect(h.command).toHaveBeenCalledOnce();
+    expect(h.post).not.toHaveBeenCalled();
+    const send = button('Send message');
+    expect(send).toBeEnabled();
+    await act(async () =>
+      mode === 'Queue' ? fireEvent.click(send) : fireEvent.keyDown(field, { key: 'Enter' }),
+    );
+    expect(h.interrupt).not.toHaveBeenCalled();
+    expect(h.post).toHaveBeenCalledOnce();
+    expect(JSON.parse(String(h.post.mock.calls[0]![0]?.body)).input).toBe('Continue here');
+    expect(button('Stopping response')).toBeDisabled();
+    type('Next draft');
+    await act(async () => {
+      h.durable(2, { type: 'turn_cancelled', turn_sequence: 1 });
+      h.durable(3, { type: 'turn_started', turn_sequence: 3 }, { ...binding, turn_sequence: 3 });
+      h.durable(
+        4,
+        { type: 'message', role: 'user', content: 'Continue here' },
+        null,
+        binding.command_id,
+      );
+      status.resolve(json(commandStatus(null, 1, true)));
+    });
+    expect(field).toHaveValue('Next draft');
+    expect(button(mode === 'Queue' ? 'Queue message' : 'Interrupt with message')).toBeEnabled();
+    expect(bubbles('Continue here')).toHaveLength(1);
+    expect(h.control).toHaveBeenCalledOnce();
+    expect(h.interrupt).not.toHaveBeenCalled();
+    expect(h.post).toHaveBeenCalledOnce();
+    view.unmount();
+  },
+);
+
+it('restores the selected mode without sending the draft when Stop delivery fails', async () => {
+  const { h, view, field } = await setup();
+  const button = (name: string) => screen.getByRole('button', { name });
+  fireEvent.change(field, { target: { value: '' } });
+  await act(async () => h.durable(1, { type: 'turn_started', turn_sequence: 1 }, binding));
+  fireEvent.click(button('Steering mode: Queue'));
+  fireEvent.click(screen.getByRole('menuitemradio', { name: /Interrupt/ }));
+  const status = deferred<Response>();
+  h.command.mockReturnValue(status.promise);
+  await act(async () => fireEvent.click(button('Stop response')));
+  fireEvent.change(field, { target: { value: 'Review before sending' } });
+  expect(button('Send message')).toBeEnabled();
+  await act(async () =>
+    status.resolve(
+      json({
+        ...commandStatus(null),
+        status: 'failed',
+        failure: 'runtime_lost',
+        delivery: 'runtime_lost',
+      }),
+    ),
+  );
+  expect(button('Interrupt with message')).toBeEnabled();
+  expect(field).toHaveValue('Review before sending');
+  expect(h.control).toHaveBeenCalledOnce();
+  expect(h.post).not.toHaveBeenCalled();
+  expect(h.interrupt).not.toHaveBeenCalled();
+  view.unmount();
+});
+
 it.each(['Stop', 'Interrupt + Send'])(
   '%s preserves the next draft and submits one successor through the composer',
   async (action) => {
@@ -147,7 +252,7 @@ it.each(['Stop', 'Interrupt + Send'])(
     const type = (value: string) => fireEvent.change(field, { target: { value } });
     const next = 'One successor';
     type('');
-    const original = { ...binding, response_id: 'resp_original', command_id: 'cmd_original' };
+    const original = originalReply(h);
     await act(async () => h.durable(1, { type: 'turn_started', turn_sequence: 1 }, original));
     if (action !== 'Stop') {
       fireEvent.click(button('Steering mode: Queue'));

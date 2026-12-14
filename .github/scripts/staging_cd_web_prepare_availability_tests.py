@@ -26,15 +26,27 @@ PREPARE = STOCK | {"chunk-new.js": b"new lazy chunk"}
 class WebPrepareAvailabilityTests(unittest.TestCase):
     def setUp(self):
         self.serve = self.serve_stock
+        self.close_after_reply = False
         requests = self.requests = []
+        connections = self.connections = {}
 
         class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+            disable_nagle_algorithm = True
+
             def do_GET(handler):
                 url = urlsplit(handler.path)
                 status, body = self.serve(url.path.removeprefix("/assets/"))
-                requests.append((url.path, parse_qs(url.query), status))
+                query = parse_qs(url.query)
+                requests.append((url.path, query, status))
+                connections[query["cma_web_preflight"][0]] = handler.connection
+                if status is None:
+                    handler.close_connection = True
+                    return
                 handler.send_response(status)
                 handler.send_header("Content-Length", str(len(body)))
+                if self.close_after_reply:
+                    handler.send_header("Connection", "close")
                 handler.end_headers()
                 handler.wfile.write(body)
 
@@ -84,6 +96,38 @@ class WebPrepareAvailabilityTests(unittest.TestCase):
         self.assertTrue(all(query.get("cma_web_preflight") for _, query, _ in self.requests))
         self.assertTrue(self.rows[-1]["passed"])
         self.assertEqual(self.rows[-1]["attempts"], len(PREPARE))
+
+    def test_reuse_keeps_origins_separate_and_resets_the_timeout(self):
+        connections = {}
+        self.addCleanup(lambda: [conn.close() for conn in connections.values()])
+        path = "/assets/entry-old.js"
+        read(self.origin, path, timeout=8, connections=connections)
+        read(self.origin, path, timeout=1, connections=connections)
+        self.assertEqual(next(iter(connections.values())).sock.gettimeout(), 1)
+        read(self.origin.replace("127.0.0.1", "localhost"), path, connections=connections)
+        with self.assertRaisesRegex(Refusal, "HTTPS origin"):
+            read("http://invalid.example", path, connections=connections)
+        first, second, other = self.connections.values()
+        self.assertIs(first, second)
+        self.assertIsNot(first, other)
+
+    def test_server_close_discards_connection_and_dropped_response_is_not_retried(self):
+        connections = {}
+        self.addCleanup(lambda: [conn.close() for conn in connections.values()])
+        path = "/assets/entry-old.js"
+        self.close_after_reply = True
+        read(self.origin, path, connections=connections)
+        self.assertFalse(connections)
+        self.close_after_reply = False
+        read(self.origin, path, connections=connections)
+        self.serve = lambda _: (None, b"")
+        with self.assertRaises(ConnectionError):
+            read(self.origin, path, connections=connections)
+        self.assertFalse(connections)
+        self.assertEqual(len(self.requests), 3)
+        first, second, dropped = self.connections.values()
+        self.assertIsNot(first, second)
+        self.assertIs(second, dropped)
 
     def test_prepared_cohort_rejects_first_attempt_errors(self):
         for status, body in ((404, b"missing"), (503, b"unavailable"), (200, b"x" * len(STOCK["chunk-old.js"]))):
@@ -135,6 +179,12 @@ class WebPrepareAvailabilityTests(unittest.TestCase):
             self.assertEqual({row["path"] for row in assets if row["phase"] == phase},
                              {"/assets/" + name for name in expected})
         self.assertEqual(len(self.requests), len({row["marker"] for row in assets}))
+        sweeps = {}
+        for row in assets:
+            sweeps.setdefault((row["phase"], row["sweep"]), set()).add(self.connections[row["marker"]])
+        for sockets in sweeps.values():
+            self.assertLessEqual(len(sockets), 8)
+        self.assertEqual(sum(map(len, sweeps.values())), len(set(self.connections.values())))
         self.assertTrue(all(query.get("cma_web_preflight") for _, query, _ in self.requests))
         self.assertTrue(all(row["body_sha256"] == row["expected_sha256"] for row in assets))
         self.assertTrue(self.rows[-1]["passed"])

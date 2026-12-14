@@ -81,13 +81,15 @@ export function AgentSurfaceIssue({
   readonly onDismiss: () => void;
 }) {
   if (unconfirmed && issue === 'The Agent operation did not complete.') return null;
+  if (historyIncomplete && issue !== undefined)
+    return (
+      <p className="agent-surface__history-notice">
+        <AsyncStatus as="span" kind="refresh" message={issue} />
+      </p>
+    );
   return (
     <Presence>
-      {issue === undefined ? null : historyIncomplete ? (
-        <p className="agent-surface__history-notice">
-          <AsyncStatus as="span" kind="refresh" message={issue} />
-        </p>
-      ) : (
+      {issue === undefined ? null : (
         <Alert
           tone="error"
           tabIndex={restoreFocus ? -1 : undefined}
@@ -126,23 +128,20 @@ export function AgentCommandNotices({
   stopRetry,
 }: {
   readonly controller: React.ComponentProps<typeof PendingRequestPanel>['controller'] &
-    Pick<
-      AgentController,
-      'initialSendPending' | 'stopRequest' | 'stopRetryElsewhere' | 'controlNotice'
-    >;
+    Pick<AgentController, 'initialSendPending' | 'controlNotice' | 'checkingStopReceipt'>;
   readonly unavailable: boolean;
   readonly starting: boolean;
   readonly stopRetry?: AgentController['stopRetry'];
 }) {
   const pendingMessage = controller.initialSendPending ? undefined : controller.pendingMessage;
-  const initialStop =
-    controller.pending === 'interrupt' &&
-    controller.stopRequest === 'checking-request' &&
-    !controller.stopRetryElsewhere;
+  // Replay may retire a turn before its Stop receipt reaches the browser.
+  // The active request still owns recovery even without a displayed target.
   const showPendingControl =
     controller.pendingControl &&
+    !controller.checkingStopReceipt &&
+    controller.pending !== 'interrupt' &&
     controller.pending !== 'send' &&
-    (stopRetry === undefined ? !initialStop : stopRetry.phase === 'needs-recovery');
+    (stopRetry === undefined || stopRetry.phase === 'needs-recovery');
   return (
     <>
       {pendingMessage === undefined && !showPendingControl ? null : (

@@ -1,4 +1,3 @@
-import { expandTreeFixtures } from './Tree.test-support';
 import '../test/connectedAccounts';
 import { useState } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
@@ -9,7 +8,7 @@ import { AgentSurface } from '../agent/AgentSurface';
 import { useAgentController } from '../agent/controller';
 import type { AppRoute } from '../routing/routes';
 import { agentClient } from '../test/agent';
-import { sandboxFixture, workspaceFixture } from '../test/hierarchy';
+import { expandTreeFixtures, sandboxFixture, workspaceFixture } from '../test/hierarchy';
 import { Tree } from './Tree';
 
 afterEach(() => {

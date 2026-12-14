@@ -21,13 +21,6 @@
     "reason": "The failure screen directs initial focus to its heading."
   },
   {
-    "path": "agent/Details.tsx",
-    "metric": "focus",
-    "anchor": "focusTarget ( heading . current )",
-    "owner": "navigation",
-    "reason": "Opening Agent details moves to the section heading."
-  },
-  {
     "path": "agent/environment/OperationOutput.tsx",
     "metric": "focus",
     "anchor": "focusTarget ( block , { preventScroll : true } )",
@@ -95,14 +88,6 @@
     "anchor": "focusElement ( heading . current )",
     "owner": "navigation",
     "reason": "The owner's workspace view selects its heading.",
-    "lint": true
-  },
-  {
-    "path": "resources/SharedAgentDetails.tsx",
-    "metric": "focus",
-    "anchor": "focusElement ( heading . current )",
-    "owner": "navigation",
-    "reason": "Opening shared Agent details moves to its heading.",
     "lint": true
   },
   {

@@ -181,6 +181,7 @@ it('offers a read-only check after delivery failure and drops it when the sign-i
   );
   const check = view.result.current.stopPresentation!.onCheckStatus;
   const snapshots = h.snapshot.mock.calls.length;
+  const commands = h.command.mock.calls.length;
   h.currentUser.mockResolvedValue('someone-else');
   await act(async () => {
     window.dispatchEvent(new Event('focus'));
@@ -190,6 +191,7 @@ it('offers a read-only check after delivery failure and drops it when the sign-i
   act(check);
   expect(h.snapshot).toHaveBeenCalledTimes(snapshots);
   expect(h.control).toHaveBeenCalledOnce();
+  expect(h.command).toHaveBeenCalledTimes(commands);
   view.unmount();
 });
 
@@ -229,7 +231,9 @@ it('retains the deadline through a reload and gives a successor Stop its own win
     conversation: { activeRunId: '3', responseBinding: { responseId: 'resp_followup' } },
   });
   expect(view.result.current.stopPresentation).toBeUndefined();
-  h.observe.mockImplementation(async (responseId) => json(observation(responseId, 3)));
+  h.observe.mockImplementation(async (responseId) =>
+    json(observation(responseId, 3, 10, newTarget.command_id)),
+  );
   await act(() => view.result.current.interrupt());
   expect(view.result.current.stopPresentation?.phase).toBe('waiting');
   const snapshots = h.snapshot.mock.calls.length;
@@ -275,7 +279,7 @@ it('honors Retry-After when an explicit Stop history check is throttled', async 
 });
 
 it.each(['live replay', 'Check status'] as const)(
-  'keeps a pending Stop and the next draft until delayed terminal history arrives via %s',
+  'keeps Stop pending and the next draft sendable without auto-sending through %s',
   async (path) => {
     sessionStorage.clear();
     vi.mocked(connectionClient.check).mockResolvedValue({
@@ -329,17 +333,17 @@ it.each(['live replay', 'Check status'] as const)(
       act(async () => fireEvent.click(screen.getByRole('button', { name: 'Check status' })));
     const send = () => screen.queryByRole('button', { name: 'Send message' });
 
-    await act(() => vi.advanceTimersByTimeAsync(30_000));
-    expect(send()).toBeNull();
+    await act(() => h.advanceWithHeartbeats(30_000));
+    expect(send()).toBeEnabled();
     expect(streams()).toBe(1);
     expect(h.snapshot).toHaveBeenCalledTimes(snapshots);
     if (path === 'Check status') {
       await check();
-      expect(send()).toBeNull();
+      expect(send()).toBeEnabled();
       expect(h.snapshot).toHaveBeenCalledTimes(snapshots + 1);
     }
-    await act(() => vi.advanceTimersByTimeAsync(78_000));
-    expect(send()).toBeNull();
+    await act(() => h.advanceWithHeartbeats(78_000));
+    expect(send()).toBeEnabled();
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue(draft);
     const terminal = { type: 'turn_cancelled', turn_sequence: 1 } as const;
     if (path === 'Check status') {

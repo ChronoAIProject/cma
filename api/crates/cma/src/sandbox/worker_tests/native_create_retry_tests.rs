@@ -40,16 +40,41 @@ fn pending_deadline() -> AdapterError {
 
 #[tokio::test(start_paused = true)]
 async fn native_create_retry_cannot_overwrite_retirement_or_successor_authority_during_wait() {
+    use crate::sandbox::home_native::{next, INITIAL_CREATE_ASSIGNMENT};
+
     for retiring in [false, true] {
         let h = Harness::new(vec![], 0, Duration::from_secs(60)).await;
         let created = h.create().await;
         let pools = pools(&h, &[]);
-        pools.pending_claim.store(true, Ordering::SeqCst);
+        let (adapter, mut parent) = pending_assignment(&h, &created, pools.clone()).await;
         let worker = cold_worker(&h, pools.clone(), true);
-        let id = created.id.clone();
         let now = start_time(&created);
-        let job = tokio::spawn(async move { worker.run_one(&id, now).await });
-        pools.observed.notified().await;
+        let store = h.store.clone();
+        let job = tokio::spawn(async move {
+            let error = INITIAL_CREATE_ASSIGNMENT
+                .scope(
+                    true,
+                    next(&adapter, parent.lifecycle.home.as_deref().unwrap()),
+                )
+                .await
+                .unwrap_err();
+            assert!(matches!(
+                error,
+                AdapterError::NativeClaimNotReady(NativeClaimGuardReason::Pending)
+            ));
+            let delay = worker.native_retry_delay_for_test(&parent, error);
+            assert_eq!(delay, Duration::from_secs(1));
+            let lease = parent.work.lease.clone().unwrap();
+            parent
+                .work
+                .retry(&lease.holder, lease.fence, rfc3339_at(now + delay))
+                .unwrap();
+            parent.revision += 1;
+            store.save_sandbox(parent.revision - 1, parent).await
+        });
+        tokio::time::timeout(Duration::from_secs(1), pools.observed.notified())
+            .await
+            .expect("the pending Claim must be observed before changing ownership");
         if retiring {
             h.service
                 .delete(
@@ -72,7 +97,13 @@ async fn native_create_retry_cannot_overwrite_retirement_or_successor_authority_
                 .unwrap();
         }
         let changed = h.stored(&created.id).await;
-        assert_eq!(job.await.unwrap(), Err(SandboxStoreError::Conflict));
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(6), job)
+                .await
+                .unwrap()
+                .unwrap(),
+            Err(SandboxStoreError::Conflict)
+        );
         assert_eq!(h.stored(&created.id).await, changed);
         assert_eq!(call_count(&pools, "claim"), 1);
         assert_eq!(call_count(&pools, "adopt"), 0);
