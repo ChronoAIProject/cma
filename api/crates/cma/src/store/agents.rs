@@ -18,6 +18,7 @@ use super::sandbox_mongo::{
 };
 
 mod operation;
+pub(super) use operation::revive_child_lease;
 pub(super) mod save;
 
 pub(super) const LIVE_STATUSES: &[&str] =

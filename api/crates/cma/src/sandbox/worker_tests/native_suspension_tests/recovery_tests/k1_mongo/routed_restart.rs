@@ -67,8 +67,15 @@ async fn begin_turn(
     (working, turn_sequence)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum RestartCase {
+    Live,
+    Expired,
+    ExpiredWithSettledChild,
+}
+
 /// Recover a new supervisor boot on the existing Pod through a registered binding page.
-pub(super) async fn recover_in_place_process_restart(expired: bool) {
+pub(super) async fn recover_in_place_process_restart(case: RestartCase) {
     use layer2_core::sandbox::store::{AgentLogStore, WorktreeStore};
     use layer2_core::sandbox::AgentLogKind;
 
@@ -166,7 +173,7 @@ pub(super) async fn recover_in_place_process_restart(expired: bool) {
         tokio::time::sleep(wait + Duration::from_millis(10)).await;
     }
     let newer = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
-    if expired {
+    if case != RestartCase::Live {
         let phases = fixture.store.sandbox_phases("reviving");
         let elapsed = phases.server_time_ms().await.unwrap() - 1;
         let row = db
@@ -181,10 +188,26 @@ pub(super) async fn recover_in_place_process_restart(expired: bool) {
         fixture
             .drive(&active.id, SandboxStatus::Paused, &newer)
             .await;
+        if case == RestartCase::ExpiredWithSettledChild {
+            // Earlier recovery could park the Agent with only its last settled fence.
+            let updated = db.collection::<Document>("agents").update_one(
+                doc! {"_id": working.id.as_str(), "status": "paused", "op_lease.op_id": &original_claim.lease.op_id},
+                doc! {"$set": {"op_lease": {"op_fence": 7_i64}}},
+            ).await.unwrap();
+            assert_eq!(updated.modified_count, 1);
+        }
         assert!(reconciler.run_startup_binding_fixture().await.unwrap());
         let readmitted = fixture.stored(&active.id).await;
         assert_eq!(readmitted.status, SandboxStatus::Reviving,
             "the stopped, unlaunched runtime-loss rollback must regain a Revive without owner input");
+        if case == RestartCase::ExpiredWithSettledChild {
+            let child = fixture.store.get_agent(&working.id).await.unwrap().unwrap();
+            let lease = child
+                .operation_lease()
+                .expect("readmission owns the parked child");
+            assert_eq!(lease.op_fence, 8);
+            assert_eq!(lease.op_id, readmitted.in_flight_operation().unwrap().op_id);
+        }
         assert_eq!(
             Some(
                 readmitted
@@ -197,7 +220,7 @@ pub(super) async fn recover_in_place_process_restart(expired: bool) {
         );
     }
     fixture.backend().lose_resume.store(true, Ordering::SeqCst);
-    if !expired {
+    if case == RestartCase::Live {
         fixture
             .worker(&newer)
             .run_one(&active.id, SystemTime::now())

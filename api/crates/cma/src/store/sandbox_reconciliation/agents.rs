@@ -17,7 +17,7 @@ use super::super::agent_capacity_recovery::source::{capture_segmented, fence_fil
 use super::super::agent_log::scan_complete_log_with_session;
 use super::super::agent_log_integrity::{prepare_append, AppendCapacity, LogSummary};
 use super::super::agent_log_segments::capture::CapturedLog;
-use super::super::agents::agent_replacement_fields;
+use super::super::agents::{agent_replacement_fields, revive_child_lease};
 use super::super::lifecycle_execution::load_sandbox_agents;
 use super::super::sandbox_mongo::{is_duplicate_key, record_bson, signed, MongoSandboxStore};
 use super::telemetry::{self, measure};
@@ -102,20 +102,6 @@ pub(super) fn prepare_revive_children(
         return Ok(());
     };
     let conflict = || ApplyError::Domain(SandboxStoreError::Conflict);
-    let duration =
-        i64::try_from(revive.op_kind.hard_deadline().as_millis()).map_err(|_| conflict())?;
-    let admitted_at = revive
-        .deadline_at_ms
-        .checked_sub(duration)
-        .ok_or_else(conflict)?;
-    let initial = ActiveOpLease::successor(
-        None,
-        revive.op_id.clone(),
-        revive.op_kind,
-        revive.owner_member.clone(),
-        admitted_at,
-    )
-    .ok_or_else(conflict)?;
     for change in &mut mutation.agents {
         if change.agent.status != AgentStatus::Paused {
             continue;
@@ -124,33 +110,10 @@ pub(super) fn prepare_revive_children(
             .iter()
             .find(|(agent, _)| agent.id == change.agent.id)
             .ok_or_else(conflict)?;
-        let child = revive_child_lease(current, &initial)?;
+        let child = revive_child_lease(current, revive, None).map_err(ApplyError::Domain)?;
         change.agent.hydrate_operation_lease(Some(child));
     }
     Ok(())
-}
-
-fn revive_child_lease(
-    current: &Agent,
-    initial: &ActiveOpLease,
-) -> Result<ActiveOpLease, ApplyError> {
-    let conflict = || ApplyError::Domain(SandboxStoreError::Conflict);
-    if let Some(live) = current.operation_lease() {
-        if live.op_kind != initial.op_kind
-            || live.op_id != initial.op_id
-            || live.phase != initial.phase
-        {
-            return Err(conflict());
-        }
-        return Ok(live.clone());
-    }
-    let mut child = initial.clone();
-    child.op_fence = current
-        .operation_fence()
-        .checked_add(1)
-        .filter(|fence| i64::try_from(*fence).is_ok())
-        .ok_or_else(conflict)?;
-    Ok(child)
 }
 
 fn stage_revive_child(
@@ -529,15 +492,37 @@ fn loss_revive_advances_a_settled_child_and_replays_only_its_live_operation() {
         1000,
     )
     .unwrap();
-    let next = revive_child_lease(&child, &initial).unwrap();
+    let next = revive_child_lease(&child, &initial, None).unwrap();
     assert_eq!(next.op_fence, 8);
     child.hydrate_operation_lease(Some(next.clone()));
-    assert_eq!(revive_child_lease(&child, &initial).unwrap(), next);
+    assert_eq!(revive_child_lease(&child, &initial, None).unwrap(), next);
     let mut different = initial.clone();
     different.op_id = "other-revive".into();
     assert!(matches!(
-        revive_child_lease(&child, &different),
-        Err(ApplyError::Domain(SandboxStoreError::Conflict))
+        revive_child_lease(&child, &different, None),
+        Err(SandboxStoreError::Conflict)
     ));
     assert_eq!(child.operation_lease(), Some(&next));
+    assert_eq!(
+        revive_child_lease(&child, &different, Some(&different)),
+        Err(SandboxStoreError::Conflict)
+    );
+    let readmitted = revive_child_lease(&child, &different, Some(&initial)).unwrap();
+    assert_eq!(readmitted.op_fence, 9);
+    child.hydrate_operation_lease(Some(readmitted.clone()));
+    assert_eq!(
+        revive_child_lease(&child, &different, Some(&initial)).unwrap(),
+        readmitted
+    );
+    child.hydrate_operation_fence(10);
+    assert_eq!(
+        revive_child_lease(&child, &different, Some(&initial)),
+        Err(SandboxStoreError::Conflict)
+    );
+    child.hydrate_operation_lease(None);
+    child.hydrate_operation_fence(i64::MAX as u64);
+    assert_eq!(
+        revive_child_lease(&child, &different, Some(&initial)),
+        Err(SandboxStoreError::Conflict)
+    );
 }

@@ -31,36 +31,30 @@ impl MongoSandboxStore {
     ) -> Result<(), ApplyError> {
         let abandoned = previous.operation_lease().ok_or_else(conflict)?;
         let encode = |error: bson::error::Error| corrupt(error.to_string());
-        let duration =
-            i64::try_from(revive.op_kind.hard_deadline().as_millis()).map_err(|_| conflict())?;
-        let admitted_at = revive
-            .deadline_at_ms
-            .checked_sub(duration)
-            .ok_or_else(conflict)?;
         for agent in self.read_paused_revive_agents(previous, session).await? {
-            let Some(parked) = agent.operation_lease().filter(|parked| {
-                parked.op_kind == abandoned.op_kind && parked.op_id == abandoned.op_id
-            }) else {
-                continue;
+            let successor =
+                crate::store::agents::revive_child_lease(&agent, revive, Some(abandoned))
+                    .map_err(ApplyError::Domain)?;
+            let mut predicate = doc! {
+                "sandbox_id": previous.id.as_str(),
+                "owner": previous.owner.as_str(),
+                "revision": signed(agent.revision, "Agent revision").map_err(corrupt)?,
             };
-            let successor = ActiveOpLease::successor(
-                Some(parked),
-                revive.op_id.clone(),
-                revive.op_kind,
-                revive.owner_member.clone(),
-                admitted_at,
-            )
-            .ok_or_else(conflict)?;
+            if let Some(parked) = agent.operation_lease() {
+                if parked == &successor {
+                    continue;
+                }
+                predicate.insert(
+                    "op_lease",
+                    bson::serialize_to_document(parked).map_err(encode)?,
+                );
+            }
+            let previous_fence = agent.operation_fence();
             let filter = lifecycle_admission_filter(
                 agent.id.as_str(),
-                Some(parked.op_fence),
+                (previous_fence != 0).then_some(previous_fence),
                 AgentStatus::Paused.as_str(),
-                doc! {
-                    "sandbox_id": previous.id.as_str(),
-                    "owner": previous.owner.as_str(),
-                    "revision": signed(agent.revision, "Agent revision").map_err(corrupt)?,
-                    "op_lease": bson::serialize_to_document(parked).map_err(encode)?,
-                },
+                predicate,
             )
             .map_err(guarded_error)?;
             let installed = self.agents

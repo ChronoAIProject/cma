@@ -294,13 +294,22 @@ async fn process_loss_retains_object_home_and_conversations_across_every_worker_
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn routed_binding_page_recovers_in_place_process_restart() {
-    routed_restart::recover_in_place_process_restart(false).await;
+    routed_restart::recover_in_place_process_restart(routed_restart::RestartCase::Live).await;
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn expired_unlaunched_loss_recovers_in_place_process_restart() {
-    routed_restart::recover_in_place_process_restart(true).await;
+    routed_restart::recover_in_place_process_restart(routed_restart::RestartCase::Expired).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn expired_loss_readmits_a_fence_only_parked_agent_and_reopens_its_conversation() {
+    routed_restart::recover_in_place_process_restart(
+        routed_restart::RestartCase::ExpiredWithSettledChild,
+    )
+    .await;
 }
 
 #[tokio::test]
