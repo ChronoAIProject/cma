@@ -101,14 +101,16 @@ export async function* agentFrames(
   const decoder = new TextDecoder('utf-8', { fatal: true });
   const bound = new AgentFrameBound();
   const reader = response.body.getReader();
-  const idle = new AbortController();
-  const reading = AbortSignal.any([signal, idle.signal]);
   try {
     while (true) {
-      const timer = setTimeout(() => idle.abort(new TimeoutError(READ_IDLE_MS)), READ_IDLE_MS);
-      const { done, value } = await raceWithAbortSignal(reading, () => reader.read()).finally(() =>
-        clearTimeout(timer),
-      );
+      let timer: ReturnType<typeof setTimeout>;
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new TimeoutError(READ_IDLE_MS)), READ_IDLE_MS);
+      });
+      const { done, value } = await Promise.race([
+        raceWithAbortSignal(signal, () => reader.read()),
+        timeout,
+      ]).finally(() => clearTimeout(timer));
       if (value !== undefined && value.byteLength > 2 * MAX_AGENT_BYTES)
         throw new ProtocolError('Agent transport chunk exceeds its byte boundary');
       if (value !== undefined) bound.inspect(value);
