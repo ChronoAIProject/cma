@@ -1,6 +1,44 @@
 use super::*;
-use axum::http::StatusCode;
+use axum::{extract::Request, http::StatusCode, middleware::Next, Router};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
+
+// A barrier releases all tasks together but does not prove their requests overlap.
+#[derive(Default)]
+pub(super) struct Readers {
+    active: AtomicUsize,
+    peak: AtomicUsize,
+}
+
+impl Readers {
+    pub(super) fn observe(app: Router) -> (Router, Arc<Self>) {
+        let readers = Arc::new(Self::default());
+        let counts = readers.clone();
+        let app = app.layer(axum::middleware::from_fn(
+            move |request: Request, next: Next| {
+                let counts = counts.clone();
+                async move {
+                    let active = counts.active.fetch_add(1, Ordering::SeqCst) + 1;
+                    counts.peak.fetch_max(active, Ordering::SeqCst);
+                    let response = next.run(request).await;
+                    counts.active.fetch_sub(1, Ordering::SeqCst);
+                    response
+                }
+            },
+        ));
+        (app, readers)
+    }
+
+    pub(super) fn assert_overlap(&self) {
+        let peak = self.peak.load(Ordering::SeqCst);
+        println!("AGENT_LIST_OVERLAP peak={peak}");
+        assert_eq!(
+            peak, 100,
+            "all 100 requests must overlap at the HTTP router"
+        );
+        assert_eq!(self.active.load(Ordering::SeqCst), 0);
+    }
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
@@ -46,6 +84,7 @@ async fn readers(path: &'static str, provenance: bool, profiling: bool) {
             profile::server(&f, true).await;
         }
         f.meter.take();
+        let (app, counts) = Readers::observe(app);
         let barrier = Arc::new(tokio::sync::Barrier::new(101));
         let mut readers = tokio::task::JoinSet::new();
         for (cookie, expected) in expected_pages {
@@ -82,6 +121,7 @@ async fn readers(path: &'static str, provenance: bool, profiling: bool) {
             times.push(time);
             phases.push(phase);
         }
+        counts.assert_overlap();
         times.sort_unstable();
         let mut stats = f.meter.take();
         if profiling {

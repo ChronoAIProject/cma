@@ -194,6 +194,7 @@ async fn organization_readers(distinct: bool, observe: bool) -> (meter::Stats, u
         );
     }
     f.meter.take();
+    let (app, counts) = concurrency::Readers::observe(app);
     let barrier = Arc::new(tokio::sync::Barrier::new(101));
     let mut readers = tokio::task::JoinSet::new();
     for reader in 1..101 {
@@ -213,6 +214,7 @@ async fn organization_readers(distinct: bool, observe: bool) -> (meter::Stats, u
     while let Some(result) = readers.join_next().await {
         times.push(result.unwrap());
     }
+    counts.assert_overlap();
     times.sort_unstable();
     let stats = f.meter.take();
     assert!(stats.checkouts <= 2000, "{stats:?}");
