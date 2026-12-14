@@ -12,7 +12,7 @@ import {
 } from './operations-a11y-copy.fixture';
 import { metricRow, reportFixture } from '../src/usage/metrics/fixtures.test-support';
 import { ownerAmounts } from '../src/operator/spendBudget';
-import { testBudget } from '../src/operator/spendTestFixtures';
+import { testBudget } from '../src/test/spendTestFixtures';
 
 async function chromiumAXTree(page: Page) {
   const cdp = await page.context().newCDPSession(page);

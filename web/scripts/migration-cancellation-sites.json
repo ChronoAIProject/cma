@@ -96,13 +96,6 @@
     "tests": ["data/documents/requests.test.tsx"]
   },
   {
-    "path": "public/ConnectAssistant.tsx",
-    "metric": "abortController",
-    "anchor": "createRequestCancellation ( )",
-    "owner": "caller",
-    "reason": "The connection assistant cancels polling when the handoff changes."
-  },
-  {
     "path": "public/PublicJourney.tsx",
     "metric": "abortController",
     "anchor": "createRequestCancellation ( )",

@@ -384,12 +384,8 @@ async fn historical_fresh_intent_preserves_store_across_cutover_and_reopen() {
         let (fixture, source, source_path) = historic_fresh_intent(step).await;
         let predecessor = std::fs::read(source_path).unwrap();
         for _ in 0..2 {
-            let supervisor = crate::supervisor::Supervisor::start(
-                fixture.config.clone(),
-                crate::writer_fence::SupervisorBoundary::default(),
-            )
-            .await
-            .unwrap();
+            let supervisor =
+                crate::supervisor::Supervisor::restart_after_writer_release(&fixture.config).await;
             let root = &fixture.config.state_root;
             assert!(!root.join(publication::INTENT).exists(), "{step}");
             assert!(

@@ -501,10 +501,11 @@ pub(super) async fn exercise_distinct_home_finality() {
         .enumerate()
         .map(|(index, target)| {
             let observed = match &target {
-                HomeReleaseTarget::Confirmed(_) => None,
+                HomeReleaseTarget::Confirmed(_) | HomeReleaseTarget::Dispatched(_) => None,
                 HomeReleaseTarget::Reservation(cleanup) => Some(cleanup.as_ref().clone()),
             };
             HomeReleaseFinality {
+                dispatched: None,
                 target,
                 evidence_id: format!("fixture-home-absence-{index}"),
                 observed,

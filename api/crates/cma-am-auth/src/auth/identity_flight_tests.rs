@@ -2,6 +2,27 @@ use super::super::identity_evidence::tests::fixture_stamp;
 use super::*;
 
 #[test]
+fn introspection_shares_only_unfinished_cross_profile_reads_in_the_same_epoch_and_endpoint() {
+    let store = MemoryIdentityStore::default();
+    let key = store.key("shared-fixture");
+    for profile in [false, true] {
+        let epoch = store.token_epoch(&key).unwrap();
+        let current = epoch.introspection("/check", profile);
+        let joined = epoch.introspection("/check", !profile);
+        assert!(Arc::ptr_eq(&current, &joined));
+        current.set(Ok(serde_json::Value::Null)).unwrap();
+        let fresh = epoch.introspection("/check", !profile);
+        assert!(!Arc::ptr_eq(&fresh, &current));
+        let moved = epoch.introspection("/new", profile);
+        assert!(!Arc::ptr_eq(&fresh, &moved));
+        store.invalidate_token("shared-fixture");
+        let replacement = store.token_epoch(&key).unwrap();
+        let next = replacement.introspection("/new", !profile);
+        assert!(!Arc::ptr_eq(&next, &moved));
+    }
+}
+
+#[test]
 fn token_keys_are_process_keyed_and_distinct_without_retaining_credentials() {
     let a = MemoryIdentityStore::default();
     let b = MemoryIdentityStore::default();

@@ -1,4 +1,4 @@
-import { openSettingsEditors } from './settingsTestSupport';
+import { openSettingsEditors } from '../test/settingsTestSupport';
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { renderWithQueryClient as render } from '../test/query';
 import userEvent from '@testing-library/user-event';
@@ -7,7 +7,7 @@ import { ApiError } from '@cma/client';
 import { PlatformSettings } from './PlatformSettings';
 import { operatorClient, settings, stored } from './testFixtures';
 import { ownerAmounts } from './spendBudget';
-import { testBudget } from './spendTestFixtures';
+import { testBudget } from '../test/spendTestFixtures';
 
 function setup(requestAvailable: boolean | undefined = true) {
   const client = operatorClient();

@@ -1,6 +1,6 @@
 import { render } from '@testing-library/react';
 import { vi } from 'vitest';
-import { navigationFixture } from '../test/hierarchy';
+import { expandTreeFixtures, navigationFixture } from '../test/hierarchy';
 import type { NavigationSandbox } from './navigation';
 import type { AppRoute } from '../routing/routes';
 import { Tree, type TreeAction, type TreePermissions } from './Tree';
@@ -15,12 +15,6 @@ const FULL_ACCESS: TreePermissions = {
   deleteAgent: true,
   exportHistory: true,
 };
-
-export function expandTreeFixtures(viewer: string, nodes: readonly string[]) {
-  const key = `cma:tree:${viewer}:collapsed`;
-  if (localStorage.getItem(key) === null)
-    localStorage.setItem(key, JSON.stringify(nodes.map((node) => `expanded:${node}`)));
-}
 
 export function renderTree(
   options: {

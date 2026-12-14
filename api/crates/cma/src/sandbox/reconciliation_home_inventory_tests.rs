@@ -125,13 +125,14 @@ async fn held_binding_keeps_its_home_while_independent_orphan_cleanup_continues(
         local.removed.lock().unwrap().as_slice(),
         std::slice::from_ref(&local.rows[1].request.volume_id)
     );
+    // One failed binding read and one manual-update check. Home cleanup skips this owner.
     assert_eq!(
         store
             .keys("get")
             .iter()
             .filter(|id| *id == held.id.as_str())
             .count(),
-        1
+        2
     );
     assert!(reconciler.binding_holds.contains(held.id.as_str()));
 }

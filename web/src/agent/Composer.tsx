@@ -131,6 +131,12 @@ export function Composer({
   const composing = useRef(false);
   const [inputFocused, setInputFocused] = useState(false);
   const [inputComposing, setInputComposing] = useState(false);
+  function focusInput(reason: 'ready' | 'stop') {
+    // History can finish after the owner has already focused a computer tab.
+    if (reason === 'ready' && document.activeElement && document.activeElement !== document.body)
+      return;
+    focusTarget(inputRef.current, { preventScroll: true });
+  }
   const stopControl = useResponseStop({
     running,
     availability: responseControls ?? (controlsUnavailable ? 'unbound' : 'available'),
@@ -138,7 +144,7 @@ export function Composer({
     stopping,
     state: responseStopState,
     onStop: () => {
-      focusTarget(inputRef.current, { preventScroll: true });
+      focusInput('stop');
       return onStop();
     },
   });
@@ -228,10 +234,7 @@ export function Composer({
   ]);
 
   useEffect(() => {
-    // History can finish after the owner has already focused a computer tab.
-    // Initial readiness must not take keyboard input away from that control.
-    if (usable && (!document.activeElement || document.activeElement === document.body))
-      focusTarget(inputRef.current, { preventScroll: true });
+    if (usable) focusInput('ready');
   }, [usable]);
 
   const queue = !preparing && steering ? !inputBlocked : undefined;

@@ -99,6 +99,28 @@ it.each(['dismiss', 'invalidate'] as const)(
   },
 );
 
+it('restores focus to main when a connected trigger can no longer take focus', async () => {
+  render(
+    <>
+      <main tabIndex={-1}>
+        <h1 tabIndex={-1}>Sandbox</h1>
+      </main>
+      <ToastRegion />
+    </>,
+  );
+  const trigger = screen.getByRole('heading');
+  act(() => {
+    trigger.focus();
+    publishToast(input);
+  });
+  const dismiss = screen.getByRole('button', { name: 'Dismiss notification' });
+  act(() => dismiss.focus());
+  trigger.removeAttribute('tabindex');
+  fireEvent.click(dismiss);
+  await tick(0);
+  expect(screen.getByRole('main')).toHaveFocus();
+});
+
 it('uses one region, updates an operation in place and announces only changed messages', async () => {
   render(<ToastRegion />);
   act(() => {

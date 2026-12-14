@@ -2,7 +2,7 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Presence } from './Presence';
 import { Modal } from './Modal';
-import { holdOverlayExit } from './overlayTestAnimation';
+import { holdOverlayExit } from '../test/overlayTestAnimation';
 
 afterEach(() => {
   vi.useRealTimers();

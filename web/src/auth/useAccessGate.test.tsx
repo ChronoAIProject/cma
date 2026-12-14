@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import { QueryAuthorityEpoch } from '../data/queryIdentity';
 import { AuthContextProvider } from './context';
-import { createMockAuthProvider } from './mock';
+import { createMockAuthProvider } from '../test/mock';
 import { useAccessGate } from './useAccessGate';
 
 afterEach(() => vi.useRealTimers());

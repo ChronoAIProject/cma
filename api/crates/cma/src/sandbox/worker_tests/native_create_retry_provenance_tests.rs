@@ -3,12 +3,14 @@ use crate::sandbox::worker_tests::execution_tests::k1_cold::ColdFixture;
 
 #[tokio::test(start_paused = true)]
 async fn native_create_retry_observation_failure_keeps_ordinary_delay_even_after_pending() {
+    use crate::sandbox::home_native::{next, INITIAL_CREATE_ASSIGNMENT};
+
     for prior_pending in [false, true] {
         for stalled in [false, true] {
             let h = Harness::new(vec![], 0, Duration::from_secs(60)).await;
             let created = h.create().await;
             let pools = pools(&h, &[]);
-            pools.pending_claim.store(true, Ordering::SeqCst);
+            let (adapter, mut parent) = pending_assignment(&h, &created, pools.clone()).await;
             pools.observation.set_delay(Duration::from_millis(100));
             let fail_read = || {
                 if stalled {
@@ -23,14 +25,6 @@ async fn native_create_retry_observation_failure_keeps_ordinary_delay_even_after
             }
             let worker = cold_worker(&h, pools.clone(), true);
             let now = start_time(&created);
-            let id = created.id.clone();
-            let job = tokio::spawn(async move { worker.run_one(&id, now).await });
-            if prior_pending {
-                pools.observed.notified().await;
-                fail_read();
-            } else {
-                tokio::task::yield_now().await;
-            }
             let original = h.stored(&created.id).await.lifecycle.home;
             assert!(original
                 .as_ref()
@@ -40,7 +34,31 @@ async fn native_create_retry_observation_failure_keeps_ordinary_delay_even_after
                 .unwrap()
                 .claim
                 .is_some());
-            assert!(job.await.unwrap().unwrap());
+            let observe = INITIAL_CREATE_ASSIGNMENT.scope(
+                true,
+                next(&adapter, parent.lifecycle.home.as_deref().unwrap()),
+            );
+            let inject = async {
+                if prior_pending {
+                    tokio::time::timeout(Duration::from_secs(1), pools.observed.notified())
+                        .await
+                        .expect("the first observation must return Pending");
+                    fail_read();
+                }
+            };
+            let (result, ()) = tokio::join!(observe, inject);
+            let delay = worker.native_retry_delay_for_test(&parent, result.unwrap_err());
+            assert_eq!(delay, Duration::from_secs(30));
+            let lease = parent.work.lease.clone().unwrap();
+            parent
+                .work
+                .retry(&lease.holder, lease.fence, rfc3339_at(now + delay))
+                .unwrap();
+            parent.revision += 1;
+            h.store
+                .save_sandbox(parent.revision - 1, parent)
+                .await
+                .unwrap();
             let stored = h.stored(&created.id).await;
             assert_eq!(
                 stored.work.ready_at,
@@ -53,8 +71,49 @@ async fn native_create_retry_observation_failure_keeps_ordinary_delay_even_after
             assert_eq!(call_count(&pools, "reclaim"), 0);
             pools.stall_observe.store(false, Ordering::SeqCst);
             pools.pending_claim.store(false, Ordering::SeqCst);
-            cold_worker(&h, pools.clone(), true)
-                .run_one(&created.id, now + Duration::from_secs(30))
+            let retry = now + delay;
+            let mut parent = h
+                .store
+                .claim_sandbox_work(
+                    &created.id,
+                    "successor",
+                    rfc3339_at(retry),
+                    rfc3339_at(retry + Duration::from_secs(60)),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            // Persist the assigned Claim before adopting its Home.
+            for _ in 0..2 {
+                let home = next(&adapter, parent.lifecycle.home.as_deref().unwrap())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                parent.lifecycle.home = Some(Box::new(home));
+                parent.revision += 1;
+                h.store
+                    .save_sandbox(parent.revision - 1, parent.clone())
+                    .await
+                    .unwrap();
+            }
+            let material = h.credentials.issue(&parent, 1, retry).await.unwrap();
+            parent.credential.current = Some(material.authority.clone());
+            parent.runtime = Some(
+                SandboxWorker::bootstrap_fixture_runtime(
+                    &adapter,
+                    &mut parent,
+                    material,
+                    Default::default(),
+                    rfc3339_at(retry),
+                )
+                .await,
+            );
+            parent.credential.key_generation = 1;
+            parent.credential.delivered = true;
+            parent.lifecycle.runtime_generation_high_water = 1;
+            parent.revision += 1;
+            h.store
+                .save_sandbox(parent.revision - 1, parent)
                 .await
                 .unwrap();
             let recovered = h.stored(&created.id).await;

@@ -30,6 +30,7 @@ RESPONSES_REPLAY_INPUTS = frozenset({
 })
 WEB_SCREENSHOT_WORKFLOWS = frozenset({
     ".github/workflows/ci-web.yml",
+    ".github/workflows/ci-web-required.yml",
     ".github/workflows/ci-web-journeys.yml",
     ".github/workflows/ci-web-screenshots.yml",
 })

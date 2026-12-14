@@ -16,38 +16,11 @@ use super::*;
 use crate::desktop_process::transport::{connect, DISPLAY_URL};
 use crate::desktop_process::GenerationDirectory;
 
+mod omarchy;
 mod startup_limit;
 
 const SHORT_STARTUP_LIMIT: Duration = Duration::from_secs(30);
 const LISTENER_FIXTURE: &str = "desktop_process::supervision::tests::owned_display_fixture";
-
-#[tokio::test]
-async fn omarchy_waits_for_the_current_launchers_readiness_marker() {
-    let output = tokio::time::timeout(
-        Duration::from_secs(20),
-        Command::new("python3")
-            .args([
-                "-B",
-                "-c",
-                concat!(
-                    include_str!("../../omarchy/session_tests.py"),
-                    include_str!("../../omarchy/theme_io_tests.py"),
-                ),
-                include_str!("../../omarchy/session.sh"),
-                include_str!("../../omarchy/inner-session.sh"),
-            ])
-            .kill_on_drop(true)
-            .output(),
-    )
-    .await
-    .unwrap()
-    .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
 
 #[tokio::test(start_paused = true)]
 async fn shutdown_cancels_pending_backoff() {

@@ -120,7 +120,24 @@ async fn native_api_stream_scrubs_refusals_channel_errors_and_runtime_error_bodi
                 assert!(matches!(error, AdapterError::AtCapacity(_)));
             }
             fixture.drained().await;
-            assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 1);
+            let fallback = transport_mode == NativeRuntimeTransport::KubernetesExec
+                && matches!(mode, Mode::ErrorChannel);
+            if fallback {
+                assert_eq!(
+                    fixture.state.runtime_bytes.load(Ordering::SeqCst),
+                    0,
+                    "runtime stdin received before relay readiness"
+                );
+            }
+            assert_eq!(
+                fixture.state.opened.load(Ordering::SeqCst),
+                1 + usize::from(fallback)
+            );
+            assert_eq!(
+                fixture.state.requests.lock().unwrap().len(),
+                usize::from(matches!(mode, Mode::HttpError)),
+                "only a runtime HTTP error follows a delivered request"
+            );
         }
     }
 }

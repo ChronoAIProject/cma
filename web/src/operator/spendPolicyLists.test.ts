@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { reviewSpendBudget, spendBudget, spendListConflict } from './spendBudget';
 import { validateSpendBudget } from './spendValidation';
-import { testBudget } from './spendTestFixtures';
+import { testBudget } from '../test/spendTestFixtures';
 
 const owner = { owner: 'fixture-owner', policy: testBudget.default_policy! };
 const model = { model: 'fixture-model', input_overhead_tokens: 1 };

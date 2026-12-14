@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { ApiError, ProtocolError, ValidationError } from '../errors.js';
 import {
   TriggerAuthoring,
+  triggerContent,
   type TriggerContent,
   type TriggerContentInput,
 } from '../trigger-authoring/index.js';
@@ -44,6 +45,21 @@ const document = {
 const revision = { revision: 1, content, digest: 'digest-1', published_at: '2026-09-06T00:00:00Z' };
 
 describe('Trigger authoring', () => {
+  it('rejects non-string quick message text in either position', () => {
+    const messages = [
+      { name: 'First', description: '', text: 'First message' },
+      { name: 'Second', description: '', text: 'Second message' },
+    ];
+    for (const index of [0, 1]) {
+      const quick_messages = messages.map((message, position) =>
+        position === index ? { ...message, text: 7 } : message,
+      );
+      expect(() => triggerContent({ ...content, quick_messages })).toThrow(
+        'quick_messages: text: expected a string',
+      );
+    }
+  });
+
   it('binds every owner route and translates the Trigger-specific page cursor', async () => {
     const test = transport();
     const api = new TriggerAuthoring(test.client.config);

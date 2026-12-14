@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { createClient } from '@cma/client';
 import { AuthContextProvider } from '../auth/context';
-import { createMockAuthProvider } from '../auth/mock';
+import { createMockAuthProvider } from '../test/mock';
 import { SandboxAccessPage } from './SandboxAccessPage';
 
 const at = '2026-09-15T00:00:00Z';
