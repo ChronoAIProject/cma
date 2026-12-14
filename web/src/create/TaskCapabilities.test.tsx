@@ -127,12 +127,8 @@ it.each(['focus', 'visibilitychange', 'online'])(
     }
     await waitFor(() => expect(policy.read).toHaveBeenCalledTimes(2));
     noFallback();
-    if (event === 'online') {
-      expect(screen.getByRole('textbox', { name: 'Your task' })).toHaveValue('Keep this task');
-      expect(screen.getByRole('button', { name: 'Start task' })).toBeDisabled();
-    } else {
-      expect(screen.getByRole('button', { name: 'Start task' })).toBeEnabled();
-    }
+    expect(screen.getByRole('textbox', { name: 'Your task' })).toHaveValue('Keep this task');
+    expect(screen.getByRole('button', { name: 'Start task' })).toBeDisabled();
     await policy.settle(1, false);
     expect(screen.getByText(unavailable)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'New agent' })).toBeInTheDocument();

@@ -46,15 +46,23 @@ export function useTaskExperience(client: CmaWebClient, accountId?: string) {
     },
   });
   useEffect(() => {
-    if (enabled)
+    if (enabled && authority.session === undefined)
       return subscribeToPageFocus((focused) => {
         if (focused) refresh('foreground');
       });
-  }, [enabled, refresh]);
-  const result = observation.kind === 'ready' ? observation.result.value : undefined;
-  const settled = connected && authority.enabled && (!supported || observation.kind !== 'pending');
+  }, [authority.session, enabled, refresh]);
+  const checking =
+    observation.kind === 'pending' || (observation.kind === 'ready' && observation.refreshing);
+  const result = enabled && observation.kind === 'ready' ? observation.result.value : undefined;
+  const settled = connected && authority.enabled && (!supported || !checking);
+  const confirmed = result !== undefined && !checking;
   return useMemo(
-    () => ({ ...(result ?? disabled), settled, confirmed: result !== undefined }),
-    [result, settled],
+    () => ({
+      ...(result ?? disabled),
+      task_home_admission: confirmed && result.task_home_admission,
+      settled,
+      confirmed,
+    }),
+    [result, settled, confirmed],
   );
 }

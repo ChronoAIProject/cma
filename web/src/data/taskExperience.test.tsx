@@ -42,8 +42,13 @@ it('recovers a transient policy read on focus and clears admission after permane
   rerender();
   expect(result.current).toBe(admitted);
   fireEvent(window, new Event('focus'));
-  await waitFor(() => expect(result.current.task_home_admission).toBe(false));
-  expect(result.current).toMatchObject({ settled: true, confirmed: false });
+  await waitFor(() =>
+    expect(result.current).toMatchObject({
+      settled: true,
+      confirmed: false,
+      task_home_admission: false,
+    }),
+  );
   expect(read).toHaveBeenCalledTimes(3);
 });
 
