@@ -9,6 +9,7 @@ import { useResourceQuery } from './resourceQuery';
 import { resourceRefusalStatus } from './resourceRefusal';
 import { recheckWithdrawnAgent } from './resourceRecheck';
 import { classifyReadFailure } from './readFailure';
+import { beginReadLifetime } from './authorizedObservation';
 export function useSharedAgentList(
   client: ResourceViewsClient,
   cursor: string | undefined,
@@ -119,7 +120,7 @@ export function useAgentInventoryList(
     () => ({ context: recheckContext, client, pageKey }),
     [recheckContext, client, pageKey],
   );
-  const operation = useRef<AbortController>(undefined);
+  const operation = useRef<ReturnType<typeof beginReadLifetime>>(undefined);
   const [feedback, setFeedback] = useState<{
     view: typeof view;
     message: string;
@@ -127,7 +128,7 @@ export function useAgentInventoryList(
   }>();
   useLayoutEffect(() => {
     const cancel = () => {
-      operation.current?.abort();
+      operation.current?.cancel();
       operation.current = undefined;
     };
     const pause = () => {
@@ -157,10 +158,11 @@ export function useAgentInventoryList(
       document.hidden
     )
       return false;
-    const controller = new AbortController();
-    operation.current = controller;
+    const lifetime = beginReadLifetime(view.context.session);
+    const { signal } = lifetime;
+    operation.current = lifetime;
     const visibility = new MutationObserver(() => {
-      if (!visible()) controller.abort();
+      if (!visible()) lifetime.cancel();
     });
     for (let node = viewRoot?.current; node != null; node = node.parentElement)
       visibility.observe(node, {
@@ -168,9 +170,6 @@ export function useAgentInventoryList(
         attributes: true,
         attributeFilter: ['aria-hidden', 'hidden', 'inert', 'style', 'class'],
       });
-    const signal = view.context.session
-      ? AbortSignal.any([controller.signal, view.context.session])
-      : controller.signal;
     const generation = view.context.scope.snapshot();
     setFeedback({ view, message: 'Loading Agents' });
     const run = async () => {
@@ -204,7 +203,7 @@ export function useAgentInventoryList(
           retryLater = true;
       } finally {
         visibility.disconnect();
-        if (operation.current === controller) {
+        if (operation.current === lifetime) {
           operation.current = undefined;
           if (retryLater) message = 'Agent access could not be checked. Try again later.';
           setFeedback(!signal.aborted && visible() ? { view, message, retryLater } : undefined);

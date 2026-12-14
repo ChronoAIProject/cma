@@ -1,4 +1,4 @@
-import { ApiError, TimeoutError, raceWithAbortSignal } from '@cma/client';
+import { ApiError, raceWithAbortSignal } from '@cma/client';
 import { loadSandbox, loadWorkspace } from '../resources/loadHierarchy';
 import type { ResourceViewsClient } from '../resources/client';
 import { loadSharing, type ShareTarget } from '../resources/sharing';
@@ -11,7 +11,7 @@ import { sandboxRefreshDelay } from '../sandbox/lifecycle';
 import { sandboxHasParkedRuntimeUpdate } from '../sandbox/parkedRuntimeUpdate';
 import type { ReadDescriptor } from './readScheduler';
 import { resourceScopeId, useResourceAuthority, useResourceQuery } from './resourceQuery';
-import { retainedRead } from './authorizedObservation';
+import { beginReadLifetime, retainedRead } from './authorizedObservation';
 import type { OwnerViews } from '../resources/retainedOwnerViews';
 
 type Kind = Parameters<ResourceViewsClient['resourceAccess']['effective']>[0];
@@ -232,12 +232,7 @@ export function sandboxLifecycleRead({
     enabled,
     read: async (lifetime, _publish, prior) => {
       const readVersion = ++sandboxReadVersion;
-      const timeout = new AbortController();
-      const timer = setTimeout(
-        () => timeout.abort(new TimeoutError(lifecycleTimeoutMs)),
-        lifecycleTimeoutMs,
-      );
-      const signal = AbortSignal.any([lifetime, timeout.signal]);
+      const { signal, dispose } = beginReadLifetime(lifetime, lifecycleTimeoutMs);
       try {
         const sandbox = await raceWithAbortSignal(signal, () =>
           client.readSandbox(sandboxId, { signal }),
@@ -254,7 +249,7 @@ export function sandboxLifecycleRead({
           expectedRevision: sandbox.revision < expected ? expected : undefined,
         };
       } finally {
-        clearTimeout(timer);
+        dispose();
       }
     },
   };

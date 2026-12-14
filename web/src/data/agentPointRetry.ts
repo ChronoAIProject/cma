@@ -8,6 +8,7 @@ import {
   type EffectiveAccess,
 } from '@cma/client';
 import { focusManager, onlineManager } from '@tanstack/react-query';
+import { beginReadLifetime } from './authorizedObservation';
 import type { AuthorizedValue } from './authorizedTypes';
 import { restoreResourcePoint } from './resourceRecheck';
 import type { resourceRefusals } from './resourceRefusal';
@@ -45,7 +46,7 @@ const inactive = () => new DOMException('Agent access check ended.', 'AbortError
 export function beginAgentPointRetry(
   detail: AgentPointReader,
   access: AgentPointReader,
-  lifetime: AbortSignal,
+  lifetime: AbortSignal | undefined,
   authority: () => boolean,
 ) {
   if (
@@ -59,7 +60,7 @@ export function beginAgentPointRetry(
   const point = ['agent', detail.id] as const;
   const evidence = scope.current(point);
   const active = () =>
-    !lifetime.aborted &&
+    !lifetime?.aborted &&
     focusManager.isFocused() &&
     onlineManager.isOnline() &&
     !document.hidden &&
@@ -69,8 +70,7 @@ export function beginAgentPointRetry(
   const startAccess = access.prepare();
   if (!startDetail || !startAccess) return;
   const attempt = scope.beginRead();
-  const cancel = new AbortController();
-  const signal = AbortSignal.any([lifetime, cancel.signal]);
+  const { signal, cancel } = beginReadLifetime(lifetime);
   const deadline = Date.now() + 55_000;
   let detailResult: { shared: boolean; deadline: number; signal: AbortSignal } | undefined;
   let accessResult: { value: EffectiveAccess; deadline: number; signal: AbortSignal } | undefined;
@@ -126,11 +126,11 @@ export function beginAgentPointRetry(
 
   const detailFetch = startDetail(grant('detail'));
   const accessFetch = startAccess(grant('access'));
-  if (!detailFetch || !accessFetch) cancel.abort();
+  if (!detailFetch || !accessFetch) cancel();
   const stop = () => {
-    if (!committed) cancel.abort();
+    if (!committed) cancel();
   };
   if (detailFetch) void detailFetch.then(stop, stop);
   if (accessFetch) void accessFetch.then(stop, stop);
-  return Promise.allSettled([detailFetch, accessFetch]);
+  return { cancel, settled: Promise.allSettled([detailFetch, accessFetch]) };
 }

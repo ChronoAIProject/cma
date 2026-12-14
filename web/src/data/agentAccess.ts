@@ -87,11 +87,11 @@ export function useAgentAccess(
     () => ({ recheck, agentId, client, context, visible }),
     [recheck, agentId, client, context, visible],
   );
-  const pending = useRef<AbortController>(undefined);
+  const pending = useRef<NonNullable<ReturnType<typeof beginAgentPointRetry>>>(undefined);
   const [retryingScope, setRetryingScope] = useState<typeof retryScope>();
   useLayoutEffect(
     () => () => {
-      pending.current?.abort();
+      pending.current?.cancel();
       pending.current = undefined;
     },
     [retryScope],
@@ -113,10 +113,6 @@ export function useAgentAccess(
       !authority.pointReader
     )
       return;
-    const controller = new AbortController();
-    const lifetime = recheck.session
-      ? AbortSignal.any([recheck.session, controller.signal])
-      : controller.signal;
     const currentAuthority = readAuthority(queryReadRuntime(recheck.client), [
       recheck.viewer,
       recheck.epoch,
@@ -128,14 +124,14 @@ export function useAgentAccess(
     const result = beginAgentPointRetry(
       detail.pointReader,
       authority.pointReader,
-      lifetime,
+      recheck.session,
       currentAuthority.canRead,
     );
     if (!result) return;
-    pending.current = controller;
+    pending.current = result;
     setRetryingScope(retryScope);
-    void result.then(() => {
-      if (pending.current !== controller) return;
+    void result.settled.then(() => {
+      if (pending.current !== result) return;
       pending.current = undefined;
       setRetryingScope(undefined);
     });
@@ -182,10 +178,7 @@ export function useAgentAccess(
     state,
     reload: authority ? refreshFromEvent : reloadPoints,
     retry,
-    retrying:
-      retryingScope === retryScope ||
-      detail.retrying ||
-      (proof?.retrying ?? false),
+    retrying: retryingScope === retryScope || detail.retrying || (proof?.retrying ?? false),
     personalReady,
     personalLineage: personalReady ? lineage : undefined,
     personalReadOnly:

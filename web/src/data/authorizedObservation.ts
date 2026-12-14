@@ -14,6 +14,20 @@ import { classifyReadFailure } from './readFailure';
 
 const TIMEOUT = 'Current resource access could not be checked. Try again.';
 
+export function beginReadLifetime(parent: AbortSignal | undefined, timeoutMs?: number) {
+  const controller = createRequestCancellation();
+  const signal = parent ? AbortSignal.any([parent, controller.signal]) : controller.signal;
+  const timer =
+    timeoutMs === undefined
+      ? undefined
+      : setTimeout(() => controller.abort(new TimeoutError(timeoutMs)), timeoutMs);
+  return {
+    signal,
+    cancel: () => controller.abort(),
+    dispose: () => clearTimeout(timer),
+  };
+}
+
 export function useReadLease(deadline = Infinity, expiresAt = Infinity) {
   const remaining = () => Math.min(deadline - Date.now(), expiresAt - performance.now());
   return useSyncExternalStore(
@@ -116,9 +130,7 @@ export async function observeAuthority<Value>({
     };
   }
 
-  const timeout = createRequestCancellation();
-  const request = AbortSignal.any([signal, timeout.signal]);
-  const timer = setTimeout(() => timeout.abort(new TimeoutError(15_000)), 15_000);
+  const { signal: request, dispose } = beginReadLifetime(signal, 15_000);
   try {
     const result = await raceWithAbortSignal(request, () => read(request));
     request.throwIfAborted();
@@ -171,6 +183,6 @@ export async function observeAuthority<Value>({
         : {}),
     };
   } finally {
-    clearTimeout(timer);
+    dispose();
   }
 }
