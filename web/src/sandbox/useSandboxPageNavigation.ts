@@ -2,11 +2,14 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { SandboxDetail } from '../api/types';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import { readSandboxTab, rememberSandboxTab, type SandboxTab } from './sandboxTabRoute';
+import type { RuntimeDisclosure } from './SandboxRuntimeDisclosure';
 
 export function useSandboxPageNavigation(
   sandboxId: string,
   phase: 'loading' | 'error' | 'ready',
   sandbox?: SandboxDetail,
+  disclosure?: RuntimeDisclosure,
+  ownerVerified = false,
 ) {
   const heading = useRef<HTMLHeadingElement>(null);
   const [progress, setProgress] = useState<HTMLElement | null>(null);
@@ -41,8 +44,9 @@ export function useSandboxPageNavigation(
         return;
       }
     }
+    if (disclosure?.restore({ ready: ownerVerified, onMachineTab: tab === 'machine' })) return;
     if (document.activeElement === document.body) heading.current?.focus({ preventScroll: true });
-  }, [phase, tab, progress, workspaces, progressRequest]);
+  }, [phase, tab, progress, workspaces, progressRequest, disclosure, ownerVerified]);
 
   const selectTab = (next: SandboxTab) => {
     pendingFocus.current = undefined;

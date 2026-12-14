@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useContext,
   useEffect,
   useEffectEvent,
   useId,
@@ -37,6 +38,7 @@ import { SandboxRetainedRecovery } from './SandboxRetainedRecovery';
 import { SandboxAlerts } from './SandboxAlerts';
 import { SandboxSections } from './SandboxSections';
 import { useSandboxPageNavigation } from './useSandboxPageNavigation';
+import { SandboxRuntimeAccess } from './SandboxRuntimeDisclosure';
 import './SandboxPage.css';
 import { ConnectionWizard } from '../connections/ConnectionWizard';
 import { SharingDialog, useSharingAllowed } from '../resources/SharingDialog';
@@ -74,6 +76,7 @@ export function SandboxPage({
   readonly accessRetry?: ReactNode;
 }) {
   const busy = submitting || lifecycleBusy;
+  const runtimeAccess = useContext(SandboxRuntimeAccess);
   const views = useOwnerViews();
   const runtimeReads = useReadRuntime();
   const authority = useResourceAuthority();
@@ -122,9 +125,15 @@ export function SandboxPage({
           : { status: 'loading' };
   const pollError = previous?.pollError ?? false;
   const revalidating = stored?.request !== request || accessUncertain;
+  const observedRevision = runtimeAccess?.revision;
+  const awaitingRevision =
+    state.status === 'ready' &&
+    observedRevision !== undefined &&
+    observedRevision > state.sandbox.revision;
   const stale =
     pollError ||
     revalidating ||
+    awaitingRevision ||
     (state.status === 'ready' &&
       viewerId !== undefined &&
       state.sandbox.owner !== undefined &&
@@ -150,10 +159,13 @@ export function SandboxPage({
   const [sharingFor, setSharingFor] = useState<ResourceViewsClient>();
   const [connectedFor, setConnectedFor] = useState<typeof pollScope>();
   const lifecycleReasonId = useId();
+  const disclosure = runtimeAccess?.disclosure;
   const { heading, progress, workspaces, tab, selectTab, viewProgress } = useSandboxPageNavigation(
     sandboxId,
     state.status,
     state.status === 'ready' ? state.sandbox : undefined,
+    disclosure,
+    !stale && state.status === 'ready' && state.sandbox.owner === viewerId,
   );
   const publish = useEffectEvent((observation: ReadObservation<SandboxDetail>) => {
     if (observation.kind === 'pending') return;
@@ -233,6 +245,12 @@ export function SandboxPage({
       read.dispose();
     };
   }, [runtimeReads, pollScope, canObserve, authority.session]);
+  const recheckRuntime = useEffectEvent(() => {
+    if (awaitingRevision) poll.current?.refresh('event');
+  });
+  useEffect(() => {
+    if (tab === 'machine' && canObserve) recheckRuntime();
+  }, [observedRevision, tab, canObserve]);
   const latest = useRef(request);
   useEffect(() => {
     if (latest.current !== request && latest.current.pollScope === request.pollScope)
@@ -290,6 +308,7 @@ export function SandboxPage({
           sandboxStatus={sandbox.status}
           sandboxLifecycle={sandbox.lifecycle}
           technicalDetails="disclosure"
+          summaryRef={disclosure?.bind}
           stale={stale}
           busy={busy}
           onAccepted={(receipt) => {

@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useState } from 'react';
+import { useId, useLayoutEffect, useState, type Ref } from 'react';
 import type { CmaWebClient } from '../api/client';
 import type { SandboxDetail, SandboxRuntimeUpdate as RuntimeUpdate } from '../api/types';
 import type { PendingReadActivity } from '../data/readScheduler';
@@ -61,10 +61,12 @@ export function SandboxRuntimeUpdate({
   sandboxStatus,
   sandboxLifecycle,
   technicalDetails = 'inline',
+  summaryRef,
 }: {
   readonly sandboxStatus?: SandboxDetail['status'];
   readonly sandboxLifecycle?: SandboxDetail['lifecycle'];
   readonly technicalDetails?: 'inline' | 'disclosure';
+  readonly summaryRef?: Ref<HTMLElement>;
   readonly client: CmaWebClient;
   readonly sandboxId: string;
   readonly ownerId: string;
@@ -240,7 +242,7 @@ export function SandboxRuntimeUpdate({
       {blockedReason && !reasonInStage ? <p id={reasonId}>{blockedReason}</p> : null}
       {technicalDetails === 'disclosure' ? (
         <details className="sandbox-runtime-details">
-          <summary>Technical details</summary>
+          <summary ref={summaryRef}>Technical details</summary>
           <SandboxRuntimeFacts
             sandboxId={sandboxId}
             update={current}
