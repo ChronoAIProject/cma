@@ -40,6 +40,7 @@ impl SandboxReconciler {
     ) -> Result<bool, SandboxStoreError> {
         let sandbox = observation.sandbox;
         let observed_at = observation.observed_at;
+        let fallback_deadline = tokio::time::Instant::now() + startup::STORE_STEP;
         let mut result = LossObservation::new(&sandbox.id);
         // Keep the pre-inspection time so later Agent work supersedes the observation.
         let interruption_cause =
@@ -72,7 +73,12 @@ impl SandboxReconciler {
                         .recover_registered_runtime_loss(request, scope)
                         .await
                 } else {
-                    self.store.recover_runtime_loss(request).await
+                    startup::bound_store_step(
+                        fallback_deadline.saturating_duration_since(tokio::time::Instant::now()),
+                        "startup replaced runtime recovery",
+                        self.store.recover_runtime_loss(request),
+                    )
+                    .await
                 }
             },
             diagnostics::loss_outcome,

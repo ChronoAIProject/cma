@@ -72,6 +72,51 @@ pub(super) enum RestartCase {
     Live,
     Expired,
     ExpiredWithSettledChild,
+    DelayedAborts,
+    DelayedCommit,
+}
+
+async fn recover_page(reconciler: &SandboxReconciler, db: &mongodb::Database, case: RestartCase) {
+    let (times, mut fault) = match case {
+        RestartCase::DelayedAborts => (
+            2_i32,
+            doc! {
+                "failCommands": ["insert"], "blockTimeMS": 2_800,
+                "errorCode": 112, "errorLabels": ["TransientTransactionError"],
+            },
+        ),
+        RestartCase::DelayedCommit => (
+            1_i32,
+            doc! {
+                "failCommands": ["commitTransaction"], "blockTimeMS": 5_500,
+            },
+        ),
+        _ => {
+            assert!(reconciler.run_startup_binding_fixture().await.unwrap());
+            return;
+        }
+    };
+    let count = |reply: &Document| {
+        reply
+            .get_i64("count")
+            .unwrap_or_else(|_| i64::from(reply.get_i32("count").unwrap()))
+    };
+    let admin = db.client().database("admin");
+    fault.insert("appName", db.name());
+    fault.insert("blockConnection", true);
+    let armed = admin
+        .run_command(doc! {
+            "configureFailPoint": "failCommand", "mode": {"times": times}, "data": fault,
+        })
+        .await
+        .unwrap();
+    let page = reconciler.run_startup_binding_fixture().await;
+    let disarmed = admin
+        .run_command(doc! {"configureFailPoint":"failCommand", "mode":"off"})
+        .await
+        .unwrap();
+    assert_eq!(count(&disarmed) - count(&armed), i64::from(times));
+    assert!(page.unwrap());
 }
 
 /// Recover a new supervisor boot on the existing Pod through a registered binding page.
@@ -118,7 +163,7 @@ pub(super) async fn recover_in_place_process_restart(case: RestartCase) {
         .await
         .unwrap();
     let reconciler = routed(&fixture, &runtime_image(), true);
-    assert!(reconciler.run_startup_binding_fixture().await.unwrap());
+    recover_page(&reconciler, &db, case).await;
     let completed_observation = SystemTime::now();
 
     let recovering = fixture.stored(&active.id).await;
@@ -173,7 +218,10 @@ pub(super) async fn recover_in_place_process_restart(case: RestartCase) {
         tokio::time::sleep(wait + Duration::from_millis(10)).await;
     }
     let newer = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
-    if case != RestartCase::Live {
+    if matches!(
+        case,
+        RestartCase::Expired | RestartCase::ExpiredWithSettledChild
+    ) {
         let phases = fixture.store.sandbox_phases("reviving");
         let elapsed = phases.server_time_ms().await.unwrap() - 1;
         let row = db
@@ -220,7 +268,10 @@ pub(super) async fn recover_in_place_process_restart(case: RestartCase) {
         );
     }
     fixture.backend().lose_resume.store(true, Ordering::SeqCst);
-    if case == RestartCase::Live {
+    if matches!(
+        case,
+        RestartCase::Live | RestartCase::DelayedAborts | RestartCase::DelayedCommit
+    ) {
         fixture
             .worker(&newer)
             .run_one(&active.id, SystemTime::now())

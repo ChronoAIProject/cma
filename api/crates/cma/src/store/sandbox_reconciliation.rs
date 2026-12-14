@@ -1,7 +1,9 @@
 //! Complete Mongo runtime authority and atomic recovery from runtime loss.
 
 use crate::store::agent_ownership::admission::{store_deadline, AdmittedOpenError};
-use crate::store::transaction_terminal::{run_admitted, GuardedTerminal as _};
+use crate::store::transaction_terminal::{
+    run_admitted_until_settled, AdmittedTransaction, GuardedTerminal as _,
+};
 use futures_util::future::BoxFuture;
 #[cfg(test)]
 use futures_util::TryStreamExt;
@@ -322,7 +324,10 @@ impl SandboxReconciliationStore for MongoSandboxStore {
     }
 }
 
+const REGISTERED_PRECOMMIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 enum LossTransaction {
+    PrepareDeadline,
     Observed(SandboxRuntimeLossOutcome),
     Commit(Box<transaction::RecoveryReceipt>, CommitOutcome),
 }
@@ -355,27 +360,48 @@ async fn recover(
             }
             Err(error) => return Err(error.into_store()),
         };
-        let result = run_admitted(admission, || async {
-            let prepared = prepare_loss(store, &request, retirement, member, &mut session).await;
-            match prepared {
-                Ok(RecoveryApplication::Persist(receipt)) => {
-                    let mut phase = telemetry::Phase::new("commit");
-                    let commit = commit_transaction(&mut session).await;
-                    phase.finish(matches!(&commit, CommitOutcome::Committed));
-                    Ok(LossTransaction::Commit(receipt, commit))
+        // Keep cancellation cleanup armed even when the member admission switch is off.
+        let admission =
+            admission.or_else(|| member.map(|_| AdmittedTransaction::with_permit(None, &session)));
+        let result = run_admitted_until_settled(
+            admission,
+            || async {
+                let prepare = prepare_loss(store, &request, retirement, member, &mut session);
+                let prepared = if member.is_some() {
+                    let deadline = tokio::time::Instant::now() + REGISTERED_PRECOMMIT_TIMEOUT;
+                    match tokio::time::timeout_at(deadline, prepare).await {
+                        Ok(result) if tokio::time::Instant::now() < deadline => result,
+                        _ => return Ok(LossTransaction::PrepareDeadline),
+                    }
+                } else {
+                    prepare.await
+                };
+                match prepared {
+                    Ok(RecoveryApplication::Persist(receipt)) => {
+                        let mut phase = telemetry::Phase::new("commit");
+                        let commit = commit_transaction(&mut session).await;
+                        phase.finish(matches!(&commit, CommitOutcome::Committed));
+                        Ok(LossTransaction::Commit(receipt, commit))
+                    }
+                    Ok(RecoveryApplication::Complete(outcome)) => {
+                        let _ = session.abort_guarded().await;
+                        Ok(LossTransaction::Observed(outcome))
+                    }
+                    Err(error) => {
+                        let _ = session.abort_guarded().await;
+                        Err(error)
+                    }
                 }
-                Ok(RecoveryApplication::Complete(outcome)) => {
-                    let _ = session.abort_guarded().await;
-                    Ok(LossTransaction::Observed(outcome))
-                }
-                Err(error) => {
-                    let _ = session.abort_guarded().await;
-                    Err(error)
-                }
-            }
-        })
+            },
+            |result| !matches!(result, Ok(LossTransaction::PrepareDeadline)),
+        )
         .await;
         let (receipt, commit) = match result {
+            Ok(LossTransaction::PrepareDeadline) => {
+                return Err(SandboxStoreError::Unavailable(
+                    "runtime-loss transaction preparation deadline exceeded".into(),
+                ))
+            }
             Ok(LossTransaction::Commit(receipt, commit)) => (receipt, commit),
             Ok(LossTransaction::Observed(outcome)) => return Ok(outcome),
             Err(ApplyError::Domain(error)) => return Err(error),

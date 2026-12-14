@@ -217,13 +217,7 @@ impl SandboxReconciler {
         if !current() {
             return Ok(BindingStep::AuthorityLost);
         }
-        match bound_store_step(
-            STORE_STEP,
-            "startup replaced runtime recovery",
-            self.recover_missing(observation, scope),
-        )
-        .await
-        {
+        match self.recover_missing(observation, scope).await {
             Ok(true) if current() => {}
             Ok(true) => return Ok(BindingStep::AuthorityLost),
             Ok(false) | Err(SandboxStoreError::Conflict | SandboxStoreError::SequenceConflict) => {

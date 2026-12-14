@@ -298,6 +298,20 @@ async fn routed_binding_page_recovers_in_place_process_restart() {
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a failpoint-enabled replica set"]
+async fn routed_loss_retries_two_delayed_aborts_and_interrupts_once() {
+    routed_restart::recover_in_place_process_restart(routed_restart::RestartCase::DelayedAborts)
+        .await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a failpoint-enabled replica set"]
+async fn routed_loss_settles_a_delayed_commit_and_interrupts_once() {
+    routed_restart::recover_in_place_process_restart(routed_restart::RestartCase::DelayedCommit)
+        .await;
+}
+
+#[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn expired_unlaunched_loss_recovers_in_place_process_restart() {
     routed_restart::recover_in_place_process_restart(routed_restart::RestartCase::Expired).await;
