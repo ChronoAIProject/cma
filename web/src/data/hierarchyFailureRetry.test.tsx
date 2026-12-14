@@ -70,6 +70,7 @@ it.each([
 });
 
 it('keeps a 90-second hierarchy Retry-After floor and coalesces a held read', async () => {
+  const jitter = vi.spyOn(Math, 'random').mockReturnValue(0);
   const pending = deferred<AuthorizedValue<string>>();
   const read = vi
     .fn<Read>()
@@ -87,6 +88,7 @@ it('keeps a 90-second hierarchy Retry-After floor and coalesces a held read', as
   await act(async () => pending.resolve({ value: 'recovered' }));
   expect(read).toHaveBeenCalledTimes(2);
   expect(result.current[0]?.state).toEqual({ status: 'ready', value: 'recovered' });
+  jitter.mockRestore();
 });
 
 it.each([401, 403, 404])(

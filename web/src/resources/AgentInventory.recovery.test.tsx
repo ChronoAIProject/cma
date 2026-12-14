@@ -37,7 +37,10 @@ async function show(failure?: Error) {
     queries.push(query);
     if (query.has('organization')) return Response.json({ items: [] });
     if (failure instanceof ApiError)
-      return Response.json({ code: 'unavailable' }, { status: failure.status });
+      return Response.json(
+        { code: 'unavailable', detail: 'Fixture read unavailable' },
+        { status: failure.status },
+      );
     if (failure) throw failure;
     return Response.json(
       query.has('cursor')
