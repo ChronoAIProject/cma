@@ -1,7 +1,7 @@
-import { ApiError } from '@cma/client';
+import { ApiError, createClient } from '@cma/client';
 import { connectionClient } from './connections/client';
-import { useEffect } from 'react';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { useEffect, useState } from 'react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CmaClientProvider } from './api/context';
 import { Console } from './Console';
@@ -9,6 +9,12 @@ import { ToastRegion } from './ui/ToastRegion';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, AGENT_USAGE, agentClient } from './test/agent';
 import { sandboxFixture, workspaceFixture } from './test/hierarchy';
 import type { AgentEvent, ResourcePage, SandboxStatus } from './api/types';
+import { AuthContextProvider } from './auth/context';
+import type { AuthProvider, User } from './auth/types';
+import { QueryIdentityProvider } from './data/QueryIdentityProvider';
+import { deferred } from './data/testing/deferred.test-support';
+import type { AppRoute } from './routing/routes';
+import { WIRE_AGENT } from './test/rest';
 
 const desktop = vi.hoisted(() => ({ mount: vi.fn(), unmount: vi.fn() }));
 vi.mock('./agent/DesktopPanel', () => ({
@@ -289,4 +295,106 @@ it('leaves the existing unavailable state after deleting the current Workspace',
   expect(screen.getByRole('alert')).toHaveTextContent('This Agent is no longer available.');
   expect(screen.getByRole('button', { name: 'Back to Agents' })).toBeVisible();
   view.unmount();
+});
+
+it('keeps the reopened Agent title when the personal hierarchy settles after an Inventory re-grant', async () => {
+  const { id, updatedAt } = AGENT_DETAIL;
+  const fresh = { ...AGENT_DETAIL, title: 'Restored Agent title' };
+  const staleTitle = 'Previous hierarchy title';
+  const originalWorkspace = workspaceFixture();
+  const workspace = {
+    ...originalWorkspace,
+    agents: originalWorkspace.agents.map((agent) => ({ ...agent, title: staleTitle })),
+  };
+  const heldHierarchy = deferred<typeof workspace>();
+  let granted = false;
+  let holdNextHierarchy = false;
+  const resourceViews = createClient({
+    baseUrl: 'https://fixture.invalid',
+    fetch: async (input) => {
+      const path = new URL(String(input)).pathname;
+      if (path.endsWith('/agents/provenance'))
+        return Response.json({
+          items: [
+            {
+              agent_id: id,
+              title: fresh.title,
+              status: 'ready',
+              creation_origin: 'manual',
+              created_at: AGENT_DETAIL.createdAt,
+              updated_at: updatedAt,
+            },
+          ],
+        });
+      if (path.endsWith('/organizations')) return Response.json({ items: [] });
+      if (path.endsWith(`/resource-access/agent/${id}`))
+        return Response.json({
+          capabilities: ['view_details', 'view_history'],
+          owner: { kind: 'person', is_current_person: true },
+          revalidate_at: null,
+          policy_revision: 1,
+        });
+      if (path.endsWith(`/agents/${id}`))
+        return granted
+          ? Response.json({
+              ...WIRE_AGENT,
+              id,
+              title: fresh.title,
+              updated_at: updatedAt,
+              workspace: { ...WIRE_AGENT.workspace, id: workspace.id },
+              worktree: { ...WIRE_AGENT.worktree, id: AGENT_DETAIL.worktree.id },
+              sandbox: { ...WIRE_AGENT.sandbox, id: workspace.sandboxId },
+            })
+          : Response.json({ code: 'resource_not_found', detail: id }, { status: 404 });
+      throw new Error('Unexpected fixture endpoint.');
+    },
+  });
+  const readWorkspace = vi.fn(async () => {
+    if (!holdNextHierarchy) return workspace;
+    holdNextHierarchy = false;
+    return heldHierarchy.promise;
+  });
+  const client = agentClient({ resourceViews, readWorkspace, readAgent: async () => fresh });
+  const user: User = {
+    id: 'owner',
+    handle: 'Owner',
+    visitor: false,
+    capabilities: ['use_own_sandboxes'],
+  };
+  const provider: AuthProvider = {
+    current: async () => ({ status: 'authenticated', user }),
+    signIn: vi.fn(),
+    signOut: vi.fn(),
+  };
+  function RoutedConsole() {
+    const [route, setRoute] = useState<AppRoute>({ kind: 'inventory' });
+    return <Console user={user} route={route} onNavigate={setRoute} onSignOut={vi.fn()} />;
+  }
+  render(
+    <AuthContextProvider provider={provider}>
+      <QueryIdentityProvider epoch={0}>
+        <CmaClientProvider client={client}>
+          <RoutedConsole />
+        </CmaClientProvider>
+      </QueryIdentityProvider>
+    </AuthContextProvider>,
+  );
+  const main = within(screen.getByRole('main'));
+  fireEvent.click(await main.findByRole('link', { name: fresh.title }));
+  await main.findByRole('heading', { name: 'Agent unavailable' });
+  fireEvent.click(main.getByRole('button', { name: 'Back to Agents' }));
+  await main.findByText('No Agents match this scope and these filters.');
+  expect(document.body).not.toHaveTextContent(fresh.title);
+  expect(document.body).not.toHaveTextContent(staleTitle);
+
+  const previousReads = readWorkspace.mock.calls.length;
+  granted = true;
+  holdNextHierarchy = true;
+  fireEvent.click(main.getByRole('button', { name: 'Refresh' }));
+  const row = await main.findByRole('link', { name: fresh.title });
+  await waitFor(() => expect(readWorkspace.mock.calls.length).toBe(previousReads + 1));
+  fireEvent.click(row);
+  await main.findByRole('heading', { name: fresh.title });
+  await act(async () => heldHierarchy.resolve(workspace));
+  expect(main.getByRole('heading', { name: fresh.title })).toBeVisible();
 });
