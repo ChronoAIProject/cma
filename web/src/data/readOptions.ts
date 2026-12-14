@@ -83,6 +83,10 @@ export function readOptions<T>(
       : undefined;
   };
   const settled = () => recovery()?.kind === 'settled';
+  const idleRecovery = () => {
+    const plan = recovery();
+    return plan?.kind === 'pending' && plan.nextAt === undefined;
+  };
   const permitted = () =>
     admitted() && (recheck() || !denied()) && !settled() && floor() <= Date.now();
   const automaticPermitted = () => permitted() && (automaticFloor() || 0) <= Date.now();
@@ -150,8 +154,8 @@ export function readOptions<T>(
       (state()?.data?.result.activity ?? descriptor.activity) !== 'idle'
         ? ('always' as const)
         : true),
-    refetchOnReconnect: () => !authority.bootstrap && automaticPermitted(),
-    refetchOnMount: automaticPermitted,
+    refetchOnReconnect: () => !authority.bootstrap && automaticPermitted() && !idleRecovery(),
+    refetchOnMount: () => automaticPermitted() && !idleRecovery(),
     refetchIntervalInBackground: false as const,
     // The watcher checks a bounded attempt again at dispatch, including after timer throttling.
     refetchInterval: descriptor.pendingActivity ? (false as const) : interval,
