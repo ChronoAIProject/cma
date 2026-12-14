@@ -146,10 +146,13 @@ async fn organization_public_pages_preserve_redaction_cursors_and_complete_comma
 #[ignore = "requires disposable MongoDB replica set and optimized quiet-host build"]
 async fn organization_one_hundred_concurrent_public_readers_meet_budgets() {
     let mut percentiles = Vec::new();
-    for distinct in [false, true] {
-        // The server profiler can omit entries under load. Count driver events
-        // separately so decoding replies for the observer never affects timing.
-        let (commands, _, _) = organization_readers(distinct, true).await;
+    for (distinct, observed, sample) in concurrency::paired_waves(organization_readers).await {
+        let commands = &observed.stats;
+        let timed = &sample.stats;
+        let (p95, p99) = (sample.times[94], sample.times[98]);
+        println!("ORGANIZATION_CONCURRENT readers=100 limit=200 distinct={distinct} p95_us={p95} p99_us={p99} commands={} map={:?}", commands.count(), commands.commands);
+        observed.assert_complete();
+        sample.assert_complete();
         assert_eq!(
             commands.commands,
             std::collections::BTreeMap::from([
@@ -163,9 +166,8 @@ async fn organization_one_hundred_concurrent_public_readers_meet_budgets() {
                 ("resource_shares/aggregate".into(), 200),
             ])
         );
-        let (timed, p95, p99) = organization_readers(distinct, false).await;
         assert_eq!(timed.checkouts, commands.count());
-        println!("ORGANIZATION_CONCURRENT readers=100 limit=200 distinct={distinct} p95_us={p95} p99_us={p99} commands={} map={:?}", commands.count(), commands.commands);
+        assert_eq!(commands.count(), commands.checkouts);
         percentiles.push((distinct, p95, p99));
     }
     assert!(
@@ -178,7 +180,23 @@ async fn organization_one_hundred_concurrent_public_readers_meet_budgets() {
     );
 }
 
-async fn organization_readers(distinct: bool, observe: bool) -> (meter::Stats, u128, u128) {
+struct Wave {
+    stats: meter::Stats,
+    counts: Arc<concurrency::Readers>,
+    times: Vec<u128>,
+}
+
+impl Wave {
+    fn assert_complete(&self) {
+        self.counts.assert_complete(&self.times);
+        let stats = &self.stats;
+        assert!(stats.checkouts <= 2000, "{stats:?}");
+        assert_eq!(stats.checkout_failed, 0);
+        assert_eq!(stats.failed, 0);
+    }
+}
+
+async fn organization_readers(distinct: bool, observe: bool) -> Wave {
     let f = owned_with_command_observer(201, distinct, observe).await;
     for reader in 2..101 {
         f.identity.add_reader(reader).await;
@@ -204,7 +222,7 @@ async fn organization_readers(distinct: bool, observe: bool) -> (meter::Stats, u
             barrier.wait().await;
             let start = Instant::now();
             let result = public::request_cookie(&app, PATH, &identity::cookie(reader)).await;
-            counts.check_page(&result, &expected);
+            counts.check_page(&result, &expected, start.elapsed().as_micros());
             start.elapsed().as_micros()
         });
     }
@@ -216,14 +234,11 @@ async fn organization_readers(distinct: bool, observe: bool) -> (meter::Stats, u
     times.sort_unstable();
     let stats = f.meter.take();
     f.close().await;
-    // Preserve driver evidence even when a failed page prevents the timed wave.
     println!("ORGANIZATION_WAVE distinct={distinct} observe={observe} stats={stats:?}");
-    counts.assert_complete(&times);
-    assert!(stats.checkouts <= 2000, "{stats:?}");
-    assert_eq!(stats.checkout_failed, 0);
-    assert_eq!(stats.failed, 0);
-    if observe {
-        assert_eq!(stats.count(), stats.checkouts);
+    counts.report(&times);
+    Wave {
+        stats,
+        counts,
+        times,
     }
-    (stats, times[94], times[98])
 }

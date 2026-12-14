@@ -8,6 +8,8 @@ use std::time::Instant;
 pub(super) struct Readers {
     active: AtomicUsize,
     peak: AtomicUsize,
+    matched: AtomicUsize,
+    first_503_us: std::sync::OnceLock<u128>,
     failures: std::sync::Mutex<std::collections::BTreeMap<(u16, String), usize>>,
 }
 
@@ -35,8 +37,14 @@ impl Readers {
         &self,
         actual: &(StatusCode, serde_json::Value),
         expected: &(StatusCode, serde_json::Value),
+        elapsed_us: u128,
     ) {
-        if actual != expected {
+        if actual == expected {
+            self.matched.fetch_add(1, Ordering::Relaxed);
+        } else {
+            if actual.0 == StatusCode::SERVICE_UNAVAILABLE {
+                let _ = self.first_503_us.set(elapsed_us);
+            }
             let code = actual
                 .1
                 .get("code")
@@ -49,12 +57,28 @@ impl Readers {
         }
     }
 
-    pub(super) fn assert_complete(&self, times: &[u128]) {
-        assert_eq!(times.len(), 100);
+    pub(super) fn report(&self, times: &[u128]) {
         let peak = self.peak.load(Ordering::SeqCst);
         let failures = self.failures.lock().unwrap();
         println!(
             "AGENT_LIST_OVERLAP peak={peak} completed={} failures={failures:?}",
+            times.len()
+        );
+        println!(
+            "AGENT_LIST_RESULTS matched={} first_503_us={:?} p95_us={} p99_us={}",
+            self.matched.load(Ordering::Relaxed),
+            self.first_503_us.get(),
+            times[94],
+            times[98]
+        );
+    }
+
+    pub(super) fn assert_complete(&self, times: &[u128]) {
+        assert_eq!(times.len(), 100);
+        let peak = self.peak.load(Ordering::SeqCst);
+        let failures = self.failures.lock().unwrap();
+        assert_eq!(
+            self.matched.load(Ordering::Relaxed) + failures.values().sum::<usize>(),
             times.len()
         );
         assert!(
@@ -71,6 +95,55 @@ impl Readers {
     }
 }
 
+// Keep the observed and timed waves independent. A failed request in one
+// must not erase the other measurements before their budgets are checked.
+pub(super) async fn paired_waves<F: std::future::Future>(
+    mut run: impl FnMut(bool, bool) -> F,
+) -> Vec<(bool, F::Output, F::Output)> {
+    let mut samples = Vec::new();
+    for distinct in [false, true] {
+        let observed = run(distinct, true).await;
+        let timed = run(distinct, false).await;
+        samples.push((distinct, observed, timed));
+    }
+    samples
+}
+
+#[tokio::test]
+async fn failed_observed_wave_keeps_every_response_and_all_later_waves() {
+    let waves = paired_waves(|distinct, observe| async move {
+        let counts = Readers::default();
+        let expected = (StatusCode::OK, serde_json::json!({"items":[]}));
+        let unavailable = (
+            StatusCode::SERVICE_UNAVAILABLE,
+            serde_json::json!({"code":"resource_access_unavailable"}),
+        );
+        for i in 0..100 {
+            let actual = if !distinct && observe && i >= 49 {
+                &unavailable
+            } else {
+                &expected
+            };
+            counts.check_page(actual, &expected, i + 1);
+        }
+        counts
+    })
+    .await;
+    assert_eq!(waves.len(), 2);
+    let first = &waves[0].1;
+    assert_eq!(first.matched.load(Ordering::Relaxed), 49);
+    assert_eq!(
+        first.failures.lock().unwrap()[&(503, "resource_access_unavailable".into())],
+        51
+    );
+    assert_eq!(first.first_503_us.get(), Some(&50));
+    for later in [&waves[0].2, &waves[1].1, &waves[1].2] {
+        assert_eq!(later.matched.load(Ordering::Relaxed), 100);
+        assert!(later.failures.lock().unwrap().is_empty());
+        assert!(later.first_503_us.get().is_none());
+    }
+}
+
 #[test]
 #[should_panic(expected = "failed pages:")]
 fn all_reader_errors_are_counted_before_rejecting_a_wave() {
@@ -81,14 +154,15 @@ fn all_reader_errors_are_counted_before_rejecting_a_wave() {
         serde_json::json!({"code":"resource_access_unavailable"}),
     );
     for _ in 0..88 {
-        counts.check_page(&expected, &expected);
+        counts.check_page(&expected, &expected, 1);
     }
     for _ in 0..11 {
-        counts.check_page(&unavailable, &expected);
+        counts.check_page(&unavailable, &expected, 2);
     }
     counts.check_page(
         &(StatusCode::OK, serde_json::json!({"items":[1]})),
         &expected,
+        3,
     );
     let failures = counts.failures.lock().unwrap();
     assert_eq!(failures.len(), 2);
@@ -124,6 +198,7 @@ async fn personal_agent_provenance_phase_profile() {
 
 async fn readers(path: &'static str, provenance: bool, profiling: bool) {
     let mut percentiles = Vec::new();
+    let mut samples = Vec::new();
     for distinct in [false, true] {
         let f = if profiling {
             fixture::Fixture::readers_without_command_observer(100, 201, distinct).await
@@ -160,7 +235,7 @@ async fn readers(path: &'static str, provenance: bool, profiling: bool) {
                 } else {
                     work.await
                 };
-                counts.check_page(&result, &expected);
+                counts.check_page(&result, &expected, start.elapsed().as_micros());
                 (start.elapsed().as_micros(), phases.take())
             });
         }
@@ -202,11 +277,15 @@ async fn readers(path: &'static str, provenance: bool, profiling: bool) {
             expected_commands.insert("agents/aggregate".into(), 300);
         }
         f.close().await;
+        counts.report(&times);
+        percentiles.push((distinct, times[94], times[98]));
+        samples.push((counts, times, stats, expected_commands));
+    }
+    for (counts, times, stats, expected_commands) in samples {
         counts.assert_complete(&times);
         assert_eq!(stats.commands, expected_commands);
         assert_eq!(stats.failed, 0);
         assert_eq!(stats.count(), stats.checkouts);
-        percentiles.push((distinct, times[94], times[98]));
     }
     assert!(
         percentiles.iter().all(|(_, p95, _)| *p95 <= 500_000),
