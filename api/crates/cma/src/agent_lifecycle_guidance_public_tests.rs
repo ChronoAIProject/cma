@@ -59,7 +59,8 @@ fn public_source_guidance_uses_non_api_urls_and_skips_refused_update_checks() {
             "https://github.com/<owner>/<repo>/releases/download/<tag>/<asset>",
             "Keep GitHub API checks on authenticated routes",
             "honor its existing gh auth gate and skip behavior",
-            "If an update or version check returns HTTP 403 or 429, continue with the installed version. Never ask the user for GitHub authentication to complete that check.",
+            "Skip an optional update or version check if permission is missing, approval is required, it times out, or it returns HTTP 403 or 429.",
+            "Continue with the installed version. Never prompt for GitHub authentication or retry through another route to complete that check.",
         ];
         for instruction in required {
             assert!(
