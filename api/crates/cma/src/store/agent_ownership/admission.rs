@@ -4,7 +4,7 @@ use super::MongoAgentOwnership;
 use crate::store::member_write_diagnostics::AdmissionTiming;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
-use tokio::sync::watch;
+use tokio::sync::Notify;
 use tokio::time::{timeout_at, Instant};
 
 tokio::task_local! {
@@ -26,27 +26,27 @@ enum Priority {
 #[derive(Default)]
 struct State {
     held: bool,
-    priority: [BTreeSet<(Instant, u64)>; 2],
+    priority: [BTreeMap<(Instant, u64), Arc<Notify>>; 2],
     next_ticket: u64,
-    normal_queue: BTreeMap<u64, Instant>,
+    normal_queue: BTreeMap<u64, (Instant, Arc<Notify>)>,
     consecutive_priority_turns: usize,
 }
 
 impl State {
-    fn next(&mut self, now: Instant) -> Option<u64> {
+    fn next(&mut self, now: Instant) -> Option<(u64, &Arc<Notify>)> {
         // Expired normal writes cannot consume a fairness turn while their
         // timeout tasks wait to be scheduled.
         while self
             .normal_queue
             .first_key_value()
-            .is_some_and(|(_, until)| *until <= now)
+            .is_some_and(|(_, (until, _))| *until <= now)
         {
             self.normal_queue.pop_first();
         }
         let normal = self
             .normal_queue
             .first_key_value()
-            .map(|(&ticket, _)| ticket);
+            .map(|(&ticket, (_, ready))| (ticket, ready));
         if normal.is_some() && self.consecutive_priority_turns >= MAX_CONSECUTIVE_PRIORITY_TURNS {
             return normal;
         }
@@ -60,20 +60,29 @@ impl State {
                         std::ops::Bound::Unbounded,
                     ))
                     .next()
-                    .map(|(_, ticket)| *ticket)
+                    .map(|(&(_, ticket), ready)| (ticket, ready))
             })
             .or(normal)
+    }
+
+    // Wake only the next writer and never invoke its waker under the queue lock.
+    fn handoff(mut state: std::sync::MutexGuard<'_, Self>) {
+        if let Some((_, ready)) = state.next(Instant::now()) {
+            let ready = Arc::clone(ready);
+            drop(state);
+            ready.notify_one();
+        }
     }
 }
 
 struct MemberQueue {
-    state: watch::Sender<State>,
+    state: Mutex<State>,
 }
 
 impl MemberQueue {
     fn new() -> Self {
         Self {
-            state: watch::channel(State::default()).0,
+            state: Mutex::default(),
         }
     }
 
@@ -84,35 +93,30 @@ impl MemberQueue {
         priority: Option<Priority>,
     ) -> Result<MemberPermit, tokio::time::error::Elapsed> {
         let waiter = Waiter::new(self, deadline, priority);
-        let mut changes = self.state.subscribe();
         timeout_at(deadline, async {
             loop {
-                if self.state.send_if_modified(|state| {
-                    if state.held || state.next(Instant::now()) != Some(waiter.ticket) {
-                        return false;
-                    }
-                    state.held = true;
-                    state.consecutive_priority_turns =
-                        if priority.is_some() && !state.normal_queue.is_empty() {
-                            state.consecutive_priority_turns.saturating_add(1)
-                        } else {
-                            0
+                {
+                    let mut state = self.state.lock().unwrap();
+                    if !state.held
+                        && state
+                            .next(Instant::now())
+                            .is_some_and(|(ticket, _)| ticket == waiter.ticket)
+                    {
+                        state.held = true;
+                        state.consecutive_priority_turns =
+                            if priority.is_some() && !state.normal_queue.is_empty() {
+                                state.consecutive_priority_turns.saturating_add(1)
+                            } else {
+                                0
+                            };
+                        return MemberPermit {
+                            member: member.to_owned(),
+                            queue: self.clone(),
+                            timing: None,
                         };
-                    true
-                }) {
-                    return MemberPermit {
-                        member: member.to_owned(),
-                        queue: self.clone(),
-                        timing: None,
-                    };
+                    }
                 }
-                if Instant::now() >= deadline {
-                    std::future::pending::<()>().await;
-                }
-                changes
-                    .changed()
-                    .await
-                    .expect("member admission still owns the sender");
+                waiter.ready.notified().await;
             }
         })
         .await
@@ -222,6 +226,7 @@ fn priority(operation: &str) -> Option<Priority> {
 // and an arrival ticket, independent of the order in which tasks wake up.
 struct Waiter<'a> {
     queue: &'a MemberQueue,
+    ready: Arc<Notify>,
     ticket: u64,
     deadline: Instant,
     priority: Option<Priority>,
@@ -229,20 +234,18 @@ struct Waiter<'a> {
 
 impl<'a> Waiter<'a> {
     fn new(queue: &'a MemberQueue, deadline: Instant, priority: Option<Priority>) -> Self {
-        let mut ticket = 0;
-        queue.state.send_if_modified(|state| {
-            ticket = state.next_ticket;
-            state.next_ticket = ticket.wrapping_add(1);
-            if let Some(priority) = priority {
-                state.priority[priority as usize].insert((deadline, ticket));
-            } else {
-                state.normal_queue.insert(ticket, deadline);
-            }
-            // Enqueue cannot make an existing waiter eligible.
-            false
-        });
+        let ready = Arc::new(Notify::new());
+        let mut state = queue.state.lock().unwrap();
+        let ticket = state.next_ticket;
+        state.next_ticket = ticket.wrapping_add(1);
+        if let Some(priority) = priority {
+            state.priority[priority as usize].insert((deadline, ticket), ready.clone());
+        } else {
+            state.normal_queue.insert(ticket, (deadline, ready.clone()));
+        }
         Self {
             queue,
+            ready,
             ticket,
             deadline,
             priority,
@@ -252,19 +255,22 @@ impl<'a> Waiter<'a> {
 
 impl Drop for Waiter<'_> {
     fn drop(&mut self) {
-        self.queue.state.send_if_modified(|state| {
-            // next() skips expired tickets, including ones whose timers have
-            // not been polled. This timeout may have unblocked a parked waiter.
-            let now = Instant::now();
-            let wake =
-                !state.held && (self.deadline <= now || state.next(now) == Some(self.ticket));
-            if let Some(priority) = self.priority {
-                state.priority[priority as usize].remove(&(self.deadline, self.ticket));
-            } else {
-                state.normal_queue.remove(&self.ticket);
-            }
-            wake
-        });
+        let mut state = self.queue.state.lock().unwrap();
+        // A selected waiter can be cancelled or expire before it polls again.
+        let now = Instant::now();
+        let wake = !state.held
+            && (self.deadline <= now
+                || state
+                    .next(now)
+                    .is_some_and(|(ticket, _)| ticket == self.ticket));
+        if let Some(priority) = self.priority {
+            state.priority[priority as usize].remove(&(self.deadline, self.ticket));
+        } else {
+            state.normal_queue.remove(&self.ticket);
+        }
+        if wake {
+            State::handoff(state);
+        }
     }
 }
 
@@ -277,7 +283,8 @@ pub(crate) struct MemberPermit {
 impl MemberPermit {
     #[cfg(test)]
     pub(in crate::store) fn waiting_writers(&self) -> usize {
-        self.queue.state.receiver_count()
+        let state = self.queue.state.lock().unwrap();
+        state.normal_queue.len() + state.priority.iter().map(BTreeMap::len).sum::<usize>()
     }
 
     pub(in crate::store) fn member(&self) -> &str {
@@ -291,7 +298,9 @@ impl MemberPermit {
 
 impl Drop for MemberPermit {
     fn drop(&mut self) {
-        self.queue.state.send_modify(|state| state.held = false);
+        let mut state = self.queue.state.lock().unwrap();
+        state.held = false;
+        State::handoff(state);
     }
 }
 

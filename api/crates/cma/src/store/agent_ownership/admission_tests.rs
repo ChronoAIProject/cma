@@ -1,6 +1,69 @@
 use super::*;
 use std::time::Duration;
 
+#[tokio::test(start_paused = true)]
+async fn each_member_permit_handoff_wakes_only_the_next_live_writer() {
+    use std::{
+        future::Future,
+        sync::atomic::{AtomicUsize, Ordering},
+        task::{Context, Wake, Waker},
+    };
+    #[derive(Default)]
+    struct Counter(AtomicUsize);
+    impl Wake for Counter {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    let gate = MemberAdmission::new("member".into());
+    let until = store_deadline();
+    let held = gate
+        .admit_member("member", until, "agent_checkpoint")
+        .await
+        .unwrap();
+    let operations = [
+        "agent_conversation",
+        "command_cancel",
+        "agent_interrupt",
+        "sandbox_lifecycle",
+        "lost_revive",
+        "renew_batch",
+    ];
+    let mut waiting = Vec::new();
+    let wakes = operations.map(|_| Arc::<Counter>::default());
+    for (operation, counter) in operations.into_iter().zip(&wakes) {
+        let mut writer = Box::pin(gate.admit_member("member", until, operation));
+        let waker = Waker::from(counter.clone());
+        assert!(writer
+            .as_mut()
+            .poll(&mut Context::from_waker(&waker))
+            .is_pending());
+        waiting.push(Some(writer));
+    }
+    drop(held);
+    for index in [5, 2, 0, 1, 3, 4] {
+        for (i, wake) in wakes.iter().enumerate() {
+            assert_eq!(
+                wake.0.swap(0, Ordering::Relaxed),
+                usize::from(i == index),
+                "expected {}, checking {}",
+                operations[index],
+                operations[i]
+            );
+        }
+        let writer = waiting[index].take().unwrap();
+        if operations[index] == "agent_interrupt" {
+            // Cancel the selected ticket before it can claim its turn.
+            drop(writer);
+            continue;
+        }
+        let permit = writer.await.unwrap();
+        assert!(wakes.iter().all(|w| w.0.load(Ordering::Relaxed) == 0));
+        drop(permit);
+    }
+    assert!(wakes.iter().all(|w| w.0.load(Ordering::Relaxed) == 0));
+}
+
 impl MemberAdmission {
     async fn acquire(
         &self,
