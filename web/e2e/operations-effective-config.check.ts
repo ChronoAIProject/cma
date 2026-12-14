@@ -44,7 +44,9 @@ test('reads available startup configuration and preserves focus through a refusa
   await expect(panel.getByRole('alert')).toHaveCount(0);
   const refresh = panel.getByRole('button', { name: 'Refresh snapshot' });
   await expect(refresh).toHaveAttribute('aria-disabled', 'true');
-  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true })),
+  );
   await expect(status).toContainText('not available on this server');
   await expect(
     panel.getByText('Current runtime settings can differ.', { exact: false }),
