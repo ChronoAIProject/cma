@@ -11,11 +11,9 @@ use mongodb::{
 use super::super::ApplyError;
 use super::trace_rejection;
 use crate::store::agent_capacity_recovery::source::envelope_filter;
-use crate::store::agents::read_agent;
 use crate::store::sandbox_mongo::{
     record_bson, signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
 };
-use crate::store::sandboxes::read_sandbox;
 
 pub(super) async fn current(
     store: &MongoSandboxStore,
@@ -26,13 +24,9 @@ pub(super) async fn current(
         .bindings
         .conversation_authority(request.command.binding.as_ref(), session)
         .await?;
-    let agent_row = store
-        .agents
-        .find_one(doc! { "_id": request.command.envelope.agent_id.as_str() })
-        .session(&mut *session)
-        .await?
-        .ok_or(CommandLedgerError::NotFound)?;
-    let agent = read_agent(&agent_row).map_err(|_| CommandLedgerError::Corrupt)?;
+    let (agent_row, agent, parent, policy_row) =
+        super::super::control_resources::read(store, &request.command.envelope.agent_id, session)
+            .await?;
     let text_floor = request
         .permits_observed_output_advance()
         .then(|| {
@@ -56,16 +50,6 @@ pub(super) async fn current(
         .flatten();
     let earliest = |a: Option<u64>, b: Option<u64>| a.into_iter().chain(b).min();
     let observed_floor = earliest(text_floor, presentation);
-    let parent = store
-        .sandboxes
-        .find_one(doc! { "_id": agent.sandbox_id.as_str() })
-        .session(&mut *session)
-        .await?
-        .as_ref()
-        .map(read_sandbox)
-        .transpose()
-        .map_err(|_| CommandLedgerError::Corrupt)?
-        .ok_or(CommandLedgerError::NotFound)?;
     request.validate_current_with_output_advance(
         &agent,
         &parent,
@@ -73,11 +57,7 @@ pub(super) async fn current(
             (floor..agent.revision).contains(&request.observed_agent_revision)
         }),
     )?;
-    let policy = store
-        .resource_policies
-        .find_one(doc! { "_id": parent.id.as_str() })
-        .session(&mut *session)
-        .await?
+    let policy = policy_row
         .as_ref()
         .map(crate::store::resource_access::read_inventory_policy)
         .transpose()

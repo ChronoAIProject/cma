@@ -26,6 +26,52 @@ mod receipt;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn targeted_control_reads_current_resources_together_on_admission_and_replay() {
+    let (client, name) = database("control_resources").await;
+    let (_, _, request, source) = composed(&name, &client).await;
+    let reads = Arc::new(Mutex::new(Vec::new()));
+    let captured = reads.clone();
+    let mut options = ClientOptions::parse(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+        .await
+        .unwrap();
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        if let CommandEvent::Started(event) = event {
+            let collection = match event.command_name.as_str() {
+                "find" | "aggregate" => event.command.get_str(&event.command_name),
+                "getMore" => event.command.get_str("collection"),
+                _ => return,
+            };
+            if let Ok(collection) = collection {
+                captured.lock().unwrap().push(collection.to_owned());
+            }
+        }
+    }));
+    let observed = Client::with_options(options).unwrap();
+    let store = MongoSandboxStore::open(&observed, &name).await.unwrap();
+    let mut first = None;
+    for _ in 0..2 {
+        reads.lock().unwrap().clear();
+        let receipt = store
+            .reserve_targeted_control(request.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            receipt.binding.response_command_id,
+            source.receipt.envelope.command_id
+        );
+        let operations = reads.lock().unwrap().clone();
+        let key_lookup = operations
+            .iter()
+            .position(|col| col == "agent_commands")
+            .unwrap();
+        assert_eq!(&operations[..key_lookup], &["agents"]);
+        assert_eq!(first.get_or_insert_with(|| receipt.clone()), &receipt);
+    }
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn explicit_controls_deduplicate_across_replicas_and_replay_after_new_turn() {
     let (client, name) = database("targeted_replay").await;
     let (one, agent, mut request, source) = composed(&name, &client).await;

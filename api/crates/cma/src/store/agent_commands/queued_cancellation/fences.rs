@@ -10,7 +10,6 @@ use mongodb::{
 
 use super::super::ApplyError;
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
-use crate::store::{agents::read_agent, sandboxes::read_sandbox};
 
 pub(in crate::store::agent_commands) async fn current_with_observation(
     store: &MongoSandboxStore,
@@ -22,32 +21,14 @@ pub(in crate::store::agent_commands) async fn current_with_observation(
         .bindings
         .conversation_authority(request.command.binding.as_ref(), session)
         .await?;
-    let row = store
-        .agents
-        .find_one(doc! {"_id": request.command.envelope.agent_id.as_str()})
-        .session(&mut *session)
-        .await?
-        .ok_or(CommandLedgerError::NotFound)?;
-    let agent = read_agent(&row).map_err(|_| CommandLedgerError::Corrupt)?;
-    let parent = store
-        .sandboxes
-        .find_one(doc! {"_id": agent.sandbox_id.as_str()})
-        .session(&mut *session)
-        .await?
-        .as_ref()
-        .map(read_sandbox)
-        .transpose()
-        .map_err(|_| CommandLedgerError::Corrupt)?
-        .ok_or(CommandLedgerError::NotFound)?;
+    let (row, agent, parent, policy_row) =
+        super::super::control_resources::read(store, &request.command.envelope.agent_id, session)
+            .await?;
     request.validate_current_identity(&agent, &parent)?;
     if !matches(&agent, &parent) {
         return Ok(None);
     }
-    let policy = store
-        .resource_policies
-        .find_one(doc! {"_id": parent.id.as_str()})
-        .session(&mut *session)
-        .await?
+    let policy = policy_row
         .as_ref()
         .map(crate::store::resource_access::read_inventory_policy)
         .transpose()

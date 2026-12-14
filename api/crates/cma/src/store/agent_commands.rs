@@ -14,6 +14,7 @@ pub(super) mod audit;
 pub(in crate::store) mod batch_settle;
 pub(super) mod binding;
 pub(super) mod command_review;
+mod control_resources;
 mod indexes;
 mod interrupting_message;
 pub(in crate::store) mod lane_records;
