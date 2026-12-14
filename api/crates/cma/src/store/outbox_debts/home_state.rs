@@ -20,8 +20,32 @@ pub(crate) struct HomeTarget {
     deny_unknown_fields
 )]
 pub(crate) enum HomeReleaseTarget {
+    Dispatched(Box<DispatchedHome>),
     Confirmed(Box<HomeTarget>),
     Reservation(Box<layer3_adapter::agent_sandbox::NativePoolCleanup>),
+}
+
+/// The exact original dispatch. Its immutable payload survives a late response.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DispatchedHome {
+    pub request: layer3_adapter::HomeVolumeRequest,
+    pub operation_id: String,
+    pub origin_fence: u64,
+    pub runtime_generation: u64,
+}
+
+impl DispatchedHome {
+    pub(crate) fn marker(&self) -> Result<Document, WriterError> {
+        let mut marker = crate::store::sandbox_admission::atomic_create::allocation_marker(
+            &self.operation_id,
+            signed(self.origin_fence)?,
+            &layer2_core::DeterministicKeyTree::runtime_allocation_name(&self.request.sandbox_id),
+            signed(self.runtime_generation)?,
+        );
+        marker.insert("request_digest", self.request.computed_sha256());
+        Ok(marker)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,6 +53,8 @@ pub(crate) enum HomeReleaseTarget {
 pub(crate) struct HomeReleaseFinality {
     pub target: HomeReleaseTarget,
     pub evidence_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dispatched: Option<Box<layer3_adapter::HomeFinalityReceipt>>,
     pub observed: Option<layer3_adapter::agent_sandbox::NativePoolCleanup>,
 }
 
@@ -45,6 +71,26 @@ impl HomeReleaseTarget {
         origin: &Origin,
     ) -> Result<(String, bool, String, String), WriterError> {
         Ok(match self {
+            Self::Dispatched(home) => {
+                nonempty(&home.operation_id)?;
+                if home.request.validate().is_err()
+                    || home.request.scope.is_none()
+                    || home.request.policy.is_native_vct()
+                    || home.request.sandbox_id != origin.sandbox_id.as_str()
+                    || home.origin_fence == 0
+                    || home.origin_fence >= origin.op_fence
+                    || home.runtime_generation == 0
+                {
+                    return Err(WriterError::Invalid("original Home dispatch"));
+                }
+                home.marker()?;
+                (
+                    home.request.volume_id.clone(),
+                    false,
+                    home.operation_id.clone(),
+                    home.origin_fence.to_string(),
+                )
+            }
             Self::Confirmed(target) => {
                 validate_home(target, origin)?;
                 match &target
@@ -162,6 +208,7 @@ pub(super) fn validate_reservation_finality(
 }
 
 pub(super) fn valid_home_group_finality(
+    debt_key: &str,
     targets: &[HomeReleaseTarget],
     evidence: &[HomeReleaseFinality],
 ) -> bool {
@@ -171,9 +218,17 @@ pub(super) fn valid_home_group_finality(
             target == &proof.target
                 && nonempty(&proof.evidence_id).is_ok()
                 && proof.evidence_id.len() <= 256
-                && match (target, &proof.observed) {
-                    (HomeReleaseTarget::Confirmed(_), None) => true,
-                    (HomeReleaseTarget::Reservation(original), Some(observed)) => {
+                && match (target, &proof.observed, &proof.dispatched) {
+                    (HomeReleaseTarget::Confirmed(_), None, None) => true,
+                    (HomeReleaseTarget::Dispatched(home), None, Some(receipt)) => {
+                        let original = receipt.original();
+                        receipt.validate().is_ok()
+                            && receipt.delete_operation_id() == debt_key
+                            && layer3_adapter::provider_request_digest(receipt)
+                                .is_ok_and(|id| id == proof.evidence_id)
+                            && original.matches_original(&home.request, &home.operation_id)
+                    }
+                    (HomeReleaseTarget::Reservation(original), Some(observed), None) => {
                         validate_reservation_finality(
                             original,
                             &HomeReservationFinality {

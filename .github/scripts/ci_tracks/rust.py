@@ -26,7 +26,7 @@ def command(action, names, shard=None):
         runner = ["bash", "../.github/scripts/backend-nextest.sh"]
         if names == ["*"] or "cma" in names:
             runner.append("--known-failures")
-        return [*runner, "run", "--no-fail-fast",
+        return [*runner, "run", "--profile", "ci-unit", "--no-fail-fast",
                 "-E", f"({selection}) and not (binary(=media_image_peak) or binary(=turn_metrics) or "
                 "(package(=cma) and binary(=allocator_cli) and test(=actual_api_allocator_completes_without_configuration)))",
                 "--partition", f"count:{shard}/3"]

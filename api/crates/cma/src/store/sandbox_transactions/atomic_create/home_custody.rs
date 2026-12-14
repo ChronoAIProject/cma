@@ -19,7 +19,7 @@ impl MongoSandboxStore {
             .ok_or(SandboxStoreError::Conflict)?;
         match row.get(HOME_DISPATCH) {
             None => Ok(false),
-            Some(Bson::Document(marker)) if *marker == expected => Ok(true),
+            Some(Bson::Document(marker)) if home_dispatch_matches(marker, &expected) => Ok(true),
             _ => Err(SandboxStoreError::Conflict),
         }
     }

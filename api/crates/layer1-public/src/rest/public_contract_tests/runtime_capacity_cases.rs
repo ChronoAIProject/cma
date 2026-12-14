@@ -26,11 +26,14 @@ impl AgentLiveSource for FullLiveSource {
 struct PendingLiveSource {
     deadline: std::time::Duration,
     refusal: bool,
+    subscriptions: std::sync::atomic::AtomicUsize,
     pending: std::sync::Mutex<Vec<tokio::sync::oneshot::Sender<Result<(), AgentLiveError>>>>,
 }
 
 impl AgentLiveSource for PendingLiveSource {
     fn subscribe(&self, _: &AgentId) -> Option<AgentLiveSubscription> {
+        self.subscriptions
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let (_, subscription) = AgentLiveSubscription::channel();
         let (sender, receiver) = tokio::sync::oneshot::channel();
         if self.refusal {
@@ -46,12 +49,16 @@ impl AgentLiveSource for PendingLiveSource {
 async fn owner_admission_is_bounded_and_preserves_durable_replay_or_named_refusal() {
     use crate::rest::agents_tests::{conversation_fixture, insert_agent, request, seeded_agent};
     use axum::{body::to_bytes, http::Method};
+    use futures_util::StreamExt;
     use std::{sync::Arc, time::Duration};
     use tokio::time::Instant;
     use tower::ServiceExt;
 
     let deadline = Duration::from_secs(3);
-    for mode in ["local", "unanswered", "capacity"] {
+    for (mode, follow) in ["local", "unanswered", "capacity"]
+        .into_iter()
+        .flat_map(|mode| [(mode, false), (mode, true)])
+    {
         let (state, store) = conversation_fixture().await;
         insert_agent(
             &store,
@@ -73,34 +80,45 @@ async fn owner_admission_is_bounded_and_preserves_durable_replay_or_named_refusa
         )
         .await;
         let updates = DurableAgentUpdateRecorder::new(store);
+        let source = Arc::new(PendingLiveSource {
+            deadline,
+            refusal: mode == "capacity",
+            subscriptions: Default::default(),
+            pending: Default::default(),
+        });
         if mode != "local" {
-            updates.install_live_source(Arc::new(PendingLiveSource {
-                deadline,
-                refusal: mode == "capacity",
-                pending: Default::default(),
-            }));
+            updates.install_live_source(source.clone());
         }
         let router = crate::agui::router(state.with_updates(updates));
         let started = Instant::now();
         let response = router
             .oneshot(request(
                 Method::GET,
-                "/api/v1/agui/events?thread_id=agt_admission&follow=false",
+                &format!("/api/v1/agui/events?thread_id=agt_admission&follow={follow}"),
                 "owner-a",
                 None,
                 None,
             ))
             .await
             .unwrap();
+        // Only a following stream asks the live source for admission. A finite
+        // replay reads durable history without waiting for, or being refused by, it.
+        let subscribes = follow && mode != "local";
+        assert_eq!(
+            source
+                .subscriptions
+                .load(std::sync::atomic::Ordering::SeqCst),
+            usize::from(subscribes)
+        );
         assert_eq!(
             started.elapsed(),
-            if mode == "unanswered" {
+            if follow && mode == "unanswered" {
                 deadline
             } else {
                 Duration::ZERO
             }
         );
-        if mode == "capacity" {
+        if follow && mode == "capacity" {
             assert_eq!(response.status(), 429);
             assert_eq!(response.headers()["retry-after"], "1");
             let body: serde_json::Value =
@@ -109,11 +127,24 @@ async fn owner_admission_is_bounded_and_preserves_durable_replay_or_named_refusa
             assert_eq!(body["code"], "relay_observer_capacity_exhausted");
         } else {
             assert_eq!(response.status(), 200);
-            let body = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
-            let wire = std::str::from_utf8(&body).unwrap();
+            let mut stream = response.into_body().into_data_stream();
+            let wire = tokio::time::timeout(deadline, async {
+                let mut wire = String::new();
+                while let Some(chunk) = stream.next().await {
+                    wire.push_str(std::str::from_utf8(&chunk.unwrap()).unwrap());
+                    assert!(wire.len() <= 16 * 1024, "unexpected replay size");
+                    // Finite replay must reach EOF. A following stream stays open.
+                    if follow && wire.lines().any(|line| line == "id: 6") {
+                        break;
+                    }
+                }
+                wire
+            })
+            .await
+            .expect("durable replay reaches its stored head");
             assert!(wire.contains("Durable answer"));
             assert!(wire.contains("RUN_FINISHED"));
-            assert!(wire.contains("id: 6"));
+            assert!(wire.lines().any(|line| line == "id: 6"));
         }
     }
 }

@@ -1,4 +1,4 @@
-import { openSettingsEditors } from './settingsTestSupport';
+import { openSettingsEditors } from '../test/settingsTestSupport';
 import { readFileSync } from 'node:fs';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderWithQueryClient as render } from '../test/query';
@@ -8,7 +8,7 @@ import { ApiError, createClient } from '@cma/client';
 import { PlatformSettings } from './PlatformSettings';
 import { createOperatorClient } from './client';
 import { operatorClient, settings, stored } from './testFixtures';
-import { testBudget } from './spendTestFixtures';
+import { testBudget } from '../test/spendTestFixtures';
 
 const save = () => screen.getByRole('button', { name: 'Save settings' });
 const amount = () => screen.getByLabelText('Per-turn cap (accounting units)');

@@ -269,6 +269,16 @@ pub(super) mod mongo {
             Ok(vec![self.0.clone()])
         }
 
+        async fn plan_dispatch<'a>(
+            &'a self,
+            request: &'a layer3_adapter::HomeVolumeRequest,
+            _: &'a str,
+        ) -> layer3_adapter::Result<layer3_adapter::HomePreparation<'a>> {
+            assert_eq!(request, &self.0.request);
+            self.verify(&self.0).await?;
+            Ok(layer3_adapter::HomePreparation::Existing(self.0.receipt.clone()))
+        }
+
         async fn prepare(
             &self,
             _: &layer3_adapter::HomeVolumeRequest,

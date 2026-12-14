@@ -5,7 +5,7 @@ use axum::{
         ws::{Message, WebSocketUpgrade},
         State,
     },
-    http::{Request, StatusCode},
+    http::{header, Request, StatusCode},
     response::{IntoResponse, Response},
     routing::any,
     Json, Router,
@@ -23,6 +23,8 @@ pub(super) const MEMBER: &str =
 pub(super) const POD: &str = "/api/v1/namespaces/cma-test/pods/warm-member";
 pub(super) const VOLUME: &str =
     "/api/v1/namespaces/cma-test/persistentvolumeclaims/home-warm-member";
+
+const POD_METADATA: &str = "application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1";
 
 type DeleteCheck = Box<dyn Fn() -> futures_util::future::BoxFuture<'static, ()> + Send>;
 
@@ -141,6 +143,17 @@ async fn request(State(state): State<Arc<Mutex<ApiState>>>, request: Request<Bod
                 })
                 .map(|(_, row)| row.clone())
                 .collect();
+            if path.ends_with("/pods")
+                && parts
+                    .headers
+                    .get(header::ACCEPT)
+                    .is_some_and(|accept| accept == POD_METADATA)
+                && url
+                    .query_pairs()
+                    .any(|(key, value)| key == "sendInitialEvents" && value == "true")
+            {
+                return initial_pod_metadata(&items, state.version);
+            }
             let (version, kind) = match path.rsplit('/').next().unwrap() {
                 "pods" => ("v1", "PodList"),
                 "persistentvolumeclaims" => ("v1", "PersistentVolumeClaimList"),
@@ -213,6 +226,23 @@ async fn request(State(state): State<Arc<Mutex<ApiState>>>, request: Request<Bod
         _ => panic!("unexpected fixture method"),
     };
     (StatusCode::from_u16(code).unwrap(), Json(value)).into_response()
+}
+
+fn initial_pod_metadata(pods: &[Value], version: u64) -> Response {
+    let end = json!({
+        "resourceVersion": version.to_string(),
+        "annotations": {"k8s.io/initial-events-end": "true"}
+    });
+    let events = pods.iter().map(|pod| ("ADDED", &pod["metadata"]));
+    let mut body = Vec::new();
+    for (kind, metadata) in events.chain(std::iter::once(("BOOKMARK", &end))) {
+        let event = json!({"type": kind, "object": {
+            "apiVersion": "meta.k8s.io/v1", "kind": "PartialObjectMetadata", "metadata": metadata
+        }});
+        serde_json::to_writer(&mut body, &event).unwrap();
+        body.push(b'\n');
+    }
+    ([(header::CONTENT_TYPE, "application/json")], body).into_response()
 }
 
 fn merge(target: &mut Value, patch: &Value) {

@@ -145,45 +145,6 @@ impl MongoSandboxStore {
         .await
     }
 
-    pub(crate) async fn begin_cold_home_dispatch(
-        &self,
-        ctx: &OperationContext,
-        request: &HomeVolumeRequest,
-    ) -> Result<TransitionOutcome, SandboxStoreError> {
-        self.record_cold_home_dispatch(ctx, request, doc! {}).await
-    }
-
-    pub(crate) async fn begin_first_cold_home_dispatch(
-        &self,
-        ctx: &OperationContext,
-        request: &HomeVolumeRequest,
-    ) -> Result<TransitionOutcome, SandboxStoreError> {
-        self.record_cold_home_dispatch(ctx, request, doc! {HOME_DISPATCH: {"$exists": false}})
-            .await
-    }
-
-    async fn record_cold_home_dispatch(
-        &self,
-        ctx: &OperationContext,
-        request: &HomeVolumeRequest,
-        mut guard: Document,
-    ) -> Result<TransitionOutcome, SandboxStoreError> {
-        let encoded = serialize_to_document(request)
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        guard.insert(
-            "$expr",
-            doc! {"$and": [
-                {"$eq": ["$record.lifecycle.home.request", {"$literal": encoded}]},
-                {"$in": [{"$type": "$record.lifecycle.home.receipt"}, ["missing", "null"]]},
-                {"$in": [{"$type": "$record.lifecycle.home.native_pool"}, ["missing", "null"]]},
-                {"$eq": [{"$type": "$warm_pool_v2_detached_authority"}, "missing"]},
-                {"$eq": [{"$ifNull": ["$record.lifecycle.home.released", false]}, false]},
-            ]},
-        );
-        self.record_cold_dispatch(ctx, HOME_DISPATCH, cold_home_dispatch(ctx, request)?, guard)
-            .await
-    }
-
     async fn record_cold_dispatch(
         &self,
         ctx: &OperationContext,
@@ -240,9 +201,9 @@ pub(in crate::store) fn cold_home_dispatch(
     if request.sandbox_id != ctx.sandbox_id.as_str() {
         return Err(SandboxStoreError::Conflict);
     }
-    let mut intent = cold_allocation_dispatch(ctx)?;
-    intent.insert("request_digest", request.computed_sha256());
-    Ok(intent)
+    let mut marker = cold_allocation_dispatch(ctx)?;
+    marker.insert("request_digest", request.computed_sha256());
+    Ok(marker)
 }
 
 pub(in crate::store) fn cold_allocation_dispatch(
@@ -270,14 +231,22 @@ pub(in crate::store) fn cold_allocation_dispatch(
     {
         return Err(invalid());
     }
-    Ok(doc! {
-        "op_id": &ctx.lease.op_id,
-        "origin_fence": signed(ctx.lease.originating_fence(), "origin_fence")
+    Ok(allocation_marker(
+        &ctx.lease.op_id,
+        signed(ctx.lease.originating_fence(), "origin_fence")
             .map_err(SandboxStoreError::Corrupt)?,
-        "allocation_id": allocation_id,
-        "runtime_generation": signed(ctx.runtime_generation, "runtime_generation")
-            .map_err(SandboxStoreError::Corrupt)?,
-    })
+        allocation_id,
+        signed(ctx.runtime_generation, "runtime_generation").map_err(SandboxStoreError::Corrupt)?,
+    ))
+}
+
+pub(in crate::store) fn allocation_marker(
+    op_id: &str,
+    origin_fence: i64,
+    allocation_id: &str,
+    generation: i64,
+) -> Document {
+    doc! {"op_id":op_id, "origin_fence":origin_fence, "allocation_id":allocation_id, "runtime_generation":generation}
 }
 
 pub(in crate::store) fn journaled_cold_allocation_dispatch(

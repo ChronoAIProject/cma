@@ -83,7 +83,7 @@ async fn pending_create_rechecks_standing_before_provider_allocation() {
 #[tokio::test]
 #[ignore = "requires a disposable Mongo replica set"]
 async fn cold_home_takeover_recovers_recorded_dispatch_during_restriction() {
-    use cma_am_mongo_primitives::guarded::TransitionOutcome;
+    use crate::store::HomeDispatch;
     use layer2_core::sandbox::SandboxHome;
     use layer3_adapter::{HomeVolumeAttachment, HomeVolumeReceipt, HomeVolumeScope};
 
@@ -134,13 +134,13 @@ async fn cold_home_takeover_recovers_recorded_dispatch_during_restriction() {
         .await
         .unwrap());
     let (left, right) = tokio::join!(
-        fixture.store.begin_first_cold_home_dispatch(&ctx, &request),
-        fixture.store.begin_first_cold_home_dispatch(&ctx, &request),
+        fixture.store.dispatch_cold_home(&ctx, &request),
+        fixture.store.dispatch_cold_home(&ctx, &request),
     );
     assert!(matches!(
         (left.unwrap(), right.unwrap()),
-        (TransitionOutcome::Applied, TransitionOutcome::Superseded)
-            | (TransitionOutcome::Superseded, TransitionOutcome::Applied)
+        (Some(HomeDispatch::First), Some(HomeDispatch::Observe))
+            | (Some(HomeDispatch::Observe), Some(HomeDispatch::First))
     ));
 
     standing.restricted.store(true, Ordering::SeqCst);

@@ -74,12 +74,13 @@ async fn just_renewed_loss_waits_for_expiry_then_allows_one_successor() {
         .cloned()
         .collect();
     let started = tokio::time::Instant::now();
-    for tick in 1..=5 {
+    let ticks = DEFAULT_LEASE_MS.div_ceil(HEARTBEAT_INTERVAL_MS);
+    for tick in 1..=ticks {
         tokio::time::advance(Duration::from_millis(HEARTBEAT_INTERVAL_MS)).await;
         for survivor in &survivors {
             survivor.maintain().await.unwrap();
         }
-        if tick < 5 {
+        if tick < ticks {
             for survivor in &survivors {
                 assert!(survivor.acquire(&id).await.unwrap().is_none());
             }

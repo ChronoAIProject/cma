@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { App } from './App';
 import './agent/AgentRoutes';
 import { AuthContextProvider } from './auth/context';
-import { createMockAuthProvider } from './auth/mock';
+import { createMockAuthProvider } from './test/mock';
 import { CmaClientProvider } from './api/context';
 import { AGENT_DETAIL, agentClient } from './test/agent';
 import { connectionClient } from './connections/client';

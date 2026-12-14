@@ -32,7 +32,8 @@ async fn v4_slot_purge_reclaims_home_checkout_and_git_registration() {
     assert_eq!(receipt.receipt.rt_op_id, purge.request.rt_op_id);
     assert_eq!(receipt.authority_fence, 2);
     assert!(paths.iter().all(|path| !path.exists()));
-    fs::create_dir(&paths[0]).unwrap();
+    assert!(!paths[0].parent().unwrap().exists());
+    fs::create_dir_all(&paths[0]).unwrap();
     fs::write(paths[0].join("keep"), b"successor").unwrap();
     crate::workspace_source::trash::sweep_once(config.home.clone(), 128)
         .await

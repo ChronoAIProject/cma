@@ -175,6 +175,39 @@ async fn cancellation_during_a_renewal_deadline_check_keeps_the_peer_serving() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn planned_stop_fences_successful_owner_replies() {
+    for batch in [false, true] {
+        let fixture = Fixture::with_batch(1, true, batch).await;
+        let established = fixture.owners[0].established_deadline().unwrap();
+        tokio::time::advance(Duration::from_millis(100)).await;
+        *fixture.store.reply.lock().unwrap() = Reply::Renew;
+        fixture.store.gate.store(true, Ordering::SeqCst);
+        let manager = fixture.manager.clone();
+        let tick = tokio::spawn(async move { manager.maintain_legacy_confirmed().await });
+        fixture.store.entered.notified().await;
+        fixture.manager.stop_admission();
+        fixture.store.resume.notify_one();
+        assert!(tick.await.unwrap().unwrap().is_none());
+        assert_eq!(fixture.owners[0].established_deadline(), Some(established));
+        assert!(!*fixture.manager.failure_signal().borrow());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn planned_stop_rejects_a_held_batch_with_a_different_token() {
+    let fixture = Fixture::with_batch(2, true, true).await;
+    *fixture.store.batch_reply.lock().unwrap() = BatchReply::DifferentToken;
+    fixture.store.gate.store(true, Ordering::SeqCst);
+    let mut tick = Box::pin(fixture.manager.maintain_legacy_confirmed());
+    assert!(futures_util::poll!(&mut tick).is_pending());
+    fixture.store.entered.notified().await;
+    fixture.manager.stop_admission();
+    fixture.store.resume.notify_one();
+    assert!(matches!(tick.await, Err(OwnershipError::Invalid(_))));
+    fixture.assert_failed();
+}
+
+#[tokio::test(start_paused = true)]
 async fn batch_renewal_keeps_deliberate_retirement_from_reviving() {
     let fixture = Fixture::with_batch(2, true, true).await;
     fixture.store.gate.store(true, Ordering::SeqCst);

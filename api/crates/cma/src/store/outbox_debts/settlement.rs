@@ -46,8 +46,9 @@ fn external_settlement_is_valid(row: &Document) -> Result<bool, WriterError> {
                 .ok()
             })
             .is_some_and(|proof| {
-                super::worker::valid_home_group_finality(&targets, &proof)
-                    && settlement.get_str("evidence_id").ok() == Some(proof[0].evidence_id.as_str())
+                row.get_str("debt_key").is_ok_and(|key| {
+                    super::worker::valid_home_group_finality(key, &targets, &proof)
+                }) && settlement.get_str("evidence_id").ok() == Some(proof[0].evidence_id.as_str())
             }),
         Ok(_) => {
             !settlement.contains_key("reservation_finality")

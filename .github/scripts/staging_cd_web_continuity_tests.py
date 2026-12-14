@@ -297,6 +297,29 @@ class WebContinuityTests(unittest.TestCase):
         self.assertEqual([row["image"] for row in unpinned_scope["inputs"]],
                          [image("2"), image("3"), image("5"), image("7")])
 
+    def test_rollback_drops_only_already_expired_staging_catalogs_when_production_is_known(self):
+        proof = copy.deepcopy(self.proof)
+        proof["inputs"][2]["completed_rollouts"] = 6
+        expired = {"image": image("7"), "source_sha": "d" * 40, "version": "0.8.2",
+                   "catalog_sha256": "7" * 64, "completed_rollouts": 7}
+        pinned = {"image": image("8"), "source_sha": "e" * 40, "version": "0.8.1",
+                  "catalog_sha256": "8" * 64, "completed_rollouts": 9}
+        proof["inputs"].extend([expired, pinned])
+        continuity = dict(self.continuity, proof_sha256=sha256(proof))
+        receipt = self.publish(self.original, asset_continuity=continuity, asset_proof=proof)
+        production = dict(fixture_receipt(source="e" * 40, previous="0.8.0", version="0.8.1"),
+                          digest="sha256:" + "8" * 64)
+        prepared = dict(continuity["incumbent"], image=continuity["prepare_image"])
+        preimage = fixture_preimage(prepared, continuity["asset_manifest_sha256"])
+        finalized = [receipt, production]
+
+        scope = retention_scope(preimage, STARTED, finalized, production_images=[pinned["image"]])
+        self.assertEqual(scope["inputs"], [*proof["inputs"][:3], pinned])
+        wider = retention_scope(preimage, STARTED, finalized, production_images=[pinned["image"]],
+                                retain_rollouts=7)
+        self.assertEqual(wider["inputs"], proof["inputs"])
+        self.assertEqual(retention_scope(preimage, STARTED, finalized)["inputs"], proof["inputs"])
+
     def test_production_promote_and_rollback_preserve_the_whole_proven_lineage(self):
         promote = REPOSITORY + "@" + self.receipt["digest"]
         prepare = self.continuity["prepare_image"]

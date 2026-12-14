@@ -9,6 +9,9 @@ use layer3_adapter::agent_sandbox::with_initial_native_home_readiness_recheck;
 use layer3_adapter::RuntimeProvisionRequest;
 use tokio::time::Instant;
 
+#[path = "home/dispatch.rs"]
+mod dispatch;
+
 use super::fenced_timeout::{OperationContext, PhaseBError};
 use super::initial_runtime::InitialRuntimePurpose;
 use super::native_create::{provider_failure, retry};
@@ -21,7 +24,8 @@ use crate::store::MongoSandboxStore;
 mod progress;
 mod spending;
 use progress::{
-    cold_home_recheck_deadline, confirm_allocation_dispatch, confirmed_dispatch, save_progress,
+    cold_home_recheck_deadline, confirm_allocation_dispatch, confirmed_dispatch,
+    retain_home_observation, save_progress,
 };
 
 pub(in crate::sandbox) struct HomeTxnBarrier(Option<tokio::sync::watch::Sender<bool>>);
@@ -357,29 +361,9 @@ impl SandboxWorker {
                 {
                     return Err(PhaseBError::Fatal);
                 }
-                let recorded = self
-                    .require_unrecorded_home_spending(store, ctx, &parent, &home.request)
+                self.prepare_original_home(store, ctx, &mut parent, started)
                     .await?;
-                if recorded {
-                    require_sandbox_provider_placement(ctx)?;
-                    let recovered = spending::recover_dispatched_home(adapter, home)
-                        .await
-                        .map_err(|error| self.cold_home_failure(&parent, ctx, error, started))?;
-                    parent.lifecycle.home = Some(Box::new(recovered));
-                    save_progress(store, ctx, &mut parent, None).await?;
-                    home_bound = true;
-                    continue;
-                }
-                let dispatch = if self.funding.checks_current_spending() {
-                    // Another attempt may have recorded the same Home while
-                    // we checked standing. Only the first writer may prepare it.
-                    store
-                        .begin_first_cold_home_dispatch(ctx, &home.request)
-                        .await
-                } else {
-                    store.begin_cold_home_dispatch(ctx, &home.request).await
-                };
-                confirmed_dispatch(ctx, dispatch)?;
+                break;
             }
             if parent.lifecycle.home.as_deref().is_some_and(|home| {
                 home.native_pool
@@ -414,8 +398,19 @@ impl SandboxWorker {
                 break;
             };
             home_bound = next.receipt.is_some();
-            parent.lifecycle.home = Some(Box::new(next));
-            save_progress(store, ctx, &mut parent, None).await?;
+            let previous = parent.lifecycle.home.replace(Box::new(next));
+            if let Err(error) = save_progress(store, ctx, &mut parent, None).await {
+                if !matches!(error, PhaseBError::RetryAfter(_)) {
+                    return Err(error);
+                }
+                let current = store
+                    .read_executing_create(ctx)
+                    .await
+                    .map_err(|_| retry(ctx))?
+                    .ok_or(PhaseBError::CustodyLost)?;
+                parent = retain_home_observation(parent, previous, current).ok_or(error)?;
+                save_progress(store, ctx, &mut parent, None).await?;
+            }
         }
         self.require_create_spending(ctx, &parent).await?;
         let mut request = self.cold_provision_request(ctx, &parent).await?;

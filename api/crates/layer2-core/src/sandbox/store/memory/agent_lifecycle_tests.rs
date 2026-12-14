@@ -39,6 +39,7 @@ async fn immutable_skill_material_is_fenced_and_protected_from_ordinary_saves() 
         .await
         .unwrap();
     let proof = super::startup_commands::fixture_startup_proof(&store, &claim);
+    let observed = claim.agent.clone();
     let mut forged = claim;
     forged.agent.work.resolved_skills = Some(material.clone());
     assert_eq!(
@@ -50,8 +51,9 @@ async fn immutable_skill_material_is_fenced_and_protected_from_ordinary_saves() 
     );
     assert_eq!(
         store.get_agent(&creation.agent.id).await.unwrap(),
-        Some(creation.agent.clone())
+        Some(observed)
     );
+    assert_eq!(store.lock().agents[&creation.agent.id], creation.agent);
     assert_eq!(
         store
             .agent_log(&creation.agent.id, 0, 10)
@@ -73,6 +75,8 @@ async fn immutable_skill_material_is_fenced_and_protected_from_ordinary_saves() 
         .lock()
         .agents
         .insert(stored.id.clone(), stored.clone());
+    let mut observed = stored.clone();
+    observed.hydrate_operation_lease(Some(forged.lease));
     for variant in ["missing", "version", "digest", "name", "owner", "selection"] {
         let mut changed = stored.clone();
         changed.revision += 1;
@@ -96,8 +100,9 @@ async fn immutable_skill_material_is_fenced_and_protected_from_ordinary_saves() 
         );
         assert_eq!(
             store.get_agent(&stored.id).await.unwrap(),
-            Some(stored.clone())
+            Some(observed.clone())
         );
+        assert_eq!(store.lock().agents[&stored.id], stored);
     }
     let mut unchanged = stored.clone();
     unchanged.revision += 1;
@@ -105,7 +110,9 @@ async fn immutable_skill_material_is_fenced_and_protected_from_ordinary_saves() 
         .save_agent(stored.revision, unchanged.clone())
         .await
         .unwrap();
-    assert_eq!(store.get_agent(&stored.id).await.unwrap(), Some(unchanged));
+    observed.revision = unchanged.revision;
+    assert_eq!(store.get_agent(&stored.id).await.unwrap(), Some(observed));
+    assert_eq!(store.lock().agents[&stored.id], unchanged);
 }
 
 async fn lifecycle_store(limit: u8) -> super::InMemorySandboxStore {
@@ -272,13 +279,11 @@ async fn stale_holder_cannot_publish_after_lease_takeover() {
             .unwrap(),
         AgentStartupPublication::StaleFence
     );
-    let mut expected = current.agent.clone();
-    expected.hydrate_operation_lease(None);
-    expected.work.operation_fence = 0;
     assert_eq!(
         store.get_agent(&creation.agent.id).await.unwrap(),
-        Some(expected)
+        Some(current.agent.clone())
     );
+    assert_eq!(store.lock().agents[&creation.agent.id], creation.agent);
     assert_eq!(
         store.startup_custody(&current, None).await.unwrap(),
         Some(current.lease)
@@ -399,13 +404,13 @@ async fn publication_rejects_an_incorrect_agent_log_high_water_mark() {
             .await,
         Err(SandboxStoreError::SequenceConflict),
     );
-    let mut expected = claim.agent.clone();
-    expected.hydrate_operation_lease(None);
-    expected.work.operation_fence = 0;
     assert_eq!(
         store.get_agent(&creation.agent.id).await.unwrap(),
-        Some(expected)
+        Some(claim.agent)
     );
+    let mut expected = creation.agent.clone();
+    expected.conversation.last_seq += 1;
+    assert_eq!(store.lock().agents[&creation.agent.id], expected);
     assert_eq!(
         store
             .agent_log(&creation.agent.id, 0, 10)
