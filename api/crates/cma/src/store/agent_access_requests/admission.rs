@@ -124,13 +124,15 @@ impl MongoSandboxStore {
             fence(self, &snapshot, session).await?;
             let record = insert_record.get_or_insert_with(|| {
                 let mut record = record.clone();
-                record.conversation_sequence = snapshot
-                    .resource
-                    .lineage
-                    .agent
-                    .as_ref()
-                    .map(|agent| agent.conversation.last_seq)
-                    .filter(|sequence| (1..=9_007_199_254_740_991).contains(sequence));
+                if catalog.is_some() {
+                    record.conversation_sequence = snapshot
+                        .resource
+                        .lineage
+                        .agent
+                        .as_ref()
+                        .map(|agent| agent.conversation.last_seq)
+                        .filter(|sequence| (1..=9_007_199_254_740_991).contains(sequence));
+                }
                 record
             });
             self.agent_access_requests

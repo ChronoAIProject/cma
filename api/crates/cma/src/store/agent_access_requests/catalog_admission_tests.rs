@@ -6,7 +6,7 @@ use std::sync::{
 use layer2_core::profiles::authoring::AuthoringCredential;
 use layer2_core::sandbox::agent_access::AgentAccessStatus;
 use layer2_core::sandbox::agent_access_catalog::{
-    CatalogLookup, RequestableCatalog, RequestableCatalogSource, RequestableService,
+    CatalogBinding, CatalogLookup, RequestableCatalog, RequestableCatalogSource, RequestableService,
 };
 use layer2_core::sandbox::agent_access_tool::AgentAccessToolAdmission;
 use layer2_core::sandbox::store::{AgentLogStore, AgentProvenanceStore, SandboxStore};
@@ -16,11 +16,79 @@ use serde_json::json;
 use super::*;
 use crate::agent_access::AgentAccessService;
 
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct PreSequenceRecord {
+    #[serde(default)]
+    scope_mode: AgentAccessScopeMode,
+    expected_scope_revision: Option<u64>,
+    catalog_bindings: Option<Vec<CatalogBinding>>,
+    id: String,
+    requester: AgentAccessRequester,
+    proposal: AgentAccessProposal,
+    body_sha256: String,
+    phase: AgentAccessPhase,
+    decision: Option<AgentAccessDecision>,
+    lease: Option<AgentAccessLease>,
+    progress: AgentAccessProgress,
+    approved_at: Option<String>,
+    retry_at: i64,
+    created_at: String,
+    updated_at: String,
+    revision: u64,
+    error: Option<String>,
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn disabled_catalog_admission_writes_bson_the_previous_reader_can_decode() {
+    let (client, database, store, fixture) = tests::approved_fixture().await;
+    let requester = fixture.requester;
+    let (access, source) = catalog_access(store.clone(), &requester, false);
+    store
+        .append_agent_log(
+            &requester.agent_id,
+            layer2_core::now_rfc3339(),
+            AgentLogKind::AgentMessage {
+                content: "The inventory is complete.".into(),
+            },
+        )
+        .await
+        .unwrap();
+    let admitted = access
+        .request(
+            requester,
+            AgentAccessProposal {
+                request_key: "inventory-access".into(),
+                retry_of: None,
+                services: vec!["formalization".into()],
+                reason: "Submit the reviewed inventory".into(),
+            },
+        )
+        .await
+        .unwrap();
+    let raw = store
+        .agent_access_requests
+        .find_one(doc! {"_id": &admitted.id})
+        .await
+        .unwrap()
+        .unwrap();
+    let record = raw.get_document("record").unwrap().clone();
+    assert!(!record.contains_key("conversation_sequence"));
+    let previous = mongodb::bson::deserialize_from_document::<PreSequenceRecord>(record).unwrap();
+    assert_eq!(previous.id, admitted.id);
+    assert_eq!(previous.phase, AgentAccessPhase::Pending);
+    assert_eq!(admitted.conversation_sequence, None);
+    assert_eq!(source.reads.load(Ordering::Relaxed), 0);
+    client.database(&database).drop().await.unwrap();
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn mongo_access_request_keeps_its_position_between_same_second_events() {
     let (client, database, store, fixture) = tests::approved_fixture().await;
     let requester = fixture.requester;
+    let (access, _) = catalog_access(store.clone(), &requester, true);
     let agent = &requester.agent_id;
     let second = "2026-01-01T00:00:00Z";
     let before = store
@@ -39,8 +107,8 @@ async fn mongo_access_request_keeps_its_position_between_same_second_events() {
         services: vec!["formalization".into()],
         reason: "Submit the reviewed inventory".into(),
     };
-    let admitted = store
-        .request_agent_access(requester.clone(), proposal.clone())
+    let admitted = access
+        .request(requester.clone(), proposal.clone())
         .await
         .unwrap();
     let after = store
@@ -73,19 +141,19 @@ async fn mongo_access_request_keeps_its_position_between_same_second_events() {
     assert_eq!(saved.created_at, after.appended_at);
     assert!(before.seq < after.seq);
 
-    let replay = store
-        .request_agent_access(requester.clone(), proposal.clone())
+    let replay = access
+        .request(requester.clone(), proposal.clone())
         .await
         .unwrap();
-    assert_eq!(replay, saved);
+    assert_eq!(replay, saved.view());
     let denied = store
         .deny_agent_access(&requester.owner, agent, &admitted.id, "skip-inventory")
         .await
         .unwrap();
     assert_eq!(denied.phase, AgentAccessPhase::Denied);
-    for record in [admitted, saved, replay, denied] {
+    for request in [admitted, saved.view(), replay, denied.view()] {
         assert_eq!(
-            serde_json::to_value(record.view()).unwrap()["conversation_sequence"],
+            serde_json::to_value(request).unwrap()["conversation_sequence"],
             before.seq,
             "the request belongs after the inventory and before the later message"
         );
@@ -99,11 +167,8 @@ async fn mongo_access_request_keeps_its_position_between_same_second_events() {
         )
         .await
         .unwrap();
-    let legacy = store
-        .request_agent_access(requester, proposal)
-        .await
-        .unwrap();
-    assert!(serde_json::to_value(legacy.view())
+    let legacy = access.request(requester, proposal).await.unwrap();
+    assert!(serde_json::to_value(legacy)
         .unwrap()
         .get("conversation_sequence")
         .is_none());
@@ -145,6 +210,34 @@ impl RequestableCatalogSource for CatalogSource {
     }
 }
 
+fn catalog_access(
+    store: Arc<MongoSandboxStore>,
+    requester: &AgentAccessRequester,
+    enabled: bool,
+) -> (Arc<AgentAccessService>, Arc<CatalogSource>) {
+    let source = Arc::new(CatalogSource {
+        owner: requester.owner.clone(),
+        catalog: RequestableCatalog::new(vec![RequestableService {
+            catalog_id: "catalog-formalization".into(),
+            slug: "formalization".into(),
+            name: "Formalization".into(),
+            approval_fingerprint: "a".repeat(64),
+        }])
+        .unwrap(),
+        online: AtomicBool::new(true),
+        reads: AtomicUsize::new(0),
+    });
+    let auth = crate::auth::AuthState::in_memory(
+        crate::auth::AuthMode::Trusted {
+            subject: requester.owner.to_string(),
+        },
+        None,
+    );
+    let access = AgentAccessService::new(store, auth, Arc::new(SandboxPolicy::default()))
+        .with_requestable_catalog(source.clone(), enabled);
+    (access, source)
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn requestable_catalog_replays_skip_and_approval_without_a_fresh_read() {
@@ -166,26 +259,7 @@ async fn requestable_catalog_replays_skip_and_approval_without_a_fresh_read() {
         creation,
     };
     let service = ServiceId::new("formalization");
-    let source = Arc::new(CatalogSource {
-        owner: requester.owner.clone(),
-        catalog: RequestableCatalog::new(vec![RequestableService {
-            catalog_id: "catalog-formalization".into(),
-            slug: service.to_string(),
-            name: "Formalization".into(),
-            approval_fingerprint: "a".repeat(64),
-        }])
-        .unwrap(),
-        online: AtomicBool::new(true),
-        reads: AtomicUsize::new(0),
-    });
-    let auth = crate::auth::AuthState::in_memory(
-        crate::auth::AuthMode::Trusted {
-            subject: requester.owner.to_string(),
-        },
-        None,
-    );
-    let access = AgentAccessService::new(store.clone(), auth, Arc::new(SandboxPolicy::default()))
-        .with_requestable_catalog(source.clone(), true);
+    let (access, source) = catalog_access(store.clone(), &requester, true);
     let mut proposal = AgentAccessProposal {
         request_key: "formalization-absent".into(),
         retry_of: None,

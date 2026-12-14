@@ -128,10 +128,22 @@ async fn consent_admission_retry_reuses_original_insert_bytes() {
     // Hold the aborted insert across a clock second so recreated timestamps differ.
     fault.insert("blockConnection", true);
     fault.insert("blockTimeMS", 1200_i32);
+    let effective = fixture
+        .observer
+        .agent_access_effective_services(&fixture.seed.requester)
+        .await
+        .unwrap();
     fixture.arm("insert", fault).await;
     let result = fixture
         .store
-        .request_agent_access(fixture.seed.requester.clone(), fixture.proposal())
+        .request_agent_access_with_catalog(
+            fixture.seed.requester.clone(),
+            fixture.proposal(),
+            Some(CatalogAdmission {
+                effective,
+                bindings: Vec::new(),
+            }),
+        )
         .await;
     let commands = fixture.disarm().await;
     let request_id =
