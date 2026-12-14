@@ -1,8 +1,10 @@
-import type { ReactNode } from 'react';
+import { useLayoutEffect, useRef, type ReactNode, type Ref } from 'react';
+import { Alert } from '../ui/Alert';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button } from '../ui/Button';
 import { IconCloseOutline16 } from '../ui/icons';
 import { Modal } from '../ui/Modal';
+import { recoverFocus } from '../ui/plate';
 import type { AccessServiceRow } from './accessPresentation';
 import styles from './AccessRequestDialog.module.css';
 
@@ -15,11 +17,32 @@ export type AccessReview =
 
 export function AccessOutcome({ status }: { readonly status: 'succeeded' | 'denied' }) {
   return (
-    <AsyncStatus as="p" live="polite" className={styles.outcome}>
+    <p className={styles.outcome}>
       {status === 'succeeded'
         ? 'Access ready. Your Agent was notified.'
         : 'Access skipped. No new access was granted.'}
-    </AsyncStatus>
+    </p>
+  );
+}
+
+export function AccessReviewEntry({
+  buttonRef,
+  onOpen,
+}: {
+  readonly buttonRef: Ref<HTMLButtonElement>;
+  readonly onOpen: () => void;
+}) {
+  return (
+    <Alert
+      tone="info"
+      actions={
+        <Button ref={buttonRef} size="sm" onClick={onOpen}>
+          Review access request
+        </Button>
+      }
+    >
+      Your Agent requested additional service access.
+    </Alert>
   );
 }
 
@@ -47,14 +70,20 @@ export function AccessRequestPresentation({
   const limited =
     review.kind === 'unlisted' || review.kind === 'unavailable' || review.kind === 'storage';
   const summary = limited ? undefined : requested.map(({ label }) => label).join(', ');
-  const dismissible = review.kind !== 'saving';
-  const footer = reviewFooter(review, onDecide, onConnect, onRetry);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const retryButton = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (review.kind === 'saving') recoverFocus(closeButton.current, { preventScroll: true });
+    if (review.kind === 'uncertain') recoverFocus(retryButton.current, { preventScroll: true });
+  }, [review.kind]);
+  const footer = reviewFooter(review, onDecide, onConnect, onRetry, (button) => {
+    retryButton.current = button;
+  });
   return (
     <Modal
       open
       title={title}
       onClose={onClose}
-      dismissible={dismissible}
       headless
       placement={styles.surface}
       recoverFocusOnContentChange
@@ -63,11 +92,13 @@ export function AccessRequestPresentation({
       <div className={styles.header}>
         <h2>{title}</h2>
         <Button
+          ref={closeButton}
           aria-label="Close"
           icon={<IconCloseOutline16 size={16} />}
           size="responsive"
-          data-initial-focus={review.kind === 'storage' ? 'true' : undefined}
-          disabled={!dismissible}
+          data-initial-focus={
+            review.kind === 'storage' || review.kind === 'saving' ? 'true' : undefined
+          }
           onClick={onClose}
         />
       </div>
@@ -147,11 +178,13 @@ function reviewFooter(
   decide: (choice: Decision) => void,
   connect: () => void,
   retry: () => void,
+  retryButton: (element: HTMLButtonElement | null) => void,
 ) {
   if (review.kind === 'saving') return null;
   if (review.kind === 'uncertain')
     return (
       <Button
+        ref={retryButton}
         size="responsive"
         variant="primary"
         data-initial-focus="true"

@@ -14,7 +14,7 @@ export function accessServiceRows(
   granted: readonly string[],
   catalog: CatalogRead,
 ): readonly AccessServiceRow[] {
-  const retained = new Set(granted);
+  const required = new Set<string>(REQUIRED_AGENT_SCOPES);
   const names = new Map(
     catalog.kind === 'complete' ? catalog.items.map(({ id, name }) => [id, name]) : [],
   );
@@ -33,7 +33,7 @@ export function accessServiceRows(
           : id === 'ornn-api'
             ? 'Ornn'
             : 'Service unavailable'),
-      state: retained.has(id) ? 'Already granted' : 'Required',
+      state: required.has(id) ? 'Required' : 'Already granted',
     })),
   ];
 }

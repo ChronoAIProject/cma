@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { connectionClient } from '../connections/client';
@@ -22,6 +22,7 @@ const entries = [
   { id: 'paper-review', catalogId: 'review', name: 'Paper Review' },
   { id: 'chrono-llm-public', catalogId: 'model', name: 'CMA model access' },
   { id: 'ornn-api', catalogId: 'skills', name: 'Ornn' },
+  { id: 'optional-service', catalogId: 'optional', name: 'Optional service' },
 ];
 
 beforeEach(() => {
@@ -44,7 +45,12 @@ function show() {
   return render(
     <main>
       <h1 tabIndex={-1}>Paper review</h1>
-      <AgentAccessRequests agentId="agent-one" owner="owner" granted={['ornn-api']} enabled />
+      <AgentAccessRequests
+        agentId="agent-one"
+        owner="owner"
+        granted={['ornn-api', 'optional-service']}
+        enabled
+      />
     </main>,
   );
 }
@@ -54,7 +60,11 @@ it('shows the trusted service and fixed scope rows without Agent-authored instru
   await screen.findByRole('dialog', { name: 'Allow service access?' });
   expect(await screen.findByText('Requested')).toBeVisible();
   expect(screen.getByText('CMA model access')).toBeVisible();
-  expect(screen.getByText('Already granted')).toBeVisible();
+  const rows = screen.getAllByRole('listitem');
+  const ornn = rows.find((row) => within(row).queryByText('Ornn'));
+  const optional = rows.find((row) => within(row).queryByText('Optional service'));
+  expect(ornn).toHaveTextContent('Required');
+  expect(optional).toHaveTextContent('Already granted');
   expect(screen.queryByRole('checkbox')).toBeNull();
   expect(screen.queryByText(/Unverified instructions/)).toBeNull();
 });
@@ -108,7 +118,33 @@ it('shows an uncertain decision with only the original choice available to retry
   await userEvent.click(await screen.findByRole('button', { name: 'Skip' }));
   expect(await screen.findByText('Your Skip decision could not be confirmed.')).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Skip' })).toBeNull();
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Retry same decision' })).toHaveFocus(),
+  );
   await userEvent.click(screen.getByRole('button', { name: 'Retry same decision' }));
   expect(decide).toHaveBeenCalledTimes(2);
   expect(decide.mock.calls[1]?.slice(0, 5)).toEqual(decide.mock.calls[0]?.slice(0, 5));
+});
+
+it('lets the owner dismiss while saving and recover the same in-flight decision', async () => {
+  const decide = vi
+    .spyOn(accessRequests, 'decide')
+    .mockImplementation(() => new Promise<AgentAccessRequest>(() => {}));
+  const user = userEvent.setup();
+  show();
+  await screen.findByText('Requested');
+  await user.click(await screen.findByRole('button', { name: 'Skip' }));
+  await screen.findByText('Skipping…');
+  const close = screen.getByRole('button', { name: 'Close' });
+  expect(close).toBeEnabled();
+  await waitFor(() => expect(close).toHaveFocus());
+  await user.click(close);
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Review access request' })).toHaveFocus(),
+  );
+  const signal = decide.mock.calls[0]?.[5];
+  expect(signal?.aborted).toBe(false);
+  await user.keyboard('{Enter}');
+  await screen.findByText('Skipping…');
+  expect(decide).toHaveBeenCalledOnce();
 });

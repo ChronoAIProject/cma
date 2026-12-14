@@ -25,6 +25,7 @@ import { useScopeConnections } from './scopeConnections';
 import { useAccessRequests } from './useAccessRequests';
 import {
   AccessOutcome,
+  AccessReviewEntry,
   AccessRequestPresentation,
   type AccessReview,
 } from './AccessRequestPresentation';
@@ -68,30 +69,23 @@ export function AgentAccessRequests({
     active ??
     (outcome?.status === 'failed' && !dismissed.includes(outcome.id) ? outcome : undefined) ??
     requests.find((item) => item.status === 'failed' && !dismissed.includes(item.id));
+  const open = request !== undefined && !dismissed.includes(request.id);
   return (
     <>
       {error ? <Alert tone="warning">{error}</Alert> : null}
       {!active && (outcome?.status === 'succeeded' || outcome?.status === 'denied') ? (
         <AccessOutcome key={outcome.id} status={outcome.status} />
       ) : null}
-      {!request ? null : dismissed.includes(request.id) ? (
-        <Alert
-          tone="info"
-          actions={
-            <Button
-              ref={reviewButton}
-              size="sm"
-              onClick={() => setDismissed((ids) => ids.filter((id) => id !== request.id))}
-            >
-              Review access request
-            </Button>
-          }
-        >
-          Your Agent requested additional service access.
-        </Alert>
-      ) : (
+      {request && !open ? (
+        <AccessReviewEntry
+          buttonRef={reviewButton}
+          onOpen={() => setDismissed((ids) => ids.filter((id) => id !== request.id))}
+        />
+      ) : null}
+      {request ? (
         <AccessRequestDialog
           key={`${scope}:${request.id}`}
+          open={open}
           request={request}
           owner={owner}
           granted={granted}
@@ -103,12 +97,13 @@ export function AgentAccessRequests({
             reviewButton.current ?? document.querySelector<HTMLElement>('main h1')
           }
         />
-      )}
+      ) : null}
     </>
   );
 }
 
 function AccessRequestDialog({
+  open,
   request,
   owner,
   granted,
@@ -118,6 +113,7 @@ function AccessRequestDialog({
   onClose,
   getReturnFocus,
 }: {
+  readonly open: boolean;
   readonly request: AgentAccessRequest;
   readonly owner?: string;
   readonly granted: readonly string[];
@@ -144,7 +140,7 @@ function AccessRequestDialog({
   const approval = request.github_approval;
   const source: RequestableServiceCatalogClient | undefined = useProfileViewsClient()?.authoring;
   const catalog = usePickerServices(
-    source?.listRequestableServices && request.status === 'pending' ? source : undefined,
+    open && source?.listRequestableServices && request.status === 'pending' ? source : undefined,
     'requestable',
     request.agent_id,
   );
@@ -185,7 +181,7 @@ function AccessRequestDialog({
     request.agent_id,
     owner,
     approval ? services.filter((service) => service !== 'api-github') : services,
-    request.status === 'pending' && !intent && catalogAllowsApproval,
+    open && request.status === 'pending' && !intent && catalogAllowsApproval,
   );
   const connectionTargetId =
     request.status === 'connecting' || request.status === 'applying'
@@ -278,6 +274,7 @@ function AccessRequestDialog({
       active.current = false;
     }
   };
+  if (!open) return null;
   if (preparingConnections)
     return (
       <ConnectionWizard

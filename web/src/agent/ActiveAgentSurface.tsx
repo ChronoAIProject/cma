@@ -318,16 +318,6 @@ export function ActiveAgentSurface({
           )}
         />
         <div className="agent-surface__alerts">
-          <AgentAccessRequests
-            key={`access:${agentId}`}
-            agentId={agentId}
-            owner={viewerId}
-            granted={detail.reach}
-            sandboxStatus={detail.sandbox.status}
-            running={running}
-            eventRevision={conversation.agentCursor ?? conversation.cursor}
-            enabled={!readOnly && viewerId !== undefined}
-          />
           <AgentSurfaceIssue
             issue={issue}
             restoreFocus={issue !== undefined && issue === controller.actionError}
@@ -368,6 +358,16 @@ export function ActiveAgentSurface({
             onApproval={(id, decision) => void controller.approve(id, decision)}
             onReviewRetry={canReviewRetry ? editing.restore : undefined}
           >
+            <AgentAccessRequests
+              key={`access:${agentId}`}
+              agentId={agentId}
+              owner={viewerId}
+              granted={detail.reach}
+              sandboxStatus={detail.sandbox.status}
+              running={running}
+              eventRevision={conversation.agentCursor ?? conversation.cursor}
+              enabled={!readOnly && viewerId !== undefined}
+            />
             {currentHistory &&
               conversation.toolCalls.map(
                 (tool) =>
