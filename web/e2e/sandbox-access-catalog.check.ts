@@ -15,6 +15,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       : { width: 1440, height: 900 };
     await page.setViewportSize(viewport);
     await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+    await page.addInitScript((theme) => localStorage.setItem('cma:appearance', theme), colorScheme);
     const boundary = new LocalStartup();
     boundary.agent = { ...boundary.agent, reach: baseline };
     boundary.sandbox = { ...boundary.sandbox, status: 'active', nyxid_services: baseline };
@@ -70,7 +71,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     const fixed = access.getByRole('list', { name: 'Services' });
     const save = access.getByRole('button', { name: 'Save scope' });
     await expect(fixed.getByText('CMA model access')).toBeVisible();
-    await expect(fixed.getByText('Ornn', { exact: true })).toBeVisible();
+    await expect(fixed.getByRole('listitem').filter({ hasText: 'Ornn' })).toContainText('Required');
     await expect(access.getByRole('checkbox')).toHaveCount(0);
 
     const captures = process.env.CMA_PICKER_CAPTURES;
@@ -93,7 +94,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await search.fill('Library sync');
     await expect(access.getByText('No services match your search.', { exact: true })).toBeVisible();
     await expect(select).toHaveCount(0);
-    await expect(fixed.getByText('Ornn', { exact: true })).toBeVisible();
+    await expect(fixed.getByRole('listitem').filter({ hasText: 'Ornn' })).toContainText('Required');
     await capture('p1-no-match');
 
     await search.fill('Lean4Human');
