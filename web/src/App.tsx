@@ -12,6 +12,12 @@ import { lazyRoute } from './routing/lazyRoute';
 import { RouteBoundary, RouteLoading } from './routing/RouteBoundary';
 import { RouteNavigation } from './routing/RouteNavigation';
 import { isBotRoute, routePath, useAppRouter } from './routing/routes';
+import {
+  observeTaskPrefillIdentity,
+  taskPrefillPending,
+  taskPrefillSignInTarget,
+  TaskPrefillReady,
+} from './routing/taskPrefill';
 import './styles/tokens.css';
 import './styles/design-platform.css';
 import './styles/effects-typography.css';
@@ -53,7 +59,10 @@ const QueryDevtools =
 
 export function App() {
   const browserRouter = useAppRouter();
-  const { state: identity } = useAuth();
+  const { state: identity, explicitlySignedOut } = useAuth();
+  useLayoutEffect(() => {
+    observeTaskPrefillIdentity(identity, explicitlySignedOut);
+  }, [identity, explicitlySignedOut]);
   const identityScope =
     identity.status === 'authenticated'
       ? JSON.stringify([
@@ -122,6 +131,9 @@ function AppContent({
     identity.status === 'authenticated' && legalTerms && client.legalConsent
       ? JSON.stringify([identity.user.id, legalTerms.version])
       : undefined;
+  const [prefillConsent, setPrefillConsent] = useState<string>();
+  const prefillWaitingForConsent =
+    taskPrefillPending() && consentScope !== undefined && prefillConsent !== consentScope;
   const [resolvedDocuments, setResolvedDocuments] = useState<{
     scope: string | undefined;
     terms: LegalTerms | undefined;
@@ -158,6 +170,9 @@ function AppContent({
         }}
       >
         {consentContent}
+        {prefillWaitingForConsent && (
+          <PrefillConsentReceipt scope={consentScope} onReady={setPrefillConsent} />
+        )}
       </LegalConsentDialog>
     ) : (
       consentContent
@@ -287,7 +302,22 @@ function AppContent({
       ) : null}
     </div>
   );
-  return <ConsentDocuments value={consentDocuments}>{shell}</ConsentDocuments>;
+  return (
+    <ConsentDocuments value={consentDocuments}>
+      <TaskPrefillReady value={!prefillWaitingForConsent}>{shell}</TaskPrefillReady>
+    </ConsentDocuments>
+  );
+}
+
+function PrefillConsentReceipt({
+  scope,
+  onReady,
+}: {
+  readonly scope: string;
+  readonly onReady: (scope: string) => void;
+}) {
+  useLayoutEffect(() => onReady(scope), [onReady, scope]);
+  return null;
 }
 function HomeLanding() {
   const { state, signIn } = useAuth();
@@ -356,7 +386,7 @@ function AgentApp({
       <RouteBoundary route={router.route} observeArrival={visible}>
         <SignInLanding
           legalTerms={state.legalTerms}
-          onSignIn={() => signIn(window.location.pathname)}
+          onSignIn={() => signIn(taskPrefillSignInTarget() ?? window.location.pathname)}
         />
       </RouteBoundary>
     );
