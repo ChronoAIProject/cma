@@ -48,18 +48,19 @@ for (const resource of ['sandbox', 'workspace'] as const) {
     await expect(page.locator('main h1')).toHaveText(fixture[resource].name);
     unavailable = true;
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await expect.poll(() => refusals, { timeout: 10_000 }).toBeGreaterThan(0);
+    await expect.poll(() => refusals, { timeout: 30_000 }).toBeGreaterThan(0);
     expect(fixture.writes).toEqual([]);
-    const recheck = page.getByRole('button', {
-      name: resource === 'sandbox' ? 'Retry environment check' : 'Check Workspace access',
+    const reconnecting = page.getByText('Progress could not be refreshed. Reconnecting.', {
+      exact: true,
     });
-    await expect(recheck).toBeVisible();
+    await expect(reconnecting).toBeVisible();
+    await expect(page.locator('main h1')).toHaveText(fixture[resource].name);
     const recoveredName = `Freshly verified ${resource}`;
     if (resource === 'sandbox') fixture.sandbox = { ...fixture.sandbox, name: recoveredName };
     else fixture.workspace = { ...fixture.workspace, name: recoveredName };
     unavailable = false;
-    await recheck.click();
-    await expect(page.locator('main h1')).toHaveText(recoveredName, { timeout: 10_000 });
+    await expect(page.locator('main h1')).toHaveText(recoveredName, { timeout: 35_000 });
+    await expect(reconnecting).toHaveCount(0);
     expect(fixture.writes).toEqual([]);
     expect(fixture.errors).toEqual([]);
     expect(fixture.unexpected).toEqual([]);
@@ -130,6 +131,17 @@ for (const action of ['send', 'cancel'] as const) {
           ).toBeVisible();
           expect(fixture.writes.length).toBe(faultPosts);
           faultActive = false;
+          if (action === 'send') {
+            await expect(page.locator('.message--user')).toContainText(
+              phase === 'confirmation' ? 'Awaiting confirmation' : 'Not sent',
+            );
+            // The account adapter applies a three-second minimum even for Retry-After: 1.
+            const retryAt = failedAt + 3200;
+            await expect.poll(() => performance.now()).toBeGreaterThanOrEqual(retryAt);
+            expect(fixture.writes).toHaveLength(faultPosts);
+            expect(fixture.effects.size).toBe(faultPosts);
+            expect(fixture.receiptReads).toHaveLength(0);
+          }
           if (phase === 'confirmation') {
             const recover = page.getByRole('button', { name: 'Recover pending request' });
             await expect(recover).toBeEnabled();

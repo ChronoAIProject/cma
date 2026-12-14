@@ -60,6 +60,7 @@ for (const theme of ['light', 'dark']) {
               json: {
                 path: target,
                 size_bytes: bytes.length,
+                deleted: null,
                 sha256: createHash('sha256').update(bytes).digest('hex'),
               },
             });

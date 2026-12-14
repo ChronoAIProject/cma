@@ -1,4 +1,5 @@
 import { expect, test as historyTest, type Locator, type Page } from '@playwright/test';
+import { holdInventoryRetry } from './agent-inventory-retry.fixture';
 import { LocalStartup, localTime } from './agent-startup-fixtures';
 import { documentId, LocalDocuments } from './documents.fixture';
 import { expectFocusAndNextTab } from './helpers/ui-contracts';
@@ -135,26 +136,29 @@ test('LOCAL Agents inventory retry recovers to Refresh while reading', async ({
 }) => {
   const fixture = new LocalStartup();
   await fixture.route(page, baseURL!);
-  const retry = hold();
-  let reads = 0;
-  await page.route('**/api/v1/agents/provenance**', async (route) => {
-    const attempt = ++reads;
-    if (attempt === 2) await retry.wait;
-    if (attempt < 3) return route.fulfill({ status: 503, json: { code: 'unavailable' } });
-    return route.fulfill({ json: { items: [] } });
-  });
+  const retry = await holdInventoryRetry(page);
   await page.goto('/agents');
   const inventory = page.getByRole('region', { name: 'Agents', exact: true });
   const refresh = inventory.getByRole('button', { name: 'Refresh', exact: true });
   const scope = inventory.getByRole('button', { name: 'Resource scope', exact: true });
+  await retry.expectStarted(1);
+  await retry.expectCompleted(1);
   await inventory.getByRole('button', { name: 'Try again', exact: true }).press('Enter');
+  await retry.expectStarted(2);
+  await retry.expectCompleted(1);
   await expect(inventory.getByRole('status', { name: 'Loading Agents' })).toBeVisible();
   await expectFocusAndNextTab(page, refresh, scope);
   retry.release();
+  await retry.expectCompleted(2);
   const tryAgain = inventory.getByRole('button', { name: 'Try again', exact: true });
-  await expect(tryAgain).toBeVisible();
   await expect(scope).toBeFocused();
-  await tryAgain.press('Enter');
+  await expect(tryAgain).toBeEnabled();
+  await retry.expectStarted(2);
+  await tryAgain.focus();
+  await expect(tryAgain).toBeFocused();
+  await page.keyboard.press('Enter');
+  await retry.expectStarted(3);
+  await retry.expectCompleted(3);
   await expect(
     inventory.getByText('No Agents match this scope and these filters.', { exact: true }),
   ).toBeVisible();

@@ -111,7 +111,7 @@ export class LocalDocuments {
           };
           this.comments.push(comment);
           this.document.revision++;
-          return reply({ document: this.document, comment });
+          return reply({ document: this.document, comment }, 201);
         }
         return reply({ items: this.comments, next: null });
       }
