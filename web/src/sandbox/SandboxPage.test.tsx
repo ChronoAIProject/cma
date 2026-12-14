@@ -204,7 +204,7 @@ it('keeps loaded content on a failed refresh but holds stale Pause eligibility u
   const readSandbox = vi
     .fn()
     .mockResolvedValueOnce(sandboxFixture())
-    .mockRejectedValueOnce(new Error('temporarily unavailable'))
+    .mockRejectedValueOnce(new TypeError('temporarily unavailable'))
     .mockResolvedValue(sandboxFixture());
   lifecyclePage(readSandbox);
   await act(async () => {});

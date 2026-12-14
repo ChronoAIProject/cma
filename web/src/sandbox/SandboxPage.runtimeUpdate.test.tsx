@@ -91,7 +91,7 @@ it('does not expose runtime update controls to a viewer who is not the owner', a
     />,
   );
   await act(async () => {});
-  fireEvent.click(screen.getByRole('tab', { name: 'Machine' }));
+  expect(screen.getByRole('heading', { name: 'Sandbox unavailable' })).toBeVisible();
   expect(screen.queryByRole('region', { name: 'Runtime' })).not.toBeInTheDocument();
   expect(updateSandboxRuntime).not.toHaveBeenCalled();
 });
@@ -351,7 +351,7 @@ it('removes the healthy runtime claim after a read fails and retains diagnostic 
   const readSandbox = vi
     .fn()
     .mockResolvedValueOnce({ ...sandboxFixture(), owner: 'owner', runtimeUpdate: currentRuntime })
-    .mockRejectedValue(new Error('Read unavailable'));
+    .mockRejectedValue(new ApiError(503, 'Read unavailable'));
   render(ownerPage(agentClient({ readSandbox })));
   await act(async () => {});
   fireEvent.click(screen.getByRole('tab', { name: 'Machine' }));

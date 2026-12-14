@@ -146,7 +146,7 @@ for (const surface of ['Sandbox', 'Workspace'] as const) {
     const f = fixture(surface);
     render(f.draw());
     await tick();
-    f.readSandbox.mockRejectedValueOnce(new Error('Temporarily unavailable'));
+    f.readSandbox.mockRejectedValueOnce(new TypeError('Temporarily unavailable'));
     await tick(2000);
     expect(screen.getByRole('heading', { level: 1, name: f.name })).toBeVisible();
     expect(screen.getByRole('alert')).toHaveTextContent('Reconnecting');

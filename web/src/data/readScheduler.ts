@@ -1,21 +1,11 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
-import { focusManager, QueryObserver, type QueryState } from '@tanstack/react-query';
-import { ApiError, TransportError, raceWithAbortSignal } from '@cma/client';
+import { QueryObserver } from '@tanstack/react-query';
+import { ApiError, raceWithAbortSignal } from '@cma/client';
+import { expired, readOptions, ready } from './readOptions';
 import { useResourceAuthority, useResourceQueryClient } from './resourceQuery';
-import {
-  queryReadRuntime,
-  readAuthority,
-  retainReadRuntime,
-  type ReadRuntime,
-} from './readRuntime';
-import { scheduledReadKey, type ReadIdentity } from './readIdentity';
-import {
-  readDelayUntil,
-  readInterval,
-  readIsDenied,
-  readStaleTime,
-  type ReadClass,
-} from './readPolicy';
+import { queryReadRuntime, retainReadRuntime, type ReadRuntime } from './readRuntime';
+import type { ReadIdentity } from './readIdentity';
+import { readDelayUntil, readInterval, type ReadClass } from './readPolicy';
 
 export type { ReadClass } from './readPolicy';
 export type { ReadIdentity } from './readIdentity';
@@ -50,6 +40,7 @@ export type ReadObservation<T> =
       readonly message?: string;
       readonly retryAt?: number;
       readonly transient: boolean;
+      readonly superseded?: true;
       readonly retained?: ReadResult<T>;
     };
 
@@ -141,138 +132,7 @@ export function watchRecovery<T = never>(
   );
 }
 
-interface Sample<T> {
-  readonly result: ReadResult<T>;
-  readonly unchanged: number;
-  readonly activity: ReadDescriptor<T>['activity'];
-}
-
-function ready<T>(sample: Sample<T>, refreshing = false): ReadObservation<T> {
-  return { kind: 'ready', result: sample.result, refreshing };
-}
-
-const expired = <T>(result: ReadResult<T>) => (result.validUntil ?? Infinity) <= Date.now();
 const retryRefusalsByQuery = new WeakMap<object, ApiError>();
-
-function describeError<T>(
-  state: QueryState<Sample<T>, Error> | undefined,
-  resourceClass: ReadClass,
-): Extract<ReadObservation<T>, { kind: 'error' }> | undefined {
-  const error = state?.error;
-  if (!error) return;
-  const previous = state.data?.result;
-  const httpStatus = error instanceof ApiError ? error.status : undefined;
-  const transient =
-    ((resourceClass === 'accessRequests' || resourceClass === 'lifecycle') &&
-      httpStatus === undefined) ||
-    error instanceof TransportError ||
-    error instanceof TypeError ||
-    (error instanceof ApiError && error.isRetryable);
-  return {
-    kind: 'error',
-    httpStatus,
-    message: error.message,
-    transient,
-    retryAt:
-      error instanceof ApiError && error.retryAfterMs
-        ? state.errorUpdatedAt + error.retryAfterMs
-        : undefined,
-    retained: transient && previous && !expired(previous) ? previous : undefined,
-  };
-}
-
-function readOptions<T>(
-  runtime: ReadRuntime,
-  descriptor: ReadDescriptor<T>,
-  recheck: () => ApiError | undefined,
-) {
-  const queryClient = runtime.queryClient;
-  const queryKey = scheduledReadKey(descriptor.identity);
-  const authority = readAuthority(runtime, descriptor.identity);
-  const admitted = () =>
-    descriptor.enabled && authority.canRead() && focusManager.isFocused() && !document.hidden;
-  const state = () => queryClient.getQueryState<Sample<T>, Error>(queryKey);
-  const failure = () => describeError(state(), descriptor.resourceClass);
-  const recovery = () => state()?.data?.result.recovery;
-  const floor = () => {
-    const plan = recovery();
-    const retryAt = plan?.kind === 'pending' ? plan.retryAt : undefined;
-    return Math.max(descriptor.notBefore ?? 0, retryAt ?? 0, failure()?.retryAt ?? 0);
-  };
-  const denied = () => {
-    const error = state()?.error;
-    return error instanceof ApiError && readIsDenied(error.status) ? error : undefined;
-  };
-  const settled = () => recovery()?.kind === 'settled';
-  const permitted = () =>
-    admitted() && (recheck() || !denied()) && !settled() && floor() <= Date.now();
-  // The semantic identity already contains the authority epoch; its signal is a lifetime, not a cache dimension.
-  // eslint-disable-next-line @tanstack/query/exhaustive-deps
-  const options = {
-    queryKey,
-    queryFn: async ({ signal }: { signal: AbortSignal }): Promise<Sample<T>> => {
-      const lifetime = authority.signal ? AbortSignal.any([signal, authority.signal]) : signal;
-      const previous = state()?.data;
-      const result = await raceWithAbortSignal(lifetime, () => {
-        if (!permitted()) throw new DOMException('Read unavailable', 'AbortError');
-        return descriptor.read(
-          lifetime,
-          (value) => {
-            if (!lifetime.aborted && admitted()) {
-              queryClient.setQueryData<Sample<T>>(queryKey, {
-                result: { value },
-                unchanged: 0,
-                activity: descriptor.activity,
-              });
-            }
-          },
-          previous?.result,
-          recheck(),
-        );
-      });
-      lifetime.throwIfAborted();
-      if (!admitted() || expired(result)) throw new DOMException('Read unavailable', 'AbortError');
-      const unchanged =
-        descriptor.resourceClass !== 'conversation' &&
-        previous?.activity === descriptor.activity &&
-        previous.result.activity === result.activity &&
-        JSON.stringify(previous.result.value) === JSON.stringify(result.value)
-          ? previous.unchanged + 1
-          : 0;
-      return { result, unchanged, activity: descriptor.activity };
-    },
-    enabled: permitted,
-    initialData: descriptor.initial && {
-      result: descriptor.initial,
-      unchanged: 0,
-      activity: descriptor.activity,
-    },
-    retry: false as const,
-    structuralSharing: descriptor.resourceClass !== 'conversation',
-    retryOnMount: permitted(),
-    staleTime: readStaleTime(descriptor.resourceClass),
-    refetchOnWindowFocus: () =>
-      permitted() &&
-      recovery() === undefined &&
-      (descriptor.resourceClass === 'authority' ||
-      (state()?.data?.result.activity ?? descriptor.activity) !== 'idle'
-        ? ('always' as const)
-        : true),
-    refetchOnReconnect: () => !authority.bootstrap && permitted(),
-    refetchOnMount: permitted,
-    refetchIntervalInBackground: false as const,
-    refetchInterval: () => {
-      if (!admitted()) return false;
-      const current = state();
-      if (!permitted() && floor() > Date.now() && !denied() && !settled())
-        return readDelayUntil(floor());
-      const sample = current?.data;
-      const observation = failure() ?? (sample && ready(sample));
-      return readInterval(descriptor, observation, sample?.unchanged ?? 0);
-    },
-  };
-  return { options, authority, admitted, permitted, denied, settled, floor, recovery, failure };
-}
 
 export function watchRead<T>(
   runtime: ReadRuntime,
@@ -282,7 +142,7 @@ export function watchRead<T>(
   let rechecking: ApiError | undefined;
   const { options, authority, admitted, permitted, denied, settled, floor, recovery, failure } =
     readOptions(runtime, descriptor, () => rechecking);
-  const observer = new QueryObserver<Sample<T>, Error>(runtime.queryClient, options);
+  const observer = new QueryObserver(runtime.queryClient, options);
   const snapshot = (): ReadObservation<T> => {
     if (!descriptor.enabled || !authority.canRead()) return { kind: 'pending' };
     const current = observer.getCurrentResult();
@@ -352,7 +212,7 @@ export function watchRead<T>(
     fetching = started;
     const current = snapshot();
     listener(current);
-    if (current.kind === 'error' && readIsDenied(current.httpStatus)) pending = undefined;
+    if (current.kind === 'error' && denied()) pending = undefined;
     if (pending === undefined && admitted() && floor() > Date.now() && !denied())
       pending = 'foreground';
     if (pending !== undefined && !started) {
@@ -471,7 +331,7 @@ export async function readOnce<T>(
   if (recheck) refusal = deniedRead;
   if (!permitted()) throw new DOMException('Read unavailable', 'AbortError');
   const queryClient = runtime.queryClient;
-  const observer = new QueryObserver<Sample<T>, Error>(queryClient, { ...options, enabled: false });
+  const observer = new QueryObserver(queryClient, { ...options, enabled: false });
   const query = observer.getCurrentQuery();
   const { fetchStatus, dataUpdatedAt } = query.state;
   const staleTime = fetchStatus === 'idle' && dataUpdatedAt > freshAfter ? options.staleTime : 0;

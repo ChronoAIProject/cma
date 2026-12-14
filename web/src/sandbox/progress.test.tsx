@@ -118,7 +118,7 @@ it('polls incremental Sandbox events, preserves progress on read failure, and sl
   const readSandbox = vi
     .fn()
     .mockResolvedValueOnce({ ...sandboxFixture('provisioning'), workspaces: [] })
-    .mockRejectedValueOnce(new Error('offline'))
+    .mockRejectedValueOnce(new TypeError('offline'))
     .mockResolvedValue({ ...sandboxFixture(), workspaces: [] });
   const readSandboxEvents = vi.fn(async (_id, options) =>
     options.cursor === 0 ? [event(1, { type: 'created' })] : [],

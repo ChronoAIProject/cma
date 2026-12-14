@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ApiError } from '@cma/client';
+import { ApiError, ProtocolError, TimeoutError, TransportError } from '@cma/client';
 import { observedAccess } from '../auth/accessPolicy';
 import { useAuthorizedQuery, type AuthorizedIdentity } from './useAuthorizedQuery';
 
@@ -13,6 +13,54 @@ afterEach(() => {
 
 const identity = { userId: 'fixture-a', authEpoch: 0 };
 const key = ['resource'];
+
+it.each([
+  ...[429, 500, 502, 503, 504].map((status) => new ApiError(status, 'upstream detail')),
+  new TypeError('upstream detail'),
+  new TransportError('upstream detail'),
+  new TimeoutError(10),
+])('retains a temporary failure only until the original display deadline (%s)', async (failure) => {
+  vi.useFakeTimers();
+  const deadline = Date.now() + 10_000;
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce({ value: 'previous', revalidateAt: new Date(deadline).toISOString() })
+    .mockRejectedValue(failure);
+  const hook = renderHook(() => useAuthorizedQuery({ identity, key, read, retainStale: true }), {
+    wrapper: provider(new QueryClient()),
+  });
+  await act(async () => {});
+  await act(async () => hook.result.current.refresh('event'));
+  expect(hook.result.current.state).toMatchObject({
+    status: 'ready',
+    value: 'previous',
+    stale: true,
+    retainedUntil: deadline,
+  });
+  expect(observedAccess(hook.result.current.state)).toMatchObject({ canRead: true, canAct: false });
+  expect(JSON.stringify(hook.result.current.state)).not.toContain('upstream detail');
+  await act(() => vi.advanceTimersByTimeAsync(10_000));
+  expect(hook.result.current.state.status).toBe('error');
+});
+
+it.each([
+  ...[401, 403, 404, 408, 410].map((status) => new ApiError(status, 'definitive')),
+  new ProtocolError('wire mismatch'),
+  new Error('owner mismatch'),
+])('withdraws a previous display on a definitive failure (%s)', async (failure) => {
+  const read = vi.fn().mockResolvedValueOnce({ value: 'previous' }).mockRejectedValue(failure);
+  const hook = renderHook(() => useAuthorizedQuery({ identity, key, read, retainStale: true }), {
+    wrapper: provider(new QueryClient()),
+  });
+  await act(async () => {});
+  expect(hook.result.current.state.status).toBe('ready');
+  await act(async () => hook.result.current.refresh('event'));
+  expect(hook.result.current.state.status).toBe('error');
+  expect(observedAccess(hook.result.current.state)).toMatchObject({
+    canRead: false,
+    canAct: false,
+  });
+});
 
 it.each([false, true])(
   'keeps a confirmed refusal after a transient failure on explicit retry (cached: %s)',

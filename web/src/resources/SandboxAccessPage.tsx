@@ -1,6 +1,13 @@
 import { ResourceAccessDetails } from './ResourceAccessSummary';
 import { SkeletonRows } from '../ui/Skeleton';
-import { useEffect, useMemo, useState, type ComponentProps, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  type ComponentProps,
+  type ReactNode,
+} from 'react';
 import { useOwnerViews } from './retainedOwnerViews';
 import type { ResourceViewsClient } from './client';
 import { routePath, type AppRoute } from '../routing/routes';
@@ -36,34 +43,19 @@ export function SandboxAccessPage({
 }) {
   const views = useOwnerViews();
   const signIn = useSignIn();
-  const retained =
-    views !== undefined && views.client.resourceViews === client
-      ? views.sandboxes.get(id)
-      : undefined;
   const scope = useMemo(() => ({ client, id, views }), [client, id, views]);
-  const [knownPersonal, setKnownPersonal] = useState<typeof scope>();
-  const current = useAccessibleSandbox(
-    client,
-    id,
-    (result) => {
-      if (
-        result.detail.access === 'shared' ||
-        ['retiring', 'retired'].includes(result.detail.status)
-      )
-        views?.forgetSandbox(id);
-      setKnownPersonal(result.detail.access === 'shared' ? undefined : scope);
-    },
-    views,
-  );
+  const current = useAccessibleSandbox(client, id, views);
   const gate = observedAccess(current.state, current.refreshing);
+  const { refresh: scheduleRefresh } = current;
+  const refresh = useCallback(() => scheduleRefresh('event'), [scheduleRefresh]);
   useEffect(() => {
     if (gate.state !== 'error') return;
-    window.addEventListener('online', current.reload);
-    return () => window.removeEventListener('online', current.reload);
-  }, [gate.state, current.reload]);
-  useEffect(() => {
-    if (current.state.status === 'error') views?.forgetSandbox(id);
-  }, [current.state, views, id]);
+    window.addEventListener('online', refresh);
+    return () => window.removeEventListener('online', refresh);
+  }, [gate.state, refresh]);
+  useLayoutEffect(() => {
+    if (current.forgetPersonal) views?.forgetSandbox(id);
+  }, [current.forgetPersonal, views, id]);
   const shared =
     current.state.status === 'ready' && current.state.value.detail.access === 'shared'
       ? current.state.value
@@ -77,20 +69,16 @@ export function SandboxAccessPage({
           access: shared.access,
         }
       : undefined,
-    current.reload,
+    refresh,
     commandScope ?? scope,
   );
-  const showPersonal =
-    client === undefined ||
-    (knownPersonal === scope && current.state.status !== 'error') ||
-    (retained !== undefined && current.state.status === 'loading');
+  const showPersonal = client === undefined || current.personal !== 'withdrawn';
   useDocumentTitle(shared?.detail.name, showPersonal ? 'inherit' : 'task');
-  if (knownPersonal !== undefined && current.state.status === 'error') setKnownPersonal(undefined);
   if (showPersonal)
     return typeof personal === 'function'
-      ? personal(client !== undefined && !gate.canAct)
+      ? personal(client !== undefined && current.personal !== 'fresh')
       : personal;
-  if (current.state.status !== 'ready') {
+  if (current.state.status !== 'ready' || !shared) {
     const pending = gate.state === 'checking' || current.retrying;
     const needsSignIn = gate.state === 'sign_in_required' && signIn !== undefined;
     const message = needsSignIn
@@ -171,7 +159,7 @@ export function SandboxAccessPage({
                 sandboxId={id}
                 name={workspace.name}
                 onNavigate={onNavigate}
-                onAccessChanged={current.reload}
+                onAccessChanged={refresh}
               />
             ))}
           </ul>

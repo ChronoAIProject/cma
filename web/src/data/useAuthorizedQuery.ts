@@ -2,11 +2,17 @@ import { hashKey, useQueryClient, type QueryClient } from '@tanstack/react-query
 import { useCallback } from 'react';
 import { ApiError } from '@cma/client';
 import type { AuthorizedRead, AuthorizedValue } from './authorizedTypes';
-import { observeAuthority, useReadLease, type Observation } from './authorizedObservation';
+import {
+  observeAuthority,
+  projectAuthorizedRead,
+  useReadLease,
+  type Observation,
+} from './authorizedObservation';
 import { retryFloor } from './authorizedRetry';
 import { useQuerySession } from './queryIdentity';
 import { queryReadRuntime } from './readRuntime';
 import { scheduledReadKey } from './readIdentity';
+import { readIsDenied } from './readPolicy';
 import {
   useScheduledRead,
   type ReadClass,
@@ -105,7 +111,7 @@ export function useAuthorizedQuery<Value>(
         active.throwIfAborted();
         if (value.kind === 'failure') {
           const status = value.error.httpStatus;
-          if (status === 401 || status === 403 || status === 404)
+          if (status !== undefined && (readIsDenied(status) || status === 410))
             throw new AuthorizationRefusal(status, value.error);
           if (
             (value.error.transient || (status !== undefined && status >= 500)) &&
@@ -124,12 +130,12 @@ export function useAuthorizedQuery<Value>(
   const rechecking = active.kind === 'pending' ? active.rechecking : undefined;
   const refusal = active.kind === 'error' ? query?.state.error : rechecking;
   const retained = observation?.kind === 'failure' ? observation.retained : observation;
-  useReadLease(retained?.deadline);
+  const leaseLive = useReadLease(retained?.deadline);
   const fetching = active.kind === 'ready' && active.refreshing;
   const state =
     refusal instanceof AuthorizationRefusal
       ? refusal.projection
-      : project(observation, retainStale, fetching);
+      : projectAuthorizedRead(observation, retainStale, fetching);
   const refresh = useCallback(
     (reason: RefreshReason) => {
       if (!enabled || (retryFloor(client, retryScope)?.retryAt ?? 0) > Date.now()) return;
@@ -145,32 +151,16 @@ export function useAuthorizedQuery<Value>(
   }, [enabled, query, reload, session.signal]);
   const refreshing = state.status === 'ready' && fetching;
   const retrying = state.status === 'error' && (fetching || rechecking !== undefined);
-  return { state, reload, withdrawAndReload, refresh, refreshing, retrying };
-}
-
-function project<Value>(
-  observation: Observation<Value> | undefined,
-  retainStale: boolean | undefined,
-  refreshing: boolean,
-): AuthorizedRead<Value> {
-  if (!observation) return { status: 'loading' };
-  if (observation.kind === 'authorized')
-    return observation.deadline > Date.now()
-      ? {
-          status: 'ready',
-          value: observation.value,
-          ...(retainStale && refreshing ? { stale: true } : {}),
-        }
-      : { status: 'loading' };
-  const { error, retained } = observation;
-  return retainStale && retained && retained.deadline > Date.now()
-    ? {
-        status: 'ready',
-        value: retained.value,
-        stale: true,
-        refreshError: error.message,
-        retainedUntil: retained.deadline,
-        retryAt: error.retryAt,
-      }
-    : error;
+  const leaseUntil = state.status === 'ready' ? retained?.deadline : undefined;
+  const leaseExpired = retained !== undefined && !leaseLive;
+  return {
+    state,
+    reload,
+    withdrawAndReload,
+    refresh,
+    refreshing,
+    retrying,
+    leaseUntil,
+    leaseExpired,
+  };
 }

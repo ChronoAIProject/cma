@@ -1,7 +1,7 @@
 import {
   createRequestCancellation,
   ApiError,
-  TransportError,
+  TimeoutError,
   raceWithAbortSignal,
 } from '@cma/client';
 import type { QueryClient } from '@tanstack/react-query';
@@ -10,6 +10,7 @@ import { clearObservedRetryFloor, rememberRetryFloor, retryFloor } from './autho
 import { readRetryDelay } from '../agent/transport/readRetry';
 import type { AuthorizedRead, AuthorizedValue } from './authorizedTypes';
 import { readableError } from '../vocabulary/errors';
+import { classifyReadFailure } from './readFailure';
 
 const TIMEOUT = 'Current resource access could not be checked. Try again.';
 
@@ -49,6 +50,39 @@ export type Observation<Value> =
       readonly retained?: Lease<Value>;
     };
 
+export function retainedRead<Value>(
+  value: Value | undefined,
+  deadline: number | undefined,
+  error?: ReadError<Value>,
+): Extract<AuthorizedRead<Value>, { status: 'ready' }> | undefined {
+  if (value === undefined || deadline === undefined || deadline <= Date.now()) return;
+  if (error && !error.transient) return;
+  return {
+    status: 'ready',
+    value,
+    stale: true,
+    retainedUntil: deadline,
+    ...(error && { refreshError: TIMEOUT, retryAt: error.retryAt }),
+  };
+}
+
+export function projectAuthorizedRead<Value>(
+  observation: Observation<Value> | undefined,
+  retainStale: boolean | undefined,
+  refreshing: boolean,
+): AuthorizedRead<Value> {
+  if (!observation) return { status: 'loading' };
+  if (observation.kind === 'authorized') {
+    if (retainStale && refreshing)
+      return retainedRead(observation.value, observation.deadline) ?? { status: 'loading' };
+    return observation.deadline > Date.now()
+      ? { status: 'ready', value: observation.value }
+      : { status: 'loading' };
+  }
+  const { error, retained } = observation;
+  return (retainStale && retainedRead(retained?.value, retained?.deadline, error)) || error;
+}
+
 export async function observeAuthority<Value>({
   read,
   signal,
@@ -84,7 +118,7 @@ export async function observeAuthority<Value>({
 
   const timeout = createRequestCancellation();
   const request = AbortSignal.any([signal, timeout.signal]);
-  const timer = setTimeout(() => timeout.abort(new Error(TIMEOUT)), 15_000);
+  const timer = setTimeout(() => timeout.abort(new TimeoutError(15_000)), 15_000);
   try {
     const result = await raceWithAbortSignal(request, () => read(request));
     request.throwIfAborted();
@@ -106,11 +140,7 @@ export async function observeAuthority<Value>({
   } catch (error) {
     signal.throwIfAborted();
     const apiError = error instanceof ApiError ? error : undefined;
-    const transient =
-      timeout.signal.aborted ||
-      apiError?.isRetryable ||
-      error instanceof TransportError ||
-      error instanceof TypeError;
+    const transient = classifyReadFailure(error) === 'temporary';
     const limited =
       apiError && (apiError.status === 429 || retryWhen?.(apiError)) ? apiError : undefined;
     const failures = limited

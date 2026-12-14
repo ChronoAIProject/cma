@@ -277,7 +277,7 @@ it('keeps content through a transient failure and gives way only to a refusal', 
   const readWorkspace = vi
     .fn()
     .mockResolvedValueOnce(workspaceFixture())
-    .mockRejectedValueOnce(new Error('offline'))
+    .mockRejectedValueOnce(new TypeError('offline'))
     .mockRejectedValueOnce(new ApiError(404, 'Workspace not found'));
   const client = agentClient({ readWorkspace });
   const draw = (revision: number) => (

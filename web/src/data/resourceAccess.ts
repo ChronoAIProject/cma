@@ -5,10 +5,14 @@ import { loadSharing, type ShareTarget } from '../resources/sharing';
 import type { CmaWebClient } from '../api/client';
 import type { SandboxDetail } from '../api/types';
 import { detailReadSource } from '../api/detailReads';
+import { useCmaClient } from '../api/context';
+import { ReadRevisionBehind } from './readFailure';
 import { sandboxRefreshDelay } from '../sandbox/lifecycle';
 import { sandboxHasParkedRuntimeUpdate } from '../sandbox/parkedRuntimeUpdate';
 import type { ReadDescriptor } from './readScheduler';
-import { resourceScopeId, useResourceQuery } from './resourceQuery';
+import { resourceScopeId, useResourceAuthority, useResourceQuery } from './resourceQuery';
+import { retainedRead } from './authorizedObservation';
+import type { OwnerViews } from '../resources/retainedOwnerViews';
 
 type Kind = Parameters<ResourceViewsClient['resourceAccess']['effective']>[0];
 
@@ -30,8 +34,10 @@ export function useEffectiveResourceAccess(
   kind: Kind | undefined,
   id: string | undefined,
   enabled = true,
+  retainStale = false,
 ) {
   return useResourceQuery(client, {
+    retainStale,
     key: ['effective-access', kind ?? null, id ?? null],
     read:
       client && kind && id !== undefined && enabled
@@ -110,22 +116,67 @@ export function useWorkspaceHierarchy(
 export function useAccessibleSandbox(
   client: ResourceViewsClient | undefined,
   id: string,
-  observed: (value: Awaited<ReturnType<typeof loadSandbox>>['value']) => void,
-  views: object | undefined,
+  views: OwnerViews | undefined,
 ) {
-  return useResourceQuery(client, {
+  const authority = useResourceAuthority();
+  const web = useCmaClient();
+  const ownerScope =
+    views !== undefined &&
+    views.client === detailReadSource(web) &&
+    web.resourceViews === client &&
+    views.viewerId === authority.subject &&
+    views.epoch === authority.epoch;
+  const owner = useEffectiveResourceAccess(client, 'sandbox', id, ownerScope, true);
+  const detail = useResourceQuery(client, {
     resourceClass: 'lifecycle',
     key: ['sandbox-detail', id, resourceScopeId(views)],
     retryWhen: (error) => error.status === 503 && error.retryAfterMs !== undefined,
-    read: client
-      ? async (signal) => {
-          const result = await loadSandbox(client, id, signal);
-          signal.throwIfAborted();
-          observed(result.value);
-          return result;
-        }
-      : undefined,
+    read: client ? (signal) => loadSandbox(client, id, signal) : undefined,
   });
+  const proof = owner.state.status === 'ready' ? owner.state.value : undefined;
+  const canViewAsOwner =
+    proof?.owner?.kind === 'person' &&
+    proof.owner.is_current_person &&
+    proof.capabilities.includes('view_details');
+  const snapshot = ownerScope ? views.sandboxes.get(id)?.sandbox : undefined;
+  const matchingSnapshot = snapshot?.id === id && snapshot.owner === authority.subject;
+  const fresh = detail.state.status === 'ready' ? detail.state.value : undefined;
+  const shared = fresh?.detail.access === 'shared';
+  const freshOwner = fresh?.access.owner;
+  const ownerLost =
+    ownerScope &&
+    ((proof !== undefined &&
+      (!proof.capabilities.includes('view_details') ||
+        (proof.owner !== undefined && !canViewAsOwner))) ||
+      (owner.state.status === 'error' && !owner.state.transient));
+  const terminate =
+    !authority.enabled ||
+    ownerLost ||
+    (freshOwner !== undefined && (freshOwner.kind !== 'person' || !freshOwner.is_current_person)) ||
+    (detail.state.status === 'error' && !detail.state.transient);
+  const retained =
+    !terminate && !shared && canViewAsOwner && matchingSnapshot
+      ? retainedRead(
+          snapshot,
+          owner.leaseUntil,
+          detail.state.status === 'error' ? detail.state : undefined,
+        )
+      : undefined;
+  const freshPersonal = fresh && !shared && !terminate;
+  const ownerStale = owner.state.status === 'ready' && owner.state.stale;
+  const personal = freshPersonal
+    ? detail.refreshing || ownerStale
+      ? 'read-only'
+      : 'fresh'
+    : retained
+      ? 'read-only'
+      : 'withdrawn';
+  const forgetPersonal =
+    shared ||
+    terminate ||
+    (fresh !== undefined && ['retiring', 'retired'].includes(fresh.detail.status)) ||
+    (personal === 'withdrawn' && (owner.leaseExpired || owner.state.status === 'error'));
+  return { ...detail, personal, forgetPersonal };
 }
 
 const lifecycleTimeoutMs = 10_000;
@@ -196,8 +247,7 @@ export function sandboxLifecycleRead({
         signal.throwIfAborted();
         if (sandbox.id !== sandboxId)
           throw new ApiError(409, 'Sandbox projection referred to another resource.');
-        if (prior && sandbox.revision < prior.value.revision)
-          throw new Error('Sandbox lifecycle revision moved backwards.');
+        if (prior && sandbox.revision < prior.value.revision) throw new ReadRevisionBehind();
         const expected = Math.max(prior?.expectedRevision ?? 0, receiptRevision?.() ?? 0);
         return {
           value: sandbox,

@@ -139,17 +139,16 @@ export function SandboxPage({
   const publish = useEffectEvent((observation: ReadObservation<SandboxDetail>) => {
     if (observation.kind === 'pending') return;
     if (observation.kind === 'error') {
-      const denied = [401, 403, 404, 410].some((status) => status === observation.httpStatus);
-      if (denied) views?.forgetSandbox(sandboxId);
+      if (!observation.transient && !observation.superseded) views?.forgetSandbox(sandboxId);
       setStored((previous) => {
         const current = previous?.request.pollScope === pollScope ? previous.state : undefined;
         return {
           request,
           pollError: true,
           state:
-            !denied && current?.status === 'ready'
+            (observation.transient || observation.superseded) && current?.status === 'ready'
               ? current
-              : !denied && retained !== undefined
+              : observation.transient && retained !== undefined
                 ? { status: 'ready', ...retained }
                 : { status: 'error' },
         };
@@ -158,6 +157,11 @@ export function SandboxPage({
     }
     if (observation.refreshing || observation.result.observedAt === undefined) return;
     const sandbox = observation.result.value;
+    if (viewerId !== undefined && sandbox.owner !== undefined && sandbox.owner !== viewerId) {
+      views?.forgetSandbox(sandboxId);
+      setStored({ request, state: { status: 'error' }, pollError: true });
+      return;
+    }
     if (accessUncertain && sandbox.owner !== viewerId) return;
     const value = {
       sandbox,
