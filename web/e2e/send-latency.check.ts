@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
-import { LocalAgentV2, binding } from './agent-v2.fixture';
+import { LocalAgentV2, binding, cursor } from './agent-v2.fixture';
 
 const input = 'Local Send scheduling measurement';
 for (const phase of ['dispatch', 'receipt', 'unblocked'] as const) {
@@ -20,6 +20,9 @@ for (const phase of ['dispatch', 'receipt', 'unblocked'] as const) {
       });
       let heldReads = 0;
       let intercept = false;
+      let eventReadsBeforeHold = 0;
+      const eventsPath = '/api/v2/agents/agt_contract/events';
+      const eventReads = () => fixture.reads.filter((path) => path.startsWith(`${eventsPath}?`));
       let released = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
       const marks: Record<string, number> = {};
@@ -38,6 +41,7 @@ for (const phase of ['dispatch', 'receipt', 'unblocked'] as const) {
         await expect(send).toBeEnabled();
         await page.route('**/auth/session', async (route) => {
           if (intercept) {
+            intercept = false;
             heldReads += 1;
             reached();
             await held;
@@ -45,12 +49,13 @@ for (const phase of ['dispatch', 'receipt', 'unblocked'] as const) {
           await route.fallback();
         });
         const holdBackground = async () => {
-          // Signal the transport observer only so application session
-          // verification does not interrupt the in-flight receipt.
+          await expect.poll(() => fixture.streams.size).toBe(1);
+          eventReadsBeforeHold = eventReads().length;
           intercept = true;
-          await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+          fixture.endTails();
           await ready;
-          intercept = false;
+          expect(heldReads).toBe(1);
+          expect(eventReads()).toHaveLength(eventReadsBeforeHold);
         };
         if (phase === 'dispatch') await holdBackground();
         await page.evaluate((text) => {
@@ -114,14 +119,26 @@ for (const phase of ['dispatch', 'receipt', 'unblocked'] as const) {
         await expect(composer).toHaveValue('');
         expect(released).toBe(baseline && phase !== 'unblocked');
         expect(fixture.writes).toHaveLength(1);
-        expect(fixture.writes[0]!.body.input).toBe(input);
+        expect(fixture.writes[0]).toMatchObject({
+          path: '/api/v2/agents/agt_contract/responses',
+          key: expect.any(String),
+        });
+        expect(fixture.writes[0]?.body).toEqual({ input, stream: true });
         await expect(page.getByRole('button', { name: 'Stop response' })).toHaveCount(0);
+        expect(heldReads).toBe(phase === 'unblocked' ? 0 : 1);
+        if (!baseline && phase !== 'unblocked')
+          expect(eventReads()).toHaveLength(eventReadsBeforeHold);
         const dom = await page.evaluate(
           () => Reflect.get(window, 'sendTiming') as Record<string, number>,
         );
         expect(dom.echo).toBeGreaterThanOrEqual(dom.click!);
         expect(dom.accepted).toBeGreaterThanOrEqual(dom.echo!);
         releaseBackground();
+        if (phase !== 'unblocked') {
+          await expect.poll(() => eventReads()).toHaveLength(eventReadsBeforeHold + 1);
+          const next = new URL(eventReads()[eventReadsBeforeHold]!, baseURL);
+          expect(next.searchParams.get('after_cursor')).toBe(cursor(0));
+        }
         fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
         fixture.append({ type: 'message', role: 'user', content: input });
         await expect(delivery).toHaveCount(0);
