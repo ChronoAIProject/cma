@@ -28,7 +28,6 @@
   margin-block-start: var(--history-feedback-height);
 }
 
-/* Keep the reservation until Presence removes the exiting notice. */
 .historyFeedback:empty:has(+ .conversationViewport .emptyStage),
 .historyFeedback:empty + .conversationViewport:has(.emptyStage) {
   --history-feedback-height: 0px;

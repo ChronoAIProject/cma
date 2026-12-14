@@ -214,7 +214,7 @@ it('keeps a speculative navigation selection alive for an active route lease', (
       return new Promise<undefined>(() => undefined);
     },
   );
-  const transport = createTransportPreparation(select, vi.fn());
+  const transport = createTransportPreparation(select, vi.fn(), vi.fn());
   const navigation = transport.prepareNavigation('agt_1', 'alice');
   const route = transport.prepareOpening('agt_1', 'alice');
 
@@ -236,7 +236,7 @@ it('aborts speculative preparation when no route consumes it', () => {
       return new Promise<undefined>(() => undefined);
     },
   );
-  const transport = createTransportPreparation(select, vi.fn());
+  const transport = createTransportPreparation(select, vi.fn(), vi.fn());
   const navigation = transport.prepareNavigation('agt_1', 'alice');
 
   navigation.release();

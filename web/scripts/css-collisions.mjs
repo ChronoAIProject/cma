@@ -1,17 +1,8 @@
 /**
- * No class may be declared in more than one stylesheet.
+ * Detect class names declared in more than one global stylesheet.
  *
- * Every sheet under `src/` is imported globally — there are no CSS modules —
- * so a class declared in two files silently merges and load order decides the
- * winner. An audit found thirteen names in that state. Four changed how a
- * shared component rendered, and one of them was why a picker clipped its own
- * menu: an unrelated selection list called itself `.picker` and handed every
- * `<Picker>` in the product an `overflow-y` it never asked for.
- *
- * The audit was a snapshot. This is what stops it happening again.
- *
- * Deliberate sharing is allowed and named. An entry here is a claim that two
- * sheets are meant to touch one class, and that somebody decided so.
+ * CSS Modules scope their classes to the owning sheet. The remaining global
+ * styles can still collide, so intentional sharing is listed explicitly.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -25,22 +16,19 @@ const ROOT = 'src';
  * as no check at all.
  */
 const SHARED = new Map([
-  [
-    'button',
-    'components.css gives every interactive control one transition; ui/Button.css owns the rest',
-  ],
+  ['button', 'components.css supplies the shared transition for legacy interactive controls'],
   ['pill', 'as .button — the shared transition rule'],
   ['input', 'as .button — the shared transition rule'],
 ]);
 
-/** Every .css file under src/. */
+/** Global stylesheets under src/. */
 function sheets(dir) {
   const found = [];
   for (const entry of readdirSync(dir)) {
     const path = join(dir, entry);
     if (statSync(path).isDirectory()) {
       found.push(...sheets(path));
-    } else if (entry.endsWith('.css')) {
+    } else if (entry.endsWith('.css') && !entry.endsWith('.module.css')) {
       found.push(path);
     }
   }

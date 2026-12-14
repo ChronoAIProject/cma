@@ -68,13 +68,11 @@ export function AgentConnectionSetup({
 export function AgentHistoryRetry({ issue }: { readonly issue?: string }) {
   return (
     <div className={styles.historyFeedback}>
-      <Presence>
-        {issue === undefined ? null : (
-          <p className="agent-surface__history-notice">
-            <AsyncStatus as="span" kind="refresh" message={issue} />
-          </p>
-        )}
-      </Presence>
+      {issue === undefined ? null : (
+        <p className="agent-surface__history-notice">
+          <AsyncStatus as="span" kind="refresh" message={issue} />
+        </p>
+      )}
     </div>
   );
 }
@@ -99,17 +97,19 @@ export function AgentSurfaceIssue({
   readonly onDismiss: () => void;
 }) {
   if (unconfirmed && issue === 'The Agent operation did not complete.') return null;
+  if (historyIncomplete && issue !== undefined)
+    return (
+      <p
+        className={
+          historyLoading ? `sr-only ${styles.historyLoading}` : 'agent-surface__history-notice'
+        }
+      >
+        <AsyncStatus as="span" kind="refresh" message={issue} />
+      </p>
+    );
   return (
     <Presence>
-      {issue === undefined ? null : historyIncomplete ? (
-        <p
-          className={
-            historyLoading ? `sr-only ${styles.historyLoading}` : 'agent-surface__history-notice'
-          }
-        >
-          <AsyncStatus as="span" kind="refresh" message={issue} />
-        </p>
-      ) : (
+      {issue === undefined ? null : (
         <Alert
           tone="error"
           tabIndex={restoreFocus ? -1 : undefined}

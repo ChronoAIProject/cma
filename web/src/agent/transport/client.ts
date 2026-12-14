@@ -158,6 +158,10 @@ export class AgentV2Session {
     this.journal.read();
     const current = await currentUser(signal);
     signal?.throwIfAborted();
+    this.assertOwner(current);
+  }
+
+  assertOwner(current: string | undefined): void {
     this.journal.read();
     if (current !== this.user) {
       this.journal.invalidate();
@@ -384,6 +388,6 @@ export function createAgentTransport(sdk: Cma, options: AgentTransportOptions) {
     open,
     legacySession,
     identityFence: () => guardAgentTransportIdentity(options.storage),
-    ...createTransportPreparation(select, open),
+    ...createTransportPreparation(select, open, gate.check),
   };
 }

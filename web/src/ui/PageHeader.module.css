@@ -13,6 +13,10 @@
   min-width: 0;
 }
 
+:where(.page-header) {
+  --page-header-heading-min-block-size: auto;
+}
+
 .page-header__crumbs ol {
   display: flex;
   flex-wrap: wrap;
@@ -84,6 +88,7 @@
   flex-direction: column;
   gap: 4px;
   min-width: 0;
+  min-block-size: var(--page-header-heading-min-block-size);
 }
 
 .page-header__titleline {
@@ -157,7 +162,7 @@
 }
 
 /* A short fact in the code face, such as a Worktree branch or an id. */
-.page-header [class~='page-header__chip'] {
+.page-header__chip {
   max-width: 100%;
   padding: 0 6px;
   overflow: hidden;

@@ -14,8 +14,8 @@
 }
 
 @media (width <= 48rem) {
-  .header :global(.page-header__heading) {
+  .header {
     /* The owner subtitle wraps below the title and status on narrow screens. */
-    min-block-size: 3.375rem;
+    --page-header-heading-min-block-size: 3.375rem;
   }
 }
