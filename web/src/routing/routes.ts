@@ -7,7 +7,7 @@ export type ProfileKind = 'agent' | 'workspace' | 'sandbox';
 
 export type AppRoute =
   | { readonly kind: 'home' }
-  | { readonly kind: 'agent_manager'; readonly view?: 'sandboxes' }
+  | { readonly kind: 'agent_manager' }
   | { readonly kind: 'artifacts' }
   | { readonly kind: 'document'; readonly documentId: string }
   | { readonly kind: 'event_gateway' }
@@ -180,7 +180,7 @@ export function routePath(route: AppRoute): string {
     case 'home':
       return '/';
     case 'agent_manager':
-      return route.view === 'sandboxes' ? '/agent-manager?view=sandboxes' : '/agent-manager';
+      return '/agent-manager';
     case 'event_gateway':
       return '/event-gateway';
     case 'artifacts':
@@ -249,7 +249,10 @@ export interface AppRouter {
   readonly usageAppearanceNotice?: boolean;
   readonly billingReturn?: boolean;
   readonly closeUsage?: () => void;
-  readonly navigate: (route: AppRoute, options?: { readonly replace?: boolean }) => void;
+  readonly navigate: (
+    route: AppRoute,
+    options?: { readonly replace?: boolean; readonly onCommit?: () => void },
+  ) => void;
 }
 
 interface RouteState {
@@ -263,22 +266,14 @@ const SAFE_USAGE_BACKGROUND: AppRoute = { kind: 'agent_manager' };
 function savedBackground(): AppRoute | undefined {
   const value: unknown = window.history.state?.usageBackground;
   if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//')) return;
-  const url = new URL(value, window.location.origin);
-  const route = parseBrowserRoute(url);
+  const route = parseRoute(new URL(value, window.location.origin).pathname);
   return route.kind === 'usage' || route.kind === 'not_found' ? undefined : route;
-}
-
-function parseBrowserRoute(location: Pick<Location, 'pathname' | 'search' | 'hash'>): AppRoute {
-  const route = parseRoute(location.pathname);
-  if (route.kind === 'agent_manager' && location.search === '?view=sandboxes' && !location.hash)
-    return { kind: 'agent_manager', view: 'sandboxes' };
-  return route;
 }
 
 /** Retired URLs replace their entry; Back never repeats the redirect. */
 function currentRoute(): RouteState {
   const path = window.location.pathname;
-  const parsed = parseBrowserRoute(window.location);
+  const parsed = parseRoute(path);
   const status =
     path === '/agents' ? readInventoryStatus(window.history.state?.inventoryStatus) : undefined;
   const route =
@@ -358,7 +353,7 @@ export function useAppRouter(): AppRouter {
             : null;
       if (current.kind === 'usage' && next.kind === 'usage' && !options?.replace) return;
       const url = editingStatus ? path + window.location.search + window.location.hash : path;
-      controller().navigate(url, historyState, options?.replace);
+      controller().navigate(url, historyState, options?.replace, options?.onCommit);
     },
     [controller],
   );

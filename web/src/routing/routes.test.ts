@@ -85,16 +85,9 @@ describe('application routes', () => {
     },
   );
 
-  it('opens the personal Sandbox list for its exact local view URL', () => {
-    const route = { kind: 'agent_manager', view: 'sandboxes' } satisfies AppRoute;
-    window.history.replaceState(null, '', routePath(route));
+  it('leaves direct Sandbox view query text on the ordinary Agent Manager route', () => {
+    window.history.replaceState(null, '', '/agent-manager?view=sandboxes');
     const { result } = renderHook(() => useAppRouter());
-    expect(result.current.route).toEqual(route);
-
-    act(() => {
-      window.history.replaceState(null, '', routePath(route) + '&view=agents');
-      window.dispatchEvent(new PopStateEvent('popstate'));
-    });
     expect(result.current.route).toEqual({ kind: 'agent_manager' });
   });
 

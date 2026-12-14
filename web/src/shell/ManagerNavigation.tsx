@@ -1,3 +1,4 @@
+import { PersonalSandboxHandoff } from './personalSandboxHandoff';
 import { focusTarget } from '../ui/focus';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { SidebarContext } from './sidebarContext';
@@ -147,12 +148,12 @@ function ViewerNavigation({
   readonly onAgentIntent?: (agentId: string, active: boolean) => void;
   readonly onAction: (action: TreeAction) => void;
 }) {
-  const openSandboxes = route.kind === 'agent_manager' && route.view === 'sandboxes';
-  const [view, setView] = useState<NavigationView>(openSandboxes ? 'sandbox' : 'agent');
+  const takePersonalSandboxHandoff = useContext(PersonalSandboxHandoff);
+  const [view, setView] = useState<NavigationView>('agent');
   const [environmentScope, setEnvironmentScope] = useState('');
   const sidebar = useContext(SidebarContext);
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [environmentsOpened, setEnvironmentsOpened] = useState(openSandboxes);
+  const [environmentsOpened, setEnvironmentsOpened] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const statusButtonRef = useRef<HTMLButtonElement>(null);
   const filterButtonRef = useRef<HTMLButtonElement>(null);
@@ -216,16 +217,21 @@ function ViewerNavigation({
     }
     setView(next);
   }
-  useImperativeHandle(ref, () => ({
-    openEnvironments(options) {
-      const targetScope = options?.scope === 'personal' ? '' : environmentScope;
-      if (targetScope !== environmentScope) setEnvironmentScope(targetScope);
-      selectView('sandbox', targetScope);
-      if (view === 'sandbox' && scope !== targetScope) onScope(targetScope);
-      if (options?.status) filters.select('sandbox', options.status, targetScope);
-      if (options?.sandboxId) onNavigate({ kind: 'sandbox', sandboxId: options.sandboxId });
-    },
-  }));
+  function openEnvironments(
+    options?: Parameters<EnvironmentNavigationHandle['openEnvironments']>[0],
+  ) {
+    const targetScope = options?.scope === 'personal' ? '' : environmentScope;
+    if (targetScope !== environmentScope) setEnvironmentScope(targetScope);
+    selectView('sandbox', targetScope);
+    if (view === 'sandbox' && scope !== targetScope) onScope(targetScope);
+    if (options?.status) filters.select('sandbox', options.status, targetScope);
+    if (options?.sandboxId) onNavigate({ kind: 'sandbox', sandboxId: options.sandboxId });
+  }
+  useImperativeHandle(ref, () => ({ openEnvironments }));
+  useLayoutEffect(() => {
+    if (route.kind === 'agent_manager' && takePersonalSandboxHandoff?.(viewerId, authEpoch))
+      openEnvironments({ scope: 'personal' });
+  });
   useLayoutEffect(() => {
     if (currentAgent === undefined || navigation.status !== 'ready') return;
     const summary = navigation.items

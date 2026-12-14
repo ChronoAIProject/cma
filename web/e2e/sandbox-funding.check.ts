@@ -205,7 +205,30 @@ test('LOCAL an eligible NyxID return opens the personal Sandbox list without res
   expect(fixture.reads.length).toBeGreaterThanOrEqual(2);
   expect(fixture.backend.writes).toEqual([]);
 
-  await usage.getByRole('link', { name: 'Open your Sandboxes' }).click();
-  await expect(page).toHaveURL(/\/agent-manager\?view=sandboxes$/);
+  await usage.getByRole('button', { name: 'Open your Sandboxes' }).click();
+  await expect(page).toHaveURL(/\/agent-manager$/);
+  await expect(page.locator('[data-navigation-mode="sandbox"]')).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(page.getByText(fixture.backend.sandbox.name, { exact: true }).first()).toBeVisible();
   expect(fixture.backend.writes).toEqual([]);
 });
+
+for (const state of ['disabled', 'outage'] as const) {
+  test(
+    'LOCAL ordinary navigation stays in task view when funding is ' + state,
+    async ({ page, baseURL }) => {
+      if (baseURL === undefined) throw new Error('Funding checks need a loopback base URL');
+      const fixture = await standingFixture(page, baseURL);
+      fixture.set(state);
+      await page.goto('/agent-manager?view=sandboxes');
+      await expect.poll(() => fixture.reads.length).toBeGreaterThan(0);
+      await expect(page.locator('[data-navigation-mode="agent"]')).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+      expect(fixture.backend.writes).toEqual([]);
+    },
+  );
+}

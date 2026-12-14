@@ -1,3 +1,5 @@
+import type { SandboxStanding } from '@cma/client';
+import { PersonalSandboxHandoff } from './shell/personalSandboxHandoff';
 import { focusTarget } from './ui/focus';
 import { Console } from './Console';
 import { Operations } from './ConsolePages';
@@ -109,6 +111,35 @@ function AppContent({
           !browserRouter.route.shared &&
           !browserRouter.route.organization)),
   );
+  const pendingSandboxList = useRef<{
+    readonly owner: string;
+    readonly epoch: number;
+    readonly standing: SandboxStanding;
+  }>(undefined);
+  const openPersonalSandboxes = (standing: SandboxStanding) => {
+    if (
+      identity.status !== 'authenticated' ||
+      identity.user.visitor ||
+      !funding.canFollowReturn(standing)
+    )
+      return;
+    const request = { owner: identity.user.id, epoch: authEpoch, standing };
+    navigate(AUTHENTICATED_HOME_ROUTE, {
+      onCommit: () => {
+        pendingSandboxList.current = request;
+      },
+    });
+  };
+  const takePersonalSandboxHandoff = (viewerId: string, epoch: number) => {
+    if (route !== 'agent_manager') return false;
+    const pending = pendingSandboxList.current;
+    pendingSandboxList.current = undefined;
+    return (
+      pending?.owner === viewerId &&
+      pending.epoch === epoch &&
+      funding.canFollowReturn(pending.standing)
+    );
+  };
   const consumeBillingReturn = useCallback(() => {
     navigate({ kind: 'usage' }, { replace: true });
   }, [navigate]);
@@ -125,6 +156,7 @@ function AppContent({
           appearanceNotice={browserRouter.usageAppearanceNotice}
           billingReturn={browserRouter.billingReturn}
           consumeBillingReturn={consumeBillingReturn}
+          openPersonalSandboxes={openPersonalSandboxes}
           onClose={() => browserRouter.closeUsage?.()}
         />
       </RouteBoundary>
@@ -308,7 +340,9 @@ function AppContent({
   );
   return (
     <SandboxFundingContext value={funding}>
-      <ConsentDocuments value={consentDocuments}>{shell}</ConsentDocuments>
+      <PersonalSandboxHandoff value={takePersonalSandboxHandoff}>
+        <ConsentDocuments value={consentDocuments}>{shell}</ConsentDocuments>
+      </PersonalSandboxHandoff>
     </SandboxFundingContext>
   );
 }

@@ -1,14 +1,13 @@
 import { useCallback, useContext, useId, useRef, useState } from 'react';
 import type { SandboxStanding } from '@cma/client';
-import { SandboxFundingContext } from '../data/sandboxStanding';
+import { matchesEligibleStanding, SandboxFundingContext } from '../data/sandboxStanding';
 import { SandboxFundingNotice } from './SandboxFundingNotice';
 import { FundingReturn } from './FundingReturn';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import type { UsageClient } from './client';
 import { Modal } from '../ui/Modal';
 import { focusTarget } from '../ui/focus';
-import { buttonClassName } from '../ui/Button';
-import { routePath } from '../routing/routes';
+import { Button } from '../ui/Button';
 import { MetricsDashboard } from './metrics/MetricsDashboard';
 import { useMeasuredUsage } from '../data/usage';
 import { useUsageSelection } from '../state/usageSelection';
@@ -24,6 +23,7 @@ export function UsageDialog({
   appearanceNotice = false,
   billingReturn = false,
   consumeBillingReturn,
+  openPersonalSandboxes,
 }: {
   readonly client?: UsageClient;
   readonly open: boolean;
@@ -32,6 +32,7 @@ export function UsageDialog({
   readonly appearanceNotice?: boolean;
   readonly billingReturn?: boolean;
   readonly consumeBillingReturn?: () => void;
+  readonly openPersonalSandboxes?: (standing: SandboxStanding) => void;
 }) {
   const funding = useContext(SandboxFundingContext);
   const billingHeading = useRef<HTMLHeadingElement>(null);
@@ -46,15 +47,11 @@ export function UsageDialog({
     },
     [consumeBillingReturn],
   );
-  const currentStanding = funding?.standing;
+  const currentStanding = funding?.hasCurrentLease
+    ? (funding.standing ?? funding.previous)
+    : undefined;
   const returnedEligible =
-    !billingReturn &&
-    returned !== undefined &&
-    returned.funding_state !== 'restricted' &&
-    currentStanding?.funding_state === returned.funding_state &&
-    currentStanding.account_ref === returned.account_ref &&
-    currentStanding.standing_revision === returned.standing_revision &&
-    currentStanding.owner_ref.subject === returned.owner_ref.subject;
+    !billingReturn && returned !== undefined && matchesEligibleStanding(returned, currentStanding);
   const measured = useMeasuredUsage(client?.readMeasuredUsage, open);
   const [selection, onSelection] = useUsageSelection(false, principal.principal);
   return (
@@ -74,16 +71,14 @@ export function UsageDialog({
         />
       )}
       {billingVisible && (
-        <a
-          href={`#${billingHeadingId}`}
+        <Button
+          variant="outline"
+          size="sm"
           data-initial-focus="true"
-          onClick={(event) => {
-            event.preventDefault();
-            focusTarget(billingHeading.current);
-          }}
+          onClick={() => focusTarget(billingHeading.current)}
         >
           Billing managed by NyxID
-        </a>
+        </Button>
       )}
       {client?.accountQuotas ? (
         <AccountLimits key={principal.cacheKey} api={client.accountQuotas} active={open} />
@@ -133,17 +128,14 @@ export function UsageDialog({
             returned={!billingReturn && returned?.funding_state === 'restricted'}
             returning={billingReturn && funding.hasCurrentLease}
           />
-          {returnedEligible && (
+          {returnedEligible && openPersonalSandboxes && (
             <div>
               <AsyncStatus as="p" live="polite">
                 Billing status updated. Open your Sandboxes to resume when you’re ready.
               </AsyncStatus>
-              <a
-                className={buttonClassName('outline', 'sm')}
-                href={routePath({ kind: 'agent_manager', view: 'sandboxes' })}
-              >
+              <Button variant="outline" size="sm" onClick={() => openPersonalSandboxes(returned)}>
                 Open your Sandboxes
-              </a>
+              </Button>
             </div>
           )}
         </section>

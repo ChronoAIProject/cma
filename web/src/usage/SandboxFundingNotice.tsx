@@ -26,7 +26,7 @@ export function SandboxFundingNotice({
   const restricted = state === 'restricted';
   const explicitCheck = returning || rechecking;
   const pending = checking || explicitCheck;
-  const showUnavailable = unavailable && !pending;
+  const showUnavailable = unavailable && !explicitCheck;
   if (!explicitCheck && !showUnavailable && !restricted && state !== 'grace') {
     return usage && state === 'normal' ? (
       <p className="usage-section-description">Usage and billing are managed by NyxID</p>
