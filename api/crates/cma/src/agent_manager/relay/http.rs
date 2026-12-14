@@ -339,6 +339,9 @@ async fn route_request_inner(
                     unavailable_with(diagnostic.as_ref(), reason)
                 }
             });
+        if let Some(diagnostic) = diagnostic.as_ref() {
+            diagnostic.record_control_response(&response);
+        }
         // One admission covers the owner response body, including live streams.
         return retain(response, slot);
     }

@@ -93,6 +93,101 @@ fn skills_refusal_logs_opaque_correlation_and_typed_reason() {
     assert!(!serialized.contains("synthetic-hop"));
 }
 
+#[test]
+fn control_refusal_records_only_503_with_opaque_request_context() {
+    let log = Log::default();
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/internal/agent-manager/v1/control/agt-sensitive")
+        .header("x-cma-agent-manager-relay", "synthetic-proof")
+        .body(axum::body::Body::from("synthetic-body"))
+        .unwrap();
+    tracing::dispatcher::with_default(&log.dispatch(), || {
+        DiagnosticContext {
+            route: "POST /internal/agent-manager/v1/control/{agent}".into(),
+            request_hash: "opaque-control-hash".into(),
+            worker: "request",
+            phase: "request",
+        }
+        .sync_scope(|| {
+            let diagnostic = RelayDiagnostic::from_request(&request);
+            let refused = super::super::http::unavailable_with(
+                diagnostic.as_ref(),
+                Refusal::CoordinatorNotReady,
+            );
+            assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(refused.headers()["retry-after"], "1");
+            let moved = peer_live_refusal(
+                diagnostic.as_ref(),
+                Refusal::OwnerNotLocal,
+                super::super::http::unavailable(),
+            );
+            assert_eq!(moved.status(), StatusCode::SERVICE_UNAVAILABLE);
+            let denied = peer_live_forbidden(diagnostic.as_ref(), Refusal::PeerProofMissing);
+            assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+        });
+    });
+    let events = log.events("cma::agent_manager::control_relay");
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0]["fields"]["reason"], "coordinator_not_ready");
+    assert_eq!(events[1]["fields"]["reason"], "owner_not_local");
+    for event in &events {
+        assert_eq!(event["fields"]["request_hash"], "opaque-control-hash");
+        assert_eq!(event["fields"]["http_status"], 503);
+    }
+    let bytes = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    assert!(!bytes.contains("agt-sensitive"));
+    assert!(!bytes.contains("synthetic-proof"));
+    assert!(!bytes.contains("synthetic-body"));
+}
+
+#[test]
+fn owner_control_failure_preserves_runtime_status_and_distinguishes_lineage() {
+    use super::super::{call_failure, maintenance::control_unavailable};
+    use layer3_adapter::{agent_sandbox::*, AdapterError};
+    let log = Log::default();
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/internal/agent-manager/v1/control/agt-test")
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let mut diagnostic = RelayDiagnostic::from_request(&request).unwrap();
+    diagnostic.correlate_hop(b"control-proof");
+    assert!(diagnostic.hop_hash.is_none());
+    tracing::dispatcher::with_default(&log.dispatch(), || {
+        let capacity = call_failure::response(
+            RuntimeCapacityFailure {
+                kind: RuntimePermitKind::Request,
+                class: RuntimeWorkloadClass::Control,
+                reason: RuntimeCapacityReason::Exhausted,
+            }
+            .into(),
+        );
+        diagnostic.record_control_response(&capacity);
+        assert_eq!(capacity.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(capacity.headers()["retry-after"], "1");
+        for response in [
+            control_unavailable(Refusal::AuthorityChanged(AuthorityCheck::ControlLineage)),
+            control_unavailable(Refusal::ControlTransportMissing),
+            call_failure::response(AdapterError::Unavailable("synthetic-detail".into())),
+            control_unavailable(Refusal::ControlExchangeDeadline),
+        ] {
+            diagnostic.record_control_response(&response);
+            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(response.headers()["retry-after"], "1");
+        }
+    });
+    let events = log.events("cma::agent_manager::control_relay");
+    assert_eq!(events.len(), 4);
+    assert_eq!(events[0]["fields"]["authority_check"], "control_lineage");
+    assert_eq!(events[1]["fields"]["reason"], "control_transport_missing");
+    assert_eq!(events[2]["fields"]["reason"], "control_exchange_failed");
+    assert_eq!(events[3]["fields"]["reason"], "control_exchange_deadline");
+    assert!(!events
+        .iter()
+        .any(|event| event.to_string().contains("synthetic-detail")));
+}
+
 struct RefusingAuthorizer(StatusCode);
 
 #[async_trait::async_trait]

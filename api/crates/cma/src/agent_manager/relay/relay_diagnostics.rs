@@ -27,6 +27,9 @@ pub(super) enum Refusal {
     OwnerNotLocal,
     ExecutionAuthorityMissing,
     LiveUpdatesUnavailable,
+    ControlTransportMissing,
+    ControlExchangeFailed,
+    ControlExchangeDeadline,
 }
 
 impl Refusal {
@@ -59,6 +62,9 @@ impl Refusal {
             Self::OwnerNotLocal => "owner_not_local",
             Self::ExecutionAuthorityMissing => "execution_authority_missing",
             Self::LiveUpdatesUnavailable => "live_updates_unavailable",
+            Self::ControlTransportMissing => "control_transport_missing",
+            Self::ControlExchangeFailed => "control_exchange_failed",
+            Self::ControlExchangeDeadline => "control_exchange_deadline",
         }
     }
 }
@@ -68,6 +74,7 @@ pub(super) enum AuthorityCheck {
     FilePreviewIdentity,
     VerifiedFileOwner,
     ControlDestination,
+    ControlLineage,
     SignedReceiver,
     LeaseDeadline,
     LocalAcquireError,
@@ -85,6 +92,7 @@ impl AuthorityCheck {
             Self::FilePreviewIdentity => "file_preview_identity",
             Self::VerifiedFileOwner => "verified_file_owner",
             Self::ControlDestination => "control_destination",
+            Self::ControlLineage => "control_lineage",
             Self::SignedReceiver => "signed_receiver",
             Self::LeaseDeadline => "lease_deadline",
             Self::LocalAcquireError => "local_acquire_error",
@@ -105,6 +113,7 @@ enum Surface {
     FileRead,
     FileWrite,
     PeerLive(uuid::Uuid),
+    PeerControl,
 }
 
 #[derive(Clone, Copy)]
@@ -165,8 +174,10 @@ pub(super) fn peer_live_refusal(
     reason: Refusal,
     response: Response,
 ) -> Response {
-    if let Some(id) = diagnostic.and_then(RelayDiagnostic::peer_live_id) {
-        record_peer_live_response(id, "owner", response.status(), reason);
+    if let Some(diagnostic) =
+        diagnostic.filter(|d| matches!(d.surface, Surface::PeerLive(_) | Surface::PeerControl))
+    {
+        diagnostic.record_status(reason, response.status());
     }
     response
 }
@@ -228,20 +239,24 @@ impl RelayDiagnostic {
 
     pub(super) fn from_request(request: &Request) -> Option<Self> {
         let (method, path) = (request.method(), request.uri().path());
-        let surface =
-            if method == Method::GET && path.starts_with("/internal/agent-manager/v1/live/") {
-                Surface::PeerLive(peer_live_request_id(request.headers())?)
-            } else {
-                let (_, suffix) = path.strip_prefix("/api/v1/agents/")?.split_once('/')?;
-                match (method, suffix) {
-                    (&Method::GET, "environment") => Surface::Environment,
-                    (&Method::GET | &Method::HEAD, "skills") => Surface::Skills,
-                    (&Method::PATCH, "settings") => Surface::Settings,
-                    (&Method::POST, "files") => Surface::FileWrite,
-                    _ if super::file_read::eligible(path, method) => Surface::FileRead,
-                    _ => return None,
-                }
-            };
+        let surface = if method == Method::GET
+            && path.starts_with("/internal/agent-manager/v1/live/")
+        {
+            Surface::PeerLive(peer_live_request_id(request.headers())?)
+        } else if method == Method::POST && path.starts_with("/internal/agent-manager/v1/control/")
+        {
+            Surface::PeerControl
+        } else {
+            let (_, suffix) = path.strip_prefix("/api/v1/agents/")?.split_once('/')?;
+            match (method, suffix) {
+                (&Method::GET, "environment") => Surface::Environment,
+                (&Method::GET | &Method::HEAD, "skills") => Surface::Skills,
+                (&Method::PATCH, "settings") => Surface::Settings,
+                (&Method::POST, "files") => Surface::FileWrite,
+                _ if super::file_read::eligible(path, method) => Surface::FileRead,
+                _ => return None,
+            }
+        };
         Some(Self {
             surface,
             request_hash: DiagnosticContext::current().request_hash,
@@ -252,13 +267,23 @@ impl RelayDiagnostic {
     /// The per-process request hashes differ. The authenticated hop is a
     /// shared correlation input. Never record the hop proof itself.
     pub(super) fn correlate_hop(&mut self, proof: &[u8]) {
-        if !matches!(self.surface, Surface::PeerLive(_)) {
+        if !matches!(self.surface, Surface::PeerLive(_) | Surface::PeerControl) {
             self.hop_hash = Some(format!("{:x}", Sha256::digest(proof)));
         }
     }
 
     pub(super) fn record(&self, reason: Refusal) {
         self.record_status(reason, StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    pub(super) fn record_control_response(&self, response: &Response) {
+        if matches!(self.surface, Surface::PeerControl)
+            && response.status() == StatusCode::SERVICE_UNAVAILABLE
+        {
+            if let Some(reason) = response.extensions().get::<Refusal>() {
+                self.record(*reason);
+            }
+        }
     }
 
     pub(super) fn record_authorization_unavailable(&self) {
@@ -270,6 +295,18 @@ impl RelayDiagnostic {
     pub(super) fn record_status(&self, reason: Refusal, status: StatusCode) {
         if let Surface::PeerLive(id) = self.surface {
             record_peer_live_response(id, "owner", status, reason);
+        } else if matches!(self.surface, Surface::PeerControl) {
+            if status == StatusCode::SERVICE_UNAVAILABLE {
+                tracing::info!(
+                    target: "cma::agent_manager::control_relay",
+                    parent: None,
+                    request_hash = self.request_hash.as_ref(),
+                    http_status = status.as_u16(),
+                    reason = reason.as_str(),
+                    authority_check = reason.authority_check(),
+                    "Agent control relay unavailable"
+                );
+            }
         } else if matches!(self.surface, Surface::Environment) {
             tracing::info!(
                 target: "cma::agent_manager::environment_relay",

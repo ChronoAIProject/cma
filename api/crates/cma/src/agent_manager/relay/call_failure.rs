@@ -83,6 +83,6 @@ pub(super) fn response(error: AdapterError) -> axum::response::Response {
             }
         }
         .into_response(),
-        _ => super::http::unavailable(),
+        _ => super::maintenance::control_unavailable(super::Refusal::ControlExchangeFailed),
     }
 }

@@ -384,24 +384,25 @@ pub(super) async fn serve(
     Json(call): Json<Call>,
 ) -> Response {
     let Some(authority) = layer2_core::agent_ownership::execution_authority() else {
-        return http::unavailable();
+        return control_unavailable(Refusal::ExecutionAuthorityMissing);
     };
-    if agent_target(&call.request) != Some(authority.token.agent_id.as_str())
-        || !matches!(
-            relay
-                .check_lineage(&authority.token.agent_id, &call.handle)
-                .await,
-            Ok(true)
-        )
-    {
-        return http::unavailable();
+    if agent_target(&call.request) != Some(authority.token.agent_id.as_str()) {
+        return control_unavailable(Refusal::AuthorityChanged(AuthorityCheck::ExecutionAgent));
+    }
+    if !matches!(
+        relay
+            .check_lineage(&authority.token.agent_id, &call.handle)
+            .await,
+        Ok(true)
+    ) {
+        return control_unavailable(Refusal::AuthorityChanged(AuthorityCheck::ControlLineage));
     }
     let Some(transport) = relay
         .maintenance
         .get()
         .and_then(|maintenance| maintenance.transports.get(&call.transport))
     else {
-        return http::unavailable();
+        return control_unavailable(Refusal::ControlTransportMissing);
     };
     match tokio::time::timeout(
         Duration::from_secs(60),
@@ -415,8 +416,12 @@ pub(super) async fn serve(
         })
         .into_response(),
         Ok(Err(error)) => call_failure::response(error),
-        _ => http::unavailable(),
+        _ => control_unavailable(Refusal::ControlExchangeDeadline),
     }
+}
+
+pub(super) fn control_unavailable(reason: Refusal) -> Response {
+    (Extension(reason), http::unavailable()).into_response()
 }
 
 fn unavailable() -> layer3_adapter::AdapterError {
