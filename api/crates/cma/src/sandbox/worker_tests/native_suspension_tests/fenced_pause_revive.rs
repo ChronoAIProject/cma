@@ -8,6 +8,7 @@ use layer2_core::sandbox::{Agent, AgentLogKind, Workspace, Worktree};
 
 #[path = "financial_idempotency.rs"]
 mod financial_idempotency;
+pub(in crate::sandbox) use financial_idempotency::suspend_and_lose_reply;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]

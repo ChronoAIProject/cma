@@ -4,7 +4,7 @@ use crate::sandbox::funding::{
     standing_wire::{Action, FundingState, Reason},
 };
 use crate::sandbox::worker_tests::{
-    physical_count, runtime_image, suspend_and_lose_reply, FencedNativeFixture,
+    native_fixture_image, physical_count, suspend_and_lose_reply, FencedNativeFixture,
 };
 use crate::store::MongoSandboxStore;
 use layer2_core::sandbox::{store::SandboxEventStore, SandboxEventKind, SandboxStatus};
@@ -90,7 +90,7 @@ async fn interrupt_delivery(
 #[ignore = "requires a disposable Mongo replica set"]
 async fn durable_standing_delivery_resumes_hold_and_acknowledges_one_completed_pause() {
     let mut fixture = FencedNativeFixture::new().await;
-    let image = runtime_image();
+    let image = native_fixture_image();
     let created = fixture.create_without_bootstrap_agents().await;
     let active = fixture
         .drive(&created.id, SandboxStatus::Active, &image)
@@ -290,7 +290,7 @@ async fn durable_standing_delivery_resumes_hold_and_acknowledges_one_completed_p
 #[ignore = "requires a disposable Mongo replica set"]
 async fn durable_standing_expiry_rebases_after_an_unrelated_parent_revision() {
     let fixture = FencedNativeFixture::new().await;
-    let image = runtime_image();
+    let image = native_fixture_image();
     let created = fixture.create_without_bootstrap_agents().await;
     let active = fixture
         .drive(&created.id, SandboxStatus::Active, &image)

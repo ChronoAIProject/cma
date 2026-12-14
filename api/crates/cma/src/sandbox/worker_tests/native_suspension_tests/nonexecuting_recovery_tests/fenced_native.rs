@@ -203,7 +203,7 @@ impl FencedNativeFixture {
         self.stored(&id).await
     }
 
-    pub(in crate::sandbox::worker_tests) async fn stored(&self, id: &SandboxId) -> Sandbox {
+    pub(in crate::sandbox) async fn stored(&self, id: &SandboxId) -> Sandbox {
         self.store.get_sandbox(id).await.unwrap().unwrap()
     }
 

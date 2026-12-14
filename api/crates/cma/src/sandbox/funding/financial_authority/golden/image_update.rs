@@ -30,11 +30,7 @@ impl ImageUpdateStanding {
         let (mut authority, server) = standing_server(store, &owner, replies.clone()).await;
         Arc::get_mut(&mut authority).unwrap().enforcement = true;
         Self {
-            funding: Arc::new(StandingReconciler::new(
-                Arc::new(NoopFundingAdapter),
-                authority.clone(),
-                None,
-            )),
+            funding: StandingReconciler::new(Arc::new(NoopFundingAdapter), authority.clone(), None),
             authority,
             owner,
             replies,

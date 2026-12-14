@@ -16,7 +16,9 @@ use layer2_core::sandbox::store::{
 use layer2_core::sandbox::SandboxEventKind;
 use mongodb::bson::{doc, Document};
 
+#[path = "runtime_update_followup_tests/cases.rs"]
 mod cases;
+#[path = "runtime_update_followup_tests/spending.rs"]
 mod spending;
 use spending::assert_blocks_paid_rollback;
 

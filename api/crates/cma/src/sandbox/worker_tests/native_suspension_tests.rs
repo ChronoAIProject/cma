@@ -177,8 +177,7 @@ impl Fixture {
 
 #[path = "native_suspension_tests/fenced_pause_revive.rs"]
 mod fenced_pause_revive;
-pub(in crate::sandbox) use fenced_pause_revive::physical_count;
-pub(in crate::sandbox) use financial_idempotency::suspend_and_lose_reply;
+pub(in crate::sandbox) use fenced_pause_revive::{physical_count, suspend_and_lose_reply};
 
 async fn retire_suspended_member(lost_suspend_response: bool) {
     use crate::sandbox::native_retire::terminal_agent;
