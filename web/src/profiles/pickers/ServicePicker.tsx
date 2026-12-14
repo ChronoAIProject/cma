@@ -1,6 +1,7 @@
 import { AsyncStatus } from '../../ui/AsyncStatus';
 import { focusElement } from '../../ui/focus/focusElement';
-import { usePickerServices } from '../../data/profiles/pickers';
+import { projectServicePicker, usePickerServices } from '../../data/profiles/pickers';
+import type { RequestableServiceCatalogClient } from '../../api/profiles';
 import { Presence } from '../../ui/Presence';
 import { useId, useRef, useState } from 'react';
 import { CatalogFailureNotice } from '../CatalogFailureNotice';
@@ -8,25 +9,32 @@ import { catalogFailure } from '../catalogFailure';
 import { Input } from '../../ui/Input';
 import { FieldFrame } from '../../ui/forms/FormField';
 import { IconSearchOutline16 } from '../../ui/icons';
-import type { ServiceCatalogClient, ServiceCatalogEntry } from '../client';
 import { ReferenceLink } from '../ReferenceLink';
-import { isCodexConnection } from '../modelProvider';
+import { RequestableServiceFields } from './RequestableServiceFields';
 import '../Profiles.css';
 
 export function ServicePicker({
   catalog,
+  catalogView = 'legacy',
+  catalogScope,
   value,
   onChange,
   disabled,
   fixed = [],
+  granted = [],
+  scopeHelp,
   help = 'Choose the services this sandbox needs. We’ll help each user connect any missing services before opening their sandbox.',
 }: {
-  readonly catalog?: ServiceCatalogClient;
+  readonly catalog?: RequestableServiceCatalogClient;
+  readonly catalogView?: 'legacy' | 'requestable';
+  readonly catalogScope?: string;
   readonly value: readonly string[];
   readonly onChange: (value: readonly string[]) => void;
   readonly disabled: boolean;
   readonly help?: string;
+  readonly scopeHelp?: string;
   readonly fixed?: readonly { readonly id: string; readonly reason: string }[];
+  readonly granted?: readonly string[];
 }) {
   const searchId = useId();
   const helpId = useId();
@@ -39,30 +47,18 @@ export function ServicePicker({
     setLastCatalog(catalog);
     setQuery('');
   }
-  const services = usePickerServices(catalog);
+  const services = usePickerServices(catalog, catalogView, catalogScope);
   const error = services.error === null ? undefined : catalogFailure(services.error);
-  const catalogEntries = error === undefined ? (services.data ?? []) : [];
   const unavailable = catalog === undefined || services.loading || error !== undefined;
-  const fixedIds = new Set(fixed.map(({ id }) => id));
-  const selectedIds = new Set(value);
-  const catalogIds = new Set(catalogEntries.map(({ id }) => id));
-  const entries: ServiceCatalogEntry[] = [
-    ...fixed.map(({ id, reason }) => ({ id, name: id, description: reason })),
-    ...catalogEntries.filter(({ id }) => !fixedIds.has(id)),
-    ...value
-      .filter((id) => !catalogIds.has(id) && !fixedIds.has(id))
-      .map((id) => ({ id, name: 'Service unavailable' })),
-  ];
-  const visibleEntries = entries.flatMap((entry) => {
-    const pinned = fixedIds.has(entry.id);
-    if (!pinned && isCodexConnection(entry.id)) return [];
-    const selected = selectedIds.has(entry.id);
-    const matches = searchTerm !== '' && entry.name.toLocaleLowerCase().includes(searchTerm);
-    return pinned || selected || matches ? [{ entry, pinned, selected, matches }] : [];
+  const { catalogIds, hasSearchableServices, matchCount, visibleEntries } = projectServicePicker({
+    entries: services.data ?? [],
+    fixed,
+    selected: value,
+    search: searchTerm,
+    catalog: services.listing,
   });
-  const matchCount = visibleEntries.filter(({ matches }) => matches).length;
-  const hasSearchableServices = catalogEntries.some(({ id }) => !isCodexConnection(id));
   let resultText = '';
+  const requestable = services.listing !== undefined && services.listing.kind !== 'unsupported';
   if (catalog === undefined) resultText = 'The service catalogue is unavailable.';
   else if (services.loading) resultText = 'Loading services';
   else if (!error) {
@@ -70,7 +66,40 @@ export function ServicePicker({
       resultText = hasSearchableServices ? 'Search to find services.' : 'No services available';
     else if (matchCount === 0) resultText = 'No services match your search.';
     else
-      resultText = `${matchCount} ${matchCount === 1 ? 'service matches' : 'services match'} your search`;
+      resultText = `${matchCount} ${matchCount === 1 ? 'service matches' : 'services match'} your search${requestable ? '.' : ''}`;
+  }
+  const failure =
+    error === undefined ? null : (
+      <CatalogFailureNotice
+        failure={error}
+        showDiagnostics={!requestable}
+        disabled={disabled}
+        onRetry={() => {
+          focusElement(document.getElementById(resultId));
+          services.retry();
+        }}
+      />
+    );
+  if (requestable) {
+    return (
+      <RequestableServiceFields
+        searchId={searchId}
+        searchInput={searchInput}
+        query={query}
+        onSearch={setQuery}
+        resultId={resultId}
+        resultText={resultText}
+        helpId={helpId}
+        scopeHelp={scopeHelp}
+        entries={visibleEntries}
+        granted={granted}
+        unavailable={unavailable}
+        disabled={disabled}
+        failure={failure}
+        onSelect={(id) => onChange([...value, id])}
+        onRemove={(id) => onChange(value.filter((selected) => selected !== id))}
+      />
+    );
   }
   return (
     <FieldFrame className="profile-field" id={searchId} label="Search services">
@@ -96,6 +125,7 @@ export function ServicePicker({
       >
         {resultText}
       </AsyncStatus>
+      {scopeHelp ? <p className="profile-field__help">{scopeHelp}</p> : null}
       <p id={helpId} className="profile-field__help">
         {help}
       </p>
@@ -135,18 +165,7 @@ export function ServicePicker({
           </li>
         ))}
       </ul>
-      <Presence>
-        {catalog === undefined ? null : services.loading ? null : error !== undefined ? (
-          <CatalogFailureNotice
-            failure={error}
-            disabled={disabled}
-            onRetry={() => {
-              focusElement(document.getElementById(resultId));
-              services.retry();
-            }}
-          />
-        ) : null}
-      </Presence>
+      <Presence>{failure}</Presence>
     </FieldFrame>
   );
 }
