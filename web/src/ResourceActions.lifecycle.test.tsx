@@ -1,3 +1,5 @@
+import { SandboxFundingContext } from './data/sandboxStanding';
+import { fundingState } from './test/sandboxFunding';
 import { coalesceDetailReads } from './api/detailReads';
 import { deferred } from './data/testing/deferred.test-support';
 import { ToastRegion } from './ui/ToastRegion';
@@ -545,3 +547,20 @@ it.each(['viewer', 'epoch'] as const)(
     expect(await Promise.all([after, sibling])).toEqual([next, next]);
   },
 );
+
+it('rechecks spending after a delayed Resume connection check', async () => {
+  const report = deferred<ConnectionReport>();
+  vi.spyOn(connectionClient, 'check').mockReturnValue(report.promise);
+  const reviveSandbox = vi.fn().mockResolvedValue(undefined);
+  const client = agentClient({ reviveSandbox });
+  const view = (kind: 'eligible' | 'restricted') => (
+    <SandboxFundingContext value={fundingState(kind)}>
+      <Actions client={client} />
+    </SandboxFundingContext>
+  );
+  const { rerender } = render(view('eligible'));
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Resume first' })));
+  rerender(view('restricted'));
+  await act(async () => report.resolve(readyConnections()));
+  expect(reviveSandbox).not.toHaveBeenCalled();
+});

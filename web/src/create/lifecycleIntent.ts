@@ -1,3 +1,5 @@
+import { fundingActionMessage, type FundingActionMessage } from '../data/fundingActionMessage';
+import { useFundingDispatchGuard } from '../data/useFundingDispatchGuard';
 import { useRetryCooldown } from '../ui/useRetryCooldown';
 import { refreshSandboxCapacity } from '../sandbox/useSandboxCapacity';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -34,6 +36,7 @@ export function useLifecycleIntent(
   authorizedReadStartedAt?: number,
 ) {
   const funding = useContext(SandboxFundingContext);
+  const canSpend = useFundingDispatchGuard();
   const boundAgentId = binding?.agentId;
   const storageScope = { owner, workspaceId, sandboxId };
   const scope = JSON.stringify([owner ?? null, workspaceId ?? null, sandboxId ?? null, binding]);
@@ -44,7 +47,7 @@ export function useLifecycleIntent(
   const submitVersion = useRef(0);
   const observedWait = useRef<AgentLifecycleOperationView | undefined>(undefined);
   const [pending, setPending] = useState(false);
-  const [failure, setFailure] = useState<LifecycleFailure>();
+  const [failure, setFailure] = useState<LifecycleFailure | FundingActionMessage>();
   const retryAt = failure?.kind === 'limit' ? failure.retryAt : undefined;
   const coolingDown = useRetryCooldown(retryAt);
   const [operation, setOperation] = useState<AgentLifecycleOperationView>();
@@ -246,10 +249,7 @@ export function useLifecycleIntent(
       saved.error
     )
       return;
-    if (funding?.blocked && !current.current?.receipt) {
-      void funding.recheck();
-      return;
-    }
+    if (body && !canSpend()) return;
     // A delayed connection action may only continue the request it was opened for.
     if (body ? current.current : saved.intent?.key !== current.current?.key) return;
     const intent =
@@ -280,11 +280,10 @@ export function useLifecycleIntent(
       if (error instanceof SandboxFundingError) {
         funding?.reportRefusal(error);
         setFailure({
-          kind: 'message',
-          message:
-            error.status === 402
-              ? 'Your account is restricted. Recheck billing status before trying again.'
-              : 'Billing status is temporarily unavailable. Your draft is saved.',
+          kind: 'sandbox-funding-refusal',
+          status: error.status,
+          action: 'start',
+          scope: funding?.scope,
         });
         if (body && !intent.receipt) retain(intent);
       } else if (error instanceof AgentLifecycleCreateError && error.connection)
@@ -323,11 +322,22 @@ export function useLifecycleIntent(
     operation.connection?.target.type === 'sandbox_profile'
       ? saved.intent
       : undefined;
+  const visibleFailure: LifecycleFailure | undefined =
+    failure?.kind === 'sandbox-funding-refusal'
+      ? {
+          kind: 'message',
+          message:
+            fundingActionMessage(failure, funding?.enabled ? funding.scope : undefined) ??
+            'The task could not be started. Your draft is saved.',
+        }
+      : failure;
   return {
     intent: saved.intent,
     pending,
     failure:
-      saved.error === undefined ? failure : { kind: 'message' as const, message: saved.error },
+      saved.error === undefined
+        ? visibleFailure
+        : { kind: 'message' as const, message: saved.error },
     operation,
     connection,
     setConnection: (value: AgentLifecycleOperationView['connection']) => {

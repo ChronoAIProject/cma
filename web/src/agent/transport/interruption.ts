@@ -1,3 +1,4 @@
+import { FundingDispatchDenied } from '../../data/fundingDispatchDenied';
 import { ApiError } from '@cma/client';
 import { isModelBudgetRefusal } from '../../vocabulary/limits';
 import type { AgentResourceState } from '../controllerTypes';
@@ -67,9 +68,10 @@ export async function submitV2Interruption(
   text: string,
   key: string,
   signal: AbortSignal,
+  beforeFreshSubmit?: () => void,
 ) {
   return session.withRecovery(signal, (recovery) =>
-    submitV2InterruptionAttempt(session, target, text, key, recovery, true),
+    submitV2InterruptionAttempt(session, target, text, key, recovery, true, beforeFreshSubmit),
   );
 }
 
@@ -81,17 +83,25 @@ async function submitV2InterruptionAttempt(
   key: string,
   recovery: RequestRecovery,
   allowRevisionRetry: boolean,
+  beforeFreshSubmit?: () => void,
 ) {
+  const recovering = session.journal.interruption.read()?.receipt === null;
   let intent;
   try {
-    intent = await recovery.retry(() => prepare(session, target, text, key, recovery));
+    intent = await recovery.retry(() =>
+      prepare(session, target, text, key, recovery, beforeFreshSubmit),
+    );
   } catch (cause) {
     throw new InterruptionNotSubmittedError(cause);
   }
   if (intent === undefined) return undefined;
   try {
-    return await send(session, intent, recovery);
+    return await send(session, intent, recovery, recovering ? undefined : beforeFreshSubmit);
   } catch (error) {
+    if (error instanceof FundingDispatchDenied) {
+      session.journal.interruption.refused(intent.key);
+      throw error;
+    }
     if (
       allowRevisionRetry &&
       error instanceof ApiError &&
@@ -101,7 +111,15 @@ async function submitV2InterruptionAttempt(
       session.journal.interruption.refused(intent.key);
       // A retained request can bypass the first-reply observation entirely.
       session.takeFirstReplyControls();
-      return submitV2InterruptionAttempt(session, target, text, retryKey(), recovery, false);
+      return submitV2InterruptionAttempt(
+        session,
+        target,
+        text,
+        retryKey(),
+        recovery,
+        false,
+        beforeFreshSubmit,
+      );
     }
     if (isInterruptionRefusal(error)) session.journal.interruption.refused(intent.key);
     throw error;
@@ -114,6 +132,7 @@ async function prepare(
   text: string,
   key: string,
   recovery: RequestRecovery,
+  beforeFreshSubmit?: () => void,
 ) {
   if (
     session.journal.read()?.state === 'pending' ||
@@ -145,6 +164,7 @@ async function prepare(
     if (!observed.target_active) return undefined;
     if (!observed.runtime_support.cancel)
       throw new Error('This runtime does not support interrupting the current turn.');
+    beforeFreshSubmit?.();
     intent = session.journal.interruption.retain({
       key,
       responseId: target.responseId,
@@ -195,6 +215,7 @@ async function send(
   session: AgentV2Session,
   intent: InterruptionRecord,
   recovery: RequestRecovery,
+  beforeFreshSubmit?: () => void,
 ) {
   const { signal } = recovery;
   const authorize = async () => {
@@ -210,8 +231,9 @@ async function send(
   };
   // A conflict can follow a committed pair. Only replay the original request
   // until the server confirms that neither command was admitted.
-  const result = await recovery.retry(async () => {
+  const result = await recovery.retry(async (retry) => {
     await authorize();
+    if (retry === 0) beforeFreshSubmit?.();
     return session.responses.interruptWithInput(
       session.journal.agentId,
       intent.responseId,

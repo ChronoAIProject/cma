@@ -1,3 +1,7 @@
+import { isV2InputRefusal } from './controllerError';
+import { SandboxFundingContext } from '../data/sandboxStanding';
+import { fundingRefusal, fundingState } from '../test/sandboxFunding';
+import type { PropsWithChildren } from 'react';
 import { act, renderHook } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
@@ -114,3 +118,29 @@ it('retains the server guidance for a temporarily unavailable Agent', async () =
     undefined,
   );
 });
+
+it('guards the captured Send callback with current funding after settings or connections settle', async () => {
+  const input = options();
+  let funding = fundingState('eligible');
+  const wrapper = ({ children }: PropsWithChildren) => (
+    <SandboxFundingContext value={funding}>{children}</SandboxFundingContext>
+  );
+  const hook = renderHook(() => useAgentActions(input), { wrapper });
+  const send = hook.result.current.run;
+  funding = fundingState('restricted');
+  hook.rerender();
+  const refused = vi.fn();
+  await act(() => send('Keep this draft', undefined, undefined, refused));
+  expect(refused).toHaveBeenCalledOnce();
+  expect(input.client.runAgent).not.toHaveBeenCalled();
+});
+
+it.each([402, 503] as const)(
+  'keeps the paired funding refusal unconfirmed in the UI and journal (%s)',
+  (status) => {
+    const refusal = fundingRefusal(status);
+    expect(isV2InputRefusal(refusal, 'send')).toBe(true);
+    expect(isV2InputRefusal(refusal, 'interrupt')).toBe(false);
+    expect(isV2InputRefusal(refusal, 'steer')).toBe(false);
+  },
+);

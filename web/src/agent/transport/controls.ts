@@ -1,3 +1,4 @@
+import { FundingDispatchDenied } from '../../data/fundingDispatchDenied';
 import { ApiError, type V2ResponseControlCommand, type V2ResponseControl } from '@cma/client';
 import type { ConversationState } from '../model';
 import type { AgentV2Session } from './client';
@@ -11,10 +12,12 @@ export async function submitV2Control(
   command: V2ResponseControlCommand,
   key: string,
   signal: AbortSignal,
+  beforeFreshSubmit?: () => void,
 ): Promise<V2ResponseControl> {
   return session.withRecovery(
     signal,
-    (recovery) => submitV2ControlAttempt(session, target, command, key, recovery, true),
+    (recovery) =>
+      submitV2ControlAttempt(session, target, command, key, recovery, true, beforeFreshSubmit),
     command.type === 'cancel',
   );
 }
@@ -32,6 +35,7 @@ async function submitV2ControlAttempt(
   key: string,
   recovery: RequestRecovery,
   allowRevisionRetry: boolean,
+  beforeFreshSubmit?: () => void,
 ): Promise<V2ResponseControl> {
   const signal = recovery.signal;
   if (
@@ -66,6 +70,7 @@ async function submitV2ControlAttempt(
       );
     if (command.type === 'cancel' && !observed.runtime_support.cancel)
       throw new Error('This Agent’s runtime does not support stopping this response.');
+    beforeFreshSubmit?.();
     intent = session.journal.retainControl({
       key,
       responseId: target.responseId,
@@ -81,8 +86,13 @@ async function submitV2ControlAttempt(
     return await send(session, intent, recovery, {
       lookupReceipt: retained?.commandId === null,
       clearDefinitiveRefusal: false,
+      beforeFreshSubmit: retained?.commandId === null ? undefined : beforeFreshSubmit,
     });
   } catch (error) {
+    if (error instanceof FundingDispatchDenied) {
+      session.journal.refusedControl(intent.key);
+      throw error;
+    }
     if (
       allowRevisionRetry &&
       !recovery.retried &&
@@ -92,7 +102,15 @@ async function submitV2ControlAttempt(
     ) {
       session.journal.refusedControl(intent.key);
       session.takeFirstReplyControls();
-      return submitV2ControlAttempt(session, target, command, retryKey(), recovery, false);
+      return submitV2ControlAttempt(
+        session,
+        target,
+        command,
+        retryKey(),
+        recovery,
+        false,
+        beforeFreshSubmit,
+      );
     }
     if (isDefinitiveRefusal(error)) session.journal.refusedControl(intent.key);
     throw error;
@@ -235,7 +253,11 @@ async function send(
   session: AgentV2Session,
   intent: ControlRecord,
   recovery: RequestRecovery,
-  options: { lookupReceipt: boolean; clearDefinitiveRefusal?: boolean },
+  options: {
+    lookupReceipt: boolean;
+    clearDefinitiveRefusal?: boolean;
+    beforeFreshSubmit?: () => void;
+  },
 ) {
   const { signal } = recovery;
   const { body } = intent;
@@ -270,6 +292,7 @@ async function send(
         if (accepted === undefined) await authorizeRetained();
       }
       if (accepted === undefined) {
+        if (!lookupReceipt) options.beforeFreshSubmit?.();
         lookupReceipt = true;
         try {
           accepted = await session.responses.submitControl(

@@ -65,10 +65,7 @@ function accessIssue(error: unknown): string | undefined {
 }
 
 export function errorMessage(error: unknown): string {
-  if (error instanceof SandboxFundingError)
-    return error.status === 402
-      ? 'Your account is restricted. Recheck billing status before sending again.'
-      : 'Billing status is temporarily unavailable. Your message was kept.';
+  if (error instanceof SandboxFundingError) return 'The Agent operation did not complete.';
   const approval = approvalBaselineMessage(error);
   if (approval !== undefined) return approval;
   if (isIdentityChanged(error)) return new IdentityChangedError().message;
@@ -106,8 +103,9 @@ export function isLegacySuggestionRefusal(error: unknown): error is ApiError {
   );
 }
 
-export function isV2InputRefusal(error: unknown, interrupting: boolean): boolean {
-  if (interrupting && isInterruptionRefusal(error)) return true;
+export function isV2InputRefusal(error: unknown, mode: 'send' | 'steer' | 'interrupt'): boolean {
+  if (error instanceof SandboxFundingError) return mode === 'send';
+  if (mode === 'interrupt' && isInterruptionRefusal(error)) return true;
   return (
     error instanceof ApiError &&
     ((error.status === 422 &&
@@ -118,8 +116,7 @@ export function isV2InputRefusal(error: unknown, interrupting: boolean): boolean
         ['response_control_not_admitted', 'agent_command_not_admissible'].includes(
           error.code ?? '',
         )) ||
-      isModelBudgetRefusal(error) ||
-      error instanceof SandboxFundingError)
+      isModelBudgetRefusal(error))
   );
 }
 

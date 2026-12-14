@@ -1,3 +1,5 @@
+import { useFundingDispatchGuard } from './data/useFundingDispatchGuard';
+import { fundingActionMessage, type FundingActionMessage } from './data/fundingActionMessage';
 import { useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { SandboxFundingError } from '@cma/client';
 import { useSandboxFunding } from './data/sandboxStanding';
@@ -63,6 +65,7 @@ export function useResourceActions(
   navigation?: NavigationState,
 ) {
   const funding = useSandboxFunding();
+  const canSpend = useFundingDispatchGuard();
   const changed = useRef(onChanged);
   useLayoutEffect(() => {
     changed.current = onChanged;
@@ -153,18 +156,15 @@ export function useResourceActions(
     ),
   );
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<string | FundingActionMessage>();
   const keys = useRef(new CommandKeys());
   const inFlight = useRef(false);
   const connectionScope = useMemo(() => ({ client, viewerId }), [client, viewerId]);
   const connections = useConnectionGate(enabled, connectionScope);
   const history = useHistoryExport(client, viewerId, authorized, authority);
   const execute = async (action: LifecycleAction) => {
-    if (!authorized || inFlight.current) return;
-    if (action.kind === 'revive_sandbox' && funding?.blocked) {
-      void funding.recheck();
-      return;
-    }
+    if (currentAuthority.current !== authority || !authorized || inFlight.current) return;
+    if (action.kind === 'revive_sandbox' && !canSpend()) return;
     inFlight.current = true;
     setPending(true);
     setError(undefined);
@@ -238,11 +238,12 @@ export function useResourceActions(
           setSandboxRequests((requests) =>
             requests.filter(({ key }) => key !== options.idempotencyKey),
           );
-          setError(
-            failure.status === 402
-              ? 'Your account is restricted. Recheck billing status before selecting Resume.'
-              : 'Billing status is temporarily unavailable. Recheck before selecting Resume.',
-          );
+          setError({
+            kind: 'sandbox-funding-refusal',
+            status: failure.status,
+            action: 'resume',
+            scope: funding?.scope,
+          });
           return;
         }
       }
@@ -395,7 +396,10 @@ export function useResourceActions(
       deletion !== undefined ||
       stopping !== undefined ||
       connections.pending,
-    error: history.error ?? error ?? connections.error,
+    error:
+      history.error ??
+      fundingActionMessage(error, funding?.enabled ? funding.scope : undefined) ??
+      connections.error,
     viewAllDeletionReceipts: authorized && retained ? openDeletionList : undefined,
     viewDeletionStatus: noticeDisabled
       ? undefined

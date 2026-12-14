@@ -92,6 +92,7 @@ export function SandboxPage({
   const stale = pollError || stored?.request !== request || accessUncertain || ownerMismatch;
   const canResume =
     !stale &&
+    !(owner === viewerId && funding?.blocked) &&
     permissions.pauseSandbox &&
     state.status === 'ready' &&
     state.sandbox.status === 'paused' &&
@@ -405,10 +406,7 @@ export function SandboxPage({
           onCancel={() => onNavigate({ kind: 'home' })}
         />
       ) : null}
-      <SandboxFundingNotice
-        funding={ownerFunding}
-        paused={!stale && sandbox.status === 'paused'}
-      />
+      <SandboxFundingNotice funding={ownerFunding} paused={!stale && sandbox.status === 'paused'} />
       <SandboxAlerts
         sandbox={sandbox}
         pollError={pollError}

@@ -1,3 +1,5 @@
+import { useFundingDispatchGuard } from '../data/useFundingDispatchGuard';
+import { fundingActionMessage } from '../data/fundingActionMessage';
 import { SandboxFundingError } from '@cma/client';
 import { SandboxFundingContext } from '../data/sandboxStanding';
 import { useContext, useEffect, useRef, useState } from 'react';
@@ -7,15 +9,24 @@ import { creationFailure, type CreationFailure } from './failure';
 /** The retained closure owns both the immutable body and the command key. */
 export function useCreationCommand<Result>(onCreated: (result: Result) => void) {
   const funding = useContext(SandboxFundingContext);
+  const canSpend = useFundingDispatchGuard();
   const [pending, setPending] = useState(false);
-  const [failure, setFailure] = useState<CreationFailure>();
+  const [failure, setFailure] = useState<
+    | { readonly kind: 'ordinary'; readonly failure: CreationFailure }
+    | {
+        readonly kind: 'funding';
+        readonly failure: CreationFailure;
+        readonly status: number;
+        readonly scope: object | undefined;
+      }
+  >();
   const active = useRef<AbortController | undefined>(undefined);
   const retained = useRef<((options: CommandOptions) => Promise<Result>) | undefined>(undefined);
   const unresolved = useRef(false);
   const keys = useRef(new CommandKeys());
   useEffect(() => () => active.current?.abort(), []);
   const submit = async (operation: (options: CommandOptions) => Promise<Result>) => {
-    if (active.current !== undefined) return;
+    if (active.current !== undefined || (!unresolved.current && !canSpend())) return;
     retained.current ??= operation;
     const request = new AbortController();
     active.current = request;
@@ -34,19 +45,15 @@ export function useCreationCommand<Result>(onCreated: (result: Result) => void) 
     } catch (error: unknown) {
       if (request.signal.aborted) return;
       funding?.reportRefusal(error);
-      const problem =
-        error instanceof SandboxFundingError && !unresolved.current
-          ? {
-              ...creationFailure(error),
-              uncertain: false,
-              message:
-                error.status === 402
-                  ? 'Your account is restricted. Recheck billing status before creating again.'
-                  : 'Billing status is temporarily unavailable. Your draft is saved.',
-            }
-          : creationFailure(error, unresolved.current);
+      const definitive = error instanceof SandboxFundingError && !unresolved.current;
+      const failure = creationFailure(error, unresolved.current);
+      const problem = definitive ? { ...failure, uncertain: false } : failure;
       unresolved.current = problem.uncertain;
-      setFailure(problem);
+      setFailure(
+        definitive
+          ? { kind: 'funding', failure: problem, status: error.status, scope: funding?.scope }
+          : { kind: 'ordinary', failure: problem },
+      );
       if (!problem.uncertain) {
         retained.current = undefined;
         keys.current.settle('create');
@@ -58,8 +65,23 @@ export function useCreationCommand<Result>(onCreated: (result: Result) => void) 
   };
   return {
     pending,
-    failure,
-    locked: pending || failure?.uncertain === true,
+    failure:
+      failure?.kind === 'funding'
+        ? {
+            ...failure.failure,
+            message:
+              fundingActionMessage(
+                {
+                  kind: 'sandbox-funding-refusal',
+                  status: failure.status,
+                  action: 'create',
+                  scope: failure.scope,
+                },
+                funding?.enabled ? funding.scope : undefined,
+              ) ?? failure.failure.message,
+          }
+        : failure?.failure,
+    locked: pending || failure?.failure.uncertain === true,
     submit,
     retry: () => {
       if (retained.current !== undefined) void submit(retained.current);
