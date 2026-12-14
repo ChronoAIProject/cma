@@ -1,8 +1,5 @@
 //! Bound and spread distinct bearer verifications from concurrent reads.
-use std::{
-    sync::atomic::{AtomicU32, Ordering},
-    time::Duration,
-};
+use std::time::Duration;
 use tokio::sync::{Notify, Semaphore, SemaphorePermit};
 
 use super::{
@@ -29,7 +26,6 @@ const START_MS: u64 = END_MS * SMALL_BATCH as u64 / MAX_INVENTORY as u64;
 
 pub(super) struct InventoryAdmission {
     permits: Semaphore,
-    sequence: [AtomicU32; 2],
     uncongested: Notify,
 }
 
@@ -37,7 +33,6 @@ impl Default for InventoryAdmission {
     fn default() -> Self {
         Self {
             permits: Semaphore::new(MAX_INVENTORY),
-            sequence: [const { AtomicU32::new(1) }; 2],
             uncongested: Notify::new(),
         }
     }
@@ -72,24 +67,22 @@ impl InventoryAdmission {
             permit: Some(try_verification_slot(&self.permits)?),
             gate: self,
         };
-        if self.permits.available_permits() < MAX_INVENTORY - 1 {
+        let position = MAX_INVENTORY - self.permits.available_permits();
+        if position > 1 {
             // Only an isolated leader starts immediately. A small batch may
             // follow its first completion, but never flush the tail of a burst.
-            // Profiles launch both userinfo and introspection. Separate, mirrored
-            // sequences keep alternating request types from clustering together.
-            let position = self.sequence[usize::from(profile)]
-                .fetch_add(1, Ordering::Relaxed)
-                .reverse_bits();
-            let position = if profile { !position } else { position };
-            let delay = Duration::from_millis(
-                START_MS + (((END_MS - START_MS) * u64::from(position)) >> u32::BITS),
-            ) * verification_calls(profile);
             let start = tokio::time::Instant::now();
             tokio::select! {
                 _ = expedited.notified() => {},
                 _ = async {
                     let _ = tokio::time::timeout(Duration::from_millis(START_MS), finished).await;
-                    if !self.uncongested() {
+                    let active = MAX_INVENTORY - self.permits.available_permits();
+                    if active > SMALL_BATCH {
+                        // Keep a slot for the initial leader even when it has
+                        // finished. Cancellations cannot extend the deadline.
+                        let slots = (active + 1).max(position);
+                        let offset = (END_MS - START_MS) * position as u64 / slots as u64;
+                        let delay = Duration::from_millis(START_MS + offset) * verification_calls(profile);
                         tokio::time::sleep_until(start + delay).await;
                     }
                 } => {},

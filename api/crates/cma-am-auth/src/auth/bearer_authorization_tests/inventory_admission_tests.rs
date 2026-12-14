@@ -2,6 +2,40 @@ use super::*;
 use crate::auth::RequestAuth;
 
 #[tokio::test(start_paused = true)]
+async fn mixed_read_bursts_do_not_inherit_earlier_replicas_timing() {
+    use crate::auth::inventory_admission::InventoryAdmission;
+
+    let gates = [(); 8].map(|_| InventoryAdmission::default());
+    for _ in 0..6 {
+        let reads = futures_util::future::join_all((0..100).map(|i| {
+            let gate = &gates[i % gates.len()];
+            let control = i >= 90;
+            let profile = !control && (i / gates.len()) % 2 == 0;
+            async move {
+                let expedited = tokio::sync::Notify::new();
+                let _permit = if control || matches!(i, 60 | 61) {
+                    None
+                } else {
+                    Some(gate.admit(&expedited, profile).await.unwrap())
+                };
+                let start = tokio::time::Instant::now();
+                tokio::time::sleep(Duration::from_millis(369)).await;
+                (start, profile)
+            }
+        }))
+        .await;
+        let mut starts: Vec<_> = reads
+            .into_iter()
+            .flat_map(|(start, profile)| std::iter::repeat_n(start, if profile { 2 } else { 1 }))
+            .collect();
+        starts.sort_unstable();
+        assert!(starts
+            .windows(51)
+            .all(|b| b[50] - b[0] >= Duration::from_secs(1)));
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn replica_local_batches_do_not_flush_a_shared_issuer_on_the_first_release() {
     use crate::auth::inventory_admission::InventoryAdmission;
 
