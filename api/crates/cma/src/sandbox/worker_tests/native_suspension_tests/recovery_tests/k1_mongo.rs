@@ -89,6 +89,17 @@ async fn native_process_loss_after_settled_revive_reopens_the_original_agent() {
     assert_eq!(lease.op_id, recovering.in_flight_operation().unwrap().op_id);
     assert_eq!(lease.op_fence, prior.operation_fence() + 1);
 
+    let due = SystemTime::UNIX_EPOCH
+        + Duration::from_millis(
+            u64::try_from(recovering.in_flight_operation().unwrap().lease_until_ms).unwrap(),
+        );
+    fixture
+        .step(
+            &before.id,
+            due + Duration::from_millis(10),
+            &runtime_image(),
+        )
+        .await;
     let after = fixture
         .drive(&before.id, SandboxStatus::Active, &runtime_image())
         .await;
