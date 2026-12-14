@@ -169,6 +169,10 @@ export const accessRequests = {
     );
     if (result.id !== id)
       throw new ProtocolError('Agent Manager returned a different access request.');
+    if (
+      action === 'deny' ? result.status !== 'denied' : ['pending', 'denied'].includes(result.status)
+    )
+      throw new ProtocolError('Agent Manager did not confirm the access decision.');
     return result;
   },
 };

@@ -463,3 +463,31 @@ it('requires service connection readiness before the final approval and does not
     expect.any(AbortSignal),
   );
 });
+
+it('skips a pending request without starting a missing connection', async () => {
+  vi.mocked(connectionClient.check).mockResolvedValue({
+    owner: 'owner',
+    ready: false,
+    checked_at: '2026-10-15T00:00:00Z',
+    services: [],
+  });
+  const start = vi.spyOn(connectionClient, 'start');
+  const decide = vi.spyOn(accessRequests, 'decide').mockResolvedValue({
+    ...request,
+    status: 'denied',
+  });
+  show();
+  await screen.findByRole('button', { name: 'Connect services' });
+  await userEvent.click(screen.getByRole('button', { name: 'Deny' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(decide).toHaveBeenCalledExactlyOnceWith(
+    request.agent_id,
+    request.id,
+    'deny',
+    expect.any(String),
+    [],
+    expect.any(AbortSignal),
+    undefined,
+  );
+  expect(start).not.toHaveBeenCalled();
+});
