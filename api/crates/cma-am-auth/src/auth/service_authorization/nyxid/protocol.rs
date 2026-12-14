@@ -35,6 +35,26 @@ pub(super) enum ConsentRead {
     UnsupportedCredential,
 }
 
+impl ConsentRead {
+    pub(super) fn requested(
+        &self,
+        services: &BTreeMap<ServiceId, Service>,
+    ) -> Result<BTreeSet<ServiceId>, StoreError> {
+        match self {
+            Self::Available(grant) => missing(grant.as_ref(), services),
+            Self::UnsupportedCredential => Ok(services.keys().cloned().collect()),
+        }
+    }
+
+    pub(super) fn incremental_scope(&self) -> Result<Option<&str>, StoreError> {
+        match self {
+            Self::Available(Some(grant)) if grant.live()? => Ok(Some(&grant.scopes)),
+            Self::Available(_) => Ok(None),
+            Self::UnsupportedCredential => Ok(Some("proxy")),
+        }
+    }
+}
+
 pub(super) async fn read_consent(
     request: reqwest::RequestBuilder,
     client: &str,
@@ -43,6 +63,7 @@ pub(super) async fn read_consent(
     if status == reqwest::StatusCode::FORBIDDEN {
         let error: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| unavailable())?;
         if error["error"] == "forbidden"
+            && error.get("error_code").is_none_or(|code| code == 1002)
             && error["details"]["reason"] == "credential_type_unsupported"
             && error["details"]["credential_type"] == "oauth_client"
         {
@@ -75,17 +96,22 @@ pub(super) struct Discovery {
     pub introspection_endpoint: String,
 }
 impl Discovery {
-    pub fn validate(&self, issuer: &Url, api_origin: &Url) -> Result<(), StoreError> {
+    pub fn validate(
+        &self,
+        issuer: &Url,
+        api_origin: &Url,
+        browser_origin: &Url,
+    ) -> Result<(), StoreError> {
         if Url::parse(&self.issuer).ok().as_ref() != Some(issuer) {
             return Err(unavailable());
         }
-        for endpoint in [
-            &self.authorization_endpoint,
-            &self.token_endpoint,
-            &self.introspection_endpoint,
+        for (endpoint, origin) in [
+            (&self.authorization_endpoint, browser_origin),
+            (&self.token_endpoint, api_origin),
+            (&self.introspection_endpoint, api_origin),
         ] {
             let url = Url::parse(endpoint).map_err(|_| unavailable())?;
-            if url.origin() != api_origin.origin()
+            if url.origin() != origin.origin()
                 || !url.username().is_empty()
                 || url.password().is_some()
                 || url.query().is_some()
@@ -283,8 +309,69 @@ pub(super) struct Introspection {
     iss: Option<String>,
     token_type: Option<String>,
     exp: Option<u64>,
+    scope: Option<String>,
+    resource: Option<Vec<String>>,
 }
+
+#[derive(Deserialize)]
+struct ServiceGrant {
+    allowed_service_ids: Option<Vec<uuid::Uuid>>,
+}
+
+fn read_confirmed_service_grant(value: &SecretValue) -> Result<ServiceGrant, StoreError> {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+
+    let mut parts = value.expose().split('.');
+    let (Some(header), Some(payload), Some(signature), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return Err(unavailable());
+    };
+    if header.is_empty() || signature.is_empty() || payload.len() > 64 * 1024 {
+        return Err(unavailable());
+    }
+    let bytes = URL_SAFE_NO_PAD.decode(payload).map_err(|_| unavailable())?;
+    serde_json::from_slice(&bytes).map_err(|_| unavailable())
+}
+
 impl Introspection {
+    pub(super) fn missing_from_grant(
+        &self,
+        value: &SecretValue,
+        services: &BTreeMap<ServiceId, Service>,
+    ) -> Result<BTreeSet<ServiceId>, StoreError> {
+        if !self
+            .scope
+            .as_ref()
+            .is_some_and(|scope| scope.split_ascii_whitespace().any(|scope| scope == "proxy"))
+        {
+            return Ok(services.keys().cloned().collect());
+        }
+        // The caller already introspected this exact access token with the pinned provider.
+        let grant = read_confirmed_service_grant(value)?;
+        let ids = grant.allowed_service_ids.as_deref();
+        let resources = self.resource.as_deref();
+        if ids.is_none() && resources.is_none() {
+            return Err(unavailable());
+        }
+        if ids.is_some_and(|ids| ids.len() > 1024)
+            || resources.is_some_and(|uris| uris.len() > 1024)
+        {
+            return Err(unavailable());
+        }
+        services
+            .iter()
+            .filter_map(|(id, service)| {
+                let matches_id = ids.is_none_or(|ids| {
+                    uuid::Uuid::parse_str(&service.id).is_ok_and(|id| ids.contains(&id))
+                });
+                let matches_resource =
+                    resources.is_none_or(|uris| uris.contains(&service.resource_uri));
+                (!(matches_id && matches_resource)).then_some(Ok(id.clone()))
+            })
+            .collect()
+    }
+
     pub fn matches(&self, issuer: &Url, client: &str, subject: &SubjectId) -> bool {
         self.active
             && self.sub.as_deref() == Some(subject.as_str())

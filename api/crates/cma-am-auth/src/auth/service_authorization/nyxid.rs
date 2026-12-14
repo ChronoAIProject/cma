@@ -3,11 +3,12 @@ use super::*;
 use std::collections::BTreeMap;
 
 mod protocol;
-use protocol::{Consent, ConsentRead, Discovery, Service};
+use protocol::{ConsentRead, Discovery, Service};
 
 pub(super) struct Nyxid {
     issuer: Url,
     api_origin: Url,
+    browser_origin: Url,
     management_url: Url,
 }
 
@@ -30,6 +31,7 @@ impl Nyxid {
             issuer: config.issuer.clone(),
             api_origin: config.api_origin.clone(),
             management_url: browser.join("settings/consents").ok()?,
+            browser_origin: browser,
         })
     }
 
@@ -52,7 +54,7 @@ impl Nyxid {
                 .get(format!("{base}/.well-known/openid-configuration")),
         )
         .await?;
-        value.validate(&self.issuer, &self.api_origin)?;
+        value.validate(&self.issuer, &self.api_origin, &self.browser_origin)?;
         Ok(value)
     }
 
@@ -85,7 +87,7 @@ impl Nyxid {
         &self,
         auth: &AuthState,
         intent: &RecoveryIntent,
-    ) -> Result<(Option<Consent>, BTreeMap<ServiceId, Service>), StoreError> {
+    ) -> Result<(ConsentRead, BTreeMap<ServiceId, Service>), StoreError> {
         let token = self.token(auth, &intent.subject).await?;
         self.evidence_with_token(auth, intent, &token).await
     }
@@ -95,14 +97,12 @@ impl Nyxid {
         auth: &AuthState,
         intent: &RecoveryIntent,
         token: &SecretValue,
-    ) -> Result<(Option<Consent>, BTreeMap<ServiceId, Service>), StoreError> {
+    ) -> Result<(ConsentRead, BTreeMap<ServiceId, Service>), StoreError> {
         if intent.issuer != self.issuer.as_str() || intent.required.len() > 100 {
             return Err(protocol::unavailable());
         }
         let (base, _, _) = self.client(auth)?;
-        let ConsentRead::Available(consent) = self.consent(auth, token).await? else {
-            return Err(protocol::unavailable());
-        };
+        let consent = self.consent(auth, token).await?;
         let services: protocol::Services = protocol::read(
             auth.http
                 .get(format!("{base}/api/v1/user-services"))
@@ -123,7 +123,7 @@ impl GrantAuthority for Nyxid {
     }
 
     fn authorization_origin(&self) -> Option<&Url> {
-        Some(&self.api_origin)
+        Some(&self.browser_origin)
     }
 
     fn management_url(&self) -> Option<Url> {
@@ -194,7 +194,7 @@ impl GrantAuthority for Nyxid {
         intent: &RecoveryIntent,
     ) -> Result<Option<BTreeSet<ServiceId>>, StoreError> {
         let (consent, services) = self.evidence(auth, intent).await?;
-        Ok(Some(protocol::missing(consent.as_ref(), &services)?))
+        Ok(Some(consent.requested(&services)?))
     }
 
     async fn consent_url(
@@ -206,7 +206,7 @@ impl GrantAuthority for Nyxid {
     ) -> Result<Option<Url>, StoreError> {
         let discovery = self.discovery(auth).await?;
         let (consent, services) = self.evidence(auth, intent).await?;
-        if protocol::missing(consent.as_ref(), &services)? != intent.requested
+        if consent.requested(&services)? != intent.requested
             || intent.requested.is_empty()
             || !protocol::redirect_allowed(auth, &intent.redirect_uri)
         {
@@ -215,9 +215,7 @@ impl GrantAuthority for Nyxid {
         let (_, client, _) = self.client(auth)?;
         let mut url =
             Url::parse(&discovery.authorization_endpoint).map_err(|_| protocol::unavailable())?;
-        let live = consent
-            .as_ref()
-            .filter(|grant| grant.live().unwrap_or(false));
+        let scope = consent.incremental_scope()?;
         {
             let mut query = url.query_pairs_mut();
             query.extend_pairs([
@@ -229,8 +227,8 @@ impl GrantAuthority for Nyxid {
                 ("code_challenge_method", "S256"),
                 ("prompt", "consent"),
             ]);
-            if let Some(grant) = live {
-                query.append_pair("scope", &grant.scopes);
+            if let Some(scope) = scope {
+                query.append_pair("scope", scope);
                 query.append_pair("service_access_mode", "incremental");
                 query.append_pair("include_granted_scopes", "true");
                 for id in &intent.requested {
@@ -287,15 +285,16 @@ impl GrantAuthority for Nyxid {
         if !verified.matches(&self.issuer, client, &intent.subject) {
             return Ok(None);
         }
-        // Read back with the exchanged credential; never install it in the original login.
         let (grant, services) = self.evidence_with_token(auth, intent, &token).await?;
-        if grant.is_none() {
-            return Ok(None);
-        }
+        let missing = match grant {
+            ConsentRead::Available(Some(grant)) => protocol::missing(Some(&grant), &services)?,
+            ConsentRead::Available(None) => return Ok(None),
+            ConsentRead::UnsupportedCredential => verified.missing_from_grant(&token, &services)?,
+        };
         Ok(Some(ConsentIdentity {
             subject: intent.subject.clone(),
             issuer: intent.issuer.clone(),
-            missing: protocol::missing(grant.as_ref(), &services)?,
+            missing,
         }))
     }
 }
