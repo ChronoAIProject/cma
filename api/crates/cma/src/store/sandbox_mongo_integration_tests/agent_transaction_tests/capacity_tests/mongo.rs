@@ -273,7 +273,18 @@ pub(in crate::store) async fn verify_full_log_cleanup(bytes: bool, boundary: Opt
     let mut stopped = store.get_agent(&agent.id).await.unwrap().unwrap();
     assert_eq!(stopped.status, AgentStatus::Stopped);
     assert_eq!(stopped.stop_reason, Some(AgentStopReason::Owner));
-    assert_eq!(stopped.conversation, agent.conversation);
+    let mut expected = agent.conversation.clone();
+    expected.last_seq += 1;
+    assert_eq!(stopped.conversation, expected);
+    let tail = store.agent_log(&agent.id, original_head, 2).await.unwrap();
+    assert_eq!(tail.len(), 1);
+    assert_eq!(tail[0].seq, expected.last_seq);
+    assert_eq!(
+        tail[0].kind,
+        AgentLogKind::Stopped {
+            reason: "owner".into(),
+        }
+    );
     assert_eq!(
         store
             .read_owner_stop_acknowledgement(&stopped)
