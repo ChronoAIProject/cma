@@ -2,10 +2,10 @@
 use super::*;
 use crate::store::{
     agent_reads::read_list_agent, resource_access::records, sandboxes::read_sandbox,
-    workspaces::read_workspace, worktrees::read_worktree,
+    workspaces::read_workspace, worktrees::read_list_worktree,
 };
 use layer2_core::resource_access::{ResourceLineage, ResourceSelector, ResourceTarget};
-use mongodb::bson::{RawBsonRef, RawDocument};
+use mongodb::bson::{RawBsonRef, RawDocument, RawDocumentBuf};
 use std::collections::BTreeMap;
 
 // Borrow the row so nested Agents can use the same decoder as selection.
@@ -30,7 +30,7 @@ pub(super) fn frame(
 #[derive(Default)]
 pub(super) struct Sources {
     agents: BTreeMap<String, Agent>,
-    trees: BTreeMap<String, Document>,
+    trees: BTreeMap<String, RawDocumentBuf>,
     workspaces: BTreeMap<String, Document>,
     sandboxes: BTreeMap<String, Document>,
     policies: BTreeMap<String, Document>,
@@ -57,18 +57,19 @@ impl Sources {
         if kind == "agent" {
             let agent =
                 read_list_agent(raw.as_bytes()).map_err(|_| ResourceAccessStoreError::Corrupt)?;
-            if self.agents.insert(agent.id.to_string(), agent).is_some()
-                || self.agents.len() > max_rows
-            {
-                return Err(ResourceAccessStoreError::Corrupt);
-            }
-            return Ok(());
+            return insert(&mut self.agents, agent.id.to_string(), agent, max_rows);
+        }
+        if kind == "worktree" {
+            // Candidate IDs can be stale. Only decode parents used by this snapshot.
+            let id = raw
+                .get_str("_id")
+                .map_err(|_| ResourceAccessStoreError::Corrupt)?;
+            return insert(&mut self.trees, id.to_owned(), raw.to_owned(), max_rows);
         }
         let document: Document = tracing::debug_span!(target: "cma.agent_inventory", "bson_decode")
             .in_scope(|| mongodb::bson::deserialize_from_slice(raw.as_bytes()))
             .map_err(|_| ResourceAccessStoreError::Corrupt)?;
         let (map, limit) = match kind {
-            "worktree" => (&mut self.trees, max_rows),
             "workspace" => (&mut self.workspaces, max_rows),
             "sandbox" => (&mut self.sandboxes, max_rows),
             "policy" => (&mut self.policies, max_rows),
@@ -82,10 +83,7 @@ impl Sources {
             .get_str("_id")
             .map_err(|_| ResourceAccessStoreError::Corrupt)?
             .to_owned();
-        if map.insert(id, document).is_some() || map.len() > limit {
-            return Err(ResourceAccessStoreError::Corrupt);
-        }
-        Ok(())
+        insert(map, id, document, limit)
     }
     #[tracing::instrument(
         level = "debug",
@@ -132,7 +130,7 @@ impl Sources {
         let mut policies = BTreeMap::new();
         for (_, agent) in agents {
             let tree = cached(&mut trees, &source_trees, agent.worktree_id.as_str(), |d| {
-                read_worktree(d).map_err(|_| ResourceAccessStoreError::Corrupt)
+                read_list_worktree(d.as_bytes()).map_err(|_| ResourceAccessStoreError::Corrupt)
             })?;
             let workspace = cached(
                 &mut workspaces,
@@ -206,11 +204,23 @@ impl Sources {
         Ok(rows)
     }
 }
-fn cached<T: Clone>(
+fn insert<T>(
+    map: &mut BTreeMap<String, T>,
+    id: String,
+    value: T,
+    limit: usize,
+) -> Result<(), ResourceAccessStoreError> {
+    if map.insert(id, value).is_some() || map.len() > limit {
+        return Err(ResourceAccessStoreError::Corrupt);
+    }
+    Ok(())
+}
+
+fn cached<T: Clone, S>(
     cache: &mut BTreeMap<String, T>,
-    source: &BTreeMap<String, Document>,
+    source: &BTreeMap<String, S>,
     id: &str,
-    decode: impl FnOnce(&Document) -> Result<T, ResourceAccessStoreError>,
+    decode: impl FnOnce(&S) -> Result<T, ResourceAccessStoreError>,
 ) -> Result<T, ResourceAccessStoreError> {
     if let Some(record) = cache.get(id) {
         return Ok(record.clone());
@@ -239,6 +249,67 @@ mod tests {
             let bytes = bad.to_vec().unwrap();
             assert!(frame(RawDocument::from_bytes(&bytes).unwrap()).is_err());
         }
+    }
+
+    #[test]
+    fn framed_worktrees_keep_point_read_checks_and_row_limits() {
+        use crate::store::worktrees::{read_worktree, worktree_document};
+        use layer2_core::sandbox::{Worktree, WorktreeStatus};
+
+        let agent = crate::store::agent_log_segments::mongo_tests::fixtures::agent();
+        let tree = Worktree {
+            id: agent.worktree_id,
+            workspace_id: agent.workspace_id,
+            sandbox_id: agent.sandbox_id,
+            owner: agent.owner,
+            name: "tree".into(),
+            path: "/test/tree".into(),
+            branch: "test".into(),
+            base_commit: "abc123".into(),
+            status: WorktreeStatus::Ready,
+            agent_id: Some(agent.id),
+            revision: 1,
+        };
+        let mut row = worktree_document(&tree).unwrap();
+        for version in [mongodb::bson::Bson::Int32(1), mongodb::bson::Bson::Int64(1)] {
+            row.insert("document_schema_version", version);
+            assert_eq!(read_worktree(&row).unwrap(), tree);
+            assert_eq!(read_list_worktree(&row.to_vec().unwrap()).unwrap(), tree);
+        }
+        for field in [
+            "_id",
+            "workspace_id",
+            "sandbox_id",
+            "owner",
+            "name",
+            "status",
+            "revision",
+            "record",
+            "document_schema_version",
+        ] {
+            let mut bad = row.clone();
+            bad.insert(field, "invalid");
+            assert!(read_worktree(&bad).is_err(), "{field}");
+            assert!(
+                read_list_worktree(&bad.to_vec().unwrap()).is_err(),
+                "{field}"
+            );
+        }
+        let bytes = row.to_vec().unwrap();
+        let raw = RawDocument::from_bytes(&bytes).unwrap();
+        let mut sources = Sources::default();
+        let mut insert = |limit| {
+            sources.insert("worktree", raw, limit, &mut |_, _| {
+                panic!("unexpected evidence")
+            })
+        };
+        insert(1).unwrap();
+        assert!(insert(1).is_err());
+        assert!(Sources::default()
+            .insert("worktree", raw, 0, &mut |_, _| {
+                panic!("unexpected evidence")
+            })
+            .is_err());
     }
 
     #[test]
