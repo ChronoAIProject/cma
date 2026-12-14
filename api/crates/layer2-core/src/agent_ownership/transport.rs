@@ -154,17 +154,19 @@ impl TransportAuthority for Authority {
                     })
                 },
                 async {
-                    let renewed = if self.policy == super::MaintenancePolicy::ContainFailures {
-                        self.renew_challenged_owner(until).await
-                    } else {
-                        store
-                            .renew_for_challenge_until(&self.token, until)
-                            .await
-                            .and_then(|lease| {
-                                lease.ok_or_else(|| {
-                                    OwnershipError::Unavailable("renewal was not issued".into())
-                                })
+                    use super::MaintenancePolicy::{ContainFailures, Legacy};
+                    let renewal = store.clone().challenge_renewal(&self.token, until);
+                    let renewed = match (self.policy, renewal) {
+                        (ContainFailures, Some(write)) => {
+                            self.renew_challenged_owner(write, until).await
+                        }
+                        (ContainFailures, None) => self.renew_store_owned().await,
+                        (Legacy, Some(write)) => write.await.and_then(|lease| {
+                            lease.ok_or_else(|| {
+                                OwnershipError::Unavailable("renewal was not issued".into())
                             })
+                        }),
+                        (Legacy, None) => bounded(store.renew(&self.token)).await,
                     };
                     renewed.inspect_err(|error| {
                         self.receiver_error("receiver_store_renew", error);

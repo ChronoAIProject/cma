@@ -375,12 +375,15 @@ impl OwnershipStore for MongoAgentOwnership {
         self.renew_owner_until(token, None).await
     }
 
-    async fn renew_for_challenge_until(
-        &self,
+    fn challenge_renewal(
+        self: std::sync::Arc<Self>,
         token: &OwnershipToken,
         until: tokio::time::Instant,
-    ) -> Result<Option<OwnershipLease>, OwnershipError> {
-        self.renew_owner_until(token, Some(until)).await
+    ) -> Option<layer2_core::agent_ownership::ChallengeRenewal> {
+        let token = token.clone();
+        Some(Box::pin(async move {
+            self.renew_owner_until(&token, Some(until)).await
+        }))
     }
 
     fn supports_batch_renewal(&self) -> bool {

@@ -145,6 +145,10 @@ impl HeartbeatError {
     }
 }
 
+/// An unpolled renewal of the exact token, owned independently of the receiver waiter.
+pub type ChallengeRenewal =
+    futures_util::future::BoxFuture<'static, Result<Option<OwnershipLease>, OwnershipError>>;
+
 /// The production adapter uses majority writes and transaction fences. A released
 /// owner row retains its epoch forever; acquisition must never reset that counter.
 #[async_trait::async_trait]
@@ -247,14 +251,14 @@ pub trait OwnershipStore: Send + Sync {
     ) -> Result<Option<OwnershipLease>, OwnershipError> {
         self.renew(token).await.map(Some)
     }
-    /// A receiver has already issued a challenge. Only a known aborted write
-    /// may use the remaining time in that challenge for normal conflict retry.
-    async fn renew_for_challenge_until(
-        &self,
-        token: &OwnershipToken,
+    /// Stores that recognize a confirmed write conflict can use the original receiver
+    /// window. Other stores retain their ordinary renewal and cancellation semantics.
+    fn challenge_renewal(
+        self: std::sync::Arc<Self>,
+        _token: &OwnershipToken,
         _until: tokio::time::Instant,
-    ) -> Result<Option<OwnershipLease>, OwnershipError> {
-        bounded(self.renew_for_custody(token)).await
+    ) -> Option<ChallengeRenewal> {
+        None
     }
     fn supports_batch_renewal(&self) -> bool {
         false

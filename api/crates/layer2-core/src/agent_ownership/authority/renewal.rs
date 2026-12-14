@@ -64,15 +64,10 @@ impl Authority {
 
     pub(in crate::agent_ownership) async fn renew_challenged_owner(
         &self,
+        renewal: super::super::ChallengeRenewal,
         until: Instant,
     ) -> Result<OwnershipLease, OwnershipError> {
-        let operation = self.admit_renewal(|| {
-            let store = self.store.as_ref().expect("store-backed authority").clone();
-            let token = self.token.clone();
-            LeaseWrite::renewal_with(
-                async move { store.renew_for_challenge_until(&token, until).await },
-            )
-        })?;
+        let operation = self.admit_renewal(|| LeaseWrite::renewal_with(renewal))?;
         self.await_renewal(operation, until).await
     }
 

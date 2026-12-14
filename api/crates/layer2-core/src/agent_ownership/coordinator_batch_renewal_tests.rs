@@ -501,3 +501,36 @@ async fn overlapping_challenges_share_the_unfinished_renewal() {
     assert_eq!(store.calls.load(Ordering::SeqCst), 1);
     assert!(owner.is_current());
 }
+
+#[tokio::test(start_paused = true)]
+async fn dropping_a_challenge_preserves_the_ordinary_stores_admitted_write() {
+    use layer3_adapter::owner_protocol::TransportAuthority;
+
+    let fixture = Fixture::with_policy(1, MaintenancePolicy::ContainFailures).await;
+    let owner = &fixture.owners[0];
+    let store = &fixture.store;
+    *store.reply.lock().unwrap() = Reply::Renew;
+    let prior = fixture.leases().await.remove(0);
+    store.gate.store(true, Ordering::SeqCst);
+    tokio::select! {
+        result = owner.renew_for_challenge() => panic!("unexpected renewal {result:?}"),
+        () = store.entered.notified() => (),
+    }
+    tokio::time::advance(Duration::from_millis(STORE_DEADLINE_MS + 100)).await;
+    tokio::task::yield_now().await;
+    store.gate.store(false, Ordering::SeqCst);
+    store.resume.notify_one();
+    tokio::time::timeout(Duration::from_secs(1), async {
+        loop {
+            let current = fixture.leases().await.remove(0);
+            assert_eq!(current.token, prior.token);
+            if current.expires_at_ms > prior.expires_at_ms {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("admitted renewal must outlive the caller's wait");
+    assert_eq!(store.calls.load(Ordering::SeqCst), 1);
+}
