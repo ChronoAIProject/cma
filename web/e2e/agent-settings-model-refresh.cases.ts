@@ -94,6 +94,7 @@ test('LOCAL choosing the checked model preserves reasoning effort through a sett
     model: 'gpt-6',
     reasoning_effort: 'high',
     permission_mode: 'autonomous',
+    pending: false,
   };
   let reads = 0;
   const writes: unknown[] = [];
