@@ -2,7 +2,7 @@ import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-li
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { accessRequests, AgentAccessError, type AgentAccessRequest } from './accessRequests';
-import { AgentAccessRequests } from './AccessRequestDialog';
+import { AgentAccessRequests } from './AgentAccessRequests';
 import { useAccessRequests } from './useAccessRequests';
 import { connectionClient } from '../connections/client';
 

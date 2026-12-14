@@ -3,7 +3,9 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { connectionClient } from '../connections/client';
 import { accessRequests, type AgentAccessRequest } from './accessRequests';
-import { AgentAccessRequests } from './AccessRequestDialog';
+import { AgentAccessRequests } from './AgentAccessRequests';
+import { OwnerMessageStream } from './OwnerMessageStream';
+import { conversationFromTranscript } from './conversation';
 
 const catalog = vi.hoisted(() => ({
   listServices: vi.fn(),
@@ -24,6 +26,7 @@ const entries = [
   { id: 'ornn-api', catalogId: 'skills', name: 'Ornn' },
   { id: 'optional-service', catalogId: 'optional', name: 'Optional service' },
 ];
+const readAccessRequests = accessRequests.list;
 
 beforeEach(() => {
   sessionStorage.clear();
@@ -57,8 +60,9 @@ function show() {
 
 it('shows the trusted service and fixed scope rows without Agent-authored instructions', async () => {
   show();
-  await screen.findByRole('dialog', { name: 'Allow service access?' });
+  const dialog = await screen.findByRole('dialog', { name: 'Allow service access?' });
   expect(await screen.findByText('Requested')).toBeVisible();
+  expect(dialog).toHaveTextContent('Allow the Agent to use Paper Review to continue its task.');
   expect(screen.getByText('CMA model access')).toBeVisible();
   const rows = screen.getAllByRole('listitem');
   const ornn = rows.find((row) => within(row).queryByText('Ornn'));
@@ -68,6 +72,69 @@ it('shows the trusted service and fixed scope rows without Agent-authored instru
   expect(screen.queryByRole('checkbox')).toBeNull();
   expect(screen.queryByText(/Unverified instructions/)).toBeNull();
 });
+
+it.each([true, false])(
+  'anchors the confirmation before a review receipt (preloaded=%s)',
+  async (preloaded) => {
+    const inventory = 'The inventory is ready.';
+    const receipt = 'Submitted. [Open review round](https://example.org/review/1)';
+    const appendedAt = '2026-10-15T00:00:01Z';
+    const draw = (includeReceipt: boolean) => (
+      <OwnerMessageStream
+        agentId={request.agent_id}
+        viewerId="owner"
+        authorized
+        onApproval={vi.fn()}
+        accessRequests={{ granted: [], enabled: true }}
+        conversation={conversationFromTranscript({
+          agentId: request.agent_id,
+          throughSeq: 4,
+          turns: [
+            {
+              turnSequence: 1,
+              startedAt: '2026-10-15T00:00:00Z',
+              ownerMessage: '',
+              agentMessages: includeReceipt ? [inventory, receipt] : [inventory],
+              outcome: { type: 'completed' },
+              messages: [
+                { sequence: 2, role: 'assistant', content: inventory, appendedAt },
+                ...(includeReceipt
+                  ? [
+                      {
+                        sequence: 4,
+                        role: 'assistant' as const,
+                        content: receipt,
+                        appendedAt,
+                      },
+                    ]
+                  : []),
+              ],
+            },
+          ],
+        })}
+      />
+    );
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      Response.json({ items: [{ ...request, conversation_sequence: 3 }] }),
+    );
+    const [pending] = await readAccessRequests(request.agent_id, new AbortController().signal);
+    if (!pending) throw new Error('Expected the admitted request');
+    const succeeded = { ...pending, status: 'succeeded' } satisfies AgentAccessRequest;
+    vi.mocked(accessRequests.list).mockResolvedValue([pending]);
+    vi.spyOn(accessRequests, 'decide').mockResolvedValue(succeeded);
+    const view = render(draw(preloaded));
+    await userEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+    const notice = await screen.findByText('Access ready. Your Agent was notified.');
+    expect(
+      screen.getByText(inventory).closest('[data-message-key]')?.nextElementSibling === notice,
+    ).toBe(true);
+    if (!preloaded) view.rerender(draw(true));
+    const link = screen.getByRole('link', { name: 'Open review round' });
+    expect(notice.nextElementSibling === link.closest('[data-message-key]')).toBe(true);
+    expect(link).toHaveAttribute('href', 'https://example.org/review/1');
+    expect(screen.getAllByText(notice.textContent ?? '')).toHaveLength(1);
+  },
+);
 
 it('returns focus to the pending review after dismissal and reopens from the keyboard', async () => {
   const decide = vi.spyOn(accessRequests, 'decide');

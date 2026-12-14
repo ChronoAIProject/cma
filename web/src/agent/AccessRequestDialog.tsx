@@ -2,9 +2,8 @@ import { AsyncStatus } from '../ui/AsyncStatus';
 import { useMemo, useRef, useState } from 'react';
 import { useProfileViewsClient } from '../api/context';
 import type { RequestableServiceCatalogClient } from '../api/profiles';
-import { usePickerScopeKey, usePickerServices } from '../data/profiles/pickers';
+import { usePickerServices } from '../data/profiles/pickers';
 import { useAgentAccessDecision } from '../data/agentAuxiliary/accessDecision';
-import { Alert } from '../ui/Alert';
 import { ConnectionWizard } from '../connections/ConnectionWizard';
 import { GitHubConnectionCard } from '../connections/GithubConnectionCard';
 import { canSelectGitHubGrant } from '../connections/githubConnectionPresenter';
@@ -22,87 +21,10 @@ import {
 import { loadAccessDecision, saveAccessDecision } from './accessDecisionStorage';
 import type { SandboxStatus } from '../api/types';
 import { useScopeConnections } from './scopeConnections';
-import { useAccessRequests } from './useAccessRequests';
-import {
-  AccessOutcome,
-  AccessReviewEntry,
-  AccessRequestPresentation,
-  type AccessReview,
-} from './AccessRequestPresentation';
-import { accessServiceRows, catalogDecision, useObservedAccessRequest } from './accessPresentation';
+import { AccessRequestPresentation, type AccessReview } from './AccessRequestPresentation';
+import { accessServiceRows, catalogDecision } from './accessPresentation';
 
-export function AgentAccessRequests({
-  agentId,
-  owner,
-  granted,
-  enabled,
-  sandboxStatus,
-  running = false,
-  eventRevision = '',
-}: {
-  readonly agentId: string;
-  readonly owner?: string;
-  readonly granted: readonly string[];
-  readonly enabled: boolean;
-  readonly sandboxStatus?: SandboxStatus;
-  readonly running?: boolean;
-  readonly eventRevision?: string | number;
-}) {
-  const { requests, error, refresh, update } = useAccessRequests(
-    agentId,
-    owner,
-    enabled,
-    running,
-    eventRevision,
-  );
-  const [dismissed, setDismissed] = useState<readonly string[]>([]);
-  const reviewButton = useRef<HTMLButtonElement>(null);
-  const active = requests.find((item) =>
-    ['pending', 'connecting', 'applying'].includes(item.status),
-  );
-  const source: RequestableServiceCatalogClient | undefined = useProfileViewsClient()?.authoring;
-  const scope = JSON.stringify([owner, agentId, usePickerScopeKey(source)]);
-  const observed = useObservedAccessRequest(scope, active?.id);
-  if (!enabled) return null;
-  const outcome = requests.find((item) => item.id === observed);
-  const request =
-    active ??
-    (outcome?.status === 'failed' && !dismissed.includes(outcome.id) ? outcome : undefined) ??
-    requests.find((item) => item.status === 'failed' && !dismissed.includes(item.id));
-  const open = request !== undefined && !dismissed.includes(request.id);
-  return (
-    <>
-      {error ? <Alert tone="warning">{error}</Alert> : null}
-      {!active && (outcome?.status === 'succeeded' || outcome?.status === 'denied') ? (
-        <AccessOutcome key={outcome.id} status={outcome.status} />
-      ) : null}
-      {request && !open ? (
-        <AccessReviewEntry
-          buttonRef={reviewButton}
-          onOpen={() => setDismissed((ids) => ids.filter((id) => id !== request.id))}
-        />
-      ) : null}
-      {request ? (
-        <AccessRequestDialog
-          key={`${scope}:${request.id}`}
-          open={open}
-          request={request}
-          owner={owner}
-          granted={granted}
-          sandboxStatus={sandboxStatus}
-          onUpdate={update}
-          onRefresh={refresh}
-          onClose={() => setDismissed((ids) => [...ids, request.id])}
-          getReturnFocus={() =>
-            reviewButton.current ?? document.querySelector<HTMLElement>('main h1')
-          }
-        />
-      ) : null}
-    </>
-  );
-}
-
-function AccessRequestDialog({
+export function AccessRequestDialog({
   open,
   request,
   owner,

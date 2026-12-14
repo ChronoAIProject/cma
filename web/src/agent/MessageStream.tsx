@@ -1,6 +1,6 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { useRetainedOutput, type RetainedOutputAccess } from './useRetainedOutput';
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import type { ReactNode, Ref } from 'react';
 import type { TaskAcceptance } from '@cma/client';
 import type { ApprovalDecision } from './controller';
@@ -42,6 +42,7 @@ interface MessageStreamProps {
   readonly onApproval: (id: string, decision: ApprovalDecision) => void;
   readonly onReviewRetry?: (input: string) => void;
   readonly children?: ReactNode;
+  readonly afterMessage?: { readonly id: string; readonly content: ReactNode };
   readonly emptyMessage?: string;
   /** The Agent's recorded status, which poses the empty conversation's character. */
   readonly agentStatus?: ResourceStatus;
@@ -72,6 +73,7 @@ export function MessageStream({
   onApproval,
   onReviewRetry,
   children,
+  afterMessage,
   emptyMessage = 'Tell the Agent what you need in your own words, for example “Compare three project management tools for a small team.”',
   agentStatus,
   optimisticMessages,
@@ -159,56 +161,60 @@ export function MessageStream({
               activeRunId={activeRunId}
             />
           ) : (
-            <StreamEntry
-              retained={historyOnly}
-              key={messageStreamKey(entry)}
-              entry={entry}
-              approvalBusy={approvalBusy}
-              approvalReadOnly={
-                approvalReadOnly ||
-                (entry.kind === 'approval' &&
+            <Fragment key={messageStreamKey(entry)}>
+              <StreamEntry
+                retained={historyOnly}
+                entry={entry}
+                approvalBusy={approvalBusy}
+                approvalReadOnly={
+                  approvalReadOnly ||
+                  (entry.kind === 'approval' &&
+                    entry.item.source === 'external' &&
+                    conversation.externalApprovalProjection?.reviewOrigin !== undefined &&
+                    !conversation.externalApprovalProjection.canReview)
+                }
+                onApproval={onApproval}
+                activeRunId={activeRunId}
+                footerMode={
+                  entry.kind === 'message' ? replyFooterMode(entry.item, conversation) : undefined
+                }
+                approvalActive={
+                  entry.kind === 'approval' &&
                   entry.item.source === 'external' &&
-                  conversation.externalApprovalProjection?.reviewOrigin !== undefined &&
-                  !conversation.externalApprovalProjection.canReview)
-              }
-              onApproval={onApproval}
-              activeRunId={activeRunId}
-              footerMode={
-                entry.kind === 'message' ? replyFooterMode(entry.item, conversation) : undefined
-              }
-              approvalActive={
-                entry.kind === 'approval' &&
-                entry.item.source === 'external' &&
-                entry.item.runId === activeRunId &&
-                conversation.turnOutcomes?.[entry.item.runId] === undefined
-              }
-              approvalReviewPolicy={conversation.externalApprovalReviewPolicy}
-              recoveryAction={
-                entry.kind === 'recovery' ? (
-                  <TurnRetryAction
-                    conversation={conversation}
-                    notice={entry.item}
-                    onPrepare={approvalReadOnly ? undefined : onReviewRetry}
-                  />
-                ) : undefined
-              }
-              taskAcceptance={
-                entry.kind === 'message' || entry.kind === 'plan'
-                  ? acceptanceForTurn(taskAcceptance, entry.item.runId)
-                  : undefined
-              }
-              verdictOnAnswer={!verdictOnPlan}
-              onTaskDeliveryConfirmed={onTaskDeliveryConfirmed}
-              planOutcome={
-                entry.kind === 'plan' && entry.item.runId !== undefined
-                  ? conversation.turnOutcomes?.[entry.item.runId]
-                  : undefined
-              }
-              user={user}
-              unknownUserName={unknownUserName}
-              feedback={feedback}
-              continued={entry.kind === 'message' && continued.has(entry.item.id)}
-            />
+                  entry.item.runId === activeRunId &&
+                  conversation.turnOutcomes?.[entry.item.runId] === undefined
+                }
+                approvalReviewPolicy={conversation.externalApprovalReviewPolicy}
+                recoveryAction={
+                  entry.kind === 'recovery' ? (
+                    <TurnRetryAction
+                      conversation={conversation}
+                      notice={entry.item}
+                      onPrepare={approvalReadOnly ? undefined : onReviewRetry}
+                    />
+                  ) : undefined
+                }
+                taskAcceptance={
+                  entry.kind === 'message' || entry.kind === 'plan'
+                    ? acceptanceForTurn(taskAcceptance, entry.item.runId)
+                    : undefined
+                }
+                verdictOnAnswer={!verdictOnPlan}
+                onTaskDeliveryConfirmed={onTaskDeliveryConfirmed}
+                planOutcome={
+                  entry.kind === 'plan' && entry.item.runId !== undefined
+                    ? conversation.turnOutcomes?.[entry.item.runId]
+                    : undefined
+                }
+                user={user}
+                unknownUserName={unknownUserName}
+                feedback={feedback}
+                continued={entry.kind === 'message' && continued.has(entry.item.id)}
+              />
+              {entry.kind === 'message' && entry.item.id === afterMessage?.id
+                ? afterMessage.content
+                : null}
+            </Fragment>
           ),
         )}
         <div className="message-stream__live-recovery-slot">

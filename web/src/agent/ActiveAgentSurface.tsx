@@ -38,7 +38,6 @@ import { AgentInputQueue } from './AgentInputQueue';
 import { visibleDraftJournal } from './visibleDraftJournal';
 import { agentAttachmentUploader } from './attachmentUpload';
 import { conversationMedia } from './mediaSources';
-import { AgentAccessRequests } from './AccessRequestDialog';
 import { reconnectAgentSubscription, useAgentConnectionReadiness } from './connectionReadiness';
 import { useOptimisticMessages } from './optimisticMessages';
 import { queuePresentation } from './queuePresentation';
@@ -357,17 +356,14 @@ export function ActiveAgentSurface({
             approvalReadOnly={readOnly}
             onApproval={(id, decision) => void controller.approve(id, decision)}
             onReviewRetry={canReviewRetry ? editing.restore : undefined}
+            accessRequests={{
+              granted: detail.reach,
+              sandboxStatus: detail.sandbox.status,
+              running,
+              eventRevision: conversation.agentCursor ?? conversation.cursor,
+              enabled: !readOnly && viewerId !== undefined,
+            }}
           >
-            <AgentAccessRequests
-              key={`access:${agentId}`}
-              agentId={agentId}
-              owner={viewerId}
-              granted={detail.reach}
-              sandboxStatus={detail.sandbox.status}
-              running={running}
-              eventRevision={conversation.agentCursor ?? conversation.cursor}
-              enabled={!readOnly && viewerId !== undefined}
-            />
             {currentHistory &&
               conversation.toolCalls.map(
                 (tool) =>

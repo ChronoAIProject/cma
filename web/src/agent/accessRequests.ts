@@ -1,6 +1,14 @@
 import { ApiError, ProtocolError, retryAfterMilliseconds } from '@cma/client';
 import type { ConnectionTarget } from '../connections/client';
 
+export type AccessConversationSequence = number & {
+  readonly __brand: 'AccessConversationSequence';
+};
+
+function isAccessConversationSequence(value: unknown): value is AccessConversationSequence {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
 export function validAccessServices(value: unknown): value is readonly string[] {
   return (
     Array.isArray(value) &&
@@ -16,6 +24,7 @@ export interface AgentAccessRequest {
   readonly status: 'pending' | 'connecting' | 'applying' | 'succeeded' | 'denied' | 'failed';
   readonly services: readonly string[];
   readonly reason: string;
+  readonly conversation_sequence?: AccessConversationSequence;
   readonly connection?: {
     readonly target: Extract<ConnectionTarget, { type: 'agent_access_request' }>;
   };
@@ -54,7 +63,11 @@ export function validGithubConnectionApproval(
   );
 }
 function accessRequest(value: unknown, agentId: string): AgentAccessRequest {
-  const request = value as AgentAccessRequest | undefined;
+  const request = value as Omit<AgentAccessRequest, 'conversation_sequence'> | undefined;
+  const sequence =
+    value && typeof value === 'object' && 'conversation_sequence' in value
+      ? value.conversation_sequence
+      : undefined;
   if (
     !request ||
     typeof request.id !== 'string' ||
@@ -65,6 +78,7 @@ function accessRequest(value: unknown, agentId: string): AgentAccessRequest {
     ) ||
     !validAccessServices(request.services) ||
     typeof request.reason !== 'string' ||
+    (sequence !== undefined && !isAccessConversationSequence(sequence)) ||
     (request.error !== undefined && typeof request.error !== 'string') ||
     (request.github_approval !== undefined &&
       (!request.github_approval ||
@@ -80,7 +94,7 @@ function accessRequest(value: unknown, agentId: string): AgentAccessRequest {
     (request.status === 'connecting' && request.connection === undefined)
   )
     throw new ProtocolError('Agent Manager returned an invalid access request.');
-  return request;
+  return sequence === undefined ? request : { ...request, conversation_sequence: sequence };
 }
 export class AgentAccessError extends ApiError {
   constructor(status: number, message: string, retryAfterMs?: number, code?: string) {
