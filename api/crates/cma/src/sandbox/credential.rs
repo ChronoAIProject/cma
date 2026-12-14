@@ -282,3 +282,16 @@ fn classify_issuer(error: KeyIssuerError) -> CredentialError {
 #[cfg(test)]
 #[path = "credential_tests.rs"]
 pub(in crate::sandbox) mod tests;
+
+#[cfg(test)]
+impl ManagedSandboxCredentials {
+    pub(crate) fn outbox_fixture_effects(&self) -> crate::outbox::worker::CredentialEffects {
+        crate::outbox::worker::CredentialEffects {
+            issuer: self.issuer.clone(),
+            grants: self.tokens.clone(),
+            exact_keys: None,
+            settlement: crate::outbox::credential::CredentialSettlement::DirectRevocation,
+            reauthorization_recovery: self.retirement_reauthorization_enabled,
+        }
+    }
+}
