@@ -144,6 +144,7 @@ impl Fixture {
     }
     pub async fn close(self) {
         self.client.database(&self.name).drop().await.unwrap();
+        self.client.shutdown().await;
     }
 }
 
