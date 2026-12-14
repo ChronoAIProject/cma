@@ -100,7 +100,9 @@ impl WriteConflict {
         writes.lock().unwrap().clear();
         let admin = client.database("admin");
         let (times, expected_faults, attempts) = match self {
-            Self::Once | Self::Renewed | Self::Expired => (1_i32, 1, 2),
+            Self::Once | Self::Renewed => (1_i32, 1, 2),
+            // A lapsed owner cannot reserve another publication session.
+            Self::Expired => (1, 1, 1),
             // Leave a fourth fault armed to detect any attempt past the bound.
             Self::ExhaustBudget => (4, 3, 3),
         };
@@ -132,17 +134,7 @@ impl WriteConflict {
             expected_faults
         );
         let writes = writes.lock().unwrap();
-        if self == Self::Expired {
-            // The retry's guarded parent write finds no live custody, so no
-            // Workspace write follows it.
-            let [first @ .., retry] = writes.as_slice() else {
-                panic!("expected the first attempt and the refused retry");
-            };
-            assert_same_fence_attempts(first, ctx, 1);
-            assert_eq!(update_selector(retry), update_selector(&first[0]));
-        } else {
-            assert_same_fence_attempts(&writes, ctx, attempts);
-        }
+        assert_same_fence_attempts(&writes, ctx, attempts);
         result
     }
 }
