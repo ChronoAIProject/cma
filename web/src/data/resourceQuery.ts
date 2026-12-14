@@ -8,6 +8,8 @@ import {
   useSyncExternalStore,
 } from 'react';
 import type { EffectiveAccess } from '@cma/client';
+import { useCmaClient } from '../api/context';
+import { detailReadSource } from '../api/detailReads';
 import { createQueryClient } from './queryClient';
 import { useQuerySession } from './queryIdentity';
 import { useAuthorizedQuery } from './useAuthorizedQuery';
@@ -69,10 +71,19 @@ function maskPublication<Value>(
 const focused = () => focusManager.isFocused() && !document.hidden;
 const rechecks = new WeakSet<Promise<unknown>>();
 
+function useRefusalSource(source: object | undefined) {
+  const client = useCmaClient();
+  // The console's read wrapper and the application shell share view authority.
+  return source && source === client.resourceViews
+    ? (detailReadSource(client).resourceViews ?? source)
+    : source;
+}
+
 export function useResourceRefusals(source: object | undefined) {
   const { subject, epoch } = useResourceAuthority();
   const client = useResourceQueryClient();
-  return resourceRefusals(client, subject ?? 'standalone', epoch, resourceScopeId(source));
+  const refusalSource = useRefusalSource(source);
+  return resourceRefusals(client, subject ?? 'standalone', epoch, resourceScopeId(refusalSource));
 }
 
 export function useResourceQuery<Value>(
@@ -89,7 +100,8 @@ export function useResourceQuery<Value>(
   const { retryKey, key, read, ...query } = options;
   const viewer = subject ?? 'standalone';
   const sourceId = resourceScopeId(source);
-  const scope = resourceRefusals(client, viewer, epoch, sourceId);
+  const refusalSource = useRefusalSource(source);
+  const scope = resourceRefusals(client, viewer, epoch, resourceScopeId(refusalSource));
   const revision = useSyncExternalStore(scope.subscribe, scope.snapshot);
   const { point, parent, filter, checksCapabilities } = resourceProjection(key);
   const resourceKey = ['resources', sourceId] as const;

@@ -2,7 +2,8 @@ import { createClient, ApiError } from '@cma/client';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { expect, it, vi } from 'vitest';
-import { CmaClientProvider } from '../api/context';
+import { CmaClientProvider, CmaReadScope, useCmaClient } from '../api/context';
+import { coalesceDetailReads } from '../api/detailReads';
 import { useResourceQuery } from '../data/resourceQuery';
 import { agentClient } from '../test/agent';
 import { renderWithQueryClient } from '../test/query';
@@ -19,6 +20,11 @@ it.each([
   async (family, destination, status) => {
     const sdk = createClient({ baseUrl: 'https://fixture.invalid' });
     const client = agentClient({ resourceViews: sdk });
+    const wrapped = coalesceDetailReads(
+      agentClient({ resourceViews: new Proxy(sdk, {}) }),
+      undefined,
+      client,
+    ).client;
     const name = 'Protected fixture name';
     const value = { detail: { workspaces: [], worktrees: [], agents: [] } };
     const read = vi
@@ -26,7 +32,10 @@ it.each([
       .mockResolvedValueOnce({ value })
       .mockRejectedValue(new ApiError(status, 'Access lost'));
     const Reader = () => {
-      const resource = useResourceQuery(sdk, { key: [family, 'point'], read });
+      const resource = useResourceQuery(useCmaClient().resourceViews, {
+        key: [family, 'point'],
+        read,
+      });
       return (
         <>
           <button onClick={resource.reload}>Check access</button>
@@ -43,9 +52,11 @@ it.each([
           <RouteNavigation route={route}>
             <button onClick={() => setRoute(destination)}>Open resource</button>
             <main>
-              <RouteBoundary route={route}>
-                {route.kind === 'agent_manager' ? <h1>Overview</h1> : <Reader />}
-              </RouteBoundary>
+              <CmaReadScope client={wrapped}>
+                <RouteBoundary route={route}>
+                  {route.kind === 'agent_manager' ? <h1>Overview</h1> : <Reader />}
+                </RouteBoundary>
+              </CmaReadScope>
             </main>
           </RouteNavigation>
         </CmaClientProvider>
