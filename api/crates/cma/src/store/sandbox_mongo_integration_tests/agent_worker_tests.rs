@@ -137,6 +137,9 @@ async fn connection_recovery_retries_one_retryable_mongo_update_without_double_m
     let mut options = ClientOptions::parse(&uri).await.unwrap();
     options.app_name = Some(app_name.clone());
     options.retry_writes = Some(true);
+    // A synthetic shutdown leaves the primary live. Let the driver recheck it
+    // on demand before the fixture's unrenewed member lease expires.
+    options.server_monitoring_mode = Some(mongodb::options::ServerMonitoringMode::Poll);
     let client = Client::with_options(options).unwrap();
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let agent = idle_connection_fixture(&store, "retryable_update", AgentStatus::Ready).await;
