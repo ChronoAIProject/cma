@@ -1,6 +1,6 @@
 import type { CommandOptions, PageOptions, ReadOptions } from '../api/client';
 import type { ProfileReference, ResourcePage } from '../api/types';
-import type { ProfileKind } from '../routing/routes';
+import type { MarketplaceClient } from './marketplace/client';
 
 export type ProfileVisibility = 'private' | 'public';
 export type ThinkingEffort = 'minimal' | 'low' | 'medium' | 'high' | 'x_high';
@@ -58,15 +58,9 @@ export interface CapacityBounds {
   readonly maxMemoryMib: number;
 }
 
-export interface CapacityBoundsClient {
-  readCapacityBounds(options?: ReadOptions): Promise<CapacityBounds>;
-}
-
-export interface ProfileAuthoringClient
-  extends CapacityBoundsClient, RepositoryResolver, ServiceCatalogClient, SkillCatalogClient {}
-
 /** Optional public authoring capabilities; no first-party-only transport is implied. */
-export interface RepositoryResolver {
+export interface ProfileAuthoringClient extends ServiceCatalogClient, SkillCatalogClient {
+  readCapacityBounds(options?: ReadOptions): Promise<CapacityBounds>;
   resolveRepository(
     input: Extract<WorkspaceLocation, { type: 'git_repository' }>,
     options?: ReadOptions,
@@ -129,16 +123,11 @@ export interface SandboxProfileAvailability {
   readonly alwaysKeepAlive: boolean;
 }
 
-/** Public profile operations, bound to one profile kind by the SDK adapter. */
+/** Profile reads and Agent profile publication used by BotFather. */
 export interface ProfileEditorClient<Content> {
   readProfile(id: string, options?: ReadOptions): Promise<ProfileDocument<Content>>;
   createProfile(
     input: ProfileDraft<Content>,
-    options: CommandOptions,
-  ): Promise<ProfileDocument<Content>>;
-  saveProfile(
-    id: string,
-    input: ProfileDraft<Content> & { readonly draftVersion: number },
     options: CommandOptions,
   ): Promise<ProfileDocument<Content>>;
   publishProfile(
@@ -146,16 +135,14 @@ export interface ProfileEditorClient<Content> {
     input: { readonly draftVersion: number },
     options: CommandOptions,
   ): Promise<ProfileRevision<Content>>;
-  setProfileVisibility(
-    id: string,
-    input: { readonly visibility: ProfileVisibility },
-    options: CommandOptions,
-  ): Promise<ProfileDocument<Content>>;
-  retireProfile(id: string, options: CommandOptions): Promise<ProfileDocument<Content>>;
 }
 
-export interface ProfilesClient {
-  listProfiles(kind: ProfileKind, options?: PageOptions): Promise<ResourcePage<ProfileSummary>>;
+export interface ProfileViewsClient {
+  readonly agent: ProfileEditorClient<AgentProfileContent>;
+  readonly workspace: Pick<ProfileEditorClient<WorkspaceProfileContent>, 'readProfile'>;
+  readonly sandbox: Pick<ProfileEditorClient<SandboxProfileContent>, 'readProfile'>;
+  readonly marketplace: MarketplaceClient;
+  readonly authoring?: ProfileAuthoringClient;
 }
 
 export interface SkillCatalogEntry {

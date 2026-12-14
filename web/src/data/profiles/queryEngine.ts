@@ -25,7 +25,7 @@ const queryOptions = {
   refetchOnReconnect: false,
 } as const;
 
-export function useProfileQueryScope(owner?: string) {
+function useProfileQueryScope(owner?: string) {
   const session = useQuerySession();
   const cache = useResourceQueryClient();
   const ready =

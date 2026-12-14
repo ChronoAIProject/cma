@@ -33,7 +33,6 @@ export default defineConfig({
   testIgnore: [
     'migration/s2a-02.check.ts',
     'migration/s2a-03.check.ts',
-    'migration/s3f-06.check.ts',
     'migration/tabs-tooltip-followup.check.ts',
   ],
   // Balance the larger spec matrices across two browsers sharing one preview.
