@@ -1,6 +1,7 @@
 import { AgentMascot } from '../brand/AgentMascot';
 import type { AgentVisualAction } from '../brand/agentVisual';
 import type { ResourceStatus } from '../character/status';
+import styles from './AgentSurfaceStates.module.css';
 import './ConversationEmpty.css';
 
 const actions = {
@@ -36,7 +37,7 @@ export function ConversationEmpty({
   readonly status?: ResourceStatus;
 }) {
   return (
-    <div className="conversation-empty">
+    <div className={`conversation-empty ${styles.emptyStage}`}>
       <AgentMascot visual={{ action: actions[status], label: message }} size={96} decorative />
       <p className="conversation-empty__message">{message}</p>
     </div>
