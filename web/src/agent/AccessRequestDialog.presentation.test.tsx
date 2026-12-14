@@ -148,3 +148,28 @@ it('lets the owner dismiss while saving and recover the same in-flight decision'
   await screen.findByText('Skipping…');
   expect(decide).toHaveBeenCalledOnce();
 });
+
+it('returns focus to the conversation after a dismissed decision settles', async () => {
+  let settle: () => void = () => {
+    throw new Error('The decision has not started.');
+  };
+  const decide = vi.spyOn(accessRequests, 'decide').mockImplementation(
+    () =>
+      new Promise<AgentAccessRequest>((resolve) => {
+        settle = () => resolve({ ...request, status: 'denied' });
+      }),
+  );
+  const user = userEvent.setup();
+  show();
+  await screen.findByText('Requested');
+  await user.click(await screen.findByRole('button', { name: 'Skip' }));
+  await screen.findByText('Skipping…');
+  await user.keyboard('{Escape}');
+  const review = await screen.findByRole('button', { name: 'Review access request' });
+  await waitFor(() => expect(review).toHaveFocus());
+  settle();
+  expect(await screen.findByText('Access skipped. No new access was granted.')).toBeVisible();
+  expect(review).not.toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole('heading', { name: 'Paper review' })).toHaveFocus());
+  expect(decide).toHaveBeenCalledOnce();
+});

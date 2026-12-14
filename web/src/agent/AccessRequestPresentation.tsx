@@ -1,4 +1,11 @@
-import { useLayoutEffect, useRef, type ReactNode, type Ref } from 'react';
+import {
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  type ReactNode,
+  type Ref,
+  type RefObject,
+} from 'react';
 import { Alert } from '../ui/Alert';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button } from '../ui/Button';
@@ -29,14 +36,32 @@ export function AccessReviewEntry({
   buttonRef,
   onOpen,
 }: {
-  readonly buttonRef: Ref<HTMLButtonElement>;
+  readonly buttonRef: RefObject<HTMLButtonElement | null>;
   readonly onOpen: () => void;
 }) {
+  const attach = useCallback(
+    (button: HTMLButtonElement | null) => {
+      buttonRef.current = button;
+      if (!button) return;
+      const heading = button.closest('main')?.querySelector('h1');
+      const document = button.ownerDocument;
+      return () => {
+        buttonRef.current = null;
+        if (document.activeElement !== button) return;
+        queueMicrotask(() => {
+          if (!button.isConnected && document.activeElement === document.body) {
+            recoverFocus(heading, { preventScroll: true });
+          }
+        });
+      };
+    },
+    [buttonRef],
+  );
   return (
     <Alert
       tone="info"
       actions={
-        <Button ref={buttonRef} size="sm" onClick={onOpen}>
+        <Button ref={attach} size="sm" onClick={onOpen}>
           Review access request
         </Button>
       }
