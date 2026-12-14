@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { ManagerNavigation, type EnvironmentNavigationHandle } from './ManagerNavigation';
+import { PersonalSandboxHandoff } from './personalSandboxHandoff';
 import type { TreePermissions, TreeProps } from './Tree';
 import type { AgentStatus } from '../api/types';
 import { navigationFixture } from '../test/hierarchy';
@@ -377,6 +378,28 @@ it('opens the sole Environments destination from Home and restores the focused t
   expect(screen.getByRole('treeitem', { name: /Agent one/ })).toHaveFocus();
   expect(screen.queryByRole('button', { name: 'Settings' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Manage environments' })).not.toBeInTheDocument();
+});
+
+it('consumes the personal Sandbox handoff only while the destination is mounted', async () => {
+  const takeHandoff = vi.fn().mockReturnValueOnce(true).mockReturnValue(false);
+  const mount = () =>
+    render(
+      <PersonalSandboxHandoff value={takeHandoff}>
+        <ManagerNavigation
+          {...props}
+          authEpoch={2}
+          navigation={{ status: 'ready', items: navigationFixture(), refresh: vi.fn() }}
+        />
+      </PersonalSandboxHandoff>,
+    );
+  mount().unmount();
+  await act(async () => {});
+  expect(takeHandoff).not.toHaveBeenCalled();
+
+  mount();
+  await act(async () => {});
+  expect(takeHandoff).toHaveBeenCalledWith(props.viewerId, 2);
+  expect(screen.getByRole('button', { name: 'Environments', pressed: true })).toHaveFocus();
 });
 
 it('shows failed task artwork without a colour dot, with or without a Sandbox colour', () => {

@@ -1,6 +1,6 @@
-import type { AgentResourceState } from './controllerTypes';
+import type { AgentController, AgentResourceState } from './controllerTypes';
 import { transientReadFailure } from './loadAgent';
-import { ApiError } from '@cma/client';
+import { ApiError, SandboxFundingError } from '@cma/client';
 import { IdentityChangedError, isIdentityChanged } from './transport/identity';
 import { isInterruptionRefusal } from './transport/interruption';
 import { approvalBaselineMessage } from './transport/approvalBaseline';
@@ -51,7 +51,7 @@ export function agentReadFailure(
   };
 }
 
-export function agentHistoryIssue(
+function agentHistoryIssue(
   state: Extract<AgentResourceState, { status: 'ready' }>,
 ): string | undefined {
   if (state.historyLoading) return 'Loading conversation activity.';
@@ -65,6 +65,7 @@ function accessIssue(error: unknown): string | undefined {
 }
 
 export function errorMessage(error: unknown): string {
+  if (error instanceof SandboxFundingError) return 'The Agent operation did not complete.';
   const approval = approvalBaselineMessage(error);
   if (approval !== undefined) return approval;
   if (isIdentityChanged(error)) return new IdentityChangedError().message;
@@ -97,12 +98,14 @@ export function isLegacySuggestionRefusal(error: unknown): error is ApiError {
     ((error.status === 422 &&
       ['invalid_run_request', 'invalid_answer_context'].includes(error.code ?? '')) ||
       (error.status === 409 && error.code === 'agent_not_ready') ||
-      isModelBudgetRefusal(error))
+      isModelBudgetRefusal(error) ||
+      error instanceof SandboxFundingError)
   );
 }
 
-export function isV2InputRefusal(error: unknown, interrupting: boolean): boolean {
-  if (interrupting && isInterruptionRefusal(error)) return true;
+export function isV2InputRefusal(error: unknown, mode: 'send' | 'steer' | 'interrupt'): boolean {
+  if (error instanceof SandboxFundingError) return mode === 'send';
+  if (mode === 'interrupt' && isInterruptionRefusal(error)) return true;
   return (
     error instanceof ApiError &&
     ((error.status === 422 &&
@@ -157,4 +160,28 @@ export function agentReadRetryAt(state: AgentResourceState): number {
     : state.status === 'ready'
       ? (state.historyRetryAt ?? 0)
       : 0;
+}
+
+export function ownerAgentIssue(
+  state: Extract<AgentResourceState, { status: 'ready' }>,
+  controller: AgentController,
+  historyIncomplete: boolean,
+  connectionError: string | undefined,
+  gateError: string | undefined,
+) {
+  const historyIssue = agentHistoryIssue(state);
+  const streamIssue = state.detail.status === 'failed' ? undefined : controller.streamError;
+  const recoveryNotice =
+    historyIncomplete || state.workspaceUnavailable || streamIssue !== undefined;
+  const issue = state.workspaceUnavailable
+    ? WORKSPACE_READ_RECONNECTING
+    : (streamIssue ??
+      historyIssue ??
+      connectionError ??
+      gateError ??
+      (controller.pendingInterruption ||
+      (controller.stopRetry && !isAgentAccessIssue(controller.actionError))
+        ? undefined
+        : controller.actionError));
+  return { issue, recoveryNotice };
 }

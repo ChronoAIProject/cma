@@ -1,5 +1,5 @@
 import { Presence } from '../ui/Presence';
-import { useRef, useState } from 'react';
+import { useContext, useRef, useState } from 'react';
 import { SandboxCredentialSetup } from '../auth/SandboxCredentialSetup';
 import {
   checkCredentialRecoveryOwner,
@@ -8,6 +8,8 @@ import {
 } from '../auth/credentialSetup';
 import type { CmaWebClient } from '../api/client';
 import type { SandboxDetail } from '../api/types';
+import { SandboxFundingContext } from '../data/sandboxStanding';
+import { SandboxFundingNotice } from '../usage/SandboxFundingNotice';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { Modal } from '../ui/Modal';
@@ -32,6 +34,7 @@ export function NewSandboxCard({
   readonly onCreated: (sandbox: SandboxDetail) => void;
   readonly onClose: () => void;
 }) {
+  const funding = useContext(SandboxFundingContext);
   const [profile, setProfile] = useState(initial?.kind === 'sandbox' ? initial : undefined);
   const [confirmed, setConfirmed] = useState(false);
   const [name, setName] = useState('');
@@ -45,7 +48,7 @@ export function NewSandboxCard({
   const ready =
     profile !== undefined && (!profile.requiresConfirmation || confirmed) && !nameInvalid;
   const submit = () => {
-    if (!ready || profile === undefined || needsSignIn) return;
+    if (funding?.blocked || !ready || profile === undefined || needsSignIn) return;
     setAccountChecked(false);
     const input = {
       sandboxProfile: { id: profile.revision.profileId, revision: profile.revision.revision },
@@ -82,7 +85,11 @@ export function NewSandboxCard({
           </Button>
           <Button
             variant="primary"
-            disabled={command.pending || needsSignIn || (!command.failure?.uncertain && !ready)}
+            disabled={
+              command.pending ||
+              needsSignIn ||
+              (!command.failure?.uncertain && (funding?.blocked || !ready))
+            }
             onClick={command.failure?.uncertain ? command.retry : submit}
           >
             {command.pending
@@ -101,6 +108,7 @@ export function NewSandboxCard({
           submit();
         }}
       >
+        <SandboxFundingNotice funding={funding} />
         <ProfilePicker
           client={catalog}
           kind="sandbox"

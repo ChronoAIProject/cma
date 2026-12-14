@@ -1,5 +1,7 @@
 import { parseRoute, routePath, type AppRoute } from '../routing/routes';
 
+export const billingReturnPath = '/usage?billing_return=1';
+
 const RETURN_TARGET_MAX_LENGTH = 256;
 const RETURN_TARGET_SEGMENT = /^[A-Za-z0-9._~-]+$/;
 
@@ -34,6 +36,7 @@ export function canonicalReturnRoute(value: string): AppRoute | undefined {
       if (
         keys.has(key) ||
         !(
+          value === billingReturnPath ||
           (path === '/bots/new' && key === 'setup') ||
           (path.startsWith('/sandboxes/') && key === 'tab')
         )

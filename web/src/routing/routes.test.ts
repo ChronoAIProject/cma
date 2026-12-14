@@ -85,6 +85,12 @@ describe('application routes', () => {
     },
   );
 
+  it('leaves direct Sandbox view query text on the ordinary Agent Manager route', () => {
+    window.history.replaceState(null, '', '/agent-manager?view=sandboxes');
+    const { result } = renderHook(() => useAppRouter());
+    expect(result.current.route).toEqual({ kind: 'agent_manager' });
+  });
+
   it('tracks navigate, replace, and browser popstate from the current location', () => {
     window.history.replaceState(null, '', '/');
     const { result } = renderHook(() => useAppRouter());

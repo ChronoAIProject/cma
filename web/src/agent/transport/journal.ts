@@ -256,6 +256,15 @@ export class AgentTransportJournal {
     return this.current()?.control ?? null;
   }
 
+  recordSpendingDispatch(kind: 'interrupt' | 'steer', key: string, prepare: () => void): void {
+    this.requireIdentity();
+    const scope = `${this.key}:spending-dispatch:${this.identity.epoch}`;
+    const dispatch = JSON.stringify([kind, key]);
+    if (this.storage.getItem(scope) === dispatch) return;
+    prepare();
+    this.storage.setItem(scope, dispatch);
+  }
+
   retainControl(control: ControlRecord): ControlRecord {
     if (this.interruption.read()?.receipt === null)
       throw new Error('Recover your pending interruption before requesting another action.');
