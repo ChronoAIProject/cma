@@ -90,6 +90,10 @@ impl AgentCommandStore for RaceStore {
                     .unwrap();
             }
             let result = self.inner.reserve_command(request).await;
+            if self.order == Order::Stop {
+                assert!(matches!(&result, Err(CommandLedgerError::NotAdmissible)));
+                return result;
+            }
             assert_eq!(result.unwrap_err(), CommandLedgerError::KnownAborted);
             if self.order == Order::ConfirmedBeforeRefresh {
                 self.gate.release.notify_one();
@@ -371,7 +375,10 @@ async fn admission_case(order: Order) {
                 assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
                 assert_eq!(problem["error"]["code"], "agent_command_admission_aborted");
             }
-            Order::Stop => {}
+            Order::Stop => {
+                assert_eq!(status, StatusCode::CONFLICT);
+                assert_eq!(problem["error"]["code"], "agent_command_not_admissible");
+            }
             _ => unreachable!(),
         }
         f.close().await;

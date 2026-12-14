@@ -82,6 +82,15 @@ async fn fresh_bytes_preserve_mutation_errors_lookahead_and_consumed_accounting(
         )
         .await
         .unwrap();
+    // An unchanged revision cannot hide a stale query projection. Reuse
+    // becomes safe only after the projected generation agrees as well.
+    assert!(baseline.live_agent_connections(&request).await.is_err());
+    assert!(cached.live_agent_connections(&request).await.is_err());
+    baseline
+        .agents
+        .update_one(filter.clone(), doc! {"$set":{"runtime_generation":9_i64}})
+        .await
+        .unwrap();
     let current = page(&cached, 10).await;
     assert_eq!(
         current
