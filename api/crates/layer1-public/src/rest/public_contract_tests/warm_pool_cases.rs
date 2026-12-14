@@ -11,6 +11,7 @@ struct Pools(Option<WarmPoolError>);
 
 fn view() -> WarmPoolView {
     WarmPoolView {
+        prepared_slots: 0,
         id: "wp_contract".into(),
         revision: 1,
         config_sha256: "c".repeat(64),

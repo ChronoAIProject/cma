@@ -50,6 +50,7 @@ pub(crate) fn synthetic_pool_target(
     now: i64,
 ) -> WarmPoolTargetDoc {
     WarmPoolTargetDoc {
+        prepared_slots: None,
         target: WarmPoolTarget {
             pool_id: pool_id.to_owned(),
             shard_id: pool_shard_id(pool_id),
@@ -309,6 +310,7 @@ fn document_codecs_encode_strict_i64_and_active_lane_status() {
     )
     .unwrap();
     let target = WarmPoolTargetDoc {
+        prepared_slots: None,
         target: WarmPoolTarget {
             pool_id: "pool-alpha".into(),
             shard_id: pool_shard_id("pool-alpha"),

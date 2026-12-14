@@ -189,10 +189,6 @@ async fn retire_predecessor_after_cutover(adoption_committed: bool) {
         buffer,
         routing,
         wake.clone(),
-        PreparedBufferTargets {
-            agent: 0,
-            machine: 0,
-        },
     );
     let shard = [lane.shard_id()];
     let query =

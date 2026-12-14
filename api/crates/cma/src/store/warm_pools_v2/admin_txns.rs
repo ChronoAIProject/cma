@@ -130,6 +130,7 @@ impl MongoWarmPoolV2Store {
                         .await?
                     {
                         Ok((row, previous)) => {
+                            self.audit_selection(tx, &row, Some(&req.subject)).await?;
                             disabled_pool = previous;
                             row
                         }
@@ -197,10 +198,11 @@ impl MongoWarmPoolV2Store {
         current: &WarmPoolTargetDoc,
         target_replicas: u32,
         pending: Option<&PendingAdminSettlement>,
-        selection_seq: Option<u64>,
+        selection: Option<(u64, Option<u8>)>,
     ) -> Result<Option<WarmPoolTargetDoc>, WarmPoolV2StoreError> {
         let mut updated = current.clone();
-        if let Some(seq) = selection_seq {
+        if let Some((seq, slots)) = selection {
+            updated.prepared_slots = slots.or(current.prepared_slots);
             updated.target.mode = WarmPoolMode::LaneDefault;
             updated.target.release_seq = seq;
             updated.target.idle_ttl_ms = None;
@@ -227,7 +229,10 @@ impl MongoWarmPoolV2Store {
             "pending_admin_settlement": pending_bson,
             "updated_at_ms": req.now_ms,
         };
-        if let Some(seq) = selection_seq {
+        if let Some((seq, slots)) = selection {
+            if let Some(slots) = slots {
+                extra_set.insert("prepared_slots", i64::from(slots));
+            }
             extra_set.insert("mode", updated.target.mode.as_str());
             extra_set.insert(
                 "release_seq",
@@ -348,7 +353,14 @@ impl MongoWarmPoolV2Store {
             }
         }
         match self
-            .apply_resize_in_session(tx, req, &current, replicas, pending, selection_seq)
+            .apply_resize_in_session(
+                tx,
+                req,
+                &current,
+                replicas,
+                pending,
+                selection_seq.map(|seq| (seq, None)),
+            )
             .await?
         {
             Some(updated) => Ok(ExistingResizeOutcome::Updated(Box::new(updated))),

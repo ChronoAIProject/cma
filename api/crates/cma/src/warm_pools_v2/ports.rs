@@ -34,6 +34,7 @@ pub(crate) enum WarmPoolV2Error {
 /// One durable pool target with the provider configuration it was admitted with.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PoolTargetRecord {
+    pub(crate) prepared_slots: u8,
     pub(crate) target: WarmPoolTarget,
     pub(crate) configuration: NativePoolConfiguration,
     /// Provider identities recorded by the last successful reconcile.
@@ -107,6 +108,7 @@ pub(crate) struct PoolTransition<'a> {
 /// An operator write admitted through the three-state idempotency ledger.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AdminPoolWrite {
+    pub(crate) prepared_slots: Option<u8>,
     pub(crate) caller_subject: String,
     /// Stable route tag such as `admin.warm_pools.configure`.
     pub(crate) route: &'static str,

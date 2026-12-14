@@ -166,6 +166,7 @@ pub(crate) struct ReconcileObservation {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum AdminPoolWriteKind {
     Create {
+        prepared_slots: Option<u8>,
         image: String,
         lane: WarmPoolLane,
         target_replicas: u32,

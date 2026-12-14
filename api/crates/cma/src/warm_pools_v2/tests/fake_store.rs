@@ -118,6 +118,7 @@ pub(super) fn record_for(
     configuration: layer3_adapter::agent_sandbox::NativePoolConfiguration,
 ) -> PoolTargetRecord {
     PoolTargetRecord {
+        prepared_slots: 0,
         target,
         configuration,
         binding: None,

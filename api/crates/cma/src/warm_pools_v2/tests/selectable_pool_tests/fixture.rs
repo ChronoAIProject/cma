@@ -84,6 +84,7 @@ impl Fixture {
                 Arc::new(FakePlanner),
                 Arc::new(FakeWake::default()),
                 MEMBER.into(),
+                true,
             )),
         )
         .await;

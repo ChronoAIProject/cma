@@ -220,22 +220,6 @@ pub(crate) struct PreparedSlotAdoption<'a> {
     pub now_ms: i64,
 }
 
-/// Desired steady-state prepared buffer counts per lane.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct PreparedBufferTargets {
-    pub agent: usize,
-    pub machine: usize,
-}
-
-impl PreparedBufferTargets {
-    pub(crate) const fn for_lane(self, lane: WarmPoolLane) -> usize {
-        match lane {
-            WarmPoolLane::Agent => self.agent,
-            WarmPoolLane::Machine => self.machine,
-        }
-    }
-}
-
 /// Counters emitted by one `reconcile_once` pass for observability and unit verification.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PreparedReconcileSummary {

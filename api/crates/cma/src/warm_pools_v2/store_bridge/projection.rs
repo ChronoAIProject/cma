@@ -28,6 +28,7 @@ impl WarmPoolV2StoreBridge {
             }
         };
         Ok(PoolTargetRecord {
+            prepared_slots: doc.prepared_slots.unwrap_or(0),
             target: doc.target,
             configuration,
             binding: doc.binding,
@@ -51,6 +52,7 @@ impl super::AdminPoolWrite {
                     WarmPoolV2Error::Plan("missing warm pool configuration".into())
                 })?;
                 AdminPoolWriteKind::Create {
+                    prepared_slots: self.prepared_slots,
                     image: config.spec.image.uri.clone(),
                     lane: self.lane,
                     target_replicas: self.target_replicas.unwrap_or(0),

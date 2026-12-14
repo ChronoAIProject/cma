@@ -21,6 +21,7 @@ pub(crate) struct SelectedPool {
     pub image: String,
     pub capacity: SandboxCapacity,
     pub replicas: u32,
+    pub prepared_slots: u8,
     release_seq: u64,
 }
 
@@ -67,6 +68,7 @@ impl SelectedPool {
             image: image.into(),
             capacity,
             replicas: 1,
+            prepared_slots: 1,
             release_seq: 1,
         };
         let row = pool.filter();
@@ -163,6 +165,7 @@ pub(in crate::store) async fn read_in(
             memory_mib: spec.memory_mib,
         },
         replicas: target.target.target_replicas,
+        prepared_slots: target.prepared_slots.unwrap_or(0),
         release_seq: release.release_seq,
     }))
 }

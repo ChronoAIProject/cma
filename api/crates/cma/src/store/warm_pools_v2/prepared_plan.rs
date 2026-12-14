@@ -18,11 +18,11 @@ impl MongoPreparedBufferPort {
             .await
             .map_err(|e| e.to_string())?;
         let plan = match &selected {
-            Some(pool) if pool.image == image => {
+            Some(pool) if pool.image != image => return Err("prepared lane release changed".into()),
+            Some(pool) if pool.replicas > 0 && pool.prepared_slots > 0 => {
                 self.plans.for_release(lane, image, pool.capacity)?
             }
-            Some(_) => return Err("prepared lane release changed".into()),
-            None => None,
+            _ => None,
         };
         Ok((selected, plan))
     }
@@ -49,8 +49,12 @@ impl MongoPreparedBufferPort {
     ) -> Result<(), String> {
         let target = i32::try_from(target).map_err(|error| error.to_string())?;
         let (selected, plan) = self.selected_plan(lane, image).await?;
-        if target > 0 && !selected.as_ref().is_some_and(|p| p.replicas > 0) {
-            return Err("prepared lane is disabled".into());
+        let configured = selected
+            .as_ref()
+            .filter(|pool| pool.replicas > 0)
+            .map_or(0, |pool| i32::from(pool.prepared_slots));
+        if configured != target {
+            return Err("prepared lane target changed".into());
         }
         if target > 0 && plan.is_none() {
             return Err("prepared lane target lacks a plan".into());
@@ -85,6 +89,12 @@ impl MongoPreparedBufferPort {
                         .map_err(|_| WarmPoolV2StoreError::Conflict("prepared_release_changed"))?;
                     if let Some(pool) = selected {
                         self.fence_selected(pool, session).await?;
+                    } else {
+                        let matched = self.pools.lane_releases.update_one(
+                            doc!{"_id":lane.as_str(),"active_default_pool_id":mongodb::bson::Bson::Null, "active_image":image},
+                            doc!{"$inc":{"prepared_fence":1_i64}}
+                        ).session(&mut *session).await?;
+                        if matched.matched_count != 1 { return Err(WarmPoolV2StoreError::Conflict("prepared_selection_changed")); }
                     }
                     self.native_prepared
                         .update_one(doc! {"_id":id}, doc! {"$inc":{"fence":1_i64}, "$set":spec})

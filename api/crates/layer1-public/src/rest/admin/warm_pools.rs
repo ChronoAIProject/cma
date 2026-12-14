@@ -28,6 +28,10 @@ pub enum WarmPoolRuntime {
 pub struct ConfigureWarmPoolBody {
     #[serde(default)]
     pub runtime: WarmPoolRuntime,
+    /// Whole Sandbox reservations to prepare (0–2). Omission preserves the selection's count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(minimum = 0, maximum = 2)]
+    pub prepared_slots: Option<u8>,
     pub cpu_millis: u32,
     pub memory_mib: u32,
     pub target_replicas: u32,
@@ -59,6 +63,9 @@ pub struct WarmPoolFailure {
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct WarmPoolView {
+    /// Configured reservation count. A disabled pool prepares zero reservations.
+    #[serde(default)]
+    pub prepared_slots: u8,
     pub id: String,
     pub revision: u64,
     pub image: String,

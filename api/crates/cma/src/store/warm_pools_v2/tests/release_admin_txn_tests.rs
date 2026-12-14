@@ -45,6 +45,18 @@ async fn lane_bootstrap_staging_preemption_promotion_and_expiry_work_atomically(
     );
 
     // Stage candidate v1, then preempt with candidate v2 -> v1 immediately moves to Draining.
+    store
+        .seed_prepared_slots(WarmPoolLane::Agent, 2)
+        .await
+        .unwrap();
+    assert_eq!(
+        db.collection::<Document>(cma_service_migrations::warm_pool_v2::WARM_POOL_TARGETS_V2)
+            .count_documents(doc! {})
+            .await
+            .unwrap(),
+        0,
+        "seeding an unselected lane must not create a pool"
+    );
     let s1 = store
         .tx_stage_lane_candidate(&StageLaneCandidateInput {
             lane: WarmPoolLane::Agent,
@@ -99,6 +111,37 @@ async fn lane_bootstrap_staging_preemption_promotion_and_expiry_work_atomically(
         })
         .await
         .unwrap();
+    let targets =
+        db.collection::<Document>(cma_service_migrations::warm_pool_v2::WARM_POOL_TARGETS_V2);
+    targets
+        .update_one(
+            doc! {"_id":"pool-v2"},
+            doc! {"$unset":{"prepared_slots":""}},
+        )
+        .await
+        .unwrap();
+    store
+        .seed_prepared_slots(WarmPoolLane::Agent, 2)
+        .await
+        .unwrap();
+    store
+        .seed_prepared_slots(WarmPoolLane::Agent, 0)
+        .await
+        .unwrap();
+    store
+        .seed_prepared_slots(WarmPoolLane::Machine, 1)
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .get_target("pool-v2")
+            .await
+            .unwrap()
+            .unwrap()
+            .prepared_slots,
+        Some(2),
+        "a later replica must preserve the seeded count"
+    );
     assert_eq!(promoted.promoted_pool_id, "pool-v2");
     assert_eq!(promoted.lane.release.release_seq, 2);
     assert_eq!(promoted.op_id.as_deref(), Some(staged_lease.op_id.as_str()));
@@ -149,6 +192,11 @@ async fn lane_bootstrap_staging_preemption_promotion_and_expiry_work_atomically(
         })
         .await
         .unwrap();
+    assert_eq!(
+        s3.candidate_target.prepared_slots,
+        Some(2),
+        "a staged successor must inherit its serving pool count"
+    );
     let s3_fence = s3.lane.release.op_lease.as_ref().unwrap().op_fence;
     assert!(!store
         .tx_abort_expired_candidate(WarmPoolLane::Agent, s3_fence, "pool-v3", now + 60)
@@ -182,6 +230,55 @@ async fn lane_bootstrap_staging_preemption_promotion_and_expiry_work_atomically(
         WarmPoolStatus::Draining
     );
 
+    let next = store
+        .tx_stage_lane_candidate(&StageLaneCandidateInput {
+            lane: WarmPoolLane::Agent,
+            expected_release_seq: None,
+            pool_id: "pool-v4".into(),
+            target_image: "example.invalid/agent:v4".into(),
+            isolation_profile_sha256: profile_sha256(),
+            target_replicas: 2,
+            configuration: None,
+            op_id: "stage:v4".into(),
+            owner_member: "member-a".into(),
+            now_ms: now + CANDIDATE_PREWARM_DEADLINE_MS + 100,
+        })
+        .await
+        .unwrap();
+    let promoted = store
+        .tx_promote_lane_candidate_with_hint(
+            &PromoteLaneCandidateInput {
+                lane: WarmPoolLane::Agent,
+                expected_lane_fence: next.lane.release.op_lease.as_ref().map(|l| l.op_fence),
+                candidate_pool_id: "pool-v4".into(),
+                candidate_release_seq: next.candidate_target.target.release_seq,
+                owner_member: "member-a".into(),
+                cooldown_ms: DEFAULT_SUPERSEDED_COOLDOWN_MS,
+                now_ms: now + CANDIDATE_PREWARM_DEADLINE_MS + 110,
+            },
+            Some(&next.lane),
+        )
+        .await
+        .unwrap();
+    let id = promoted.promoted_pool_id.as_str();
+    assert_eq!(
+        store.get_target(id).await.unwrap().unwrap().prepared_slots,
+        Some(2),
+        "an image promotion must inherit the selected count"
+    );
+    targets
+        .update_one(doc! {"_id":id}, doc! {"$set":{"prepared_slots":0_i64}})
+        .await
+        .unwrap();
+    store
+        .seed_prepared_slots(WarmPoolLane::Agent, 2)
+        .await
+        .unwrap();
+    assert_eq!(
+        store.get_target(id).await.unwrap().unwrap().prepared_slots,
+        Some(0),
+        "an operator's explicit zero must survive startup"
+    );
     db.drop().await.unwrap();
 }
 
@@ -195,7 +292,8 @@ async fn admin_idempotency_reuses_operation_claims_for_three_state_lifecycle() {
         .await
         .unwrap();
 
-    let config = crate::warm_pools_v2::test_pool_configuration("example.invalid/agent:v1");
+    let mut config = crate::warm_pools_v2::test_pool_configuration("example.invalid/agent:v1");
+    config.spec.home.mode = layer3_adapter::HomeVolumeMode::NativeVctFullHomeV2;
     let id = config.config_sha256.as_str();
     let req = AdminPoolWriteRequest {
         subject: "admin:alice".into(),
@@ -206,6 +304,7 @@ async fn admin_idempotency_reuses_operation_claims_for_three_state_lifecycle() {
         op_id: "admin-op-1".into(),
         owner_member: "member-a".into(),
         kind: AdminPoolWriteKind::Create {
+            prepared_slots: Some(2),
             image: "example.invalid/agent:v1".into(),
             lane: WarmPoolLane::Agent,
             target_replicas: 4,
@@ -225,6 +324,11 @@ async fn admin_idempotency_reuses_operation_claims_for_three_state_lifecycle() {
         } => {
             assert!(!is_replay);
             assert_eq!(target.target.target_replicas, 4);
+            assert_eq!(
+                target.prepared_slots,
+                Some(2),
+                "Configure must persist the selected pool's prepared count"
+            );
             assert_eq!(target.target.op_lease, None);
             assert!(target.reconcile_requested);
         }
@@ -251,6 +355,7 @@ async fn admin_idempotency_reuses_operation_claims_for_three_state_lifecycle() {
     // 3. Same key with mutated payload -> PayloadMismatch (422).
     let mut conflicting = req.clone();
     conflicting.kind = AdminPoolWriteKind::Create {
+        prepared_slots: None,
         image: "example.invalid/agent:v1".into(),
         lane: WarmPoolLane::Agent,
         target_replicas: 9,
@@ -263,6 +368,20 @@ async fn admin_idempotency_reuses_operation_claims_for_three_state_lifecycle() {
             .unwrap(),
         AdminAdmitOutcome::PayloadMismatch
     );
+
+    let mut different_slots = req.clone();
+    if let AdminPoolWriteKind::Create { prepared_slots, .. } = &mut different_slots.kind {
+        *prepared_slots = Some(0);
+    }
+    assert_eq!(
+        store
+            .tx_admin_admit_pool_op(&different_slots, &|_| None)
+            .await
+            .unwrap(),
+        AdminAdmitOutcome::PayloadMismatch
+    );
+    let activity = db.collection::<Document>("activity");
+    assert_eq!(activity.count_documents(doc!{"record.action":"configure", "record.detail.setting":"target_replicas=4,prepared_slots=2"}).await.unwrap(),1,"replay must preserve the original count and emit only one Configure audit");
 
     // 4. A different shard-owning member acquires immediately at `now` (0ms stall)
     // and settles operation_claims atomically -> next replay returns SettledReplay (200).
@@ -448,6 +567,7 @@ async fn a_resize_successor_clears_its_predecessors_reconcile_failure_in_the_sam
                     "resize-create",
                     "admin-resize-1",
                     AdminPoolWriteKind::Create {
+                        prepared_slots: None,
                         image: "example.invalid/agent:v1".into(),
                         lane: WarmPoolLane::Agent,
                         target_replicas: 4,

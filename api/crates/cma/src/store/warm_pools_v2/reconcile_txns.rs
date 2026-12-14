@@ -61,6 +61,7 @@ impl MongoWarmPoolV2Store {
                 .ok_or(WarmPoolV2StoreError::Invalid("cold_pool_op_lease"))?;
                 let lease_fence = lease.op_fence;
                 let row = WarmPoolTargetDoc {
+                    prepared_slots: None,
                     target: WarmPoolTarget {
                         pool_id: input.pool_id.clone(),
                         shard_id: pool_shard_id(&input.pool_id),

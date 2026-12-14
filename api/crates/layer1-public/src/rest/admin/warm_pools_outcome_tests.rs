@@ -8,6 +8,7 @@ struct Ledger;
 
 fn view() -> WarmPoolView {
     WarmPoolView {
+        prepared_slots: 0,
         id: "wp_v2".into(),
         revision: 2,
         config_sha256: "e".repeat(64),

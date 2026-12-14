@@ -6,6 +6,7 @@ use layer2_core::Caller;
 struct Pools(Mutex<Vec<String>>);
 fn view() -> WarmPoolView {
     WarmPoolView {
+        prepared_slots: 0,
         id: "wp_original".into(),
         revision: 1,
         config_sha256: "c".repeat(64),

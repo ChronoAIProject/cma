@@ -134,6 +134,7 @@ impl MongoWarmPoolV2Store {
                     .filter(doc! {
                         "_id": &input.candidate_pool_id,
                         "status": WarmPoolStatus::Preparing.as_str(),
+                        "prepared_slots": {"$type":"long"},
                         "mode": WarmPoolMode::LaneDefault.as_str(),
                         "lane_machine": lane_machine,
                         "image": &active_image,

@@ -186,6 +186,7 @@ impl WarmPoolV2Store for FakeStore {
             .unwrap()
             .push(input.pool_id.clone());
         Ok(WarmPoolTargetDoc {
+            prepared_slots: None,
             target: WarmPoolTarget {
                 pool_id: input.pool_id.clone(),
                 shard_id: pool_shard_id(&input.pool_id),
