@@ -97,6 +97,17 @@ class WebPublicationTests(unittest.TestCase):
                            prepared_checksum=checksum(self.candidate.archive), max_files=16, max_bytes=512,
                            runner=self.runner, mark=mark or self.stages.append)
 
+    def test_mismatched_bundle_identity_is_rejected_before_any_registry_write(self):
+        for mismatch in ({"version": self.previous.version}, {"revision": self.previous.source}, {"local": True}):
+            with self.subTest(mismatch=mismatch):
+                self.candidate, _, _ = fixture_archive(
+                    Path(tempfile.mkdtemp(dir=self.root)), self.candidate.source, self.candidate.version,
+                    build_info=mismatch,
+                )
+                with self.assertRaisesRegex(Refusal, "build information differs from its OCI identity"):
+                    self.protected_publish()
+                self.assertFalse(any(event.startswith("push:") for event in self.events))
+
     def test_all_scans_precede_any_write_and_only_promote_owns_the_version(self):
         receipt = self.protected_publish()
         continuity = receipt["asset_continuity"]
