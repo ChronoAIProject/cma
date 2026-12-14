@@ -186,6 +186,10 @@ async fn owner_restart_after_pause_revive() {
         .restart(&caller, &ready.id, "restart-after-revive")
         .await
         .unwrap();
+    let restarting = store.get_agent(&ready.id).await.unwrap().unwrap();
+    let restart_fence = restarting.operation_lease().unwrap().op_fence;
+    assert!(restart_fence >= stopped.work.next_fence);
+    assert_eq!(restarting.work.next_fence, restart_fence + 1);
     let source = accepted.source.as_ref().unwrap();
     let binding = parent.runtime.as_ref().unwrap();
     assert_eq!(source.stop, receipt);

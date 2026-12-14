@@ -100,6 +100,7 @@ fn stage_agent_stop(
     let mut next = current;
     next.request_stop(request.reason, request.requested_at)
         .map_err(|_| AgentControlStoreError::Conflict)?;
+    next.work.next_fence = lease.op_fence + 1;
     next.hydrate_operation_lease(Some(lease));
     super::startup_commands::settle_pending_startup_for_stop(state, &mut next)
         .map_err(|error| AgentControlStoreError::Corrupt(error.to_string()))?;
@@ -205,6 +206,7 @@ pub(super) fn stage_workspace_removal_delete(
     next.request_delete(request.requested_at)
         .map_err(|_| AgentControlStoreError::Conflict)?;
     next.requested_stop_reason = None;
+    next.work.next_fence = lease.op_fence + 1;
     next.hydrate_operation_lease(Some(lease));
     super::startup_commands::settle_pending_startup_for_stop(state, &mut next)
         .map_err(|error| AgentControlStoreError::Corrupt(error.to_string()))?;
@@ -459,11 +461,10 @@ fn control_lease(
         now_ms,
     )
     .ok_or(AgentControlStoreError::Conflict)?;
-    let fence = i64::try_from(agent.operation_fence())
-        .ok()
-        .and_then(|fence| fence.checked_add(1))
-        .ok_or(AgentControlStoreError::Conflict)? as u64;
-    lease.op_fence = lease.op_fence.max(fence);
+    lease.op_fence = agent
+        .work
+        .control_fence(lease.op_fence)
+        .ok_or(AgentControlStoreError::Conflict)?;
     lease.lease_until_ms = now_ms;
     Ok(lease)
 }

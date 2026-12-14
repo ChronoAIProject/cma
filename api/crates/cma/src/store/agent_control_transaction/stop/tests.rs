@@ -3,21 +3,29 @@ use super::*;
 #[test]
 fn stop_and_delete_preserve_the_larger_work_or_operation_fence() {
     assert!(matches!(control_predecessor(&doc! {}), Ok((None, None))));
-    assert_eq!(control_fence(1, 3).ok(), Some(3));
-    assert_eq!(control_fence(8, 11).ok(), Some(11));
-    assert_eq!(control_fence(11, 8).ok(), Some(11));
-    assert_eq!(control_fence(11, 11).ok(), Some(11));
+    let mut work = layer2_core::sandbox::AgentWorkState::settled(String::new());
+    work.next_fence = 3;
+    assert_eq!(work.control_fence(1), Some(3));
+    work.next_fence = 11;
+    assert_eq!(work.control_fence(8), Some(11));
+    assert_eq!(work.control_fence(11), Some(11));
+    assert_eq!(work.control_fence(12), Some(12));
 }
 
 #[test]
 fn stop_and_delete_reject_invalid_or_exhausted_work_fences() {
     let last = i64::MAX as u64;
-    assert!(control_fence(1, 0).is_err());
+    let mut work = layer2_core::sandbox::AgentWorkState::settled(String::new());
+    work.next_fence = 0;
+    assert!(work.control_fence(1).is_none());
     assert!(control_predecessor(&doc! {"op_lease": {"op_fence": 0i64}}).is_err());
-    assert_eq!(control_fence(1, last - 1).ok(), Some(last - 1));
-    assert!(control_fence(1, last).is_err());
-    assert!(control_fence(last, 1).is_err());
-    assert!(control_fence(1, u64::MAX).is_err());
+    work.next_fence = last - 1;
+    assert_eq!(work.control_fence(1), Some(last - 1));
+    assert!(work.control_fence(last).is_none());
+    work.next_fence = last;
+    assert!(work.control_fence(1).is_none());
+    work.next_fence = u64::MAX;
+    assert!(work.control_fence(1).is_none());
 }
 
 #[test]

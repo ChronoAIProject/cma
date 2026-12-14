@@ -151,8 +151,13 @@ async fn apply(
         admitted_ms,
     )
     .ok_or(ApplyError::Domain(AgentControlStoreError::Conflict))?;
-    restart_lease.op_fence =
+    let successor =
         super::stop::successor_fence(&current.row, &stop_lease, restart_lease.op_fence)?;
+    restart_lease.op_fence = next
+        .work
+        .control_fence(successor)
+        .ok_or(ApplyError::Domain(AgentControlStoreError::Conflict))?;
+    next.work.next_fence = restart_lease.op_fence + 1;
     // Admission reserves the fence. A worker claims its own custody in the
     // routed shard before running any receiver effect.
     restart_lease.lease_until_ms = 0;

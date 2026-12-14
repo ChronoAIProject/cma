@@ -21,6 +21,33 @@ mod stop;
 
 const MINUTE: &str = "2026-09-05T00:01:00Z";
 
+#[tokio::test]
+async fn retained_work_fence_survives_stop_and_delete_admission() {
+    for delete in [false, true] {
+        let store = ready_store(1).await;
+        let mut original =
+            created(store.admit_agent(admission("retained-work")).await.unwrap()).agent;
+        original.status = AgentStatus::Ready;
+        original.work.settle(NOW.into());
+        original.work.next_fence = 17;
+        replace_agent(&store, original.clone());
+        let result = if delete {
+            store.schedule_agent_delete(delete_request(&original)).await
+        } else {
+            store
+                .schedule_agent_stop(stop_request(&original, AgentStopReason::Owner))
+                .await
+        };
+        let scheduled = result.unwrap().into_agent();
+        assert_eq!(scheduled.operation_lease().unwrap().op_fence, 17);
+        assert_eq!(scheduled.work.next_fence, 18);
+        assert_eq!(
+            store.get_agent(&original.id).await.unwrap(),
+            Some(scheduled)
+        );
+    }
+}
+
 fn stop_request(agent: &Agent, reason: AgentStopReason) -> AgentStopRequest {
     AgentStopRequest {
         target: AgentControlTarget::from(agent),
