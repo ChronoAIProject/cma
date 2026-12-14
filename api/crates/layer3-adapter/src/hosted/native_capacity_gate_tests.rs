@@ -1,7 +1,7 @@
 use super::*;
 
 #[tokio::test]
-async fn ambiguous_second_owned_pod_refuses_ephemeral_and_reused_open_with_zero_deliveries() {
+async fn changed_pod_controller_refuses_queued_open_and_pooled_stop_before_delivery() {
     use crate::hosted::HostedMutationReceipt;
 
     let fixture = Fixture::start(Mode::Persistent, NativeRuntimeTransport::KubernetesExec).await;
@@ -19,8 +19,8 @@ async fn ambiguous_second_owned_pod_refuses_ephemeral_and_reused_open_with_zero_
         ResponseFrame::Resources(_)
     ));
 
-    // Arm 1: Ephemeral OpenComplete transitions from 1 -> 2 owned Pods while
-    // queued at admission wait (original Pod stays Ready with identical UID).
+    // The queued Open loses its Pod’s controlling Sandbox UID during admission.
+    // The Pod itself keeps its UID and stays Ready.
     fixture
         .state
         .hold_open_response
@@ -46,13 +46,16 @@ async fn ambiguous_second_owned_pod_refuses_ephemeral_and_reused_open_with_zero_
         }
     })
     .await
-    .expect("12 ordinary Opens reached wire before flipping duplicate owned Pod");
-    assert_eq!(fixture.transport.native_sessions.ephemeral_count(), 12);
+    .expect("12 ordinary Opens reached the wire before the Pod controller changed");
+    // One Open reuses the Control session warmed above; the other 11 are ephemeral.
+    // Together they fill the 12 ordinary sessions left above the 4-session reserve.
+    assert_eq!(fixture.transport.native_sessions.ephemeral_count(), 11);
+    assert_eq!(fixture.transport.native_sessions.ordinary_in_use(), 12);
 
-    let ambiguous_open_op = "f".repeat(64);
+    let queued_open_op = "f".repeat(64);
     let queued_open = tokio::spawn({
         let transport = fixture.transport.clone();
-        let mutation = open_mutation_for("agent-ambiguous", &ambiguous_open_op);
+        let mutation = open_mutation_for("agent-queued", &queued_open_op);
         async move { transport.exchange_mutation(&handle(), &mutation).await }
     });
     tokio::time::timeout(Duration::from_secs(2), async {
@@ -61,7 +64,7 @@ async fn ambiguous_second_owned_pod_refuses_ephemeral_and_reused_open_with_zero_
         }
     })
     .await
-    .expect("13th Open entered admission wait after initial 1-Pod observation");
+    .expect("13th Open entered admission wait after observing the original controller");
 
     fixture.state.wrong_owner.store(true, Ordering::SeqCst);
     fixture
@@ -90,7 +93,7 @@ async fn ambiguous_second_owned_pod_refuses_ephemeral_and_reused_open_with_zero_
             .lock()
             .unwrap()
             .iter()
-            .filter(|req| req.contains(&ambiguous_open_op) || req.contains("agent-ambiguous"))
+            .filter(|req| req.contains(&queued_open_op) || req.contains("agent-queued"))
             .count(),
         0,
         "unowned ephemeral Open must deliver zero runtime mutations"
@@ -98,8 +101,8 @@ async fn ambiguous_second_owned_pod_refuses_ephemeral_and_reused_open_with_zero_
     assert_eq!(fixture.transport.runtime_capacity.available_requests(), 32);
     assert_eq!(fixture.transport.native_sessions.ephemeral_count(), 0);
 
-    // Arm 2: Reused pooled mutation loses Pod ownership during checkout wait
-    // while the originally bound Pod stays Ready with identical UID.
+    // The queued Stop waits on the live Control connection. The Pod retains
+    // its UID and container while its controlling Sandbox UID changes.
     fixture.state.wrong_owner.store(false, Ordering::SeqCst);
     assert!(matches!(
         fixture
@@ -182,7 +185,7 @@ async fn ambiguous_second_owned_pod_refuses_ephemeral_and_reused_open_with_zero_
             .filter(|req| req.contains(&stop_op_id))
             .count(),
         0,
-        "ambiguous reused pooled mutation must deliver zero runtime mutations"
+        "pooled Stop must deliver zero runtime mutations after the Pod controller changes"
     );
     assert_eq!(fixture.transport.runtime_capacity.available_requests(), 32);
 

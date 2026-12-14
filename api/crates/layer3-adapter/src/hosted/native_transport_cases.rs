@@ -120,7 +120,11 @@ async fn native_api_stream_scrubs_refusals_channel_errors_and_runtime_error_bodi
                 assert!(matches!(error, AdapterError::AtCapacity(_)));
             }
             fixture.drained().await;
-            assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 1);
+            // An exec relay that produces no readiness output is retried exactly once
+            // with the legacy relay command; every other refusal opens one stream.
+            let fallback = transport_mode == NativeRuntimeTransport::KubernetesExec
+                && matches!(mode, Mode::ErrorChannel);
+            assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 1 + usize::from(fallback));
         }
     }
 }

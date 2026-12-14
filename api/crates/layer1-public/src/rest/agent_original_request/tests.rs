@@ -5,11 +5,15 @@ use axum::{
     http::{Method, Request, StatusCode},
 };
 use layer2_core::{
-    sandbox::{
-        store::{AgentLogStore, AgentStore},
-        AgentStatus, FirstMessagePurpose, FirstMessageRecord,
+    resource_access::{
+        ResourceAccessSnapshot, ResourceAccessStore, ResourceAccessStoreError, ResourceShare,
+        ResourceShareStore, ResourceTarget, ShareMutation, ShareMutationReceipt,
     },
-    Authorization, RuntimeCapabilities,
+    sandbox::{
+        store::{AgentLogStore, AgentStore, InMemorySandboxStore, PageRequest},
+        AgentListQuery, AgentStatus, FirstMessagePurpose, FirstMessageRecord, OwnerSandboxQuery,
+    },
+    Authorization, RuntimeCapabilities, SubjectId,
 };
 use serde_json::{json, Value};
 use tower::ServiceExt;
@@ -154,8 +158,10 @@ async fn shared_history_does_not_grant_admission_body_and_personal_resource_cont
     }
 }
 
+/// An owner reading their own Agent has its standing checked twice: call 0 before
+/// the opening read and call 1 at the release recheck. The account starts erasing
+/// at the release recheck.
 struct ChangingStanding {
-    store: std::sync::Arc<layer2_core::sandbox::store::InMemorySandboxStore>,
     calls: std::sync::atomic::AtomicUsize,
     change: &'static str,
 }
@@ -164,12 +170,61 @@ struct ChangingStanding {
 impl layer2_core::account_deletion::AccountStanding for ChangingStanding {
     async fn erasing(
         &self,
-        _: &layer2_core::SubjectId,
+        _: &SubjectId,
     ) -> Result<bool, layer2_core::account_deletion::AccountDeletionError> {
         let call = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        if call == 1 && self.change != "account" {
+        Ok(self.change == "account" && call >= 1)
+    }
+}
+
+/// Changes the Agent after the opening authorization read (read 0) and before the
+/// release recheck reads it again (read 1).
+struct ChangingStore {
+    inner: std::sync::Arc<InMemorySandboxStore>,
+    reads: std::sync::atomic::AtomicUsize,
+    change: &'static str,
+}
+
+#[async_trait::async_trait]
+impl ResourceAccessStore for ChangingStore {
+    async fn organization_sandboxes(
+        &self,
+        organization: &SubjectId,
+        query: &OwnerSandboxQuery,
+    ) -> Result<Vec<ResourceAccessSnapshot>, ResourceAccessStoreError> {
+        self.inner.organization_sandboxes(organization, query).await
+    }
+
+    async fn shared_sandboxes(
+        &self,
+        recipient: &SubjectId,
+        organizations: &[SubjectId],
+        query: &OwnerSandboxQuery,
+    ) -> Result<Vec<ResourceAccessSnapshot>, ResourceAccessStoreError> {
+        self.inner
+            .shared_sandboxes(recipient, organizations, query)
+            .await
+    }
+
+    async fn organization_agents(
+        &self,
+        organization: &SubjectId,
+        query: &AgentListQuery,
+        page: &PageRequest,
+    ) -> Result<Vec<ResourceAccessSnapshot>, ResourceAccessStoreError> {
+        self.inner
+            .organization_agents(organization, query, page)
+            .await
+    }
+
+    async fn resource_access_snapshot(
+        &self,
+        target: &ResourceTarget,
+    ) -> Result<ResourceAccessSnapshot, ResourceAccessStoreError> {
+        let read = self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if read == 1 && self.change != "account" {
             let mut agent = self
-                .store
+                .inner
                 .get_agent(&AgentId(ID.into()))
                 .await
                 .unwrap()
@@ -186,9 +241,33 @@ impl layer2_core::account_deletion::AccountStanding for ChangingStanding {
                 _ => panic!("unexpected change"),
             }
             agent.revision += 1;
-            self.store.save_agent(revision, agent).await.unwrap();
+            self.inner.save_agent(revision, agent).await.unwrap();
         }
-        Ok(self.change == "account" && call >= 2)
+        self.inner.resource_access_snapshot(target).await
+    }
+}
+
+#[async_trait::async_trait]
+impl ResourceShareStore for ChangingStore {
+    async fn share_mutation_receipt(
+        &self,
+        operation_id: &str,
+    ) -> Result<Option<ShareMutationReceipt>, ResourceAccessStoreError> {
+        self.inner.share_mutation_receipt(operation_id).await
+    }
+
+    async fn mutate_share(
+        &self,
+        request: ShareMutation,
+    ) -> Result<ShareMutationReceipt, ResourceAccessStoreError> {
+        self.inner.mutate_share(request).await
+    }
+
+    async fn resource_share(
+        &self,
+        id: &str,
+    ) -> Result<Option<ResourceShare>, ResourceAccessStoreError> {
+        self.inner.resource_share(id).await
     }
 }
 
@@ -209,13 +288,17 @@ async fn release_rechecks_account_capability_incarnation_and_original_source() {
             Some(FirstMessageRecord::new("task", "original private body", NOW).unwrap());
         fixture::insert_agent(&fixture.store, agent, vec![]).await;
         let standing = Arc::new(ChangingStanding {
-            store: fixture.store.clone(),
             calls: AtomicUsize::new(0),
+            change,
+        });
+        let store = Arc::new(ChangingStore {
+            inner: fixture.store.clone(),
+            reads: AtomicUsize::new(0),
             change,
         });
         let access = Arc::new(
             ResourceAccessService::new(
-                fixture.store.clone(),
+                store.clone(),
                 Arc::new(shared_agent_tests::Authority(Mutex::new(
                     shared_agent_tests::Reply::Missing,
                 ))),
@@ -239,7 +322,9 @@ async fn release_rechecks_account_capability_incarnation_and_original_source() {
             result.is_err(),
             "{change} must refuse the buffered private body"
         );
-        assert!(standing.calls.load(std::sync::atomic::Ordering::SeqCst) >= 3);
+        // Both the standing recheck and the second Agent read ran at release.
+        assert!(standing.calls.load(std::sync::atomic::Ordering::SeqCst) >= 2);
+        assert!(store.reads.load(std::sync::atomic::Ordering::SeqCst) >= 2);
     }
 }
 

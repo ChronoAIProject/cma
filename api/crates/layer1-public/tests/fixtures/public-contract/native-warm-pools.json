@@ -68,6 +68,8 @@
               "current_runtime": false
             }
           ],
+          "default_selectable_pool_id": null,
+          "machine_selectable_pool_id": null,
           "default_image": "registry/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "default_cpu_millis": 1000,
           "default_memory_mib": 1024,
@@ -200,7 +202,8 @@
           "resource_name": null,
           "error": null,
           "config_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-          "machine": false
+          "machine": false,
+          "disabled_pool": null
         },
         "bodyKind": "json"
       },
