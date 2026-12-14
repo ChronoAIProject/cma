@@ -78,8 +78,8 @@ pub(in crate::store) fn retirement_slot_release() -> mongodb::bson::Document {
 }
 
 impl MongoSandboxStore {
-    /// Once R1 wins, Phase B can no longer record a new dispatch. A missing
-    /// marker under that exact lease proves the original cold create never sent.
+    /// A fenced unbound Home prevents compute dispatch. After the original
+    /// deadline its sole PVC request may still be outstanding and needs a debt.
     pub(crate) async fn confirm_undispatched_create_rollback(
         &self,
         ctx: &OperationContext,
@@ -109,7 +109,10 @@ impl MongoSandboxStore {
                         ]},
                         {"$and": [
                             {"$eq": [dispatch, {"$literal": plain}]},
-                            {"$eq": [{"$type": "$op_create_home_ack"}, "object"]},
+                            {"$or":[
+                                {"$eq": [{"$type": "$op_create_home_ack"}, "object"]},
+                                {"$gte": [{"$toLong":"$$NOW"}, "$op_lease.deadline_at_ms"]},
+                            ]},
                             {"$eq": [{"$type": "$op_create_provider_posts"}, "missing"]},
                         ]},
                     ]},
@@ -126,7 +129,7 @@ impl MongoSandboxStore {
         if !row.contains_key(ALLOCATION_DISPATCH) {
             return Ok(true);
         }
-        if home_dispatch::unbound_original_ack(&row, ctx)?.is_none() {
+        if home_dispatch::unbound_original(&row, ctx)?.is_none() {
             return Ok(false);
         }
         let owner = row

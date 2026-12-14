@@ -67,10 +67,16 @@ pub(crate) struct CreateStartup {
 }
 
 #[cfg_attr(test, derive(Clone))]
+pub(crate) enum RollbackHome {
+    Observed(Box<layer3_adapter::HomeVolumeReceipt>),
+    Outstanding,
+}
+
+#[cfg_attr(test, derive(Clone))]
 pub(crate) struct CreateRollbackReceipt {
     pub(crate) parent: Sandbox,
     pub(crate) startup: Option<CreateStartup>,
-    pub(crate) observed_home: Option<layer3_adapter::HomeVolumeReceipt>,
+    pub(crate) observed_home: Option<RollbackHome>,
     pub(crate) detached_home:
         Option<crate::store::warm_pools_v2::adapter_contract::DetachedHomeAuthority>,
     pub(crate) claim_cleanup: Option<layer3_adapter::agent_sandbox::NativePoolCleanup>,

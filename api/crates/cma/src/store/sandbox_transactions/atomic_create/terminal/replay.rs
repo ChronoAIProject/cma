@@ -4,13 +4,14 @@ use super::{
     MongoSandboxStore, SandboxStatus, HOME_DISPATCH,
 };
 use crate::sandbox::worker::fenced_timeout::OperationContext;
+use crate::sandbox::worker::native_create::RollbackHome;
 use crate::store::warm_pools_v2::adapter_contract::DetachedHomeAuthority;
 use crate::store::warm_pools_v2::detached_home::DETACHED_AUTHORITY;
 use layer2_core::sandbox::{
     lifecycle::{ActiveOpLease, OpExecPhase},
     Sandbox, SandboxHome, SandboxStoreError,
 };
-use layer3_adapter::{agent_sandbox::NativePoolCleanup, HomeVolumeReceipt};
+use layer3_adapter::agent_sandbox::NativePoolCleanup;
 use mongodb::{
     bson::{self, doc, Bson},
     options::ReadConcern,
@@ -147,7 +148,7 @@ pub(super) async fn settled(
 pub(super) fn bind_rollback_home(
     failed: &mut Sandbox,
     kind: MajorOpKind,
-    observed_home: Option<HomeVolumeReceipt>,
+    observed_home: Option<RollbackHome>,
     detached_home: Option<&DetachedHomeAuthority>,
     claim_cleanup: Option<&NativePoolCleanup>,
 ) -> Result<(), SandboxStoreError> {
@@ -201,9 +202,10 @@ pub(super) fn bind_rollback_home(
         .as_deref_mut()
         .filter(|home| !home.released && home.receipt.is_none() && home.native_pool.is_none());
     match (unreconciled_home, observed_home) {
-        (Some(home), Some(receipt)) => home
-            .bind(receipt)
+        (Some(home), Some(RollbackHome::Observed(receipt))) => home
+            .bind(*receipt)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
+        (Some(_), Some(RollbackHome::Outstanding)) => {}
         (Some(home), None) => home.released = true,
         (None, Some(_)) => return Err(SandboxStoreError::Conflict),
         (None, None) => {}
@@ -263,17 +265,21 @@ pub(super) fn verify_rollback_home(
             .home
             .as_deref()
             .is_some_and(|home| !home.released);
-        if ctx.lease.op_kind == MajorOpKind::ProvisionSandbox {
-            if let Some(ack) = super::super::home_dispatch::unbound_original_ack(persisted, ctx)? {
-                if failed
-                    .lifecycle
-                    .home
-                    .as_deref()
-                    .and_then(|home| home.receipt.as_ref())
-                    != Some(&ack.home().receipt)
-                {
-                    return Err(SandboxStoreError::Conflict);
+        if pending && ctx.lease.op_kind == MajorOpKind::ProvisionSandbox {
+            let receipt = failed
+                .lifecycle
+                .home
+                .as_ref()
+                .and_then(|home| home.receipt.as_ref());
+            match super::super::home_dispatch::unbound_original(persisted, ctx)? {
+                Some(crate::store::HomeDispatch::Accepted(ack))
+                    if receipt == Some(&ack.home().receipt) => {}
+                Some(crate::store::HomeDispatch::Accepted(_)) => {
+                    return Err(SandboxStoreError::Conflict)
                 }
+                Some(crate::store::HomeDispatch::Observe) => {}
+                _ if receipt.is_none() => return Err(SandboxStoreError::Conflict),
+                _ => {}
             }
         }
         let expected = cold_home_dispatch(ctx, &home.request)?;
