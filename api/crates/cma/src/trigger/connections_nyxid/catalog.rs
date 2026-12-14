@@ -7,6 +7,8 @@ use super::{
     ServiceConnectionError, ServiceId, SubjectId,
 };
 
+pub(super) mod requestable;
+
 const CATALOG_PATH: &str = "/api/v1/services";
 const MAX_CATALOG_ROWS: usize = 1_000;
 

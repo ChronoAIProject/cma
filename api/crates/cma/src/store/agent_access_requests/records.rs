@@ -180,6 +180,8 @@ pub(crate) struct AgentAccessRecord {
     pub scope_mode: AgentAccessScopeMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_scope_revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog_bindings: Option<Vec<layer2_core::sandbox::agent_access_catalog::CatalogBinding>>,
     pub id: String,
     pub requester: AgentAccessRequester,
     pub proposal: AgentAccessProposal,

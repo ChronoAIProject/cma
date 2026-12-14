@@ -147,11 +147,14 @@ fn authority_error(error: AgentAccessError) -> DocumentError {
         | AgentAccessError::NotFound
         | AgentAccessError::OwnerAuthorityRequired
         | AgentAccessError::ServiceConnectionRequired => DocumentError::NotFound,
-        AgentAccessError::Unavailable => DocumentError::Unavailable,
-        AgentAccessError::Invalid => DocumentError::Invalid,
-        AgentAccessError::Conflict | AgentAccessError::StaleGithubApproval => {
-            DocumentError::Conflict
+        AgentAccessError::Unavailable | AgentAccessError::CatalogUnavailable => {
+            DocumentError::Unavailable
         }
+        AgentAccessError::Invalid => DocumentError::Invalid,
+        AgentAccessError::Conflict
+        | AgentAccessError::StaleGithubApproval
+        | AgentAccessError::CatalogChanged
+        | AgentAccessError::CatalogUnlisted => DocumentError::Conflict,
     }
 }
 fn runtime_key(requester: &AgentAccessRequester, key: &str) -> Result<String, DocumentError> {

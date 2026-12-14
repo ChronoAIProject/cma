@@ -5,6 +5,7 @@ use std::{sync::Arc, time::Duration};
 use futures_util::future::BoxFuture;
 use layer2_core::resource_access::CallerContext;
 use layer2_core::sandbox::agent_access::AgentAccessError;
+use layer2_core::sandbox::agent_access_catalog::RequestableCatalogSource;
 use layer2_core::sandbox::agent_io::{
     AgentCommandService, CommandAuthorizationError, PersonalCommandAdmissionAuthority,
 };
@@ -27,7 +28,7 @@ pub(crate) struct AgentAccessWorker {
     store: Arc<MongoSandboxStore>,
     auth: Arc<AuthState>,
     broker: Arc<dyn ServiceConnectionBroker>,
-    github_broker: Option<Arc<crate::trigger::CmaServiceConnectionBroker>>,
+    connection_broker: Option<Arc<crate::trigger::CmaServiceConnectionBroker>>,
     github_runtime: Option<Arc<dyn layer3_adapter::SandboxAdapter>>,
     commands: Arc<AgentCommandService>,
     holder: String,
@@ -45,7 +46,7 @@ impl AgentAccessWorker {
             store,
             auth,
             broker,
-            github_broker: None,
+            connection_broker: None,
             github_runtime: None,
             commands,
             holder,
@@ -57,7 +58,7 @@ impl AgentAccessWorker {
         broker: Arc<crate::trigger::CmaServiceConnectionBroker>,
         runtime: Arc<dyn layer3_adapter::SandboxAdapter>,
     ) -> Self {
-        self.github_broker = Some(broker);
+        self.connection_broker = Some(broker);
         self.github_runtime = Some(runtime);
         self
     }
@@ -193,6 +194,9 @@ impl AgentAccessWorker {
                         AgentAccessError::ServiceConnectionRequired => {
                             "service_connection_required"
                         }
+                        AgentAccessError::CatalogUnlisted | AgentAccessError::CatalogChanged => {
+                            "requested_service_listing_changed"
+                        }
                         AgentAccessError::NotFound => "agent_identity_changed",
                         _ => "access_update_cannot_continue",
                     };
@@ -255,11 +259,25 @@ impl AgentAccessWorker {
         &self,
         record: &AgentAccessRecord,
     ) -> Result<bool, AgentAccessError> {
+        if let Some(bindings) = record
+            .catalog_bindings
+            .as_ref()
+            .filter(|bindings| !bindings.is_empty())
+        {
+            let broker = self
+                .connection_broker
+                .as_ref()
+                .ok_or(AgentAccessError::Unavailable)?;
+            broker
+                .requestable_catalog(&record.requester.owner, None)
+                .await?
+                .verify_bindings(bindings)?;
+        }
         let services = record.approved_services()?;
         let unselected_services;
         let services = if let Some(connection) = record.approved_connection() {
             let broker = self
-                .github_broker
+                .connection_broker
                 .as_ref()
                 .ok_or(AgentAccessError::Unavailable)?;
             let (_, credential) = self.authority(record).await?;

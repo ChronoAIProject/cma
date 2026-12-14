@@ -93,6 +93,9 @@ For explicitly public GitHub source and releases, use anonymous HTTPS Git or cur
 Install the requested package and its documented same-revision siblings in the current Agent's skill directory under its CODEX_HOME. Stage the checkout, validate paths and files, and preserve existing user files and installed skills. Keep the package layout and record the selected revision. Read the installed instructions in this turn. Avoid fetched installers, hooks, and implicit submodule setup.\n\
 Use managed gh for private or authenticated access, selected repositories, permission checks and all remote writes. Validate private source downloads at the pinned revision before extraction, bound expanded sizes, reject traversal and link escapes, and preserve existing worktrees. Use the intended owner, repository, visibility and observed parent for authorized publication. Reconcile concurrent changes before updating the ref. A managed refusal never authorizes another identity. Seek the minimum supported grant only for a verified protected operation, and wait for confirmed access before retrying. Never request pasted credentials, change gh authentication, or create a remote just to prepare local source.";
 
+const MANUAL_SERVICE_RECOVERY_V1: &str = "If there is no request to review, including during a read-only check, give the manual owner path:";
+const CATALOG_SERVICE_RECOVERY_V1: &str = "If the catalog tool confirms an exact service is unlisted, keep the draft private and explain that new access is unavailable. If the catalog read is unavailable, preserve the draft and retry verification when appropriate. If no request exists and the owner asks to manage an eligible service, give the verified manual owner path:";
+
 struct ManagedGuidance {
     existing_revision: u32,
     public_source_revision: u32,
@@ -117,7 +120,9 @@ fn managed_guidance() -> &'static [ManagedGuidance] {
                 existing_revision,
                 public_source_revision,
                 existing,
-                public_source: existing.replacen(GITHUB_API_V1, PUBLIC_GITHUB_SOURCE_V1, 1),
+                public_source: existing
+                    .replacen(GITHUB_API_V1, PUBLIC_GITHUB_SOURCE_V1, 1)
+                    .replacen(MANUAL_SERVICE_RECOVERY_V1, CATALOG_SERVICE_RECOVERY_V1, 1),
             },
         )
     })
@@ -135,8 +140,7 @@ pub(crate) fn prepared_revision(prompt: &str) -> Option<u32> {
     })
 }
 
-/// Keep preparing v3 during the alignment rollout. The public-read rollout
-/// also aligns preparation with its opted-in admission variant.
+/// Mixed-version deployments require every replica to read prepared plans.
 pub(crate) fn prepared_admission_instructions(flags: &crate::config::FeatureFlags) -> &'static str {
     if flags.native_prepared_guidance_alignment_enabled || flags.public_github_reads_v1 {
         configured_admission_instructions(flags)
@@ -258,7 +262,6 @@ pub(super) fn provisioning_request(
     request
 }
 
-/// Historical preparation could omit managed instructions entirely.
 pub(crate) fn is_prepared_prompt(prompt: &str) -> bool {
     prompt.is_empty()
         || prompt == GITHUB_API_V1

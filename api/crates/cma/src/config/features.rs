@@ -48,6 +48,10 @@ impl FeatureFlags {
             computer_recovery_enabled: flag(lookup, "CHRONO_COMPUTER_RECOVERY_ENABLED")?,
             session_guidance_v8: flag(lookup, "CHRONO_AGENT_SESSION_GUIDANCE_V8_ENABLED")?,
             public_github_reads_v1: flag(lookup, "CHRONO_PUBLIC_GITHUB_READS_V1_ENABLED")?,
+            requestable_service_catalog_v1: flag(
+                lookup,
+                "CHRONO_REQUESTABLE_SERVICE_CATALOG_V1_ENABLED",
+            )?,
             am_startup_health_serving: flag(lookup, "CHRONO_AM_STARTUP_HEALTH_SERVING_ENABLED")?,
             pending_home_reconciliation: flag(
                 lookup,
