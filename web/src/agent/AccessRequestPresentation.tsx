@@ -64,6 +64,7 @@ export function AccessRequestPresentation({
           aria-label="Close"
           icon={<IconCloseOutline16 size={16} />}
           size="responsive"
+          data-initial-focus={review.kind === 'storage' ? 'true' : undefined}
           disabled={!dismissible}
           onClick={onClose}
         />
@@ -148,7 +149,12 @@ function reviewFooter(
   if (review.kind === 'saving') return null;
   if (review.kind === 'uncertain')
     return (
-      <Button size="responsive" variant="primary" onClick={() => decide(review.choice)}>
+      <Button
+        size="responsive"
+        variant="primary"
+        data-initial-focus="true"
+        onClick={() => decide(review.choice)}
+      >
         Retry same decision
       </Button>
     );
@@ -157,6 +163,7 @@ function reviewFooter(
       <Button
         size="responsive"
         variant={review.kind === 'unlisted' ? 'outline' : 'ghost'}
+        data-initial-focus={review.kind === 'storage' ? undefined : 'true'}
         disabled={review.kind === 'storage'}
         onClick={() => decide('deny')}
       >
