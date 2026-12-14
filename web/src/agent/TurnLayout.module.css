@@ -51,7 +51,9 @@
   }
 
   /* A bound reply can expose command controls in the transcript. Leave room to tab through them. */
-  .viewport[data-response-bound]:has(> .history :global(.agent-event--tool[data-outcome='running'])):has(> .activity) {
+  .viewport[data-response-bound]:has(
+      > .history :global(.agent-event--tool[data-outcome='running'])
+    ):has(> .activity) {
     --compact-history-height: calc(var(--space-16) + var(--space-4));
     min-block-size: calc(var(--compact-history-height) + var(--space-16));
   }
