@@ -227,15 +227,24 @@ async fn organization_readers(distinct: bool, observe: bool) -> Wave {
     let (app, counts) = concurrency::Readers::observe(app);
     let barrier = Arc::new(tokio::sync::Barrier::new(101));
     let mut readers = tokio::task::JoinSet::new();
+    let mut profiles = Vec::new();
     for reader in 1..101 {
         let (app, barrier, expected) = (app.clone(), barrier.clone(), expected.clone());
         let counts = counts.clone();
-        let deadlines = deadlines.clone();
+        // Sample only the observed wave. Keep the timed wave free of phase tracing.
+        let dispatch = if observe && reader % 20 == 1 {
+            let phases = profile::Profile::default();
+            let dispatch = phases.dispatch();
+            profiles.push(phases);
+            dispatch
+        } else {
+            deadlines.clone()
+        };
         readers.spawn(async move {
             barrier.wait().await;
             let start = Instant::now();
             let result = public::request_cookie(&app, PATH, &identity::cookie(reader))
-                .with_subscriber(deadlines)
+                .with_subscriber(dispatch)
                 .await;
             counts.check_page(&result, &expected, start.elapsed().as_micros());
             start.elapsed().as_micros()
@@ -250,6 +259,14 @@ async fn organization_readers(distinct: bool, observe: bool) -> Wave {
     let stats = f.meter.take();
     f.close().await;
     println!("ORGANIZATION_WAVE distinct={distinct} observe={observe} stats={stats:?}");
+    if observe {
+        profile::report(
+            &profiles
+                .iter()
+                .map(profile::Profile::take)
+                .collect::<Vec<_>>(),
+        );
+    }
     counts.report(&times);
     Wave {
         stats,

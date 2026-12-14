@@ -230,6 +230,12 @@ impl ResourceAccessService {
         })
     }
 
+    #[tracing::instrument(
+        level = "debug",
+        target = "cma.agent_inventory",
+        name = "membership",
+        skip_all
+    )]
     pub(crate) async fn inventory_context(
         &self,
         context: &CallerContext,

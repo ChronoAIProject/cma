@@ -85,6 +85,12 @@ enum Scope<'a> {
     },
 }
 
+#[tracing::instrument(
+    level = "debug",
+    target = "cma.agent_inventory",
+    name = "discovery",
+    skip_all
+)]
 async fn read_scope(
     store: &MongoSandboxStore,
     scope: Scope<'_>,
