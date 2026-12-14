@@ -151,6 +151,7 @@
     "spec": "e2e/agent-open-history.check.ts",
     "projects": ["chromium", "firefox", "webkit"],
     "titles": [
+      "LOCAL an idle live head applies the selected model before the next history page",
       "LOCAL complete opening 205-row history",
       "LOCAL complete opening 4MiB-trimmed history"
     ]
