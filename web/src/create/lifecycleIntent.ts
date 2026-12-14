@@ -249,7 +249,7 @@ export function useLifecycleIntent(
       saved.error
     )
       return;
-    if (body && !canSpend()) return;
+    if ((body || current.current?.admission === 'unadmitted') && !canSpend()) return;
     // A delayed connection action may only continue the request it was opened for.
     if (body ? current.current : saved.intent?.key !== current.current?.key) return;
     const intent =
@@ -257,7 +257,10 @@ export function useLifecycleIntent(
       (body
         ? { key: crypto.randomUUID(), body, ...(draftRevision ? { draftRevision } : {}) }
         : undefined);
-    if (!intent || !retain(current.current, intent)) return;
+    if (!intent) return;
+    const attempted: Intent =
+      intent.admission === undefined ? intent : { ...intent, admission: undefined };
+    if (!retain(current.current, attempted)) return;
     const abort = new AbortController();
     active.current = abort;
     submitVersion.current += 1;
@@ -265,15 +268,15 @@ export function useLifecycleIntent(
     setPending(true);
     setFailure(undefined);
     try {
-      const result = await client.createAgentLifecycle(intent.body, {
-        idempotencyKey: intent.key,
+      const result = await client.createAgentLifecycle(attempted.body, {
+        idempotencyKey: attempted.key,
         signal: abort.signal,
       });
       if (!abort.signal.aborted) {
         if (intent.receipt && result.id !== intent.receipt.id)
           throw new Error('Agent setup identity changed. Your original request has been saved.');
         setOperation(undefined);
-        retain(intent, { ...intent, receipt: result });
+        retain(attempted, { ...attempted, receipt: result });
       }
     } catch (error: unknown) {
       if (abort.signal.aborted) return;
@@ -285,10 +288,12 @@ export function useLifecycleIntent(
           action: 'start',
           scope: funding?.scope,
         });
-        if (body && !intent.receipt) retain(intent);
-      } else if (error instanceof AgentLifecycleCreateError && error.connection)
-        setConnection(error.connection);
-      else {
+        if (body && !intent.receipt) retain(attempted);
+        else if (intent.admission === 'unadmitted') retain(attempted, intent);
+      } else if (error instanceof AgentLifecycleCreateError && error.connection) {
+        if (attempted.receipt || retain(attempted, { ...attempted, admission: 'unadmitted' }))
+          setConnection(error.connection);
+      } else {
         setFailure(lifecycleFailure(error, 'submit', intent.body.initial_message !== undefined));
         if (
           error instanceof AgentLifecycleCreateError &&
@@ -296,7 +301,7 @@ export function useLifecycleIntent(
             (error.status === 429 && error.failure !== undefined)) &&
           !intent.receipt
         )
-          retain(intent);
+          retain(attempted);
         if (
           owner &&
           error instanceof AgentLifecycleCreateError &&
