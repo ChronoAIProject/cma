@@ -139,7 +139,13 @@ async fn respond(State(peer): State<Arc<Peer>>, request: Request) -> Response {
     }
     let resource = path.rsplit('/').next().unwrap_or_default();
     let (api, kind) = match resource {
-        "pods" => ("v1", "PodList"),
+        "pods" => {
+            let query = uri.query().unwrap_or_default();
+            assert!(query.contains("watch=true") && query.contains("sendInitialEvents=true"));
+            let end = json!({"type":"BOOKMARK","object":{"apiVersion":"v1","kind":"Pod",
+                "metadata":{"resourceVersion":"9","annotations":{"k8s.io/initial-events-end":"true"}}}});
+            return format!("{end}\n").into_response();
+        }
         "sandboxes" => ("agents.x-k8s.io/v1beta1", "SandboxList"),
         "persistentvolumeclaims" => ("v1", "PersistentVolumeClaimList"),
         _ => {
@@ -731,6 +737,9 @@ async fn production_outbox_settles_home_channel_and_credential_debts() {
         .unwrap();
     let checkpoints = home_row.get_array("home_cleanup_checkpoints").unwrap();
     assert_eq!(checkpoints.len(), 1);
+    assert!(calls.iter().any(|(method, uri)| {
+        *method == Method::GET && uri.contains("/pods?") && uri.contains("sendInitialEvents=true")
+    }));
     let claim_name = &home_a
         .receipt
         .as_ref()
