@@ -14,6 +14,7 @@ async fn assert_preflight_held(
     attempts: &mut mpsc::Receiver<oneshot::Sender<()>>,
     client: &reqwest::Client,
     origin: &str,
+    db: &mongodb::Database,
 ) {
     let release = attempts
         .recv()
@@ -32,6 +33,21 @@ async fn assert_preflight_held(
             "{path} during provider preflight"
         );
     }
+    // A peer selects placement from live membership, independently of HTTP readiness.
+    let live = db
+        .collection::<Document>("cma_agent_manager_members")
+        .find_one(doc! {
+            "draining": false,
+            "$expr": { "$gt": ["$expires_at", "$$NOW"] },
+        })
+        .selection_criteria(ReadPreference::Primary.into())
+        .read_concern(ReadConcern::majority())
+        .await
+        .unwrap();
+    assert!(
+        live.is_none(),
+        "an unverified generation advertised membership"
+    );
     release.send(()).unwrap();
 }
 
@@ -76,7 +92,7 @@ pub(super) async fn expired_mongo_membership_recovers_while_pool_work_is_held() 
     let pid = process.id().unwrap();
     let client = http();
     let (mut held_pool, _) = timeout(Duration::from_secs(10), async {
-        assert_preflight_held(&mut attempts, &client, &origin).await;
+        assert_preflight_held(&mut attempts, &client, &origin, &fixture.db).await;
         barrier.accept().await
     })
     .await
@@ -157,7 +173,7 @@ pub(super) async fn expired_mongo_membership_recovers_while_pool_work_is_held() 
     );
     held_pool.write_all(b"1").await.unwrap();
     let (mut replacement_pool, _) = timeout(Duration::from_secs(25), async {
-        assert_preflight_held(&mut attempts, &client, &origin).await;
+        assert_preflight_held(&mut attempts, &client, &origin, &fixture.db).await;
         barrier.accept().await
     })
     .await

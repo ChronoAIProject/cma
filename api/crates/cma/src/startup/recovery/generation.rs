@@ -15,6 +15,8 @@ use openapi::OpenApi;
 
 const WORKER_POLL: Duration = Duration::from_millis(100);
 const PREREQUISITE_LIMIT: Duration = Duration::from_secs(2);
+const PREREQUISITE_TIMEOUT: &str =
+    "Agent Manager readiness prerequisites expired before publication";
 const NO_STARTUP_PROGRESS: Duration = Duration::from_secs(300);
 
 pub(super) struct Attempt {
@@ -142,31 +144,46 @@ pub(super) async fn serve(
         Some(dependency.clone()),
     )
     .with_execution((number, startup_started), composition.shard_router.clone());
-    let activation_started = Clock::now();
-    let initialized = finish_startup(
-        gate,
-        Some(&admission),
-        during_startup(Some(&dependency), activate(manager.as_ref())),
-    )
+    // Peers can route to the member as soon as registration commits, before
+    // this process publishes its public router. Verify the transport first.
+    let initialized = finish_startup(gate, Some(&admission), async {
+        let remaining = tokio::select! {
+            biased;
+            () = gate.stopped() => return Ok(Duration::ZERO),
+            () = dependency_failed(probe, &dependency) => return Err(
+                "Agent Manager MongoDB topology or billing authority is incompatible".into()
+            ),
+            result = verify_provider(&dependency, composition.initialize_provider(&mut shutdown)) => {
+                result.inspect_err(|_| gate.close_for(DrainCause::StartupStalled))?
+            }
+        };
+        let activation_started = Clock::now();
+        during_startup(Some(&dependency), activate(manager.as_ref())).await?;
+        prerequisite(
+            if manager.is_some() {
+                "membership_activation"
+            } else {
+                "standalone_authority"
+            },
+            number,
+            startup_started,
+            activation_started,
+        );
+        Ok(remaining)
+    })
     .await
     .map_err(str::to_owned)
     .and_then(|result| result);
-    if let Err(error) = initialized {
-        if let Err(cleanup) = teardown(config, gate, service, manager.as_ref(), shutdown).await {
-            return Err(format!("{error}. Generation drain failed: {cleanup}"));
+    let remaining = match initialized {
+        Ok(remaining) => remaining,
+        Err(error) => {
+            if let Err(cleanup) = teardown(config, gate, service, manager.as_ref(), shutdown).await
+            {
+                return Err(format!("{error}. Generation drain failed: {cleanup}"));
+            }
+            return retry_if_temporary(Some(&dependency), gate, error);
         }
-        return retry_if_temporary(Some(&dependency), gate, error);
-    }
-    prerequisite(
-        if manager.is_some() {
-            "membership_activation"
-        } else {
-            "standalone_authority"
-        },
-        number,
-        startup_started,
-        activation_started,
-    );
+    };
     let mut admission_failed = None;
     let mut coverage_hold = None;
     let mut generation_deadline = None;
@@ -176,11 +193,7 @@ pub(super) async fn serve(
             () = gate.stopped() => (),
             () = dependency_failed(probe, &dependency) => (),
             () = manager_failed(manager.as_deref()) => (),
-            result = wait_for_readiness(
-                &service,
-                &dependency,
-                composition.initialize_provider(&mut shutdown),
-            ) => {
+            result = wait_for_readiness(&service, &dependency, remaining) => {
                 if let Err(error) = result {
                     gate.close_for(DrainCause::StartupStalled);
                     admission_failed = Some(error);
@@ -430,17 +443,26 @@ async fn manager_failed(manager: Option<&AgentManager>) {
     }
 }
 
+async fn verify_provider(
+    dependency: &Dependency,
+    verify_provider: impl Future<Output = Result<(), String>>,
+) -> Result<Duration, String> {
+    // Keep the original shared preflight budget. Registration has its own
+    // deadline and must settle independently of these read-only checks.
+    let started = Clock::now();
+    timeout(PREREQUISITE_LIMIT, verify_provider)
+        .await
+        .map_err(|_| PREREQUISITE_TIMEOUT)?
+        .inspect_err(|_| dependency.incompatible())?;
+    Ok(PREREQUISITE_LIMIT.saturating_sub(started.elapsed()))
+}
+
 async fn wait_for_readiness(
     service: &gate::Generation,
     dependency: &Dependency,
-    verify_provider: impl Future<Output = Result<(), String>>,
+    remaining: Duration,
 ) -> Result<(), String> {
-    // The native transport rejects every request until this generation's
-    // provider is verified. Inventory and pool recovery can run after publication.
-    timeout(PREREQUISITE_LIMIT, async {
-        verify_provider
-            .await
-            .inspect_err(|_| dependency.incompatible())?;
+    timeout(remaining, async {
         while !service.available() {
             dependency.refresh_ownership_gate();
             tokio::time::sleep(WORKER_POLL).await;
@@ -448,7 +470,7 @@ async fn wait_for_readiness(
         Ok(())
     })
     .await
-    .map_err(|_| "Agent Manager readiness prerequisites expired before publication")?
+    .map_err(|_| PREREQUISITE_TIMEOUT)?
 }
 
 fn retry_if_temporary(
