@@ -298,6 +298,13 @@ async fn failed_lifecycle_history_survives_fresh_readers_and_owner_retirement() 
         let (client, name) = database("failed_lifecycle").await;
         let store = MongoSandboxStore::open(&client, &name).await.unwrap();
         let admitted = admit_failure_fixture(&store, status).await;
+        store
+            .seed_b5_retirement_issuance(
+                &admitted,
+                "mint_00000000-0000-4000-8000-000000000001",
+                &"a".repeat(64),
+            )
+            .await;
         let before =
             SandboxLifecycleResult::observe(&admitted, None, SystemTime::now(), true).unwrap();
         let failed = fail(&store, &admitted.id, &layer2_core::now_rfc3339()).await;
@@ -315,7 +322,14 @@ async fn failed_lifecycle_history_survives_fresh_readers_and_owner_retirement() 
             .contains_key("failed_operation"));
         let mut observed = None;
         for _ in 0..2 {
-            let replica = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
+            let replica = Arc::new(
+                MongoSandboxStore::open(&client, &name)
+                    .await
+                    .unwrap()
+                    .enable_agent_ownership("fixture-owner-retirement".into())
+                    .await
+                    .unwrap(),
+            );
             let retained = replica.get_sandbox(&failed.id).await.unwrap().unwrap();
             assert_eq!(retained, failed);
             let app = router(replica);
