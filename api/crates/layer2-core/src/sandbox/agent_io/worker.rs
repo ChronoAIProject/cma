@@ -279,6 +279,9 @@ impl AgentCommandWorker {
         if readiness == CommandReadiness::NeedsPreparation {
             return scope.run(self.prepare_unclaimed(id, candidate)).await;
         }
+        if let Some(delay) = scope.prompt_cooldown(&candidate) {
+            return Ok(delay);
+        }
         scope
             .run(self.claim_and_drive(id, candidate, authority))
             .await

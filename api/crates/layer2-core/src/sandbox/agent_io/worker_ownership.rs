@@ -11,6 +11,21 @@ pub(super) enum WriteScope {
 }
 
 impl WriteScope {
+    // Avoid taking and releasing the same claim while a heartbeat is due.
+    pub(super) fn prompt_cooldown(&self, candidate: &AdmittedAgentCommand) -> Option<Duration> {
+        let (Self::Owned(owner), AgentCommand::Message { .. }) =
+            (self, &candidate.receipt.envelope.command)
+        else {
+            return None;
+        };
+        (!owner.can_start_prompt()).then(|| {
+            unclaimed_cooldown(
+                candidate,
+                Duration::from_millis(crate::agent_ownership::HEARTBEAT_INTERVAL_MS),
+            )
+        })
+    }
+
     pub(super) async fn run<T>(
         self,
         work: impl Future<Output = Result<T, CommandLedgerError>>,

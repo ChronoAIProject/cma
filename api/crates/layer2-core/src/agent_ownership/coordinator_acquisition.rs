@@ -397,7 +397,13 @@ impl OwnershipCoordinator {
         };
         let epoch = token.epoch;
         let authority = if let Some(until) = publish_until {
-            Authority::with_store_policy(token, until, self.store.clone(), self.policy)
+            Authority::with_store_policy(
+                token,
+                until,
+                self.store.clone(),
+                self.policy,
+                Some(self.member_deadline.clone()),
+            )
         } else {
             Authority::unpublished(token, self.store.clone(), self.policy)
         };

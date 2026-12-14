@@ -58,7 +58,7 @@ impl OwnershipCoordinator {
             cancelled_cursor: AtomicUsize::new(0),
             handoff_cursor: AtomicUsize::new(0),
             // Already passed: nothing is ready until registration sets it.
-            member_deadline: std::sync::Mutex::new(Instant::now()),
+            member_deadline: Arc::new(std::sync::Mutex::new(Instant::now())),
             membership_updates: watch::channel(MembershipUpdate::Unavailable {
                 sequence: 0,
                 routing_generation: 0,

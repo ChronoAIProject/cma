@@ -61,6 +61,84 @@ async fn reserve(store: &MongoSandboxStore, i: usize) -> (Agent, AdmittedAgentCo
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn short_member_lease_leaves_the_prompt_undispatched_until_renewal() {
+    use super::execution_tests::{composed_with_history, fixture_command_execution};
+    use layer2_core::agent_ownership::{HEARTBEAT_INTERVAL_MS, MEMBER_LEASE_MS};
+    use layer2_core::sandbox::FixedSandboxCredentialPrerequisite;
+    use std::{sync::atomic::Ordering, time::Duration};
+
+    let (client, name) = database("prompt_lease").await;
+    let (store, agent, parent, ..) = composed_with_history(
+        &client,
+        &name,
+        Arc::new(FixedSandboxCredentialPrerequisite::Ready),
+        active_sandbox("sbx_commands"),
+        None,
+    )
+    .await;
+    let request = live_request(&agent, &parent, "first");
+    let command = record(store.reserve_command(request).await.unwrap());
+    let id = &command.receipt.envelope.command_id;
+    let (store, coordinator) = register(Arc::unwrap_or_clone(store), &client.database(&name)).await;
+    let store = Arc::new(store);
+    let owner = coordinator.acquire(&agent.id).await.unwrap().unwrap();
+    let (execution, sends) = fixture_command_execution(&store, &agent);
+    let worker = AgentCommandWorker::new(store.clone(), execution, "first".into())
+        .unwrap()
+        .with_ownership(Some(coordinator.clone()));
+    let original = store.agent_log(&agent.id, 0, 20).await.unwrap();
+
+    // The member has enough time at claim, then runs short while the worker
+    // waits for write admission. Both independent database leases remain live.
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_millis(
+        MEMBER_LEASE_MS - 3 * HEARTBEAT_INTERVAL_MS / 2,
+    ))
+    .await;
+    tokio::time::resume();
+    let held = hold_member(&store).await;
+    let mut first = Box::pin(worker.run_scheduled(id));
+    let claimed = async {
+        loop {
+            let current = store.get_command(id).await.unwrap().unwrap();
+            if current.work.lease.is_some() {
+                break;
+            }
+        }
+    };
+    tokio::select! {
+        outcome = &mut first => panic!("prompt did not wait for admission: {outcome:?}"),
+        _ = claimed => {}
+    }
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_millis(HEARTBEAT_INTERVAL_MS)).await;
+    tokio::time::resume();
+    drop(held);
+    assert!(coordinator.is_ready() && owner.is_current());
+    first.await.unwrap();
+    assert_eq!(sends.load(Ordering::SeqCst), 0);
+    let pending = store.get_command(id).await.unwrap().unwrap();
+    assert!(pending.work.dispatch.is_none() && pending.work.lease.is_none());
+    assert_eq!(
+        store.get_agent(&agent.id).await.unwrap(),
+        Some(agent.clone())
+    );
+    assert_eq!(store.agent_log(&agent.id, 0, 20).await.unwrap(), original);
+
+    // A second pass in the same short window must not take another claim.
+    assert!(!worker.run_scheduled(id).await.unwrap().is_zero());
+    assert_eq!(store.get_command(id).await.unwrap().unwrap(), pending);
+    coordinator.maintain().await.unwrap();
+    worker.run_scheduled(id).await.unwrap();
+    worker.run_scheduled(id).await.unwrap();
+    let bound = store.get_command(id).await.unwrap().unwrap();
+    assert!(bound.work.dispatch.is_some());
+    assert_eq!(sends.load(Ordering::SeqCst), 1);
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn one_hundred_agents_can_claim_renew_and_release_under_a_busy_member() {
     let (client, name) = database("worker_many").await;
     let db = client.database(&name);

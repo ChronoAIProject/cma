@@ -3,7 +3,7 @@ use layer2_core::sandbox::agent_io::InterruptBindReject;
 use layer2_core::sandbox::store::{
     validate_agent_conversation_admission, AgentConversationMutation, SandboxStoreError,
 };
-use layer2_core::sandbox::Agent;
+use layer2_core::sandbox::{Agent, AgentLogKind, AgentOperationDelivery, AgentOperationKind};
 use mongodb::bson::doc;
 use mongodb::ClientSession;
 
@@ -31,6 +31,25 @@ pub(super) async fn require_current(
         InterruptBindReject::Authorization.record();
         let _ = session.abort_guarded().await;
         return Err(SandboxStoreError::Conflict);
+    }
+    // The member fence may have been written long before this commit. Keep
+    // an unstarted prompt retryable instead of publishing an uncertain send.
+    if mutation.command_claim.is_some()
+        && matches!(
+            mutation.agent_logs.first(),
+            Some(AgentLogKind::OperationDeliveryChanged {
+                operation: AgentOperationKind::SendMessage,
+                state: AgentOperationDelivery::DispatchFenced,
+                ..
+            })
+        )
+        && layer2_core::agent_ownership::execution_authority()
+            .is_some_and(|owner| !owner.can_start_prompt())
+    {
+        let _ = session.abort_guarded().await;
+        return Err(SandboxStoreError::Unavailable(
+            "prompt dispatch requires a renewed lease".into(),
+        ));
     }
     Ok(())
 }

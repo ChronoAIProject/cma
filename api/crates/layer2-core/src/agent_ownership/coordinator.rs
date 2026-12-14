@@ -83,7 +83,7 @@ pub struct OwnershipCoordinator {
     pause_lookup: std::sync::OnceLock<Arc<dyn ReceiverPauseLookup>>,
     cancelled_cursor: AtomicUsize,
     handoff_cursor: AtomicUsize,
-    member_deadline: std::sync::Mutex<Instant>,
+    member_deadline: Arc<std::sync::Mutex<Instant>>,
     membership_updates: watch::Sender<MembershipUpdate>,
     membership_sample_started: std::sync::Mutex<Instant>,
     membership_refresh: tokio::sync::Notify,
