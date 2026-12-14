@@ -86,6 +86,16 @@ async fn attach_subject_inner(
         return super::resource_request::attach(&auth, request, next).await;
     }
     if bypasses_ambient_auth(request.uri().path()) {
+        if let Some(owner) = super::session_routes::logout_budget_owner(
+            &auth,
+            request.method(),
+            request.extensions().get(),
+            request.headers(),
+        )
+        .await
+        {
+            request.extensions_mut().insert(owner);
+        }
         let mut observation =
             crate::request_observation::Resolution::start(&request, "independent");
         observation.finish("bypassed", crate::request_observation::Consumer::Unknown);

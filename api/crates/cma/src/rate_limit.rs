@@ -327,7 +327,12 @@ pub(crate) async fn enforce(
         .get::<ClientKey>()
         .cloned()
         .unwrap_or_else(|| resolve_client(&request, &limiters.trusted_proxies));
-    let key = if uses_client_operation_key(request.uri().path()) {
+    let key = if let Some(owner) = request
+        .extensions()
+        .get::<cma_am_auth::auth::session_routes::LogoutBudgetOwner>()
+    {
+        RateKey::Subject(owner.subject().as_str().to_owned())
+    } else if uses_client_operation_key(request.uri().path()) {
         RateKey::Client(client.clone())
     } else {
         request
@@ -378,6 +383,10 @@ fn retry_after_seconds(wait: std::time::Duration) -> u64 {
         .saturating_add(u64::from(wait.subsec_nanos() != 0))
         .max(1)
 }
+
+#[cfg(test)]
+#[path = "rate_limit/logout_tests.rs"]
+mod logout_tests;
 
 #[cfg(test)]
 #[path = "rate_limit_tests.rs"]
