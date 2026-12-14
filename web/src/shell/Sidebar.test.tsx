@@ -57,22 +57,51 @@ it('keeps New agent separate from sidebar collapse', async () => {
   expect(onToggleCollapsed).toHaveBeenCalledOnce();
 });
 
-it('keeps an unavailable New agent visible, disabled and explained', async () => {
+const unavailableReason = 'Switch to Personal to create an Agent.';
+
+it('shows the unavailable New agent explanation on keyboard focus and closes it on Escape', async () => {
   const onCreate = vi.fn();
   const actor = userEvent.setup();
   render(
     <Sidebar
       collapsed={false}
-      onToggleCollapsed={vi.fn()}
       account={<span>Account</span>}
-      newAgent={{ onCreate, unavailableReason: 'Switch to Personal to create an Agent.' }}
+      newAgent={{ onCreate, unavailableReason }}
     />,
   );
   const button = screen.getByRole('button', { name: 'New agent' });
   expect(button).toHaveAttribute('aria-disabled', 'true');
-  expect(button).toHaveAccessibleDescription('Switch to Personal to create an Agent.');
-  expect(button).toHaveAttribute('title', 'Switch to Personal to create an Agent.');
-  await actor.click(button);
+  expect(button).toHaveAccessibleDescription(unavailableReason);
+  expect(screen.queryByRole('tooltip')).toBeNull();
+  await actor.tab();
+  await actor.tab();
+  expect(button).toHaveFocus();
+  const tooltip = await screen.findByRole('tooltip');
+  expect(tooltip).toBeVisible();
+  expect(tooltip).toHaveTextContent(unavailableReason);
+  expect(
+    screen.getByRole('complementary', { name: 'Application navigation' }),
+  ).not.toContainElement(tooltip);
+  expect(button).toHaveAccessibleDescription(unavailableReason);
+  await actor.keyboard('{Escape}');
+  expect(screen.queryByRole('tooltip')).toBeNull();
+  expect(button).toHaveFocus();
+  expect(button).toHaveAccessibleDescription(unavailableReason);
+  await actor.keyboard('{Enter}');
+  expect(onCreate).not.toHaveBeenCalled();
+});
+
+it('toggles the unavailable New agent explanation on touch taps without creating', async () => {
+  const onCreate = vi.fn();
+  const actor = userEvent.setup();
+  render(<Sidebar collapsed account="Account" newAgent={{ onCreate, unavailableReason }} />);
+  const button = screen.getByRole('button', { name: 'New agent' });
+  const tap = () => actor.pointer({ keys: '[TouchA]', target: button });
+  expect(screen.queryByRole('tooltip')).toBeNull();
+  await tap();
+  expect(await screen.findByRole('tooltip')).toHaveTextContent(unavailableReason);
+  await tap();
+  expect(screen.queryByRole('tooltip')).toBeNull();
   expect(onCreate).not.toHaveBeenCalled();
 });
 
@@ -184,7 +213,7 @@ it('keeps the plain action rows in the tab order and operable from the keyboard'
   expect(create).toHaveFocus();
   expect(create).toHaveAttribute('aria-busy', 'true');
   expect(create).toHaveAccessibleDescription('Checking your access.');
-  expect(screen.getByText('Checking your access.')).not.toBeVisible();
+  expect(await screen.findByRole('tooltip')).toHaveTextContent('Checking your access.');
   await actor.keyboard('{Enter}');
   expect(onCreate).toHaveBeenCalledOnce();
 });

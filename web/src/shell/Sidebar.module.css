@@ -1,0 +1,10 @@
+.creationTooltip {
+  z-index: 100;
+  max-width: min(17.5rem, calc(100vw - 1.5rem));
+  padding: 8px 12px;
+  border-radius: 8px;
+  color: var(--dsw-alias-label-primary-inverted);
+  background: var(--dsw-alias-tooltip-bg);
+  box-shadow: var(--dsw-shadow-lv2);
+  font: var(--dsw-font-xs-13);
+}

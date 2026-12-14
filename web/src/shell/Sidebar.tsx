@@ -1,10 +1,12 @@
 import { IconPanelLeftOutline16, IconPlusOutline16, IconSearchOutline16 } from '../ui/icons';
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import type { AppRoute } from '../routing/routes';
 import { routePath } from '../routing/routes';
 import { pixelBrand } from '../assets/brand/pixel/identity';
 import { useBrandTheme } from '../brand/AgentMascot';
 import { ThemeButton } from '../theme/ThemeButton';
+import { Tooltip } from '../ui/Tooltip';
+import styles from './Sidebar.module.css';
 import './Sidebar.css';
 
 /** A service destination in the sidebar footer. */
@@ -68,7 +70,7 @@ export function Sidebar({
 }: SidebarProps) {
   const appearance = useBrandTheme();
   const brand = collapsed ? pixelBrand.mark : pixelBrand.lockup;
-  const unavailableId = 'sidebar-new-agent-reason';
+  const unavailableId = useId();
   const creationDisabled = newAgent?.checking || newAgent?.unavailableReason !== undefined;
   return (
     <aside
@@ -112,26 +114,36 @@ export function Sidebar({
         <div className="sidebar__actions">
           {newAgent === undefined ? null : (
             <>
-              <button
-                type="button"
-                className={`sidebar__new${newAgent.active ? ' sidebar__new--active' : ''}`}
-                aria-label={newAgent.label ?? 'New agent'}
-                title={
-                  newAgent.unavailableReason ??
-                  (collapsed ? (newAgent.label ?? 'New agent') : undefined)
+              <Tooltip
+                className={styles.creationTooltip!}
+                isDisabled={newAgent.unavailableReason === undefined}
+                pressToToggle
+                trigger={
+                  <button
+                    type="button"
+                    className={`sidebar__new${newAgent.active ? ' sidebar__new--active' : ''}`}
+                    aria-label={newAgent.label ?? 'New agent'}
+                    title={
+                      collapsed && newAgent.unavailableReason === undefined
+                        ? (newAgent.label ?? 'New agent')
+                        : undefined
+                    }
+                    aria-disabled={creationDisabled || undefined}
+                    aria-busy={newAgent.checking || undefined}
+                    aria-describedby={
+                      newAgent.unavailableReason === undefined ? undefined : unavailableId
+                    }
+                    onClick={() => {
+                      if (!creationDisabled) newAgent.onCreate();
+                    }}
+                  >
+                    {newAgent.icon ?? <IconPlusOutline16 />}
+                    <span>{newAgent.label ?? 'New agent'}</span>
+                  </button>
                 }
-                aria-disabled={creationDisabled || undefined}
-                aria-busy={newAgent.checking || undefined}
-                aria-describedby={
-                  newAgent.unavailableReason === undefined ? undefined : unavailableId
-                }
-                onClick={() => {
-                  if (!creationDisabled) newAgent.onCreate();
-                }}
               >
-                {newAgent.icon ?? <IconPlusOutline16 />}
-                <span>{newAgent.label ?? 'New agent'}</span>
-              </button>
+                {newAgent.unavailableReason}
+              </Tooltip>
               {newAgent.unavailableReason === undefined ? null : (
                 <span id={unavailableId} hidden>
                   {newAgent.unavailableReason}
