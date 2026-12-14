@@ -16,7 +16,7 @@ import {
 import { bot, botClient } from './bots/fixtures.test-support';
 import { CmaClientProvider } from './api/context';
 import { AuthContextProvider } from './auth/context';
-import { createMockAuthProvider } from './auth/mock';
+import { createMockAuthProvider } from './test/mock';
 import type { AuthProvider, AuthState } from './auth/types';
 import { agentClient } from './test/agent';
 import { renderAgentRoute } from './test/renderAgentRoute';

@@ -482,6 +482,7 @@ test("shared fixture discovery and execution reject missing, disabled and skippe
 test("the coverage floor protects shared fixture titles and motion projects", () => {
   for (const mutate of [
     (data) => data.browserSuites.shift(),
+    (data) => data.browserSuites.find((suite) => suite.spec.endsWith("component-catalogue-feedback.check.ts")).titles.shift(),
     (data) => data.browserSuites[0].titles.pop(),
     (data) =>
       data.browserSuites

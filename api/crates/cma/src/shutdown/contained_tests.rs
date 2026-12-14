@@ -71,7 +71,7 @@ async fn http_timeout_then_worker_abort_are_observed_within_one_process_envelope
     .unwrap_err();
     assert_eq!(error, "HTTP server exceeded its shutdown drain deadline");
     assert!(stopped.load(Ordering::Acquire));
-    assert_eq!(started.elapsed(), Duration::from_secs(40));
+    assert_eq!(started.elapsed(), Duration::from_secs(15));
     assert!(started.elapsed() <= PROCESS_LIMIT);
 }
 

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { LocalStartup, recorded } from './agent-startup-fixtures';
 import { LocalUsageMetrics } from './usage-metrics.fixture';
-import { testBudget } from '../src/operator/spendTestFixtures';
+import { testBudget } from '../src/test/spendTestFixtures';
 import type { PlatformSettings, StoredPlatformSettings } from '@cma/client';
 
 const cloud = { run_rate_units_per_day: 12, max_observation_age_seconds: 60 };

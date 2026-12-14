@@ -6,6 +6,7 @@ mod claim_guard_tests;
 mod claims;
 mod cleanup;
 pub(super) mod cleanup_inventory;
+mod cleanup_pod_metadata;
 mod control;
 mod create_rollback;
 mod discovery;

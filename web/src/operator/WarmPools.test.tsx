@@ -7,7 +7,7 @@ import { Operations } from './Operations';
 import { WarmPools } from './WarmPools';
 import { operatorClient, warmPool } from './testFixtures';
 
-import { cell } from './warmPoolTestHelpers';
+import { cell } from '../test/warmPoolTestHelpers';
 
 describe('native warm pool operations', () => {
   it('gates the view by platform configuration capability and revokes the form immediately', async () => {

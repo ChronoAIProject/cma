@@ -19,6 +19,8 @@ use crate::{
     },
 };
 
+mod dispatched_home;
+
 /// Home release authority backed by the Sandbox record and the claimed debt row.
 pub(crate) struct StoredHomeAuthority {
     store: OutboxDebtStore,
@@ -32,6 +34,16 @@ impl StoredHomeAuthority {
 
 #[async_trait::async_trait]
 impl HomeRetirementAuthority for StoredHomeAuthority {
+    async fn release_dispatched(
+        &self,
+        debt: &DebtCandidate,
+        target: &crate::store::outbox_debts::DispatchedHome,
+        storage: &dyn layer3_adapter::HomeVolumeStore,
+        current: &(dyn Fn() -> bool + Send + Sync),
+    ) -> Result<layer3_adapter::HomeFinalityReceipt, HomeReleaseFailure> {
+        dispatched_home::release(&self.store, debt, target, storage, current).await
+    }
+
     /// The producer wrote this debt in the same transaction that moved the exact
     /// owner's Sandbox to Failed or Retiring. Neither state, nor Retired, has a
     /// transition back to an allocating state, so the fence read here lasts.
@@ -49,6 +61,7 @@ impl HomeRetirementAuthority for StoredHomeAuthority {
             return Err(HomeReleaseFailure::Permanent(AttemptError::InvalidPayload));
         }
         let home = match target {
+            HomeReleaseTarget::Dispatched(home) => &home.request,
             HomeReleaseTarget::Confirmed(home) => &home.home,
             HomeReleaseTarget::Reservation(cleanup) => &cleanup.request.home,
         };

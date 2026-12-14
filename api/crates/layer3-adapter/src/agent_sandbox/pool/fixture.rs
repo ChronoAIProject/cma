@@ -49,6 +49,19 @@ impl State {
     pub(super) fn version_string(&self) -> String {
         self.version.to_string()
     }
+
+    pub(super) fn take_gate(&mut self, call: &str) -> Option<ResponseGate> {
+        let gate = self.response_gates.front()?;
+        if gate.call != call
+            || gate
+                .after_call
+                .as_ref()
+                .is_some_and(|after| !self.calls.iter().any(|(seen, _)| seen == after))
+        {
+            return None;
+        }
+        self.response_gates.pop_front()
+    }
 }
 
 #[derive(Clone)]
@@ -141,7 +154,17 @@ impl Fixture {
                 let mut line = head.lines().next().unwrap().split_whitespace();
                 let method = line.next().unwrap();
                 let path = line.next().unwrap();
-                if method == "GET" && path.contains("watch=true") {
+                if method == "GET"
+                    && path.contains("watch=true")
+                    && owned
+                        .lock()
+                        .unwrap()
+                        .read_replies
+                        .front()
+                        .is_none_or(|(expected, _, _)| {
+                            Some(expected.as_str()) != path.split('?').next()
+                        })
+                {
                     let state = owned.clone();
                     let req_path = path.to_owned();
                     tokio::spawn(async move {
@@ -158,19 +181,10 @@ impl Fixture {
                 if lose {
                     continue;
                 }
-                let gate = {
-                    let mut state = owned.lock().unwrap();
-                    if state.response_gates.front().is_some_and(|gate| {
-                        gate.call == format!("{method} {}", path.split('?').next().unwrap())
-                            && gate.after_call.as_ref().is_none_or(|after| {
-                                state.calls.iter().any(|(call, _)| call == after)
-                            })
-                    }) {
-                        state.response_gates.pop_front()
-                    } else {
-                        None
-                    }
-                };
+                let gate = owned
+                    .lock()
+                    .unwrap()
+                    .take_gate(&format!("{method} {}", path.split('?').next().unwrap()));
                 if let Some(gate) = &gate {
                     gate.entered.notify_one();
                     gate.release.notified().await;
