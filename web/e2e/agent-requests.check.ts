@@ -231,9 +231,7 @@ for (const [pages, retained] of [
       const checks = observed.requests.filter((request) => request.path === '/auth/session');
       const beforeData = checks.filter((request) => request.startMs < snapshots[0]!.startMs).length;
       // App startup has its own identity read and remains outside #1799.
-      expect(beforeData - 1).toBe(
-        process.env.CMA_IDENTITY_HANDOFF === '1' ? (retained ? 1 : 2) : 3,
-      );
+      expect(beforeData - 1).toBe(retained ? 1 : 2);
       await info.attach('identity-counts', {
         body: JSON.stringify({
           pages,
