@@ -60,6 +60,7 @@ export function useTaskDraft(
   workspaceId?: string,
   sandboxId?: string,
   allowV2 = false,
+  initialText?: string,
 ) {
   const key = taskDraftStorageKey(owner, workspaceId, sandboxId);
   useLayoutEffect(() => {
@@ -73,7 +74,19 @@ export function useTaskDraft(
   const [initial] = useState(() => {
     const store = openTaskDraftStore(owner, workspaceId, sandboxId);
     try {
-      return { store, ...store.read() };
+      const saved = store.read();
+      const draft =
+        initialText !== undefined &&
+        owner &&
+        workspaceId === undefined &&
+        sandboxId === undefined &&
+        saved.draft === emptyTaskDraft &&
+        !saved.error &&
+        !store.needsSave &&
+        saved.recoverable.length === 0
+          ? { ...saved.draft, text: initialText }
+          : saved.draft;
+      return { store, ...saved, draft };
     } catch {
       return { store, draft: emptyTaskDraft, recoverable: [], error: draftReadError };
     }
