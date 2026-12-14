@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
+import { TransportError } from '@cma/client';
 import { CmaClientProvider } from './api/context';
 import type { CmaWebClient } from './api/client';
 import type { SandboxDetail } from './api/types';
@@ -180,7 +181,7 @@ it('holds an eligible owner Resume after a failed Sandbox refresh', async () => 
   renderOwnedSandbox(agentClient({ readSandbox, reviveSandbox }));
   const resume = await screen.findByRole('button', { name: 'Resume' });
   expect(resume).toBeEnabled();
-  readSandbox.mockRejectedValue(new Error('Sandbox refresh unavailable.'));
+  readSandbox.mockRejectedValue(new TransportError('Sandbox refresh unavailable.'));
   await recheckStaleLifecycleOnFocus();
   await waitFor(() => expect(resume).toBeDisabled());
   fireEvent.click(resume);

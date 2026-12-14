@@ -1,5 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { TransportError } from '@cma/client';
 import { accessRequests, AgentAccessError, type AgentAccessRequest } from './accessRequests';
 import { useAccessRequests } from './useAccessRequests';
 
@@ -128,7 +129,7 @@ it('retains requests on read failure but clears them across owners and ignores s
   );
   await act(async () => {});
   expect(result.current.requests).toEqual([request]);
-  list.mockRejectedValueOnce(new Error('unavailable'));
+  list.mockRejectedValueOnce(new TransportError('unavailable'));
   await act(() => vi.advanceTimersByTimeAsync(2000));
   expect(result.current.requests).toEqual([request]);
   expect(result.current.error).toBe('unavailable');
