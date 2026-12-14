@@ -33,6 +33,12 @@ pub(super) async fn assert_early_rollback(
             ctx,
             async { Err(PhaseBError::Fatal) },
             async |fenced| {
+                let workspace = store
+                    .get_workspace(&original.workspace_id)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(claim_tests::claim(store, &workspace).await.is_none());
                 let proof = harness
                     .worker
                     .fence_create_allocation(store, fenced)

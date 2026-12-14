@@ -59,6 +59,15 @@ mod transfer;
 pub(super) use transfer::publish_additional_workspaces;
 
 impl MongoSandboxStore {
+    /// The parent owns this one reservation until publication or rollback.
+    /// A runtime binding alone does not transfer it to a Workspace worker.
+    pub(in crate::store) fn create_owns_workspace(row: &Document, workspace: &Workspace) -> bool {
+        row.contains_key(COLD_WORKSPACE)
+            && row.get_str("status").ok() == Some("provisioning")
+            && workspace.origin == (WorkspaceOrigin::SandboxProfile { index: 0 })
+            && workspace.is_initial_preparation()
+    }
+
     pub(in crate::store) fn cold_workspace_reservation_id(
         row: &Document,
         sandbox: &Sandbox,

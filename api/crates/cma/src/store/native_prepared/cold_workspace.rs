@@ -156,7 +156,8 @@ impl MongoSandboxStore {
         at: &str,
         settle: impl FnOnce(&mut Workspace) -> Result<(), layer2_core::sandbox::SandboxModelError>,
     ) -> Result<(), ApplyError> {
-        if !reserved.is_unclaimed_initial_prepare()
+        if !reserved.is_initial_preparation()
+            || reserved.work.attempts != 0
             || reserved.work.prepare_observations.is_some()
             || reserved.ready_at.is_some()
             || reserved.failed.is_some()
@@ -171,10 +172,43 @@ impl MongoSandboxStore {
                     ApplyError::Driver(error)
                 }
             })?;
-        let lease = commit::lease_bson(&initial_lease).map_err(ApplyError::Domain)?;
-        if row.get("op_lease") != Some(&lease) {
-            return Err(conflict());
-        }
+        let (fence, mut custody) = if reserved.is_unclaimed_initial_prepare() {
+            let lease = commit::lease_bson(&initial_lease).map_err(ApplyError::Domain)?;
+            (
+                initial_lease.op_fence,
+                doc! {
+                    "op_lease": lease, "workspace_operation_claim": {"$exists": false},
+                },
+            )
+        } else {
+            // Older workers could claim the parent's reservation during rollback.
+            // Initialization must pin its target before dispatch. Retain the last
+            // numbered fence and retire only the expired, undispatched claim.
+            let work = reserved.work.lease.as_ref().ok_or_else(conflict)?;
+            if reserved.work.execution.is_some()
+                || work.holder.is_empty()
+                || reserved.work.last_fence() != Some(work.fence)
+            {
+                return Err(conflict());
+            }
+            let work_fence = signed(work.fence, "Workspace work fence")
+                .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?;
+            (
+                reserved.work.next_fence,
+                doc! {
+                    "op_lease.op_id": &initial_lease.op_id,
+                    "op_lease.admitted_fence": 1_i64,
+                    "op_lease.deadline_at_ms": initial_lease.deadline_at_ms,
+                    "op_lease.phase": "executing",
+                    "op_lease.owner_member": &work.holder,
+                    "workspace_operation_claim.work_fence": work_fence,
+                    "$expr": {"$and": [
+                        commit::operation_binding_matches(),
+                        {"$lte": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+                    ]},
+                },
+            )
+        };
 
         // The early Agent reservation can already have advanced the Workspace's
         // worktree allocator. Keep that aggregate and apply the Bootstrap result.
@@ -185,24 +219,25 @@ impl MongoSandboxStore {
             .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
         let fields = workspace_replacement_fields(&reserved).map_err(ApplyError::Domain)?;
         let schema_version = row.get("document_schema_version").ok_or_else(conflict)?;
-        let filter = lifecycle_admission_filter(
-            reserved.id.as_str(),
-            Some(initial_lease.op_fence),
-            "preparing",
-            doc! {
+        custody.extend(doc! {
                 "document_schema_version": schema_version.clone(),
-                "revision": revision, "op_lease": lease,
+                "revision": revision,
                 "channel_reuse_cleanup_execution": {"$exists": false},
                 "owned_workspace_cleanup_admission_v1": {"$exists": false},
-                "workspace_operation_claim": {"$exists": false},
                 "workspace_effect_target": {"$exists": false},
-            },
-        )
-        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
+        });
+        let filter =
+            lifecycle_admission_filter(reserved.id.as_str(), Some(fence), "preparing", custody)
+                .map_err(|error| {
+                    ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string()))
+                })?;
         // Retain the numbered fence for the next Workspace operation.
         let result = self
             .workspaces
-            .update_one(filter, doc! {"$set": fields})
+            .update_one(
+                filter,
+                doc! {"$set": fields, "$unset":{"workspace_operation_claim":""}},
+            )
             .session(session)
             .await
             .map_err(ApplyError::Driver)?;

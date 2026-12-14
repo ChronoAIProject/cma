@@ -10,6 +10,8 @@ use layer2_core::sandbox::{
 use layer2_core::WorkspaceId;
 use layer3_adapter::owner_protocol::{SandboxTransportOwner, OWNER_PROTOCOL_VERSION};
 
+#[path = "phase_c_identity/claim_tests.rs"]
+mod claim_tests;
 #[path = "phase_c_identity/inline_admission.rs"]
 mod inline_admission;
 #[path = "phase_c_identity/snapshot.rs"]
@@ -26,6 +28,8 @@ enum Occupancy {
     Empty,
     SameOrigin,
     Rollback,
+    ExpiredClaim,
+    ExpiredClaimRollback,
     SameOriginThenRemove,
     InvalidSeed(SeedChange),
     HistoricalSlotZero,
@@ -164,7 +168,11 @@ async fn exercise_with_write_conflict(occupancy: Occupancy, fault: Option<WriteC
     let mut early_agent = None;
     let incumbent = match occupancy {
         Occupancy::Empty => None,
-        Occupancy::SameOrigin | Occupancy::SameOriginThenRemove | Occupancy::Rollback => {
+        Occupancy::SameOrigin
+        | Occupancy::SameOriginThenRemove
+        | Occupancy::Rollback
+        | Occupancy::ExpiredClaim
+        | Occupancy::ExpiredClaimRollback => {
             let service = WorkspaceService::new(Arc::new(store.clone()), profiles);
             let workspace = service
                 .create_profile_workspace(&parent, &reference, 0)
@@ -176,6 +184,18 @@ async fn exercise_with_write_conflict(occupancy: Occupancy, fault: Option<WriteC
                 WorkspaceOrigin::SandboxProfile { index: 0 }
             );
             assert_eq!(workspace.profile, profile);
+            if matches!(
+                occupancy,
+                Occupancy::ExpiredClaim | Occupancy::ExpiredClaimRollback
+            ) {
+                let rollback = matches!(occupancy, Occupancy::ExpiredClaimRollback);
+                claim_tests::historical_claim(&store, &database, &workspace, rollback).await;
+                if rollback {
+                    claim_tests::rollback(&store, &database, &harness, &ctx, &workspace).await;
+                    database.drop().await.unwrap();
+                    return;
+                }
+            }
             if matches!(occupancy, Occupancy::SameOrigin | Occupancy::Rollback) {
                 let mut agent =
                     crate::store::agent_access_fixtures::admission(&workspace, "phase_c");
@@ -331,8 +351,11 @@ async fn exercise_with_write_conflict(occupancy: Occupancy, fault: Option<WriteC
         return;
     }
     match occupancy {
-        Occupancy::Rollback => unreachable!(),
-        Occupancy::Empty | Occupancy::SameOrigin | Occupancy::SameOriginThenRemove => {
+        Occupancy::Rollback | Occupancy::ExpiredClaimRollback => unreachable!(),
+        Occupancy::Empty
+        | Occupancy::SameOrigin
+        | Occupancy::SameOriginThenRemove
+        | Occupancy::ExpiredClaim => {
             let incumbent_id = incumbent.as_ref().map(|row| &row.id);
             assert_eq!(
                 result,
@@ -396,7 +419,11 @@ async fn exercise_with_write_conflict(occupancy: Occupancy, fault: Option<WriteC
                 );
                 let initial_lease = prior.get_document("op_lease").unwrap();
                 assert_eq!(workspace.get_document("op_lease").unwrap(), initial_lease);
-                if matches!(occupancy, Occupancy::SameOriginThenRemove) {
+                assert!(!workspace.contains_key("workspace_operation_claim"));
+                if matches!(
+                    occupancy,
+                    Occupancy::SameOriginThenRemove | Occupancy::ExpiredClaim
+                ) {
                     assert_next_remove_fence(&store, &database, &stored, initial_lease, &now).await;
                 }
             }
