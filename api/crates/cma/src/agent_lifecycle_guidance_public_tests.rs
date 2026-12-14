@@ -49,6 +49,29 @@ fn public_github_guidance_is_selected_for_fresh_and_prepared_admission() {
 }
 
 #[test]
+fn public_source_guidance_uses_non_api_urls_and_skips_refused_update_checks() {
+    for entry in managed_guidance() {
+        let guidance = &entry.public_source;
+        let required = [
+            "git clone https://github.com/<owner>/<repo>",
+            "https://raw.githubusercontent.com/<owner>/<repo>/<ref>/<path>",
+            "https://github.com/<owner>/<repo>/releases/latest",
+            "https://github.com/<owner>/<repo>/releases/download/<tag>/<asset>",
+            "Keep GitHub API checks on authenticated routes",
+            "honor its existing gh auth gate and skip behavior",
+            "If an update or version check returns HTTP 403 or 429, continue with the installed version. Never ask the user for GitHub authentication to complete that check.",
+        ];
+        for instruction in required {
+            assert!(
+                guidance.contains(instruction),
+                "missing guidance: {instruction}"
+            );
+        }
+        assert!(!guidance.to_ascii_lowercase().contains("api.github.com"));
+    }
+}
+
+#[test]
 fn public_source_variants_keep_distinct_prepared_identities_and_owner_bytes() {
     for entry in managed_guidance() {
         let public = entry.public_source.as_str();
