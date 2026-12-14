@@ -36,7 +36,7 @@ class TransitionOwnerTests(unittest.TestCase):
 
         self.server.request = read
 
-    def push(self, components):
+    def push(self, components, *, attempt=1):
         index = len(self.changes)
         source = self.server.sources[index]
         self.server._history = DevelopHistory(source, list(reversed(self.server.sources[:index + 1])))
@@ -46,7 +46,7 @@ class TransitionOwnerTests(unittest.TestCase):
                  "contract_transition": self.server.sources[0]}
         snapshot = AllocationSnapshot(self.server, "fixture", Path.cwd(), AllocationIO(self.server.command))
         self.assertTrue(snapshot.load(event_source=source))
-        matrix = allocate_queue(queue, SnapshotAPI(self.server, snapshot), snapshot, 801 + index, 1)
+        matrix = allocate_queue(queue, SnapshotAPI(self.server, snapshot), snapshot, 801 + index, attempt)
         snapshot.commit()
         tasks = {}
         for row in matrix["include"]:
@@ -56,6 +56,33 @@ class TransitionOwnerTests(unittest.TestCase):
             self.assertEqual(row.get("contract_transition"), expected_transition)
             tasks[component] = task
         return tasks
+
+    def test_failed_runtime_does_not_rebuild_an_unchanged_contract_on_a_web_merge(self):
+        original = self.push(GROUP)
+        self.finalize(original["am"]["reservation"])
+        self.completed.add(801)
+        request = self.server.request
+
+        def terminal(path, **kwargs):
+            if path == "actions/runs/802/attempts/1/jobs?per_page=100":
+                return {"total_count": 0, "jobs": []}
+            if path.startswith("actions/runs/801/attempts/1"):
+                if "/jobs?" in path:
+                    jobs = [{"run_id": 801, "run_attempt": 1, "name": f"Release {name} / Publish",
+                             "status": "completed", "conclusion": "failure", "head_sha": self.server.sources[0],
+                             "steps": [{"name": "Build once, scan every layer, and publish exact bytes",
+                                        "conclusion": "failure"}]} for name in ("runtime", "runtime-omarchy")]
+                    return {"total_count": len(jobs), "jobs": jobs}
+                run = request(path, **kwargs)
+                return dict(run, conclusion="failure", head_repository=run["repository"],
+                            path=".github/workflows/staging-cd.yml", head_sha=self.server.sources[0])
+            return request(path, **kwargs)
+
+        self.server.request = terminal
+        self.assertEqual(self.push({"web"}).keys(), {"web"})
+        self.assertEqual(self.push(set()).keys(), set())
+        self.assertEqual(self.push(set(), attempt=2).keys(), GROUP)
+        self.assertEqual(self.push({"runtime"}).keys(), GROUP)
 
     def finalize(self, reservation):
         component = reservation["component"]
