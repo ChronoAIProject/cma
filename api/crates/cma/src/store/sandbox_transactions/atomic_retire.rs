@@ -110,6 +110,16 @@ pub(in crate::store) fn retirement_origin_fence(
 }
 
 impl Seal {
+    pub(in crate::store) fn owns_home_release(&self) -> bool {
+        use crate::store::outbox_debts::ExpectedDebtGroup;
+        use layer2_core::CompensationDebtKind::HomeStorageRelease;
+        let fence = self.receipt.op_fence;
+        let key = origin(&self.receipt, fence).debt_key(HomeStorageRelease);
+        matches!(&self.debts.home, ExpectedDebtGroup::Debts { debts } if debts.iter().any(|debt| {
+            debt.kind == HomeStorageRelease && debt.origin_fence == fence && debt.key == key
+        }))
+    }
+
     pub(in crate::store) async fn is_settled(
         &self,
         store: &MongoSandboxStore,

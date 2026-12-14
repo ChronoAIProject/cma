@@ -138,7 +138,7 @@ pub(in crate::store) async fn prepare_seal_with_claim(
     reject_retained_transition: bool,
     folded_claim: Option<&FoldedClaim<'_>>,
 ) -> Result<PreparedSeal, ApplyError> {
-    let (parent, prefetch) = Parent::load_for_seal_with_claim(
+    let (mut parent, prefetch) = Parent::load_for_seal_with_claim(
         store,
         tx,
         request.sandbox_id,
@@ -270,6 +270,17 @@ pub(in crate::store) async fn prepare_seal_with_claim(
     let origin = origin(&receipt, lease.op_fence);
 
     let mut fields = status_fields(&parent, SandboxStatus::Retiring, &now)?;
+    // Adoption can finish before Create binds its Home. Preserve the same
+    // validated receipt in both the parent write and the returned aggregate.
+    if let Some(home) = crate::store::warm_pools_v2::detached_home::unbound_for_retirement(
+        &parent.row,
+        &parent.aggregate,
+    )
+    .map_err(ApplyError::Domain)?
+    {
+        fields.insert("record.lifecycle.home", encode(&home)?);
+        parent.aggregate.lifecycle.home = Some(Box::new(home));
+    }
     fields.extend(doc! {
         "owner_slot_released": true,
         "shard_id": i32::from(sandbox_shard_id(request.sandbox_id.as_str())),

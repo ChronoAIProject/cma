@@ -287,11 +287,24 @@ async fn retirement_preempts_guard_pending_pool_claim_and_preserves_adopted_rece
         )
         .await
         .unwrap();
+    let corrupted = store
+        .sandboxes
+        .find_one(parent_key.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        store.get_sandbox(&parent.id).await,
+        Err(SandboxStoreError::Corrupt(_))
+    ));
     assert!(matches!(
         store.seal_retirement(&request).await,
         Err(SandboxStoreError::Corrupt(_))
     ));
-    assert_eq!(store.get_sandbox(&parent.id).await.unwrap(), parent_before);
+    assert_eq!(
+        store.sandboxes.find_one(parent_key.clone()).await.unwrap(),
+        Some(corrupted)
+    );
 
     let unpublished = doc! {
         detached_home::ALLOCATION_DISPATCH: {
@@ -326,6 +339,47 @@ async fn retirement_preempts_guard_pending_pool_claim_and_preserves_adopted_rece
     let RetirementOutcome::Sealed(receipt) = store.seal_retirement(&request).await.unwrap() else {
         panic!("retirement must account for the detached Home");
     };
+    let retiring = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    assert_eq!(retiring.lifecycle.home, published.lifecycle.home);
+    assert_eq!(
+        store.seal_retirement(&request).await.unwrap(),
+        RetirementOutcome::Replayed(receipt.clone())
+    );
+    // Older writers only saved the adopted authority and the exact Home debt.
+    let parent_key = doc! {"_id": parent.id.as_str()};
+    store.sandboxes.update_one(parent_key.clone(), doc! {
+        "$unset": {"record.lifecycle.home":""},
+        "$set": {"op_lease.owner_member":"successor","op_lease.admitted_fence":2_i64,"op_lease.op_fence":3_i64}
+    }).await.unwrap();
+    let historical = store
+        .sandboxes
+        .find_one(parent_key.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        store.seal_retirement(&request).await.unwrap(),
+        RetirementOutcome::Replayed(receipt.clone())
+    );
+    store
+        .sandboxes
+        .update_one(
+            parent_key.clone(),
+            doc! {
+                "$set":{"retirement_expected_debt_groups.home.debts.0.key":"b".repeat(64)}
+            },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.get_sandbox(&parent.id).await,
+        Err(SandboxStoreError::Corrupt(_))
+    ));
+    store
+        .sandboxes
+        .replace_one(parent_key, historical)
+        .await
+        .unwrap();
     assert_eq!(
         store.seal_retirement(&request).await.unwrap(),
         RetirementOutcome::Replayed(receipt)
