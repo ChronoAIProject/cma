@@ -65,7 +65,6 @@ impl H2Peer {
             credential,
             client: proxy_client(builder.http2_prior_knowledge()),
             github_client: None,
-            github_public: None,
             allowed_host: None,
             model_proxy: true,
             model_credit_required,
@@ -145,7 +144,6 @@ pub(super) async fn credential() -> CredentialHolder {
     let credential = CredentialHolder::new();
     credential
         .install(&CredentialPlan {
-            github_public_only: false,
             value: RuntimeCredential::new("h2-scoped-fixture"),
             custody_generation: Some(1),
             github_route: None,

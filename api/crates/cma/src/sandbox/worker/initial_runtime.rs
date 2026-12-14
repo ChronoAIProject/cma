@@ -154,7 +154,6 @@ pub(super) fn bootstrap_credential(
         }
     }
     Ok(CredentialPlan {
-        github_public_only: false,
         value: RuntimeCredential::new(material.value.expose()),
         custody_generation: Some(material.authority.generation),
         github_route: material.github_route,
@@ -264,10 +263,8 @@ impl SandboxWorker {
         material: CredentialMaterial,
         freshly_bound: bool,
     ) -> Result<BootstrapRuntimeResponse, PhaseBError> {
-        let enable_public_reads = self.dependencies.credentials.public_github_reads_enabled()
-            && material.proves_no_github_grant(sandbox);
         let credential = bootstrap_credential(sandbox, material)?;
-        let mut request = cold_bootstrap_request(sandbox, ctx, credential, workspace)
+        let request = cold_bootstrap_request(sandbox, ctx, credential, workspace)
             .map_err(|error| provider_failure(ctx, error))?;
         let adapter = self.dependencies.adapter.as_ref();
         let handle = if freshly_bound {
@@ -290,14 +287,6 @@ impl SandboxWorker {
             .as_ref()
             .ok_or(PhaseBError::Fatal)?
             .runtime;
-        if enable_public_reads {
-            let observed = adapter
-                .runtime_status(&handle)
-                .await
-                .map_err(|error| provider_failure(ctx, error))?;
-            request.request.credential.github_public_only =
-                crate::sandbox::credential::public_github_receiver(identity, &observed);
-        }
         let response = with_confirmed_sandbox_receiver(
             ctx,
             &handle,
@@ -450,7 +439,6 @@ impl SandboxWorker {
             BootstrapRuntimePayload {
                 rt_op_id,
                 credential: CredentialPlan {
-                    github_public_only: false,
                     value: RuntimeCredential::new(material.value.expose()),
                     custody_generation: Some(material.authority.generation),
                     github_route: material.github_route,

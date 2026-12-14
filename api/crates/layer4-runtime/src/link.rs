@@ -283,8 +283,8 @@ fn runtime_failure(error: RuntimeError) -> Response {
 
 fn credential_identity(
     credential: &layer3_adapter::wire::v4::CredentialPlan,
-) -> impl serde::Serialize + '_ {
-    credential.receipt_identity()
+) -> (Option<u64>, &Option<layer3_adapter::GithubCredentialRoute>) {
+    (credential.custody_generation, &credential.github_route)
 }
 
 fn respond<R: Serialize, T: Serialize>(

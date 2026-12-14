@@ -91,7 +91,6 @@ async fn install_and_credential(supervisor: &Supervisor) {
         .install_credential_for_test(
             "credential-fixture",
             &CredentialPlan {
-                github_public_only: false,
                 value: RuntimeCredential::new("credential-fixture"),
                 custody_generation: Some(1),
                 github_route: None,

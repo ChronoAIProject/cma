@@ -77,7 +77,6 @@ impl Drop for RuntimeFixture {
 
 fn credential() -> CredentialPlan {
     CredentialPlan {
-        github_public_only: false,
         value: "fixture-only".into(),
         custody_generation: Some(1),
         github_route: None,

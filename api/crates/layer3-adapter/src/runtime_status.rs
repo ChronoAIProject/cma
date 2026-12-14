@@ -53,8 +53,6 @@ pub struct RuntimeStatus {
     pub exact_github_credential_route: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub github_repository_scope: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub github_public_only: bool,
     pub sandbox_id: String,
     pub generation: u64,
     pub home_identity: String,

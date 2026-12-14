@@ -290,7 +290,6 @@ impl<S: FixtureStore> Harness<S> {
                     BootstrapRuntimePayload {
                         rt_op_id: rt_op_id.to_string(),
                         credential: CredentialPlan {
-                            github_public_only: false,
                             value: RuntimeCredential::new("opaque-sandbox-key"),
                             custody_generation: Some(3),
                             github_route: None,

@@ -65,7 +65,6 @@ pub(crate) async fn exercise_runtime_update_reopen_http() {
         RetainedReopenBatch::new(
             authority(),
             CredentialPlan {
-                github_public_only: false,
                 value: RuntimeCredential::new(""),
                 custody_generation: None,
                 github_route: None,

@@ -11,7 +11,6 @@ fn request() -> WorkspaceRemovalRequest {
             agent_browser: false,
             exact_github_credential_route: false,
             github_repository_scope: false,
-            github_public_only: false,
             sandbox_id: "sandbox".into(),
             generation: 2,
             home_identity: "a".repeat(43),

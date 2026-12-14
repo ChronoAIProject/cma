@@ -95,9 +95,7 @@ impl Supervisor {
         operation: &str,
         credential: CredentialPlan,
     ) -> Result<(String, CredentialPlan)> {
-        if (credential.github_route.is_some() || credential.github_public_only)
-            && !self.supports_exact_github_credential_route()
-        {
+        if credential.github_route.is_some() && !self.supports_exact_github_credential_route() {
             return Err(RuntimeError::rejected(
                 "credential_github_route_unavailable",
                 "runtime does not have a GitHub credential proxy",

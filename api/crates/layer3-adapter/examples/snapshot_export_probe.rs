@@ -73,7 +73,6 @@ impl Probe {
         let bootstrap = serde_json::to_string(&wire::v4::BootstrapRuntimePayload {
             rt_op_id: format!("{:x}", Sha256::digest(self.identity.as_bytes())),
             credential: wire::v4::CredentialPlan {
-                github_public_only: false,
                 value: RuntimeCredential::new("snapshot-export-fixture"),
                 custody_generation: Some(1),
                 github_route: None,

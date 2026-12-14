@@ -146,7 +146,6 @@ fn rotate(
         RotateCredentialPayload {
             rt_op_id: "d".repeat(64),
             credential: CredentialPlan {
-                github_public_only: false,
                 value: crate::RuntimeCredential::new("fixture-rotation"),
                 custody_generation: Some(2),
                 github_route,

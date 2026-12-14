@@ -65,7 +65,6 @@ async fn claim(
 
 fn credential() -> CredentialPlan {
     CredentialPlan {
-        github_public_only: false,
         value: layer3_adapter::RuntimeCredential::new("synthetic-credential"),
         custody_generation: Some(1),
         github_route: None,

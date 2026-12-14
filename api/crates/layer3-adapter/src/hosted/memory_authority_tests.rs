@@ -29,7 +29,6 @@ async fn credential_rotations_keep_their_own_fence_below_runtime_operations() {
             RotateCredentialPayload {
                 rt_op_id: format!("{generation:064x}"),
                 credential: CredentialPlan {
-                    github_public_only: false,
                     value: crate::RuntimeCredential::new("fixture-rotated-credential"),
                     custody_generation: Some(generation),
                     github_route: None,
@@ -83,7 +82,6 @@ async fn credential_rotation_from_wrong_incarnation_leaves_observers_and_credent
         RotateCredentialPayload {
             rt_op_id: state::digest(b"wrong-incarnation-rotation"),
             credential: CredentialPlan {
-                github_public_only: false,
                 value: crate::RuntimeCredential::new("fixture-new-credential"),
                 custody_generation: Some(original_credential.custody_generation.unwrap() + 1),
                 github_route: None,
@@ -160,7 +158,6 @@ async fn in_memory_credential_requests_without_live_provenance_leave_observers_u
         RotateCredentialPayload {
             rt_op_id: state::digest(b"receiver-provenance-rotation"),
             credential: CredentialPlan {
-                github_public_only: false,
                 value: crate::RuntimeCredential::new("fixture-new-credential"),
                 custody_generation: Some(2),
                 github_route: None,

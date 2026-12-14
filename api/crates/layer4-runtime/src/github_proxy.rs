@@ -12,22 +12,6 @@ pub(crate) const ACCESS_PATH_ENV: &str = "CMA_GITHUB_ACCESS_PATH";
 
 const PLACEHOLDER: &str = "local-proxy-no-credential-needed";
 
-pub(super) fn public_cli_identity(headers: &axum::http::HeaderMap) -> bool {
-    use axum::http::header::AUTHORIZATION;
-    let mut values = headers.get_all(AUTHORIZATION).iter();
-    values.next().is_none_or(|value| {
-        value
-            .to_str()
-            .ok()
-            .and_then(|value| value.split_once(' '))
-            .is_some_and(|(scheme, value)| {
-                value == PLACEHOLDER
-                    && (scheme.eq_ignore_ascii_case("token")
-                        || scheme.eq_ignore_ascii_case("bearer"))
-            })
-    }) && values.next().is_none()
-}
-
 #[derive(Clone, Debug)]
 pub(crate) struct GithubProxyConfig {
     directory: PathBuf,

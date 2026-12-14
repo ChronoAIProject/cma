@@ -173,7 +173,6 @@ pub(in crate::sandbox) mod transfer_fixture {
                 agent_model_catalog: false,
                 exact_github_credential_route: false,
                 github_repository_scope: false,
-                github_public_only: false,
                 sandbox_id: self.parent.id.to_string(),
                 generation: self.operation.runtime_generation,
                 home_identity: self

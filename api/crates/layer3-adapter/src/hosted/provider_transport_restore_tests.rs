@@ -25,7 +25,6 @@ async fn bootstrap_admits_exact_identity_without_archive_access() {
         BootstrapRuntimePayload {
             rt_op_id: "a".repeat(64),
             credential: CredentialPlan {
-                github_public_only: false,
                 value: crate::RuntimeCredential::new("fixture"),
                 custody_generation: Some(1),
                 github_route: None,

@@ -95,7 +95,6 @@ impl SandboxAdapter for RemovalReceiver {
                 agent_model_catalog: false,
                 exact_github_credential_route: false,
                 github_repository_scope: false,
-                github_public_only: false,
                 restore_pending: false,
                 agent_processes: 0,
                 owner_watermark: None,

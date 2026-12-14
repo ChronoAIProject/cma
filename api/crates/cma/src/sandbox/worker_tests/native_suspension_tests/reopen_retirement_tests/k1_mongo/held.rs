@@ -269,7 +269,6 @@ fn reopen_batch(
             now_ms,
         },
         CredentialPlan {
-            github_public_only: false,
             value: RuntimeCredential::new(""),
             custody_generation: None,
             github_route: None,

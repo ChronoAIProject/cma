@@ -8,8 +8,6 @@ use crate::auth::keys::{KeyIssuer, KeyIssuerError};
 use crate::auth::persistence::SecretValue;
 
 mod contracts;
-mod github_public;
-pub(super) use github_public::compatible as public_github_receiver;
 mod issuance;
 #[cfg(test)]
 pub(crate) use issuance::IssuanceObservation;
@@ -27,7 +25,6 @@ pub(crate) struct ManagedSandboxCredentials {
     custody: Arc<dyn SandboxCredentialCustody>,
     exact_connections: Option<Arc<crate::trigger::CmaServiceConnectionBroker>>,
     retirement_reauthorization_enabled: bool,
-    public_github_reads: bool,
 }
 
 impl ManagedSandboxCredentials {
@@ -42,15 +39,7 @@ impl ManagedSandboxCredentials {
             custody,
             exact_connections: None,
             retirement_reauthorization_enabled: false,
-            public_github_reads: false,
         })
-    }
-
-    pub(crate) fn with_public_github_reads(mut self: Arc<Self>, enabled: bool) -> Arc<Self> {
-        Arc::get_mut(&mut self)
-            .expect("credential controller is configured before use")
-            .public_github_reads = enabled;
-        self
     }
 
     pub(crate) fn with_exact_connections(
@@ -131,10 +120,6 @@ impl ManagedSandboxCredentials {
 
 #[async_trait::async_trait]
 impl SandboxCredentialController for ManagedSandboxCredentials {
-    fn public_github_reads_enabled(&self) -> bool {
-        self.public_github_reads
-    }
-
     fn uses_retirement_reauthorization(&self, sandbox: &Sandbox) -> bool {
         self.retirement_reauthorization_enabled && sandbox.allows_retirement_credential_recovery()
     }

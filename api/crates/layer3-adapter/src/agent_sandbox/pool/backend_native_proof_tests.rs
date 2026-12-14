@@ -86,7 +86,6 @@ impl HostedControlTransport for StatusTransport {
             agent_browser: false,
             exact_github_credential_route: false,
             github_repository_scope: false,
-            github_public_only: false,
             sandbox_id: request.sandbox_id,
             generation: request.generation,
             home_identity: request.home_identity,

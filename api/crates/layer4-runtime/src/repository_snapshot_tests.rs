@@ -488,7 +488,6 @@ async fn github_scope_refuses_revoked_push_and_archived_repositories_before_arch
         let holder = crate::upstream::CredentialHolder::new();
         holder
             .install(&CredentialPlan {
-                github_public_only: false,
                 value: "synthetic-scoped-value".into(),
                 custody_generation: Some(2),
                 github_route: Some(GithubCredentialRoute {

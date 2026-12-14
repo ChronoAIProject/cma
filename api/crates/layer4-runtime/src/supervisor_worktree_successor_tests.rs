@@ -239,7 +239,6 @@ async fn v4_reopen_accepts_only_the_tracked_replacement_desktop() {
         RestoreAndReopenBatchPayload {
             rt_op_id: "c".repeat(64),
             credential: CredentialPlan {
-                github_public_only: false,
                 value: layer3_adapter::RuntimeCredential::new("fixture"),
                 custody_generation: Some(1),
                 github_route: None,
@@ -326,7 +325,6 @@ async fn v4_slot_cold_adoption_preserves_an_unclaimed_stage() {
             resources,
             conversation_id: opened.conversation_id.clone(),
             credential: CredentialPlan {
-                github_public_only: false,
                 value: layer3_adapter::RuntimeCredential::new("fixture"),
                 custody_generation: Some(1),
                 github_route: None,

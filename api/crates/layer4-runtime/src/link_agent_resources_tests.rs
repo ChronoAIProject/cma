@@ -225,7 +225,6 @@ async fn selected_credential_can_only_be_installed_by_the_negotiated_receiver() 
         RotateCredentialPayload {
             rt_op_id: operation.clone(),
             credential: CredentialPlan {
-                github_public_only: false,
                 value: RuntimeCredential::new("synthetic-selected-credential"),
                 custody_generation: Some(1),
                 github_route: Some(layer3_adapter::GithubCredentialRoute {

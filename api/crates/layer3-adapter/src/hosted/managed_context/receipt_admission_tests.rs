@@ -62,7 +62,6 @@ impl HostedBackend for Source {
                     agent_model_catalog: false,
                     exact_github_credential_route: false,
                     github_repository_scope: false,
-                    github_public_only: false,
                     sandbox_id: identity.sandbox_id.clone(),
                     generation: identity.generation + u64::from(self.fault == 1),
                     home_identity: identity.home_identity.clone(),

@@ -147,8 +147,8 @@ impl SandboxWorker {
     ) -> Result<RetainedReviveBatch, PhaseBError> {
         use std::time::{Duration, SystemTime};
 
-        use layer3_adapter::wire::v4::{AgentProcessPlan, ReopenAgent};
-        use layer3_adapter::{AgentOpenRequest, ConversationId};
+        use layer3_adapter::wire::v4::{AgentProcessPlan, CredentialPlan, ReopenAgent};
+        use layer3_adapter::{AgentOpenRequest, ConversationId, RuntimeCredential};
 
         use crate::sandbox::runtime_mapping::runtime_options;
         use crate::sandbox::worker::support::material_matches;
@@ -228,6 +228,11 @@ impl SandboxWorker {
             (material, None)
         };
         let delivered_authority = material.authority.clone();
+        let credential = CredentialPlan {
+            value: RuntimeCredential::new(material.value.expose()),
+            custody_generation: Some(material.authority.generation),
+            github_route: material.github_route,
+        };
         let funded_until = self
             .funding
             .ensure_coverage(sandbox, now)
@@ -307,23 +312,17 @@ impl SandboxWorker {
         .await
         .map_err(|_| retry())?
         .ok_or(PhaseBError::CustodyLost)?;
-        let runtime = RuntimeIdentity {
-            sandbox_id: observed.sandbox_id.clone(),
-            generation: observed.generation,
-            home_identity: observed.home_identity.clone(),
-            boot_id: observed.boot_id.clone(),
-        };
-        let credential = material.runtime_plan(
-            sandbox,
-            self.dependencies.credentials.public_github_reads_enabled(),
-            Some((&runtime, &observed)),
-        );
         let batch = RetainedReopenBatch::new(
             ReopenAuthority {
                 lease: &custody_lease.lease,
                 originating_fence: custody_lease.lease.originating_fence(),
                 owner_epoch: ctx.owner_epoch,
-                runtime,
+                runtime: RuntimeIdentity {
+                    sandbox_id: observed.sandbox_id.clone(),
+                    generation: observed.generation,
+                    home_identity: observed.home_identity.clone(),
+                    boot_id: observed.boot_id.clone(),
+                },
                 attempt: ReopenAttempt::Revive,
                 now_ms: custody_lease.now_ms,
             },

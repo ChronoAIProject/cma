@@ -62,7 +62,6 @@ impl Drop for Fixture {
 async fn install(holder: &CredentialHolder, generation: u64) {
     holder
         .install(&CredentialPlan {
-            github_public_only: false,
             value: RuntimeCredential::new(format!("scoped-fixture-generation-{generation}")),
             custody_generation: Some(generation),
             github_route: None,
@@ -224,7 +223,6 @@ async fn proxy_preserves_requests_rotates_custody_and_refuses_foreign_hosts() {
         );
     }
     let exact = CredentialPlan {
-        github_public_only: false,
         value: "exact-route-fixture-key".into(),
         custody_generation: Some(3),
         github_route: Some(layer3_adapter::GithubCredentialRoute {
@@ -437,7 +435,5 @@ async fn github_response_cannot_return_scoped_credentials() {
 mod budget;
 #[path = "github_proxy_cli_tests.rs"]
 mod cli;
-#[path = "github_proxy_public_tests.rs"]
-mod public;
 #[path = "github_proxy_write_tests.rs"]
 mod writes;

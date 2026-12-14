@@ -33,7 +33,6 @@ async fn tool_proxy_proof_requires_the_live_endpoint_and_current_custody_generat
             .install_credential(
                 &format!("tool-proof-credential-{generation}"),
                 &CredentialPlan {
-                    github_public_only: false,
                     value: RuntimeCredential::new(format!("fixture-credential-{generation}")),
                     custody_generation: Some(generation),
                     github_route: None,

@@ -180,7 +180,6 @@ pub(in crate::sandbox::worker_tests) async fn complete_retained_revive_on_boot(
             now_ms: now,
         },
         CredentialPlan {
-            github_public_only: false,
             value: RuntimeCredential::new(""),
             custody_generation: None,
             github_route: None,

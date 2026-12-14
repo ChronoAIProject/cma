@@ -108,7 +108,6 @@ async fn serve(app: Router) -> (String, JoinHandle<()>) {
 async fn install(holder: &CredentialHolder, generation: u64) {
     holder
         .install(&CredentialPlan {
-            github_public_only: false,
             value: RuntimeCredential::new(format!("test-runtime-credential-{generation}")),
             custody_generation: Some(generation),
             github_route: None,

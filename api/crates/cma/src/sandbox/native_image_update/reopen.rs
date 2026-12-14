@@ -14,8 +14,10 @@ use crate::store::{ImageUpdateBatchDispatch, ImageUpdatePublication, ImageUpdate
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{RuntimeBinding, SandboxStatus};
-use layer3_adapter::wire::v4::{AgentProcessPlan, ReopenAgent, RuntimeIdentity};
-use layer3_adapter::{AdapterError, AgentOpenRequest, ConversationId, RuntimeHandle};
+use layer3_adapter::wire::v4::{AgentProcessPlan, CredentialPlan, ReopenAgent, RuntimeIdentity};
+use layer3_adapter::{
+    AdapterError, AgentOpenRequest, ConversationId, RuntimeCredential, RuntimeHandle,
+};
 use sha2::{Digest, Sha256};
 
 impl NativeImageUpdate {
@@ -267,10 +269,10 @@ impl NativeImageUpdate {
             })
             .collect::<Result<Vec<_>, PhaseBError>>()?;
         let receiver = RuntimeIdentity {
-            sandbox_id: boot.observed.sandbox_id.clone(),
+            sandbox_id: boot.observed.sandbox_id,
             generation: boot.observed.generation,
-            home_identity: boot.observed.home_identity.clone(),
-            boot_id: boot.observed.boot_id.clone(),
+            home_identity: boot.observed.home_identity,
+            boot_id: boot.observed.boot_id,
         };
         let batch = RetainedReopenBatch::new(
             ReopenAuthority {
@@ -281,11 +283,11 @@ impl NativeImageUpdate {
                 attempt,
                 now_ms,
             },
-            material.runtime_plan(
-                sandbox,
-                self.credentials.public_github_reads_enabled(),
-                Some((&receiver, &boot.observed)),
-            ),
+            CredentialPlan {
+                value: RuntimeCredential::new(material.value.expose()),
+                custody_generation: Some(authority.generation),
+                github_route: material.github_route,
+            },
             inputs.tombstones,
             slots,
         )

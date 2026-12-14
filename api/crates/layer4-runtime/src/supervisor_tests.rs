@@ -57,7 +57,6 @@ async fn deliver_credential(supervisor: &Supervisor, operation_id: &str) -> Resu
         .install_credential_for_test(
             operation_id,
             &CredentialPlan {
-                github_public_only: false,
                 value: RuntimeCredential::new("test-credential"),
                 custody_generation: Some(1),
                 github_route: None,

@@ -34,7 +34,6 @@ pub(in crate::hosted) fn bootstrap_request(
 
 pub(in crate::hosted) fn credential() -> CredentialPlan {
     CredentialPlan {
-        github_public_only: false,
         value: RuntimeCredential::new("fixture-runtime-credential"),
         custody_generation: Some(1),
         github_route: None,

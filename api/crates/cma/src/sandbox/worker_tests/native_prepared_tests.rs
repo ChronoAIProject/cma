@@ -50,7 +50,6 @@ fn rotate_request(
         RotateCredentialPayload {
             rt_op_id,
             credential: CredentialPlan {
-                github_public_only: false,
                 value: layer3_adapter::RuntimeCredential::new("opaque-native-fixture"),
                 custody_generation: Some(1),
                 github_route: None,

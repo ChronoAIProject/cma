@@ -66,26 +66,6 @@ pub struct CredentialPlan {
     pub custody_generation: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub github_route: Option<GithubCredentialRoute>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub github_public_only: bool,
-}
-
-impl CredentialPlan {
-    /// Bind the public-only authority without changing historical receipt bytes.
-    pub fn receipt_identity(&self) -> impl Serialize + '_ {
-        #[derive(Serialize)]
-        #[serde(untagged)]
-        enum Identity<'a> {
-            Managed(Option<u64>, &'a Option<GithubCredentialRoute>),
-            PublicOnly(Option<u64>, &'a Option<GithubCredentialRoute>, bool),
-        }
-
-        if self.github_public_only {
-            Identity::PublicOnly(self.custody_generation, &self.github_route, true)
-        } else {
-            Identity::Managed(self.custody_generation, &self.github_route)
-        }
-    }
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -43,10 +43,6 @@ pub(super) fn apply_capability_headers(
         headers,
         layer3_adapter::wire::GITHUB_CREDENTIAL_ROUTE_STATUS_MEDIA_TYPE,
     ) && supervisor.supports_exact_github_credential_route();
-    status.github_public_only = accepts_media_type(
-        headers,
-        layer3_adapter::wire::GITHUB_PUBLIC_ONLY_STATUS_MEDIA_TYPE,
-    ) && supervisor.supports_exact_github_credential_route();
     status.github_repository_scope = status.exact_github_credential_route
         && accepts_media_type(
             headers,

@@ -449,8 +449,10 @@ impl MutationPayload for v4::InstallSkillPayload {
     }
 }
 
-pub(super) fn credential_identity(credential: &v4::CredentialPlan) -> impl serde::Serialize + '_ {
-    credential.receipt_identity()
+pub(super) fn credential_identity(
+    credential: &v4::CredentialPlan,
+) -> (Option<u64>, &Option<crate::GithubCredentialRoute>) {
+    (credential.custody_generation, &credential.github_route)
 }
 
 fn validate_open_replay(

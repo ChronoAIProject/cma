@@ -258,7 +258,6 @@ mod tests {
         RetainedReopenBatch::new(
             authority,
             CredentialPlan {
-                github_public_only: false,
                 value: RuntimeCredential::new(""),
                 custody_generation: None,
                 github_route: None,
@@ -341,7 +340,6 @@ mod tests {
                     ..current
                 },
                 CredentialPlan {
-                    github_public_only: false,
                     value: RuntimeCredential::new(""),
                     custody_generation: None,
                     github_route: None,

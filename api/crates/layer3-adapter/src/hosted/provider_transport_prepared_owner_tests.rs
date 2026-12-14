@@ -79,7 +79,6 @@ async fn v4_prepared_adoption_sends_the_confirmed_sandbox_owner_through_native_t
         PrepareAgentResourcesPayload {
             rt_op_id: open.request.rt_op_id,
             credential: CredentialPlan {
-                github_public_only: false,
                 value: crate::RuntimeCredential::new("fixture"),
                 custody_generation: Some(1),
                 github_route: None,

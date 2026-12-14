@@ -16,7 +16,7 @@ use layer3_adapter::wire::v4::{
     RotateCredentialResponse, RuntimeIdentity,
 };
 use layer3_adapter::wire::FencedRequest;
-use layer3_adapter::{RuntimeHandle, SandboxAdapter};
+use layer3_adapter::{RuntimeCredential, RuntimeHandle, SandboxAdapter};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -309,33 +309,19 @@ impl SandboxWorker {
             {
                 return Ok(false);
             }
-            let handle = RuntimeHandle::new(&binding.runtime_id);
-            let enabled = self.dependencies.credentials.public_github_reads_enabled();
-            let observed = if enabled && material.proves_no_github_grant(sandbox) {
-                let Some(observed) = receiver
-                    .send(&handle, self.dependencies.adapter.runtime_status(&handle))
-                    .await
-                else {
-                    return Ok(false);
-                };
-                Some(observed.map_err(unavailable)?)
-            } else {
-                None
-            };
-            let credential = material.runtime_plan(
-                sandbox,
-                enabled,
-                observed.as_ref().map(|status| (&runtime, status)),
-            );
             let request = active_rotation_request(
                 sandbox.id.as_str(),
                 pending.generation,
                 runtime,
-                credential,
+                CredentialPlan {
+                    value: RuntimeCredential::new(material.value.expose()),
+                    custody_generation: Some(pending.generation),
+                    github_route: material.github_route,
+                },
             )?;
             let Some(receipt) = rotate_as_sandbox_owner(
                 self.dependencies.adapter.as_ref(),
-                &handle,
+                &RuntimeHandle::new(&binding.runtime_id),
                 &request,
                 &receiver,
             )

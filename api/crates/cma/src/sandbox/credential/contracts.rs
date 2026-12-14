@@ -237,10 +237,6 @@ impl OwnerTokenSource for AuthState {
 
 #[async_trait::async_trait]
 pub(crate) trait SandboxCredentialController: Send + Sync {
-    fn public_github_reads_enabled(&self) -> bool {
-        false
-    }
-
     fn uses_retirement_reauthorization(&self, _sandbox: &Sandbox) -> bool {
         false
     }

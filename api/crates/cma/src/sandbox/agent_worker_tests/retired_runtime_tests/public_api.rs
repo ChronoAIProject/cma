@@ -94,7 +94,6 @@ async fn public_owner_controls_and_retirement_preserve_provider_finality() {
                     BootstrapRuntimePayload {
                         rt_op_id: rt_op_id.to_string(),
                         credential: CredentialPlan {
-                            github_public_only: false,
                             value: layer3_adapter::RuntimeCredential::new(
                                 "unrelated-fixture-authority",
                             ),
