@@ -87,18 +87,12 @@ async fn buffered_shared_source_refuses_revoked_or_expired_access() {
         let app = TestApp::new().await;
         let (fixture, access, authority, share) =
             fixture_with_origin(Reply::Member, AgentOrigin::Manual).await;
-        let entered = Arc::new(tokio::sync::Notify::new());
-        let resume = Arc::new(tokio::sync::Notify::new());
+        let policy = GatedPolicy::before_read(fixture.store.clone(), 3);
         let reads = fixture
             .state
             .reads
             .with_resource_access(Arc::new(ResourceAccessService::new(
-                Arc::new(GatedPolicy {
-                    inner: fixture.store.clone(),
-                    calls: AtomicUsize::new(0),
-                    entered: entered.clone(),
-                    resume: resume.clone(),
-                }),
+                policy.clone(),
                 authority,
             )));
         let task = tokio::spawn(async move {
@@ -111,9 +105,7 @@ async fn buffered_shared_source_refuses_revoked_or_expired_access() {
                 )
                 .await
         });
-        tokio::time::timeout(std::time::Duration::from_secs(2), entered.notified())
-            .await
-            .unwrap();
+        policy.wait().await;
         if expire {
             tokio::time::pause();
             tokio::time::advance(MAX_MEMBERSHIP_AGE + std::time::Duration::from_secs(1)).await;
@@ -132,7 +124,7 @@ async fn buffered_shared_source_refuses_revoked_or_expired_access() {
                 .await
                 .unwrap();
         }
-        resume.notify_one();
+        policy.resume();
         let error = task.await.unwrap().unwrap_err();
         if expire {
             tokio::time::resume();
@@ -153,12 +145,39 @@ async fn buffered_shared_source_refuses_revoked_or_expired_access() {
     }
 }
 
-struct GatedPolicy {
+pub(super) struct GatedPolicy {
     inner: Arc<layer2_core::sandbox::store::InMemorySandboxStore>,
     calls: AtomicUsize,
-    entered: Arc<tokio::sync::Notify>,
-    resume: Arc<tokio::sync::Notify>,
+    gate: usize,
+    entered: tokio::sync::Notify,
+    resume: tokio::sync::Notify,
 }
+
+impl GatedPolicy {
+    pub(super) fn before_read(
+        inner: Arc<layer2_core::sandbox::store::InMemorySandboxStore>,
+        gate: usize,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            inner,
+            calls: AtomicUsize::new(0),
+            gate,
+            entered: tokio::sync::Notify::new(),
+            resume: tokio::sync::Notify::new(),
+        })
+    }
+
+    pub(super) async fn wait(&self) {
+        tokio::time::timeout(std::time::Duration::from_secs(2), self.entered.notified())
+            .await
+            .unwrap();
+    }
+
+    pub(super) fn resume(&self) {
+        self.resume.notify_one();
+    }
+}
+
 #[async_trait::async_trait]
 impl ResourceAccessStore for GatedPolicy {
     async fn organization_sandboxes(
@@ -190,7 +209,7 @@ impl ResourceAccessStore for GatedPolicy {
         &self,
         target: &ResourceTarget,
     ) -> Result<ResourceAccessSnapshot, ResourceAccessStoreError> {
-        if self.calls.fetch_add(1, Ordering::SeqCst) == 2 {
+        if self.calls.fetch_add(1, Ordering::SeqCst) + 1 == self.gate {
             self.entered.notify_one();
             self.resume.notified().await;
         }

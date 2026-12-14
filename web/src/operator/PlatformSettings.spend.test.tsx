@@ -5,7 +5,7 @@ import type { StoredPlatformSettings } from '@cma/client';
 import { renderWithQueryClient as render } from '../test/query';
 import { PlatformSettings } from './PlatformSettings';
 import { operatorClient, settings, stored } from './testFixtures';
-import { testBudget } from './spendTestFixtures';
+import { testBudget } from '../test/spendTestFixtures';
 
 it('preserves an unsubmitted cloud observation when saving a budget revision (#5916)', async () => {
   const client = operatorClient();

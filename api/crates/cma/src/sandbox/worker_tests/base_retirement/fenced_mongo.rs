@@ -31,6 +31,62 @@ const KEY: &str = "fixture-original-provider-key";
 const MINT: &str = "mint_00000000-0000-4000-8000-000000000001";
 const GRACE: Duration = Duration::from_secs(60);
 
+pub(super) async fn verify_key_retirement_retry(owner: &SubjectId, key: &'static str) {
+    use crate::outbox::credential::{
+        CredentialFailure, CredentialRetirement, CredentialSettlement,
+    };
+    use crate::store::outbox_debts::AttemptError;
+
+    let mut peer = Peer::start().await;
+    let issuer = Arc::new(KeyIssuer::new(
+        reqwest::Client::new(),
+        &peer.origin,
+        "fixture",
+    ));
+    let grant = Grant(owner.clone());
+    let provider = Provider(issuer.clone(), key);
+    let retirement = CredentialRetirement {
+        issuer: &issuer,
+        grants: &grant,
+        exact_keys: Some(&provider),
+        settlement: CredentialSettlement::Receipts,
+    };
+    let target = CredentialTarget::Key {
+        provider_identity: issuer.provider_identity(),
+        provider_key_id: key.into(),
+    };
+    let tree = layer2_core::DeterministicKeyTree::new("fixture-sandbox", "retire-fixture", 1);
+    let effect = tree.compensation_effect_key(
+        CompensationDebtKind::CredentialRevoke,
+        "revoke",
+        &layer3_adapter::provider_request_digest(&target).unwrap(),
+    );
+    let path = format!("/api/v1/api-keys/{key}");
+    for status in [503, 204] {
+        let send = retirement.retire_credential(owner, &target, Some(&effect), &|| true);
+        let response = async {
+            let request = peer.next().await;
+            assert_eq!(request.method, axum::http::Method::DELETE);
+            assert_eq!(request.uri.path(), path);
+            request.respond(status, "");
+        };
+        let (result, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(send, response)
+        })
+        .await
+        .expect("exact key receipt must return to the original retirement");
+        if status == 503 {
+            assert_eq!(
+                result,
+                Err(CredentialFailure::Retry(AttemptError::Unavailable))
+            );
+        } else {
+            assert!(!result.unwrap().is_empty());
+        }
+    }
+    assert_eq!(peer.count_route("DELETE", &path), 2);
+}
+
 struct Fixture {
     database: Database,
     store: MongoSandboxStore,

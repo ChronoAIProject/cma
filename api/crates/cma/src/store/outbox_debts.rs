@@ -436,6 +436,7 @@ pub(crate) trait DebtWriter {
 
 mod authority;
 mod claim_metadata;
+mod dispatched_home;
 mod fields;
 mod home_state;
 use layer2_core::sandbox::RetirementAuthorityVersion;
@@ -455,7 +456,7 @@ use fields::{
     decode, encode, integer, optional_document, optional_integer, same_identity, status, string,
 };
 pub(crate) use home_state::{
-    HomeReleaseFinality, HomeReleaseTarget, HomeReservationFinality, HomeTarget,
+    DispatchedHome, HomeReleaseFinality, HomeReleaseTarget, HomeReservationFinality, HomeTarget,
 };
 use identity::{digest, nonempty};
 pub(crate) use identity::{DebtResource, GuardRef, Origin, PreparedMintIdentity};

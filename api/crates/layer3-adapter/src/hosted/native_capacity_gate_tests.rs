@@ -19,8 +19,8 @@ async fn ambiguous_second_owned_pod_refuses_ephemeral_and_reused_open_with_zero_
         ResponseFrame::Resources(_)
     ));
 
-    // Arm 1: Ephemeral OpenComplete transitions from 1 -> 2 owned Pods while
-    // queued at admission wait (original Pod stays Ready with identical UID).
+    // One Open reuses the warm Control stream. The rest use ephemeral sessions.
+    // A further Open must wait, then prove the Pod is still owned.
     fixture
         .state
         .hold_open_response
@@ -46,8 +46,10 @@ async fn ambiguous_second_owned_pod_refuses_ephemeral_and_reused_open_with_zero_
         }
     })
     .await
-    .expect("12 ordinary Opens reached wire before flipping duplicate owned Pod");
-    assert_eq!(fixture.transport.native_sessions.ephemeral_count(), 12);
+    .expect("12 ordinary Opens reached the wire before Pod ownership changes");
+    assert_eq!(fixture.transport.native_sessions.ordinary_in_use(), 12);
+    assert_eq!(fixture.transport.native_sessions.ephemeral_count(), 11);
+    assert_eq!(fixture.state.active.load(Ordering::SeqCst), 12);
 
     let ambiguous_open_op = "f".repeat(64);
     let queued_open = tokio::spawn({

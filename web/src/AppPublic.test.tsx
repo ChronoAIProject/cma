@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { createClient } from '@cma/client';
 import { App } from './App';
 import { AuthContextProvider } from './auth/context';
-import { createMockAuthProvider } from './auth/mock';
+import { createMockAuthProvider } from './test/mock';
 import { createNyxidAuthProvider } from './auth/nyxid';
 import { CmaClientProvider } from './api/context';
 import { createRestWebClient } from './api/rest';

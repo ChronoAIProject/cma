@@ -188,10 +188,18 @@ impl AgentSandboxPools {
         claim_name: &str,
         claim_object: &AllocationObject,
     ) -> Result<Option<CreateAllocationFinality>> {
-        if let CleanupObservation::Pending(_) = self.cleanup_compute(next, Some(guard)).await? {
+        if self.cleanup_parents(next, Some(guard)).await?.is_some() {
             return Ok(None);
         }
         let Some(claim_list_version) = self.absent_create_claim(claim_name).await? else {
+            return Ok(None);
+        };
+        // cleanup_parents checked the controllers before the Pod snapshot.
+        // Recheck them afterwards so a member created during the watch
+        // cannot be omitted from the rollback proof.
+        let CleanupObservation::Absent { pod_list_version } =
+            self.observe_cleanup_pods(next).await?
+        else {
             return Ok(None);
         };
         let member_names: BTreeSet<&str> = std::iter::once(claim_name)
@@ -222,11 +230,6 @@ impl AgentSandboxPools {
             }
         }
         let controller_list_version = "absent-get".to_owned();
-        let CleanupObservation::Absent { pod_list_version } =
-            self.observe_cleanup_pods(next).await?
-        else {
-            return Ok(None);
-        };
         if self.absent_create_claim(claim_name).await?.is_none() {
             return Ok(None);
         }
@@ -343,16 +346,16 @@ impl AgentSandboxPools {
             }
         }
         let controller_list_version = "absent-get".to_owned();
-        let CleanupObservation::Absent { pod_list_version } = self
-            .observe_cleanup_pods(&NativePoolCleanup {
-                request: target.request.clone(),
-                claim: None,
-                members: Vec::new(),
-            })
-            .await?
-        else {
+        if self
+            .pods
+            .get_metadata_opt(name)
+            .await
+            .map_err(api_error)?
+            .is_some()
+        {
             return Ok(None);
-        };
+        }
+        let pod_list_version = "absent-get".to_owned();
         let Some(claim_list_version) = self.absent_create_claim(name).await? else {
             return Ok(None);
         };

@@ -28,6 +28,7 @@ use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 pub(in crate::store) const CREATE_PUBLICATION_AT: &str = "op_create_publication_at";
 const ALLOCATION_DISPATCH: &str = "op_create_allocation_dispatch";
 pub(in crate::store) const HOME_DISPATCH: &str = "op_create_home_dispatch";
+const HOME_ACK: &str = "op_create_home_ack";
 const INVALID_CREATE_AUTHORITY: &str = "invalid initial Sandbox create authority";
 
 pub(in crate::store) fn create_admission_context(
@@ -408,8 +409,12 @@ impl MongoSandboxStore {
     }
 }
 
+#[path = "atomic_create/home_dispatch.rs"]
+mod home_dispatch;
 #[path = "atomic_create/progress.rs"]
 mod progress;
+pub(crate) use home_dispatch::HomeDispatch;
+pub(in crate::store) use home_dispatch::{home_dispatch_matches, single_home_dispatch};
 #[path = "atomic_create/receiver.rs"]
 mod receiver;
 #[path = "atomic_create/terminal.rs"]
@@ -420,9 +425,9 @@ mod terminal_replay;
 #[cfg(test)]
 pub(in crate::store) use progress::retirement_slot_release;
 pub(in crate::store) use progress::{
-    cold_allocation_dispatch, cold_allocation_dispatch_forms, cold_home_dispatch,
-    create_publication_at, journaled_cold_allocation_dispatch, matches_prepared_agent,
-    matches_prepared_workspace, matches_unpublished_prepared_agent,
+    allocation_marker, cold_allocation_dispatch, cold_allocation_dispatch_forms,
+    cold_home_dispatch, create_publication_at, journaled_cold_allocation_dispatch,
+    matches_prepared_agent, matches_prepared_workspace, matches_unpublished_prepared_agent,
     read_prepared_publication_agent, settle_create_work,
 };
 

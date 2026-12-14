@@ -101,7 +101,7 @@ pub async fn resolve_kubernetes_connection(
     Ok(NativeKubernetesConnection { client, authority })
 }
 
-pub(super) fn standard_client(mut config: kube::Config) -> kube::Result<kube::Client> {
+pub fn standard_client(mut config: kube::Config) -> kube::Result<kube::Client> {
     let retry_enabled = std::mem::take(&mut config.default_retry);
     // Count below the retry layer so each resend is its own attempt.
     let builder = kube::client::ClientBuilder::try_from(config)?

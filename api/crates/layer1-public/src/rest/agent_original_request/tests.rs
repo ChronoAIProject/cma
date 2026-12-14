@@ -155,9 +155,8 @@ async fn shared_history_does_not_grant_admission_body_and_personal_resource_cont
 }
 
 struct ChangingStanding {
-    store: std::sync::Arc<layer2_core::sandbox::store::InMemorySandboxStore>,
     calls: std::sync::atomic::AtomicUsize,
-    change: &'static str,
+    erase_on_release: bool,
 }
 
 #[async_trait::async_trait]
@@ -167,34 +166,18 @@ impl layer2_core::account_deletion::AccountStanding for ChangingStanding {
         _: &layer2_core::SubjectId,
     ) -> Result<bool, layer2_core::account_deletion::AccountDeletionError> {
         let call = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        if call == 1 && self.change != "account" {
-            let mut agent = self
-                .store
-                .get_agent(&AgentId(ID.into()))
-                .await
-                .unwrap()
-                .unwrap();
-            let revision = agent.revision;
-            match self.change {
-                "capability" => agent.capabilities = RuntimeCapabilities::default(),
-                "incarnation" => agent.created_at = "2026-11-21T00:00:00Z".into(),
-                "body" => {
-                    agent.conversation.first_message = Some(
-                        FirstMessageRecord::new("replacement", "replacement body", NOW).unwrap(),
-                    )
-                }
-                _ => panic!("unexpected change"),
-            }
-            agent.revision += 1;
-            self.store.save_agent(revision, agent).await.unwrap();
-        }
-        Ok(self.change == "account" && call >= 2)
+        Ok(self.erase_on_release && call > 0)
     }
 }
 
 #[tokio::test]
 async fn release_rechecks_account_capability_incarnation_and_original_source() {
-    use layer2_core::resource_access::ResourceAccessService;
+    use crate::rest::shared_source_tests::GatedPolicy;
+    use layer2_core::{
+        resource_access::{ResourceAccessError, ResourceAccessService},
+        sandbox::AgentReadError,
+        RuntimeCapability,
+    };
     use std::sync::{atomic::AtomicUsize, Arc, Mutex};
     for (preview, change) in [false, true]
         .into_iter()
@@ -209,13 +192,15 @@ async fn release_rechecks_account_capability_incarnation_and_original_source() {
             Some(FirstMessageRecord::new("task", "original private body", NOW).unwrap());
         fixture::insert_agent(&fixture.store, agent, vec![]).await;
         let standing = Arc::new(ChangingStanding {
-            store: fixture.store.clone(),
             calls: AtomicUsize::new(0),
-            change,
+            erase_on_release: change == "account",
         });
+        // The release snapshot and standing check run concurrently. Gate the
+        // snapshot itself so the mutation always precedes that read.
+        let policy = GatedPolicy::before_read(fixture.store.clone(), 2);
         let access = Arc::new(
             ResourceAccessService::new(
-                fixture.store.clone(),
+                policy.clone(),
                 Arc::new(shared_agent_tests::Authority(Mutex::new(
                     shared_agent_tests::Reply::Missing,
                 ))),
@@ -224,22 +209,125 @@ async fn release_rechecks_account_capability_incarnation_and_original_source() {
         );
         let reads = fixture.reads().with_resource_access(access);
         let caller = context("owner-a").caller;
-        let result = if preview {
-            reads
-                .reply_preview(&caller, None, None, &AgentId(ID.into()))
+        let task = tokio::spawn(async move {
+            if preview {
+                reads
+                    .reply_preview(&caller, None, None, &AgentId(ID.into()))
+                    .await
+                    .map(|_| ())
+            } else {
+                reads
+                    .original_request(&caller, None, None, &AgentId(ID.into()))
+                    .await
+                    .map(|_| ())
+            }
+        });
+        policy.wait().await;
+        if change != "account" {
+            let mut agent = fixture
+                .store
+                .get_agent(&AgentId(ID.into()))
                 .await
-                .map(|_| ())
-        } else {
-            reads
-                .original_request(&caller, None, None, &AgentId(ID.into()))
-                .await
-                .map(|_| ())
-        };
-        assert!(
-            result.is_err(),
-            "{change} must refuse the buffered private body"
-        );
-        assert!(standing.calls.load(std::sync::atomic::Ordering::SeqCst) >= 3);
+                .unwrap()
+                .unwrap();
+            let revision = agent.revision;
+            match change {
+                "capability" => agent.capabilities = RuntimeCapabilities::default(),
+                "incarnation" => agent.created_at = "2026-11-21T00:00:00Z".into(),
+                "body" => {
+                    agent.conversation.first_message = Some(
+                        FirstMessageRecord::new("replacement", "replacement body", NOW).unwrap(),
+                    )
+                }
+                _ => panic!("unexpected change"),
+            }
+            agent.revision += 1;
+            fixture.store.save_agent(revision, agent).await.unwrap();
+        }
+        policy.resume();
+        let result = task.await.unwrap();
+        let error = result.expect_err("a changed release must refuse the buffered private body");
+        match change {
+            "account" => assert!(matches!(
+                error,
+                AgentReadError::Access(ResourceAccessError::AccountDeletionInProgress)
+            )),
+            "capability" => assert!(matches!(
+                error,
+                AgentReadError::CapabilityUnsupported {
+                    capability: RuntimeCapability::Conversation
+                }
+            )),
+            "incarnation" => assert!(
+                matches!(error, AgentReadError::Unavailable(reason) if reason == "conversation source changed")
+            ),
+            "body" => assert!(
+                matches!(error, AgentReadError::Unavailable(reason) if reason == "original request source changed")
+            ),
+            _ => unreachable!(),
+        }
+        assert_eq!(standing.calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+}
+
+#[tokio::test]
+async fn original_request_http_releases_private_text_only_with_current_owner_standing() {
+    use crate::rest::{shared_source_tests::GatedPolicy, shared_stream_tests::ChangingStanding};
+    use layer2_core::resource_access::ResourceAccessService;
+    use std::sync::{Arc, Mutex};
+
+    const TEXT: &str = "synthetic first task";
+    for with_context in [false, true] {
+        for (standing_at_release, expected, problem) in [
+            (
+                "owner-a",
+                StatusCode::FORBIDDEN,
+                Some("account_deletion_in_progress"),
+            ),
+            (
+                "outage",
+                StatusCode::SERVICE_UNAVAILABLE,
+                Some("resource_access_unavailable"),
+            ),
+            ("unrelated", StatusCode::OK, None),
+        ] {
+            let mut fixture = fixture::fixture().await;
+            let mut agent = fixture::seeded_agent(ID, AgentStatus::Ready, 2, None);
+            agent.conversation.first_message =
+                Some(FirstMessageRecord::new("task", TEXT, NOW).unwrap());
+            fixture::insert_agent(&fixture.store, agent, vec![]).await;
+            // The personal read has passed its opening standing check when it asks for this snapshot.
+            let opening = GatedPolicy::before_read(fixture.store.clone(), 1);
+            let standing = Arc::new(ChangingStanding::default());
+            let access = ResourceAccessService::new(
+                opening.clone(),
+                Arc::new(shared_agent_tests::Authority(Mutex::new(
+                    shared_agent_tests::Reply::Missing,
+                ))),
+            )
+            .with_account_standing(standing.clone());
+            fixture.state.reads = fixture.reads().with_resource_access(Arc::new(access));
+            let router = crate::rest::agent_router(fixture.state);
+            let mut request = fixture::request(Method::GET, PATH, "owner-a", None, None);
+            if with_context {
+                request.extensions_mut().insert(context("owner-a"));
+            }
+            let response =
+                tokio::spawn(async move { fixture::json_response(&router, request).await });
+            opening.wait().await;
+            *standing.0.lock().unwrap() = Some(standing_at_release);
+            opening.resume();
+            let (status, body) = response.await.unwrap();
+            assert_eq!(status, expected);
+            if let Some(problem) = problem {
+                assert_eq!(body["code"], problem);
+                assert!(body.get("original_request").is_none());
+                assert!(!body.to_string().contains(TEXT));
+            } else {
+                assert_eq!(body["status"], "ready");
+                assert_eq!(body["original_request"]["text"], TEXT);
+            }
+        }
     }
 }
 

@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { CmaClientProvider } from './api/context';
 import { AuthContextProvider } from './auth/context';
-import { createMockAuthProvider } from './auth/mock';
+import { createMockAuthProvider } from './test/mock';
 import { agentClient } from './test/agent';
 
 const channel = {

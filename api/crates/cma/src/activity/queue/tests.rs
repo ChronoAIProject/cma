@@ -203,7 +203,7 @@ async fn coordinator_deadline_counts_all_outstanding_and_closes_admission() {
     shutdown.push("fixture", worker.spawn(shutdown.subscribe()));
     let start = Instant::now();
     assert_eq!(shutdown.drain().await, 1);
-    assert_eq!(start.elapsed(), Duration::from_secs(30));
+    assert_eq!(start.elapsed(), Duration::from_secs(5));
     assert_eq!(queue.shared.records.load(Ordering::Acquire), 0);
     assert_eq!(queue.shared.bytes.load(Ordering::Acquire), 0);
     assert!(handle

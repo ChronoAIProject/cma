@@ -31,6 +31,7 @@ pub(super) struct Pools {
     released_selections: Option<Mutex<Vec<String>>>,
     delay_claim: AtomicBool,
     delay_claim_reply: AtomicBool,
+    claim_creations: std::sync::atomic::AtomicUsize,
     pending_claim: AtomicBool,
     stall_observe: AtomicBool,
     observe_error: Mutex<Option<AdapterError>>,
@@ -67,16 +68,25 @@ impl Pools {
             .unwrap()
             .clone()
     }
-    fn lose(&self, operation: &'static str) -> layer3_adapter::Result<()> {
-        self.calls.lock().unwrap().push(operation);
+    fn take_failure(&self, operation: &'static str) -> bool {
         let mut failures = self.failures.lock().unwrap();
         if failures.front() == Some(&operation) {
             failures.pop_front();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn lose(&self, operation: &'static str) -> layer3_adapter::Result<()> {
+        self.calls.lock().unwrap().push(operation);
+        if self.take_failure(operation) {
             Err(unavailable())
         } else {
             Ok(())
         }
     }
+
     pub(super) fn binding(home: &HomeVolumeRequest) -> NativePoolBinding {
         NativePoolBinding {
             spec: NativePoolSpec {
@@ -125,8 +135,8 @@ impl NativePoolControl for Pools {
         Ok(self.claim.lock().unwrap().iter().cloned().collect())
     }
     async fn reclaim_claim(&self, claim: &NativePoolClaim) -> layer3_adapter::Result<()> {
-        let home = self.home(&claim.request.home).await;
-        assert!(home.released);
+        let id = SandboxId(claim.request.home.sandbox_id.clone());
+        assert!(self.store.get_sandbox(&id).await.unwrap().is_none());
         assert_eq!(self.claim.lock().unwrap().as_ref(), Some(claim));
         *self.claim.lock().unwrap() = None;
         self.lose("reclaim")
@@ -176,12 +186,15 @@ impl NativePoolControl for Pools {
         let claim = {
             let mut stored = self.claim.lock().unwrap();
             stored
-                .get_or_insert_with(|| NativePoolClaim {
-                    request: request.clone(),
-                    name: "claim".into(),
-                    uid: "claim-uid".into(),
-                    resource_version: "1".into(),
-                    sandbox_name: None,
+                .get_or_insert_with(|| {
+                    self.claim_creations.fetch_add(1, Ordering::SeqCst);
+                    NativePoolClaim {
+                        request: request.clone(),
+                        name: "claim".into(),
+                        uid: "claim-uid".into(),
+                        resource_version: "1".into(),
+                        sandbox_name: None,
+                    }
                 })
                 .clone()
         };
@@ -380,48 +393,6 @@ fn attachment_for_claim(original: &NativePoolClaim) -> HomeVolumeAttachment {
     }
 }
 
-fn worker(harness: &Harness, pools: Arc<Pools>) -> Arc<SandboxWorker> {
-    let config = SandboxWorkerConfig::new(
-        "native-test",
-        "test",
-        runtime_image(),
-        harness.policy.clone(),
-    );
-    worker_with_config(harness, pools, config)
-}
-
-fn worker_with_config(
-    harness: &Harness,
-    pools: Arc<Pools>,
-    mut config: SandboxWorkerConfig,
-) -> Arc<SandboxWorker> {
-    config
-        .home_policy
-        .get_or_insert_with(home_tests::home_policy);
-    let adapter = Arc::new(
-        CodexAdapter::with_backend(
-            Backend {
-                pools: pools.clone(),
-                backend: harness.backend.clone(),
-            },
-            CodexSandboxSpec::default(),
-        )
-        .with_home_volumes(pools),
-    );
-    SandboxWorker::new(
-        SandboxWorkerDependencies {
-            store: harness.store.clone(),
-            adapter,
-            credentials: harness.credentials.clone(),
-            workspaces: Arc::new(WorkspaceRecorder {
-                actions: harness.actions.clone(),
-            }),
-            registry: harness.registry.clone(),
-        },
-        config,
-    )
-}
-
 pub(super) fn pools(harness: &Harness, failures: &[&'static str]) -> Arc<Pools> {
     pools_with_store(harness.store.clone(), failures)
 }
@@ -441,6 +412,7 @@ pub(super) fn pools_with_store(
         released_selections: None,
         delay_claim: AtomicBool::new(false),
         delay_claim_reply: AtomicBool::new(false),
+        claim_creations: std::sync::atomic::AtomicUsize::new(0),
         pending_claim: AtomicBool::new(false),
         stall_observe: AtomicBool::new(false),
         observe_error: Mutex::new(None),

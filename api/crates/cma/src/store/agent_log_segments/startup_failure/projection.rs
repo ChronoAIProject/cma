@@ -26,9 +26,9 @@ use crate::store::MongoSandboxStore;
 pub(super) mod classification;
 pub(super) use classification::{unavailable, ApplyError};
 
-pub(super) struct FailedProjection {
-    agent: Agent,
-    worktree: Worktree,
+pub(crate) struct FailedProjection {
+    pub(crate) agent: Agent,
+    pub(crate) worktree: Worktree,
     log: AgentLogEntry,
     pub(super) command_failure: CommandFailure,
 }
@@ -47,8 +47,17 @@ impl FailedProjection {
             return Err(SandboxStoreError::Conflict.into());
         }
         let reason = failure.project_reason(&mut next, &mut worktree, reservation)?;
-        next.fail(reason, at.clone()).map_err(invalid)?;
-        next.work.settle(at.clone());
+        Self::from_reason(next, worktree, reason, at)
+    }
+
+    pub(super) fn from_reason(
+        mut next: Agent,
+        worktree: Worktree,
+        reason: layer2_core::sandbox::TypedFailure,
+        at: &str,
+    ) -> Result<Self, ApplyError> {
+        next.fail(reason, at.into()).map_err(invalid)?;
+        next.work.settle(at.into());
         let seq = next
             .conversation
             .last_seq
@@ -57,9 +66,9 @@ impl FailedProjection {
         next.conversation.last_seq = seq;
         Ok(Self {
             log: AgentLogEntry {
-                agent_id: agent.id.clone(),
+                agent_id: next.id.clone(),
                 seq,
-                appended_at: at.clone(),
+                appended_at: at.into(),
                 kind: AgentLogKind::StatusChanged {
                     from: AgentStatus::Starting,
                     to: AgentStatus::Failed,
@@ -69,7 +78,7 @@ impl FailedProjection {
             worktree,
             command_failure: CommandFailure {
                 code: CommandFailureCode::AgentUnavailable,
-                at: at.clone(),
+                at: at.into(),
             },
         })
     }
@@ -136,13 +145,6 @@ impl FailedProjection {
                 "op_lease.op_fence": signed(context.lease.op_fence, "Agent fence").map_err(invalid)?},
             {WITNESS: witness},
         ]};
-        let mut fields = agent_replacement_fields(&self.agent)?;
-        crate::store::agent_conversation_store::carry_checkpoint_fields(
-            row,
-            current,
-            &self.agent,
-            &mut fields,
-        )?;
         let operation = PublicationIdentity {
             key: context
                 .keys()
@@ -151,6 +153,26 @@ impl FailedProjection {
             fingerprint: publication::request_digest(witness)?,
             appended_at: self.log.appended_at.clone(),
         };
+        self.publish_guarded(store, scope, row, current, operation, filter)
+            .await
+    }
+
+    pub(super) async fn publish_guarded(
+        &self,
+        store: &MongoSandboxStore,
+        scope: &mut TransactionScope<'_>,
+        row: &Document,
+        current: &Agent,
+        operation: PublicationIdentity,
+        filter: Document,
+    ) -> Result<(), ApplyError> {
+        let mut fields = agent_replacement_fields(&self.agent)?;
+        crate::store::agent_conversation_store::carry_checkpoint_fields(
+            row,
+            current,
+            &self.agent,
+            &mut fields,
+        )?;
         publish_starting_change(
             store,
             scope,

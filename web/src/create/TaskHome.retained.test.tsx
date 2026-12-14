@@ -4,7 +4,7 @@ import { AuthContextProvider } from '../auth/context';
 import { WIRE_AGENT, WIRE_SANDBOX_DETAIL } from '../test/rest';
 import { taskExperience } from '../test/taskExperience';
 import { TaskHome } from './TaskHome';
-import { AuthenticatedTask, identity, taskClient } from './taskHomeTestSupport';
+import { AuthenticatedTask, identity, taskClient } from '../test/taskHomeTestSupport';
 
 afterEach(() => {
   vi.restoreAllMocks();

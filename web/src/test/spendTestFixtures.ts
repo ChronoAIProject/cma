@@ -1,4 +1,4 @@
-import type { SpendBudget } from './spendBudget';
+import type { SpendBudget } from '../operator/spendBudget';
 
 // Synthetic accounting values only, never deployment policy or monetary defaults.
 export const testBudget: SpendBudget = {

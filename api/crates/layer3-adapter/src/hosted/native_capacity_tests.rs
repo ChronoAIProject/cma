@@ -971,18 +971,18 @@ async fn permit_starvation_40_startup_burst_enforces_unified_16_session_cap_and_
         4
     );
 
-    // Warm one pooled Control session and pre-bind one distinct runtime so we
-    // can test both idle pooled lane reuse and a distinct pooled lane under saturation.
+    // Warm the separate runtime so its Control stream stays idle and the burst
+    // exercises ephemeral admission on the startup runtime.
+    let extra_runtime = bind_distinct_runtime(&fixture, "burst-extra", "sandbox-burst-extra").await;
     assert!(matches!(
         fixture
             .transport
-            .exchange(&handle(), RequestFrame::Resources)
+            .exchange(&extra_runtime, RequestFrame::Resources)
             .await
             .unwrap(),
         ResponseFrame::Resources(_)
     ));
     let endpoint = fixture.endpoint().await;
-    let extra_runtime = bind_distinct_runtime(&fixture, "burst-extra", "sandbox-burst-extra").await;
     let extra_endpoint = fixture.transport.endpoint(&extra_runtime).await.unwrap();
     let pod_lists_before = fixture.state.pod_list_reads.load(Ordering::SeqCst);
     let pod_gets_before = fixture.state.pod_get_reads.load(Ordering::SeqCst);

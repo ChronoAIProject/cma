@@ -23,6 +23,13 @@ impl HomeProvisionReceipt {
     pub fn operation_id(&self) -> &str {
         &self.operation_id
     }
+    pub fn matches_original(&self, request: &crate::HomeVolumeRequest, operation: &str) -> bool {
+        self.validate().is_ok()
+            && self.operation_id() == operation
+            && &self.home().request == request
+            && self.home().receipt.native_authority.is_none()
+            && request.scope.as_ref() == Some(self.provider_scope())
+    }
     pub fn validate(&self) -> Result<()> {
         self.provider_scope.validate()?;
         self.home.validate_for(&self.home.request.sandbox_id)?;
