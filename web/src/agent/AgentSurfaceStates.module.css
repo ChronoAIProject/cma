@@ -19,8 +19,7 @@
 .historyFeedback {
   grid-area: 3 / 1;
   align-self: start;
-  block-size: var(--history-feedback-height);
-  overflow: auto;
+  min-block-size: var(--history-feedback-height);
   padding-inline: max(24px, calc((100% - 768px) / 2));
 }
 
@@ -29,8 +28,44 @@
   margin-block-start: var(--history-feedback-height);
 }
 
+/* Keep the reservation until Presence removes the exiting notice. */
+.historyFeedback:empty:has(+ .conversationViewport .emptyStage),
+.historyFeedback:empty + .conversationViewport:has(.emptyStage) {
+  --history-feedback-height: 0px;
+}
+
 @container agent-conversation (max-width: 30rem) {
   .historyFeedback {
     padding-inline: var(--space-4);
+  }
+}
+
+@container agent-conversation (max-width: 19rem) {
+  .historyFeedback,
+  .conversationViewport {
+    --history-feedback-height: 3rem;
+  }
+}
+
+@media (max-height: 480px) {
+  .conversationViewport .conversationMessages:has(> .emptyStage) {
+    padding-block: var(--space-1);
+  }
+
+  .conversationViewport .emptyStage {
+    padding-block-start: 0;
+  }
+}
+
+@media (max-width: 280px) and (max-height: 480px) {
+  /* Leave room for the full composer while the empty poster can still scroll into view. */
+  :has(> .historyFeedback:empty + .conversationViewport .emptyStage) {
+    grid-template-rows:
+      auto auto minmax(calc(var(--space-16) + var(--space-12) + var(--space-2)), 1fr)
+      minmax(0, max-content) auto;
+  }
+
+  .conversationViewport .conversationMessages:has(> .emptyStage) {
+    padding-inline: var(--space-1);
   }
 }
