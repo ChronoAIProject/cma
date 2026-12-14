@@ -1,3 +1,4 @@
+import { useLayoutEffect, useMemo, useRef } from 'react';
 import type { AnswerContext } from '@cma/client';
 import type { ConversationState } from './model';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
@@ -33,6 +34,7 @@ export interface AgentActionOptions {
   readonly onIdentityChange: (error: unknown) => boolean;
   readonly options: {
     readonly viewerId?: string;
+    readonly authEpoch?: number;
     readonly onHierarchyChange?: () => void;
     readonly onDeleted?: () => void;
   };
@@ -52,6 +54,7 @@ export async function requireInputAvailability(
   const proof = retained ? undefined : await verify?.(signal);
   signal.throwIfAborted();
   if (proof && !proof.allowed) throw new Error(proof.notice ?? 'Sandbox status is unavailable.');
+  return proof?.onPausedDispatch;
 }
 
 export function matchesCurrentAnswer(conversation: ConversationState, context: AnswerContext) {
@@ -63,4 +66,32 @@ export function matchesCurrentAnswer(conversation: ConversationState, context: A
     answer.runId === String(context.turn_sequence) &&
     conversation.latestTurnId === answer.runId
   );
+}
+
+export function useAgentActionContext(
+  agentId: string | undefined,
+  client: CmaWebClient,
+  viewerId: string | undefined,
+  authEpoch: number | undefined,
+  allowed: boolean,
+  commandsBlocked: boolean,
+) {
+  const scope = useMemo(
+    () => ({ agentId, client, viewerId, authEpoch }),
+    [agentId, client, viewerId, authEpoch],
+  );
+  const context = useMemo(() => ({ scope, allowed }), [scope, allowed]);
+  // Revoking controls must not invalidate an ordinary send's in-flight receipt.
+  const currentCommandsBlocked = useRef(commandsBlocked);
+  useLayoutEffect(() => {
+    currentCommandsBlocked.current = commandsBlocked;
+  }, [commandsBlocked]);
+  const currentContext = useRef<typeof context | undefined>(undefined);
+  useLayoutEffect(() => {
+    currentContext.current = context;
+    return () => {
+      currentContext.current = undefined;
+    };
+  }, [context]);
+  return { context, currentContext, currentCommandsBlocked };
 }

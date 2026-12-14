@@ -68,28 +68,35 @@ export function useAgentController(
     agentId,
     settleStop,
   );
-  const { inputAvailability, resourceAvailability, progressObservation, verifyInput } =
-    useSandboxInput(
-      client,
-      suspended ? undefined : agentId,
-      state.status === 'ready' && state.detail.id === agentId
-        ? state.detail.sandbox.id
-        : lineage?.sandboxId,
-      state.status === 'ready' &&
-        state.detail.id === agentId &&
-        state.detail.status === 'starting' &&
-        state.v2 !== undefined,
-      state.status === 'ready' && state.detail.id === agentId && state.v2 !== undefined
-        ? state.detail.bootstrap
-        : undefined,
-      options.viewerId,
-      options.viewerId !== undefined &&
-        (state.status === 'ready' && state.detail.id === agentId
-          ? state.v2 !== undefined
-          : lineage !== undefined),
-    );
+  const {
+    inputAvailability,
+    resourceAvailability,
+    progressObservation,
+    verifyInput,
+    observeTerminal,
+  } = useSandboxInput(
+    client,
+    suspended ? undefined : agentId,
+    state.status === 'ready' && state.detail.id === agentId
+      ? state.detail.sandbox.id
+      : lineage?.sandboxId,
+    state.status === 'ready' &&
+      state.detail.id === agentId &&
+      state.detail.status === 'starting' &&
+      state.v2 !== undefined,
+    state.status === 'ready' && state.detail.id === agentId && state.v2 !== undefined
+      ? state.detail.bootstrap
+      : undefined,
+    options.viewerId,
+    options.viewerId !== undefined &&
+      (state.status === 'ready' && state.detail.id === agentId
+        ? state.v2 !== undefined
+        : lineage !== undefined),
+  );
   const conversation =
     state.status === 'ready' && state.detail.id === agentId ? state.conversation : undefined;
+  const terminal = conversation?.lastClosedResponse;
+  useLayoutEffect(() => observeTerminal(terminal), [observeTerminal, terminal]);
   const activeTurn = conversation?.activeRunId !== undefined;
   const responseTarget = activeTurn ? conversation?.responseBinding : undefined;
   const [streamError, setStreamError] = useState<string>();

@@ -218,6 +218,7 @@ export class AgentV2Session {
     answerContext?: AnswerContext,
     onRetained?: (key: string) => void,
     beforeSubmit?: () => void,
+    onDispatch?: () => void,
   ) {
     return this.withRecovery(signal, async (recovery) => {
       await recovery.retry(() => this.checkIdentity(this.inputUser, recovery.signal));
@@ -229,6 +230,7 @@ export class AgentV2Session {
         },
         onReceiptObserved,
         onRetained,
+        onDispatch,
         answerContext,
         signal: recovery.signal,
         recovery,

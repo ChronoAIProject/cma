@@ -24,6 +24,7 @@ interface SubmissionOptions {
   readonly recovery?: RequestRecovery;
   readonly onAccepted: (receipt: V2ResponseReceipt) => void;
   readonly onRetained?: (key: string) => void;
+  readonly onDispatch?: () => void;
   /** Correlation only; identity and journal acceptance still follow separately. */
   readonly onReceiptObserved?: (receipt: V2ResponseReceipt) => void;
 }
@@ -211,6 +212,8 @@ async function submit(
     const attemptRequest = async (retry: number) => {
       if (retry > 0) return knownReceipt ? confirm(knownReceipt) : lookup();
       try {
+        signal.throwIfAborted();
+        options.onDispatch?.();
         await send();
       } catch (error) {
         options.signal?.throwIfAborted();

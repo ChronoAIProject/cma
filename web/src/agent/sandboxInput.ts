@@ -1,3 +1,4 @@
+import { useLayoutEffect, useMemo } from 'react';
 import { ApiError, TimeoutError, raceWithAbortSignal } from '@cma/client';
 import { useReadLease } from '../data/authorizedObservation';
 import { resourceScopeId, useResourceAuthority } from '../data/resourceQuery';
@@ -17,6 +18,7 @@ import {
   sandboxUnavailableNotice,
 } from '../sandbox/lifecycle';
 import { bootstrapInputAllowed, revivalInputAllowed } from './bootstrap';
+import { createPausedSendObservation, type PausedSendDispatch } from './pausedSendObservation';
 
 const timeoutMs = 10_000;
 export const sandboxCheckingNotice = 'Checking Sandbox status.';
@@ -30,6 +32,7 @@ interface SandboxReadValue {
 export interface SandboxInputAvailability {
   readonly allowed: boolean;
   readonly notice?: string;
+  readonly onPausedDispatch?: PausedSendDispatch;
 }
 
 export type SandboxResourceAvailability =
@@ -40,6 +43,7 @@ interface SandboxAvailability {
   readonly inputAvailability: SandboxInputAvailability;
   readonly resourceAvailability: SandboxResourceAvailability;
   readonly verifyInput: (signal: AbortSignal) => Promise<SandboxInputAvailability>;
+  readonly observeTerminal: ReturnType<typeof createPausedSendObservation>['observeTerminal'];
   readonly progressObservation?: {
     readonly sandbox: SandboxDetail;
     readonly stale: boolean;
@@ -139,6 +143,19 @@ export function useSandboxInput(
         }
       : undefined;
   const enabled = scope !== undefined && authority.enabled;
+  const attempt = useMemo(
+    () =>
+      createPausedSendObservation({
+        client,
+        agentId,
+        sandboxId,
+        owner,
+        epoch: authority.epoch,
+        subject: authority.subject,
+      }),
+    [client, agentId, sandboxId, owner, authority.epoch, authority.subject],
+  );
+  useLayoutEffect(() => attempt.activate(), [attempt]);
 
   const parent = useScheduledRead({
     ...sandboxLifecycleRead({
@@ -149,7 +166,13 @@ export function useSandboxInput(
       enabled: enabled && scope?.bootstrap === undefined,
     }),
     activity: queueWhileStarting ? 'pending' : 'idle',
+    pendingActivity: attempt.activity,
   });
+  useLayoutEffect(() => {
+    const observation = parent.observation;
+    if (observation.kind === 'ready' && !observation.refreshing)
+      attempt.observe(observation.result);
+  }, [attempt, parent.observation]);
   const sandbox = parent.observation.kind === 'ready' ? parent.observation.result.value : undefined;
   const needsScopedProof =
     scope?.bootstrap !== undefined ||
@@ -174,6 +197,7 @@ export function useSandboxInput(
     resourceClass: 'lifecycle',
     activity: 'idle',
     enabled: enabled && needsScopedProof,
+    pendingActivity: attempt.activity,
     read: async (signal, _publish, previous) => {
       if (!scope) throw new DOMException('Read unavailable.', 'AbortError');
       const value = await readLifecycle(scope, signal);
@@ -206,12 +230,19 @@ export function useSandboxInput(
   return {
     inputAvailability: inputAvailabilityFor(value, staleReason, queueWhileStarting),
     resourceAvailability: resourceAvailabilityFor(value, staleReason),
+    observeTerminal: attempt.observeTerminal,
     verifyInput: async (signal) => {
       // The display observation can be a minute old. Admission always needs fresh proof.
       const value = needsScopedProof
         ? (await proof.readFresh(signal)).value
         : inputValue((await parent.readFresh(signal)).value);
-      return inputAvailabilityFor(value, undefined, queueWhileStarting);
+      const result = inputAvailabilityFor(value, undefined, queueWhileStarting);
+      return result.allowed && value.sandbox.status === 'paused'
+        ? {
+            ...result,
+            onPausedDispatch: () => attempt.dispatch(() => parent.refresh('event')),
+          }
+        : result;
     },
     progressObservation: value && {
       sandbox: value.sandbox,

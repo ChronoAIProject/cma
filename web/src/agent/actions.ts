@@ -1,7 +1,8 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useState } from 'react';
 import {
   matchesCurrentAnswer,
   requireInputAvailability,
+  useAgentActionContext,
   type AgentActionOptions,
 } from './actionOptions';
 import type { ConversationState } from './model';
@@ -14,6 +15,7 @@ import {
   isV2InputRefusal,
   stoppedInputMessage,
 } from './controllerError';
+import { pausedSendRefused, trackPausedSend } from './pausedSendObservation';
 import { agentRestartReady } from './controlReadiness';
 import { inputRateLimited } from './transport/submit';
 import { pendingActionRecoveryIssue, pendingRecoveryKind } from './transport/recoverPending';
@@ -52,27 +54,14 @@ export function useAgentActions({
     setActionError,
   });
   const [initialSend, setInitialSend] = useState<'send' | ConversationState['responseBinding']>();
-  const context = useMemo(
-    () => ({
-      agentId,
-      client,
-      viewerId: options.viewerId,
-      allowed: inputAvailability.allowed,
-    }),
-    [agentId, client, options.viewerId, inputAvailability.allowed],
+  const { context, currentContext, currentCommandsBlocked } = useAgentActionContext(
+    agentId,
+    client,
+    options.viewerId,
+    options.authEpoch,
+    inputAvailability.allowed,
+    commandsBlocked,
   );
-  // Revoking controls must not invalidate an ordinary send's in-flight receipt.
-  const currentCommandsBlocked = useRef(commandsBlocked);
-  useLayoutEffect(() => {
-    currentCommandsBlocked.current = commandsBlocked;
-  }, [commandsBlocked]);
-  const currentContext = useRef<typeof context | undefined>(undefined);
-  useLayoutEffect(() => {
-    currentContext.current = context;
-    return () => {
-      currentContext.current = undefined;
-    };
-  }, [context]);
   const run = useCallback(
     async (
       approval: { readonly id: string; readonly decision: ApprovalDecision } | string,
@@ -146,8 +135,16 @@ export function useAgentActions({
       let legacyKey: string | undefined;
       let retainedInput: InputErrorOwner | undefined;
       let checked = false;
+      let paused: ReturnType<typeof trackPausedSend> | undefined;
+      const ownsReceipt = () =>
+        !controller.signal.aborted &&
+        (currentContext.current === context ||
+          (paused?.dispatched() && currentContext.current?.scope === context.scope));
       try {
-        await requireInputAvailability(verifyInput, controller.signal, session, legacy);
+        const observation = trackPausedSend(
+          await requireInputAvailability(verifyInput, controller.signal, session, legacy),
+        );
+        paused = observation;
         if (currentContext.current !== context) return;
         checked = true;
         if (session !== undefined) {
@@ -157,26 +154,24 @@ export function useAgentActions({
             const result = await session.send(
               text,
               (receipt) => {
-                if (controller.signal.aborted || currentContext.current !== context) return;
+                if (!ownsReceipt()) return;
                 accepted = true;
                 onAccepted?.(receipt);
               },
               controller.signal,
               (receipt) => {
-                if (!controller.signal.aborted && currentContext.current === context)
-                  onReceiptObserved?.(receipt);
+                observation.identify(receipt);
+                if (ownsReceipt()) onReceiptObserved?.(receipt);
               },
               answerContext,
               (key) => {
                 retainedInput = { session, key };
               },
               beforeSubmit,
+              observation.dispatch,
             );
-            if (
-              result === 'refused' &&
-              !controller.signal.aborted &&
-              currentContext.current === context
-            ) {
+            if (result === 'refused') observation.settle();
+            if (result === 'refused' && ownsReceipt()) {
               onRefused?.();
               setActionError(inputRateLimited(session.journal));
             }
@@ -243,6 +238,8 @@ export function useAgentActions({
         } else if (legacy?.journal.legacySuggestion.read()?.state === 'pending') {
           throw new Error('Recover your pending suggestion before sending another message.');
         }
+        controller.signal.throwIfAborted();
+        if (!approving && mode === 'send') observation.dispatch();
         await client.runAgent(
           {
             threadId: agentId,
@@ -271,6 +268,8 @@ export function useAgentActions({
                   accepted = true;
                   onAccepted?.({ runId: event.runId });
                 }
+                if (event.type === 'RUN_FINISHED' || event.type === 'RUN_ERROR')
+                  observation.settle();
                 applyLive(event);
               };
               if (legacyKey) return legacy?.authorize(controller.signal).then(apply);
@@ -279,9 +278,9 @@ export function useAgentActions({
           },
         );
       } catch (error: unknown) {
+        if (pausedSendRefused(error)) paused?.settle();
         if (
-          !controller.signal.aborted &&
-          currentContext.current === context &&
+          ownsReceipt() &&
           session !== undefined &&
           answerContext &&
           !accepted &&
@@ -296,19 +295,12 @@ export function useAgentActions({
           );
           return;
         }
-        if (
-          !controller.signal.aborted &&
-          currentContext.current === context &&
-          legacyKey &&
-          !accepted &&
-          isLegacySuggestionRefusal(error)
-        ) {
+        if (ownsReceipt() && legacyKey && !accepted && isLegacySuggestionRefusal(error)) {
           legacy?.journal.legacySuggestion.refused(legacyKey);
           onRefused?.(error.status === 409 ? 'answer_changed' : undefined);
         }
         if (
-          !controller.signal.aborted &&
-          currentContext.current === context &&
+          ownsReceipt() &&
           session !== undefined &&
           !approving &&
           !accepted &&
@@ -347,6 +339,8 @@ export function useAgentActions({
       applyLive,
       client,
       context,
+      currentCommandsBlocked,
+      currentContext,
       historyIncomplete,
       commandsBlocked,
       inputAvailability.allowed,
@@ -434,6 +428,8 @@ export function useAgentActions({
     [
       activeTurn,
       context,
+      currentCommandsBlocked,
+      currentContext,
       agentId,
       commandsBlocked,
       keys,
