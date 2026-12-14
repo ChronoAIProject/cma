@@ -5,7 +5,7 @@ use std::{
     sync::Arc,
     time::{Duration, SystemTime},
 };
-use tokio::sync::{Semaphore, SemaphorePermit};
+use tokio::sync::SemaphorePermit;
 use tokio::time::{timeout_at, Instant};
 
 use super::{
@@ -21,13 +21,7 @@ const MIN_RETRY_BUDGET: Duration = Duration::from_millis(750);
 const ATTEMPTS: u32 = 3;
 pub(super) const MAX_VERIFICATIONS: usize = 64;
 
-pub(super) fn try_verification_slot(
-    slots: &Semaphore,
-) -> Result<SemaphorePermit<'_>, VerificationFailure> {
-    slots.try_acquire().map_err(|_| capacity_failure())
-}
-
-fn capacity_failure() -> VerificationFailure {
+pub(super) fn capacity_failure() -> VerificationFailure {
     use super::verification_diagnostics::{record, Endpoint, Reason, Stage};
     let error = Error::Unavailable("identity verification capacity exhausted".into());
     record(
@@ -48,7 +42,10 @@ pub(super) async fn verification_slot(
         return Ok(slot);
     }
     // One bounded batch may wait inside the existing verification deadline.
-    let _waiting = try_verification_slot(&auth.verification_waiters)?;
+    let _waiting = auth
+        .verification_waiters
+        .try_acquire()
+        .map_err(|_| capacity_failure())?;
     timeout_at(stop, auth.verification_slots.acquire())
         .await
         .ok()

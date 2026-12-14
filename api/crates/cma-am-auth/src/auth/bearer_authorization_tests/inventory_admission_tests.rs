@@ -6,11 +6,22 @@ async fn mixed_read_bursts_do_not_inherit_earlier_replicas_timing() {
     use crate::auth::inventory_admission::InventoryAdmission;
 
     let gates = [(); 8].map(|_| InventoryAdmission::default());
-    for _ in 0..6 {
+    for round in 0..12 {
         let reads = futures_util::future::join_all((0..100).map(|i| {
-            let gate = &gates[i % gates.len()];
+            let replica = if (6..10).contains(&round) {
+                [19, 35, 49, 62, 74, 84, 93].partition_point(|&n| n <= i)
+            } else {
+                i % gates.len()
+            };
+            let gate = &gates[replica];
             let control = i >= 90;
-            let profile = !control && (i / gates.len()) % 2 == 0;
+            let profile = !control
+                && match round {
+                    0..=6 => (i / gates.len()) % 2 == 0,
+                    7 => (i / gates.len()) % 2 == 1,
+                    8 | 10 => i < 45,
+                    _ => i >= 45,
+                };
             async move {
                 let expedited = tokio::sync::Notify::new();
                 let _permit = if control || matches!(i, 60 | 61) {
@@ -29,9 +40,31 @@ async fn mixed_read_bursts_do_not_inherit_earlier_replicas_timing() {
             .flat_map(|(start, profile)| std::iter::repeat_n(start, if profile { 2 } else { 1 }))
             .collect();
         starts.sort_unstable();
-        assert!(starts
-            .windows(51)
-            .all(|b| b[50] - b[0] >= Duration::from_secs(1)));
+        assert!(
+            starts
+                .windows(51)
+                .all(|b| b[50] - b[0] >= Duration::from_secs(1)),
+            "mixed wave {round}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn early_completion_only_releases_a_small_batch_of_live_checks() {
+    use crate::auth::inventory_admission::InventoryAdmission;
+
+    for (profiles, released) in [(4, true), (5, false)] {
+        let gate = InventoryAdmission::default();
+        let expedited = tokio::sync::Notify::new();
+        let mut starts = futures_util::future::join_all((0..=profiles).map(|_| async {
+            let _permit = gate.admit(&expedited, true).await.unwrap();
+            let start = tokio::time::Instant::now();
+            tokio::time::sleep(Duration::from_millis(55)).await;
+            start
+        }))
+        .await;
+        starts.sort_unstable();
+        assert_eq!(starts[1] - starts[0] < Duration::from_millis(100), released);
     }
 }
 
