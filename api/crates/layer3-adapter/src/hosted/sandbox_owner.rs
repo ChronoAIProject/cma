@@ -32,6 +32,13 @@ pub async fn with_acknowledged_sandbox_owner<F: Future>(
         .await
 }
 
+/// Keep the receiver's warm connection available while its effect runs.
+pub(super) fn has_sandbox_owner_scope(handle: &RuntimeHandle) -> bool {
+    SANDBOX_OWNER
+        .try_with(|scope| &scope.handle == handle)
+        .unwrap_or(false)
+}
+
 /// The acknowledged Sandbox owner for this exact handle and runtime, if scoped.
 #[doc(hidden)]
 pub fn matching_sandbox_owner(
@@ -88,6 +95,8 @@ mod tests {
             },
         };
         with_acknowledged_sandbox_owner(&handle, &acknowledgement, async {
+            assert!(has_sandbox_owner_scope(&handle));
+            assert!(!has_sandbox_owner_scope(&RuntimeHandle::new("runtime-2")));
             assert_eq!(
                 matching_sandbox_owner(&handle, &runtime).unwrap().as_ref(),
                 Some(&acknowledgement.owner)
@@ -117,6 +126,7 @@ mod tests {
             ));
         })
         .await;
+        assert!(!has_sandbox_owner_scope(&handle));
         assert!(sandbox_owner_header(&handle, &runtime).unwrap().is_none());
         assert!(matching_sandbox_owner(&handle, &runtime).unwrap().is_none());
 

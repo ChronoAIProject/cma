@@ -313,7 +313,21 @@ pub(super) async fn serve_runtime(
             } else if ownership_request {
                 use crate::owner_protocol::*;
                 let body = request.split_once("\r\n\r\n").unwrap().1;
-                if request.lines().next().unwrap().contains("/challenge ") {
+                if request.starts_with("POST /runtime/manager-ownership/challenge ") {
+                    serde_json::to_string(&SandboxOwnerChallenge {
+                        owner: serde_json::from_str(body).unwrap(),
+                        nonce: uuid::Uuid::new_v4().to_string(),
+                        valid_for_ms: SANDBOX_RECEIVER_LEASE_MS,
+                    })
+                    .unwrap()
+                } else if request.starts_with("POST /runtime/manager-ownership/confirm ") {
+                    let confirmation: SandboxOwnerConfirmation =
+                        serde_json::from_str(body).unwrap();
+                    serde_json::to_string(&SandboxOwnerAcknowledgement {
+                        owner: confirmation.owner,
+                    })
+                    .unwrap()
+                } else if request.lines().next().unwrap().contains("/challenge ") {
                     let _: TransportOwner = serde_json::from_str(body).unwrap();
                     serde_json::to_string(&OwnerChallenge {
                         protocol: OWNER_PROTOCOL_VERSION,
