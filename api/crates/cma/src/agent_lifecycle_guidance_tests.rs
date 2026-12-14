@@ -1,3 +1,6 @@
+#[path = "agent_lifecycle_guidance_public_tests.rs"]
+mod public_reads;
+
 use super::*;
 use crate::store::{LifecycleBehavior, LifecycleInput};
 use layer2_core::profiles::content_digest;

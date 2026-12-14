@@ -88,12 +88,57 @@ pub(crate) fn managed_v9() -> &'static str {
     INSTRUCTIONS.get_or_init(|| format!("{BROWSER_RECOVERY_V1}\n\n{}", managed_v8()))
 }
 
-/// Phase-1-safe selector for native prepared capacity. When alignment is off
-/// (the Phase-1 rolling-upgrade default), pods validate v4..v9 plans on read
-/// while continuing to write `managed_v3` until every replica understands the
-/// newer guidance versions.
+const PUBLIC_GITHUB_SOURCE_V1: &str = "CMA GitHub workflow (public source v1):\n\
+For explicitly public GitHub source and releases, use anonymous HTTPS Git or curl first. Use a user-supplied public repository or a trusted public source. Keep the fetch noninteractive and omit credentials, cookies and inherited Git credential helpers. Pin and verify the commit. For release assets, validate HTTPS destinations and redirects, bound the download, and verify the trusted digest before use. A managed 403 stops that operation. If the source was independently identified as public, use the separate anonymous download path. Never infer GitHub permissions from gh auth status or a public response.\n\
+Install the requested package and its documented same-revision siblings in the current Agent's skill directory under its CODEX_HOME. Stage the checkout, validate paths and files, and preserve existing user files and installed skills. Keep the package layout and record the selected revision. Read the installed instructions in this turn. Avoid fetched installers, hooks, and implicit submodule setup.\n\
+Use managed gh for private or authenticated access, selected repositories, permission checks and all remote writes. Validate private source downloads at the pinned revision before extraction, bound expanded sizes, reject traversal and link escapes, and preserve existing worktrees. Use the intended owner, repository, visibility and observed parent for authorized publication. Reconcile concurrent changes before updating the ref. A managed refusal never authorizes another identity. Seek the minimum supported grant only for a verified protected operation, and wait for confirmed access before retrying. Never request pasted credentials, change gh authentication, or create a remote just to prepare local source.";
+
+struct ManagedGuidance {
+    existing_revision: u32,
+    public_source_revision: u32,
+    existing: &'static str,
+    public_source: String,
+}
+
+fn managed_guidance() -> &'static [ManagedGuidance] {
+    static VARIANTS: OnceLock<[ManagedGuidance; 7]> = OnceLock::new();
+    VARIANTS.get_or_init(|| {
+        [
+            (11, 18, managed_v9()),
+            (10, 17, managed_v8()),
+            (9, 16, managed_v7()),
+            (8, 15, managed_v6()),
+            (7, 14, managed_v5()),
+            (6, 13, managed_v4()),
+            (5, 12, managed_v3()),
+        ]
+        .map(
+            |(existing_revision, public_source_revision, existing)| ManagedGuidance {
+                existing_revision,
+                public_source_revision,
+                existing,
+                public_source: existing.replacen(GITHUB_API_V1, PUBLIC_GITHUB_SOURCE_V1, 1),
+            },
+        )
+    })
+}
+
+pub(crate) fn prepared_revision(prompt: &str) -> Option<u32> {
+    managed_guidance().iter().find_map(|entry| {
+        if prompt == entry.existing {
+            Some(entry.existing_revision)
+        } else if prompt == entry.public_source {
+            Some(entry.public_source_revision)
+        } else {
+            None
+        }
+    })
+}
+
+/// Keep preparing v3 during the alignment rollout. The public-read rollout
+/// also aligns preparation with its opted-in admission variant.
 pub(crate) fn prepared_admission_instructions(flags: &crate::config::FeatureFlags) -> &'static str {
-    if flags.native_prepared_guidance_alignment_enabled {
+    if flags.native_prepared_guidance_alignment_enabled || flags.public_github_reads_v1 {
         configured_admission_instructions(flags)
     } else {
         managed_v3()
@@ -103,7 +148,7 @@ pub(crate) fn prepared_admission_instructions(flags: &crate::config::FeatureFlag
 pub(crate) fn configured_admission_instructions(
     flags: &crate::config::FeatureFlags,
 ) -> &'static str {
-    if flags.computer_recovery_enabled {
+    let existing = if flags.computer_recovery_enabled {
         managed_v9()
     } else if flags.session_guidance_v8 {
         managed_v8()
@@ -113,6 +158,16 @@ pub(crate) fn configured_admission_instructions(
         managed_v6()
     } else {
         admission_instructions(flags.session_guidance_v4, flags.session_guidance_v5)
+    };
+    if flags.public_github_reads_v1 {
+        managed_guidance()
+            .iter()
+            .find(|entry| entry.existing == existing)
+            .expect("every selectable guidance version has a public source variant")
+            .public_source
+            .as_str()
+    } else {
+        existing
     }
 }
 
@@ -129,17 +184,10 @@ pub(super) fn admission_instructions(v4_enabled: bool, v5_enabled: bool) -> &'st
 /// Split only exact, already-versioned guidance with its original separator.
 /// Similar owner-authored text is never treated as platform instructions.
 pub(crate) fn split_managed(prompt: &str) -> (Option<&'static str>, &str) {
-    for managed in [
-        managed_v9(),
-        managed_v8(),
-        managed_v7(),
-        managed_v6(),
-        managed_v5(),
-        managed_v4(),
-        managed_v3(),
-        managed_v2(),
-        GITHUB_API_V1,
-    ] {
+    let variants = managed_guidance()
+        .iter()
+        .flat_map(|entry| [entry.public_source.as_str(), entry.existing]);
+    for managed in variants.chain([managed_v2(), GITHUB_API_V1]) {
         if prompt == managed {
             return (Some(managed), "");
         }
@@ -179,17 +227,7 @@ impl layer2_core::sandbox::AgentInstructionPolicy for ManagedInstructionPolicy {
     fn pinned_managed_guidance(&self, agent: &layer2_core::sandbox::Agent) -> Option<&'static str> {
         split_managed(&agent.profile.content.system_prompt)
             .0
-            .filter(|managed| {
-                [
-                    managed_v4(),
-                    managed_v5(),
-                    managed_v6(),
-                    managed_v7(),
-                    managed_v9(),
-                    managed_v8(),
-                ]
-                .contains(managed)
-            })
+            .filter(|managed| prepared_revision(managed).is_some() && *managed != managed_v3())
     }
 }
 
@@ -220,19 +258,12 @@ pub(super) fn provisioning_request(
     request
 }
 
-/// Historical preparation had no instructions; newer releases pin deployment-managed
-/// guidance revisions v3..=v9.
+/// Historical preparation could omit managed instructions entirely.
 pub(crate) fn is_prepared_prompt(prompt: &str) -> bool {
     prompt.is_empty()
         || prompt == GITHUB_API_V1
         || prompt == managed_v2()
-        || prompt == managed_v3()
-        || prompt == managed_v4()
-        || prompt == managed_v5()
-        || prompt == managed_v6()
-        || prompt == managed_v7()
-        || prompt == managed_v8()
-        || prompt == managed_v9()
+        || prepared_revision(prompt).is_some()
 }
 
 #[cfg(test)]
