@@ -2,6 +2,36 @@ use super::*;
 use crate::auth::RequestAuth;
 
 #[tokio::test(start_paused = true)]
+async fn replica_local_batches_do_not_flush_a_shared_issuer_on_the_first_release() {
+    use crate::auth::inventory_admission::InventoryAdmission;
+
+    for replicas in [1, 2, 4, 8] {
+        let gates: Vec<_> = (0..replicas)
+            .map(|_| InventoryAdmission::default())
+            .collect();
+        let expedited = tokio::sync::Notify::new();
+        let mut starts = futures_util::future::join_all((0..100).map(|i| {
+            let gate = &gates[i % replicas];
+            let expedited = &expedited;
+            async move {
+                let _permit = gate.admit(expedited).await.unwrap();
+                let start = tokio::time::Instant::now();
+                tokio::time::sleep(Duration::from_millis(55)).await;
+                start
+            }
+        }))
+        .await;
+        starts.sort_unstable();
+        assert!(
+            starts
+                .windows(51)
+                .all(|b| b[50] - b[0] >= Duration::from_secs(1)),
+            "{replicas} replicas"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_hundred_reads_do_not_recreate_the_burst_after_the_initial_batch() {
     use crate::auth::inventory_admission::InventoryAdmission;
 
