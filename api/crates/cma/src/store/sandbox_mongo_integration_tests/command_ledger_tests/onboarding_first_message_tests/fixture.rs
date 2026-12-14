@@ -306,7 +306,7 @@ impl Fixture {
     }
 }
 
-fn bind_fixture_runtime(sandbox: &mut Sandbox) -> bool {
+pub(super) fn bind_fixture_runtime(sandbox: &mut Sandbox) -> bool {
     use layer2_core::sandbox::SandboxHome;
     use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
 

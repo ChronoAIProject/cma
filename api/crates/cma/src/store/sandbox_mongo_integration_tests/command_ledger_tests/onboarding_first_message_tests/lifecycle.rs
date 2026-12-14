@@ -202,6 +202,7 @@ impl LifecycleHarness {
             bound_at: now.clone(),
         });
         sandbox.lifecycle.runtime_generation_high_water = 1;
+        fixture::bind_fixture_runtime(&mut sandbox);
         assert_eq!(sandbox.status, SandboxStatus::Provisioning);
         sandbox.revision = previous.checked_add(1).unwrap();
         sandbox.updated_at.clone_from(&now);
@@ -209,21 +210,12 @@ impl LifecycleHarness {
             .save_sandbox(previous, sandbox.clone())
             .await
             .unwrap();
-        let mut workspace = self
-            .store
-            .get_workspace(&agent.workspace_id)
-            .await
-            .unwrap()
-            .unwrap();
-        let previous = workspace.revision;
-        workspace.record_resolved_commit("a".repeat(40)).unwrap();
-        workspace
-            .transition(WorkspaceStatus::Ready, now.clone(), None)
-            .unwrap();
-        self.store
-            .save_workspace(previous, workspace)
-            .await
-            .unwrap();
+        crate::store::sandbox_mongo_integration_tests::publish_fixture_workspace_ready(
+            &self.store,
+            &sandbox,
+            &agent.workspace_id,
+        )
+        .await;
         let previous = sandbox.revision;
         sandbox
             .transition(SandboxStatus::Active, now, None)
