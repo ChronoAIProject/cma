@@ -1,9 +1,15 @@
 import { ApiError, TransportError } from '@cma/client';
 import type { AuthProvider, AuthRetryMetadata, AuthState } from './types';
-import { boundAccountRuntime } from '../data/readRuntime';
+import { boundAccountRuntime, registerAccountLifecycle } from '../data/readRuntime';
 import { readOnce, watchRead, type ReadDescriptor, type ReadResult } from '../data/readScheduler';
 
 export { boundAccountRuntime };
+
+const accountAttempts = new WeakMap<Pick<AuthProvider, 'current'>, number>();
+
+export function nextAccountAttempt(provider: Pick<AuthProvider, 'current'>) {
+  return (accountAttempts.get(provider) ?? 0) + 1;
+}
 
 const accountRetry = new WeakMap<
   Pick<AuthProvider, 'current'>,
@@ -38,20 +44,22 @@ export function startSilentSignIn(provider: AuthProvider): boolean {
 async function readAccountWithRetry(
   provider: Pick<AuthProvider, 'current'>,
   signal?: AbortSignal,
-): Promise<Pick<ReadResult<AuthState>, 'value' | 'refreshAt'>> {
+): Promise<Pick<ReadResult<AuthState>, 'value' | 'refreshAt' | 'readVersion'>> {
   signal?.throwIfAborted();
   const previous = accountRetry.get(provider);
   const startedAt = performance.now();
   if (previous && previous.floor > startedAt)
     return { value: previous.state, refreshAt: Date.now() + (previous.floor - startedAt) };
 
+  const readVersion = nextAccountAttempt(provider);
+  accountAttempts.set(provider, readVersion);
   const value = await provider.current(signal);
   signal?.throwIfAborted();
   const latest = accountRetry.get(provider);
   if (value.status !== 'error') {
     // A check already in flight cannot clear a refusal established while it waited.
     if (latest === previous) accountRetry.delete(provider);
-    return { value };
+    return { value, readVersion };
   }
 
   const failures = (latest?.failures ?? 0) + 1;
@@ -64,7 +72,7 @@ async function readAccountWithRetry(
   const retry =
     latest && latest.floor > floor ? { ...latest, failures } : { floor, failures, state: value };
   accountRetry.set(provider, retry);
-  return { value, refreshAt: Date.now() + (retry.floor - now) };
+  return { value, readVersion, refreshAt: Date.now() + (retry.floor - now) };
 }
 
 function accountRead(provider: Pick<AuthProvider, 'current'>): ReadDescriptor<AuthState> {
@@ -80,10 +88,12 @@ function accountRead(provider: Pick<AuthProvider, 'current'>): ReadDescriptor<Au
 export function watchCurrentAccount(
   runtime: NonNullable<ReturnType<typeof boundAccountRuntime>>,
   provider: AuthProvider,
-  publish: (state: AuthState) => void,
+  publish: (state: AuthState, attempt?: number) => void,
+  onLifecycle?: (foreground: boolean) => void,
 ) {
+  const release = onLifecycle && registerAccountLifecycle(runtime, onLifecycle);
   let last: ReadResult<AuthState> | undefined;
-  return watchRead(runtime, accountRead(provider), (observation) => {
+  const watch = watchRead(runtime, accountRead(provider), (observation) => {
     if (observation.kind === 'error')
       publish({
         status: 'error',
@@ -92,9 +102,16 @@ export function watchCurrentAccount(
       });
     if (observation.kind === 'ready' && !observation.refreshing && observation.result !== last) {
       last = observation.result;
-      publish(observation.result.value);
+      publish(observation.result.value, observation.result.readVersion);
     }
   });
+  return {
+    ...watch,
+    dispose() {
+      release?.();
+      watch.dispose();
+    },
+  };
 }
 
 export async function readCurrentAccount(

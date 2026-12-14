@@ -159,6 +159,7 @@ export function watchRead<T>(
     failure,
     interval,
   } = readOptions(runtime, descriptor, () => rechecking);
+  const lifetime = authority.signal;
   const observer = new QueryObserver(runtime.queryClient, options);
   const snapshot = (): ReadObservation<T> => {
     if (!descriptor.enabled || !authority.canRead()) return { kind: 'pending' };
@@ -321,6 +322,8 @@ export function watchRead<T>(
       const query = observer.getCurrentQuery();
       if (
         (typeof forgetOnDispose === 'function' ? forgetOnDispose() : forgetOnDispose) &&
+        // A foreground pause can remove the last observer before the same owner returns.
+        !(lifetime?.aborted && (denied() || floor() > Date.now())) &&
         query.getObserversCount() === 0
       )
         runtime.queryClient.getQueryCache().remove(query);
@@ -353,7 +356,11 @@ export function useScheduledRead<T>(
   });
   const currentDescriptor = useEffectEvent(() => descriptor);
   const subscription = useRef<ReadSubscription<T>>(undefined);
-  const [current, setCurrent] = useState<{ identity: string; observation: ReadObservation<T> }>();
+  const [current, setCurrent] = useState<{
+    identity: string;
+    lifetime?: AbortSignal;
+    observation: ReadObservation<T>;
+  }>();
   useEffect(() => {
     if (!enabled) return;
     const stableDescriptor = {
@@ -363,7 +370,7 @@ export function useScheduledRead<T>(
       read: (...args: Parameters<ReadDescriptor<T>['read']>) => readCurrent(identity, ...args),
     };
     const active = watchRead(runtime, stableDescriptor, (observation) =>
-      setCurrent({ identity, observation }),
+      setCurrent({ identity, lifetime: authority.session, observation }),
     );
     subscription.current = active;
     return () => {
@@ -384,7 +391,9 @@ export function useScheduledRead<T>(
   return {
     readFresh: (signal) => readOnce(runtime, { ...descriptor, enabled }, signal),
     observation:
-      current?.identity === identity && enabled ? current.observation : { kind: 'pending' },
+      current?.identity === identity && current.lifetime === authority.session && enabled
+        ? current.observation
+        : { kind: 'pending' },
     refresh,
   };
 }

@@ -108,6 +108,20 @@ export function readAuthority(runtime: ReadRuntime, identity: ReadIdentity) {
   };
 }
 
+const accountLifecycle = new WeakMap<ReadRuntime, (foreground: boolean) => void>();
+
+export function registerAccountLifecycle(
+  runtime: ReadRuntime,
+  callback: (foreground: boolean) => void,
+) {
+  accountLifecycle.set(runtime, callback);
+  const release = retainReadRuntime(runtime);
+  return () => {
+    if (accountLifecycle.get(runtime) === callback) accountLifecycle.delete(runtime);
+    release();
+  };
+}
+
 const consumers = new WeakMap<
   ReadRuntime,
   { unsubscribe: () => void; listeners: Set<{ onForeground?: () => void; onHidden?: () => void }> }
@@ -121,16 +135,25 @@ export function retainReadRuntime(
   let retained = consumers.get(runtime);
   if (!retained) {
     const listeners = new Set<{ onForeground?: () => void; onHidden?: () => void }>();
-    runtime.queryClient.mount();
+    let hidden = false;
     const unsubscribe = focusManager.subscribe((focused) => {
       if (!focused || document.hidden) {
-        backgroundedAt.set(runtime, Date.now());
+        if (!hidden) {
+          hidden = true;
+          backgroundedAt.set(runtime, Date.now());
+          accountLifecycle.get(runtime)?.(false);
+        }
         for (const listener of listeners) listener.onHidden?.();
         void runtime.queryClient.cancelQueries({
           predicate: (query) => query.queryKey[2] === 'scheduled-read',
         });
-      } else for (const listener of listeners) listener.onForeground?.();
+      } else {
+        hidden = false;
+        accountLifecycle.get(runtime)?.(true);
+        for (const listener of listeners) listener.onForeground?.();
+      }
     });
+    runtime.queryClient.mount();
     retained = { listeners, unsubscribe };
     consumers.set(runtime, retained);
   }

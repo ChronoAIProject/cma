@@ -1,4 +1,4 @@
-import { createRequestCancellation } from '@cma/client';
+import { useReadAuthorityLifetime } from './useReadAuthorityLifetime';
 import { subscribeToPageFocus } from '../data/pageFocus';
 import {
   createContext,
@@ -15,6 +15,7 @@ import type { AuthProvider, AuthState, SignInOptions } from './types';
 import {
   accountRetryFloor,
   boundAccountRuntime,
+  nextAccountAttempt,
   readCurrentAccount,
   startSilentSignIn,
   watchCurrentAccount,
@@ -50,7 +51,6 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 const SILENT_SIGN_IN_TIMEOUT_MS = 10000;
-const SESSION_READ_PAUSED = AbortSignal.abort();
 const MAX_RETRY_DELAY_MS = 2_147_483_647;
 
 function hasNewSignOut(previous: string | null): boolean {
@@ -74,18 +74,13 @@ export function AuthContextProvider({
   >(undefined);
   const signOutNotice = useRef<string | null>(null);
   const currentRead = useRef(0);
-  const sessionReads = useRef<AbortController | undefined>(undefined);
-  const [sessionReadSignal, setSessionReadSignal] = useState(SESSION_READ_PAUSED);
-  const allowSessionReads = useCallback((allowed: boolean) => {
-    if (!allowed) {
-      sessionReads.current?.abort();
-      sessionReads.current = undefined;
-      setSessionReadSignal(SESSION_READ_PAUSED);
-    } else if (sessionReads.current === undefined) {
-      sessionReads.current = createRequestCancellation();
-      setSessionReadSignal(sessionReads.current.signal);
-    }
-  }, []);
+  const {
+    signal: sessionReadSignal,
+    allow: allowSessionReads,
+    suspend,
+    confirm,
+    retire,
+  } = useReadAuthorityLifetime();
   const [outage, setOutage] = useState<Extract<AuthState, { status: 'error' }>>();
   const refreshRef = useRef<() => void>(() => {});
   const suspendRecoveryRef = useRef<() => (next?: AuthState) => void>(() => () => {});
@@ -113,6 +108,7 @@ export function AuthContextProvider({
 
     suspendRecoveryRef.current = () => {
       suspended = true;
+      retire();
       accountWatch?.dispose();
       accountWatch = undefined;
       clearTimeout(timer);
@@ -165,6 +161,7 @@ export function AuthContextProvider({
     const publish = (next: AuthState, mayNavigate: boolean, version: number) => {
       retryNotBefore = performance.now() + accountRetryFloor(next);
       if (next.status === 'authenticated') {
+        if (last.status === 'authenticated' && last.user.id !== next.user.id) retire();
         retainVerifiedTabOwner(next.user.id);
       } else if (next.status === 'anonymous') {
         suspendVerifiedHandoffOwner();
@@ -214,14 +211,25 @@ export function AuthContextProvider({
     let mayNavigateOnWatch = true;
     const startWatch = () => {
       if (!runtime || accountWatch || suspended || signedOut.current) return;
-      accountWatch = watchCurrentAccount(runtime, provider, (next) => {
+      const onLifecycle = (foreground: boolean) => {
+        if (!live || suspended || signedOut.current) return;
+        if (suspend(nextAccountAttempt(provider), !foreground) && foreground)
+          accountWatch?.refresh('foreground');
+      };
+      const onAccount = (next: AuthState, attempt?: number) => {
         if (!live || suspended || signedOut.current || leaving !== undefined) return;
         observeSignOut();
         if (signedOut.current) return;
+        if (next.status === 'authenticated' && !confirm(attempt)) {
+          accountWatch?.refresh('foreground');
+          return;
+        }
+        if (next.status === 'anonymous') retire();
         const mayNavigate = mayNavigateOnWatch;
         mayNavigateOnWatch = false;
         publish(next, mayNavigate, currentRead.current);
-      });
+      };
+      accountWatch = watchCurrentAccount(runtime, provider, onAccount, onLifecycle);
     };
     const refresh = (mayNavigate = false) => {
       if (!live) return;
@@ -308,7 +316,7 @@ export function AuthContextProvider({
         pendingRefresh = false;
         pendingNavigation = false;
         last = { status: 'checking' };
-        allowSessionReads(false);
+        suspend(nextAccountAttempt(provider), true);
         setOutage(undefined);
         setState(last);
       });
@@ -333,8 +341,7 @@ export function AuthContextProvider({
     return () => {
       live = false;
       currentRead.current += 1;
-      sessionReads.current?.abort();
-      sessionReads.current = undefined;
+      retire();
       clearTimeout(timer);
       clearTimeout(leaving);
       refreshRef.current = () => {};
@@ -349,7 +356,7 @@ export function AuthContextProvider({
       accountWatch?.dispose();
       unsubscribeVisibility?.();
     };
-  }, [provider, allowSessionReads]);
+  }, [provider, allowSessionReads, suspend, confirm, retire]);
 
   const signInGeneration = handoffGeneration();
   const signIn = useCallback(
