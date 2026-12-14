@@ -312,6 +312,13 @@ async fn routed_loss_settles_a_delayed_commit_and_interrupts_once() {
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a failpoint-enabled replica set"]
+async fn routed_loss_proves_the_committed_recovery_of_a_starting_sibling() {
+    routed_restart::recover_in_place_process_restart(routed_restart::RestartCase::UnknownCommit)
+        .await;
+}
+
+#[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn expired_unlaunched_loss_recovers_in_place_process_restart() {
     routed_restart::recover_in_place_process_restart(routed_restart::RestartCase::Expired).await;

@@ -74,6 +74,7 @@ pub(super) enum RestartCase {
     ExpiredWithSettledChild,
     DelayedAborts,
     DelayedCommit,
+    UnknownCommit,
 }
 
 async fn recover_page(reconciler: &SandboxReconciler, db: &mongodb::Database, case: RestartCase) {
@@ -81,14 +82,23 @@ async fn recover_page(reconciler: &SandboxReconciler, db: &mongodb::Database, ca
         RestartCase::DelayedAborts => (
             2_i32,
             doc! {
-                "failCommands": ["insert"], "blockTimeMS": 2_800,
+                "failCommands": ["insert"], "blockConnection": true, "blockTimeMS": 2_800,
                 "errorCode": 112, "errorLabels": ["TransientTransactionError"],
             },
         ),
         RestartCase::DelayedCommit => (
             1_i32,
             doc! {
-                "failCommands": ["commitTransaction"], "blockTimeMS": 5_500,
+                "failCommands": ["commitTransaction"], "blockConnection": true, "blockTimeMS": 5_500,
+            },
+        ),
+        RestartCase::UnknownCommit => (
+            5_i32,
+            doc! {
+                "failCommands": ["commitTransaction"],
+                "writeConcernError": {
+                    "code": 50, "codeName": "MaxTimeMSExpired", "errmsg": "unknown recovery commit",
+                },
             },
         ),
         _ => {
@@ -103,7 +113,6 @@ async fn recover_page(reconciler: &SandboxReconciler, db: &mongodb::Database, ca
     };
     let admin = db.client().database("admin");
     fault.insert("appName", db.name());
-    fault.insert("blockConnection", true);
     let armed = admin
         .run_command(doc! {
             "configureFailPoint": "failCommand", "mode": {"times": times}, "data": fault,
@@ -270,7 +279,10 @@ pub(super) async fn recover_in_place_process_restart(case: RestartCase) {
     fixture.backend().lose_resume.store(true, Ordering::SeqCst);
     if matches!(
         case,
-        RestartCase::Live | RestartCase::DelayedAborts | RestartCase::DelayedCommit
+        RestartCase::Live
+            | RestartCase::DelayedAborts
+            | RestartCase::DelayedCommit
+            | RestartCase::UnknownCommit
     ) {
         fixture
             .worker(&newer)

@@ -116,13 +116,28 @@ pub(super) fn prepare_revive_children(
     Ok(())
 }
 
-fn stage_revive_child(
+fn stage_recovery_lease(
     current: &Agent,
     next: &Agent,
     filter: &mut Document,
     fields: &mut Document,
 ) -> Result<(), ApplyError> {
-    if current.operation_lease().is_none() && next.status == AgentStatus::Paused {
+    if let (Some(previous), Some(recovered)) = (current.operation_lease(), next.operation_lease()) {
+        // Retained startup and cleanup keep their operation but must reclaim its fence.
+        if recovered.lease_until_ms == 0 && previous.lease_until_ms != 0 {
+            if !previous.renews(recovered) {
+                return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+            }
+            filter.insert("op_lease.op_id", &previous.op_id);
+            filter.insert(
+                "op_lease.op_fence",
+                signed(previous.op_fence, "recovered child operation fence")
+                    .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?,
+            );
+            filter.insert("op_lease.lease_until_ms", previous.lease_until_ms);
+            fields.insert("op_lease.lease_until_ms", 0_i64);
+        }
+    } else if current.operation_lease().is_none() && next.status == AgentStatus::Paused {
         if let Some(lease) = next
             .operation_lease()
             .filter(|lease| lease.op_kind == MajorOpKind::ReviveSandbox)
@@ -280,7 +295,7 @@ pub(super) async fn publish_agents(
 
                 let mut fields =
                     agent_replacement_fields(&next_agent).map_err(ApplyError::Domain)?;
-                stage_revive_child(&current, &next_agent, &mut filter, &mut fields)?;
+                stage_recovery_lease(&current, &next_agent, &mut filter, &mut fields)?;
                 if let Some(receipt) =
                     settle_retired_stop(&current, &next_agent, &mut filter, &mut fields)?
                 {
