@@ -15,6 +15,9 @@ export function createSettingsRead<View>() {
     requestRetry: () => {
       explicit = true;
     },
+    observePendingWrite: () => {
+      nextHint = 0;
+    },
     async read(
       signal: AbortSignal,
       load: (signal: AbortSignal) => Promise<View>,

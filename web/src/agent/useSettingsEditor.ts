@@ -347,7 +347,10 @@ export function useSettingsEditor<View, Proposal, Body>(
           storageBlocked,
           retryAt: 0,
         }));
-        if (pending) observer.current?.refresh('user');
+        if (pending) {
+          plan.observePendingWrite();
+          observer.current?.refresh('event');
+        }
         return next;
       } catch (cause) {
         if (signal.aborted) return;
