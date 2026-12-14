@@ -68,7 +68,7 @@ impl SandboxWorker {
         let receipt = self
             .suspend_admitted_sandbox(store, &sandbox, ctx)
             .await
-            .map_err(RetainedEffectError::phase_b)?;
+            .map_err(|error| error.phase_b(self.funding.checks_current_spending()))?;
         self.funding
             .settle(&sandbox, std::time::SystemTime::now())
             .await

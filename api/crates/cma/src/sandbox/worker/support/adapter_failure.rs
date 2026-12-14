@@ -10,9 +10,6 @@ pub(in crate::sandbox::worker) fn adapter_failure(error: AdapterError) -> Worker
         stale @ AdapterError::StaleFence { .. } => {
             WorkerFailure::new("stale_fence", &stale.to_string(), false)
         }
-        AdapterError::RuntimePodAuthorityLost => {
-            WorkerFailure::new("runtime_pod_authority_lost", &error.to_string(), false)
-        }
         AdapterError::AccessRevoked => {
             WorkerFailure::terminal_security("current runtime authority was revoked")
         }
@@ -52,6 +49,7 @@ pub(in crate::sandbox::worker) fn adapter_failure(error: AdapterError) -> Worker
             WorkerFailure::resource_quota("requested sandbox capacity is unavailable")
         }
         AdapterError::Rejected(_)
+        | AdapterError::RuntimePodAuthorityLost
         | AdapterError::InitializeWorkspaceDiscarded(_)
         | AdapterError::AdmittedSandboxSpecDrift
         | AdapterError::NativePoolBindingUidMismatch

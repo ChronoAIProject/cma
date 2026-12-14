@@ -164,7 +164,7 @@ impl NativeImageUpdate {
             .await
             .map_err(|_| PhaseBError::Fatal)?;
         let original = recovery_runtime_request(&sandbox, &target.original, &self.deployment)
-            .map_err(adapter_error)?;
+            .map_err(|error| self.adapter_error(&error))?;
         let permit = match self
             .read_permit(ctx, ImageUpdateEffect::StartTarget)
             .await?
@@ -238,7 +238,7 @@ impl NativeImageUpdate {
             .adapter
             .prepare_runtime_transition(predecessor, key.as_str(), action)
             .await
-            .map_err(adapter_error)?;
+            .map_err(|error| self.adapter_error(&error))?;
         let predecessor = if action == RuntimeTransitionAction::Resume {
             let scoped = super::worker::stopped_sandbox_provider(ctx)?.filter(|proof| {
                 proof.generation == predecessor.generation
@@ -256,7 +256,7 @@ impl NativeImageUpdate {
                     .ok_or(PhaseBError::Fatal)?
                     .inspect_retained_startup_policy(predecessor)
                     .await
-                    .map_err(adapter_error)?,
+                    .map_err(|error| self.adapter_error(&error))?,
             };
             if observed.uid != transition.controller_uid
                 || observed.resource_version != transition.resource_version
@@ -364,7 +364,7 @@ impl NativeImageUpdate {
         self.adapter
             .verify_suspended_runtime(source)
             .await
-            .map_err(adapter_error)
+            .map_err(|error| self.adapter_error(&error))
     }
 
     async fn suspend(
@@ -378,12 +378,16 @@ impl NativeImageUpdate {
         self.adapter
             .suspend_runtime_with_permit(runtime, &permit.transition)
             .await
-            .map_err(adapter_error)?;
+            .map_err(|error| self.adapter_error(&error))?;
         // A successful suspend acknowledgement is not evidence of Pod absence.
         self.adapter
             .verify_suspended_runtime(runtime)
             .await
-            .map_err(adapter_error)
+            .map_err(|error| self.adapter_error(&error))
+    }
+
+    fn adapter_error(&self, error: &AdapterError) -> PhaseBError {
+        classify_adapter_error(error, self.funding.checks_current_spending())
     }
 }
 
@@ -404,18 +408,13 @@ fn store_error(error: SandboxStoreError) -> PhaseBError {
     }
 }
 
-pub(super) fn classify_adapter_error(error: &AdapterError) -> PhaseBError {
+fn classify_adapter_error(error: &AdapterError, checks_spending: bool) -> PhaseBError {
     match error {
-        AdapterError::StaleFence { .. } | AdapterError::RuntimePodAuthorityLost => {
-            PhaseBError::CustodyLost
-        }
+        AdapterError::StaleFence { .. } => PhaseBError::CustodyLost,
+        AdapterError::RuntimePodAuthorityLost if checks_spending => PhaseBError::CustodyLost,
         AdapterError::Unavailable(_) => PhaseBError::RetryAfter(Duration::from_secs(1)),
         _ => PhaseBError::Fatal,
     }
-}
-
-fn adapter_error(error: AdapterError) -> PhaseBError {
-    classify_adapter_error(&error)
 }
 
 #[cfg(test)]
@@ -432,12 +431,20 @@ mod tests {
 
         let lost = AdapterError::RuntimePodAuthorityLost.context("fixture provider mutation");
         assert!(matches!(
-            retained_phase_b_error(lost.clone()),
+            retained_phase_b_error(lost.clone(), true),
             PhaseBError::CustodyLost
         ));
         assert!(matches!(
-            classify_adapter_error(&lost),
+            classify_adapter_error(&lost, true),
             PhaseBError::CustodyLost
+        ));
+        assert!(matches!(
+            retained_phase_b_error(lost.clone(), false),
+            PhaseBError::Fatal
+        ));
+        assert!(matches!(
+            classify_adapter_error(&lost, false),
+            PhaseBError::Fatal
         ));
         assert!(matches!(
             spending_phase_b_error(FundingError::Unfunded("fixture restriction".into())),
@@ -460,13 +467,16 @@ mod tests {
             exit_code: 2,
             reason: Some("Error".into()),
         });
-        assert!(matches!(classify_adapter_error(&exit), PhaseBError::Fatal));
         assert!(matches!(
-            classify_adapter_error(&AdapterError::Unavailable("pending".into())),
+            classify_adapter_error(&exit, false),
+            PhaseBError::Fatal
+        ));
+        assert!(matches!(
+            classify_adapter_error(&AdapterError::Unavailable("pending".into()), false),
             PhaseBError::RetryAfter(delay) if delay == Duration::from_secs(1)
         ));
         assert!(matches!(
-            classify_adapter_error(&AdapterError::StaleFence { current_fence: 9 }),
+            classify_adapter_error(&AdapterError::StaleFence { current_fence: 9 }, false),
             PhaseBError::CustodyLost
         ));
     }

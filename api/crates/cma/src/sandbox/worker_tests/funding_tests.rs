@@ -276,7 +276,9 @@ pub(super) mod mongo {
         ) -> layer3_adapter::Result<layer3_adapter::HomePreparation<'a>> {
             assert_eq!(request, &self.0.request);
             self.verify(&self.0).await?;
-            Ok(layer3_adapter::HomePreparation::Existing(self.0.receipt.clone()))
+            Ok(layer3_adapter::HomePreparation::Existing(
+                self.0.receipt.clone(),
+            ))
         }
 
         async fn prepare(
@@ -317,6 +319,7 @@ async fn retirement_funding_replays_frozen_evidence_after_local_ack_write_failur
 }
 
 mod pending_lifecycle;
+pub(super) use pending_lifecycle::Standing;
 mod retirement_funding;
 
 #[tokio::test]

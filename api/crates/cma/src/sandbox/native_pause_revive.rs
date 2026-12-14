@@ -258,7 +258,7 @@ impl SandboxWorker {
             )
             .await
             .map_err(super::support::retained_store_error)
-            .map_err(RetainedEffectError::phase_b)?;
+            .map_err(|error| error.phase_b(self.funding.checks_current_spending()))?;
         let (handle, observed) = self
             .resume_retained_sandbox(
                 store,
@@ -269,7 +269,7 @@ impl SandboxWorker {
                 funded_until,
             )
             .await
-            .map_err(RetainedEffectError::phase_b)?;
+            .map_err(|error| error.phase_b(self.funding.checks_current_spending()))?;
         let bound = crate::sandbox::receiver_incarnation::bind_verified_receiver(
             store,
             self.dependencies.adapter.as_ref(),
@@ -280,7 +280,7 @@ impl SandboxWorker {
         )
         .await
         .map_err(super::support::retained_store_error)
-        .map_err(RetainedEffectError::phase_b)?;
+        .map_err(|error| error.phase_b(self.funding.checks_current_spending()))?;
         let ctx = &bound;
         let mut slots = Vec::with_capacity(inputs.slots.len());
         for (agent, worktree) in &inputs.slots {
@@ -292,8 +292,9 @@ impl SandboxWorker {
                 .ok_or(PhaseBError::Fatal)?;
             let key = ctx.keys().supervisor_operation_key("revive.reopen_batch");
             let open = AgentOpenRequest::new(key.as_str(), options, Some(conversation.to_owned()));
-            let launch =
-                layer3_adapter::codex::render_launch(&open).map_err(retained_phase_b_error)?;
+            let launch = layer3_adapter::codex::render_launch(&open).map_err(|error| {
+                retained_phase_b_error(error, self.funding.checks_current_spending())
+            })?;
             slots.push((
                 agent,
                 ReopenAgent {
@@ -337,11 +338,11 @@ impl SandboxWorker {
             inputs.tombstones,
             slots,
         )
-        .map_err(retained_phase_b_error)?;
+        .map_err(|error| retained_phase_b_error(error, self.funding.checks_current_spending()))?;
         let mut dispatched = self
             .dispatch_admitted_reopen(store, ctx, sandbox, &handle, &observed, batch)
             .await
-            .map_err(RetainedEffectError::phase_b)?;
+            .map_err(|error| error.phase_b(self.funding.checks_current_spending()))?;
         dispatched.renewed_credential = renewed_credential;
         dispatched.credential_custody = Some((custody.clone(), delivered_authority));
         Ok(dispatched)

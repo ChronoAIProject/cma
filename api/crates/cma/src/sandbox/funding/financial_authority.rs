@@ -376,6 +376,8 @@ impl FinancialAuthority {
 
 #[cfg(test)]
 pub(super) mod golden;
+#[cfg(test)]
+pub(in crate::sandbox) use golden::ImageUpdateStanding;
 
 pub(super) fn identity(owner: &OwnerRef) -> Document {
     doc! {"standing_v2": SERVICE_ID, "issuer": &owner.issuer, "subject": &owner.subject, "kind": owner.kind.as_str()}

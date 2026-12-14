@@ -67,6 +67,19 @@ async fn transition_count(
         .count()
 }
 
+pub(in crate::sandbox) async fn suspend_and_lose_reply(
+    fixture: &FencedNativeFixture,
+    id: &SandboxId,
+    image: &str,
+) {
+    fixture.backend().lose_suspend.store(true, Ordering::SeqCst);
+    assert!(fixture
+        .worker(image)
+        .run_one(id, SystemTime::now())
+        .await
+        .unwrap());
+}
+
 #[tokio::test]
 #[ignore = "requires a disposable Mongo replica set"]
 async fn financial_pause_retry_settles_one_hold_and_one_compute_stop() {
@@ -89,12 +102,7 @@ async fn financial_pause_retry_settles_one_hold_and_one_compute_stop() {
     );
     let pause = fixture.context(&active.id).await;
     assert_eq!(pause.lease.op_id, key);
-    fixture.backend().lose_suspend.store(true, Ordering::SeqCst);
-    assert!(fixture
-        .worker(&image)
-        .run_one(&active.id, SystemTime::now())
-        .await
-        .unwrap());
+    suspend_and_lose_reply(&fixture, &active.id, &image).await;
     assert_eq!(
         fixture.stored(&active.id).await.status,
         SandboxStatus::Pausing
@@ -143,7 +151,9 @@ async fn financial_pause_retry_settles_one_hold_and_one_compute_stop() {
 #[tokio::test]
 #[ignore = "requires a disposable Mongo replica set"]
 async fn financial_clear_and_resume_retry_once_against_a_competing_pause_replay() {
-    let fixture = FencedNativeFixture::new().await;
+    let fixture = FencedNativeFixture::new().await.with_funding(Arc::new(
+        crate::sandbox::worker_tests::funding_tests::Standing::default(),
+    ));
     let image = runtime_image();
     let created = fixture.create_without_bootstrap_agents().await;
     let active = fixture

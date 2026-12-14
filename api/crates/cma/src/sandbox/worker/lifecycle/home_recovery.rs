@@ -89,7 +89,12 @@ impl SandboxWorker {
             .retained_runtime_binding()
             .ok_or(PhaseBError::CustodyLost)?;
         let source = retained_runtime_request(&admission, binding, &self.config.deployment_id)
-            .map_err(super::support::retained_phase_b_error)?;
+            .map_err(|error| {
+                super::support::retained_phase_b_error(
+                    error,
+                    self.funding.checks_current_spending(),
+                )
+            })?;
         let Some(policy) = self.dependencies.adapter.retained_startup_policy() else {
             return Ok(None);
         };

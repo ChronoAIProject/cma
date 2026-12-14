@@ -9,10 +9,10 @@ use layer2_core::sandbox::{AgentReadService, AgentStatus};
 use layer2_core::{Authorization, Caller, Capability, SubjectId};
 
 #[derive(Default)]
-struct Standing {
-    restricted: AtomicBool,
+pub(in crate::sandbox::worker_tests) struct Standing {
+    pub(in crate::sandbox::worker_tests) restricted: AtomicBool,
     unavailable: AtomicBool,
-    refused: std::sync::Mutex<Vec<SpendingAction>>,
+    pub(in crate::sandbox::worker_tests) refused: std::sync::Mutex<Vec<SpendingAction>>,
 }
 
 #[async_trait::async_trait]

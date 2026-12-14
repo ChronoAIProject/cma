@@ -8,7 +8,7 @@ use layer3_adapter::{
     RuntimeStatus, RuntimeStatusRequest,
 };
 
-use super::{adapter_error, classify_adapter_error, store_error, NativeImageUpdate};
+use super::{store_error, NativeImageUpdate};
 use crate::sandbox::worker::fenced_timeout::{OperationContext, PhaseBError};
 use crate::sandbox::worker::lifecycle::support::spending_phase_b_error;
 use crate::store::{ImageUpdateEffect, ImageUpdatePermit};
@@ -92,7 +92,7 @@ impl NativeImageUpdate {
             )
             .await
             .map_err(|error| {
-                let mapped = classify_adapter_error(&error);
+                let mapped = self.adapter_error(&error);
                 if matches!(mapped, PhaseBError::Fatal) {
                     tracing::warn!(
                         sandbox_id = %sandbox.id,
@@ -112,14 +112,14 @@ impl NativeImageUpdate {
             .adapter
             .runtime_status(&runtime)
             .await
-            .map_err(adapter_error)?;
+            .map_err(|error| self.adapter_error(&error))?;
         observed
             .validate_for(&RuntimeStatusRequest {
                 sandbox_id: sandbox.id.to_string(),
                 generation,
                 home_identity: identity,
             })
-            .map_err(adapter_error)?;
+            .map_err(|error| self.adapter_error(&error))?;
         if !observed.installation_ready
             || observed.restore_pending
             || sandbox

@@ -6,6 +6,8 @@
 //! retained home through the production image-update effects.
 
 use super::*;
+use crate::sandbox::funding::{financial_authority::ImageUpdateStanding, SandboxFundingAdapter};
+use crate::sandbox::worker_tests::funding_tests::Standing;
 use crate::sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::complete_retained_revive_on_boot;
 use layer2_core::sandbox::financial_admission::hold::{HoldIntent, HoldStanding};
 use layer2_core::sandbox::store::{
@@ -13,6 +15,10 @@ use layer2_core::sandbox::store::{
 };
 use layer2_core::sandbox::SandboxEventKind;
 use mongodb::bson::{doc, Document};
+
+mod cases;
+mod spending;
+use spending::assert_blocks_paid_rollback;
 
 pub(in super::super) async fn run_paused_followup(target_fails: bool) {
     run_paused_followup_with_hold(
@@ -25,6 +31,8 @@ pub(in super::super) async fn run_paused_followup(target_fails: bool) {
 #[derive(Clone, Copy)]
 enum BootFault {
     StartupRejected,
+    AssignmentRejected,
+    PodAuthorityLostOff,
     PodAuthorityLost,
 }
 
@@ -33,6 +41,8 @@ enum StandingDuringUpdate {
     Absent,
     Stable,
     RenewBeforeImageAdmission,
+    RestrictDuringRollback,
+    RestrictBeforeImageAdmission,
 }
 
 fn eligible_observation(sandbox: &Sandbox, standing_revision: u64) -> HoldIntent {
@@ -50,38 +60,15 @@ fn eligible_observation(sandbox: &Sandbox, standing_revision: u64) -> HoldIntent
     .unwrap()
 }
 
-#[tokio::test]
-#[ignore = "requires a disposable Mongo replica set"]
-async fn image_update_failed_boot_and_rollback_preserve_financial_hold() {
-    run_paused_followup_with_hold(
-        Some(BootFault::StartupRejected),
-        StandingDuringUpdate::Stable,
-    )
-    .await;
-}
-
-#[tokio::test]
-#[ignore = "requires a disposable Mongo replica set"]
-async fn image_update_rollback_preserves_newer_financial_standing() {
-    run_paused_followup_with_hold(
-        Some(BootFault::StartupRejected),
-        StandingDuringUpdate::RenewBeforeImageAdmission,
-    )
-    .await;
-}
-
-#[tokio::test]
-#[ignore = "requires a disposable Mongo replica set"]
-async fn image_boot_with_changed_pod_keeps_hold_and_allows_one_current_launch() {
-    run_paused_followup_with_hold(
-        Some(BootFault::PodAuthorityLost),
-        StandingDuringUpdate::Stable,
-    )
-    .await;
-}
-
 async fn run_paused_followup_with_hold(fault: Option<BootFault>, standing: StandingDuringUpdate) {
-    let target_fails = matches!(fault, Some(BootFault::StartupRejected));
+    let target_fails = matches!(
+        fault,
+        Some(
+            BootFault::StartupRejected
+                | BootFault::AssignmentRejected
+                | BootFault::PodAuthorityLostOff
+        )
+    );
     let (client, db, store) = database().await;
     store.install_sandbox_admission_routing_fixture().unwrap();
     let store = Arc::new(store);
@@ -146,6 +133,14 @@ async fn run_paused_followup_with_hold(fault: Option<BootFault>, standing: Stand
 
     // Op 7 publication commits Active, then admits Op 8 and wakes dispatch.
     drain(&store.sandbox_admitted).await;
+    if standing == StandingDuringUpdate::RestrictBeforeImageAdmission {
+        let active = store
+            .publish_original_image_without_followup_fixture(&revive, &reviving)
+            .await;
+        spending::assert_restriction_blocks_followup(&store, &active, request).await;
+        client.database(&db).drop().await.unwrap();
+        return;
+    }
     let renewed_before_admission = standing == StandingDuringUpdate::RenewBeforeImageAdmission;
     let revived_boot = if renewed_before_admission { "c" } else { "e" }.repeat(32);
     let rotating = if renewed_before_admission {
@@ -242,10 +237,24 @@ async fn run_paused_followup_with_hold(fault: Option<BootFault>, standing: Stand
     let credentials = Harness::new(Vec::new(), 0, Duration::from_secs(60))
         .await
         .credentials;
+    let rollback_standing = if standing == StandingDuringUpdate::RestrictDuringRollback {
+        let authority = ImageUpdateStanding::new(&store, &rotating).await;
+        authority.allow(4);
+        Some(authority)
+    } else {
+        None
+    };
+    let funding: Arc<dyn SandboxFundingAdapter> = if let Some(authority) = &rollback_standing {
+        authority.funding.clone()
+    } else if matches!(fault, Some(BootFault::PodAuthorityLost)) {
+        Arc::new(Standing::default())
+    } else {
+        Arc::new(NoopFundingAdapter)
+    };
     let effects = UpdateEffects(NativeImageUpdate::new(
         store.clone(),
         adapter.clone(),
-        Arc::new(NoopFundingAdapter),
+        funding,
         credentials,
         custody,
         "test".into(),
@@ -271,13 +280,23 @@ async fn run_paused_followup_with_hold(fault: Option<BootFault>, standing: Stand
     let (writer, expected_image, expected_boot) = if target_fails {
         // The target boot is refused: fence it, then restart the image Op 7
         // revived, recorded in `rollback_image`, on the same home.
-        adapter.refuse_status.store(true, Ordering::SeqCst);
+        match fault.unwrap() {
+            BootFault::StartupRejected => adapter.refuse_status.store(true, Ordering::SeqCst),
+            BootFault::AssignmentRejected => adapter.refuse_upgrade.store(true, Ordering::SeqCst),
+            BootFault::PodAuthorityLostOff => {
+                adapter.lose_pod_authority.store(true, Ordering::SeqCst)
+            }
+            BootFault::PodAuthorityLost => unreachable!(),
+        }
         assert_eq!(
             execute_fixture_update(&worker, &store, &update, &effects)
                 .await
                 .unwrap(),
             Outcome::AwaitingQuiescence
         );
+        if matches!(fault, Some(BootFault::PodAuthorityLostOff)) {
+            assert_eq!(adapter.mutations().1, 0);
+        }
         let fencing = store
             .read_admitted_sandbox_operation(&id, shard)
             .await
@@ -289,13 +308,24 @@ async fn run_paused_followup_with_hold(fault: Option<BootFault>, standing: Stand
         assert_eq!(fencing.keys(), update.keys());
         adapter.refuse_status.store(false, Ordering::SeqCst);
         adapter.allow_fence.store(true, Ordering::SeqCst);
+        if let Some(authority) = &rollback_standing {
+            authority.restrict(5);
+            assert_blocks_paid_rollback(&worker, &store, &fencing, &effects, &adapter, authority)
+                .await;
+            authority.allow(6);
+        }
         assert_eq!(
             execute_fixture_update(&worker, &store, &fencing, &effects)
                 .await
                 .unwrap(),
             Outcome::RolledBack
         );
-        (fencing, original.runtime_version.clone(), "d".repeat(32))
+        let boot = if matches!(fault, Some(BootFault::PodAuthorityLostOff)) {
+            "b"
+        } else {
+            "d"
+        };
+        (fencing, original.runtime_version.clone(), boot.repeat(32))
     } else {
         assert_eq!(
             execute_fixture_update(&worker, &store, &update, &effects)
@@ -370,15 +400,14 @@ async fn run_paused_followup_with_hold(fault: Option<BootFault>, standing: Stand
     }
     assert_eq!(
         adapter.mutations(),
-        if target_fails {
-            (2, 2, 1, 1)
-        } else {
-            (1, 1, 1, 1)
+        match fault {
+            Some(BootFault::StartupRejected | BootFault::AssignmentRejected) => (2, 2, 1, 1),
+            _ => (1, 1, 1, 1),
         }
     );
     assert_eq!(adapter.topology(), topology);
 
-    if standing != StandingDuringUpdate::Absent {
+    {
         let database = client.database(&db);
         let usage = database.collection::<Document>("sandbox_usage");
         let usage_events = database.collection::<Document>("sandbox_usage_events");

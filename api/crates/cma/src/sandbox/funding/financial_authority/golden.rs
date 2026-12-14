@@ -15,6 +15,8 @@ use super::{
     *,
 };
 
+mod image_update;
+pub(in crate::sandbox) use image_update::ImageUpdateStanding;
 mod mongo_race;
 mod producer_scope;
 pub(in crate::sandbox::funding) mod reconciler;
