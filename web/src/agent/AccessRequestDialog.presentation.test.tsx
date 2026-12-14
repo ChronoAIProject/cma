@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { connectionClient } from '../connections/client';
@@ -42,7 +42,10 @@ afterEach(() => {
 
 function show() {
   return render(
-    <AgentAccessRequests agentId="agent-one" owner="owner" granted={['ornn-api']} enabled />,
+    <main>
+      <h1 tabIndex={-1}>Paper review</h1>
+      <AgentAccessRequests agentId="agent-one" owner="owner" granted={['ornn-api']} enabled />
+    </main>,
   );
 }
 
@@ -54,6 +57,23 @@ it('shows the trusted service and fixed scope rows without Agent-authored instru
   expect(screen.getByText('Already granted')).toBeVisible();
   expect(screen.queryByRole('checkbox')).toBeNull();
   expect(screen.queryByText(/Unverified instructions/)).toBeNull();
+});
+
+it('returns focus to the pending review after dismissal and reopens from the keyboard', async () => {
+  const decide = vi.spyOn(accessRequests, 'decide');
+  const user = userEvent.setup();
+  show();
+  await screen.findByText('Requested');
+  await user.keyboard('{Escape}');
+  const review = await screen.findByRole('button', { name: 'Review access request' });
+  await waitFor(() => expect(review).toHaveFocus());
+  await user.keyboard('{Enter}');
+  await screen.findByRole('dialog', { name: 'Allow service access?' });
+  await user.click(screen.getByRole('button', { name: 'Close' }));
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Review access request' })).toHaveFocus(),
+  );
+  expect(decide).not.toHaveBeenCalled();
 });
 
 it('allows Skip when the exact requested service is unlisted and shows one outcome', async () => {
@@ -69,6 +89,7 @@ it('allows Skip when the exact requested service is unlisted and shows one outco
   expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
   await userEvent.click(screen.getByRole('button', { name: 'Skip' }));
   expect(await screen.findByText('Access skipped. No new access was granted.')).toBeVisible();
+  await waitFor(() => expect(screen.getByRole('heading', { name: 'Paper review' })).toHaveFocus());
   expect(decide).toHaveBeenCalledExactlyOnceWith(
     request.agent_id,
     request.id,

@@ -27,6 +27,7 @@ export function AccessRequestPresentation({
   review,
   rows,
   onClose,
+  getReturnFocus,
   onConnect,
   onRetry,
   onDecide,
@@ -35,6 +36,7 @@ export function AccessRequestPresentation({
   readonly review: AccessReview;
   readonly rows: readonly AccessServiceRow[];
   readonly onClose: () => void;
+  readonly getReturnFocus: () => HTMLElement | null;
   readonly onConnect: () => void;
   readonly onRetry: () => void;
   readonly onDecide: (choice: Decision) => void;
@@ -56,7 +58,7 @@ export function AccessRequestPresentation({
       headless
       placement={styles.surface}
       recoverFocusOnContentChange
-      getReturnFocus={() => document.querySelector<HTMLElement>('main h1')}
+      getReturnFocus={getReturnFocus}
     >
       <div className={styles.header}>
         <h2>{title}</h2>

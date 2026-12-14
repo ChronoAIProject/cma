@@ -55,6 +55,7 @@ export function AgentAccessRequests({
     eventRevision,
   );
   const [dismissed, setDismissed] = useState<readonly string[]>([]);
+  const reviewButton = useRef<HTMLButtonElement>(null);
   const active = requests.find((item) =>
     ['pending', 'connecting', 'applying'].includes(item.status),
   );
@@ -78,6 +79,7 @@ export function AgentAccessRequests({
           tone="info"
           actions={
             <Button
+              ref={reviewButton}
               size="sm"
               onClick={() => setDismissed((ids) => ids.filter((id) => id !== request.id))}
             >
@@ -97,6 +99,9 @@ export function AgentAccessRequests({
           onUpdate={update}
           onRefresh={refresh}
           onClose={() => setDismissed((ids) => [...ids, request.id])}
+          getReturnFocus={() =>
+            reviewButton.current ?? document.querySelector<HTMLElement>('main h1')
+          }
         />
       )}
     </>
@@ -111,6 +116,7 @@ function AccessRequestDialog({
   onUpdate,
   onRefresh,
   onClose,
+  getReturnFocus,
 }: {
   readonly request: AgentAccessRequest;
   readonly owner?: string;
@@ -119,6 +125,7 @@ function AccessRequestDialog({
   readonly onUpdate: (request: AgentAccessRequest) => void;
   readonly onRefresh: () => void;
   readonly onClose: () => void;
+  readonly getReturnFocus: () => HTMLElement | null;
 }) {
   const [saved, setSaved] = useState(() => loadAccessDecision(owner, request.agent_id, request.id));
   const [storageFailed, setStorageFailed] = useState(false);
@@ -313,6 +320,7 @@ function AccessRequestDialog({
         review={review}
         rows={accessServiceRows(request, granted, catalog.catalog)}
         onClose={onClose}
+        getReturnFocus={getReturnFocus}
         onConnect={() => setPreparingConnections(true)}
         onRetry={listing === 'unavailable' ? catalog.retry : preflight.retry}
         onDecide={(choice) => void decide(choice)}
