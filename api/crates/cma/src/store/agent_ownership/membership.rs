@@ -3,7 +3,7 @@ use crate::store::member_write_diagnostics::MemberWrite;
 use crate::store::transaction_terminal::{
     with_member_permit, with_member_permit_until_settled, AdmittedTransaction,
 };
-use layer2_core::agent_ownership::STORE_DEADLINE_MS;
+use layer2_core::agent_ownership::{HEARTBEAT_INTERVAL_MS, STORE_DEADLINE_MS};
 use mongodb::bson::Bson;
 use mongodb::error::{Error, ErrorKind, WriteConcernError, WriteFailure};
 use mongodb::options::{ReadConcern, ReadPreference};
@@ -425,10 +425,17 @@ impl MongoAgentOwnership {
         }
         attempt.enter("membership_read");
         let started = Instant::now();
-        self.membership()
+        // A server clock sampled late in a stalled read can consume the
+        // next tick's owner budget. Let the coordinator retry the full
+        // heartbeat under its existing lease instead of aging that sample.
+        let cutoff = until.min(started + Duration::from_millis(HEARTBEAT_INTERVAL_MS));
+        let membership = timeout_at(cutoff, self.membership())
             .await
-            .map(|membership| (started, membership))
-            .map_err(HeartbeatError::from)
+            .map_err(|_| HeartbeatError::Deadline)??;
+        if Instant::now() >= cutoff {
+            return Err(HeartbeatError::Deadline);
+        }
+        Ok((started, membership))
     }
 
     async fn validate_member_expiry(&self, instance_id: &str) -> Result<(), OwnershipError> {

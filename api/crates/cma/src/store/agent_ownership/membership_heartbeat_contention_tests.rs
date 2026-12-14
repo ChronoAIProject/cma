@@ -59,6 +59,41 @@ impl Fixture {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI"]
+async fn delayed_majority_read_leaves_a_fresh_confirmation_inside_the_prior_lease() {
+    let fixture = Fixture::new().await;
+    let events = HeartbeatEvents::default();
+    let _guard = events.capture();
+    fixture
+        .fault(
+            "find",
+            doc! {"blockConnection": true, "blockTimeMS": 1300_i32},
+        )
+        .await;
+    let started = Instant::now();
+    let until = started + Duration::from_millis(2000);
+    let late = fixture.store.heartbeat_sample_until(MEMBER, until).await;
+    let next = fixture.store.heartbeat_sample_until(MEMBER, until).await;
+    let commands = fixture.take_commands();
+    fixture.finish().await;
+
+    assert_eq!(late, Err(HeartbeatError::Deadline));
+    let (sampled, view) = next.unwrap();
+    assert!(sampled >= started + Duration::from_millis(1000));
+    assert!(view
+        .members
+        .iter()
+        .any(|member| member.instance_id == MEMBER && member.is_live(view.now_ms)));
+    assert_eq!(commands.iter().filter(|(name, _)| name == WRITE).count(), 2);
+    assert_eq!(
+        commands.iter().filter(|(name, _)| name == "find").count(),
+        2
+    );
+    assert!(commands.iter().all(|(name, _)| name != "killSessions"));
+    events.check(&[r#"phase="membership_read" outcome="deadline""#]);
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI"]
 async fn heartbeat_confirms_while_the_business_connection_pool_is_full() {
     let fixture = Fixture::with_pool_size(Some(1)).await;
     let busy = fixture.occupy_business_pool(&["find"]).await;
