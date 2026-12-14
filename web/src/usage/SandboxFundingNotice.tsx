@@ -1,6 +1,6 @@
 import { Alert } from '../ui/Alert';
 import { AsyncStatus } from '../ui/AsyncStatus';
-import { Button } from '../ui/Button';
+import { Button, buttonClassName } from '../ui/Button';
 import type { SandboxFunding } from '../data/sandboxStanding';
 import { fundingCheckoutLink } from './FundingReturn';
 
@@ -51,7 +51,7 @@ export function SandboxFundingNotice({
       actions={
         <>
           {checkout && (
-            <a className="button button--outline button--sm" href={checkout}>
+            <a className={buttonClassName('outline', 'sm')} href={checkout}>
               Top up in NyxID
             </a>
           )}

@@ -223,22 +223,7 @@ export function useModalFocus(
     };
     panel.addEventListener('keydown', closeDisclosure);
 
-    const observer = recoverOnChange
-      ? new MutationObserver(() => {
-          if (topPlate() === plate && document.activeElement === document.body) {
-            focusInitial(panel);
-          }
-        })
-      : undefined;
-    observer?.observe(panel, {
-      subtree: true,
-      childList: true,
-      attributes: true,
-      attributeFilter: ['disabled', 'hidden', 'inert'],
-    });
-
     return () => {
-      observer?.disconnect();
       panel.removeEventListener('keydown', closeDisclosure);
       const wasTop = topPlate() === plate;
       activePlates.splice(activePlates.indexOf(plate), 1);
@@ -263,7 +248,34 @@ export function useModalFocus(
       };
       queueMicrotask(() => restore(true));
     };
-  }, [panelRef, openerRef, active, restoreOnClose, recoverOnChange]);
+  }, [panelRef, openerRef, active, restoreOnClose]);
+
+  const recoveryWasEnabled = useRef(false);
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    const wasEnabled = recoveryWasEnabled.current;
+    recoveryWasEnabled.current = active && recoverOnChange;
+    if (!active || !panel || (!recoverOnChange && !wasEnabled)) return;
+    const recover = () => {
+      if (
+        topPlate()?.panel === panel &&
+        panel.ownerDocument.activeElement === panel.ownerDocument.body
+      )
+        focusInitial(panel);
+    };
+    if (!recoverOnChange) {
+      recover();
+      return;
+    }
+    const observer = new MutationObserver(recover);
+    observer.observe(panel, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['disabled', 'hidden', 'inert'],
+    });
+    return () => observer.disconnect();
+  }, [active, panelRef, recoverOnChange]);
 }
 
 /**

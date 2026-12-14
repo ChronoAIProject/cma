@@ -1,10 +1,11 @@
-import { useCallback, useContext, useState } from 'react';
+import { useCallback, useContext, useId, useRef, useState } from 'react';
 import { SandboxFundingContext } from '../data/sandboxStanding';
 import { SandboxFundingNotice } from './SandboxFundingNotice';
 import { FundingReturn } from './FundingReturn';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import type { UsageClient } from './client';
 import { Modal } from '../ui/Modal';
+import { focusTarget } from '../ui/focus';
 import { MetricsDashboard } from './metrics/MetricsDashboard';
 import { useMeasuredUsage } from '../data/usage';
 import { useUsageSelection } from '../state/usageSelection';
@@ -30,6 +31,9 @@ export function UsageDialog({
   readonly consumeBillingReturn?: () => void;
 }) {
   const funding = useContext(SandboxFundingContext);
+  const billingHeading = useRef<HTMLHeadingElement>(null);
+  const billingHeadingId = useId();
+  const billingVisible = open && funding?.enabled === true;
   const [returned, setReturned] = useState(false);
   if (!open && returned) setReturned(false);
   const consume = useCallback(() => {
@@ -39,7 +43,14 @@ export function UsageDialog({
   const measured = useMeasuredUsage(client?.readMeasuredUsage, open);
   const [selection, onSelection] = useUsageSelection(false, principal.principal);
   return (
-    <Modal keepMounted open={open} title="Your usage" onClose={onClose} placement="usage-dialog">
+    <Modal
+      keepMounted
+      open={open}
+      title="Your usage"
+      onClose={onClose}
+      placement="usage-dialog"
+      recoverFocusOnContentChange={billingVisible}
+    >
       {funding && (
         <FundingReturn
           requested={open && billingReturn && funding.enabled}
@@ -47,13 +58,17 @@ export function UsageDialog({
           recheck={funding.recheck}
         />
       )}
-      {open && (
-        <SandboxFundingNotice
-          usage
-          funding={funding}
-          returned={returned}
-          returning={billingReturn}
-        />
+      {billingVisible && (
+        <a
+          href={`#${billingHeadingId}`}
+          data-initial-focus="true"
+          onClick={(event) => {
+            event.preventDefault();
+            focusTarget(billingHeading.current);
+          }}
+        >
+          Billing managed by NyxID
+        </a>
       )}
       {client?.accountQuotas ? (
         <AccountLimits key={principal.cacheKey} api={client.accountQuotas} active={open} />
@@ -91,6 +106,19 @@ export function UsageDialog({
         <AsyncStatus as="p" live="polite">
           Usage reporting is unavailable. Try again when the service is connected.
         </AsyncStatus>
+      )}
+      {billingVisible && (
+        <section aria-labelledby={billingHeadingId}>
+          <h3 id={billingHeadingId} ref={billingHeading} tabIndex={-1}>
+            Billing
+          </h3>
+          <SandboxFundingNotice
+            usage
+            funding={funding}
+            returned={returned}
+            returning={billingReturn}
+          />
+        </section>
       )}
     </Modal>
   );
