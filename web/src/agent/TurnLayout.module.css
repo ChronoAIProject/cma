@@ -68,6 +68,11 @@
     padding: var(--space-1) var(--space-2);
   }
 
+  /* Keep the collapsed summary and its focus ring above the composer as it loads. */
+  .viewport > .activity:not(:has(.details)) {
+    min-block-size: min-content;
+  }
+
   .activity .turn > :has(> .phase) {
     column-gap: var(--space-1);
     line-height: 1.2;

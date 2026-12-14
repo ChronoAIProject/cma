@@ -1,6 +1,6 @@
 import { expect, test, type Locator } from '@playwright/test';
 import { LocalAgentV2 } from './agent-v2.fixture';
-import { homeSimplificationFixture } from './home-simplification.fixture';
+import { expectActivityFocusRing, homeSimplificationFixture } from './home-simplification.fixture';
 
 async function tabTo(control: Locator) {
   const keyboard = control.page().keyboard;
@@ -417,6 +417,7 @@ for (const theme of ['dark', 'light']) {
     test(`LOCAL active conversation activity ${theme} ${textSize} fits at 195x422`, async ({
       page,
       baseURL,
+      browserName,
     }) => {
       if (!baseURL) throw new Error('The active conversation fixture requires a preview URL');
       await page.setViewportSize({ width: 195, height: 422 });
@@ -429,8 +430,23 @@ for (const theme of ['dark', 'light']) {
         { theme, textSize },
       );
       const fixture = new LocalAgentV2();
+      let releaseLoading!: () => void;
+      const loadingResponses = new Promise<void>((resolve) => {
+        releaseLoading = resolve;
+      });
       try {
         await fixture.route(page, baseURL);
+        await page.route(
+          /\/api\/agent-manager\/v1\/agents\/agt_contract\/settings$|\/auth\/connections\/check$/,
+          async (route) => {
+            await loadingResponses;
+            await route.fallback();
+          },
+        );
+        // The touch target exercises the tighter loading layout at Larger text.
+        const cdp =
+          browserName === 'chromium' ? await page.context().newCDPSession(page) : undefined;
+        await cdp?.send('Emulation.setTouchEmulationEnabled', { enabled: true });
         addActiveConversation(fixture);
         await page.goto('/agents/agt_contract');
         const phase = page.getByText('Running a tool', { exact: true });
@@ -444,6 +460,13 @@ for (const theme of ['dark', 'light']) {
         );
         await expect(phase).toBeVisible();
         await page.evaluate(() => document.fonts.ready);
+        const loading = page.getByText('Loading Agent settings…', { exact: true });
+        await expect(loading).toBeVisible();
+        await tabTo(activity);
+        await expectActivityFocusRing(activity);
+        await cdp?.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+        releaseLoading();
+        await expect(loading).toBeHidden();
         await expect(phase).toBeInViewport({ ratio: 1 });
         await expect(timer).toHaveText(/\d+[ms]/);
         await expect(timer).toBeInViewport({ ratio: 1 });
@@ -455,21 +478,7 @@ for (const theme of ['dark', 'light']) {
           'Stop is unavailable because this turn has no bound response.',
         );
         await tabTo(activity);
-        await expect(activity).toBeFocused();
-        await expect(activity).not.toHaveCSS('box-shadow', 'none');
-        const ringFits = await activity.evaluate((element) => {
-          const bounds = element.getBoundingClientRect();
-          const clip = element.closest('.active-thinking')?.getBoundingClientRect();
-          const ring = 4; // Outer spread in the shared focus-ring token.
-          return (
-            clip !== undefined &&
-            bounds.top - ring >= clip.top &&
-            bounds.bottom + ring <= clip.bottom &&
-            bounds.left - ring >= clip.left &&
-            bounds.right + ring <= clip.right
-          );
-        });
-        expect(ringFits).toBe(true);
+        await expectActivityFocusRing(activity);
         await page.keyboard.press('Enter');
         await expect(activity).toHaveAttribute('aria-expanded', 'true');
         await page.keyboard.press('Enter');
@@ -477,6 +486,7 @@ for (const theme of ['dark', 'light']) {
         await expect(activity).toBeInViewport({ ratio: 1 });
         expect(fixture.writes).toEqual([]);
       } finally {
+        releaseLoading();
         await fixture.close(page);
       }
     });
