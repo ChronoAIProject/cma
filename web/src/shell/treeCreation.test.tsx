@@ -4,9 +4,8 @@ import type { ReactNode } from 'react';
 import type { AgentCreationCategory, AgentProvenance } from '@cma/client';
 import { CmaClientProvider } from '../api/context';
 import { unavailableClient } from '../api/client';
-import { navigationFixture, workspaceFixture } from '../test/hierarchy';
+import { expandTreeFixtures, navigationFixture, workspaceFixture } from '../test/hierarchy';
 import { Tree } from './Tree';
-import { expandTreeFixtures } from './Tree.test-support';
 import { useTreeCreation } from './treeCreation';
 import { TreeCreationScope } from './treeCreationScope';
 

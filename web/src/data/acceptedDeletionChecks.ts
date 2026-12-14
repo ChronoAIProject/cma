@@ -1,12 +1,12 @@
 import { QueryClientContext } from '@tanstack/react-query';
 import { useContext, useLayoutEffect } from 'react';
-import { ApiError, createRequestCancellation } from '@cma/client';
+import { ApiError } from '@cma/client';
 import type { CmaWebClient } from '../api/client';
 import { detailReadSource } from '../api/detailReads';
 import type { DeletionRequest } from '../deletion';
 import { restoreDeletions, sameDeletionRequest } from '../deletionRecovery';
 import { acceptedDeletionForTarget, targetId } from '../useDeletionNoticeReconciliation';
-import { waitForRetryDeadline, waitForRetryFocus } from './authorizedRetry';
+import { waitForRetryDeadline } from './authorizedRetry';
 import { subscribeToPageFocus } from './pageFocus';
 import { resourceScopeId } from './sourceIdentity';
 import { isTransientReadCancellation, useTransientRead } from './transientRead';
@@ -51,11 +51,11 @@ export function useAcceptedDeletionChecks(
       );
       return accepted && sameDeletionRequest(accepted, receipt);
     };
-    const operation = read(viewerId, async (signal) => {
+    let firstDeadline: number | undefined;
+    const check = async (signal: AbortSignal) => {
       const receipts = restoreDeletions(viewerId).filter(current);
       if (!receipts.length) return;
-      while (document.hidden) await waitForRetryFocus(signal);
-      const firstCheckAt = Date.now() + backoff[0]!;
+      const firstCheckAt = (firstDeadline ??= Date.now() + backoff[0]!);
       const queue = receipts.map((receipt) => ({
         receipt,
         retry: cache.build<ReceiptRetry>(queryClient, {
@@ -80,16 +80,12 @@ export function useAcceptedDeletionChecks(
             continue;
           }
           if (due > Date.now()) await waitForRetryDeadline(due - Date.now(), signal);
-          while (document.hidden) await waitForRetryFocus(signal);
           signal.throwIfAborted();
+          if (document.hidden) return;
           if (!current(receipt) || state.expiresAt < Date.now()) continue;
           if ((scope.state.data ?? 0) > Date.now() || retry.state.data !== previous) continue;
 
-          const foreground = createRequestCancellation();
-          const unsubscribe = subscribeToPageFocus(() => {
-            if (document.hidden) foreground.abort();
-          });
-          const options = { signal: AbortSignal.any([signal, foreground.signal]) };
+          const options = { signal };
           const attempts = state.attempts + 1;
           retry.setData({
             attempts,
@@ -105,27 +101,40 @@ export function useAcceptedDeletionChecks(
               await client.readWorkspace(action.workspaceId, options);
             else await client.readAgent(action.agentId, options);
           } catch (error) {
-            if (options.signal.aborted) break;
+            if (signal.aborted) return;
             if (error instanceof ApiError && [401, 403].includes(error.status)) {
               scope.setData(Infinity);
               return;
             }
             if (error instanceof ApiError && error.retryAfterMs)
               scope.setData(Date.now() + error.retryAfterMs);
-          } finally {
-            unsubscribe();
           }
         }
         if (!readAny) return;
       }
-    });
-    void operation.result.catch((error: unknown) => {
-      if (
-        !isTransientReadCancellation(error) &&
-        !(error instanceof DOMException && error.name === 'AbortError')
-      )
-        console.debug('Accepted deletion checks stopped.');
-    });
-    return operation.cancel;
+    };
+    let cancel: (() => void) | undefined;
+    const updateVisibility = () => {
+      if (document.hidden) {
+        cancel?.();
+        cancel = undefined;
+      } else if (!cancel && scope.state.data !== Infinity) {
+        const operation = read(viewerId, check);
+        cancel = operation.cancel;
+        void operation.result.catch((error: unknown) => {
+          if (
+            !isTransientReadCancellation(error) &&
+            !(error instanceof DOMException && error.name === 'AbortError')
+          )
+            console.debug('Accepted deletion checks stopped.');
+        });
+      }
+    };
+    const unsubscribe = subscribeToPageFocus(updateVisibility);
+    updateVisibility();
+    return () => {
+      unsubscribe();
+      cancel?.();
+    };
   }, [client, newest, queryClient, read, verifiedEpoch, viewerId]);
 }

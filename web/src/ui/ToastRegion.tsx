@@ -16,7 +16,7 @@ import { subscribeToPageFocus } from '../data/pageFocus';
 import { AsyncStatus } from './AsyncStatus';
 import { Button } from './Button';
 import { IconCheckOutline16, IconCloseOutline16, IconWarningOutline16 } from './icons';
-import { isFocusAvailable } from './plate';
+import { recoverFocus } from './plate';
 import styles from './ToastRegion.module.css';
 
 function ToastItem({ entry }: { readonly entry: ToastEntry }) {
@@ -57,11 +57,10 @@ function ToastItem({ entry }: { readonly entry: ToastEntry }) {
           document.activeElement?.isConnected
         )
           return;
-        if (trigger && isFocusAvailable(trigger)) trigger.focus();
-        else
-          document
-            .querySelector<HTMLElement>('main[tabindex="-1"], main h1[tabindex="-1"]')
-            ?.focus();
+        if (!recoverFocus(trigger))
+          recoverFocus(
+            document.querySelector<HTMLElement>('main[tabindex="-1"], main h1[tabindex="-1"]'),
+          );
       });
     };
   }, [entry.trigger]);
