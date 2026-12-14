@@ -1,11 +1,18 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithQueryClient } from '../test/query';
-import { expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { SandboxStanding } from '@cma/client';
 import { SandboxFundingContext, type SandboxFunding } from '../data/sandboxStanding';
 import { SandboxFundingNotice } from './SandboxFundingNotice';
 import { UsageDialog } from './UsageDialog';
+
+beforeEach(() => {
+  vi.stubEnv('VITE_CMA_NYXID_CHECKOUT_ORIGIN', 'https://identity.example');
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 const standing: SandboxStanding = {
   schema_version: 1,

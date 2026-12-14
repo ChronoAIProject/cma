@@ -3,27 +3,36 @@ import { billingReturnPath, classifyReturnTarget } from '../auth/returnTarget';
 import type { SandboxStanding } from '@cma/client';
 import type { SandboxFunding } from '../data/sandboxStanding';
 
-export function fundingCheckoutLink(value: string | undefined, origin = window.location.origin) {
-  if (!value || !URL.canParse(value)) return undefined;
-  const url = new URL(value);
-  const [returnTo, ...duplicates] = url.searchParams.getAll('return_to');
-  if (!returnTo || duplicates.length || !URL.canParse(returnTo)) return undefined;
-  const destination = new URL(returnTo);
-  const target = destination.pathname + destination.search;
+const checkoutPath = '/billing/top-up';
+
+export function fundingCheckoutLink(
+  value: string | undefined,
+  origin = window.location.origin,
+  trustedOrigin: string | undefined = import.meta.env.VITE_CMA_NYXID_CHECKOUT_ORIGIN,
+) {
+  if (!value || !trustedOrigin || !URL.canParse(value) || !URL.canParse(trustedOrigin)) return;
+  const trusted = new URL(trustedOrigin);
+  const candidate = new URL(value);
+  const returnTo = origin + billingReturnPath;
+  const fields = [...candidate.searchParams];
   if (
-    url.protocol !== 'https:' ||
-    url.username ||
-    url.password ||
+    trusted.protocol !== 'https:' ||
+    trustedOrigin.replace(/\/$/, '') !== trusted.origin ||
+    candidate.origin !== trusted.origin ||
+    candidate.protocol !== 'https:' ||
+    candidate.pathname !== checkoutPath ||
+    candidate.username ||
+    candidate.password ||
     value.includes('#') ||
-    destination.origin !== origin ||
-    destination.username ||
-    destination.password ||
-    returnTo.includes('#') ||
-    target !== billingReturnPath ||
-    classifyReturnTarget(target).kind !== 'restore'
+    fields.length !== 1 ||
+    fields[0]?.[0] !== 'return_to' ||
+    fields[0][1] !== returnTo ||
+    classifyReturnTarget(billingReturnPath).kind !== 'restore'
   )
-    return undefined;
-  return value;
+    return;
+  const checkout = new URL(checkoutPath, trusted);
+  checkout.searchParams.set('return_to', returnTo);
+  return checkout.href;
 }
 
 export function FundingReturn({
