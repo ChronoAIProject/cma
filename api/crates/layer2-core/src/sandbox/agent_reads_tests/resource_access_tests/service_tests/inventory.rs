@@ -143,7 +143,7 @@ async fn inventory_filters_before_pagination_and_deduplicates_overlapping_grants
 
 #[tokio::test]
 async fn organization_scope_requires_explicit_ownership_and_fresh_request_evidence() {
-    let (store, authority, access, _) = setup(Reply::Role(OrganizationRole::Member)).await;
+    let (store, authority, access, target) = setup(Reply::Role(OrganizationRole::Member)).await;
     insert_hierarchy(
         &store,
         "org-agent",
@@ -192,6 +192,31 @@ async fn organization_scope_requires_explicit_ownership_and_fresh_request_eviden
         .await
         .unwrap();
     assert_eq!(ids(&found), ["org-agent"]);
+    let share = access
+        .change_share(
+            &context("owner"),
+            Some("request-credential"),
+            create(&target, "mixed-inventory"),
+        )
+        .await
+        .unwrap()
+        .share;
+    let mixed = access
+        .organization_agent_inventory(
+            &context("recipient"),
+            Some("request-credential"),
+            &organization,
+            &query(),
+            &page(200, None),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ids(&mixed), ["agent", "org-agent"]);
+    assert_eq!(
+        mixed.items[0].decision.share_revisions,
+        [(share.id, share.revision)]
+    );
+    assert!(mixed.items[1].decision.share_revisions.is_empty());
     let mut stale = context("recipient");
     stale.memberships = org_admin().memberships;
     for reply in [Reply::Missing, Reply::Outage, Reply::Foreign] {
@@ -368,6 +393,10 @@ impl ResourceAccessStore for GatedInventory {
         targets: &[ResourceTarget],
     ) -> Result<Vec<ResourceAccessSnapshot>, ResourceAccessStoreError> {
         self.batch_reads.fetch_add(1, Ordering::SeqCst);
+        assert_eq!(
+            targets,
+            [selector("agent").target(), selector("z-lookahead").target()]
+        );
         self.store.resource_access_snapshots(targets).await
     }
 }

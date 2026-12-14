@@ -42,6 +42,14 @@ impl ResourceAccessSnapshot {
         &self,
         organization: &SubjectId,
     ) -> Result<&Agent, ResourceAccessStoreError> {
+        self.organization_agent_scope(organization)
+            .map(|(agent, _)| agent)
+    }
+
+    fn organization_agent_scope(
+        &self,
+        organization: &SubjectId,
+    ) -> Result<(&Agent, ResourceScope), ResourceAccessStoreError> {
         let agent = self
             .lineage
             .agent
@@ -61,7 +69,7 @@ impl ResourceAccessSnapshot {
         {
             return Err(ResourceAccessStoreError::Corrupt);
         }
-        Ok(agent)
+        Ok((agent, scope))
     }
 }
 
@@ -133,8 +141,9 @@ impl ResourceAccessService {
         }
         let mut previous = page.cursor.clone();
         let mut authorized = Vec::with_capacity(snapshots.len());
+        let mut targets = Vec::with_capacity(snapshots.len());
         for snapshot in snapshots {
-            let agent = snapshot.organization_agent(organization)?;
+            let (agent, scope) = snapshot.organization_agent_scope(organization)?;
             if !query.matches(agent)
                 || previous
                     .as_deref()
@@ -143,9 +152,9 @@ impl ResourceAccessService {
                 return Err(ResourceAccessStoreError::Corrupt.into());
             }
             previous = Some(agent.id.to_string());
-            let scope = snapshot.scope(&ResourceTarget::Agent {
+            targets.push(ResourceTarget::Agent {
                 agent_id: agent.id.clone(),
-            })?;
+            });
             let decision = AccessDecision::evaluate(
                 &current,
                 &scope,
@@ -164,15 +173,6 @@ impl ResourceAccessService {
         // Validate the hidden lookahead as well: the presence of `next` must not
         // disclose an Agent whose grant has just disappeared.
         tokio::time::timeout(Duration::from_secs(15), async {
-            let targets: Vec<_> = authorized
-                .iter()
-                .map(|value| {
-                    let agent = value.snapshot.organization_agent(organization)?;
-                    Ok(ResourceTarget::Agent {
-                        agent_id: agent.id.clone(),
-                    })
-                })
-                .collect::<Result<_, ResourceAccessError>>()?;
             let current = match self.organization_agent_fences(&authorized).await? {
                 Some(current) => current,
                 None => self.store.resource_access_snapshots(&targets).await?,
