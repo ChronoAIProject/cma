@@ -271,14 +271,22 @@ pub(super) async fn protected_completion() {
             install_commands: Vec::new(),
         },
     );
+    let revisions = store.read_pinned_agent_revisions(&profile).await.unwrap();
     let make_receipt = |bootstrap: BootstrapRuntimeResponse| {
-        ColdCreateReceipt::for_publication_fixture(
+        let mut receipt = ColdCreateReceipt::for_publication_fixture(
             parent.clone(),
             credential.clone(),
             bootstrap,
             workspace_id.clone(),
             profile.clone(),
-        )
+        );
+        receipt.pinned_agents = Some(crate::sandbox::worker::native_create::PinnedAgents {
+            capabilities: layer2_core::RuntimeCapabilities::new([
+                layer2_core::RuntimeCapability::Conversation,
+            ]),
+            revisions: revisions.clone(),
+        });
+        receipt
     };
     let mut expected = parent.clone();
     expected.credential.current = Some(credential.clone());
@@ -288,6 +296,11 @@ pub(super) async fn protected_completion() {
     expected
         .transition(SandboxStatus::Active, completed_at.clone(), None)
         .unwrap();
+    // Each bootstrap slot admits an Agent in the same publication transaction.
+    for _ in &revisions {
+        expected.revision += 1;
+        expected.last_activity_at.clone_from(&completed_at);
+    }
     let prefix = store.sandbox_events(&parent.id, 0, 10).await.unwrap();
     assert_eq!(prefix.len(), 1);
     assert_eq!(prefix[0].kind, SandboxEventKind::Created);
@@ -358,7 +371,7 @@ pub(super) async fn protected_completion() {
     );
     let events = independent.sandbox_events(&parent.id, 0, 10).await.unwrap();
     assert_eq!(&events[..prefix.len()], prefix.as_slice());
-    assert_eq!(events.len(), prefix.len() + 3);
+    assert_eq!(events.len(), prefix.len() + 3 + 2 * revisions.len());
     assert_eq!(
         events[1].kind,
         SandboxEventKind::WorkspaceCreated {
@@ -379,6 +392,21 @@ pub(super) async fn protected_completion() {
             to: SandboxStatus::Active
         }
     );
+    for pair in events[4..].chunks_exact(2) {
+        let SandboxEventKind::WorktreeCreated {
+            workspace_id: workspace,
+            worktree_id,
+        } = &pair[0].kind
+        else {
+            panic!("expected the pinned Agent's Worktree");
+        };
+        assert_eq!(workspace, &workspace_id);
+        assert!(matches!(
+            &pair[1].kind,
+            SandboxEventKind::AgentCreated { workspace_id: parent, worktree_id: tree, .. }
+                if parent == workspace && tree == worktree_id
+        ));
+    }
     let mut changed = bootstrap;
     changed.receipt.default_workspace.resolved_commit = "c".repeat(40);
     assert_eq!(

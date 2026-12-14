@@ -195,6 +195,7 @@ impl AgentCommandExecution for Execution {
             .execute_claimed_command(&self.caller, command)
             .await
             .expect("run the actual claimed Agent operation");
+        confirm_runtime_interrupt(&self.store, command).await;
         CommandAttempt::Finished
     }
 }
