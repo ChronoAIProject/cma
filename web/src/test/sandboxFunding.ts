@@ -29,7 +29,7 @@ export function fundingRefusal(status: 402 | 503 = 402) {
   );
 }
 
-const subjectScope = {};
+const subjectScope = { scopeId: 'owner-a' };
 
 export function fundingState(kind: 'off' | 'eligible' | 'restricted'): SandboxFunding {
   return {

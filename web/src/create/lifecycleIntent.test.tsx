@@ -274,6 +274,8 @@ it('retains an unreadable title mode without issuing a request', () => {
 it.each(['connections', 'repository', 'reload'] as const)(
   'holds an unadmitted %s continuation during a new funding restriction',
   async (entry) => {
+    const connection = connectionWait.connection;
+    if (!connection) throw new Error('Expected a connection requirement');
     let funding = fundingState('eligible');
     const wrapper = ({ children }: PropsWithChildren) => (
       <SandboxFundingContext value={funding}>{children}</SandboxFundingContext>
@@ -281,12 +283,10 @@ it.each(['connections', 'repository', 'reload'] as const)(
     const create = vi
       .fn()
       .mockRejectedValueOnce(
-        new AgentLifecycleCreateError(
-          'Connection required',
-          409,
-          'connection_required',
-          connectionWait.connection,
-        ),
+        new AgentLifecycleCreateError('Connection required', 409, 'connection_required', {
+          ...connection,
+          code: 'connection_required',
+        }),
       )
       .mockResolvedValue({ id: 'held-operation' });
     const client = agentClient({ createAgentLifecycle: create });

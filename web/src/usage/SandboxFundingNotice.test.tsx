@@ -34,7 +34,7 @@ const standing: SandboxStanding = {
 
 const funding: SandboxFunding = {
   standing,
-  scope: {},
+  scope: { scopeId: 'local-owner' },
   previous: standing,
   enabled: true,
   hasCurrentLease: true,
