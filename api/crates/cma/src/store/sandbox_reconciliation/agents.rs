@@ -92,8 +92,7 @@ pub(super) fn native_revive_lease<'a>(
     })
 }
 
-/// Match retained Revive admission's initial child fence and retain any
-/// already allocated child authority in the publication and its readback.
+/// Bind each parked child to this Revive at its own lifecycle fence.
 pub(super) fn prepare_revive_children(
     mutation: &mut SandboxRuntimeLossMutation,
     evidence: &[(Agent, u64)],
@@ -125,31 +124,49 @@ pub(super) fn prepare_revive_children(
             .iter()
             .find(|(agent, _)| agent.id == change.agent.id)
             .ok_or_else(conflict)?;
-        if current.operation_fence() == 0 {
-            change.agent.hydrate_operation_lease(Some(initial.clone()));
-        } else {
-            change
-                .agent
-                .hydrate_operation_lease(current.operation_lease().cloned());
-        }
+        let child = revive_child_lease(current, &initial)?;
+        change.agent.hydrate_operation_lease(Some(child));
     }
     Ok(())
 }
 
-fn stage_initial_revive_child(
+fn revive_child_lease(
+    current: &Agent,
+    initial: &ActiveOpLease,
+) -> Result<ActiveOpLease, ApplyError> {
+    let conflict = || ApplyError::Domain(SandboxStoreError::Conflict);
+    if let Some(live) = current.operation_lease() {
+        if live.op_kind != initial.op_kind
+            || live.op_id != initial.op_id
+            || live.phase != initial.phase
+        {
+            return Err(conflict());
+        }
+        return Ok(live.clone());
+    }
+    let mut child = initial.clone();
+    child.op_fence = current
+        .operation_fence()
+        .checked_add(1)
+        .filter(|fence| i64::try_from(*fence).is_ok())
+        .ok_or_else(conflict)?;
+    Ok(child)
+}
+
+fn stage_revive_child(
     current: &Agent,
     next: &Agent,
     filter: &mut Document,
     fields: &mut Document,
 ) -> Result<(), ApplyError> {
-    if current.operation_fence() == 0 && next.status == AgentStatus::Paused {
+    if current.operation_lease().is_none() && next.status == AgentStatus::Paused {
         if let Some(lease) = next
             .operation_lease()
             .filter(|lease| lease.op_kind == MajorOpKind::ReviveSandbox)
         {
             *filter = cma_am_mongo_primitives::guarded::lifecycle_admission_filter(
                 current.id.as_str(),
-                None,
+                (current.operation_fence() != 0).then_some(current.operation_fence()),
                 current.status.as_str(),
                 std::mem::take(filter),
             )?;
@@ -300,7 +317,7 @@ pub(super) async fn publish_agents(
 
                 let mut fields =
                     agent_replacement_fields(&next_agent).map_err(ApplyError::Domain)?;
-                stage_initial_revive_child(&current, &next_agent, &mut filter, &mut fields)?;
+                stage_revive_child(&current, &next_agent, &mut filter, &mut fields)?;
                 if let Some(receipt) =
                     settle_retired_stop(&current, &next_agent, &mut filter, &mut fields)?
                 {
@@ -494,4 +511,33 @@ async fn bounded_source(
         Ok(result)
     })
     .await
+}
+
+#[cfg(test)]
+#[test]
+fn loss_revive_advances_a_settled_child_and_replays_only_its_live_operation() {
+    use crate::store::sandbox_maintenance::mongo_integration_tests::{active_sandbox, ready_agent};
+
+    let parent = active_sandbox("sbx_loss");
+    let mut child = ready_agent(&parent, "agt_loss");
+    child.hydrate_operation_fence(7);
+    let initial = ActiveOpLease::successor(
+        None,
+        "revive-home".into(),
+        MajorOpKind::ReviveSandbox,
+        "member".into(),
+        1000,
+    )
+    .unwrap();
+    let next = revive_child_lease(&child, &initial).unwrap();
+    assert_eq!(next.op_fence, 8);
+    child.hydrate_operation_lease(Some(next.clone()));
+    assert_eq!(revive_child_lease(&child, &initial).unwrap(), next);
+    let mut different = initial.clone();
+    different.op_id = "other-revive".into();
+    assert!(matches!(
+        revive_child_lease(&child, &different),
+        Err(ApplyError::Domain(SandboxStoreError::Conflict))
+    ));
+    assert_eq!(child.operation_lease(), Some(&next));
 }

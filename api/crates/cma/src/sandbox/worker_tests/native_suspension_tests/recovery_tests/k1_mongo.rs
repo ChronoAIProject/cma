@@ -56,6 +56,60 @@ async fn admit_observed_loss(store: &MongoSandboxStore, sandbox: &Sandbox) {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn native_process_loss_after_settled_revive_reopens_the_original_agent() {
+    let (mut fixture, active) = active_native().await;
+    let agent = fixture.prepare_agent(&active, SystemTime::now(), 1).await;
+    let active = fixture.stored(&active.id).await;
+    let paused = fixture.pause(&active).await;
+    fixture
+        .store
+        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
+            paused.id,
+            paused.owner,
+            layer2_core::now_rfc3339(),
+            SandboxReviveCause::ExplicitRequest,
+        ))
+        .await
+        .unwrap();
+    let before = fixture
+        .drive(&active.id, SandboxStatus::Active, &runtime_image())
+        .await;
+    let prior = fixture.store.get_agent(&agent.id).await.unwrap().unwrap();
+    assert_eq!(prior.status, AgentStatus::Ready);
+    assert!(prior.operation_lease().is_none());
+    assert!(prior.operation_fence() > 0);
+
+    fixture.backend().lose_process().await;
+    let recovering = observe_loss(&fixture, &before).await;
+    let parked = fixture.store.get_agent(&agent.id).await.unwrap().unwrap();
+    let lease = parked
+        .operation_lease()
+        .expect("a settled child needs authority for this Revive");
+    assert_eq!(parked.status, AgentStatus::Paused);
+    assert_eq!(lease.op_id, recovering.in_flight_operation().unwrap().op_id);
+    assert_eq!(lease.op_fence, prior.operation_fence() + 1);
+
+    let after = fixture
+        .drive(&before.id, SandboxStatus::Active, &runtime_image())
+        .await;
+    let restored = fixture.store.get_agent(&agent.id).await.unwrap().unwrap();
+    assert_ne!(
+        after.runtime.as_ref().unwrap().boot_id,
+        before.runtime.as_ref().unwrap().boot_id
+    );
+    assert_eq!(after.lifecycle.home, before.lifecycle.home);
+    assert_eq!(restored.status, AgentStatus::Ready);
+    assert_eq!(
+        restored.conversation.conversation_id,
+        prior.conversation.conversation_id
+    );
+    assert_eq!(restored.operation_fence(), lease.op_fence);
+    assert!(restored.operation_lease().is_none());
+    fixture.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn older_recovery_without_retained_binding_fails_without_reclaiming_original_home() {
     use crate::sandbox::worker::fenced_timeout::PhaseBError;
     use layer2_core::sandbox::store::SandboxWorkerStore;
