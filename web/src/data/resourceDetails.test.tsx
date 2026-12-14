@@ -4,9 +4,18 @@ import {
   type AgentChannelUsageHistory,
   type EffectiveAccess,
 } from '@cma/client';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
+import type { PropsWithChildren } from 'react';
 import { expect, it, vi } from 'vitest';
-import { authorizedArtifacts, useAgentArtifacts, useChannelHistory } from './resourceDetails';
+import { createQueryClient } from './queryClient';
+import { useEffectiveResourceAccess } from './resourceAccess';
+import {
+  authorizedArtifacts,
+  useAgentArtifacts,
+  useArtifactAccess,
+  useChannelHistory,
+} from './resourceDetails';
 
 const agentId = 'agt_fixture';
 const allowed: EffectiveAccess = {
@@ -23,6 +32,32 @@ function fixture() {
   const listArtifacts = vi.spyOn(sdk.agents, 'listArtifacts').mockResolvedValue({ items: [] });
   return { sdk, effective, channelUsageHistory, listArtifacts };
 }
+
+it('keeps artifact access independent of a detail refusal and withdraws it on its own denial', async () => {
+  const { sdk, effective } = fixture();
+  const client = createQueryClient();
+  const { result } = renderHook(
+    () => ({
+      details: useEffectiveResourceAccess(sdk, 'agent', agentId),
+      artifacts: useArtifactAccess(sdk, agentId),
+    }),
+    {
+      wrapper: ({ children }: PropsWithChildren) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    },
+  );
+  await waitFor(() => {
+    expect(result.current.details.state).toMatchObject({ status: 'error', httpStatus: 403 });
+    expect(result.current.artifacts.state).toMatchObject({ status: 'ready', value: allowed });
+  });
+  effective.mockRejectedValue(new ApiError(404, 'Artifact access removed'));
+  act(() => result.current.artifacts.reload());
+  await waitFor(() => {
+    expect(result.current.artifacts.state).toMatchObject({ status: 'error', httpStatus: 404 });
+    expect(result.current.details.state).toMatchObject({ status: 'error', httpStatus: 403 });
+  });
+});
 
 it('rejects an expired proof before dispatching an Agent artifact read', async () => {
   const { sdk, effective, listArtifacts } = fixture();

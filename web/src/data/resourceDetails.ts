@@ -42,6 +42,17 @@ export async function authorizedArtifacts<Value>(
   return { value, revalidateAt: new Date(finalDeadline).toISOString() };
 }
 
+export function useArtifactAccess(client: ResourceViewsClient, id: string) {
+  return useResourceQuery(client, {
+    // Artifact permissions do not authorize publishing the Agent's detail or hierarchy rows.
+    key: ['artifact-access', id],
+    read: async (signal) => {
+      const value = await client.resourceAccess.effective('agent', id, { signal });
+      return { value, revalidateAt: value.revalidate_at };
+    },
+  });
+}
+
 export function useChannelHistory(
   client: ResourceViewsClient,
   id: string,
