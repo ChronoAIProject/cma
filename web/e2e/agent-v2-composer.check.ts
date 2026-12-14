@@ -44,9 +44,12 @@ for (const theme of ['light', 'dark']) {
         await expect(field).toHaveAttribute('placeholder', /follow-up.*queued/);
         await field.focus();
         await page.getByRole('button', { name: 'Steering mode: Queue' }).click();
+        const modes = page.getByRole('menu', { name: 'Steering mode' });
+        await expect(modes).toBeInViewport({ ratio: 1 });
         await page.getByRole('menuitemradio', { name: /Interrupt/ }).click();
         await expect(field).toHaveAttribute('placeholder', 'Interrupt with a new message');
         await page.getByRole('button', { name: 'Steering mode: Interrupt' }).click();
+        await expect(modes).toBeInViewport({ ratio: 1 });
         await page.getByRole('menuitemradio', { name: /Queue/ }).click();
         await expect(field).toHaveAttribute('placeholder', /follow-up.*queued/);
         await page.screenshot({
