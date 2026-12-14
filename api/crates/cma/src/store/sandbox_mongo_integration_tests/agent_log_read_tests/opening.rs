@@ -18,7 +18,7 @@ fn first(limit: u16) -> AgentTranscriptPageRequest {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn legacy_usage_keeps_the_same_summary_and_selected_rows_after_a_title_revision() {
+async fn legacy_usage_keeps_the_same_summary_and_selected_rows_after_a_metadata_revision() {
     let fixture = Fixture::new(4, 1, true).await;
     let store = &fixture.store;
     let agent = &fixture.agent;
@@ -28,15 +28,10 @@ async fn legacy_usage_keeps_the_same_summary_and_selected_rows_after_a_title_rev
         .unwrap()
         .unwrap();
     let rows = store.agent_log_usage(agent).await.unwrap().unwrap();
-    store
-        .agents
-        .update_one(
-            doc! {"_id": agent.id.as_str()},
-            doc! {"$inc": {"revision": 1_i64, "record.revision": 1_i64},
-            "$set": {"record.title": "Updated title"}},
-        )
-        .await
-        .unwrap();
+    let mut updated = agent.clone();
+    updated.revision += 1;
+    updated.updated_at = "2026-11-15T12:00:00Z".into();
+    store.save_agent(agent.revision, updated).await.unwrap();
     assert_eq!(
         store.agent_log_usage_projection(agent).await.unwrap(),
         Some(summary)
