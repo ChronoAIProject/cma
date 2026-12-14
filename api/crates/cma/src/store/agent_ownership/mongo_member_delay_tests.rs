@@ -49,17 +49,40 @@ async fn fault_one(manager: &Manager, command: &str, mut effect: Document) -> i6
         .unwrap()
 }
 
-async fn observe_decision(manager: &Manager, old_until: Instant) -> (bool, usize, Instant) {
+async fn observe_decision(
+    manager: &Manager,
+    old_until: Instant,
+    retry_read_ms: Option<i32>,
+) -> (bool, usize, Instant) {
     let mut retries = 0;
+    let mut retry_fault = None;
     loop {
         match manager.coordinator.maintain_step().await {
             Ok(MaintenanceStep::Confirmed { .. }) => {
+                if let Some(count) = retry_fault {
+                    manager.store.client.database("admin").run_command(doc! {
+                        "waitForFailPoint": "failCommand", "timesEntered": count, "maxTimeMS": 500
+                    }).await.unwrap();
+                }
                 assert!(manager.coordinator.is_ready());
                 assert!(confirmed_until(manager) > Instant::now());
                 return (true, retries, Instant::now());
             }
             Ok(MaintenanceStep::RetryAt(next)) => {
                 assert_eq!(confirmed_until(manager), old_until);
+                if retries == 0 {
+                    if let Some(ms) = retry_read_ms {
+                        retry_fault = Some(
+                            fault_one(
+                                manager,
+                                "find",
+                                doc! {"blockConnection": true, "blockTimeMS": ms},
+                            )
+                            .await
+                                + 1,
+                        );
+                    }
+                }
                 retries += 1;
                 tokio::time::sleep_until(next).await;
             }
@@ -103,7 +126,12 @@ async fn peer_ticks(manager: &Manager, mut stop: tokio::sync::watch::Receiver<bo
     }
 }
 
-async fn delayed_case(phase: Delay, delay_ms: u64, retry_headroom_ms: Option<u64>) {
+async fn delayed_case(
+    phase: Delay,
+    delay_ms: u64,
+    retry_headroom_ms: Option<u64>,
+    retry_read_ms: Option<i32>,
+) {
     let managers = managers(6).await;
     let target = &managers[0];
     let baseline = join_all(managers.iter().map(Manager::confirm_maintenance)).await;
@@ -179,7 +207,10 @@ async fn delayed_case(phase: Delay, delay_ms: u64, retry_headroom_ms: Option<u64
                 let (decision, ()) = tokio::join!(
                     async {
                         let started = lock_acquired.await.unwrap();
-                        (started, observe_decision(target, old_until).await)
+                        (
+                            started,
+                            observe_decision(target, old_until, retry_read_ms).await,
+                        )
                     },
                     hold_lock
                 );
@@ -193,7 +224,7 @@ async fn delayed_case(phase: Delay, delay_ms: u64, retry_headroom_ms: Option<u64
                 )
                 .await;
                 let started = Instant::now();
-                let outcome = observe_decision(target, old_until).await;
+                let outcome = observe_decision(target, old_until, retry_read_ms).await;
                 target.store.client.database("admin").run_command(doc! {
                     "waitForFailPoint": "failCommand", "timesEntered": prior + 1, "maxTimeMS": 1_000
                 }).await.unwrap();
@@ -211,8 +242,12 @@ async fn delayed_case(phase: Delay, delay_ms: u64, retry_headroom_ms: Option<u64
         .count();
     let expiry_change = read_expiry().await - baseline_expiry;
     let headroom = old_until.saturating_duration_since(started).as_millis();
-    eprintln!("phase={phase:?} delay_ms={delay_ms} retry_window_ms={retry_headroom_ms:?} headroom_ms={headroom} decision_ms={} confirmed={confirmed} retries={retries} db_expiry_delta_ms={expiry_change} current_owners={current_owners} peer_ticks={peers:?}", (decided - started).as_millis());
+    eprintln!("phase={phase:?} delay_ms={delay_ms} retry_read_ms={retry_read_ms:?} retry_window_ms={retry_headroom_ms:?} headroom_ms={headroom} decision_ms={} confirmed={confirmed} retries={retries} db_expiry_delta_ms={expiry_change} current_owners={current_owners} peer_ticks={peers:?}", (decided - started).as_millis());
     assert!(peers.iter().all(|count| *count > 0));
+    if retry_read_ms.is_some() && retry_headroom_ms.is_none() {
+        assert!(retries >= 1 && confirmed);
+        assert_eq!(current_owners, 6);
+    }
     if delay_ms <= 160 {
         assert_eq!(current_owners, target.agents.len());
     }
@@ -249,12 +284,12 @@ async fn matrix(phase: Delay) {
         std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI")
             .expect("use the same disposable failpoint replica")
     );
-    for delay in [80, 160, 1300, 3000] {
-        delayed_case(phase, delay, None).await;
+    for delay in [80, 160, 1050, 1300, 3000] {
+        delayed_case(phase, delay, None, None).await;
     }
     for headroom in [1000, 1190] {
-        for delay in [160, 1300] {
-            delayed_case(phase, delay, Some(headroom)).await;
+        for delay in [160, 1050, 1300] {
+            delayed_case(phase, delay, Some(headroom), None).await;
         }
     }
 }
@@ -269,4 +304,14 @@ async fn scoped_member_write_delay_under_four_member_maintenance() {
 #[ignore = "requires disposable failpoint-enabled Mongo replica set"]
 async fn scoped_majority_read_delay_under_four_member_maintenance() {
     matrix(Delay::MajorityRead).await;
+}
+
+#[tokio::test]
+#[ignore = "requires disposable failpoint-enabled Mongo replica set"]
+async fn stalled_majority_read_retries_with_one_typical_read() {
+    assert_eq!(
+        std::env::var("CHRONO_TEST_MONGODB_URI").unwrap(),
+        std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap()
+    );
+    delayed_case(Delay::MajorityRead, 1050, None, Some(160)).await;
 }
