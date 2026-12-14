@@ -24,9 +24,7 @@ use layer2_core::binding_diagnostics::{
 };
 use layer2_core::{
     agent_ownership::WorkScope,
-    sandbox::{
-        lifecycle::ActiveOpLease, RuntimeBinding, SandboxHome, SandboxStatus, SandboxStoreError,
-    },
+    sandbox::{lifecycle::ActiveOpLease, RuntimeBinding, SandboxHome, SandboxStoreError},
     sandbox_shard_id,
 };
 use layer3_adapter::RuntimeStatus;
@@ -310,13 +308,13 @@ impl BindingObservation<'_> {
                 FenceCheck::Superseded => return Ok(Publication::Superseded),
             }
         }
-        let Some(runtime) = sandbox
+        if sandbox
             .runtime
             .as_ref()
-            .filter(|runtime| runtime.provision_generation == Some(self.generation))
-        else {
+            .is_none_or(|runtime| runtime.provision_generation != Some(self.generation))
+        {
             return Ok(Publication::Superseded);
-        };
+        }
         let row = sandboxes
             .find_one(self.row_filter(sandbox)?)
             .projection(binding_projection())
@@ -327,28 +325,10 @@ impl BindingObservation<'_> {
             return Ok(Publication::Superseded);
         }
 
-        if matches!(
-            sandbox.status,
-            SandboxStatus::Active | SandboxStatus::Pausing
-        ) && (!self.status.installation_ready || !self.status.credential_ready)
-        {
-            return Ok(Publication::Superseded);
-        }
-        if !sandbox
-            .runtime_process_matches(self.status)
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?
-        {
-            return Ok(Publication::Superseded);
-        }
         let mut next = sandbox.clone();
-        next.record_runtime_boot(
-            runtime,
-            self.status,
-            layer2_core::rfc3339_at(self.observed_at),
-        )
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        if next == *sandbox {
-            return Ok(Publication::AlreadyObserved);
+        let outcome = self.apply_status(&mut next)?;
+        if outcome != Publication::Published {
+            return Ok(outcome);
         }
         let revision = signed(next.revision, "sandbox revision")?;
         // The transaction writes the same row it read. A concurrent mutation

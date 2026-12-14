@@ -132,7 +132,6 @@ pub(super) fn lifecycle_config(
         renewable_work: config.agent_manager_replicas.is_some(),
         workspace_prepare_observations: config.features.workspace_prepare_observations,
         ownership,
-        runtime_loss_bounded_proof_enabled: config.features.runtime_loss_bounded_proof_enabled,
         parent_not_ready_pacing_enabled: config.features.parent_not_ready_pacing_enabled,
         inspection_refusal: config.runtime.inspection_refusal.clone(),
         startup_sibling_hold_enabled: config.features.startup_sibling_hold_enabled,
@@ -167,7 +166,6 @@ pub(super) fn lifecycle_config(
             .is_some_and(|replicas| replicas.defer_foreign_reconciliation),
         sandbox_reconciliation_reserved_lane: config.features.sandbox_reconciliation_reserved_lane,
         runtime_policy: config.runtime_policy(),
-        startup_native_home_hold_enabled: config.features.startup_native_home_hold_enabled,
         home_policy: config
             .runtime
             .home_policy

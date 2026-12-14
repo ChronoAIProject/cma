@@ -33,7 +33,13 @@ impl SandboxLifecycleMetadata {
         }
         Ok(Some(Box::new(SandboxHomeRecovery {
             home_identity: attachment.identity().map_err(|_| invalid())?,
-            source_generation: self.runtime_generation_high_water,
+            // An unlaunched Revive can reserve a generation without replacing
+            // the stopped provider member that still owns the home.
+            source_generation: self
+                .suspended_runtime
+                .as_ref()
+                .and_then(|binding| binding.provision_generation)
+                .unwrap_or(self.runtime_generation_high_water),
             resume_pause: None,
         })))
     }

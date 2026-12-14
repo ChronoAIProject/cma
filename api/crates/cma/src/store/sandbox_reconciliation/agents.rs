@@ -37,9 +37,6 @@ pub(in crate::store) async fn settle_reopen_agents<'session>(
     use crate::store::agent_capacity_recovery::source::capture_segmented_scoped;
     use crate::store::agent_log_integrity::TransactionLogError;
     let error = |error| match error {
-        ApplyError::EventSequenceConflict => {
-            TransactionLogError::Domain(SandboxStoreError::SequenceConflict)
-        }
         ApplyError::Domain(error) => TransactionLogError::Domain(error),
         ApplyError::Driver(error) => TransactionLogError::Driver(error),
     };

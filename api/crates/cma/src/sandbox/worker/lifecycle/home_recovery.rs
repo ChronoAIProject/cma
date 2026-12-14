@@ -34,6 +34,9 @@ pub(super) fn revive_receiver_identity(
     Ok(identity)
 }
 
+#[path = "revive_predecessor.rs"]
+mod predecessor;
+
 impl SandboxWorker {
     /// Reconfirm the exact replacement boot immediately before sending the
     /// already durably admitted batch.
@@ -61,62 +64,6 @@ impl SandboxWorker {
         })?
         .ok_or(RetainedEffectError::CustodyLost)?
         .map_err(RetainedEffectError::from)
-    }
-
-    /// Qualify the stopped native predecessor before any Op 7 launch exists.
-    /// Receiver-bound effects require their own fresh boot authority.
-    pub(in crate::sandbox) async fn prove_stopped_without_revive_launch(
-        &self,
-        store: &crate::store::MongoSandboxStore,
-        ctx: &OperationContext,
-    ) -> Result<Option<layer3_adapter::RetainedStartupPolicyPredecessor>, PhaseBError> {
-        let store_error = |error| match error {
-            SandboxStoreError::Conflict | SandboxStoreError::NotFound => PhaseBError::CustodyLost,
-            SandboxStoreError::RetainedRuntimeUnverified => PhaseBError::RetainedRuntimeUnverified,
-            SandboxStoreError::Unavailable(_) => {
-                PhaseBError::RetryAfter(std::time::Duration::from_secs(1))
-            }
-            _ => PhaseBError::Fatal,
-        };
-        let Some(admission) = store
-            .read_revive_unlaunched_source(ctx)
-            .await
-            .map_err(store_error)?
-        else {
-            return Ok(None);
-        };
-        let binding = admission
-            .retained_runtime_binding()
-            .ok_or(PhaseBError::CustodyLost)?;
-        let source = retained_runtime_request(&admission, binding, &self.config.deployment_id)
-            .map_err(super::support::retained_phase_b_error)?;
-        let Some(policy) = self.dependencies.adapter.retained_startup_policy() else {
-            return Ok(None);
-        };
-        let Some(home) = source.spec.home_volume.as_ref() else {
-            return Ok(None);
-        };
-        let Some(native) = home.receipt.native_authority.as_ref() else {
-            return Ok(None);
-        };
-        let Ok(observed) = policy.inspect_retained_startup_policy(&source).await else {
-            return Ok(None);
-        };
-        if observed.uid != native.sandbox_uid
-            || home.identity().ok().as_ref() != Some(&observed.home_identity)
-            || observed.generation != source.generation
-            || source.expected_image.as_ref() != Some(&observed.image)
-            || observed.resource_version.is_empty()
-            || store
-                .read_revive_unlaunched_source(ctx)
-                .await
-                .map_err(store_error)?
-                .as_ref()
-                != Some(&admission)
-        {
-            return Ok(None);
-        }
-        Ok(Some(observed))
     }
 
     /// The dispatcher supplies the image and generation from the fenced

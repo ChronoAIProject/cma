@@ -65,7 +65,6 @@ pub(crate) struct SandboxLifecycleConfig {
     pub renewable_work: bool,
     pub workspace_prepare_observations: bool,
     pub ownership: Option<Arc<layer2_core::agent_ownership::OwnershipCoordinator>>,
-    pub runtime_loss_bounded_proof_enabled: bool,
     pub parent_not_ready_pacing_enabled: bool,
     pub inspection_refusal: Option<crate::config::InspectionRefusalControl>,
     pub startup_sibling_hold_enabled: bool,
@@ -92,7 +91,6 @@ pub(crate) struct SandboxLifecycleConfig {
     pub defer_foreign_reconciliation: bool,
     pub sandbox_reconciliation_reserved_lane: bool,
     pub runtime_policy: Arc<cma_runtime_policy::SnapshotCell>,
-    pub startup_native_home_hold_enabled: bool,
     pub home_policy: Option<layer3_adapter::HomeVolumePolicy>,
     pub execution: layer2_core::sandbox::ProvisioningExecution,
     pub holder: String,
@@ -208,8 +206,6 @@ impl SandboxLifecycleComposition {
         ))
         .with_background_resumption(config.sandbox_reconciliation_reserved_lane)
         .with_runtime_policy(config.runtime_policy)
-        .with_startup_native_home_hold(config.startup_native_home_hold_enabled)
-        .with_runtime_loss_bounded_proof(config.runtime_loss_bounded_proof_enabled)
         .with_profile_agents(Arc::clone(&dependencies.agents))
         .with_platform_spend(dependencies.store.clone());
         let reconciliation = if config.sandbox_reconciliation_reserved_lane {

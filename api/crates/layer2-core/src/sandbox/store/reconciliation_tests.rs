@@ -163,6 +163,7 @@ fn loss_request(value: &Sandbox) -> SandboxRuntimeLossRequest {
     SandboxRuntimeLossRequest {
         sandbox_id: value.id.clone(),
         expected_revision: value.revision,
+        expected_lease: value.operation_lease().cloned(),
         expected_runtime: value.runtime.clone(),
         native_retirement_finality: false,
         retain_runtime: false,
@@ -175,6 +176,22 @@ use crate::sandbox::store::{
     apply_sandbox_runtime_loss, precheck_runtime_loss_agents, precheck_sandbox_runtime_loss,
     SandboxRuntimeLossApplication,
 };
+
+#[test]
+fn loss_observation_cannot_preempt_a_different_lease_at_the_same_revision() {
+    let row = sandbox();
+    let mut request = loss_request(&row);
+    request.expected_lease = Some(retirement_lease(&row));
+    assert!(
+        matches!(
+            apply_sandbox_runtime_loss(&row, &[], &request),
+            Ok(SandboxRuntimeLossApplication::Complete(
+                SandboxRuntimeLossOutcome::Superseded
+            ))
+        ),
+        "runtime loss must fence the lease captured before inspection"
+    );
+}
 
 #[test]
 fn sandbox_precheck_matches_full_application_for_every_row_refusal() {

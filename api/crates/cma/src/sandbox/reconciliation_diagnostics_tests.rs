@@ -101,36 +101,3 @@ async fn stage_diagnostics_keep_results_errors_and_cancellation_identity_free() 
         "ordinary adapter calls do not add binding diagnostics"
     );
 }
-
-#[tokio::test(start_paused = true)]
-async fn binding_store_failures_report_the_stage_without_copying_raw_errors() {
-    for (failure, expected) in [
-        (Failure::Unavailable, "unavailable"),
-        (Failure::Corrupt, "corrupt"),
-    ] {
-        let (store, reconciler) = setup(2, Duration::ZERO).await;
-        let output = Output::default();
-        let subscriber = tracing_subscriber::fmt()
-            .without_time()
-            .with_ansi(false)
-            .with_writer(output.clone())
-            .finish();
-        let _guard = tracing::subscriber::set_default(subscriber);
-        store.fail("get", "sbx_000", failure);
-        assert!(reconciler.run_due(SystemTime::now()).await.unwrap());
-        let logs = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
-        let stages: Vec<_> = logs
-            .lines()
-            .filter(|line| line.contains("sandbox binding stage completed"))
-            .collect();
-        assert!(stages
-            .iter()
-            .any(|line| line.contains("stage=\"durable_read\"")
-                && line.contains(&format!("outcome=\"{expected}\""))));
-        assert!(stages
-            .iter()
-            .all(|line| !line.contains("sbx_") && !line.contains("fixture")));
-        assert!(reconciler.binding_holds.contains("sbx_000"));
-        assert_eq!(store.keys("pause"), ["sbx_001"]);
-    }
-}

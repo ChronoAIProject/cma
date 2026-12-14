@@ -347,11 +347,13 @@ async fn yielded_sweep_resumes_without_an_extra_fifteen_second_tick() {
     let retry = work.next_run_at();
     assert!((Duration::from_millis(187)..=Duration::from_millis(250))
         .contains(&retry.saturating_duration_since(Instant::now())));
-    let before = store.keys("get").len();
-    assert!(before > 0 && before < 8);
+    let before = store.calls.lock().unwrap().len();
     tokio::time::advance(retry.duration_since(Instant::now())).await;
     settle().await;
-    assert!(store.keys("get").len() > before);
+    assert!(
+        store.calls.lock().unwrap().len() > before,
+        "the yielded sweep must resume work on its short retry"
+    );
     stop.send(true).unwrap();
     scheduler.await.unwrap();
 }
@@ -497,28 +499,18 @@ pub(in crate::sandbox::reconciliation::sweep) async fn mongo_owned_pages() {
 
 #[test]
 fn successor_discards_incomplete_global_custody() {
-    use layer2_core::sandbox::store::Page;
-
     let retained = sandbox(1);
+    let mut custody = OrphanCustody::default();
+    custody.storage.include_sandbox(&retained);
     let mut sweep = Sweep {
         phase: Phase::OrphanAuthority,
+        orphan_custody: Some(custody),
+        custody_page: PageRequest::new(1, Some(retained.id.to_string())).unwrap(),
         ..Sweep::default()
     };
-    assert!(!sweep
-        .authority
-        .accept(Page {
-            items: vec![retained.clone()],
-            next: Some(retained.id.to_string()),
-        })
-        .unwrap());
-    assert_eq!(
-        sweep.authority.request.cursor.as_deref(),
-        Some(retained.id.as_str())
-    );
     sweep.reset_orphan_inventory(true);
     assert_eq!(sweep.phase, Phase::OrphanInventory);
-    assert!(sweep.authority.items.is_empty());
-    assert!(sweep.authority.request.cursor.is_none());
+    assert!(sweep.custody_page.cursor.is_none());
     assert!(sweep.orphan_custody.is_none());
 
     sweep.phase = Phase::OrphanAuthority;

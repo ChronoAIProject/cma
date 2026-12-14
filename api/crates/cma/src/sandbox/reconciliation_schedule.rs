@@ -104,23 +104,6 @@ tokio::task_local! {
 }
 
 impl SandboxReconciler {
-    pub(in crate::sandbox::reconciliation) async fn wake_persisted_recovery(
-        &self,
-        id: &SandboxId,
-    ) -> Result<bool, SandboxStoreError> {
-        let Ok(view) = PLACEMENT.try_with(Arc::clone) else {
-            return Ok(false);
-        };
-        let scope = view.work_scope().ok_or(SandboxStoreError::Conflict)?;
-        self.check_current_sandbox(id)?;
-        if !self.store.has_due_sandbox_operation(&scope, id).await? {
-            return Ok(false);
-        }
-        self.check_current_sandbox(id)?;
-        self.store.wake_sandbox_executor();
-        Ok(true)
-    }
-
     pub(in crate::sandbox::reconciliation) fn check_current_sandbox(
         &self,
         id: &SandboxId,
@@ -210,10 +193,6 @@ impl SandboxReconciler {
         if *shutdown.borrow() {
             return Ok(true);
         }
-        // Reserved binding work shares the outer opportunity with the prelude.
-        let reserved_deadline = self
-            .runtime_loss_bounded_proof_enabled
-            .then(|| tokio::time::Instant::now() + Duration::from_secs(25));
         let mut progress = self.progress.lock().await;
         let placement = startup_placement.or_else(|| self.current_placement());
         if placement.is_none() && (self.routing.is_some() || !cfg!(test)) {
@@ -292,15 +271,9 @@ impl SandboxReconciler {
         if *refresh_required && binding_refresh.is_none() {
             *binding_refresh = Some(Sweep::default());
         }
-        // A cancelled binding already has protection/backoff from its drop guard.
-        sweep.pending_binding = None;
-        if let Some(refresh) = binding_refresh.as_mut() {
-            refresh.pending_binding = None;
-        }
         let _holds_report = self.binding_holds.report_on_drop();
         let mut attempt = telemetry.attempt();
         let started = tokio::time::Instant::now();
-        let mut dispatched = false;
         let complete = loop {
             if *shutdown.borrow() {
                 break false;
@@ -311,30 +284,12 @@ impl SandboxReconciler {
             if view.as_ref().map(|view| view.placement_revision()) != placement_revision {
                 break false;
             }
-            let reserved = current.reserved_binding_due(self);
-            // Reserve before cursor advancement or I/O. Even a fast preceding
-            // step uses this slice; a slow retry starts in the next empty one.
-            if reserved && dispatched {
-                break false;
-            }
-            let deadline = if reserved {
-                // The bounded path leaves five seconds before the outer timeout.
-                let deadline = reserved_deadline.unwrap_or(started + BINDING_OPPORTUNITY);
-                if reserved_deadline.is_some() && tokio::time::Instant::now() >= deadline {
-                    break false;
-                }
-                deadline
-            } else {
-                tokio::time::Instant::now() + OPERATION
-            };
             if !refreshing && !current.is_binding_phase() {
                 // Set before awaiting, so errors, deadlines and outer cancellation
                 // cannot strand future binding work behind this retained item.
                 *refresh_required = true;
             }
             attempt.start(current.phase);
-            dispatched = true;
-            let binding_step = current.phase == Phase::Bindings;
             let routed_binding_page = view.is_some() && current.phase == Phase::Authority;
             let fence = *orphan_fence;
             let step = async {
@@ -354,31 +309,10 @@ impl SandboxReconciler {
                 // bindings. The ordinary per-item timeout would cancel that drain.
                 Ok(step.await)
             } else {
-                let operation = tokio::time::timeout_at(deadline, step);
-                if binding_step {
-                    layer3_adapter::binding_diagnostics::scope(deadline, operation).await
-                } else {
-                    operation.await
-                }
+                tokio::time::timeout(OPERATION, step).await
             };
             match result {
                 Ok(Ok(items)) => attempt.record(items),
-                Ok(Err(error)) if current.pending_binding.is_some() => {
-                    let reason = match error {
-                        SandboxStoreError::Unavailable(_) => "unavailable",
-                        SandboxStoreError::Corrupt(_) => "corrupt",
-                        SandboxStoreError::Conflict => "conflict",
-                        _ => "refused",
-                    };
-                    self.binding_holds
-                        .failed(&current.pending_binding.take().unwrap(), reason);
-                    attempt.record(0);
-                }
-                Err(_) if current.pending_binding.is_some() => {
-                    self.binding_holds
-                        .failed(&current.pending_binding.take().unwrap(), "deadline");
-                    attempt.record(0);
-                }
                 Ok(Err(error)) => {
                     if error == SandboxStoreError::Conflict && current.phase.is_orphan_scan() {
                         current.reset_orphan_inventory(!self.skip_k8s_orphan_inventory());
@@ -403,7 +337,7 @@ impl SandboxReconciler {
             if binding_refresh.is_none() && sweep.phase == Phase::Complete {
                 break true;
             }
-            if reserved || started.elapsed() >= SLICE {
+            if started.elapsed() >= SLICE {
                 break false;
             }
             tokio::task::yield_now().await;

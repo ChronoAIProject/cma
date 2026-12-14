@@ -69,6 +69,7 @@ async fn native_runtime_loss_publishes_discoverable_revive_authority() {
         let request = SandboxRuntimeLossRequest {
             sandbox_id: active.id.clone(),
             expected_revision: active.revision,
+            expected_lease: active.operation_lease().cloned(),
             expected_runtime: active.runtime.clone(),
             native_retirement_finality: false,
             retain_runtime: true,
@@ -407,6 +408,7 @@ async fn non_native_runtime_loss_revive_stamps_routing_fields_for_discovery_and_
         let request = SandboxRuntimeLossRequest {
             sandbox_id: sandbox.id.clone(),
             expected_revision: sandbox.revision,
+            expected_lease: sandbox.operation_lease().cloned(),
             expected_runtime: sandbox.runtime.clone(),
             native_retirement_finality: false,
             retain_runtime: false,

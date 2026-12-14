@@ -6,11 +6,16 @@ async fn local_hold_metric_reports_failure_backoff_and_clear_only_when_enabled()
     let handle = recorder.handle();
     let _recording = metrics::set_default_local_recorder(&recorder);
     for enabled in [false, true] {
-        let (store, reconciler) = setup(1, Duration::ZERO).await;
+        let (_, reconciler) = setup(1, Duration::ZERO).await;
         let reconciler = reconciler.with_binding_hold_metrics(enabled);
-        store.fail("get", "sbx_000", Failure::Unavailable);
-        complete(&reconciler).await;
-        assert!(reconciler.binding_is_held(&SandboxId("sbx_000".into())));
+        let row = sandbox(0);
+        reconciler
+            .binding_holds
+            .begin(&row, &[])
+            .unwrap()
+            .unavailable();
+        drop(reconciler.binding_holds.report_on_drop());
+        assert!(reconciler.binding_is_held(&row.id));
         if !enabled {
             assert!(!handle.render().contains("cma_sandbox_binding_holds_local"));
             continue;
@@ -20,15 +25,19 @@ async fn local_hold_metric_reports_failure_backoff_and_clear_only_when_enabled()
             .lines()
             .any(|line| line == "cma_sandbox_binding_holds_local 1"));
         tokio::time::advance(Duration::from_secs(29)).await;
-        complete(&reconciler).await;
-        assert_eq!(store.keys("get"), ["sbx_000"]);
+        assert!(reconciler.binding_holds.begin(&row, &[]).is_none());
         assert!(handle
             .render()
             .lines()
             .any(|line| line == "cma_sandbox_binding_holds_local 1"));
         tokio::time::advance(Duration::from_secs(1)).await;
-        complete(&reconciler).await;
-        assert!(!reconciler.binding_is_held(&SandboxId("sbx_000".into())));
+        reconciler
+            .binding_holds
+            .begin(&row, &[])
+            .unwrap()
+            .complete();
+        drop(reconciler.binding_holds.report_on_drop());
+        assert!(!reconciler.binding_is_held(&row.id));
         assert!(handle
             .render()
             .lines()
@@ -57,7 +66,7 @@ async fn raced_recovery_is_reported_separately_from_cancellation() {
 
 #[tokio::test(start_paused = true)]
 async fn binding_failures_back_off_across_sweeps_and_success_resets_attempts() {
-    let (store, reconciler) = setup(2, Duration::ZERO).await;
+    let (_, reconciler) = setup(2, Duration::ZERO).await;
     let output = Output::default();
     let subscriber = tracing_subscriber::fmt()
         .without_time()
@@ -65,41 +74,35 @@ async fn binding_failures_back_off_across_sweeps_and_success_resets_attempts() {
         .with_writer(output.clone())
         .finish();
     let _guard = tracing::subscriber::set_default(subscriber);
-    let span = tracing::info_span!("caller", private_context = "private conversation");
-    let _entered = span.enter();
-    for (attempt, delay) in [30, 60, 120, 240, 300, 300].into_iter().enumerate() {
-        store.fail("get", "sbx_000", Failure::Unavailable);
-        complete(&reconciler).await;
-        assert!(reconciler.binding_holds.contains("sbx_000"));
-        assert_eq!(
-            store
-                .keys("get")
-                .iter()
-                .filter(|id| *id == "sbx_000")
-                .count(),
-            attempt + 1
-        );
-        assert!(!store.keys("pause").contains(&"sbx_000".into()));
-        assert!(store.keys("pause").contains(&"sbx_001".into()));
+    let row = sandbox(0);
+    for delay in [30, 60, 120, 240, 300, 300] {
+        reconciler
+            .binding_holds
+            .begin(&row, &[])
+            .unwrap()
+            .unavailable();
+        drop(reconciler.binding_holds.report_on_drop());
+        assert!(reconciler.binding_is_held(&row.id));
+        assert!(!reconciler.binding_is_held(&sandbox(1).id));
         tokio::time::advance(Duration::from_secs(delay - 1)).await;
-        complete(&reconciler).await;
-        assert_eq!(
-            store
-                .keys("get")
-                .iter()
-                .filter(|id| *id == "sbx_000")
-                .count(),
-            attempt + 1
-        );
+        assert!(reconciler.binding_holds.begin(&row, &[]).is_none());
         tokio::time::advance(Duration::from_secs(1)).await;
     }
-    complete(&reconciler).await;
-    assert!(!reconciler.binding_holds.contains("sbx_000"));
-    store.fail("get", "sbx_000", Failure::Corrupt);
-    complete(&reconciler).await;
+    reconciler
+        .binding_holds
+        .begin(&row, &[])
+        .unwrap()
+        .complete();
+    assert!(!reconciler.binding_is_held(&row.id));
+    reconciler.binding_holds.begin(&row, &[]).unwrap().refused();
+    drop(reconciler.binding_holds.report_on_drop());
     tokio::time::advance(Duration::from_secs(30)).await;
-    complete(&reconciler).await;
-    assert!(!reconciler.binding_holds.contains("sbx_000"));
+    reconciler
+        .binding_holds
+        .begin(&row, &[])
+        .unwrap()
+        .complete();
+    assert!(!reconciler.binding_is_held(&row.id));
     let logs = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
     let holds = logs
         .lines()
@@ -108,44 +111,10 @@ async fn binding_failures_back_off_across_sweeps_and_success_resets_attempts() {
     assert!(holds
         .iter()
         .any(|line| line.contains("reason=\"unavailable\"") && line.contains("held_bindings=1")));
-    assert!(holds.iter().any(|line| line.contains("reason=\"corrupt\"")));
+    assert!(holds.iter().any(|line| line.contains("reason=\"refused\"")));
     assert!(holds.iter().all(|line| !line.contains("sbx_")
         && !line.contains("private conversation")
         && !line.contains("fixture")));
-}
-
-#[tokio::test(start_paused = true)]
-async fn timeout_and_cancellation_hold_the_row_but_release_the_cursor() {
-    for cancel in [false, true] {
-        let (store, reconciler) = setup(2, Duration::ZERO).await;
-        store.fail("get", "sbx_000", Failure::Deadline);
-        let started = Instant::now();
-        if cancel {
-            assert!(tokio::time::timeout(
-                Duration::from_secs(1),
-                reconciler.run_due(SystemTime::now())
-            )
-            .await
-            .is_err());
-            assert_eq!(started.elapsed(), Duration::from_secs(1));
-        }
-        complete(&reconciler).await;
-        if !cancel {
-            assert_eq!(started.elapsed(), OPERATION);
-        }
-        assert!(reconciler.binding_holds.contains("sbx_000"));
-        // One binding read each, then one manual-update reread of the
-        // candidate that is not held. The held row is never revisited.
-        assert_eq!(store.keys("get"), ["sbx_000", "sbx_001", "sbx_001"]);
-        assert_eq!(store.keys("pause"), ["sbx_001"]);
-        // The interval begins at completion, not at the start of slow I/O.
-        tokio::time::advance(Duration::from_secs(29)).await;
-        complete(&reconciler).await;
-        assert!(reconciler.binding_holds.contains("sbx_000"));
-        tokio::time::advance(Duration::from_secs(1)).await;
-        complete(&reconciler).await;
-        assert!(!reconciler.binding_holds.contains("sbx_000"));
-    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -180,11 +149,20 @@ async fn held_binding_retains_foreign_handle_and_home_owner_while_other_orphans_
     store.inner.save_sandbox(1, held.clone()).await.unwrap();
     complete(&reconciler).await;
     assert!(reconciler.binding_holds.contains("sbx_000"));
-    assert!(reconciler.binding_holds.contains("sbx_foreign"));
+    let remaining = reconciler.adapter.runtime_inventory().await.unwrap();
+    let owned = remaining.iter().find(|row| row.handle == runtime).unwrap();
+    assert!(reconciler.binding_holds.protects_runtime(owned));
+    let custody = BindingResources::from_global_authority([&held], &remaining);
+    let mut aliased_home =
+        crate::sandbox::reconciliation::startup::targets::inventory_fixture::Homes::new(
+            "foreign", 1,
+        )
+        .rows
+        .remove(0);
+    aliased_home.request.sandbox_id = owned.sandbox_id.clone();
+    assert!(custody.protects_home(&aliased_home));
     assert_eq!(store.inner.get_sandbox(&held.id).await.unwrap(), Some(held));
     assert!(!store.keys("runtime_fence").contains(&"sbx_foreign".into()));
-    let remaining = reconciler.adapter.runtime_inventory().await.unwrap();
-    assert!(remaining.iter().any(|r| r.handle == runtime));
     assert!(!remaining.iter().any(|r| r.handle == orphan));
     assert_eq!(store.keys("pause"), ["sbx_001"]);
 }
@@ -227,12 +205,16 @@ async fn each_ambiguous_binding_protects_its_runtime_owner() {
         expected.push(row);
     }
     complete(&reconciler).await;
-    assert_eq!(store.keys("get"), ["sbx_000", "sbx_001"]);
-    assert!(reconciler.binding_holds.contains("sbx_foreign"));
+    // Both observed leases and both saved maintenance candidates were read.
     assert_eq!(
-        reconciler.adapter.runtime_inventory().await.unwrap().len(),
-        2
+        store.keys("get"),
+        ["sbx_000", "sbx_001", "sbx_000", "sbx_001"]
     );
+    let remaining = reconciler.adapter.runtime_inventory().await.unwrap();
+    assert_eq!(remaining.len(), 2);
+    assert!(remaining
+        .iter()
+        .all(|row| reconciler.binding_holds.protects_runtime(row)));
     assert!(store.keys("runtime_fence").is_empty());
     assert!(store.keys("pause").is_empty());
     for row in expected {
@@ -254,18 +236,18 @@ async fn terminal_retired_sandboxes_skip_binding_rereads_while_live_rows_reconci
     complete(&reconciler).await;
     // Binding rereads skip the terminal rows. The manual-update phase then
     // rereads each Active maintenance candidate once; retired rows never.
-    assert_eq!(
-        store.keys("get"),
-        ["sbx_001", "sbx_003", "sbx_001", "sbx_003"]
-    );
+    assert_eq!(store.keys("get"), ["sbx_001", "sbx_003"]);
 }
 
 #[tokio::test(start_paused = true)]
-async fn retired_sandbox_with_hold_or_live_runtime_rereads_and_clears_hold() {
+async fn retired_sandbox_clears_its_hold_and_reclaims_an_orphan_runtime() {
     let (store, reconciler) = setup(2, Duration::ZERO).await;
-    // Sweep 1 fails sbx_000, creating a local binding hold.
-    store.fail("get", "sbx_000", Failure::Unavailable);
-    complete(&reconciler).await;
+    // A held row retires before the next page.
+    reconciler
+        .binding_holds
+        .begin(&sandbox(0), &[])
+        .unwrap()
+        .unavailable();
     assert!(reconciler.binding_is_held(&SandboxId("sbx_000".into())));
 
     // Both sandboxes retire before sweep 2; sbx_001 still has an orphan provider runtime.
@@ -287,8 +269,7 @@ async fn retired_sandbox_with_hold_or_live_runtime_rereads_and_clears_hold() {
         .await
         .unwrap();
 
-    // Sweep 2 (after backoff) still rereads sbx_000 (held) and sbx_001 (orphan runtime),
-    // clears sbx_000's hold, and reclaims sbx_001's orphan runtime.
+    // The next sweep clears the terminal row's hold and reclaims the orphan.
     tokio::time::advance(Duration::from_secs(30)).await;
     complete(&reconciler).await;
     assert!(!reconciler.binding_is_held(&SandboxId("sbx_000".into())));
@@ -299,21 +280,9 @@ async fn retired_sandbox_with_hold_or_live_runtime_rereads_and_clears_hold() {
         .unwrap()
         .iter()
         .all(|observed| observed.handle != orphan));
-    let gets_after_sweep2 = store.keys("get");
-    assert_eq!(
-        gets_after_sweep2
-            .iter()
-            .filter(|id| id.as_str() == "sbx_000")
-            .count(),
-        2
-    );
-    assert!(
-        gets_after_sweep2
-            .iter()
-            .filter(|id| id.as_str() == "sbx_001")
-            .count()
-            >= 2
-    );
+    // The terminal binding is settled from its page snapshot. The orphan's
+    // physical removal still needs a fresh read of its durable owner.
+    assert_eq!(store.keys("get"), ["sbx_001"]);
 
     // Sweep 3 performs zero get_sandbox rereads for either settled retired sandbox.
     let before_sweep3 = store.keys("get").len();
@@ -455,184 +424,4 @@ async fn native_claim_waits_for_exact_runtime_proof_before_reclamation() {
         *local.removed.lock().unwrap(),
         [local.rows[1].request.volume_id.clone()]
     );
-}
-
-#[tokio::test(start_paused = true)]
-async fn wpv2_bound_runtime_recovery_uses_named_get_and_never_lists() {
-    use crate::sandbox::runtime_mapping::sandbox_spec;
-    use layer2_core::sandbox::{
-        RuntimeBinding, SandboxCredentialAuthority, SandboxPolicy, SandboxWorkState,
-    };
-    use layer3_adapter::{
-        codex::{CodexAdapter, CodexSandboxSpec},
-        hosted::{HostedBackend, InMemoryHostedBackend},
-        provider::ProviderSandboxRequest,
-        wire::{RequestFrame, ResponseFrame},
-        AdapterError, RuntimeHandle, RuntimeProvisionRequest, SandboxAdapter,
-    };
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::sync::Arc;
-
-    struct NoListBackend {
-        inner: InMemoryHostedBackend,
-        observe_calls: AtomicUsize,
-        unsupported_observe: AtomicBool,
-    }
-
-    #[async_trait::async_trait]
-    impl HostedBackend for NoListBackend {
-        async fn provision(
-            &self,
-            request: ProviderSandboxRequest,
-        ) -> layer3_adapter::Result<RuntimeHandle> {
-            self.inner.provision(request).await
-        }
-
-        async fn inventory(&self) -> layer3_adapter::Result<Vec<RuntimeObservation>> {
-            panic!("forbidden Sandbox fleet LIST during WPv2 bound runtime recovery")
-        }
-
-        async fn observe_runtime(
-            &self,
-            handle: &RuntimeHandle,
-        ) -> layer3_adapter::Result<Option<RuntimeObservation>> {
-            self.observe_calls.fetch_add(1, Ordering::SeqCst);
-            if self.unsupported_observe.load(Ordering::SeqCst) {
-                return Err(AdapterError::Unsupported(
-                    "exact runtime observation disabled".into(),
-                ));
-            }
-            Ok(self
-                .inner
-                .inventory()
-                .await?
-                .into_iter()
-                .find(|observation| observation.handle == *handle))
-        }
-
-        async fn adopt(
-            &self,
-            handle: &RuntimeHandle,
-            request: &ProviderSandboxRequest,
-        ) -> layer3_adapter::Result<Option<RuntimeObservation>> {
-            self.inner.adopt(handle, request).await
-        }
-
-        async fn exchange(
-            &self,
-            handle: &RuntimeHandle,
-            request: RequestFrame,
-        ) -> layer3_adapter::Result<ResponseFrame> {
-            self.inner.exchange(handle, request).await
-        }
-
-        async fn teardown(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<()> {
-            self.inner.teardown(handle).await
-        }
-    }
-
-    let backend = Arc::new(NoListBackend {
-        inner: InMemoryHostedBackend::default(),
-        observe_calls: AtomicUsize::new(0),
-        unsupported_observe: AtomicBool::new(false),
-    });
-    let spec = CodexSandboxSpec::default();
-    let image = spec.deployment.image.uri.clone();
-    let adapter: Arc<dyn SandboxAdapter> = Arc::new(CodexAdapter::new(backend.clone(), spec));
-    let store = fixtures::Store::new(Duration::ZERO);
-    let past = rfc3339_at(SystemTime::now() - Duration::from_secs(60));
-    let mut row = sandbox(0);
-    row.status = SandboxStatus::Active;
-    row.hydrate_operation_lease(None);
-    row.created_at = past.clone();
-    row.updated_at = past.clone();
-    row.last_activity_at = past.clone();
-    row.work = SandboxWorkState::settled(past.clone());
-    row.credential.key_generation = 1;
-    row.credential.delivered = true;
-    row.credential.current = Some(SandboxCredentialAuthority {
-        generation: 1,
-        provider_key_id: "provider-key".into(),
-        provider_state_version: 1,
-        issued_at: past.clone(),
-        expires_at: rfc3339_at(SystemTime::now() + Duration::from_secs(3600)),
-        grant_fingerprint: "a".repeat(64),
-    });
-    let runtime_spec = sandbox_spec(&row, "test").unwrap();
-    let handle = adapter
-        .provision_runtime(&RuntimeProvisionRequest::new(1, runtime_spec))
-        .await
-        .unwrap();
-    // Legacy binding without provision_generation: must adopt via named GET, zero LISTs.
-    row.runtime = Some(RuntimeBinding {
-        runtime_id: handle.0.clone(),
-        runtime_version: image,
-        provision_generation: None,
-        boot_id: None,
-        bound_at: past,
-    });
-    row.validate().unwrap();
-    store.inner.create_sandbox(row.clone()).await.unwrap();
-
-    let policy = SandboxPolicy {
-        max_sandboxes_per_owner: 10,
-        max_sandboxes_per_visitor: 1,
-        inactivity_pause_after_seconds: 900,
-        checkpoint_interval_seconds: layer2_core::DEFAULT_CHECKPOINT_INTERVAL_SECONDS,
-        retention_grace: Duration::from_secs(60),
-        baseline_services: vec![],
-    };
-    let reconciler =
-        SandboxReconciler::new(store.clone(), adapter, Arc::new(policy), "test".into());
-    reconciler.set_skip_k8s_orphan_inventory(true);
-
-    // 1. Live legacy binding adopts via named GET and records generation = Some(1) without LIST.
-    assert!(reconciler
-        .reconcile_binding(
-            &row,
-            &[],
-            SystemTime::now() - Duration::from_secs(30),
-            false
-        )
-        .await
-        .unwrap());
-    assert_eq!(backend.observe_calls.load(Ordering::SeqCst), 1);
-    let adopted = store.inner.get_sandbox(&row.id).await.unwrap().unwrap();
-    assert_eq!(
-        adopted
-            .runtime
-            .as_ref()
-            .and_then(|binding| binding.provision_generation),
-        Some(1)
-    );
-
-    // 2. When observe_runtime returns Unsupported under WPv2, fail closed without LIST fallback.
-    backend.unsupported_observe.store(true, Ordering::SeqCst);
-    assert!(reconciler
-        .reconcile_binding(
-            &adopted,
-            &[],
-            SystemTime::now() - Duration::from_secs(1),
-            false
-        )
-        .await
-        .is_err());
-    assert_eq!(backend.observe_calls.load(Ordering::SeqCst), 2);
-    backend.unsupported_observe.store(false, Ordering::SeqCst);
-
-    // 3. When the bound runtime disappears, named GET proves absence and triggers recovery without LIST.
-    backend.teardown(&handle).await.unwrap();
-    let before = backend.observe_calls.load(Ordering::SeqCst);
-    assert!(reconciler
-        .reconcile_binding(
-            &adopted,
-            &[],
-            SystemTime::now() - Duration::from_secs(1),
-            false
-        )
-        .await
-        .unwrap());
-    assert_eq!(backend.observe_calls.load(Ordering::SeqCst), before + 1);
-    let recovered = store.inner.get_sandbox(&adopted.id).await.unwrap().unwrap();
-    assert_ne!(recovered.status, SandboxStatus::Active);
 }
