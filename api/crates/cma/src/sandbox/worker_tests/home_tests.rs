@@ -7,6 +7,8 @@ use layer3_adapter::{
 };
 
 mod cold_create;
+mod preflight_takeover;
+mod receiptless_retirement;
 
 use cold_create::ColdHomeFixture;
 
@@ -81,6 +83,23 @@ impl HomeVolumeStore for Homes {
     }
     async fn inventory(&self) -> layer3_adapter::Result<Vec<HomeVolumeAttachment>> {
         Ok(self.disks.lock().unwrap().values().cloned().collect())
+    }
+    async fn plan_dispatch<'a>(
+        &'a self,
+        request: &'a HomeVolumeRequest,
+        _operation: &'a str,
+    ) -> layer3_adapter::Result<layer3_adapter::HomePreparation<'a>> {
+        if let Some(disk) = self.disks.lock().unwrap().get(&request.volume_id) {
+            if &disk.request != request {
+                return Err(AdapterError::Rejected("unexpected Home request".into()));
+            }
+            return Ok(layer3_adapter::HomePreparation::Existing(
+                disk.receipt.clone(),
+            ));
+        }
+        Ok(layer3_adapter::HomePreparation::Create(Box::pin(
+            async move { Ok((self.prepare(request).await?, None)) },
+        )))
     }
     async fn prepare(
         &self,
@@ -192,141 +211,85 @@ pub(super) fn adapter(harness: &Harness, homes: Arc<Homes>) -> Arc<dyn SandboxAd
     )
 }
 
-pub(super) fn worker(harness: &Harness, homes: Arc<Homes>, holder: &str) -> Arc<SandboxWorker> {
-    worker_with_adapter(harness, adapter(harness, homes), holder)
-}
+#[tokio::test]
+async fn lost_allocation_response_reuses_the_same_prepared_disk_without_issuing_credentials() {
+    use layer2_core::sandbox::SandboxHome;
 
-fn worker_with_adapter(
-    harness: &Harness,
-    adapter: Arc<dyn SandboxAdapter>,
-    holder: &str,
-) -> Arc<SandboxWorker> {
-    worker_with_image(harness, adapter, holder, runtime_image())
-}
-
-pub(super) fn worker_with_image(
-    harness: &Harness,
-    adapter: Arc<dyn SandboxAdapter>,
-    holder: &str,
-    runtime_image: String,
-) -> Arc<SandboxWorker> {
-    SandboxWorker::new(
-        SandboxWorkerDependencies {
-            store: harness.store.clone(),
-            adapter,
-            credentials: harness.credentials.clone(),
-            workspaces: Arc::new(WorkspaceRecorder {
-                actions: harness.actions.clone(),
-            }),
-            registry: harness.registry.clone(),
-        },
-        SandboxWorkerConfig::new(holder, "test", runtime_image, harness.policy.clone())
-            .with_home_policy(Some(home_policy())),
-    )
+    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
+    let homes = Homes::new(&harness);
+    let mut parent = harness.create().await;
+    let mut home = SandboxHome::reserve(&parent.id, home_policy()).unwrap();
+    home.request.scope = homes.allocation_scope();
+    parent.lifecycle.home = Some(Box::new(home.clone()));
+    parent.revision += 1;
+    harness
+        .store
+        .save_sandbox(parent.revision - 1, parent.clone())
+        .await
+        .unwrap();
+    homes.lose_response.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        homes.prepare(&home.request).await,
+        Err(AdapterError::Unavailable(_))
+    ));
+    let interrupted = harness.stored(&parent.id).await;
+    assert_eq!(interrupted, parent);
+    let disk = homes.inventory().await.unwrap().pop().unwrap();
+    let mut restarted = interrupted.lifecycle.home.unwrap();
+    restarted
+        .bind(homes.prepare(&restarted.request).await.unwrap())
+        .unwrap();
+    assert_eq!(restarted.attachment(), Some(disk.clone()));
+    assert_eq!(homes.prepare_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(homes.inventory().await.unwrap(), [disk]);
+    assert!(harness.actions.snapshot().is_empty());
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn lost_allocation_response_restarts_with_the_same_disk_before_install_or_credentials() {
-    let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-    let created = harness.create().await;
-    let now = start_time(&created);
-    let homes = Homes::new(&harness);
-    homes.lose_response.store(true, Ordering::SeqCst);
-    worker(&harness, homes.clone(), "first")
-        .run_one(&created.id, now)
-        .await
-        .unwrap();
-    let interrupted = harness.stored(&created.id).await;
+    let fixture = ColdHomeFixture::new(Vec::new()).await;
+    fixture.homes.lose_response.store(true, Ordering::SeqCst);
+    assert!(fixture.create(&fixture.claim).await.is_err());
+    let interrupted = fixture.parent().await;
     assert_eq!(interrupted.status, SandboxStatus::Provisioning);
-    assert!(interrupted
-        .lifecycle
-        .home
-        .as_ref()
-        .unwrap()
-        .receipt
-        .is_none());
-    assert!(harness.actions.snapshot().is_empty());
-    let disk = homes.inventory().await.unwrap().pop().unwrap();
-    let restarted = worker(&harness, homes.clone(), "restarted");
-    for _ in 0..5 {
-        restarted
-            .run_one(&created.id, now + Duration::from_secs(31))
-            .await
-            .unwrap();
-    }
-    let active = harness.stored(&created.id).await;
+    assert!(interrupted.lifecycle.home.unwrap().receipt.is_none());
+    assert!(interrupted.runtime.is_none());
+    assert!(!interrupted.credential.delivered);
+    assert!(fixture.harness.actions.snapshot().is_empty());
+    let disk = fixture.homes.inventory().await.unwrap().pop().unwrap();
+
+    assert_eq!(fixture.homes.prepare_calls.load(Ordering::SeqCst), 1);
+
+    // Each create call constructs a fresh worker on the persisted operation.
+    let receipt = fixture.create(&fixture.claim).await.unwrap();
+    let active = fixture.publish(&fixture.claim, receipt).await;
     assert_eq!(active.status, SandboxStatus::Active);
     assert_eq!(
         active.lifecycle.home.unwrap().attachment(),
         Some(disk.clone())
     );
-    assert_eq!(homes.prepare_calls.load(Ordering::SeqCst), 2);
-    assert_eq!(homes.inventory().await.unwrap(), [disk]);
-    let snapshot = harness
+    assert_eq!(
+        fixture.homes.prepare_calls.load(Ordering::SeqCst),
+        1,
+        "recovery must only observe the original disk"
+    );
+    assert_eq!(fixture.homes.inventory().await.unwrap(), [disk]);
+    let snapshot = fixture
+        .harness
         .backend
         .snapshot(&RuntimeHandle::new(&active.runtime.unwrap().runtime_id))
         .await
         .unwrap();
     assert_eq!(snapshot.request.volumes.len(), 3);
     assert!(snapshot.credential_delivered);
+    fixture.database.drop().await.unwrap();
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn deletion_wins_a_delayed_allocation_and_reconciliation_releases_its_late_disk() {
-    let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-    let created = harness.create().await;
-    let now = start_time(&created);
-    let homes = Homes::new(&harness);
-    homes.block_prepare.store(true, Ordering::SeqCst);
-    let slow = worker(&harness, homes.clone(), "slow");
-    let id = created.id.clone();
-    let job = tokio::spawn(async move { slow.run_one(&id, now).await });
-    tokio::time::timeout(Duration::from_secs(2), homes.entered.notified())
-        .await
-        .unwrap();
-    harness
-        .service
-        .delete(
-            &caller("owner", [Capability::DeleteOwnSandbox]),
-            &created.id,
-        )
-        .await
-        .unwrap();
-    let deleting = worker(&harness, homes.clone(), "deleting");
-    for _ in 0..4 {
-        deleting
-            .run_one(&created.id, now + Duration::from_secs(1))
-            .await
-            .unwrap();
-    }
-    let retired = harness.stored(&created.id).await;
-    assert_eq!(retired.status, SandboxStatus::Retired);
-    assert!(retired.lifecycle.home.as_ref().unwrap().released);
-    homes.resume.notify_one();
-    assert!(matches!(
-        tokio::time::timeout(Duration::from_secs(2), job)
-            .await
-            .unwrap()
-            .unwrap(),
-        Err(SandboxStoreError::Conflict)
-    ));
-    assert_eq!(homes.inventory().await.unwrap().len(), 1);
-    crate::sandbox::reconciliation::SandboxReconciler::new(
-        harness.store.clone(),
-        adapter(&harness, homes.clone()),
-        Arc::new(harness.policy.clone()),
-        "test".into(),
-    )
-    .initialize(now + Duration::from_secs(2))
-    .await
-    .unwrap();
-    assert!(homes.inventory().await.unwrap().is_empty());
-    assert_eq!(harness.stored(&created.id).await, retired);
-    assert!(harness
-        .actions
-        .snapshot()
-        .iter()
-        .all(|action| !action.starts_with("mint:")));
+    receiptless_retirement::late_original_reply().await;
 }
 
 #[tokio::test]
@@ -457,13 +420,16 @@ async fn control_plane_restart_adopts_exact_persistent_process_and_status_failur
     assert_eq!(adopted, handle);
     let observed = replacement.runtime_status(&handle).await.unwrap();
     assert_eq!(Some(observed.generation), binding.provision_generation);
-    assert_eq!(Some(observed.boot_id), binding.boot_id);
-    fixture.harness.backend.fail_next(
-        WireOperation::RuntimeStatus,
-        "observation_failed",
-        "status could not be read",
-    );
-    assert!(reconciler.initialize(now).await.is_err());
+    assert_eq!(Some(&observed.boot_id), binding.boot_id.as_ref());
+    fixture
+        .harness
+        .backend
+        .lose_next_response(WireOperation::RuntimeStatus);
+    assert!(matches!(
+        reconciler.initialize(now).await,
+        Err(SandboxStoreError::Unavailable(_))
+    ));
+    assert!(reconciler.binding_is_held(&active.id));
     assert_eq!(
         replacement_store.get_sandbox(&active.id).await.unwrap(),
         Some(active)
@@ -471,6 +437,7 @@ async fn control_plane_restart_adopts_exact_persistent_process_and_status_failur
     let inventory = replacement.runtime_inventory().await.unwrap();
     assert_eq!(inventory.len(), 1);
     assert_eq!(inventory[0].handle, handle);
+    assert_eq!(replacement.runtime_status(&handle).await.unwrap(), observed);
     fixture.database.drop().await.unwrap();
 }
 

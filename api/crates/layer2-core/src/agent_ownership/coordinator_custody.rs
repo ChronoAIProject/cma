@@ -47,6 +47,13 @@ impl OwnershipCoordinator {
                 return Ok(());
             }
         }
+        // A normal heartbeat and a durable withdrawal must reach the store in order.
+        // stop_admission has already fenced local publication while this waits.
+        let _maintenance = if self.contains_failures() {
+            None
+        } else {
+            Some(retirement::within(until, async { Ok(self.maintenance.lock().await) }).await?)
+        };
         let membership =
             match retirement::stage(until, self.store.heartbeat(&self.instance_id, true)).await {
                 Ok(membership) => membership,

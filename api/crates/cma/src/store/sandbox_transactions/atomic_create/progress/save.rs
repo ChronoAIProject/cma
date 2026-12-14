@@ -16,7 +16,7 @@ impl MongoSandboxStore {
         expected_revision: u64,
         next: &Sandbox,
     ) -> Result<TransitionOutcome, SandboxStoreError> {
-        self.write_cold_create_progress(ctx, expected_revision, next, None)
+        self.write_cold_create_progress(ctx, expected_revision, next, None, None)
             .await
     }
 
@@ -29,8 +29,54 @@ impl MongoSandboxStore {
         next: &Sandbox,
         release: &layer3_adapter::ReleasedRuntime,
     ) -> Result<TransitionOutcome, SandboxStoreError> {
-        self.write_cold_create_progress(ctx, expected_revision, next, Some(release))
+        self.write_cold_create_progress(ctx, expected_revision, next, Some(release), None)
             .await
+    }
+
+    pub(crate) async fn save_dispatched_home(
+        &self,
+        ctx: &OperationContext,
+        expected_revision: u64,
+        next: &Sandbox,
+        ack: Option<&layer3_adapter::HomeProvisionReceipt>,
+    ) -> Result<TransitionOutcome, SandboxStoreError> {
+        let home = next
+            .lifecycle
+            .home
+            .as_deref()
+            .and_then(SandboxHome::attachment)
+            .ok_or(SandboxStoreError::Conflict)?;
+        let plain = cold_home_dispatch(ctx, &home.request)?;
+        let single = single_home_dispatch(plain.clone());
+        let (filter, encoded) = if let Some(ack) = ack {
+            if !ack.matches_original(&home.request, &ctx.lease.op_id) || ack.home() != &home {
+                return Err(SandboxStoreError::Conflict);
+            }
+            let ack = serialize_to_document(ack)
+                .map_err(|e| SandboxStoreError::Corrupt(e.to_string()))?;
+            (
+                doc! { HOME_DISPATCH:single,"$or":[{HOME_ACK:{"$exists":false}},{HOME_ACK:&ack}]},
+                Some(ack),
+            )
+        } else {
+            (
+                doc! { HOME_DISPATCH:{"$in":[plain,single]},HOME_ACK:{"$exists":false}},
+                None,
+            )
+        };
+        let result = self
+            .write_cold_create_progress(ctx, expected_revision, next, None, Some((filter, encoded)))
+            .await;
+        if !matches!(result, Ok(TransitionOutcome::Applied)) {
+            if let Some(ack) = ack {
+                if self.retain_home_ack(ctx, next.owner.as_str(), ack).await?
+                    == TransitionOutcome::Superseded
+                {
+                    return Ok(TransitionOutcome::Superseded);
+                }
+            }
+        }
+        result
     }
 
     async fn write_cold_create_progress(
@@ -39,6 +85,7 @@ impl MongoSandboxStore {
         expected_revision: u64,
         next: &Sandbox,
         release: Option<&layer3_adapter::ReleasedRuntime>,
+        dispatch: Option<(Document, Option<Document>)>,
     ) -> Result<TransitionOutcome, SandboxStoreError> {
         let markers = cold_allocation_dispatch_forms(ctx)?;
         if ctx.lease.phase != OpExecPhase::Executing
@@ -74,8 +121,14 @@ impl MongoSandboxStore {
                 {"$type": "$record.lifecycle.home"}, ["missing", "null"],
             ]}});
         }
+        let mut fields = crate::store::sandboxes::sandbox_replacement_fields(next)?;
+        if let Some((guard, ack)) = dispatch {
+            predicates.push(guard);
+            if let Some(ack) = ack {
+                fields.insert(HOME_ACK, ack);
+            }
+        }
         let predicate = doc! {"$and": predicates};
-        let fields = crate::store::sandboxes::sandbox_replacement_fields(next)?;
         let unavailable =
             |error: mongodb::error::Error| SandboxStoreError::Unavailable(error.to_string());
         let Some(release) = release.filter(|_| self.released_lanes.is_some()) else {

@@ -414,7 +414,7 @@ impl OutboxDebtStore {
                 )
             }
             AttemptResult::HomeGroupSettled { finality } => {
-                if !matches!(claim.home.as_deref(), Some(ClaimedHome::Group(targets)) if valid_home_group_finality(targets, &finality))
+                if !matches!(claim.home.as_deref(), Some(ClaimedHome::Group(targets)) if valid_home_group_finality(&claim.debt_key, targets, &finality))
                 {
                     return Err(WriterError::Invalid("home group finality evidence"));
                 }

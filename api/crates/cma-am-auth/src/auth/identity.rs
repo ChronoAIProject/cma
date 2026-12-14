@@ -4,7 +4,10 @@ use layer2_core::StoreError;
 
 use super::verification_diagnostics::{claims, configuration, Endpoint};
 use super::verification_error::ProviderVerificationError;
-use super::{permissions, profile::Profile, AuthState, ProviderMetadata, RequestAuth};
+use super::{
+    identity_flight::TokenEpoch, permissions, profile::Profile, AuthState, ProviderMetadata,
+    RequestAuth,
+};
 
 pub struct VerifiedSubject {
     pub subject: layer2_core::SubjectId,
@@ -109,6 +112,7 @@ pub async fn verify_subject(
         None,
         tokio::time::Instant::now() + super::identity_http::DIRECT_TIMEOUT,
         true,
+        &TokenEpoch::default(),
     )
     .await
 }
@@ -120,6 +124,7 @@ pub(super) async fn verify_subject_expected(
     expected_subject: Option<&str>,
     deadline: tokio::time::Instant,
     need_profile: bool,
+    epoch: &TokenEpoch,
 ) -> Result<VerifiedSubject, ProviderVerificationError> {
     let result = verify_subject_once(
         auth,
@@ -128,6 +133,7 @@ pub(super) async fn verify_subject_expected(
         expected_subject,
         deadline,
         need_profile,
+        epoch,
     )
     .await;
     if result
@@ -147,6 +153,7 @@ async fn verify_subject_once(
     expected_subject: Option<&str>,
     deadline: tokio::time::Instant,
     need_profile: bool,
+    epoch: &TokenEpoch,
 ) -> Result<VerifiedSubject, ProviderVerificationError> {
     if super::agent_keys::is_agent_key(access_token) {
         return super::agent_keys::verify(auth, metadata, access_token, deadline).await;
@@ -165,6 +172,7 @@ async fn verify_subject_once(
             access_token,
             expected_subject,
             deadline,
+            epoch,
         )
         .await;
     }
@@ -206,15 +214,21 @@ async fn verify_subject_once(
         },
         async {
             let started = std::time::Instant::now();
-            let result = permissions::fetch_introspection(auth, metadata, access_token, deadline)
-                .await
-                .and_then(|response| {
-                    if let (Some(expected), Some(response)) = (expected_subject, response.as_ref())
-                    {
-                        claims(Endpoint::Introspection, response.require_subject(expected))?;
-                    }
-                    Ok(response)
-                });
+            let result = permissions::fetch_introspection(
+                auth,
+                metadata,
+                access_token,
+                deadline,
+                epoch,
+                true,
+            )
+            .await
+            .and_then(|response| {
+                if let (Some(expected), Some(response)) = (expected_subject, response.as_ref()) {
+                    claims(Endpoint::Introspection, response.require_subject(expected))?;
+                }
+                Ok(response)
+            });
             tracing::info!(
                 phase = "introspection",
                 elapsed_ms = started.elapsed().as_millis() as u64,
@@ -282,27 +296,29 @@ async fn verify_subject_introspection_only(
     access_token: &str,
     expected_subject: Option<&str>,
     deadline: tokio::time::Instant,
+    epoch: &TokenEpoch,
 ) -> Result<VerifiedSubject, ProviderVerificationError> {
     let started = std::time::Instant::now();
-    let result = permissions::fetch_introspection(auth, metadata, access_token, deadline)
-        .await
-        .and_then(|response| {
-            let response = response.ok_or_else(|| {
-                ProviderVerificationError::Unavailable(
-                    "identity provider advertises no introspection endpoint".into(),
-                )
-            })?;
-            let subject = response.subject()?;
-            if expected_subject.is_some_and(|expected| expected != subject) {
-                return claims(
-                    Endpoint::Introspection,
-                    Err(ProviderVerificationError::Rejected(
-                        "introspection subject does not match retained owner".into(),
-                    )),
-                );
-            }
-            Ok((response, subject))
-        });
+    let result =
+        permissions::fetch_introspection(auth, metadata, access_token, deadline, epoch, false)
+            .await
+            .and_then(|response| {
+                let response = response.ok_or_else(|| {
+                    ProviderVerificationError::Unavailable(
+                        "identity provider advertises no introspection endpoint".into(),
+                    )
+                })?;
+                let subject = response.subject()?;
+                if expected_subject.is_some_and(|expected| expected != subject) {
+                    return claims(
+                        Endpoint::Introspection,
+                        Err(ProviderVerificationError::Rejected(
+                            "introspection subject does not match retained owner".into(),
+                        )),
+                    );
+                }
+                Ok((response, subject))
+            });
     tracing::info!(
         phase = "introspection",
         elapsed_ms = started.elapsed().as_millis() as u64,

@@ -123,7 +123,16 @@ export function platformSettings(value: unknown): PlatformSettings {
     marketplace: { ...record(raw.marketplace), ...known.marketplace },
   };
 }
+const capacitySplit = object({ ordinary: integer, reserved: integer });
 export const storedPlatformSettings = object({
+  runtime_capacity: optional(
+    object({
+      streams: capacitySplit,
+      requests: capacitySplit,
+      unpooled_requests: optional(capacitySplit),
+      connections: capacitySplit,
+    }),
+  ),
   concurrency_defaults: optional(
     object({
       ordinary_relay_requests: optional(relayRequests),

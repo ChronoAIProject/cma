@@ -365,12 +365,11 @@ async fn claim_cadence_cancels_an_inflight_read_without_detached_observation() {
     let h = Harness::new(vec![], 0, Duration::from_secs(60)).await;
     let created = h.create().await;
     let pools = pools(&h, &[]);
-    pools.pending_claim.store(true, Ordering::SeqCst);
     pools.observation.set_delay(Duration::from_millis(400));
-    let worker = worker(&h, pools.clone());
-    let id = created.id.clone();
-    let now = start_time(&created);
-    let job = tokio::spawn(async move { worker.run_one(&id, now).await });
+    let (adapter, parent) = assignment::pending_assignment(&h, &created, pools.clone()).await;
+    let job = tokio::spawn(async move {
+        crate::sandbox::home_native::next(&adapter, parent.lifecycle.home.as_deref().unwrap()).await
+    });
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(pools.observation.active.load(Ordering::SeqCst), 1);
     let original = h.stored(&created.id).await.lifecycle.home;

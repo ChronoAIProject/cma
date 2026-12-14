@@ -346,8 +346,8 @@ export interface CmaWebClient {
     input: CreateAgentInput,
     options: CommandOptions,
   ): Promise<AgentDetail>;
-  pauseSandbox(id: string, options: CommandOptions): Promise<void>;
-  reviveSandbox(id: string, options: CommandOptions): Promise<void>;
+  pauseSandbox(id: string, options: CommandOptions): Promise<number>;
+  reviveSandbox(id: string, options: CommandOptions): Promise<number>;
   setSandboxAlwaysOn(
     id: string,
     alwaysOn: boolean,

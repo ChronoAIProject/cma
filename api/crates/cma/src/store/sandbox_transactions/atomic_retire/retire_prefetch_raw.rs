@@ -18,7 +18,6 @@ pub(super) fn sandbox_projection_stage() -> Document {
         "op_create_workspace_lineage": "$$REMOVE",
         "op_create_additional_workspaces": "$$REMOVE",
         "op_create_provider_posts": "$$REMOVE",
-        "op_create_home_dispatch": "$$REMOVE",
         "op_create_publication_session": "$$REMOVE",
         "op_create_publication_at": "$$REMOVE",
         "op_image_update_rollback": "$$REMOVE",

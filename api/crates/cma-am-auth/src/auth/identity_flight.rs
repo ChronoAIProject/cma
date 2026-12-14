@@ -17,7 +17,31 @@ use super::{
 const CAPACITY: usize = 1024;
 const PRUNE_EVERY: usize = 64;
 pub(super) type TokenHash = [u8; 32];
-pub(super) type Epoch = Arc<()>;
+pub(super) type Epoch = Arc<TokenEpoch>;
+type Introspection = tokio::sync::OnceCell<Result<serde_json::Value, ProviderVerificationError>>;
+
+#[derive(Default)]
+pub(super) struct TokenEpoch {
+    introspection: Mutex<Option<(String, bool, Weak<Introspection>)>>,
+}
+
+impl TokenEpoch {
+    // The outer cookie and bearer flights have different custody requirements.
+    // Only join the common provider read while it is still in progress.
+    pub(super) fn introspection(&self, endpoint: &str, profile: bool) -> Arc<Introspection> {
+        let mut current = self.introspection.lock().expect("identity introspection");
+        if let Some((url, with_profile, pending)) = current.as_ref() {
+            if url == endpoint && *with_profile != profile {
+                if let Some(flight) = pending.upgrade().filter(|flight| !flight.initialized()) {
+                    return flight;
+                }
+            }
+        }
+        let flight = Arc::new(Introspection::new());
+        *current = Some((endpoint.to_owned(), profile, Arc::downgrade(&flight)));
+        flight
+    }
+}
 
 pub(super) trait IdentityStore: Send + Sync {
     fn key(&self, token: &str) -> TokenHash;
@@ -46,7 +70,7 @@ pub(super) trait IdentityStore: Send + Sync {
 }
 
 struct Entry {
-    epoch: Weak<()>,
+    epoch: Weak<TokenEpoch>,
     stamp: Option<EvidenceStamp>,
 }
 
@@ -102,7 +126,7 @@ impl IdentityStore for MemoryIdentityStore {
         if epochs.len() >= self.capacity {
             return None;
         }
-        let epoch = Arc::new(());
+        let epoch = Epoch::default();
         epochs.insert(
             *key,
             Entry {
@@ -151,7 +175,7 @@ impl IdentityStore for MemoryIdentityStore {
             current.stamp = Some(stamp.clone());
             return Some(epoch.clone());
         }
-        let completed = Arc::new(());
+        let completed = Epoch::default();
         *current = Entry {
             epoch: Arc::downgrade(&completed),
             stamp: Some(stamp.clone()),

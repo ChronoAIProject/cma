@@ -57,6 +57,19 @@ impl Store {
             .map(|(_, key)| key.clone())
             .collect()
     }
+    async fn read_sandbox(&self, id: &SandboxId) -> Result<Option<Sandbox>, SandboxStoreError> {
+        self.observe("get", id.as_str()).await?;
+        if let Some(row) = self
+            .restored_recovery_row
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|row| &row.id == id)
+        {
+            return Ok(Some(row.clone()));
+        }
+        self.inner.get_sandbox(id).await
+    }
     async fn observe(&self, phase: &str, key: &str) -> Result<(), SandboxStoreError> {
         self.calls.lock().unwrap().push((phase.into(), key.into()));
         let failure = {
@@ -94,17 +107,11 @@ impl SandboxStore for Store {
         self.inner.create_sandbox(sandbox).await
     }
     async fn get_sandbox(&self, id: &SandboxId) -> Result<Option<Sandbox>, SandboxStoreError> {
-        self.observe("get", id.as_str()).await?;
-        if let Some(row) = self
-            .restored_recovery_row
+        self.calls
             .lock()
             .unwrap()
-            .as_ref()
-            .filter(|row| &row.id == id)
-        {
-            return Ok(Some(row.clone()));
-        }
-        self.inner.get_sandbox(id).await
+            .push(("direct_get".into(), id.to_string()));
+        self.read_sandbox(id).await
     }
     async fn save_sandbox(&self, revision: u64, sandbox: Sandbox) -> Result<(), SandboxStoreError> {
         self.inner.save_sandbox(revision, sandbox).await
@@ -178,6 +185,16 @@ fn restored_snapshot(row: &Sandbox) -> SandboxUnpublishedRecoverySnapshot {
 
 #[async_trait::async_trait]
 impl SandboxReconciliationStore for Store {
+    async fn reconciliation_sandbox(
+        &self,
+        id: &SandboxId,
+    ) -> Result<ReconciliationSandbox, SandboxStoreError> {
+        Ok(match self.read_sandbox(id).await? {
+            Some(row) => ReconciliationSandbox::Present(Box::new(row)),
+            None => ReconciliationSandbox::Missing,
+        })
+    }
+
     async fn claim_global_reconciliation(
         &self,
         _namespace: &str,

@@ -1,9 +1,8 @@
-import { ApiError } from '@cma/client';
-import { useEffect, useState } from 'react';
+import { ApiError, type V2ResponseControls } from '@cma/client';
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import type { ResponseControlAvailability } from '../controlReadiness';
 import type { AgentResourceState } from '../controllerTypes';
 import { transientReadFailure } from '../loadAgent';
-import type { AgentV2Session } from './client';
 import { observeRead } from './readObserver';
 import { retrySchedule } from './readRetry';
 
@@ -26,17 +25,26 @@ export function useFirstReplyStop(
         first.state === 'execution_observed');
   const responseId = availability === 'available' && isFirstReply ? turn.responseId : undefined;
   const turnSequence = responseId === undefined ? undefined : turn?.turnSequence;
+  const commandId = responseId === undefined ? undefined : turn?.commandId;
+  const cursor = state.status === 'ready' ? state.conversation.cursor : undefined;
+  const target = useMemo(
+    () =>
+      session && responseId && turnSequence && commandId
+        ? { session, responseId, turnSequence, commandId }
+        : undefined,
+    [session, responseId, turnSequence, commandId],
+  );
   const [read, setRead] = useState<{
-    session: AgentV2Session;
-    responseId: string;
-    turnSequence: number;
+    target: NonNullable<typeof target>;
     availability: ResponseControlAvailability;
+    observed?: V2ResponseControls;
   }>();
 
   useEffect(() => {
-    if (!session || responseId === undefined || turnSequence === undefined) return;
-    const publish = (availability: ResponseControlAvailability) =>
-      setRead({ session, responseId, turnSequence, availability });
+    if (!target) return;
+    const { session, responseId, turnSequence, commandId } = target;
+    const publish = (availability: ResponseControlAvailability, observed?: V2ResponseControls) =>
+      setRead({ target, availability, observed });
     let failures = 0;
     const observer = observeRead(async (signal) => {
       try {
@@ -48,9 +56,14 @@ export function useFirstReplyStop(
           },
         );
         if (signal.aborted) return;
-        if (!observed.target_active || observed.target?.turn_sequence !== turnSequence)
+        if (
+          !observed.target_active ||
+          observed.target?.turn_sequence !== turnSequence ||
+          observed.response.receipt.command_id !== commandId
+        )
           publish('inactive');
-        else publish(observed.runtime_support.cancel ? 'available' : 'unsupported');
+        else if (observed.runtime_support.cancel) publish('available', observed);
+        else publish('unsupported');
       } catch (error) {
         if (signal.aborted) return;
         if (error instanceof ApiError && error.status === 403) publish('denied');
@@ -59,12 +72,14 @@ export function useFirstReplyStop(
       }
     });
     return () => observer.dispose();
-  }, [session, responseId, turnSequence]);
+  }, [target]);
 
+  const current = read?.target === target ? read : undefined;
+  const observed = current?.observed;
+  useLayoutEffect(() => {
+    if (observed && observed.response.observed_cursor === cursor)
+      return session?.offerFirstReplyControls(observed);
+  }, [session, observed, cursor]);
   if (!session || responseId === undefined) return availability;
-  return read?.session === session &&
-    read.responseId === responseId &&
-    read.turnSequence === turnSequence
-    ? read.availability
-    : 'checking';
+  return current?.availability ?? 'checking';
 }
