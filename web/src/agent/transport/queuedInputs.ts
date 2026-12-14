@@ -22,7 +22,6 @@ export async function sendQueuedInputIntent(
   intent: QueuedInputIntent,
   signal: AbortSignal,
 ) {
-  await session.authorize(signal);
   const body = {
     source_command_id: intent.commandId,
     expected_command_revision: intent.revision,

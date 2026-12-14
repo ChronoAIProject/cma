@@ -138,6 +138,7 @@ export function useControlStatus(
     if (session === undefined || commandId === undefined) return;
     let retry = 1000;
     let failures = 0;
+    let terminalStop = false;
     let previous: string | undefined;
     let fastUntil: number | undefined;
     let earlyRead: { ordinaryAt: number; expiresAt: number } | undefined;
@@ -150,6 +151,13 @@ export function useControlStatus(
           key = intent.key;
           const target = intent.cancel ? { ...intent, journal: session.journal } : undefined;
           const active = target !== undefined && stop?.isCurrent(target);
+          // A terminal Stop may still be visible until the turn ends. On focus
+          // check the account without polling the command or the queue again.
+          if (terminalStop) {
+            if (!active) return;
+            await session.authorize(signal);
+            return { cooldown: 0 };
+          }
           if (target && stop?.admitted(target) && !intent.interruption)
             fastUntil = Date.now() + 3000;
           const fastAttempt = earlyRead;
@@ -203,7 +211,11 @@ export function useControlStatus(
             command.turn_sequence === target.turnSequence
           )
             stop?.completed(target);
-          if (commandIsTerminal(command)) return;
+          if (commandIsTerminal(command)) {
+            if (!active) return;
+            terminalStop = true;
+            return { cooldown: 0 };
+          }
           failures = 0;
           // An extra probe leaves the ordinary deadline and progress baseline intact.
           const remaining = fastAttempt ? fastAttempt.ordinaryAt - Date.now() : 0;

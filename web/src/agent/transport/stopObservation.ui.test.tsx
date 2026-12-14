@@ -181,6 +181,7 @@ it('offers a read-only check after delivery failure and drops it when the sign-i
   );
   const check = view.result.current.stopPresentation!.onCheckStatus;
   const snapshots = h.snapshot.mock.calls.length;
+  const commands = h.command.mock.calls.length;
   h.currentUser.mockResolvedValue('someone-else');
   await act(async () => {
     window.dispatchEvent(new Event('focus'));
@@ -190,6 +191,7 @@ it('offers a read-only check after delivery failure and drops it when the sign-i
   act(check);
   expect(h.snapshot).toHaveBeenCalledTimes(snapshots);
   expect(h.control).toHaveBeenCalledOnce();
+  expect(h.command).toHaveBeenCalledTimes(commands);
   view.unmount();
 });
 
