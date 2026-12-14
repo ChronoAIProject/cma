@@ -116,7 +116,7 @@ pub async fn verify_subject(
     metadata: &ProviderMetadata,
     access_token: &str,
 ) -> Result<VerifiedSubject, ProviderVerificationError> {
-    verify_subject_expected(
+    let result = verify_subject_expected(
         auth,
         metadata,
         access_token,
@@ -124,27 +124,6 @@ pub async fn verify_subject(
         tokio::time::Instant::now() + super::identity_http::DIRECT_TIMEOUT,
         true,
         &TokenEpoch::default(),
-    )
-    .await
-}
-
-pub(super) async fn verify_subject_expected(
-    auth: &AuthState,
-    metadata: &ProviderMetadata,
-    access_token: &str,
-    expected_subject: Option<&str>,
-    deadline: tokio::time::Instant,
-    need_profile: bool,
-    epoch: &TokenEpoch,
-) -> Result<VerifiedSubject, ProviderVerificationError> {
-    let result = verify_subject_once(
-        auth,
-        metadata,
-        access_token,
-        expected_subject,
-        deadline,
-        need_profile,
-        epoch,
     )
     .await;
     if result
@@ -157,7 +136,7 @@ pub(super) async fn verify_subject_expected(
     result
 }
 
-async fn verify_subject_once(
+pub(super) async fn verify_subject_expected(
     auth: &AuthState,
     metadata: &ProviderMetadata,
     access_token: &str,

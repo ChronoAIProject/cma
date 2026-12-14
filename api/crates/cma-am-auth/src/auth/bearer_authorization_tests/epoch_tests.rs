@@ -207,20 +207,67 @@ async fn caller_timeout_drops_only_its_wait_for_shared_introspection() {
 
 #[tokio::test]
 async fn invalidating_a_pending_bearer_forces_a_fresh_profile_lookup() {
+    for (status, remains_current) in [(200, true), (400, true), (401, false), (403, false)] {
+        let f = Fixture::new().await;
+        let gate = f.block().await;
+        let first = f.verify("fixture-access");
+        f.arrived(1).await;
+        f.auth.identity_store.invalidate_token("fixture-access");
+        *f.control.gate.write().await = None;
+        let fresh = retained(&f).await;
+        assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 2);
+        assert!(current(&f, &fresh));
+        f.control.status.store(status, Ordering::SeqCst);
+        gate.release.add_permits(1);
+        let error = first
+            .await
+            .unwrap()
+            .err()
+            .expect("old verification refused");
+        assert_eq!(
+            matches!(error, ProviderVerificationError::Rejected(_)),
+            !remains_current
+        );
+        assert_eq!(
+            current(&f, &fresh),
+            remains_current,
+            "late response {status}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn invalidating_a_shared_lookup_fences_both_callers_during_retry() {
     let f = Fixture::new().await;
     let gate = f.block().await;
+    f.control.status.store(503, Ordering::SeqCst);
     let first = f.verify("fixture-access");
     f.arrived(1).await;
-    f.auth.identity_store.invalidate_token("fixture-access");
-    *f.control.gate.write().await = None;
-    let fresh = retained(&f).await;
-    assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 2);
+    let second = crate::auth::identity_retry::verify(
+        &f.auth,
+        Some(&f.metadata),
+        "fixture-access",
+        None,
+        Some("fixture-owner"),
+        crate::auth::identity_retry::DEADLINE,
+    );
+    tokio::pin!(second);
+    assert!(futures_util::poll!(&mut second).is_pending());
     gate.release.add_permits(1);
-    assert!(matches!(
-        first.await.unwrap(),
-        Err(ProviderVerificationError::Unavailable(_))
-    ));
-    assert!(current(&f, &fresh));
+    tokio::select! {
+        _ = &mut second => panic!("profile must wait for retry"),
+        _ = f.arrived(1) => {}
+    }
+    f.auth.identity_store.invalidate_token("fixture-access");
+    f.control.status.store(200, Ordering::SeqCst);
+    gate.release.add_permits(4);
+    let (one, two) = tokio::join!(first, second);
+    for result in [one.unwrap(), two] {
+        assert!(matches!(
+            result,
+            Err(ProviderVerificationError::Unavailable(_))
+        ));
+    }
 }
 
 #[tokio::test]

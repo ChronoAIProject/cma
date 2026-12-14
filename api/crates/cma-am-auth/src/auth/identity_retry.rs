@@ -236,12 +236,15 @@ pub(super) async fn verify_detailed_with_profile(
         }
         Err(error) => Err(error),
     };
-    if result
-        .as_ref()
-        .err()
-        .is_some_and(|failure| failure.error.invalidates_evidence())
-    {
-        auth.identity_store.invalidate_key(&live_key, token);
+    if let Err(failure) = &result {
+        // A refusal revokes the credential. An inconclusive old lookup can
+        // only invalidate the authority it captured before the provider call.
+        if matches!(failure.error, Error::Rejected(_)) {
+            auth.identity_store.invalidate_token(token);
+        } else if failure.error.invalidates_evidence() {
+            auth.identity_store
+                .invalidate_epoch(&live_key, &token_epoch);
+        }
     }
     result
 }
