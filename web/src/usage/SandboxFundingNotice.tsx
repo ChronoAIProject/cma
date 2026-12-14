@@ -36,11 +36,9 @@ export function SandboxFundingNotice({
       ? 'Billing status is temporarily unavailable'
       : state === 'grace'
         ? 'Your balance is slightly negative. Your Sandbox is still available. Top up in NyxID to avoid a pause.'
-        : usage
-          ? 'Your account is restricted.'
-          : paused
-            ? 'Your Sandbox is paused. Top up, then select Resume.'
-            : 'Safely pausing your Sandbox. Your files will be preserved';
+        : paused
+          ? 'Your Sandbox is paused. Top up, then select Resume.'
+          : 'Your account is restricted.';
   return (
     <Alert
       live={false}
@@ -77,14 +75,18 @@ export function SandboxFundingNotice({
           {returned && (
             <p>Your account is still restricted; check the payment and available funds in NyxID.</p>
           )}
-          <p>
-            Compute charges stop after pause. Retained disk continues to be billed until you delete
-            the Sandbox.
-          </p>
-          <p>
-            Conversation history and exported Deliverables can be downloaded now. Workspace files
-            are preserved and become available after a top-up and manual Resume.
-          </p>
+          {(usage || paused) && (
+            <>
+              <p>
+                Compute charges stop after pause. Retained disk continues to be billed until you
+                delete the Sandbox.
+              </p>
+              <p>
+                Conversation history and exported Deliverables can be downloaded now. Workspace
+                files are preserved and become available after a top-up and manual Resume.
+              </p>
+            </>
+          )}
         </>
       )}
     </Alert>

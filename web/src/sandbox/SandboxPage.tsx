@@ -405,7 +405,10 @@ export function SandboxPage({
           onCancel={() => onNavigate({ kind: 'home' })}
         />
       ) : null}
-      <SandboxFundingNotice funding={ownerFunding} paused={sandbox.status === 'paused'} />
+      <SandboxFundingNotice
+        funding={ownerFunding}
+        paused={!stale && sandbox.status === 'paused'}
+      />
       <SandboxAlerts
         sandbox={sandbox}
         pollError={pollError}
