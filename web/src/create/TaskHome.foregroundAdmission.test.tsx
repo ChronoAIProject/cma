@@ -23,7 +23,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it.each(['allowed', 'denied', 'unavailable', 'wrong owner'])(
+it.each(['allowed', 'disabled', 'denied', 'unavailable', 'wrong owner'])(
   'keeps the same draft and blocks every submit path through a held policy check ending %s',
   async (outcome) => {
     const current = vi.fn<AuthProvider['current']>().mockResolvedValue(account);
@@ -78,7 +78,10 @@ it.each(['allowed', 'denied', 'unavailable', 'wrong owner'])(
         policy.reject(new ApiError(outcome === 'denied' ? 403 : 503, 'Failed')),
       );
     else {
-      const value = await taskExperience(outcome === 'wrong owner' ? 'other' : 'owner').read();
+      const value = await taskExperience(
+        outcome === 'wrong owner' ? 'other' : 'owner',
+        outcome !== 'disabled',
+      ).read();
       await act(async () => policy.resolve(value));
     }
     if (outcome === 'allowed') expect(button).toBeEnabled();
