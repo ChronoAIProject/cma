@@ -13,6 +13,17 @@ const account: AuthState = {
   user: { id: 'owner', handle: 'owner', capabilities: [], visitor: false },
 };
 
+async function returnToPage() {
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  try {
+    await act(async () => fireEvent(document, new Event('visibilitychange', { bubbles: true })));
+    visibility.mockReturnValue('visible');
+    await act(async () => fireEvent(document, new Event('visibilitychange', { bubbles: true })));
+  } finally {
+    visibility.mockRestore();
+  }
+}
+
 it.each([401, 403, 404])(
   'keeps a %i refusal while a sibling resumes after account renewal',
   async (status) => {
@@ -52,7 +63,7 @@ it.each([401, 403, 404])(
     await waitFor(() => expect(b).toHaveTextContent('ready'));
     const confirmation = deferred<AuthState>();
     current.mockReturnValueOnce(confirmation.promise);
-    await act(async () => fireEvent.focus(window));
+    await returnToPage();
     expect(eligible).toHaveBeenCalledOnce();
     await act(async () => confirmation.resolve(account));
     await waitFor(() => expect(eligible).toHaveBeenCalledTimes(2));
@@ -102,7 +113,7 @@ it('keeps the sibling retry floor across foreground account renewal', async () =
     await act(async () => vi.advanceTimersByTimeAsync(0));
     expect(read).toHaveBeenCalledOnce();
     await act(async () => vi.advanceTimersByTimeAsync(1000));
-    await act(async () => fireEvent.focus(window));
+    await returnToPage();
     expect(provider.current).toHaveBeenCalledTimes(2);
     await act(async () => vi.advanceTimersByTimeAsync(88_999));
     expect(read).toHaveBeenCalledOnce();

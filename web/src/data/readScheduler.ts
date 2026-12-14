@@ -55,6 +55,7 @@ export interface ReadDescriptor<T> {
   readonly initial?: ReadResult<T>;
   readonly onHidden?: () => void;
   readonly forgetOnDispose?: boolean | (() => boolean);
+  readonly refetchOnMount?: 'always';
   readonly read: (
     signal: AbortSignal,
     publish: (partial: T) => void,
@@ -86,7 +87,10 @@ interface RecoveryPlan {
 /** Share evidence and protocol deadlines while subscribers retain their view and receipt state. */
 export function watchRecovery<T = never>(
   runtime: ReadRuntime,
-  options: Pick<ReadDescriptor<null>, 'identity' | 'notBefore' | 'onHidden' | 'forgetOnDispose'>,
+  options: Pick<
+    ReadDescriptor<null>,
+    'identity' | 'notBefore' | 'onHidden' | 'forgetOnDispose' | 'refetchOnMount'
+  >,
   read: (
     signal: AbortSignal,
     publish: (value: T) => void,
@@ -384,6 +388,7 @@ export function useScheduledRead<T>(
     descriptor.activity,
     descriptor.notBefore,
     descriptor.forgetOnDispose,
+    descriptor.refetchOnMount,
     descriptor.resourceClass,
     authority.session,
   ]);

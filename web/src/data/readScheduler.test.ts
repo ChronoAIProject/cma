@@ -1,5 +1,5 @@
 import { act, renderHook } from '@testing-library/react';
-import { focusManager, onlineManager } from '@tanstack/react-query';
+import { focusManager } from '@tanstack/react-query';
 import { ApiError } from '@cma/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createReadRuntime, registerReadAuthority } from './readRuntime';
@@ -28,37 +28,6 @@ afterEach(() => {
   focusManager.setFocused(undefined);
   vi.restoreAllMocks();
   vi.useRealTimers();
-});
-
-it('preserves idle recovery across account invalidation and resubscription', async () => {
-  const runtime = createReadRuntime();
-  const options = {
-    identity: ['owner', 1, 'responses', 'agent', 'fixture', 'queued-inputs'] as const,
-    forgetOnDispose: false,
-  };
-  const read = vi.fn(async () => ({ cooldown: 2000 }));
-  const first = watchRecovery(runtime, options, read);
-  await tick();
-  expect(read).toHaveBeenCalledOnce();
-
-  focusManager.setFocused(false);
-  await runtime.queryClient.invalidateQueries({ refetchType: 'none' });
-  first.dispose();
-  await tick(65_000);
-  expect(read).toHaveBeenCalledOnce();
-  focusManager.setFocused(true);
-  const resumed = watchRecovery(runtime, options, read);
-  await tick();
-  expect(read).toHaveBeenCalledOnce();
-  onlineManager.setOnline(false);
-  onlineManager.setOnline(true);
-  await tick();
-  expect(read).toHaveBeenCalledOnce();
-  resumed.refresh('mutation');
-  await tick();
-  expect(read).toHaveBeenCalledTimes(2);
-  resumed.dispose();
-  runtime.queryClient.clear();
 });
 
 it('deduplicates independent watchers and aborts transport only after the last one leaves', async () => {

@@ -1,4 +1,4 @@
-import { focusManager, type QueryState } from '@tanstack/react-query';
+import type { QueryState } from '@tanstack/react-query';
 import { ApiError, raceWithAbortSignal } from '@cma/client';
 import { classifyReadFailure, ReadRevisionBehind } from './readFailure';
 import { scheduledReadKey } from './readIdentity';
@@ -9,7 +9,12 @@ import {
   readIsDenied,
   readStaleTime,
 } from './readPolicy';
-import { readAuthority, type ReadRuntime } from './readRuntime';
+import {
+  canObservePage,
+  observesAccountLifecycle,
+  readAuthority,
+  type ReadRuntime,
+} from './readRuntime';
 import type { ReadDescriptor, ReadObservation, ReadResult } from './readScheduler';
 
 interface Sample<T> {
@@ -54,8 +59,7 @@ export function readOptions<T>(
   const queryClient = runtime.queryClient;
   const queryKey = scheduledReadKey(descriptor.identity);
   const authority = readAuthority(runtime, descriptor.identity);
-  const admitted = () =>
-    descriptor.enabled && authority.canRead() && focusManager.isFocused() && !document.hidden;
+  const admitted = () => descriptor.enabled && authority.canRead() && canObservePage();
   const state = () => queryClient.getQueryState<Sample<T>, Error>(queryKey);
   const failure = () => describeError(state());
   const recovery = () => state()?.data?.result.recovery;
@@ -149,13 +153,14 @@ export function readOptions<T>(
     staleTime: readStaleTime(descriptor.resourceClass),
     refetchOnWindowFocus: () =>
       automaticPermitted() &&
+      !(authority.bootstrap && observesAccountLifecycle(runtime)) &&
       recovery() === undefined &&
       (descriptor.resourceClass === 'authority' ||
       (state()?.data?.result.activity ?? descriptor.activity) !== 'idle'
         ? ('always' as const)
         : true),
     refetchOnReconnect: () => !authority.bootstrap && automaticPermitted() && !idleRecovery(),
-    refetchOnMount: () => automaticPermitted() && !idleRecovery(),
+    refetchOnMount: () => automaticPermitted() && (descriptor.refetchOnMount ?? !idleRecovery()),
     refetchIntervalInBackground: false as const,
     // The watcher checks a bounded attempt again at dispatch, including after timer throttling.
     refetchInterval: descriptor.pendingActivity ? (false as const) : interval,

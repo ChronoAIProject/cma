@@ -51,6 +51,7 @@ async function fixture(bound = false) {
   await act(async () => {});
   const held = deferred();
   current.mockReturnValueOnce(held.promise);
+  if (bound) await hint('offline');
   await hint(bound ? 'online' : 'focus');
   expect(current).toHaveBeenCalledTimes(2);
   return { current, provider, view, held, runtime };
@@ -100,35 +101,34 @@ it.each(['focus', 'online', 'visibilitychange', 'retry'])(
   },
 );
 
-it.each(['already online', 'returning online'])(
-  'queues one bound account follow-up when %s',
-  async (connection) => {
-    const current = vi.fn<AuthProvider['current']>().mockResolvedValue(owner('owner-a'));
-    const provider: AuthProvider = { current, signIn: vi.fn(), signOut: vi.fn() };
-    const runtime = createReadRuntime();
-    bindAuthRuntime(provider, runtime);
-    const view = mount(provider);
-    try {
-      await act(async () => {});
-      expect(current).toHaveBeenCalledOnce();
-      const held = deferred();
-      current.mockReturnValueOnce(held.promise).mockResolvedValue(owner('owner-b'));
-      if (connection === 'returning online') await hint('offline');
-      await hint('online');
-      expect(current).toHaveBeenCalledTimes(2);
-      await hint('online');
-      await hint('online');
-      expect(current).toHaveBeenCalledTimes(2);
-      await act(async () => held.resolve(owner('owner-a')));
-      await advance(0);
-      expect(current).toHaveBeenCalledTimes(3);
-      expect(screen.getByText('owner-b')).toBeInTheDocument();
-    } finally {
-      view.unmount();
-      runtime.queryClient.clear();
-    }
-  },
-);
+it('renews a bound account once on reconnect and ignores duplicate online events', async () => {
+  const current = vi.fn<AuthProvider['current']>().mockResolvedValue(owner('owner-a'));
+  const provider: AuthProvider = { current, signIn: vi.fn(), signOut: vi.fn() };
+  const runtime = createReadRuntime();
+  bindAuthRuntime(provider, runtime);
+  const view = mount(provider);
+  try {
+    await act(async () => {});
+    expect(current).toHaveBeenCalledOnce();
+    const held = deferred();
+    current.mockReturnValueOnce(held.promise).mockResolvedValue(owner('owner-b'));
+    await hint('online');
+    expect(current).toHaveBeenCalledOnce();
+    await hint('offline');
+    await hint('online');
+    expect(current).toHaveBeenCalledTimes(2);
+    await hint('online');
+    await hint('online');
+    expect(current).toHaveBeenCalledTimes(2);
+    await act(async () => held.resolve(owner('owner-a')));
+    await advance(0);
+    expect(current).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('owner-a')).toBeInTheDocument();
+  } finally {
+    view.unmount();
+    runtime.queryClient.clear();
+  }
+});
 
 it('coalesces event bursts once per in-flight read and stops when events stop', async () => {
   const { current, held } = await fixture();

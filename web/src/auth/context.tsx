@@ -215,8 +215,8 @@ export function AuthContextProvider({
       if (!runtime || accountWatch || suspended || signedOut.current) return;
       const onLifecycle = (foreground: boolean) => {
         if (!live || suspended || signedOut.current) return;
-        if (suspend(nextAccountAttempt(provider), !foreground) && foreground)
-          accountWatch?.refresh('foreground');
+        suspend(nextAccountAttempt(provider), !foreground);
+        if (foreground) accountWatch?.refresh('foreground');
       };
       const onAccount = (next: AuthState, attempt?: number) => {
         if (!live || suspended || signedOut.current || leaving !== undefined) return;
@@ -338,7 +338,7 @@ export function AuthContextProvider({
     refresh(true);
     window.addEventListener('popstate', navigation);
     window.addEventListener('cma:navigate', navigation);
-    window.addEventListener('online', backgroundRefresh);
+    if (!runtime) window.addEventListener('online', backgroundRefresh);
     const unsubscribeVisibility = runtime ? undefined : subscribeToPageFocus(visible);
 
     return () => {
@@ -355,7 +355,7 @@ export function AuthContextProvider({
       window.removeEventListener('pageshow', restore);
       window.removeEventListener('popstate', navigation);
       window.removeEventListener('cma:navigate', navigation);
-      window.removeEventListener('online', backgroundRefresh);
+      if (!runtime) window.removeEventListener('online', backgroundRefresh);
       accountWatch?.dispose();
       unsubscribeVisibility?.();
     };

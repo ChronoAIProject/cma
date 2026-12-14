@@ -1,4 +1,4 @@
-import { focusManager, type QueryClient } from '@tanstack/react-query';
+import { focusManager, onlineManager, type QueryClient } from '@tanstack/react-query';
 import type { AuthProvider } from '../auth/types';
 import { createQueryClient } from './queryClient';
 import type { ReadIdentity } from './readIdentity';
@@ -110,6 +110,12 @@ export function readAuthority(runtime: ReadRuntime, identity: ReadIdentity) {
 
 const accountLifecycle = new WeakMap<ReadRuntime, (foreground: boolean) => void>();
 
+export const observesAccountLifecycle = (runtime: ReadRuntime) => accountLifecycle.has(runtime);
+
+export function canObservePage() {
+  return focusManager.isFocused() && !document.hidden && onlineManager.isOnline();
+}
+
 export function registerAccountLifecycle(
   runtime: ReadRuntime,
   callback: (foreground: boolean) => void,
@@ -135,26 +141,37 @@ export function retainReadRuntime(
   let retained = consumers.get(runtime);
   if (!retained) {
     const listeners = new Set<{ onForeground?: () => void; onHidden?: () => void }>();
-    let hidden = false;
-    const unsubscribe = focusManager.subscribe((focused) => {
-      if (!focused || document.hidden) {
-        if (!hidden) {
-          hidden = true;
-          backgroundedAt.set(runtime, Date.now());
-          accountLifecycle.get(runtime)?.(false);
-        }
+    let available = canObservePage();
+    const onAvailability = () => {
+      const next = canObservePage();
+      if (next === available) {
+        if (next && !observesAccountLifecycle(runtime))
+          for (const listener of listeners) listener.onForeground?.();
+        return;
+      }
+      available = next;
+      if (!available) {
+        backgroundedAt.set(runtime, Date.now());
+        accountLifecycle.get(runtime)?.(false);
         for (const listener of listeners) listener.onHidden?.();
         void runtime.queryClient.cancelQueries({
           predicate: (query) => query.queryKey[2] === 'scheduled-read',
         });
       } else {
-        hidden = false;
         accountLifecycle.get(runtime)?.(true);
         for (const listener of listeners) listener.onForeground?.();
       }
-    });
+    };
+    const unsubscribeFocus = focusManager.subscribe(onAvailability);
+    const unsubscribeOnline = onlineManager.subscribe(onAvailability);
     runtime.queryClient.mount();
-    retained = { listeners, unsubscribe };
+    retained = {
+      listeners,
+      unsubscribe() {
+        unsubscribeFocus();
+        unsubscribeOnline();
+      },
+    };
     consumers.set(runtime, retained);
   }
   const listener = { onForeground, onHidden };
