@@ -13,21 +13,22 @@ Review route and state prototypes privately before implementation. Publish the a
 - `web/design/references/eg-channel-studio.html`
 - `web/design/references/taskhome.html`
 
-Every reference uses 100% synthetic data. Exclude internal domains, private filesystem paths, real identifiers, email addresses, credentials, captured response bodies, and stack traces. Check visible text, HTML comments, script data, URLs, attributes, accessible names, hidden content, and clipboard payloads. Synthetic data must also avoid credential-shaped literals. Do not bypass secret scanning.
+Every reference uses 100% synthetic data. Exclude internal domains, private filesystem paths, real identifiers, email addresses, credentials, captured response bodies, and stack traces. Check visible text, HTML comments, script data, URLs, attributes, accessible names, hidden content, and clipboard payloads. Synthetic data must also avoid credential-shaped literals.
 
-Each HTML reference is one file with a relative stylesheet link to `../../src/styles/design-platform.css`. Its local layout styles consume the real palette. Do not embed a substitute palette, load an external font, use a CDN, or fetch application data. Keep synthetic demonstration controls functional. Static examples must not imply an unavailable action.
+Each HTML reference is one file with a relative stylesheet link to `../../src/styles/design-platform.css`. Keep local layout styles in that file and use the real palette. Do not embed a substitute palette, load an external font, use a CDN, or fetch application data. Keep synthetic demonstration controls functional. Static examples must not imply an unavailable action.
 
 ## Reuse controls and keep one interaction library
 
-Compose shared controls and feedback with safe display data and action callbacks. Use feature kits to compose domain-free controls for one feature. Put shared variants, their contracts, and their tests in `web/src/ui/`. Keep the live announcer there. Reuse shared native controls and use shared wrappers for interactions that need React Aria's keyboard or focus behavior. The library and import rules are in [CLAUDE.md §7](../../CLAUDE.md#7-frontend-rules).
+Compose shared controls and feedback with safe display data and action callbacks. Use feature kits to compose domain-free controls for one feature. Put shared variants, their contracts, and their tests in `web/src/ui/`. Keep the live announcer there. Reuse shared native controls and use shared wrappers for interactions that need React Aria's keyboard or focus behavior. Keep skinned component libraries out of the application. See the library and import rules in [CLAUDE.md §7](../../CLAUDE.md#7-frontend-rules).
 
-Use colocated CSS Modules and semantic tokens. Leave global sheets and palette definitions alone when styling a page. Migrate legacy CSS within its assigned scope. Preserve shared colors, borders, typography, control dimensions, and spacing through component APIs. Static references keep their local styles in the HTML file.
+Use semantic tokens in colocated CSS Modules. Do not introduce literal colors, copied theme values, page-specific palette variables, or overrides of palette definitions.
+Preserve shared colors, borders, typography, control dimensions, and spacing through component APIs. Keep new page styling out of global sheets and migrate legacy CSS within its assigned scope.
 
 ### Placement and overlays
 
 Pass a module-local `styles.<name>Placement` class to `placement`. Limit it to layout properties such as margins, grid positioning, alignment, flex, order, insets, and inline sizes. The shared component owns colors, borders, fonts, and focus treatments.
 
-For React Aria overlays, pass a module-local class and use React Aria's state attributes such as `data-entering`, `data-focused`, and `data-placement`. Portals preserve the module class. Use the shared layer tokens, compose classes within the same directory, and use shared variants for overlay presentation.
+For React Aria overlays, pass a module-local class and use React Aria's state attributes such as `data-entering`, `data-focused`, and `data-placement`. Portals preserve the module class. Use the shared layer tokens and variants for overlay presentation.
 
 ## Use soft hairlines with honest contrast
 
@@ -77,7 +78,7 @@ Keep TanStack Query imports within the data layer and its existing provider and 
 
 ## Retire tests that enforce a superseded design
 
-Review test dispositions in the redesign PR. List the tests removed or changed, the superseded assertions, and their replacement or retained coverage. Keep evidence private.
+Review test dispositions in the redesign PR. List the tests removed or changed, the superseded assertions, and their replacement or retained coverage.
 
 When a test mixes obsolete presentation with useful behavior, preserve or move the useful assertions before removing the old expectation. Retain coverage for authorization, safe display, command identity, uncertain outcomes, recovery receipts, draft retention, cancellation, keyboard access, focus, and layout stability. Do not skip suites, loosen budgets, remove sentinels, or lower coverage to obtain a pass.
 
@@ -90,7 +91,7 @@ Before reporting any UI change, inspect the actual whole page at **1440 x 900 fi
 1. Check the alignment baseline. Compare the sidebar, page heading, content column, card edges, and action rows. Preserve shared gutters and unchanged anchors through loading and state changes.
 2. Check for dead controls and filler copy. Every visible action must work or have a useful disabled-state explanation. Remove fake actions, redundant instructions, and temporary checking copy. Give each operation one entry. Remove duplicate or empty page, panel, and card toolbars.
 3. Check unified fonts. Use the shared family and type hierarchy for headings, body text, metadata, fields, and buttons. Check weight, line height, truncation, and the larger-text setting without introducing a local font.
-4. Check the real palette and soft hairlines. Confirm real design-platform tokens, correct border roles, readable states in both themes, and complete keyboard focus outlines. Text colors must not become borders.
+4. Check the real palette and soft hairlines. Confirm real design-platform tokens, correct border roles, readable states in both themes, and complete keyboard focus outlines.
 
 Exercise pointer and keyboard interactions, focus removal, long content, reduced motion, errors, and supported permission states. Measure CLS and unchanged anchors across the real state sequence. Capture evidence for the reviewed revision and report any unresolved check explicitly. Keep raw measurements and review records outside the public design whitelist.
 

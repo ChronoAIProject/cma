@@ -53,6 +53,7 @@ Keep CI in `.github/`, the Rust workspace in `api/`, and the React project in
 `web/`. The switch registry schema and catalog live in `config/`.
 Root files are limited to `CLAUDE.md`, `AGENTS.md`, `CONTRIBUTING.md`, `README.md`,
 `LICENSE`, `NOTICE`, `.gitignore`, and `.dockerignore`. Keep project tooling and lockfiles below the root.
+Only the files and directories listed above belong at the repository root.
 
 ### 2.1 Terminology
 
@@ -335,8 +336,6 @@ architecture Markdown; regenerate and review the SVGs with
 
 ## 4. Infrastructure stays outside GitHub
 
-Follow the infrastructure restrictions in [AGENTS.md](AGENTS.md#public-repository-boundary).
-
 Build recipes live only at `web/Dockerfile`, `api/crates/cma/Dockerfile`,
 `api/crates/cmaeg/Dockerfile`, `api/crates/cma-journey-probe/Dockerfile`, and
 `api/crates/layer4-runtime/Dockerfile`. Their build context is the repository root.
@@ -454,6 +453,7 @@ For selected Web changes, the [required Web workflow](.github/workflows/ci-web-r
 checks the unit and coverage receipts against the tested revision. Section 7
 lists the required checks and rollout. The separate
 [Web qualification workflow](.github/workflows/ci-web.yml) reports its own results.
+Promote qualification suites individually and only after review.
 
 ### Additional gates on a PR from `develop` into `main`
 
