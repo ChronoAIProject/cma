@@ -108,14 +108,6 @@
   border-color: var(--dsw-alias-border-l4);
 }
 
-[class~='setup-cancel'] .button--outline {
-  border-color: var(--dsw-alias-label-secondary);
-}
-
-[class~='setup-cancel'] .button--outline:hover:not(:disabled, [aria-disabled='true']) {
-  border-color: var(--dsw-alias-label-primary);
-}
-
 /* A control sitting on dark chrome, with a light label in either theme. */
 .button--toolbar {
   color: var(--dsw-static-zinc-0);

@@ -1,7 +1,7 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { PageHeader } from './PageHeader';
+import { PageHeader, PageHeaderChip } from './PageHeader';
 import { MoreActions } from './MoreActions';
 
 describe('PageHeader', () => {
@@ -63,7 +63,7 @@ describe('PageHeader', () => {
         title="Prove lemma"
         headingId="title-id"
         badge={<span>Working</span>}
-        meta={<span>agent/one</span>}
+        meta={<PageHeaderChip>agent/one</PageHeaderChip>}
         description="Created manually"
         actions={<button type="button">Stop</button>}
       />,
