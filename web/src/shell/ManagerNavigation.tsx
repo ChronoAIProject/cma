@@ -229,8 +229,13 @@ function ViewerNavigation({
   }
   useImperativeHandle(ref, () => ({ openEnvironments }));
   useLayoutEffect(() => {
-    if (route.kind === 'agent_manager' && takePersonalSandboxHandoff?.(viewerId, authEpoch))
-      openEnvironments({ scope: 'personal' });
+    if (route.kind !== 'agent_manager' || !takePersonalSandboxHandoff) return;
+    const controller = new AbortController();
+    queueMicrotask(() => {
+      if (!controller.signal.aborted && takePersonalSandboxHandoff(viewerId, authEpoch))
+        openEnvironments({ scope: 'personal' });
+    });
+    return () => controller.abort();
   });
   useLayoutEffect(() => {
     if (currentAgent === undefined || navigation.status !== 'ready') return;
