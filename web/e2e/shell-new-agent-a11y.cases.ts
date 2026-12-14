@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
+import { writeFile } from 'node:fs/promises';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
 import { rail, routePolicy, settleShell } from './shell-layout.fixture';
 
@@ -86,65 +87,177 @@ export async function assertNewAgentCommandSemantics(page: Page, chromium = true
   }
 }
 
+const interactiveControls = [
+  'a[href]',
+  'area[href]',
+  'button',
+  'input:not([type="hidden"])',
+  'select',
+  'textarea',
+  'summary',
+  'audio[controls]',
+  'video[controls]',
+  '[contenteditable]:not([contenteditable="false"])',
+  '[tabindex]',
+  ...[
+    'button',
+    'checkbox',
+    'combobox',
+    'link',
+    'menuitem',
+    'menuitemcheckbox',
+    'menuitemradio',
+    'option',
+    'radio',
+    'scrollbar',
+    'searchbox',
+    'slider',
+    'spinbutton',
+    'switch',
+    'tab',
+    'textbox',
+    'treeitem',
+  ].map((role) => `[role~="${role}"]`),
+].join(', ');
+
+function sidebarHitTest(sidebar: Locator) {
+  return sidebar.locator(interactiveControls).evaluateAll((controls) => {
+    const hits = [];
+    for (const control of controls) {
+      if (
+        control.closest('[inert], [aria-hidden="true"]') ||
+        !control.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+      )
+        continue;
+      const { x, y, width, height } = control.getBoundingClientRect();
+      const center = { x: x + width / 2, y: y + height / 2 };
+      if (
+        !width ||
+        !height ||
+        center.x < 0 ||
+        center.y < 0 ||
+        center.x >= innerWidth ||
+        center.y >= innerHeight
+      )
+        continue;
+      const target = document.elementFromPoint(center.x, center.y);
+      hits.push({
+        name: control.getAttribute('aria-label') ?? control.textContent?.trim() ?? control.tagName,
+        center,
+        intercept: control.contains(target)
+          ? null
+          : (target?.closest('[role]')?.getAttribute('role') ?? target?.tagName ?? 'no hit'),
+      });
+    }
+    return hits;
+  });
+}
+
 export function registerNewAgentAccessibilityCases() {
-  for (const [width, height] of [
-    [1440, 900],
-    [390, 844],
+  for (const viewport of [
+    { width: 1440, height: 900 },
+    { width: 390, height: 844 },
   ] as const) {
     for (const theme of ['light', 'dark'] as const) {
-      test(`LOCAL disabled New agent help leaves navigation reachable at ${width}px in ${theme}`, async ({
-        page,
-        baseURL,
-      }) => {
-        await page.setViewportSize({ width, height });
-        await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
-        await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
-        const boundary = new LocalStartup();
-        await boundary.route(page, baseURL!);
-        await page.route('**/api/v1/organizations', (route) =>
-          route.fulfill({
-            json: { items: [{ id: 'org', role: 'viewer', display_name: 'Research' }] },
-          }),
-        );
-        await page.route('**/api/v1/agents/provenance?**', (route) =>
-          route.fulfill({ json: { items: [] } }),
-        );
-        await page.goto('/organizations/org/agents');
-        if (width === 390) {
-          await page.getByRole('button', { name: 'Show navigation', exact: true }).click();
-        }
-        const sidebar = page.getByRole('complementary', { name: 'Application navigation' });
-        const home = sidebar.getByRole('link', { name: 'CMA home' });
-        const hide = sidebar.getByRole('button', { name: 'Hide navigation', exact: true });
-        const search = sidebar.getByRole('button', { name: 'Search', exact: true });
-        const create = sidebar.getByRole('button', { name: 'New agent', exact: true });
-        await expect(create).toHaveAccessibleDescription('Switch to Personal to create an Agent.');
-        await hide.focus();
-        await page.keyboard.press('Tab');
-        await expect(create).toBeFocused();
-        const tooltip = page.getByRole('tooltip');
-        await expect(tooltip).toHaveText('Switch to Personal to create an Agent.');
-        await expect(tooltip).toBeInViewport({ ratio: 1 });
+      for (const input of ['keyboard', 'touch'] as const) {
+        test.describe(`${viewport.width}px ${theme} ${input}`, () => {
+          test.use({
+            viewport,
+            colorScheme: theme,
+            hasTouch: input === 'touch',
+            reducedMotion: 'reduce',
+          });
+          test('LOCAL disabled New agent help keeps every sidebar control reachable', async ({
+            page,
+            baseURL,
+          }, info) => {
+            await page.addInitScript(
+              (value) => localStorage.setItem('cma:appearance', value),
+              theme,
+            );
+            const boundary = new LocalStartup();
+            await boundary.route(page, baseURL!);
+            await page.route('**/api/v1/organizations', (route) =>
+              route.fulfill({
+                json: { items: [{ id: 'org', role: 'viewer', display_name: 'Research' }] },
+              }),
+            );
+            await page.route('**/api/v1/agents/provenance?**', (route) =>
+              route.fulfill({
+                json: {
+                  items: [
+                    {
+                      agent_id: boundary.agent.id,
+                      title: 'Project review',
+                      status: 'ready',
+                      creation_origin: 'manual',
+                      created_at: boundary.agent.created_at,
+                      updated_at: boundary.agent.created_at,
+                    },
+                  ],
+                },
+              }),
+            );
+            await page.goto('/organizations/org/agents');
+            const inventory = page.getByRole('list', { name: 'Agents in this scope' });
+            await expect(
+              inventory.getByRole('link', { name: 'Project review', exact: true }),
+            ).toBeVisible();
+            const sidebar = page.getByRole('complementary', { name: 'Application navigation' });
+            const drawer = page.getByRole('dialog', { name: 'Navigation', exact: true });
+            const surface = viewport.width === 390 ? drawer : sidebar;
+            if (viewport.width === 390) {
+              await page.getByRole('button', { name: 'Show navigation', exact: true }).click();
+              await expect(drawer).toBeVisible();
+            }
+            const create = sidebar.getByRole('button', { name: 'New agent', exact: true });
+            await expect(create).toHaveAccessibleDescription(
+              'Switch to Personal to create an Agent.',
+            );
+            const closed = await sidebarHitTest(surface);
+            expect(closed.length).toBeGreaterThan(0);
+            expect(closed.filter(({ intercept }) => intercept !== null)).toEqual([]);
 
-        for (const [label, control] of [
-          ['CMA home', home],
-          ['Hide navigation', hide],
-          ['Search', search],
-        ] as const) {
-          await expect(control).toBeVisible();
-          await expect
-            .poll(
-              () =>
-                control.evaluate((node) => {
-                  const { x, y, width, height } = node.getBoundingClientRect();
-                  return node.contains(document.elementFromPoint(x + width / 2, y + height / 2));
-                }),
-              label,
-            )
-            .toBe(true);
-        }
-        await expect(tooltip).toBeVisible();
-      });
+            if (input === 'touch') {
+              const bounds = await create.boundingBox();
+              if (!bounds) throw new Error('The New agent button has no bounding box.');
+              await page.touchscreen.tap(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+            } else {
+              await sidebar.getByRole('button', { name: 'Hide navigation', exact: true }).focus();
+              await page.keyboard.press('Tab');
+              await expect(create).toBeFocused();
+            }
+            const tooltip = page.getByRole('tooltip');
+            await expect(tooltip).toHaveText('Switch to Personal to create an Agent.');
+            const open = await sidebarHitTest(surface);
+            const measurements = info.outputPath('sidebar-hit-test.json');
+            await writeFile(
+              measurements,
+              JSON.stringify({
+                viewport,
+                theme,
+                input,
+                tooltip: await tooltip.boundingBox(),
+                placement: await tooltip.getAttribute('data-placement'),
+                controls: open,
+              }),
+            );
+            await info.attach('sidebar hit test', {
+              path: measurements,
+              contentType: 'application/json',
+            });
+            await page.screenshot({ path: info.outputPath('sidebar-tooltip.png') });
+            expect
+              .soft(open.map(({ name, center }) => ({ name, center })))
+              .toEqual(closed.map(({ name, center }) => ({ name, center })));
+            expect.soft(open.filter(({ intercept }) => intercept !== null)).toEqual([]);
+            await expect(tooltip).toBeInViewport({ ratio: 1 });
+            expect(await tooltip.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(
+              true,
+            );
+          });
+        });
+      }
     }
   }
 
