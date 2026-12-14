@@ -23,6 +23,7 @@ enum Order {
     LostCommitReply,
     UnknownAbort,
     SecondAbort,
+    AbortsExhausted,
     ReceiptUnavailable,
     ReceiptCorrupt,
 }
@@ -51,8 +52,7 @@ impl AgentCommandStore for RaceStore {
             let mut first = self.first_request.lock().unwrap();
             if attempt == 0 {
                 *first = Some(request.clone());
-            } else if attempt == 1 && self.order != Order::UserWins {
-                let original = first.as_ref().unwrap();
+            } else if let Some(original) = first.as_ref() {
                 assert_eq!(request.envelope, original.envelope);
                 assert_eq!(request.response_id, original.response_id);
                 assert_eq!(request.key_sha256, original.key_sha256);
@@ -110,7 +110,11 @@ impl AgentCommandStore for RaceStore {
                 },
             );
         }
-        if self.order == Order::SecondAbort && attempt == 1 {
+        // Attempt zero observed the real setup write. Abort one or both refreshes.
+        if matches!(
+            (self.order, attempt),
+            (Order::SecondAbort, 1) | (Order::AbortsExhausted, 1 | 2)
+        ) {
             return Err(CommandLedgerError::KnownAborted);
         }
         let result = self.inner.reserve_command(request).await;
@@ -215,6 +219,7 @@ async fn onboarding_setup_fence_race_admits_one_public_append() {
         Order::UserWins,
         Order::TaskWins,
         Order::LostCommitReply,
+        Order::SecondAbort,
     ] {
         Box::pin(admission_case(order)).await;
     }
@@ -227,7 +232,7 @@ async fn onboarding_setup_fence_race_preserves_refusals() {
         Order::Stop,
         Order::Pinned,
         Order::UnknownAbort,
-        Order::SecondAbort,
+        Order::AbortsExhausted,
         Order::ReceiptUnavailable,
         Order::ReceiptCorrupt,
     ] {
@@ -310,6 +315,8 @@ async fn admission_case(order: Order) {
         return;
     }
     let first = submit(&router, &f, false).await;
+    // A later same-key replay is a separate public request.
+    race.first_request.lock().unwrap().take();
     if matches!(
         order,
         Order::ConfirmedDuringRecovery
@@ -332,7 +339,7 @@ async fn admission_case(order: Order) {
         order,
         Order::Stop
             | Order::UnknownAbort
-            | Order::SecondAbort
+            | Order::AbortsExhausted
             | Order::ReceiptUnavailable
             | Order::ReceiptCorrupt
     ) {
@@ -348,7 +355,11 @@ async fn admission_case(order: Order) {
         );
         assert_eq!(
             reserve_count,
-            if order == Order::SecondAbort { 2 } else { 1 }
+            if order == Order::AbortsExhausted {
+                3
+            } else {
+                1
+            }
         );
         assert_eq!(
             f.store
@@ -371,7 +382,7 @@ async fn admission_case(order: Order) {
                 assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
                 assert_eq!(problem["error"]["code"], "response_unavailable");
             }
-            Order::SecondAbort => {
+            Order::AbortsExhausted => {
                 assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
                 assert_eq!(problem["error"]["code"], "agent_command_admission_aborted");
             }
@@ -387,7 +398,11 @@ async fn admission_case(order: Order) {
     assert_eq!(first.status(), StatusCode::OK, "{order:?}");
     assert_eq!(
         race.reserves.load(Ordering::SeqCst),
-        if order == Order::UserWins { 1 } else { 2 }
+        match order {
+            Order::UserWins => 1,
+            Order::SecondAbort => 3,
+            _ => 2,
+        }
     );
     let command_id = AgentCommandId(first.headers()["x-cma-command-id"].to_str().unwrap().into());
     let response_id = first.headers()["x-cma-response-id"].clone();
