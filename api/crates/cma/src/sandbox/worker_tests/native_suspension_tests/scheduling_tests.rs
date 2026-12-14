@@ -60,14 +60,21 @@ async fn owner_restart_after_pause_revive() {
     let (_, agent_worker) =
         super::binding_retirement_tests::binding_workers(&fixture, fixture.adapter(&image)).await;
     let store = &fixture.store;
-    store
+    let stopping = store
         .schedule_agent_stop(AgentStopRequest {
             target: AgentControlTarget::from(&ready),
             reason: AgentStopReason::Owner,
             requested_at: layer2_core::now_rfc3339(),
         })
         .await
-        .unwrap();
+        .unwrap()
+        .into_agent();
+    assert!(ready.operation_lease().is_none());
+    assert_eq!(
+        stopping.operation_lease().unwrap().op_fence,
+        ready.work.next_fence
+    );
+    assert_eq!(stopping.work.next_fence, ready.work.next_fence + 1);
     assert!(agent_worker
         .run_one(&ready.id, SystemTime::now())
         .await

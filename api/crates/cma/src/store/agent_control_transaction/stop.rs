@@ -212,6 +212,7 @@ async fn apply_control(
             })?,
         };
     }
+    lease.op_fence = control_fence(lease.op_fence, current.agent.work.next_fence)?;
     // The admitting HTTP request reserves the operation, while shard-routed
     // workers own the first execution claim.
     lease.lease_until_ms = 0;
@@ -371,6 +372,16 @@ pub(super) fn successor_fence(
         .filter(|fence| *fence > 0)
         .ok_or_else(conflict)?;
     advance_fence(reserved.max(previous.op_fence))
+}
+
+fn control_fence(successor: u64, work_next: u64) -> Result<u64, ApplyError> {
+    // Retained receivers may have accepted work before operation leases existed.
+    // Reserve room for the next signed Mongo fence before admitting the control.
+    let fence = successor.max(work_next);
+    if work_next == 0 || fence >= i64::MAX as u64 {
+        return Err(conflict());
+    }
+    Ok(fence)
 }
 
 fn control_predecessor(row: &Document) -> Result<(Option<u64>, Option<ActiveOpLease>), ApplyError> {

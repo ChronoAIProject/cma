@@ -1,6 +1,26 @@
 use super::*;
 
 #[test]
+fn stop_and_delete_preserve_the_larger_work_or_operation_fence() {
+    assert!(matches!(control_predecessor(&doc! {}), Ok((None, None))));
+    assert_eq!(control_fence(1, 3).ok(), Some(3));
+    assert_eq!(control_fence(8, 11).ok(), Some(11));
+    assert_eq!(control_fence(11, 8).ok(), Some(11));
+    assert_eq!(control_fence(11, 11).ok(), Some(11));
+}
+
+#[test]
+fn stop_and_delete_reject_invalid_or_exhausted_work_fences() {
+    let last = i64::MAX as u64;
+    assert!(control_fence(1, 0).is_err());
+    assert!(control_predecessor(&doc! {"op_lease": {"op_fence": 0i64}}).is_err());
+    assert_eq!(control_fence(1, last - 1).ok(), Some(last - 1));
+    assert!(control_fence(1, last).is_err());
+    assert!(control_fence(last, 1).is_err());
+    assert!(control_fence(1, u64::MAX).is_err());
+}
+
+#[test]
 fn stop_or_delete_raises_authority_above_a_dispatched_startup_purge() {
     let mut previous = ActiveOpLease::successor(
         None,
