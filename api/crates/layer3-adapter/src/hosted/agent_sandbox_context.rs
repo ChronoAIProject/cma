@@ -180,8 +180,8 @@ impl AgentSandboxBackend {
     ) -> Result<()> {
         let mut candidate = binding::Assignment::for_request(&hydration.pod, &hydration.request)?
             .ok_or_else(|| {
-                AdapterError::Rejected("retained receiver lacks its incarnation".into())
-            })?;
+            AdapterError::Rejected("retained receiver lacks its incarnation".into())
+        })?;
         candidate.native_home = Some(home.clone());
         let mut assignments = self.assignments.lock().unwrap();
         let current = assignments.get(handle);
