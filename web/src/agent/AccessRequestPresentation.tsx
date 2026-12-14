@@ -76,9 +76,6 @@ export function AccessRequestPresentation({
     if (review.kind === 'saving') recoverFocus(closeButton.current, { preventScroll: true });
     if (review.kind === 'uncertain') recoverFocus(retryButton.current, { preventScroll: true });
   }, [review.kind]);
-  const footer = reviewFooter(review, onDecide, onConnect, onRetry, (button) => {
-    retryButton.current = button;
-  });
   return (
     <Modal
       open
@@ -125,7 +122,15 @@ export function AccessRequestPresentation({
         {!limited ? <ReviewStatus review={review} service={summary} /> : null}
         {children}
       </div>
-      <div className={styles.footer}>{footer}</div>
+      <div className={styles.footer}>
+        <ReviewFooter
+          review={review}
+          decide={onDecide}
+          connect={onConnect}
+          retry={onRetry}
+          retryButton={retryButton}
+        />
+      </div>
     </Modal>
   );
 }
@@ -173,13 +178,19 @@ function reviewMessage(review: AccessReview, service: string | undefined) {
   }
 }
 
-function reviewFooter(
-  review: AccessReview,
-  decide: (choice: Decision) => void,
-  connect: () => void,
-  retry: () => void,
-  retryButton: (element: HTMLButtonElement | null) => void,
-) {
+function ReviewFooter({
+  review,
+  decide,
+  connect,
+  retry,
+  retryButton,
+}: {
+  readonly review: AccessReview;
+  readonly decide: (choice: Decision) => void;
+  readonly connect: () => void;
+  readonly retry: () => void;
+  readonly retryButton: Ref<HTMLButtonElement>;
+}) {
   if (review.kind === 'saving') return null;
   if (review.kind === 'uncertain')
     return (
