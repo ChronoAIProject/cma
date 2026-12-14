@@ -289,7 +289,9 @@ impl MongoSandboxStore {
                 }
             };
         let (session, sandbox) = if let (Some((admission, _)), Some(lease)) = (fresh, lease) {
-            validate_retained_admission(&row, expected, admission)?;
+            let financial_pause = matches!(authority, LifecycleAdmission::Financial(_))
+                && matches!(admission, AdmissionRequest::Pause);
+            validate_retained_admission(&row, expected, admission, financial_pause)?;
             match &command.kind {
                 SandboxLifecycleCommandKind::Pause { notice, cause } => {
                     let epoch = match retained_command_epoch(&row)? {

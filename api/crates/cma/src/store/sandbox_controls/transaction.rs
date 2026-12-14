@@ -236,7 +236,7 @@ impl MongoSandboxStore {
             .await
             .map_err(RetainedApplyError::Driver)?
             .ok_or(RetainedApplyError::Domain(SandboxStoreError::NotFound))?;
-        validate_retained_admission(&row, expected, request)?;
+        validate_retained_admission(&row, expected, request, false)?;
         Ok(row)
     }
 
@@ -352,6 +352,7 @@ pub(super) fn validate_retained_admission(
     row: &Document,
     expected: &Sandbox,
     request: AdmissionRequest<'_>,
+    allow_pending_followup: bool,
 ) -> Result<(), RetainedApplyError> {
     let current = sandboxes::read_sandbox(row).map_err(RetainedApplyError::Domain)?;
     let status = row
@@ -363,9 +364,7 @@ pub(super) fn validate_retained_admission(
             admit(AdmissionState::new(status), request) != AdmissionDecision::Admit
         })
         || row.contains_key("channel_reuse_cleanup_execution")
-        || row
-            .get("pending_followup_update")
-            .is_some_and(|value| value != &Bson::Null)
+        || (!allow_pending_followup && current.pending_followup_update().is_some())
     {
         return Err(conflict());
     }

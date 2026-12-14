@@ -61,6 +61,36 @@ pub(super) async fn assert_restriction_blocks_followup(
         (DesiredHold::Restricted, HoldReason::BufferExceeded)
     );
     let expected_operation = intent.delivery_key().unwrap().to_string();
+    let restricted = store
+        .apply_financial_hold(
+            intent.clone(),
+            u64::try_from(
+                SystemTime::now()
+                    .duration_since(SystemTime::UNIX_EPOCH)
+                    .unwrap()
+                    .as_millis(),
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(restricted.has_financial_hold());
+    assert_eq!(
+        restricted.pending_followup_update(),
+        active.pending_followup_update()
+    );
+    assert_eq!(
+        store
+            .schedule_image_rotation(request.clone())
+            .await
+            .unwrap(),
+        SandboxMaintenanceOutcome::NotEligible
+    );
+    assert_eq!(
+        store.get_sandbox(&active.id).await.unwrap(),
+        Some(restricted)
+    );
     assert_eq!(
         LifecycleControl(store.clone())
             .reconcile_financial_hold(intent.clone())
@@ -75,6 +105,11 @@ pub(super) async fn assert_restriction_blocks_followup(
     );
     let held = store.get_sandbox(&active.id).await.unwrap().unwrap();
     assert_eq!(held.status, SandboxStatus::Pausing);
+    assert!(held.pending_followup_update().is_none());
+    assert_eq!(
+        held.open_runtime_update_request(),
+        active.open_runtime_update_request()
+    );
     assert_eq!(
         held.lifecycle.financial_hold.as_ref().unwrap().intent(),
         &intent

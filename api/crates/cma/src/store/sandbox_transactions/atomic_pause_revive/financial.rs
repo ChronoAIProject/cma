@@ -53,6 +53,18 @@ pub(super) fn admission_allowed(
     true
 }
 
+pub(super) fn release_followup_on_pause(
+    sandbox: &mut Sandbox,
+    fields: &mut Document,
+    cause: super::RetainedPauseCause<'_>,
+) {
+    if matches!(cause, super::RetainedPauseCause::Financial)
+        && sandbox.lifecycle.pending_followup_update.take().is_some()
+    {
+        fields.insert("pending_followup_update", mongodb::bson::Bson::Null);
+    }
+}
+
 pub(super) fn revive_allowed(sandbox: &Sandbox, row: &Document, cause: SandboxReviveCause) -> bool {
     !sandbox.has_financial_hold()
         && (!financial_pause(sandbox, row)
