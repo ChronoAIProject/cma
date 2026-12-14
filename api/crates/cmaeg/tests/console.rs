@@ -49,6 +49,8 @@ mod protection;
 pub mod routed_support;
 #[path = "console/sessions.rs"]
 mod sessions;
+#[path = "console/login_admission.rs"]
+mod login_admission;
 #[path = "console/signin.rs"]
 mod signin;
 #[path = "console/summary_bounds.rs"]

@@ -30,7 +30,8 @@ pub const CMAEG_CONSOLE_ACTIVITY_MAX_BYTES: &str = "CMAEG_CONSOLE_ACTIVITY_MAX_B
 pub const CMAEG_CONSOLE_PRODUCERS_PER_CHANNEL: &str = "CMAEG_CONSOLE_PRODUCERS_PER_CHANNEL";
 
 /// `(default, min, max)` of each bounded key.
-const LOGIN_RATE: (u64, u64, u64) = (60, 1, 6_000);
+// A complete sign-in consumes one start and one callback.
+const LOGIN_RATE: (u64, u64, u64) = (200, 1, 6_000);
 const SESSION_TTL_MS: (u64, u64, u64) = (28_800_000, 600_000, 86_400_000);
 /// The idle maximum is the configured absolute TTL, checked separately.
 /// Thirty minutes by default (Amendment R6 §R6.4).
