@@ -81,13 +81,15 @@ export function AgentSurfaceIssue({
   readonly onDismiss: () => void;
 }) {
   if (unconfirmed && issue === 'The Agent operation did not complete.') return null;
+  if (historyIncomplete && issue !== undefined)
+    return (
+      <p className="agent-surface__history-notice">
+        <AsyncStatus as="span" kind="refresh" message={issue} />
+      </p>
+    );
   return (
     <Presence>
-      {issue === undefined ? null : historyIncomplete ? (
-        <p className="agent-surface__history-notice">
-          <AsyncStatus as="span" kind="refresh" message={issue} />
-        </p>
-      ) : (
+      {issue === undefined ? null : (
         <Alert
           tone="error"
           tabIndex={restoreFocus ? -1 : undefined}

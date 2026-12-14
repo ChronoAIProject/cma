@@ -1,4 +1,5 @@
 """Allocate component versions from develop ancestry using insert-only successor claims."""
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -21,7 +22,7 @@ from staging_cd_receipts import canonical
 from staging_cd_reservations import next_reservation, pending_name
 from staging_cd_resolve import output
 from staging_cd_runtime import run_private
-from staging_cd_promotion import available_proofs, proven_components
+from staging_cd_promotion import UNAVAILABLE, available_proofs, proven_components
 from staging_cd_versions import DEPLOYABLES, label_level, merged_pr, source_is_retired, version_tuple
 
 REFUSAL_CODES = {
@@ -175,9 +176,7 @@ def run_active(api, reservation):
     return run is not None and run["status"] != "completed"
 
 
-def web_finalizer_outcome(api, reservation):
-    # A failed Publish can leave an uploaded receipt. Finalize can consume it
-    # even after that failure, so wait for both jobs before settling the refs.
+def attempt_jobs(api, reservation):
     run_id, attempt = reservation["run_id"], reservation["run_attempt"]
     result = api.request(f"actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")
     jobs = result.get("jobs") if isinstance(result, dict) else None
@@ -185,6 +184,13 @@ def web_finalizer_outcome(api, reservation):
             and all(isinstance(job, dict) and job.get("run_id") == run_id
                     and job.get("run_attempt") == attempt for job in jobs),
             "GitHub API response is invalid")
+    return jobs
+
+
+def web_finalizer_outcome(api, reservation):
+    # A failed Publish can leave an uploaded receipt. Finalize can consume it
+    # even after that failure, so wait for both jobs before settling the refs.
+    jobs = attempt_jobs(api, reservation)
     prefixes = {
         "Release web",
         "Publish protected Web / Protect Web rollout / Finalize protected Web",
@@ -203,7 +209,42 @@ def web_finalizer_outcome(api, reservation):
     return None
 
 
-def allocate_queue(queue, api, reservations, run_id, attempt, *, read_proofs=dict, mark=lambda _component, _phase: None):
+def failed_publications(api, run, item):
+    if not (run and run["status"] == "completed" and run.get("conclusion") == "failure"
+            and run.get("path") == ".github/workflows/staging-cd.yml"
+            and run.get("head_repository", {}).get("full_name") == "ChronoAIProject/cma"):
+        return set()
+    # A workflow can fail for a sibling. Only its own failed publisher counts.
+    try:
+        names = {f"Release {key} / Publish": key for key in DEPLOYABLES}
+        return {names[job["name"]] for job in attempt_jobs(api, item)
+                if job["name"] in names and job["head_sha"] == run["head_sha"]
+                and job["status"] == "completed" and job["conclusion"] == "failure"
+                and any(step["name"] == "Build once, scan every layer, and publish exact bytes"
+                        and step["conclusion"] == "failure" for step in job["steps"])}
+    except UNAVAILABLE:
+        return set()
+
+
+def failed_final(api, history, writer, receipt):
+    if (not writer or writer.source not in history.positions
+            or history.position(writer.source) < history.position(receipt["source"])):
+        return False
+    owner = receipt["identity"]
+    if (writer.run_id, writer.attempt) == (owner["run_id"], owner["run_attempt"]):
+        return True
+    # A resume admits the latest immutable final. A final published after that
+    # admission still needs its own deployment, even on the same branch.
+    try:
+        run = owner_attempt(api, owner)
+        return (run is not None and run["status"] == "completed"
+                and datetime.fromisoformat(run["updated_at"]) < datetime.fromisoformat(writer.started_at))
+    except UNAVAILABLE:
+        return False
+
+
+def allocate_queue(queue, api, reservations, run_id, attempt, *, read_proofs=dict, failed_writers=None,
+                   mark=lambda _component, _phase: None):
     require(isinstance(queue, dict) and matches(r"[0-9a-f]{40}", queue.get("head"))
             and isinstance(queue.get("changes"), list), "Release queue is invalid")
     mark("all", "final-inventory")
@@ -229,6 +270,7 @@ def allocate_queue(queue, api, reservations, run_id, attempt, *, read_proofs=dic
                                 pending, finals, history)
     newest = {name: change["source"] for change in changes for name in change["deployables"]}
     current_event = queue.get("event_source") == queue["head"] == history.head
+    fresh = current_event and attempt == 1
     owners, busy = {}, set()
     group_sources = [newest[DEPLOYABLES[key]] for key in GROUP if DEPLOYABLES[key] in newest]
     transition = queue.get("contract_transition")
@@ -280,10 +322,18 @@ def allocate_queue(queue, api, reservations, run_id, attempt, *, read_proofs=dic
         if (run is not None and current_event and web is not None
                 and (active or web["source"] != newest[DEPLOYABLES["web"]])):
             outcome = web_finalizer_outcome(api, web)
-        return active, web, outcome, run is not None
+        failed = set()
+        if (fresh and run and run.get("head_sha") in history.positions and any(
+                row["source"] != history.head and
+                DEPLOYABLES[row["component"]] + "/v" + row["version"] not in final_names
+                for row in items)):
+            failed = failed_publications(api, run, item)
+        return active, web, outcome, run is not None, failed
 
     to_reconcile, web_outcomes = [], {}
-    for items, (active, web, outcome, known) in zip(owners.values(), parallel_read(owner_state, owners.values())):
+    failed_claims = set()
+    states = parallel_read(owner_state, owners.values())
+    for items, (active, web, outcome, known, failed) in zip(owners.values(), states):
         for item in items:
             selected = item["source"] == newest[DEPLOYABLES[item["component"]]]
             if not selected and (item != web or outcome is None):
@@ -292,19 +342,24 @@ def allocate_queue(queue, api, reservations, run_id, attempt, *, read_proofs=dic
                 busy.add(item["component"])
             elif DEPLOYABLES[item["component"]] + "/v" + item["version"] not in final_names:
                 to_reconcile.append(item)
+                if selected and item["source"] != history.head and item["component"] in failed:
+                    failed_claims.add(pending_name(item))
                 if current_event and known and item == web:
                     web_outcomes[pending_name(item)] = outcome
     if transition and not new_group_source and busy & GROUP:
         # A partial resume would make group completion replace a live publisher.
         # Leave every peer to that owner while independent components proceed.
         busy.update(GROUP)
-    failed_web = []
+    failed_web, held = [], set()
     settled = parallel_read(reservations.final_after_owner, to_reconcile) if to_reconcile else []
     for item, tag in zip(to_reconcile, settled):
         if tag is not None:
             finals.append(tag)
             continue
         name = pending_name(item)
+        if name in failed_claims:
+            held.add(item["component"])
+            continue
         if name not in web_outcomes:
             continue
         outcome = web_outcomes[name] or web_finalizer_outcome(api, item)
@@ -329,6 +384,21 @@ def allocate_queue(queue, api, reservations, run_id, attempt, *, read_proofs=dic
     recoverable = any(component not in busy and newest.get(DEPLOYABLES[component]) == receipt["source"]
                       for component, receipt in latest.items())
     verified = proven_components(read_proofs(), latest, history) if recoverable else set()
+    if fresh and failed_writers:
+        for key, writer in failed_writers.items():
+            if (key in latest and latest[key]["source"] != history.head
+                    and newest.get(DEPLOYABLES[key]) == latest[key]["source"]
+                    and failed_final(api, history, writer, latest[key])):
+                held.add(key)
+    if transition and held & GROUP:
+        # Refuse to split an atomic transition. A new group source still
+        # takes its peers with it, including any previously failed member.
+        if (new_group_source or history.head in group_sources or any(
+                key not in latest or latest[key]["source"] != newest.get(DEPLOYABLES[key])
+                for key in GROUP - held)):
+            held -= GROUP
+        else:
+            held.update(GROUP)
     actions, needed_prs = [], {}
     for change in changes:
         source, tree, deployables = (change[key] for key in ("source", "tree", "deployables"))
@@ -336,7 +406,7 @@ def allocate_queue(queue, api, reservations, run_id, attempt, *, read_proofs=dic
             continue
         published = [tag["receipt"] for tag in finals if tag["target"] == source]
         for component, name in DEPLOYABLES.items():
-            if name not in deployables or source != newest[name] or component in busy:
+            if name not in deployables or source != newest[name] or component in busy or component in held:
                 continue
             # Keep the retired source in newest to prevent an implicit fallback
             # to its predecessor. An eligible successor may release normally.
@@ -456,7 +526,7 @@ def allocate_current(queue, env, io, mark):
         mark("all", "stale-source")
         return {"include": []}
     def read_proofs():
-        return available_proofs(env.get("GH_TOKEN"), env["CD_STAGING_ENVIRONMENT"])
+        return available_proofs(env.get("GH_TOKEN"), env["CD_STAGING_ENVIRONMENT"], failed=failed_writers)
     api = GitHub(env.get("GH_TOKEN"), io)
     while True:
         io.remaining()
@@ -464,9 +534,10 @@ def allocate_current(queue, env, io, mark):
         if not reservations.load(event_source=queue["event_source"]):
             mark("all", "stale-source")
             return {"include": []}
+        failed_writers = {}
         matrix = allocate_queue(queue, SnapshotAPI(api, reservations), reservations,
                                 int(env["GITHUB_RUN_ID"]), int(env["GITHUB_RUN_ATTEMPT"]),
-                                read_proofs=read_proofs, mark=mark)
+                                read_proofs=read_proofs, failed_writers=failed_writers, mark=mark)
         try:
             reservations.commit()
         except AllocationConflict:

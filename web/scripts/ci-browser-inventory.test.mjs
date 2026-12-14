@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -23,7 +24,27 @@ test('the required shards partition every registered browser coordinate once', (
     'A browser case belongs to multiple shards',
   );
   assert.deepEqual(assigned.sort(), mandatory.sort());
-  assert.equal(assigned.length, 246);
+  assert.equal(assigned.length, 249);
+});
+
+test('opening shards match Playwright discovery in all three engines', () => {
+  const config = 'e2e/agent-open.config.ts';
+  const expected = new Map(
+    ['chromium', 'firefox', 'webkit'].flatMap((engine) => [
+      ...browserShardCases('opening-' + engine).required,
+    ]),
+  );
+  const discovery = execFileSync(
+    process.execPath,
+    ['node_modules/playwright/cli.js', 'test', '--config', config, '--list', '--reporter=json'],
+    {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, CMA_OPEN_FIRST_TEXT_SEND: '1' },
+      timeout: 30_000,
+    },
+  );
+  verifyBrowserReport(JSON.parse(discovery), { root, config, expected, exact: true });
 });
 
 function passedReport(config, required) {

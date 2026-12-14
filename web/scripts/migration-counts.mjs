@@ -320,7 +320,7 @@ function worktreeFile(path) {
   if (existsSync(file)) return readFileSync(file, 'utf8');
 }
 
-function checkCounts(actual, recorded, base) {
+function checkCounts(actual, recorded, base, ceiling = base) {
   const problems = [];
   const get = (data, directory, metric) =>
     Object.hasOwn(data, directory) ? data[directory][metric] : 0;
@@ -332,7 +332,7 @@ function checkCounts(actual, recorded, base) {
     for (const metric of metrics) {
       const now = get(actual, directory, metric);
       const expected = get(recorded, directory, metric);
-      const previous = get(base, directory, metric);
+      const previous = Math.min(get(base, directory, metric), get(ceiling, directory, metric));
       if (now > previous) {
         problems.push(
           `${directory} ${metric} increased from ${previous} to ${now}. Remove the added occurrences.`,
@@ -382,8 +382,14 @@ function main(args) {
   const sites = readCapabilitySites(capabilityContent);
   // The introducing change applies the same site classifications to the base sources.
   const baseSites = hasBaseSites ? readCapabilitySites(baseCapabilityContent) : sites;
+  // Archived caller lists can be stale. Charge their actual calls, retaining only
+  // the infrastructure contracts that grant credit. Audits still validate all sites.
+  const measuredSites =
+    !printing && hasBaseSites
+      ? new Map([...baseSites].filter(([, site]) => site.owner === 'infrastructure'))
+      : baseSites;
   const base =
-    revision && countRevision(revision, baseOwnerSites ?? new Map(), baseSites, hasBaseSites);
+    revision && countRevision(revision, baseOwnerSites ?? new Map(), measuredSites, hasBaseSites);
   const ownerSites = readWorktreeOwnerSites(baseOwnerSites !== undefined && !printing);
   const actual =
     printing && base
@@ -405,9 +411,16 @@ function main(args) {
     return;
   }
   const recorded = parseBaseline(readFileSync(join(webRoot, baselinePath), 'utf8'));
+  // A historical overrun cannot raise the next change's ceiling.
+  const previous = hasBaseSites ? readRevisionFile(revision, baselinePath) : undefined;
   const problems = [
     ...checkOwnerCeilings(ownerSites, baseOwnerSites ?? initialOwnerCeilings),
-    ...checkCounts(actual.counts, recorded, base ? base.counts : recorded),
+    ...checkCounts(
+      actual.counts,
+      recorded,
+      base ? base.counts : recorded,
+      previous === undefined ? undefined : parseBaseline(previous),
+    ),
   ];
   if (base) {
     for (const key of actual.ownedCapabilities)

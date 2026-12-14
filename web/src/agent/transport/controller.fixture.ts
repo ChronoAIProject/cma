@@ -207,6 +207,14 @@ export function harness(storage: Storage = sessionStorage, recovery?: RecoveryPo
       stream?.close();
       stream = undefined;
     },
+    async advanceWithHeartbeats(ms: number) {
+      while (ms >= 15_000) {
+        await vi.advanceTimersByTimeAsync(15_000);
+        stream!.enqueue(new TextEncoder().encode(':\n\n'));
+        ms -= 15_000;
+      }
+      await vi.advanceTimersByTimeAsync(ms);
+    },
     fail(code = 'agent_read_unavailable') {
       emit('cma.agent.error', { code, message: 'Temporarily unavailable.' });
     },
