@@ -399,11 +399,7 @@ async fn failed_lifecycle_history_survives_fresh_readers_and_owner_retirement() 
     }
 }
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn retained_failure_without_history_is_explicit_stable_and_deletable() {
-    let (client, name) = database("failed_legacy").await;
-    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+fn legacy_failure() -> Sandbox {
     let mut legacy = sandbox("sbx_legacy_failure");
     legacy
         .transition(
@@ -417,6 +413,48 @@ async fn retained_failure_without_history_is_explicit_stable_and_deletable() {
         .unwrap();
     // A retained predecessor row whose event history cannot establish admission.
     legacy.revision = 1;
+    legacy
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn retained_failure_with_managed_key_requires_original_issuer_to_retire() {
+    let (client, name) = database("failed_missing_issuer").await;
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let legacy = legacy_failure();
+    assert!(legacy.credential.current.is_some());
+    store.create_sandbox(legacy.clone()).await.unwrap();
+    let store = store
+        .enable_agent_ownership("fixture-owner-retirement".into())
+        .await
+        .unwrap();
+    let events = store.sandbox_events(&legacy.id, 0, 20).await.unwrap();
+    assert_eq!(
+        store
+            .retire_owned_sandbox(&legacy, &layer2_core::now_rfc3339())
+            .await,
+        Err(SandboxStoreError::Corrupt(
+            "managed key has no exact original issuer authority".into()
+        ))
+    );
+    assert_eq!(
+        store.sandbox_events(&legacy.id, 0, 20).await.unwrap(),
+        events
+    );
+    assert_eq!(store.get_sandbox(&legacy.id).await.unwrap(), Some(legacy));
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn retained_failure_without_history_is_explicit_stable_and_deletable() {
+    let (client, name) = database("failed_legacy").await;
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let mut legacy = legacy_failure();
+    // This predecessor failed before issuing any managed key.
+    legacy.credential.key_generation = 0;
+    legacy.credential.delivered = false;
+    legacy.credential.current = None;
     store.create_sandbox(legacy.clone()).await.unwrap();
     let mut previous = None;
     for _ in 0..2 {
