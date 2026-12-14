@@ -87,12 +87,13 @@ pub(super) async fn fence_targets(
         .find(doc! {"_id":{"$in":&unique_ids}})
         .sort(doc! {"_id":1})
         .limit(unique_ids.len() as i64 + 1)
+        .batch_size(unique_ids.len() as u32 + 2)
         .max_time(Duration::from_secs(3))
         .session(&mut session)
         .await?;
     let mut agents = Vec::with_capacity(unique_ids.len());
     while cursor.advance(&mut session).await? {
-        let agent = crate::store::agents::read_agent(&cursor.deserialize_current()?)
+        let agent = crate::store::agent_reads::read_list_agent(cursor.current().as_bytes())
             .map_err(|_| ResourceAccessStoreError::Corrupt)?;
         agents.push(agent);
     }
@@ -325,28 +326,18 @@ async fn read_sources(
     } else {
         decode::Sources::default()
     };
-    let mut kind = None;
+    let mut kind: Option<String> = None;
     let mut telemetry = crate::store::mongo_read_telemetry::Read::find(collection.name());
-    let mut insert = |kind: String, document| match decode::Kind::parse(&kind) {
-        Ok(kind) => sources.insert(kind, document, max_rows),
-        Err(_) => consume(&kind, document),
-    };
-    while let Some(mut document) = telemetry.next_in_session(&mut cursor, session).await? {
+    while cursor.advance(session).await? {
+        let document = cursor.current();
+        telemetry.document(document.as_bytes().len());
         if let Some(source_kind) = kind.take() {
-            insert(source_kind, document)?;
+            sources.insert(&source_kind, document, max_rows, &mut consume)?;
         } else {
-            let value = document.remove("value");
-            if document.len() != 1 {
-                return Err(ResourceAccessStoreError::Corrupt.into());
-            }
-            let source_kind = document
-                .get_str("personal_inventory_source")
-                .map_err(|_| ResourceAccessStoreError::Corrupt)?
-                .to_owned();
+            let (source_kind, value) = decode::frame(document)?;
             match value {
-                Some(mongodb::bson::Bson::Document(source)) => insert(source_kind, source)?,
-                None => kind = Some(source_kind),
-                _ => return Err(ResourceAccessStoreError::Corrupt.into()),
+                Some(source) => sources.insert(source_kind, source, max_rows, &mut consume)?,
+                None => kind = Some(source_kind.to_owned()),
             }
         }
     }

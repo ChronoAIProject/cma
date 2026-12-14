@@ -1,33 +1,31 @@
 //! Complete source decoders are reused once per resource per snapshot.
 use super::*;
 use crate::store::{
-    agents::read_agent, resource_access::records, sandboxes::read_sandbox,
+    agent_reads::read_list_agent, resource_access::records, sandboxes::read_sandbox,
     workspaces::read_workspace, worktrees::read_worktree,
 };
 use layer2_core::resource_access::{ResourceLineage, ResourceSelector, ResourceTarget};
+use mongodb::bson::{RawBsonRef, RawDocument};
 use std::collections::BTreeMap;
 
-#[derive(Clone, Copy)]
-pub(super) enum Kind {
-    Agent,
-    Worktree,
-    Workspace,
-    Sandbox,
-    Policy,
-    Share,
-}
-impl Kind {
-    pub fn parse(value: &str) -> Result<Self, ResourceAccessStoreError> {
-        match value {
-            "agent" => Ok(Self::Agent),
-            "worktree" => Ok(Self::Worktree),
-            "workspace" => Ok(Self::Workspace),
-            "sandbox" => Ok(Self::Sandbox),
-            "policy" => Ok(Self::Policy),
-            "share" => Ok(Self::Share),
-            _ => Err(ResourceAccessStoreError::Corrupt),
+// Borrow the row so nested Agents can use the same decoder as selection.
+// Near Mongo's size limit the value follows in a separate, untagged document.
+pub(super) fn frame(
+    row: &RawDocument,
+) -> Result<(&str, Option<&RawDocument>), ResourceAccessStoreError> {
+    let mut kind = None;
+    let mut value = None;
+    for item in row {
+        let (key, field) = item.map_err(|_| ResourceAccessStoreError::Corrupt)?;
+        match (key.as_str(), field) {
+            ("personal_inventory_source", RawBsonRef::String(tag)) if kind.is_none() => {
+                kind = Some(tag)
+            }
+            ("value", RawBsonRef::Document(data)) if value.is_none() => value = Some(data),
+            _ => return Err(ResourceAccessStoreError::Corrupt),
         }
     }
+    Ok((kind.ok_or(ResourceAccessStoreError::Corrupt)?, value))
 }
 #[derive(Default)]
 pub(super) struct Sources {
@@ -51,33 +49,39 @@ impl Sources {
 
     pub fn insert(
         &mut self,
-        kind: Kind,
-        document: Document,
+        kind: &str,
+        raw: &RawDocument,
         max_rows: usize,
+        consume: &mut impl FnMut(&str, Document) -> Result<(), ResourceAccessStoreError>,
     ) -> Result<(), ResourceAccessStoreError> {
+        if kind == "agent" {
+            let agent =
+                read_list_agent(raw.as_bytes()).map_err(|_| ResourceAccessStoreError::Corrupt)?;
+            if self.agents.insert(agent.id.to_string(), agent).is_some()
+                || self.agents.len() > max_rows
+            {
+                return Err(ResourceAccessStoreError::Corrupt);
+            }
+            return Ok(());
+        }
+        let document: Document = tracing::debug_span!(target: "cma.agent_inventory", "bson_decode")
+            .in_scope(|| mongodb::bson::deserialize_from_slice(raw.as_bytes()))
+            .map_err(|_| ResourceAccessStoreError::Corrupt)?;
+        let (map, limit) = match kind {
+            "worktree" => (&mut self.trees, max_rows),
+            "workspace" => (&mut self.workspaces, max_rows),
+            "sandbox" => (&mut self.sandboxes, max_rows),
+            "policy" => (&mut self.policies, max_rows),
+            "share" => (
+                &mut self.shares,
+                max_rows * (MAX_ACTIVE_RESOURCE_SHARES + 1),
+            ),
+            _ => return consume(kind, document),
+        };
         let id = document
             .get_str("_id")
             .map_err(|_| ResourceAccessStoreError::Corrupt)?
             .to_owned();
-        let (map, limit) = match kind {
-            Kind::Agent => {
-                let agent = tracing::debug_span!(target: "cma.agent_inventory", "record_decode")
-                    .in_scope(|| read_agent(&document))
-                    .map_err(|_| ResourceAccessStoreError::Corrupt)?;
-                if self.agents.insert(id, agent).is_some() || self.agents.len() > max_rows {
-                    return Err(ResourceAccessStoreError::Corrupt);
-                }
-                return Ok(());
-            }
-            Kind::Worktree => (&mut self.trees, max_rows),
-            Kind::Workspace => (&mut self.workspaces, max_rows),
-            Kind::Sandbox => (&mut self.sandboxes, max_rows),
-            Kind::Policy => (&mut self.policies, max_rows),
-            Kind::Share => (
-                &mut self.shares,
-                max_rows * (MAX_ACTIVE_RESOURCE_SHARES + 1),
-            ),
-        };
         if map.insert(id, document).is_some() || map.len() > limit {
             return Err(ResourceAccessStoreError::Corrupt);
         }
@@ -214,4 +218,55 @@ fn cached<T: Clone>(
     let record = decode(source.get(id).ok_or(ResourceAccessStoreError::Corrupt)?)?;
     cache.insert(id.to_owned(), record.clone());
     Ok(record)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn source_frames_allow_only_a_tag_and_an_optional_document() {
+        let tag = doc! {"personal_inventory_source":"agent"}.to_vec().unwrap();
+        let (kind, value) = frame(RawDocument::from_bytes(&tag).unwrap()).unwrap();
+        assert_eq!(kind, "agent");
+        assert!(value.is_none());
+        for bad in [
+            doc! {"value":{}},
+            doc! {"personal_inventory_source":false},
+            doc! {"personal_inventory_source":"agent","value":null},
+            doc! {"personal_inventory_source":"agent","value":{},"extra":1},
+        ] {
+            let bytes = bad.to_vec().unwrap();
+            assert!(frame(RawDocument::from_bytes(&bytes).unwrap()).is_err());
+        }
+    }
+
+    #[test]
+    fn framed_agents_preserve_identity_checks_and_duplicate_rejection() {
+        let agent = crate::store::agent_log_segments::mongo_tests::fixtures::agent();
+        let mut row = crate::store::agents::agent_document(&agent).unwrap();
+        let mut sources = Sources::default();
+        let mut insert = |row: &Document| {
+            let bytes = doc! {"value":row,"personal_inventory_source":"agent"}
+                .to_vec()
+                .unwrap();
+            let (kind, value) = frame(RawDocument::from_bytes(&bytes).unwrap()).unwrap();
+            sources.insert(kind, value.unwrap(), 1, &mut |_, _| {
+                panic!("unexpected evidence")
+            })
+        };
+        insert(&row).unwrap();
+        assert!(insert(&row).is_err());
+        row.insert("owner", "another");
+        let bytes = row.to_vec().unwrap();
+        assert!(Sources::default()
+            .insert(
+                "agent",
+                RawDocument::from_bytes(&bytes).unwrap(),
+                1,
+                &mut |_, _| panic!("unexpected evidence")
+            )
+            .is_err());
+        assert_eq!(sources.agents.get(agent.id.as_str()), Some(&agent));
+    }
 }

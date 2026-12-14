@@ -123,8 +123,8 @@ async fn organization_public_pages_preserve_redaction_cursors_and_complete_comma
             assert!(stats.commands.contains_key("auth_subjects/find"));
             if limit == 200 {
                 assert!(
-                    stats.commands.keys().any(|key| key.ends_with("/getMore")),
-                    "count discovery getMore: {stats:?}"
+                    !stats.commands.keys().any(|key| key.ends_with("/getMore")),
+                    "small discovery rows fit in a single batch: {stats:?}"
                 );
             }
             let next = format!("{path}&cursor={}", new.1["next"].as_str().unwrap());
@@ -160,7 +160,6 @@ async fn organization_one_hundred_concurrent_public_readers_meet_budgets() {
                 ("auth_browser_logins/aggregate".into(), 100),
                 ("request_rate_limits/findAndModify".into(), 100),
                 ("resource_policies/aggregate".into(), 100),
-                ("resource_policies/getMore".into(), 100),
                 ("resource_shares/aggregate".into(), 200),
             ])
         );

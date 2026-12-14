@@ -12,7 +12,7 @@ use mongodb::{
 };
 
 use super::super::{
-    agents::read_agent,
+    agent_reads::read_list_agent,
     sandbox_mongo::{record_bson, MongoSandboxStore, AGENTS},
     snapshot_collection,
 };
@@ -155,16 +155,21 @@ async fn read_scope(
         };
         let mut cursor = collection
             .aggregate(pipeline)
+            .batch_size(u32::from(page.limit) + 2)
             .max_time(Duration::from_secs(10))
             .session(&mut *session)
             .await?;
         while cursor.advance(&mut *session).await? {
-            let agent = read_agent(&cursor.deserialize_current()?)
+            let agent = read_list_agent(cursor.current().as_bytes())
                 .map_err(|_| ResourceAccessStoreError::Corrupt)?;
-            if let Some(previous) = candidates.insert(agent.id.to_string(), agent.clone()) {
-                if previous != agent {
+            match candidates.entry(agent.id.to_string()) {
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert(agent);
+                }
+                std::collections::btree_map::Entry::Occupied(entry) if entry.get() != &agent => {
                     return Err(ResourceAccessStoreError::Corrupt.into());
                 }
+                _ => {}
             }
         }
     }

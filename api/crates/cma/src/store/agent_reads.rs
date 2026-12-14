@@ -208,7 +208,7 @@ fn retained_checkpoint(
         .transpose()
 }
 
-fn read_list_agent(bytes: &[u8]) -> Result<Agent, SandboxStoreError> {
+pub(super) fn read_list_agent(bytes: &[u8]) -> Result<Agent, SandboxStoreError> {
     // Decode the nested record once. Keep the envelope for the same identity,
     // lease and query-field checks used by point reads.
     #[derive(serde::Deserialize)]
