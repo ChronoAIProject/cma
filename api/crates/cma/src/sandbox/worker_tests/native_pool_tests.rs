@@ -31,6 +31,7 @@ pub(super) struct Pools {
     released_selections: Option<Mutex<Vec<String>>>,
     delay_claim: AtomicBool,
     delay_claim_reply: AtomicBool,
+    claim_creations: std::sync::atomic::AtomicUsize,
     pending_claim: AtomicBool,
     stall_observe: AtomicBool,
     observe_error: Mutex<Option<AdapterError>>,
@@ -67,16 +68,25 @@ impl Pools {
             .unwrap()
             .clone()
     }
-    fn lose(&self, operation: &'static str) -> layer3_adapter::Result<()> {
-        self.calls.lock().unwrap().push(operation);
+    fn take_failure(&self, operation: &'static str) -> bool {
         let mut failures = self.failures.lock().unwrap();
         if failures.front() == Some(&operation) {
             failures.pop_front();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn lose(&self, operation: &'static str) -> layer3_adapter::Result<()> {
+        self.calls.lock().unwrap().push(operation);
+        if self.take_failure(operation) {
             Err(unavailable())
         } else {
             Ok(())
         }
     }
+
     pub(super) fn binding(home: &HomeVolumeRequest) -> NativePoolBinding {
         NativePoolBinding {
             spec: NativePoolSpec {
@@ -176,12 +186,15 @@ impl NativePoolControl for Pools {
         let claim = {
             let mut stored = self.claim.lock().unwrap();
             stored
-                .get_or_insert_with(|| NativePoolClaim {
-                    request: request.clone(),
-                    name: "claim".into(),
-                    uid: "claim-uid".into(),
-                    resource_version: "1".into(),
-                    sandbox_name: None,
+                .get_or_insert_with(|| {
+                    self.claim_creations.fetch_add(1, Ordering::SeqCst);
+                    NativePoolClaim {
+                        request: request.clone(),
+                        name: "claim".into(),
+                        uid: "claim-uid".into(),
+                        resource_version: "1".into(),
+                        sandbox_name: None,
+                    }
                 })
                 .clone()
         };
@@ -441,6 +454,7 @@ pub(super) fn pools_with_store(
         released_selections: None,
         delay_claim: AtomicBool::new(false),
         delay_claim_reply: AtomicBool::new(false),
+        claim_creations: std::sync::atomic::AtomicUsize::new(0),
         pending_claim: AtomicBool::new(false),
         stall_observe: AtomicBool::new(false),
         observe_error: Mutex::new(None),

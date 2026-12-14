@@ -50,7 +50,7 @@ async fn due_binding_recovers_within_four_slices_despite_a_persistent_tail_failu
                 assert!(!reconciler.binding_holds.contains("sbx_000"));
                 assert_eq!(
                     store
-                        .keys("get")
+                        .keys("direct_get")
                         .iter()
                         .filter(|id| *id == "sbx_000")
                         .count(),
@@ -162,7 +162,7 @@ async fn a_new_hold_during_refresh_blocks_each_retained_admission_boundary() {
         store.fail("get", "sbx_000", Failure::Unavailable);
         complete(&reconciler).await;
         assert!(reconciler.binding_holds.contains("sbx_000"));
-        assert_eq!(store.keys("get"), ["sbx_000"]);
+        assert_eq!(store.keys("direct_get"), ["sbx_000"]);
         assert!(store.keys("pause").is_empty());
     }
 }

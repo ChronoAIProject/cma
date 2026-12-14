@@ -261,128 +261,99 @@ pub(super) async fn exercise_retirement_mint_reservation() {
     database.drop().await.unwrap();
 }
 
+fn due_retired_fixture(at: &str) -> Sandbox {
+    let mut sandbox = crate::store::MongoSandboxStore::retained_pause_fixture_sandbox();
+    sandbox.status = SandboxStatus::Retired;
+    sandbox.runtime = None;
+    sandbox.lifecycle.home = None;
+    sandbox.credential.delivered = false;
+    sandbox.credential.current = None;
+    sandbox.retired_at = Some(at.into());
+    sandbox.purge_after = Some(at.into());
+    sandbox.work = SandboxWorkState::settled(at.into());
+    sandbox
+}
+
 #[tokio::test]
 async fn retirement_keeps_revoke_debt_until_custody_is_deleted() {
-    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    let created = harness.create().await;
-    let now = start_time(&created);
-    let active = harness.drive_active(&created.id, now).await;
-    let authority = active.credential.current.clone().unwrap();
-    harness.credentials.restore(CredentialMaterial {
-        source: Default::default(),
-        github_route: None,
-        sandbox_id: active.id.clone(),
-        owner: active.owner.clone(),
-        authority: authority.clone(),
-        value: SecretValue::new("restored-custody".into()),
-    });
-    harness.credentials.fail_forgets(1);
-    harness
-        .service
-        .delete(&caller("owner", [Capability::DeleteOwnSandbox]), &active.id)
-        .await
-        .unwrap();
+    use layer2_core::sandbox::store::{SandboxStore, SandboxWorkerStore};
 
-    for _ in 0..2 {
-        harness.run(&active.id, now).await;
-    }
-    let retired = harness.stored(&active.id).await;
-    assert_eq!(retired.status, SandboxStatus::Retiring);
-    assert!(retired.runtime.is_some());
-    assert!(retired.purge_after.is_none());
-    assert_eq!(retired.credential.revoke_debt.len(), 1);
-    assert!(harness
-        .credentials
-        .material(&active.id, authority.generation)
-        .await
-        .unwrap()
-        .is_some());
-
-    let retry = stamp_time(&retired.work.ready_at);
-    for _ in 0..3 {
-        harness.run(&active.id, retry).await;
-    }
-    let settled = harness.stored(&active.id).await;
-    assert!(settled.credential.revoke_debt.is_empty());
-    assert_eq!(settled.status, SandboxStatus::Retired);
-    assert!(settled.in_flight_operation().is_none());
+    let at = layer2_core::now_rfc3339();
+    let mut retired = due_retired_fixture(&at);
+    let store = InMemorySandboxStore::default();
+    let key = "fixture-original-provider-key";
+    retired.credential.queue_revoke(key.into(), at.clone());
+    store.create_sandbox(retired.clone()).await.unwrap();
+    // A provider receipt ends the external effect. The aggregate retains
+    // its original debt until the independent custody settlement commits.
+    fenced_mongo::verify_key_retirement_retry(&retired.owner, key).await;
     assert_eq!(
-        settled.purge_after.as_deref(),
-        Some(settled.work.ready_at.as_str())
+        store
+            .purge_sandbox(&retired.id, retired.revision, &at)
+            .await,
+        Err(SandboxStoreError::Conflict)
     );
-    assert!(harness
-        .credentials
-        .material(&active.id, authority.generation)
-        .await
-        .unwrap()
-        .is_none());
+    assert_eq!(store.get_sandbox(&retired.id).await.unwrap(), Some(retired));
 }
 
 #[tokio::test]
 async fn custody_that_appears_after_the_grace_check_blocks_purge_until_revoked() {
-    let grace = Duration::from_secs(60);
-    let harness = Harness::new(Vec::new(), 0, grace).await;
-    let created = harness.create().await;
-    let now = start_time(&created);
-    let active = harness.drive_active(&created.id, now).await;
-    harness
-        .service
-        .delete(&caller("owner", [Capability::DeleteOwnSandbox]), &active.id)
+    use layer2_core::sandbox::store::{SandboxStore, SandboxWorkerStore};
+
+    let now = SystemTime::now();
+    let due_at = rfc3339_at(now);
+    let before = rfc3339_at(now - Duration::from_secs(1));
+    let store = InMemorySandboxStore::default();
+    let due = due_retired_fixture(&due_at);
+    store.create_sandbox(due.clone()).await.unwrap();
+    assert_eq!(
+        store.purge_sandbox(&due.id, due.revision, &before).await,
+        Err(SandboxStoreError::Conflict)
+    );
+
+    let mut late = due.clone();
+    let key = "fixture-late-provider-key";
+    late.credential.queue_revoke(key.into(), due_at.clone());
+    late.credential.queue_revoke(key.into(), due_at.clone());
+    assert_eq!(late.credential.revoke_debt.len(), 1);
+    late.revision += 1;
+    store
+        .save_sandbox(due.revision, late.clone())
         .await
         .unwrap();
-    for _ in 0..4 {
-        harness.run(&active.id, now).await;
+    for revision in [due.revision, late.revision] {
+        assert_eq!(
+            store.purge_sandbox(&due.id, revision, &due_at).await,
+            Err(SandboxStoreError::Conflict)
+        );
     }
-
-    let purge_at = now + grace;
-    harness.run(&active.id, purge_at).await;
-    let due = harness.stored(&active.id).await;
-    assert_eq!(due.status, SandboxStatus::Retired);
     assert_eq!(
-        due.purge_after.as_deref(),
-        Some(rfc3339_at(purge_at).as_str())
+        store.get_sandbox(&due.id).await.unwrap(),
+        Some(late.clone())
     );
-    assert!(due.credential.revoke_debt.is_empty());
-    harness.credentials.restore(CredentialMaterial {
-        source: Default::default(),
-        github_route: None,
-        sandbox_id: active.id.clone(),
-        owner: active.owner.clone(),
-        authority: layer2_core::sandbox::SandboxCredentialAuthority {
-            generation: 2,
-            provider_key_id: "late-provider-key".into(),
-            provider_state_version: 2,
-            issued_at: rfc3339_at(purge_at),
-            expires_at: rfc3339_at(purge_at + Duration::from_secs(3_600)),
-            grant_fingerprint: "b".repeat(64),
-        },
-        value: SecretValue::new("late-custody".into()),
-    });
+    fenced_mongo::verify_key_retirement_retry(&late.owner, key).await;
 
-    harness.run(&active.id, purge_at).await;
-    let deferred = harness.stored(&active.id).await;
-    assert_eq!(deferred.status, SandboxStatus::Retired);
-    assert_eq!(deferred.purge_after, due.purge_after);
-    assert_eq!(deferred.credential.revoke_debt.len(), 1);
-    assert!(!harness
-        .actions
-        .snapshot()
-        .iter()
-        .any(|action| action.as_str() == "purge-checkpoints"));
-
-    harness.run(&active.id, purge_at).await;
-    harness.run(&active.id, purge_at).await;
-    harness.run(&active.id, purge_at).await;
-    assert!(harness
-        .store
-        .get_sandbox(&active.id)
+    // Model the aggregate after exact custody settlement. The registered
+    // replica-set test drives supplemental discovery and the commit itself.
+    let mut settled = late.clone();
+    assert_eq!(
+        settled.credential.revoke_debt.remove(0).provider_key_id,
+        key
+    );
+    settled.revision += 1;
+    store
+        .save_sandbox(late.revision, settled.clone())
         .await
-        .unwrap()
-        .is_none());
-    assert!(harness
-        .actions
-        .snapshot()
-        .contains(&"revoke:late-provider-key".into()));
+        .unwrap();
+    assert_eq!(
+        store.purge_sandbox(&due.id, due.revision, &due_at).await,
+        Err(SandboxStoreError::Conflict)
+    );
+    store
+        .purge_sandbox(&due.id, settled.revision, &due_at)
+        .await
+        .unwrap();
+    assert!(store.get_sandbox(&due.id).await.unwrap().is_none());
 }
 
 #[path = "base_retirement/fenced_mongo.rs"]

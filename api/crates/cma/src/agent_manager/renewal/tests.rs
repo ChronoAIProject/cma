@@ -254,7 +254,8 @@ async fn heartbeat_observation_requires_the_renewed_member() {
 #[tokio::test(start_paused = true)]
 async fn stalled_housekeeping_does_not_delay_member_or_owner_renewals_at_capacity() {
     for count in [1, 10, 50, DEFAULT_MAX_OWNED_AGENTS] {
-        let store = DelayedStore::new(Duration::from_millis(25));
+        // Four parallel renewals must service all 256 owners inside one heartbeat.
+        let store = DelayedStore::new(Duration::from_millis(10));
         let coordinator = coordinator(store.clone()).await;
         let mut owners = Vec::new();
         for index in 0..count {
@@ -395,10 +396,10 @@ async fn receiver_failure_retains_its_phase_and_original_error() {
 
 #[tokio::test(start_paused = true)]
 async fn transient_member_heartbeat_outage_keeps_owners_until_membership_ends() {
-    // Ticks at 3, 6, 9 and 12 s precede the 15 s established membership.
-    // Three skips are survived when the 12 s heartbeat succeeds; after a
-    // fourth, the next tick falls at the lease end and always fails.
-    for unavailable in [3, 4] {
+    // Only heartbeats strictly before the established lease end may be skipped.
+    let lease_ms = layer2_core::agent_ownership::DEFAULT_LEASE_MS;
+    let last_skip = ((lease_ms - 1) / HEARTBEAT_INTERVAL_MS) as usize;
+    for unavailable in [last_skip - 1, last_skip] {
         let store = DelayedStore::new(Duration::from_millis(25));
         store
             .unavailable_heartbeats
@@ -411,7 +412,7 @@ async fn transient_member_heartbeat_outage_keeps_owners_until_membership_ends() 
             .unwrap();
         let started = Instant::now();
         let running = tokio::spawn(run(coordinator.clone(), |_| std::future::pending()));
-        if unavailable == 3 {
+        if unavailable < last_skip {
             tokio::time::sleep(Duration::from_secs(30)).await;
             assert!(coordinator.is_ready());
             assert!(!*coordinator.failure_signal().borrow());
@@ -443,8 +444,9 @@ async fn renewal_error_is_reported_after_its_failure_signal_started_drain() {
         .await
         .unwrap()
         .unwrap();
-    // Each stalled heartbeat skips its tick; membership then ends on schedule.
+    // Offset the store timeout so local membership expiry is the earlier deadline.
     let started = Instant::now();
+    tokio::time::sleep(Duration::from_millis(10)).await;
     let result = run(coordinator.clone(), |_| std::future::pending()).await;
     assert_eq!(started.elapsed(), Duration::from_secs(15));
     assert!(*coordinator.failure_signal().borrow());

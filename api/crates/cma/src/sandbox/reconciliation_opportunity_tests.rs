@@ -127,9 +127,8 @@ async fn only_due_deadline_or_cancelled_holds_reserve_an_empty_slice() {
         assert!(!reconciler.binding_holds.reserved_retry_due(&row.id, false));
         tokio::time::advance(Duration::from_secs(29)).await;
         complete(&reconciler).await;
-        // The held row is skipped by both the binding reread and the
-        // manual-update reread that follows for each unheld candidate.
-        assert_eq!(store.keys("get"), ["sbx_001", "sbx_001"]);
+        // Binding skips the held row. Manual-update admission reads both candidates.
+        assert_eq!(store.keys("get"), ["sbx_001", "sbx_000", "sbx_001"]);
         tokio::time::advance(Duration::from_secs(1)).await;
         let reserved = matches!(reason, "deadline" | "cancelled");
         assert_eq!(
@@ -264,8 +263,8 @@ async fn reserved_deadline_and_outer_cancellation_release_permits_and_allow_late
                 .unwrap(),
             Some(true)
         );
-        // The manual-update phase rereads the unheld candidate once more.
-        assert_eq!(store.keys("get"), ["sbx_000", "sbx_001", "sbx_001"]);
+        // The manual-update phase rereads each candidate.
+        assert_eq!(store.keys("get"), ["sbx_000", "sbx_001", "sbx_000", "sbx_001"]);
         assert_eq!(store.keys("pause"), ["sbx_001"]);
         tokio::time::advance(
             retry_at.saturating_duration_since(Instant::now()) - Duration::from_secs(1),

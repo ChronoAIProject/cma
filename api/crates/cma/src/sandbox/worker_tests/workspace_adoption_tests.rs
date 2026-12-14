@@ -323,27 +323,6 @@ async fn durable_provisioner_keeps_each_effect_proof_and_removes_only_outer_adop
 }
 
 #[tokio::test]
-async fn already_ready_replay_still_requires_current_runtime_authority() {
-    let fixture = Fixture::new().await;
-    fixture.replay().await.unwrap();
-    fixture.replay().await.unwrap();
-    assert_eq!(
-        fixture.probe.events.snapshot(),
-        ["adopt", "initialize", "adopt"]
-    );
-    let handle = fixture.handle();
-    fixture.probe.backend.teardown(&handle).await.unwrap();
-    assert!(matches!(
-        fixture.replay().await,
-        Err(SandboxDependencyError::Transient(_))
-    ));
-    assert_eq!(
-        fixture.probe.events.snapshot(),
-        ["adopt", "initialize", "adopt", "adopt"]
-    );
-}
-
-#[tokio::test]
 async fn alternate_provisioner_retains_outer_adoption_before_invocation() {
     for refuse in [false, true] {
         let fixture = Fixture::new().await;

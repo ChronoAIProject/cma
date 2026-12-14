@@ -111,7 +111,6 @@ async fn exercise_publication(admin: &Client, uri: &str, prepared: bool, race: P
     let now = SystemTime::now();
     let at = rfc3339_at(now);
     assert_eq!(parent.status, SandboxStatus::Provisioning);
-    workspace.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
     workspace.work.ready_at = at.clone();
     if !prepared {
         workspace.id = layer2_core::WorkspaceId("wks_publication_cold".into());

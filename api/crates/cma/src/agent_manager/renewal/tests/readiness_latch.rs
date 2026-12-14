@@ -164,12 +164,6 @@ async fn run_latch_timeline_through_skipped_heartbeat(
     settle_paused_tasks().await;
     assert_eq!(probe.calls.load(Ordering::SeqCst), 2);
 
-    // t=1,100 ms: Spawn production renewal task -> first 3,000 ms tick due at t=4,100 ms.
-    tokio::time::sleep_until(t0 + Duration::from_millis(1_100)).await;
-    let running = dependency.sync_scope_for_test(|| spawn(&manager));
-    settle_paused_tasks().await;
-    assert_eq!(store.heartbeat_attempts(), 0);
-
     // t=3,000 ms: Real 2,000 ms deadline times out Probe #2 -> lost=t=3,000 ms.
     tokio::time::sleep_until(t0 + Duration::from_millis(3_000)).await;
     settle_paused_tasks().await;
@@ -191,6 +185,12 @@ async fn run_latch_timeline_through_skipped_heartbeat(
         .unwrap()
         .is_none());
     assert!(coord.is_ready());
+
+    // t=Start renewal one heartbeat before the first scripted attempt.
+    tokio::time::sleep_until(t0 + Duration::from_millis(4_100 - HEARTBEAT_INTERVAL_MS)).await;
+    let running = dependency.sync_scope_for_test(|| spawn(&manager));
+    settle_paused_tasks().await;
+    assert_eq!(store.heartbeat_attempts(), 0);
 
     // t=4,000 ms: Probe #3 succeeds -> inner 200, outer STILL 503 reason=store, acquire blocked.
     tokio::time::sleep_until(t0 + Duration::from_millis(4_000)).await;
@@ -252,13 +252,13 @@ async fn legacy_renewal_confirms_ownership_only_after_non_skipped_tick_and_clear
     )
     .await;
 
-    // t=7,100 ms: Second legacy heartbeat starts (started >= lost) and is still in flight.
-    tokio::time::sleep_until(h.t0 + Duration::from_millis(7_100)).await;
+    // t=5,100 ms: Second legacy heartbeat starts (started >= lost) and is still in flight.
+    tokio::time::sleep_until(h.t0 + Duration::from_millis(5_100)).await;
     settle_paused_tasks().await;
     assert_eq!(h.store.heartbeat_attempts(), 2);
     assert_eq!(h.store.heartbeat_commits(), 0);
     let second_started = h.store.heartbeat_starts.lock().unwrap()[1];
-    assert_eq!(second_started, h.t0 + Duration::from_millis(7_100));
+    assert_eq!(second_started, h.t0 + Duration::from_millis(5_100));
     assert!(second_started >= h.lost);
     let (outer_status, outer_body) = get_readyz(&h.outer).await;
     assert_eq!(outer_status, axum::http::StatusCode::SERVICE_UNAVAILABLE);
@@ -266,13 +266,13 @@ async fn legacy_renewal_confirms_ownership_only_after_non_skipped_tick_and_clear
     assert_eq!(outer_body["reason"], "store");
     assert!(h
         .coord
-        .acquire(&AgentId("blocked-at-7100".into()))
+        .acquire(&AgentId("blocked-at-5100".into()))
         .await
         .unwrap()
         .is_none());
 
-    // t=7,120 ms: Second legacy heartbeat commits -> membership & expiry advance, latch clears.
-    tokio::time::sleep_until(h.t0 + Duration::from_millis(7_120)).await;
+    // t=5,120 ms: Second legacy heartbeat commits -> membership & expiry advance, latch clears.
+    tokio::time::sleep_until(h.t0 + Duration::from_millis(5_120)).await;
     settle_paused_tasks().await;
     assert_eq!(h.store.heartbeat_commits(), 1);
     assert!(h.store.member_expiry("manager").await > h.initial_expiry);
@@ -294,7 +294,7 @@ async fn legacy_renewal_confirms_ownership_only_after_non_skipped_tick_and_clear
     assert!(h.coord.owned().await.is_empty());
     assert!(h
         .coord
-        .acquire(&AgentId("recovered-at-7120".into()))
+        .acquire(&AgentId("recovered-at-5120".into()))
         .await
         .unwrap()
         .is_some());

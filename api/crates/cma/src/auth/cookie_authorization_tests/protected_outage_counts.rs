@@ -80,20 +80,33 @@ async fn late_cancelled_arrival_cannot_inflate_the_next_requests_dispatch_budget
 
         let next_userinfo = Arc::new(Gate::default());
         let next_introspection = Arc::new(Gate::default());
-        fixture.control.userinfo.write().await.gate = Some(next_userinfo.clone());
-        fixture.control.introspection.write().await.gate = Some(next_introspection.clone());
+        if cookie {
+            fixture.control.userinfo.write().await.gate = Some(next_userinfo.clone());
+        }
+        {
+            let mut reply = fixture.control.introspection.write().await;
+            reply.gate = Some(next_introspection.clone());
+            if !cookie {
+                reply.body = "{".into();
+            }
+        }
         let second = measured(request(&app, &credentials, Method::GET, READS[1]));
         tokio::pin!(second);
-        reached(second.as_mut(), &[&next_userinfo, &next_introspection]).await;
-        next_userinfo.release.notify_one();
+        if cookie {
+            reached(second.as_mut(), &[&next_userinfo, &next_introspection]).await;
+            next_userinfo.release.notify_one();
+        } else {
+            reached(second.as_mut(), &[&next_introspection]).await;
+        }
         next_introspection.release.notify_one();
         let (response, second_metrics) = second.await;
         assert_refused(response);
         let received = fixture.control.requests.load(Ordering::SeqCst) - before;
-        assert_eq!(received, 3, "one late arrival plus two current arrivals");
-        assert_eq!(dispatches(&second_metrics), 2, "{second_metrics}");
+        let current = 1 + usize::from(cookie);
+        assert_eq!(received, 1 + current, "one late arrival plus current arrivals");
+        assert_eq!(dispatches(&second_metrics), current as u64, "{second_metrics}");
         assert_eq!(calls.load(Ordering::SeqCst), 0);
-        eprintln!("cookie={cookie} prior_dispatches=2 current_dispatches=2 shared_arrival_delta={received}");
+        eprintln!("cookie={cookie} prior_dispatches=2 current_dispatches={current} shared_arrival_delta={received}");
     }
 }
 
