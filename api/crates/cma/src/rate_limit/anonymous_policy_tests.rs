@@ -59,7 +59,10 @@ fn request(method: &str, path: &str, peer: u8, cookie: bool) -> Request {
 fn router(limits: Arc<RateLimiters>) -> Router {
     let mut app = Router::new();
     for (_, path) in PUBLIC {
-        app = app.route(path, any(|| async { StatusCode::NO_CONTENT }));
+        let path = path
+            .replace("pub_one", "{public_id}")
+            .replace("plc_one", "{placement_id}");
+        app = app.route(&path, any(|| async { StatusCode::NO_CONTENT }));
     }
     for path in [
         "/api/v1/triggers/public/{id}/launches",
@@ -116,6 +119,39 @@ async fn every_public_route_shares_one_budget_across_networks_and_ambient_identi
             }
         }
     }
+}
+
+#[tokio::test]
+async fn entry_intent_shares_public_reads_and_preserves_launch_capacity() {
+    let app = router(local(false, 100, 3));
+    let entry = "/api/v1/triggers/public/pub_one/entry-intent";
+    let launch = "/api/v1/triggers/public/pub_one/launches";
+    for (method, path, cookie) in [
+        ("GET", PUBLIC[0].1, false),
+        ("POST", entry, true),
+        ("POST", entry, false),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(request(method, path, 1, cookie))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT, "{path}");
+    }
+    limited(
+        app.clone()
+            .oneshot(request("POST", entry, 1, true))
+            .await
+            .unwrap(),
+    )
+    .await;
+    let created = app
+        .clone()
+        .oneshot(request("POST", launch, 1, true))
+        .await
+        .unwrap();
+    assert_eq!(created.status(), StatusCode::NO_CONTENT);
+    limited(app.oneshot(request("POST", launch, 1, true)).await.unwrap()).await;
 }
 
 #[tokio::test]

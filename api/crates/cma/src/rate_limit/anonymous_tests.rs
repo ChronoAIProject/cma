@@ -1,4 +1,4 @@
-use super::anonymous::{is_anonymous_public_route, AnonymousPublicBudget};
+use super::{is_anonymous_public_route, AnonymousPublicBudget};
 
 use std::num::NonZeroU32;
 

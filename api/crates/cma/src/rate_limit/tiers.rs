@@ -54,6 +54,8 @@ pub(super) fn request_tier(
     }
     if path == layer1_public::rest::creation_outcomes::LOOKUP_PATH
         || request.method() != Method::POST
+        // Consuming a navigation cookie does not create a Launch.
+        || anonymous_public_method(path) == Some(Method::POST)
         || matches!(
             path,
             "/api/v1/profile-authoring/repositories/resolve"
@@ -157,7 +159,7 @@ pub(super) fn uses_client_operation_key(path: &str) -> bool {
     path == "/openapi.json"
         || path == "/api/v1/conformance"
         || path == "/api/v1/account/deletion"
-        || is_public_trigger_preview(path)
+        || is_anonymous_public_route(path)
         || path == "/.well-known/agent-card.json"
         || path == "/auth"
         || path.starts_with("/auth/")
@@ -177,16 +179,20 @@ pub(super) fn is_rest_path(path: &str) -> bool {
         && path != "/api/v1/responses"
 }
 
-pub(super) fn is_public_trigger_preview(path: &str) -> bool {
-    exact_path_segments(path, &["api", "v1", "triggers", "public", "*"])
-        || exact_path_segments(path, &["api", "v1", "triggers", "public", "*", "badge.svg"])
+pub(super) fn is_anonymous_public_route(path: &str) -> bool {
+    anonymous_public_method(path).is_some()
 }
 
-pub(super) fn exact_path_segments(path: &str, expected: &[&str]) -> bool {
-    let mut segments = path.split('/').filter(|segment| !segment.is_empty());
-    expected.iter().all(|expected| {
-        segments
-            .next()
-            .is_some_and(|actual| *expected == "*" || actual == *expected)
-    }) && segments.next().is_none()
+fn anonymous_public_method(path: &str) -> Option<Method> {
+    let mut parts = path.strip_prefix("/api/v1/triggers/public/")?.split('/');
+    if parts.next()?.is_empty() {
+        return None;
+    }
+    match parts.next() {
+        None => Some(Method::GET),
+        Some("badge.svg") if parts.next().is_none() => Some(Method::GET),
+        Some("entry-intent") if parts.next().is_none() => Some(Method::POST),
+        Some("open") if !parts.next()?.is_empty() && parts.next().is_none() => Some(Method::GET),
+        _ => None,
+    }
 }

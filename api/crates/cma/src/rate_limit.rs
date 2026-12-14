@@ -50,9 +50,11 @@ mod shared;
 mod tiers;
 mod visitor;
 
-use anonymous::{is_anonymous_public_route, AnonymousPublicBudget};
+use anonymous::AnonymousPublicBudget;
 use client_network::resolve_client;
-use tiers::{is_rest_path, request_tier, uses_client_operation_key, RequestTier};
+use tiers::{
+    is_anonymous_public_route, is_rest_path, request_tier, uses_client_operation_key, RequestTier,
+};
 #[allow(unused_imports)] // Consumed by the Trigger route composition that injects this slice.
 pub(crate) use visitor::CmaLaunchQuota;
 use visitor::VisitorLaunchQuota;

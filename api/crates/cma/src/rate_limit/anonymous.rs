@@ -6,10 +6,7 @@ use governor::{clock::Clock, DefaultDirectRateLimiter, Quota, RateLimiter};
 use tokio::sync::{Semaphore, SemaphorePermit};
 use tokio::time::{sleep_until, Instant};
 
-use super::{
-    retry_after_seconds,
-    tiers::{exact_path_segments, is_public_trigger_preview},
-};
+use super::retry_after_seconds;
 
 const MAX_PENDING_VISITS: u32 = 100;
 const MAX_QUEUE_WAIT: Duration = Duration::from_secs(8);
@@ -72,16 +69,4 @@ impl AnonymousPublicBudget {
         })?;
         Ok(permit)
     }
-}
-
-pub(super) fn is_anonymous_public_route(path: &str) -> bool {
-    if path.ends_with('/') || path.contains("//") {
-        return false;
-    }
-    is_public_trigger_preview(path)
-        || exact_path_segments(path, &["api", "v1", "triggers", "public", "*", "open", "*"])
-        || exact_path_segments(
-            path,
-            &["api", "v1", "triggers", "public", "*", "entry-intent"],
-        )
 }
