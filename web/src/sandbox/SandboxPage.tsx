@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useEffectEvent,
   useId,
@@ -14,6 +15,7 @@ import { useResourceAuthority } from '../data/resourceQuery';
 import {
   useReadRuntime,
   watchRead,
+  type PendingReadActivity,
   type ReadObservation,
   type ReadSubscription,
 } from '../data/readScheduler';
@@ -82,6 +84,20 @@ export function SandboxPage({
     [pollScope, revision, retry, views],
   );
   const poll = useRef<ReadSubscription<SandboxDetail>>(undefined);
+  const interest = useRef<{ scope: typeof pollScope; attempt: PendingReadActivity }>(undefined);
+  const observePending = useCallback(
+    (attempt: PendingReadActivity) => {
+      const current = { scope: pollScope, attempt };
+      interest.current = current;
+      poll.current?.resume();
+      return () => {
+        if (interest.current !== current) return;
+        interest.current = undefined;
+        poll.current?.resume();
+      };
+    },
+    [pollScope],
+  );
   const accepted = useRef<{ scope: typeof pollScope; revision: number }>(undefined);
   const [stored, setStored] = useState<{
     request: typeof request;
@@ -201,6 +217,10 @@ export function SandboxPage({
             accepted.current?.scope === pollScope ? accepted.current.revision : undefined,
         }),
         forgetOnDispose: true,
+        pendingActivity: () =>
+          interest.current?.scope === pollScope && !document.hidden
+            ? interest.current.attempt
+            : undefined,
       },
       publish,
     );
@@ -259,6 +279,9 @@ export function SandboxPage({
           client={client}
           sandboxId={sandboxId}
           ownerId={viewerId}
+          epoch={pollScope.epoch}
+          visible={tab === 'machine' && authority.enabled}
+          observePending={observePending}
           observation={{ revision: sandbox.revision, observedAt: state.observedAt }}
           update={sandbox.runtimeUpdate}
           sandboxStatus={sandbox.status}

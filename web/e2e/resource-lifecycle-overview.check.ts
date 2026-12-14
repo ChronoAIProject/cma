@@ -209,7 +209,7 @@ for (const width of [1440, 390]) {
     test(`LOCAL environment lifecycle ${state} at ${width}px`, async ({ page, baseURL }, info) => {
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ reducedMotion: 'reduce' });
-      if (state === 'read-failure') {
+      if (state === 'read-failure' || state === 'unconfirmed') {
         await page.clock.install({ time: new Date('2026-11-23T00:00:00Z') });
         await page.clock.pauseAt(new Date('2026-11-23T00:00:01Z'));
       }
@@ -271,11 +271,18 @@ for (const width of [1440, 390]) {
         await expect(runtime.getByRole('alert')).toContainText(
           'The update request is not yet confirmed.',
         );
+        const nextDetail = page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname.endsWith(`/sandboxes/${boundary.sandbox.id}`) &&
+            response.request().method() === 'GET' &&
+            response.ok(),
+        );
         boundary.sandbox.runtime_update = {
           ...boundary.sandbox.runtime_update!,
           latest_version: 'registry.example/runtime:newer',
         };
-        await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+        await page.clock.runFor(2001);
+        await nextDetail;
         await expect(
           runtime.getByText('registry.example/runtime:newer', { exact: true }),
         ).toHaveCount(1);

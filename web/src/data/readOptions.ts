@@ -130,7 +130,8 @@ export function readOptions<T>(
     refetchOnReconnect: () => !authority.bootstrap && permitted(),
     refetchOnMount: permitted,
     refetchIntervalInBackground: false as const,
-    refetchInterval: interval,
+    // The watcher checks a bounded attempt again at dispatch, including after timer throttling.
+    refetchInterval: descriptor.pendingActivity ? (false as const) : interval,
   };
   return {
     options,
@@ -142,5 +143,6 @@ export function readOptions<T>(
     floor,
     recovery,
     failure,
+    interval,
   };
 }

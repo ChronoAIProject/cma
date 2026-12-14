@@ -48,6 +48,8 @@ export interface ReadDescriptor<T> {
   readonly identity: ReadIdentity;
   readonly resourceClass: ReadClass;
   readonly activity: 'idle' | 'running' | 'pending';
+  /** Per-observer activity, with an absolute monotonic deadline for an unresolved attempt. */
+  readonly pendingActivity?: () => PendingReadActivity | undefined;
   readonly enabled: boolean;
   readonly notBefore?: number;
   readonly initial?: ReadResult<T>;
@@ -59,6 +61,10 @@ export interface ReadDescriptor<T> {
     previous?: ReadResult<T>,
     refusal?: ApiError,
   ) => Promise<ReadResult<T>>;
+}
+
+export interface PendingReadActivity {
+  readonly expiresAt: number;
 }
 
 export interface ReadSubscription<T> {
@@ -140,8 +146,18 @@ export function watchRead<T>(
   listener: (observation: ReadObservation<T>) => void,
 ): ReadSubscription<T> {
   let rechecking: ApiError | undefined;
-  const { options, authority, admitted, permitted, denied, settled, floor, recovery, failure } =
-    readOptions(runtime, descriptor, () => rechecking);
+  const {
+    options,
+    authority,
+    admitted,
+    permitted,
+    denied,
+    settled,
+    floor,
+    recovery,
+    failure,
+    interval,
+  } = readOptions(runtime, descriptor, () => rechecking);
   const observer = new QueryObserver(runtime.queryClient, options);
   const snapshot = (): ReadObservation<T> => {
     if (!descriptor.enabled || !authority.canRead()) return { kind: 'pending' };
@@ -160,10 +176,59 @@ export function watchRead<T>(
   let continuingRecovery = fetching && recovery()?.kind === 'pending';
   let eventRevision = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let activity:
+    { attempt: PendingReadActivity; startedAt: number; startedCount: number } | undefined;
+  // A panel or focus change must not restart the existing healthy heartbeat.
+  let normalCheck: { dataCount: number; errorCount: number; due: number } | undefined;
+  const scheduleCadence = () => {
+    if (!descriptor.pendingActivity || !permitted()) return;
+    const { data, dataUpdatedAt, dataUpdateCount, errorUpdateCount } =
+      observer.getCurrentQuery().state;
+    const attempt = descriptor.pendingActivity();
+    const now = performance.now();
+    if (attempt && activity?.attempt !== attempt)
+      activity = { attempt, startedAt: Date.now(), startedCount: dataUpdateCount };
+    if (normalCheck?.dataCount !== dataUpdateCount || normalCheck.errorCount !== errorUpdateCount) {
+      const normal = interval();
+      normalCheck = {
+        dataCount: dataUpdateCount,
+        errorCount: errorUpdateCount,
+        due: normal === false ? Infinity : Date.now() + normal,
+      };
+    }
+    const normalDelay = readDelayUntil(normalCheck.due);
+    if (attempt && activity && data && !data.result.activity && !failure()) {
+      const unchanged = Math.min(data.unchanged, dataUpdateCount - activity.startedCount);
+      const cadence = readInterval(
+        { resourceClass: descriptor.resourceClass, activity: 'pending' },
+        ready(data),
+        unchanged,
+      );
+      if (cadence !== false) {
+        const due = readDelayUntil(Math.max(dataUpdatedAt, activity.startedAt) + cadence);
+        if (now + due < attempt.expiresAt && due < normalDelay) {
+          timer = setTimeout(() => {
+            if (descriptor.pendingActivity?.() === attempt && performance.now() < attempt.expiresAt)
+              fetchCadence();
+            else runPending();
+          }, due);
+          return;
+        }
+      }
+    }
+    if (normalCheck.due !== Infinity) timer = setTimeout(fetchCadence, normalDelay);
+  };
+  const fetchCadence = () => {
+    if (!disposed && permitted() && !observer.getCurrentResult().isFetching)
+      void observer.refetch({ cancelRefetch: false });
+  };
   const runPending = () => {
     clearTimeout(timer);
-    if (!pending || disposed || !admitted() || settled() || observer.getCurrentResult().isFetching)
+    if (disposed || !admitted() || settled() || observer.getCurrentResult().isFetching) return;
+    if (!pending) {
+      scheduleCadence();
       return;
+    }
     if (denied() && pending !== 'user') {
       pending = undefined;
       return;
@@ -215,16 +280,17 @@ export function watchRead<T>(
     if (current.kind === 'error' && denied()) pending = undefined;
     if (pending === undefined && admitted() && floor() > Date.now() && !denied())
       pending = 'foreground';
-    if (pending !== undefined && !started) {
+    if (!started && (pending !== undefined || descriptor.pendingActivity)) {
       clearTimeout(timer);
-      timer = setTimeout(runPending, 0);
+      if (pending !== undefined) timer = setTimeout(runPending, 0);
+      else scheduleCadence();
     }
   });
   listener(snapshot());
   if (floor() > Date.now() && admitted() && !denied() && !settled()) {
     pending = 'foreground';
-    runPending();
   }
+  runPending();
   return {
     getSnapshot: snapshot,
     resume: wake,
