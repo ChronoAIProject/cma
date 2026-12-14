@@ -5,6 +5,7 @@ import type { PropsWithChildren } from 'react';
 import { expect, it, vi } from 'vitest';
 import { createQueryClient } from './queryClient';
 import { useResourceQuery } from './resourceQuery';
+import { deferred } from './testing/deferred.test-support';
 
 const source = {};
 
@@ -164,4 +165,178 @@ it('withdraws on explicit loss of view_details and enforces the existing retry f
   });
   expect(read).toHaveBeenCalledTimes(2);
   expect(result.current.state).toMatchObject({ status: 'error', httpStatus: 403 });
+});
+
+it.each(['denial first', 'success first'])(
+  'gives a newer authority refusal precedence over an older explicit retry (%s)',
+  async (order) => {
+    const client = createQueryClient();
+    const source = {};
+    const wrapper = ({ children }: PropsWithChildren) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const held = deferred<{ value: { id: string } }>();
+    const access = deferred<{ value: { capabilities: string[] } }>();
+    const detailRead = vi
+      .fn()
+      .mockResolvedValueOnce({ value: { id: 'agent' } })
+      .mockRejectedValueOnce(new ApiError(404, 'initial denial'))
+      .mockReturnValueOnce(held.promise);
+    const accessRead = vi
+      .fn()
+      .mockResolvedValueOnce({ value: { capabilities: ['view_details'] } })
+      .mockReturnValueOnce(access.promise);
+    const view = renderHook(
+      () => ({
+        detail: useResourceQuery(source, { key: ['agent-detail', 'agent'], read: detailRead }),
+        access: useResourceQuery(source, {
+          key: ['effective-access', 'agent', 'agent'],
+          read: accessRead,
+        }),
+      }),
+      { wrapper },
+    );
+    await waitFor(() => expect(view.result.current.detail.state.status).toBe('ready'));
+    await waitFor(() => expect(view.result.current.access.state.status).toBe('ready'));
+    act(() => view.result.current.detail.reload());
+    await waitFor(() => expect(view.result.current.detail.state.status).toBe('error'));
+    act(() => {
+      view.result.current.detail.reload();
+      view.result.current.access.reload();
+    });
+    await waitFor(() => expect(detailRead).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(accessRead).toHaveBeenCalledTimes(2));
+    const finishDetail = () => act(async () => held.resolve({ value: { id: 'agent' } }));
+    const denyAccess = () =>
+      act(async () => access.reject(new ApiError(403, 'newer authority refusal')));
+    if (order === 'success first') {
+      await finishDetail();
+      await waitFor(() => expect(view.result.current.detail.state.status).toBe('ready'));
+      await denyAccess();
+    } else {
+      await denyAccess();
+      await finishDetail();
+    }
+    await waitFor(() => {
+      expect(view.result.current.detail.retrying).toBe(false);
+      expect(view.result.current.detail.state).toMatchObject({ status: 'error', httpStatus: 403 });
+      expect(view.result.current.access.state).toMatchObject({ status: 'error', httpStatus: 403 });
+    });
+  },
+);
+
+it.each(['stale row', 'omitted row'])(
+  'revalidates only affected projections on explicit recovery (%s)',
+  async (duringRefusal) => {
+    const client = createQueryClient();
+    const source = {};
+    const wrapper = ({ children }: PropsWithChildren) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const rows = {
+      value: { items: [{ id: 'target', name: 'Restored Sandbox' }, { id: 'other' }] },
+    };
+    const masked = { value: { items: [{ id: 'other' }] } };
+    const recovered = deferred<typeof rows>();
+    const list = vi
+      .fn()
+      .mockResolvedValueOnce(rows)
+      .mockResolvedValueOnce(duringRefusal === 'stale row' ? rows : masked)
+      .mockReturnValueOnce(recovered.promise);
+    const unrelated = vi.fn().mockResolvedValue(masked);
+    const detail = { value: { detail: { workspaces: [] } } };
+    const point = vi
+      .fn()
+      .mockResolvedValueOnce(detail)
+      .mockRejectedValueOnce(new ApiError(404, 'gone'))
+      .mockResolvedValue(detail);
+    const view = renderHook(
+      () => ({
+        list: useResourceQuery(source, {
+          key: ['sandboxes'],
+          resourceClass: 'hierarchy',
+          read: list,
+          retainStale: true,
+        }),
+        unrelated: useResourceQuery(source, {
+          key: ['sandboxes', 'different-scope'],
+          resourceClass: 'hierarchy',
+          read: unrelated,
+        }),
+        point: useResourceQuery(source, {
+          key: ['sandbox-detail', 'target'],
+          resourceClass: 'lifecycle',
+          read: point,
+        }),
+      }),
+      { wrapper },
+    );
+    await waitFor(() => expect(view.result.current.point.state.status).toBe('ready'));
+    act(() => view.result.current.point.reload());
+    await waitFor(() => expect(view.result.current.point.state.status).toBe('error'));
+    await waitFor(() => {
+      expect(list).toHaveBeenCalledTimes(2);
+      expect(view.result.current.list.refreshing).toBe(false);
+      expect(view.result.current.list.state).toMatchObject(masked);
+    });
+    act(() => view.result.current.point.reload());
+    await waitFor(() => {
+      expect(view.result.current.point.state.status).toBe('ready');
+      expect(list).toHaveBeenCalledTimes(3);
+    });
+    expect(view.result.current.list.state).toMatchObject(masked);
+    await act(async () => recovered.resolve(rows));
+    await waitFor(() => expect(view.result.current.list.state).toMatchObject(rows));
+    expect(point).toHaveBeenCalledTimes(3);
+    expect(unrelated).toHaveBeenCalledOnce();
+  },
+);
+
+it('refreshes recovered child rows when an overlapping parent Retry carries older data', async () => {
+  const client = createQueryClient();
+  const wrapper = ({ children }: PropsWithChildren) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  const old = { value: { detail: { workspaces: [{ id: 'child', name: 'Older child name' }] } } };
+  const fresh = { value: { detail: { workspaces: [{ id: 'child', name: 'Fresh child name' }] } } };
+  const heldParent = deferred<typeof old>();
+  const parent = vi
+    .fn()
+    .mockResolvedValueOnce(old)
+    .mockResolvedValueOnce(old)
+    .mockRejectedValueOnce(new ApiError(404, 'Parent denied'))
+    .mockReturnValueOnce(heldParent.promise)
+    .mockResolvedValueOnce(fresh);
+  const childValue = { value: { detail: { worktrees: [], agents: [] } } };
+  const child = vi
+    .fn()
+    .mockResolvedValueOnce(childValue)
+    .mockRejectedValueOnce(new ApiError(404, 'Child denied'))
+    .mockResolvedValueOnce(childValue);
+  const { result } = renderHook(
+    () => ({
+      parent: useResourceQuery(source, { key: ['sandbox-detail', 'parent'], read: parent }),
+      child: useResourceQuery(source, { key: ['workspace-hierarchy', 'child'], read: child }),
+    }),
+    { wrapper },
+  );
+  await waitFor(() => {
+    expect(result.current.parent.state).toMatchObject(old);
+    expect(result.current.child.state.status).toBe('ready');
+  });
+  act(() => result.current.child.reload());
+  await waitFor(() => {
+    expect(parent).toHaveBeenCalledTimes(2);
+    expect(result.current.parent.state).toMatchObject({ value: { detail: { workspaces: [] } } });
+    expect(result.current.parent.refreshing).toBe(false);
+  });
+  act(() => result.current.parent.reload());
+  await waitFor(() => expect(result.current.parent.state.status).toBe('error'));
+  act(() => result.current.parent.reload());
+  await waitFor(() => expect(parent).toHaveBeenCalledTimes(4));
+  act(() => result.current.child.reload());
+  await waitFor(() => expect(result.current.child.state.status).toBe('ready'));
+  await act(async () => heldParent.resolve(old));
+  await waitFor(() => expect(result.current.parent.state).toMatchObject(fresh));
+  expect(parent).toHaveBeenCalledTimes(5);
 });

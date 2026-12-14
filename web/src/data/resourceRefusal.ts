@@ -6,7 +6,9 @@ export type ResourceKind = 'sandbox' | 'workspace' | 'agent';
 export type ResourcePoint = readonly [ResourceKind, string];
 
 interface Evidence {
+  readonly attempt: number;
   readonly generation: number;
+  readonly projectionGeneration: number;
   readonly status: number;
   readonly withdrawn: boolean;
 }
@@ -28,12 +30,18 @@ export function resourceRefusalError(status = 403) {
 
 class ResourceRefusals {
   private generation = 0;
+  private attempt = 0;
   private readonly evidence = new Map<string, Evidence>();
   private readonly listeners = new Set<() => void>();
   private readonly refreshed = new Map<string, number>();
+  private readonly omitted = new Map<string, Map<string, ResourcePoint>>();
   private retired = false;
 
   snapshot = () => this.generation;
+
+  beginRead() {
+    return ++this.attempt;
+  }
 
   subscribe = (notify: () => void) => {
     this.listeners.add(notify);
@@ -51,22 +59,43 @@ class ResourceRefusals {
     return this.retired || (!!evidence && (evidence.withdrawn || evidence.generation > ticket));
   }
 
-  refuse(point: ResourcePoint, ticket: number, status: number) {
+  refuse(point: ResourcePoint, attempt: number, status: number) {
     const previous = this.current(point);
-    if (this.retired || previous?.withdrawn || (previous && previous.generation > ticket)) return;
-    this.set(point, status, true);
+    if (this.retired || (previous && previous.attempt >= attempt)) return;
+    // A new denial fences older retries without scheduling another refresh for the same withdrawal.
+    this.set(
+      point,
+      attempt,
+      status,
+      true,
+      previous?.withdrawn ? previous.projectionGeneration : undefined,
+    );
   }
 
-  restore(point: ResourcePoint, refused: Evidence, revalidateAt?: string | null) {
+  restore(point: ResourcePoint, refused: Evidence, attempt: number, revalidateAt?: string | null) {
     if (this.retired || !refused.withdrawn || this.current(point) !== refused) return;
     if (revalidateAt != null && !(Date.parse(revalidateAt) > Date.now())) return;
-    this.set(point, refused.status, false);
-    return this.generation;
+    return this.set(point, attempt, refused.status, false);
   }
 
-  refreshOnce(projection: string, generation: number) {
-    if (this.retired || generation <= (this.refreshed.get(projection) ?? 0)) return false;
-    this.refreshed.set(projection, generation);
+  refreshProjection(projection: string, omitted: readonly ResourcePoint[], publication: number) {
+    if (this.retired) return false;
+    // Keep the association when the server also omits a withdrawn row, until a fresh read follows recovery.
+    const pending = this.omitted.get(projection) ?? new Map<string, ResourcePoint>();
+    for (const point of omitted) pending.set(JSON.stringify(point), point);
+    let refresh = 0;
+    for (const [key, point] of pending) {
+      const evidence = this.current(point);
+      if (!evidence || (!evidence.withdrawn && evidence.projectionGeneration <= publication)) {
+        pending.delete(key);
+        continue;
+      }
+      refresh = Math.max(refresh, evidence.projectionGeneration);
+    }
+    if (pending.size) this.omitted.set(projection, pending);
+    else this.omitted.delete(projection);
+    if (refresh <= (this.refreshed.get(projection) ?? 0)) return false;
+    this.refreshed.set(projection, refresh);
     return true;
   }
 
@@ -75,16 +104,27 @@ class ResourceRefusals {
     this.generation++;
     this.evidence.clear();
     this.refreshed.clear();
+    this.omitted.clear();
     this.notify();
   }
 
-  private set(point: ResourcePoint, status: number, withdrawn: boolean) {
+  private set(
+    point: ResourcePoint,
+    attempt: number,
+    status: number,
+    withdrawn: boolean,
+    projectionGeneration?: number,
+  ) {
+    const generation = ++this.generation;
     this.evidence.set(JSON.stringify(point), {
-      generation: ++this.generation,
+      attempt,
+      generation,
+      projectionGeneration: projectionGeneration ?? generation,
       status,
       withdrawn,
     });
     this.notify();
+    return generation;
   }
 
   private notify() {

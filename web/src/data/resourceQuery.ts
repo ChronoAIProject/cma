@@ -48,7 +48,8 @@ interface ResourceEvidence {
 interface Publication<Value> {
   readonly value: Value;
   readonly generation: number;
-  readonly affected: number;
+  readonly pointGeneration: number;
+  readonly omitted: readonly ResourcePoint[];
 }
 
 function maskPublication<Value>(
@@ -57,19 +58,18 @@ function maskPublication<Value>(
   scope: ReturnType<typeof resourceRefusals>,
   revision: number,
 ) {
-  let affected = sample?.affected ?? 0;
-  if (!sample || !filter) return { value: sample?.value, affected };
-  const generation = Math.min(sample.generation, revision);
+  if (!sample || !filter) return sample;
+  const omitted = [...sample.omitted];
   const value = filter(sample.value, (target) => {
-    const evidence = scope.current(target);
-    if (evidence?.withdrawn) affected = Math.max(affected, evidence.generation);
-    return scope.blocks(target, generation);
+    const blocked = scope.blocks(target, Math.min(sample.generation, revision));
+    if (blocked) omitted.push(target);
+    return blocked;
   }) as Value;
-  return { value, affected };
+  return { ...sample, value, omitted };
 }
 
 const focused = () => focusManager.isFocused() && !document.hidden;
-const rechecks = new WeakSet<Promise<unknown>>();
+const rechecks = new WeakMap<Promise<unknown>, number>();
 
 function useRefusalSource(source: object | undefined) {
   const client = useCmaClient();
@@ -132,12 +132,18 @@ export function useResourceQuery<Value>(
           if (refusedParent?.withdrawn) throw resourceRefusalError(refusedParent.status);
           if (refused?.withdrawn) {
             const promise = client.getQueryCache().get(projectionKey)?.promise;
-            if (!promise || !rechecks.delete(promise)) throw resourceRefusalError(refused.status);
+            if (!promise || rechecks.get(promise) !== refused.generation)
+              throw resourceRefusalError(refused.status);
+            rechecks.delete(promise);
           }
+          const attempt = scope.beginRead();
+          const omitted: ResourcePoint[] = [];
           const report = (target: ResourcePoint, error: unknown) => {
             signal.throwIfAborted();
             const status = resourceRefusalStatus(error);
-            if (status !== undefined) scope.refuse(target, generation, status);
+            if (status === undefined) return;
+            scope.refuse(target, attempt, status);
+            if (filter && scope.blocks(target, generation)) omitted.push(target);
           };
           let result: AuthorizedValue<Value>;
           try {
@@ -159,19 +165,18 @@ export function useResourceQuery<Value>(
           if (parent && scope.blocks(parent, generation))
             throw resourceRefusalError(scope.current(parent)?.status);
           if (point && refused?.withdrawn)
-            publishedAt = scope.restore(point, refused, result.revalidateAt) ?? generation;
+            publishedAt = scope.restore(point, refused, attempt, result.revalidateAt) ?? generation;
           if (point && scope.blocks(point, publishedAt))
             throw resourceRefusalError(scope.current(point)?.status);
 
-          let affected = 0;
-          const value = filter
-            ? (filter(result.value, (target) => {
-                const evidence = scope.current(target);
-                if (evidence?.withdrawn) affected = Math.max(affected, evidence.generation);
-                return scope.blocks(target, generation);
-              }) as Value)
-            : result.value;
-          return { ...result, value: { value, generation: publishedAt, affected } };
+          // Restoring a point only refreshes its own proof. Child rows keep their original read ticket.
+          const publication = maskPublication(
+            { value: result.value, generation, pointGeneration: publishedAt, omitted },
+            filter,
+            scope,
+            generation,
+          )!;
+          return { ...result, value: publication };
         }),
     },
     client,
@@ -187,20 +192,27 @@ export function useResourceQuery<Value>(
   const parentRefused = parent && scope.current(parent);
   const blocked =
     projectionEnabled &&
-    [refused, parentRefused].find(
-      (evidence) =>
-        evidence && (evidence.withdrawn || (sample && evidence.generation > sample.generation)),
-    );
+    (
+      [
+        [refused, sample?.pointGeneration],
+        [parentRefused, sample?.generation],
+      ] as const
+    ).find(
+      ([evidence, generation]) =>
+        evidence &&
+        (evidence.withdrawn || (generation !== undefined && evidence.generation > generation)),
+    )?.[0];
   const { refresh: refreshAuthorized, withdrawAndReload: withdrawAuthorized } = authorized;
   useLayoutEffect(() => {
     if (
       !blocked &&
       projectionEnabled &&
-      focused() &&
-      scope.refreshOnce(projectionKey, masked.affected)
+      filter &&
+      masked &&
+      scope.refreshProjection(projectionKey, masked.omitted, masked.generation)
     )
       refreshAuthorized('event');
-  }, [blocked, masked.affected, projectionEnabled, projectionKey, refreshAuthorized, scope]);
+  }, [blocked, filter, masked, projectionEnabled, projectionKey, refreshAuthorized, scope]);
 
   const withdrawalGeneration = refused?.withdrawn ? refused.generation : undefined;
   const refresh = useCallback(
@@ -216,7 +228,7 @@ export function useResourceQuery<Value>(
       const active = query?.promise;
       // The scheduler starts an eligible Retry synchronously. Bind the grant to
       // that fetch, so queued or automatic reads cannot consume it later.
-      if (active && active !== previous) rechecks.add(active);
+      if (active && active !== previous) rechecks.set(active, withdrawalGeneration);
     },
     [client, projectionKey, refreshAuthorized, withdrawalGeneration],
   );
@@ -233,7 +245,7 @@ export function useResourceQuery<Value>(
         retryAt: authorized.state.status === 'error' ? authorized.state.retryAt : undefined,
       }
     : authorized.state.status === 'ready'
-      ? { ...authorized.state, value: masked.value as Value }
+      ? { ...authorized.state, value: masked!.value }
       : authorized.state;
   return { ...authorized, state, refresh, reload, withdrawAndReload };
 }

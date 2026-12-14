@@ -77,14 +77,14 @@ function adapter<Value>(project: (value: Value, hidden: Hidden) => unknown) {
   return (value: unknown, hidden: Hidden) => project(value as Value, hidden);
 }
 
-const projections = {
+const projections: Partial<Record<string, ReturnType<typeof adapter>>> = {
   'sandbox-detail': adapter(sandboxHierarchy),
   'sandbox-hierarchy': adapter(sandboxHierarchy),
   'workspace-hierarchy': adapter(workspaceHierarchy),
   sandboxes: adapter(sandboxes),
   'shared-agents': adapter(agents),
   'agent-inventory': adapter(agents),
-} as const;
+};
 
 export function resourceProjection(key: readonly (string | number | boolean | null)[]) {
   const [family, id, parameter] = key;
@@ -104,7 +104,7 @@ export function resourceProjection(key: readonly (string | number | boolean | nu
     )
       point = [id, parameter];
   }
-  const filter = projections[family as keyof typeof projections];
+  const filter = typeof family === 'string' ? projections[family] : undefined;
   return { point, parent, filter, checksCapabilities: family === 'effective-access' && !!point };
 }
 
