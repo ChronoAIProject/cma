@@ -1291,11 +1291,17 @@ async fn claim_reopen_at_fence_thirteen(revival: &Revival) -> OperationContext {
             .update_one(filter.clone(), doc! {"$set": {field: wrong}})
             .await
             .unwrap();
-        assert!(!revival
+        let matched = revival
             .store
             .bound_receiver_matches(&next, &handle, &owner.runtime)
-            .await
-            .unwrap());
+            .await;
+        if field == "op_receiver_incarnation.member" {
+            // Changing only the member contradicts the stored owner binding.
+            assert!(matches!(matched, Err(SandboxStoreError::Corrupt(message))
+                if message == "invalid Sandbox receiver incarnation binding"));
+        } else {
+            assert!(!matched.unwrap(), "{field}");
+        }
         revival
             .sandboxes()
             .update_one(
@@ -1396,10 +1402,21 @@ fn revive_late_publication_loses_to_same_fence_rollback_on_two_mib_workers() {
         sweep(&worker, &revival.revive),
         || {
             held.change(async {
-                let marked = revival
-                    .store
-                    .sandbox_phases("reviving")
+                let phases = revival.store.sandbox_phases("reviving");
+                let stale = phases
                     .mark_fencing_rollback(&revival.revive, Some(RollbackCause::EffectRefused))
+                    .await
+                    .unwrap();
+                assert_eq!(stale, Confirmed::Superseded);
+                let bound = phases
+                    .refresh_incarnation(&revival.revive)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(bound.lease.op_fence, revival.revive.lease.op_fence);
+                assert!(bound.owner_epoch > revival.revive.owner_epoch);
+                let marked = phases
+                    .mark_fencing_rollback(&bound, Some(RollbackCause::EffectRefused))
                     .await
                     .unwrap();
                 assert_eq!(marked, Confirmed::Applied(RollbackCause::EffectRefused));
