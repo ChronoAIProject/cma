@@ -1,5 +1,5 @@
 import { expect, it, vi, afterEach } from 'vitest';
-import { readInterval, readStaleTime } from './readPolicy';
+import { hierarchyFailureDelay, readInterval, readStaleTime } from './readPolicy';
 afterEach(() => vi.useRealTimers());
 it('backs off unchanged active work and retains the four healthy-idle cadences', () => {
   const active = { resourceClass: 'operation', activity: 'pending' } as const;
@@ -45,4 +45,29 @@ it('applies earlier proof boundaries and server retry floors', () => {
   ).toBe(41000);
   for (const httpStatus of [401, 403, 404])
     expect(readInterval(policy, { kind: 'error', httpStatus, transient: false }, 0)).toBe(false);
+});
+
+it.each([
+  [{ transient: true }, 30_000],
+  [{ transient: true, httpStatus: 429, retryAt: 11_000 }, 30_000],
+  [{ transient: true, httpStatus: 503, retryAt: 91_000 }, 90_000],
+  [{ transient: true, retryAt: 500 }, 30_000],
+  [{ transient: true, httpStatus: 401, retryAt: 91_000 }, false],
+  [{ transient: true, httpStatus: 403, retryAt: 91_000 }, false],
+  [{ transient: true, httpStatus: 404, retryAt: 91_000 }, false],
+  [{ httpStatus: 410, retryAt: 91_000 }, false],
+  [{ transient: false, httpStatus: 408, retryAt: 91_000 }, false],
+  [{}, false],
+] as const)('bounds hierarchy recovery for %j', (failure, delay) => {
+  vi.useFakeTimers();
+  const now = 1000;
+  vi.setSystemTime(now);
+  expect(hierarchyFailureDelay(failure, now)).toBe(delay);
+  expect(
+    readInterval(
+      { resourceClass: 'hierarchy', activity: 'idle' },
+      { kind: 'error', transient: false, ...failure },
+      0,
+    ),
+  ).toBe(delay);
 });
