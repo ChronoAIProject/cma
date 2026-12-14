@@ -71,12 +71,15 @@ async function readHierarchy(
   signal: AbortSignal,
   summaries: readonly SandboxSummary[],
   readSandbox: CmaWebClient['readSandbox'],
+  omitBlockedPoint: (point: ResourcePoint) => boolean = () => false,
 ) {
   signal.throwIfAborted();
   const items = await Promise.all(
     summaries
       .filter((summary) => summary.status !== 'retired')
       .map(async (summary): Promise<NavigationSandbox | ApiError | undefined> => {
+        const point: ResourcePoint = ['sandbox', summary.id];
+        if (omitBlockedPoint(point)) return undefined;
         const sandbox = await readSandbox(summary.id, { signal }).catch((error: unknown) => {
           signal.throwIfAborted();
           // A refused detail grants no access to this branch or its children.
@@ -84,6 +87,7 @@ async function readHierarchy(
           throw error;
         });
         signal.throwIfAborted();
+        if (omitBlockedPoint(point)) return undefined;
         if (sandbox instanceof ApiError) return sandbox;
         if (sandbox.id !== summary.id)
           throw new Error('Sandbox hierarchy referred to different resources.');
@@ -91,13 +95,14 @@ async function readHierarchy(
         if (sandbox.status === 'retiring') return { sandbox, workspaces: [] };
         const workspaces = await Promise.all(
           sandbox.workspaces.map(async (summary) => {
+            if (omitBlockedPoint(['workspace', summary.id])) return undefined;
             const workspace = await client.readWorkspace(summary.id, { signal });
             if (workspace.id !== summary.id || workspace.sandboxId !== sandbox.id)
               throw new Error('Workspace hierarchy referred to different resources.');
             return workspace;
           }),
         );
-        return { sandbox, workspaces };
+        return { sandbox, workspaces: workspaces.filter((workspace) => workspace !== undefined) };
       }),
   );
   signal.throwIfAborted();
@@ -179,7 +184,7 @@ export function useNavigation(
         );
         for (const id of refusals.keys()) if (!listed.has(id)) refusals.delete(id);
       }
-      const value = await readHierarchy(client, lifetime, summaries, async (sandboxId) => {
+      const readSandbox: CmaWebClient['readSandbox'] = async (sandboxId) => {
         const detail = sandboxLifecycleRead({
           client,
           sandboxId,
@@ -209,8 +214,14 @@ export function useNavigation(
           if (!lifetime.aborted) rememberRefusal();
           throw error;
         }
+      };
+      const omitted: ResourcePoint[] = [];
+      const value = await readHierarchy(client, lifetime, summaries, readSandbox, (point) => {
+        if (!scope.blocks(point, generation)) return false;
+        omitted.push(point);
+        return true;
       });
-      return { value: maskNavigation({ ...value, generation, omitted: [] }, scope, generation) };
+      return { value: maskNavigation({ ...value, generation, omitted }, scope, generation) };
     },
   });
   const refreshFromEvent = useCallback(() => refresh('event'), [refresh]);

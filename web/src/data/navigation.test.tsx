@@ -2,11 +2,12 @@ import { act, render, renderHook, screen, waitFor } from '@testing-library/react
 import { ApiError, createClient } from '@cma/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { resourceScopeId, useResourceAuthority } from './resourceQuery';
-import { resourceRefusals } from './resourceRefusal';
+import { resourceRefusals, type ResourcePoint } from './resourceRefusal';
 import { testClient } from '../test/client';
 import { sandboxFixture, workspaceFixture } from '../test/hierarchy';
 import type { CmaWebClient } from '../api/client';
 import { useNavigation } from './navigation';
+import { navigationAgent } from '../shell/navigation';
 import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-query';
 import { createReadRuntime } from './readRuntime';
 import { readOnce, watchRead } from './readScheduler';
@@ -156,6 +157,126 @@ it('withdraws a refused Agent and its Worktree until a fresh hierarchy follows r
   await waitFor(() => expect(projected()?.agents).toEqual([agent, sibling]));
   expect(readWorkspace).toHaveBeenCalledTimes(3);
 });
+
+it.each([
+  ['sandbox', 'idle'],
+  ['workspace', 'idle'],
+  ['sandbox', 'held Sandbox'],
+  ['workspace', 'held Sandbox'],
+] as const)(
+  'skips a refused %s in a %s hierarchy and reloads it after restoration',
+  async (kind, phase) => {
+    const authority = new AbortController();
+    vi.mocked(useResourceAuthority).mockReturnValue({
+      subject: 'viewer',
+      session: authority.signal,
+      epoch: 1,
+      enabled: true,
+    });
+    const sandbox = sandboxFixture();
+    const workspace = workspaceFixture();
+    const [agent] = workspace.agents;
+    if (!agent) throw new Error('Missing Agent fixture');
+    const siblingWorkspace = {
+      ...workspace,
+      id: 'other-workspace',
+      sandboxId: 'other-sandbox',
+      name: 'Other Workspace',
+      worktrees: [],
+      agents: [],
+    };
+    const sibling = {
+      ...sandbox,
+      id: siblingWorkspace.sandboxId,
+      name: 'Other Sandbox',
+      workspaces: [siblingWorkspace],
+    };
+    const refreshedSibling = { ...siblingWorkspace, name: 'Refreshed sibling' };
+    const held = deferred<typeof sandbox>();
+    const fresh = deferred<typeof workspace>();
+    const denial = new ApiError(403, 'Denied');
+    let holdSandbox = false;
+    let refreshSibling = false;
+    let access: 'initial' | 'refused' | 'restored' = 'initial';
+    const readSandbox = vi.fn<CmaWebClient['readSandbox']>(async (id) => {
+      if (id === sibling.id) return sibling;
+      if (holdSandbox) {
+        holdSandbox = false;
+        return held.promise;
+      }
+      if (kind === 'sandbox' && access === 'refused') throw denial;
+      return sandbox;
+    });
+    const readWorkspace = vi.fn<CmaWebClient['readWorkspace']>(async (id) => {
+      if (id === siblingWorkspace.id) return refreshSibling ? refreshedSibling : siblingWorkspace;
+      if (access === 'refused') throw denial;
+      return access === 'restored' ? fresh.promise : workspace;
+    });
+    const source = createClient();
+    const client = testClient({
+      resourceViews: source,
+      listSandboxes: async () => ({ items: [sandbox, sibling] }),
+      readSandbox,
+      readWorkspace,
+    });
+    const cache = new QueryClient();
+    const scope = resourceRefusals(cache, 'viewer', 1, resourceScopeId(source));
+    const point: ResourcePoint = [kind, kind === 'sandbox' ? sandbox.id : workspace.id];
+    const hook = renderHook(() => useNavigation(client), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={cache}>{children}</QueryClientProvider>
+      ),
+    });
+    const items = () => (hook.result.current.status === 'ready' ? hook.result.current.items : []);
+    const selected = () => navigationAgent(hook.result.current, agent.id);
+    const visits = (mock: typeof readSandbox | typeof readWorkspace, id: string) =>
+      mock.mock.calls.filter(([target]) => target === id).length;
+    await waitFor(() => expect(selected()?.agent).toEqual(agent));
+    expect(items()).toContainEqual({ sandbox: sibling, workspaces: [siblingWorkspace] });
+    readSandbox.mockClear();
+    readWorkspace.mockClear();
+    refreshSibling = true;
+    if (phase === 'held Sandbox') {
+      holdSandbox = true;
+      act(() => hook.result.current.refreshFromEvent());
+      await waitFor(() => expect(visits(readSandbox, sandbox.id)).toBe(1));
+    }
+    const admitted = visits(readSandbox, sandbox.id);
+    const maskedBranch =
+      kind === 'sandbox' ? [] : [{ sandbox: { ...sandbox, workspaces: [] }, workspaces: [] }];
+
+    access = 'refused';
+    act(() => scope.refuse(point, scope.beginRead(), 403));
+    expect(selected()).toBeUndefined();
+    expect(items()).toEqual([
+      ...maskedBranch,
+      { sandbox: sibling, workspaces: [siblingWorkspace] },
+    ]);
+    if (phase === 'held Sandbox') await act(async () => held.resolve(sandbox));
+    await waitFor(() => expect(visits(readWorkspace, siblingWorkspace.id)).toBeGreaterThan(0));
+    expect.soft(visits(readWorkspace, workspace.id)).toBe(0);
+    if (kind === 'sandbox') expect.soft(visits(readSandbox, sandbox.id)).toBe(admitted);
+    await waitFor(() =>
+      expect(items()).toEqual([
+        ...maskedBranch,
+        { sandbox: sibling, workspaces: [refreshedSibling] },
+      ]),
+    );
+
+    const evidence = scope.current(point);
+    if (!evidence) throw new Error('Missing refusal');
+    access = 'restored';
+    act(() => scope.restore(point, evidence, scope.beginRead()));
+    await waitFor(() => expect(visits(readWorkspace, workspace.id)).toBe(1));
+    expect(selected()).toBeUndefined();
+    const restored = { ...agent, title: 'Fresh Agent title' };
+    await act(async () => fresh.resolve({ ...workspace, agents: [restored] }));
+    await waitFor(() => expect(selected()?.agent).toEqual(restored));
+    expect(items()).toContainEqual({ sandbox: sibling, workspaces: [refreshedSibling] });
+    hook.unmount();
+    cache.clear();
+  },
+);
 
 it('shares the selected Sandbox read between navigation, page, and composer', async () => {
   vi.useFakeTimers();
