@@ -144,7 +144,11 @@ async fn file_metadata_remains_available_during_large_transfers_and_small_saves_
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         "ok"
     };
-    let mut router = Router::new().route("/api/v1/agents/{id}/files", post(work));
+    let save = || async {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        "ok"
+    };
+    let mut router = Router::new().route("/api/v1/agents/{id}/files", post(save));
     for path in ["files/tree", "browser/control", "environment"] {
         router = router.route(&format!("/api/v1/agents/{{id}}/{path}"), get(work));
     }
