@@ -140,6 +140,7 @@ pub struct AuthState {
     creation_outcomes_enabled: bool,
     create_refusal_evidence_enabled: bool,
     standing: Arc<dyn layer2_core::account_deletion::AccountStanding>,
+    standing_reads: account_standing::ReadChecks,
     defer_personal_sandbox_list_standing: bool,
     account_deletion_enabled: bool,
     privacy_export_enabled: bool,

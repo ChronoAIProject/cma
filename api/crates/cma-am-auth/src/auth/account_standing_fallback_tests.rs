@@ -2,6 +2,9 @@ use super::*;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tokio::sync::{Barrier, Notify, Semaphore};
 
+#[path = "account_standing/read_checks_tests.rs"]
+mod read_checks;
+
 struct FrameSource {
     result: RwLock<Result<bool, AccountDeletionError>>,
     point_reads: AtomicUsize,

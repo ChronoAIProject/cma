@@ -32,6 +32,7 @@ impl AuthState {
         };
         Arc::new(Self {
             standing: Arc::new(layer2_core::account_deletion::AvailableAccounts),
+            standing_reads: Default::default(),
             defer_personal_sandbox_list_standing: false,
             account_deletion_enabled: false,
             privacy_export_enabled: false,

@@ -21,6 +21,9 @@ use layer2_core::{
 
 use super::{AuthMode, AuthState, RequestAuth};
 
+mod read_checks;
+pub(super) use read_checks::ReadChecks;
+
 const MAX_SNAPSHOT_AGE: Duration = Duration::from_secs(10);
 const REFRESH_PERIOD: Duration = Duration::from_secs(1);
 const MAX_POINT_READS: usize = 256;
@@ -379,7 +382,12 @@ impl AuthState {
         {
             return None;
         }
-        match self.standing.erasing(subject).await {
+        let check = if matches!(method, "GET" | "HEAD") {
+            self.standing_reads.check(&self.standing, subject).await
+        } else {
+            self.standing.erasing(subject).await
+        };
+        match check {
             Ok(false) => None,
             Ok(true) => Some(deletion_problem()),
             Err(_) => Some(unavailable()),
