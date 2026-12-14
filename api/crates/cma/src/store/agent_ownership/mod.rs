@@ -136,17 +136,19 @@ impl MongoAgentOwnership {
         self.open_with_read(&token.instance_id, session)
             .await
             .map_err(ObservedFenceError::Read)?;
-        self.fence_transaction_writes(token, tokens, session)
+        self.fence_transaction_writes(tokens, session)
             .await
             .map_err(ObservedFenceError::Fence)
     }
 
     async fn fence_transaction_writes(
         &self,
-        token: &OwnershipToken,
         tokens: &[OwnershipToken],
         session: &mut ClientSession,
     ) -> Result<(), FenceError> {
+        let token = tokens
+            .first()
+            .ok_or(FenceError::Domain(SandboxStoreError::Conflict))?;
         let write_error = |phase, error: mongodb::error::Error| {
             if matches!(error.kind.as_ref(),
                 mongodb::error::ErrorKind::Command(command) if command.code == 112)

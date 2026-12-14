@@ -195,7 +195,7 @@ async fn delayed_case(
                     start_transaction(&mut session).await.unwrap();
                     target
                         .store
-                        .fence_transaction_writes(token, &mut session)
+                        .fence_transaction_writes(std::slice::from_ref(token), &mut session)
                         .await
                         .map_err(FenceError::into_store)
                         .unwrap();

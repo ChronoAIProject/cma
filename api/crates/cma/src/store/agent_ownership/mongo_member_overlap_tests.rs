@@ -112,7 +112,7 @@ impl Manager {
             }
             match self
                 .store
-                .fence_transaction_writes(token, &mut session)
+                .fence_transaction_writes(std::slice::from_ref(token), &mut session)
                 .await
             {
                 Ok(()) => {
