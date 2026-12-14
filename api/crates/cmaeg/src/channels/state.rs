@@ -12,11 +12,13 @@ use cmaeg_core::{
     ValidationError,
 };
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     fmt,
     sync::{Arc, OnceLock},
 };
 use tokio::sync::Mutex;
+mod create_cache;
+pub(crate) use create_cache::{CachedResponse, CreateCache};
 #[derive(Clone)]
 pub struct ManagementState {
     pub sender_stop: Arc<crate::tools::SenderStopCoordinator>,
@@ -75,14 +77,7 @@ pub struct ManagementState {
     /// unless the console is on.
     pub index: Arc<dyn super::observer::ChannelIndexObserver>,
     mutations: Arc<[Mutex<()>; 64]>,
-    pub(crate) idempotency: Arc<Mutex<BTreeMap<(String, String), CachedResponse>>>,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct CachedResponse {
-    pub expires_at: std::time::Instant,
-    pub body: serde_json::Value,
-    pub fingerprint: String,
+    pub(crate) idempotency: Arc<CreateCache>,
 }
 
 impl ManagementState {
@@ -243,7 +238,7 @@ impl ManagementState {
             channel_update_receipts_enabled: false,
             outbound_relay: None,
             index,
-            idempotency: Arc::new(Mutex::new(BTreeMap::new())),
+            idempotency: Arc::default(),
             mutations: Arc::new(std::array::from_fn(|_| Mutex::new(()))),
         }
     }
