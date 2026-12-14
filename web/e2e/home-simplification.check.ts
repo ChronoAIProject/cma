@@ -255,6 +255,7 @@ for (const theme of ['dark', 'light']) {
         } else await expect(poster).toBeInViewport({ ratio: 1 });
         await expect(composer).toBeInViewport({ ratio: 1 });
         const draftBox = await composer.boundingBox();
+        expect(await composer.evaluate((field) => field.scrollHeight - field.clientHeight)).toBe(0);
         await page.screenshot({
           path: info.outputPath(`conversation-empty-${theme}-${width}.png`),
         });
