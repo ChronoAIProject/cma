@@ -93,12 +93,13 @@ export function useResourceQuery<Value>(
       | ((signal: AbortSignal, evidence: ResourceEvidence) => Promise<AuthorizedValue<Value>>)
       | undefined;
     readonly observerOwned?: boolean;
+    readonly standaloneViewer?: string;
   },
 ) {
   const { subject, epoch, enabled } = useResourceAuthority();
   const client = useResourceQueryClient();
-  const { retryKey, key, read, ...query } = options;
-  const viewer = subject ?? 'standalone';
+  const { retryKey, key, read, standaloneViewer, ...query } = options;
+  const viewer = subject ?? standaloneViewer ?? 'standalone';
   const sourceId = resourceScopeId(source);
   const refusalSource = useRefusalSource(source);
   const scope = resourceRefusals(client, viewer, epoch, resourceScopeId(refusalSource));

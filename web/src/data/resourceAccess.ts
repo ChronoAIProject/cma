@@ -35,9 +35,11 @@ export function useEffectiveResourceAccess(
   id: string | undefined,
   enabled = true,
   retainStale = false,
+  standaloneViewer?: string,
 ) {
   return useResourceQuery(client, {
     retainStale,
+    standaloneViewer,
     key: ['effective-access', kind ?? null, id ?? null],
     read:
       client && kind && id !== undefined && enabled

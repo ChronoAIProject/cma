@@ -45,6 +45,7 @@ export function useAgentAccess(
     });
   const detail = useResourceQuery(client, {
     key: ['agent-detail', agentId ?? null, viewerId ?? null, resourceScopeId(context)],
+    standaloneViewer: viewerId,
     resourceClass: authority === undefined ? 'authority' : 'detail',
     read:
       client && agentId !== undefined && visible
@@ -62,6 +63,8 @@ export function useAgentAccess(
     'agent',
     agentId,
     visible && authority === undefined && shared,
+    false,
+    viewerId,
   );
   const proof = authority ?? (shared ? sharedAuthority : undefined);
   const reloadDetail = detail.reload;
