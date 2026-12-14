@@ -73,68 +73,74 @@ it('shows the trusted service and fixed scope rows without Agent-authored instru
   expect(screen.queryByText(/Unverified instructions/)).toBeNull();
 });
 
-it.each([true, false])(
-  'anchors the confirmation before a review receipt (preloaded=%s)',
-  async (preloaded) => {
-    const inventory = 'The inventory is ready.';
-    const receipt = 'Submitted. [Open review round](https://example.org/review/1)';
-    const appendedAt = '2026-10-15T00:00:01Z';
-    const draw = (includeReceipt: boolean) => (
-      <OwnerMessageStream
-        agentId={request.agent_id}
-        viewerId="owner"
-        authorized
-        onApproval={vi.fn()}
-        accessRequests={{ granted: [], enabled: true }}
-        conversation={conversationFromTranscript({
-          agentId: request.agent_id,
-          throughSeq: 4,
-          turns: [
-            {
-              turnSequence: 1,
-              startedAt: '2026-10-15T00:00:00Z',
-              ownerMessage: '',
-              agentMessages: includeReceipt ? [inventory, receipt] : [inventory],
-              outcome: { type: 'completed' },
-              messages: [
-                { sequence: 2, role: 'assistant', content: inventory, appendedAt },
-                ...(includeReceipt
-                  ? [
-                      {
-                        sequence: 4,
-                        role: 'assistant' as const,
-                        content: receipt,
-                        appendedAt,
-                      },
-                    ]
-                  : []),
-              ],
-            },
-          ],
-        })}
-      />
-    );
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      Response.json({ items: [{ ...request, conversation_sequence: 3 }] }),
-    );
-    const [pending] = await readAccessRequests(request.agent_id, new AbortController().signal);
-    if (!pending) throw new Error('Expected the admitted request');
-    const succeeded = { ...pending, status: 'succeeded' } satisfies AgentAccessRequest;
-    vi.mocked(accessRequests.list).mockResolvedValue([pending]);
-    vi.spyOn(accessRequests, 'decide').mockResolvedValue(succeeded);
-    const view = render(draw(preloaded));
-    await userEvent.click(await screen.findByRole('button', { name: 'Approve' }));
-    const notice = await screen.findByText('Access ready. Your Agent was notified.');
-    expect(
-      screen.getByText(inventory).closest('[data-message-key]')?.nextElementSibling === notice,
-    ).toBe(true);
-    if (!preloaded) view.rerender(draw(true));
-    const link = screen.getByRole('link', { name: 'Open review round' });
+it.each([
+  { case: 'a preloaded receipt', preloaded: true, sequence: 3 },
+  { case: 'a late receipt', preloaded: false, sequence: 3 },
+  { case: 'an older server without a sequence', preloaded: true, sequence: undefined },
+])('places the access confirmation with $case', async ({ preloaded, sequence }) => {
+  const inventory = 'The inventory is ready.';
+  const receipt = 'Submitted. [Open review round](https://example.org/review/1)';
+  const appendedAt = '2026-10-15T00:00:01Z';
+  const draw = (includeReceipt: boolean) => (
+    <OwnerMessageStream
+      agentId={request.agent_id}
+      viewerId="owner"
+      authorized
+      onApproval={vi.fn()}
+      accessRequests={{ granted: [], enabled: true }}
+      conversation={conversationFromTranscript({
+        agentId: request.agent_id,
+        throughSeq: 4,
+        turns: [
+          {
+            turnSequence: 1,
+            startedAt: '2026-10-15T00:00:00Z',
+            ownerMessage: '',
+            agentMessages: includeReceipt ? [inventory, receipt] : [inventory],
+            outcome: { type: 'completed' },
+            messages: [
+              { sequence: 2, role: 'assistant', content: inventory, appendedAt },
+              ...(includeReceipt
+                ? [
+                    {
+                      sequence: 4,
+                      role: 'assistant' as const,
+                      content: receipt,
+                      appendedAt,
+                    },
+                  ]
+                : []),
+            ],
+          },
+        ],
+      })}
+    />
+  );
+  const wireRequest =
+    sequence === undefined ? request : { ...request, conversation_sequence: sequence };
+  vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({ items: [wireRequest] }));
+  const [pending] = await readAccessRequests(request.agent_id, new AbortController().signal);
+  if (!pending) throw new Error('Expected the admitted request');
+  const succeeded = { ...pending, status: 'succeeded' } satisfies AgentAccessRequest;
+  vi.mocked(accessRequests.list).mockResolvedValue([pending]);
+  vi.spyOn(accessRequests, 'decide').mockResolvedValue(succeeded);
+  const view = render(draw(preloaded));
+  await userEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+  const notice = await screen.findByText('Access ready. Your Agent was notified.');
+  if (sequence !== undefined) {
+    const summary = screen.getByText(inventory).closest('[data-message-key]');
+    expect(summary?.nextElementSibling === notice).toBe(true);
+  }
+  if (!preloaded) view.rerender(draw(true));
+  const link = screen.getByRole('link', { name: 'Open review round' });
+  if (sequence === undefined) {
+    expect(link.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  } else {
     expect(notice.nextElementSibling === link.closest('[data-message-key]')).toBe(true);
-    expect(link).toHaveAttribute('href', 'https://example.org/review/1');
-    expect(screen.getAllByText(notice.textContent ?? '')).toHaveLength(1);
-  },
-);
+  }
+  expect(link).toHaveAttribute('href', 'https://example.org/review/1');
+  expect(screen.getAllByText(notice.textContent ?? '')).toHaveLength(1);
+});
 
 it('returns focus to the pending review after dismissal and reopens from the keyboard', async () => {
   const decide = vi.spyOn(accessRequests, 'decide');
