@@ -482,6 +482,7 @@ export function useAgentActions({
       setActionError,
       setRequestRevision,
       resetInitialSend: () => setInitialSend(undefined),
+      canRetryAborted: () => currentContext.current === context && canSpend(),
       reportFailure,
     });
   };

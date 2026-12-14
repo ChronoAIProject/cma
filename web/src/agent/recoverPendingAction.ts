@@ -17,6 +17,7 @@ type RecoveryOptions = Pick<
   | 'setRequestRevision'
 > & {
   readonly resetInitialSend: () => void;
+  readonly canRetryAborted: () => boolean;
   readonly reportFailure: (error: unknown, signal: AbortSignal) => void;
 };
 
@@ -34,6 +35,7 @@ export async function recoverPendingAgentAction({
   setActionError,
   setRequestRevision,
   resetInitialSend,
+  canRetryAborted,
   reportFailure,
 }: RecoveryOptions) {
   const legacy =
@@ -74,7 +76,7 @@ export async function recoverPendingAgentAction({
       v2.journal.read()?.state !== 'pending'
     )
       actionKindRef.current = 'interrupt';
-    if ((await recoverPendingV2Action(v2, controller.signal)) === false) {
+    if ((await recoverPendingV2Action(v2, controller.signal, canRetryAborted)) === false) {
       setActionError(
         'The original message is still awaiting confirmation. Check the pending request again.',
       );

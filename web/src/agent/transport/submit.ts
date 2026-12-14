@@ -22,6 +22,7 @@ interface SubmissionOptions {
   readonly answerContext?: AnswerContext;
   readonly signal?: AbortSignal;
   readonly authorize?: () => Promise<void>;
+  readonly canRetryAborted?: () => boolean;
   readonly recovery?: RequestRecovery;
   readonly onAccepted: (receipt: V2ResponseReceipt) => void;
   readonly onRetained?: (key: string) => void;
@@ -128,6 +129,7 @@ async function reconcileInput(
 
   await options.authorize?.();
   options.signal?.throwIfAborted();
+  if (canRetry && options.canRetryAborted?.() === false) return false;
   if (canRetry && journal.inputRefusal.consumeAborted(input)) {
     const result = await submit(sdk, journal, input, options);
     return result === 'refused' ? result : journal.read()?.state === 'accepted';
