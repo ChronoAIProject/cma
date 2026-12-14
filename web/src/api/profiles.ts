@@ -1,11 +1,24 @@
 import { createCreationClient } from './creation';
 import type { Cma } from '@cma/client';
 import type { ProfileViewsClient } from '../profiles/ProfileViews';
+import type { ServiceCatalogClient, ServiceCatalogEntry } from '../profiles/client';
 import { agentContent, sandboxContent, workspaceContent } from './rest/profile-content';
 import { profileEditor, profileSummary } from './rest/profile-documents';
 import { marketplaceClient } from './rest/marketplace';
 
-export function createProfileViewsClient(sdk: Cma): ProfileViewsClient {
+type RequestableServiceCatalog =
+  | { readonly kind: 'complete'; readonly items: readonly ServiceCatalogEntry[] }
+  | { readonly kind: 'unsupported' };
+
+export interface RequestableServiceCatalogClient extends ServiceCatalogClient {
+  listRequestableServices?(
+    ...options: Parameters<ServiceCatalogClient['listServices']>
+  ): Promise<RequestableServiceCatalog>;
+}
+
+export function createProfileViewsClient(
+  sdk: Cma,
+): ProfileViewsClient & { readonly authoring: RequestableServiceCatalogClient } {
   const resources = {
     agent: sdk.agentProfiles,
     workspace: sdk.workspaceProfiles,
@@ -42,6 +55,18 @@ export function createProfileViewsClient(sdk: Cma): ProfileViewsClient {
           name: entry.name,
           description: entry.description,
         })),
+      listRequestableServices: async (options) => {
+        const catalog = await sdk.profileAuthoring.requestableServices(options);
+        if (catalog.kind === 'unsupported') return catalog;
+        return {
+          kind: 'complete',
+          items: catalog.items.map(({ id, catalog_id, name }) => ({
+            id,
+            catalogId: catalog_id,
+            name,
+          })),
+        };
+      },
       searchSkills: (query, options) =>
         sdk.profileAuthoring.searchSkills({ q: query, cursor: options?.cursor }, options),
       resolveRepository: ({ url, reference }, options) =>

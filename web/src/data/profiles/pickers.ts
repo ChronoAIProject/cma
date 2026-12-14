@@ -1,8 +1,8 @@
+import type { RequestableServiceCatalogClient } from '../../api/profiles';
 import { useEffect, useState } from 'react';
 import type {
   ProfilesClient,
   RepositoryResolver,
-  ServiceCatalogClient,
   ServiceCatalogEntry,
   SkillCatalogClient,
   WorkspaceLocation,
@@ -44,17 +44,39 @@ export function resolveListing(
   return { kind: 'unavailable' };
 }
 
-export function usePickerServices(catalog: ServiceCatalogClient | undefined) {
+export function usePickerServices(
+  source: RequestableServiceCatalogClient | undefined,
+  view: 'legacy' | 'requestable' = 'legacy',
+  agentId?: string,
+) {
   const read = useProfileRead(
     undefined,
-    catalog ?? unavailable,
-    ['service-picker'],
-    (signal) => catalog!.listServices({ signal }),
-    catalog !== undefined,
+    source ?? unavailable,
+    ['service-picker', view, agentId],
+    async (signal) => {
+      if (source === undefined) throw new Error('Service catalog is unavailable');
+      const negotiated =
+        view === 'requestable' ? await source.listRequestableServices?.({ signal }) : undefined;
+      if (negotiated?.kind === 'complete') return negotiated;
+      return { kind: 'legacy' as const, items: await source.listServices({ signal }) };
+    },
+    source !== undefined,
   );
+  const settling = read.fetching && view === 'requestable';
+  const current = settling || read.error !== null ? undefined : read.data;
+  const catalog: CatalogRead =
+    source === undefined || read.error !== null
+      ? { kind: 'unavailable' }
+      : current === undefined
+        ? { kind: 'checking' }
+        : current.kind === 'legacy'
+          ? { kind: 'unsupported' }
+          : current;
   return {
     ...read,
-    loading: catalog !== undefined && read.data === undefined && read.error === null,
+    data: current?.items,
+    catalog,
+    loading: catalog.kind === 'checking',
   };
 }
 
