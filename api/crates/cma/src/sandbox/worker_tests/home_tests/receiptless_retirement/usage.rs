@@ -23,6 +23,7 @@ pub(super) async fn assert_unreleased(store: &MongoSandboxStore, id: &SandboxId)
     assert_eq!(state.status, SandboxStatus::Retiring.as_str());
     assert_eq!(state.allocation.disk_gib, 0);
     assert!(!usage_events(store, id)
+        .await
         .iter()
         .any(|event| event.kind == UsageEventKind::Terminated));
 }
@@ -46,7 +47,7 @@ pub(super) async fn assert_final_release(
     assert!(home.released);
     assert!(home.receipt.is_none());
 
-    let mut events = usage_events(store, target.sandbox_id).await;
+    let events = usage_events(store, target.sandbox_id).await;
     assert_eq!(
         events
             .iter()
@@ -54,7 +55,6 @@ pub(super) async fn assert_final_release(
             .count(),
         1
     );
-    events.sort_by_key(|event| event.revision);
     assert!(events
         .windows(2)
         .all(|pair| pair[0].revision + 1 == pair[1].revision
@@ -66,7 +66,5 @@ pub(super) async fn assert_final_release(
             .unwrap(),
         published
     );
-    let mut replay = usage_events(store, target.sandbox_id).await;
-    replay.sort_by_key(|event| event.revision);
-    assert_eq!(replay, events);
+    assert_eq!(usage_events(store, target.sandbox_id).await, events);
 }
