@@ -18,7 +18,7 @@ mod eligibility_tests;
 #[path = "failure_pacing_tests/mod.rs"]
 mod failure_pacing_tests;
 mod ownership_skip_tests;
-use ownership_skip_tests::manager;
+pub(super) use ownership_skip_tests::manager;
 mod transport_migration_tests;
 mod validation_reuse_tests;
 

@@ -25,7 +25,7 @@ impl layer3_adapter::ConversationSettingsSupport for MaintenanceProbe {
     }
 }
 
-pub(super) async fn manager(
+pub(in super::super) async fn manager(
     store: &MongoSandboxStore,
     id: &str,
 ) -> (Arc<MongoSandboxStore>, Arc<OwnershipCoordinator>) {
@@ -69,7 +69,7 @@ fn worker(
     )
 }
 
-fn configured_worker(
+pub(super) fn configured_worker(
     store: Arc<MongoSandboxStore>,
     registry: Arc<LiveAgentRegistry>,
     config: AgentWorkerConfig,
@@ -209,7 +209,7 @@ async fn foreign_ownership_deferral_saves_checkouts_and_rechecks_after_handoff()
     client.database(&name).drop().await.unwrap();
 }
 
-async fn attach_owned(
+pub(super) async fn attach_owned(
     registry: &Arc<LiveAgentRegistry>,
     owner: &Arc<OwnershipCoordinator>,
     agent: &Agent,

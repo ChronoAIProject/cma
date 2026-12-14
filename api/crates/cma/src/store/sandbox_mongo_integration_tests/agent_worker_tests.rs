@@ -141,14 +141,19 @@ async fn connection_recovery_retries_one_retryable_mongo_update_without_double_m
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let agent = idle_connection_fixture(&store, "retryable_update", AgentStatus::Ready).await;
 
+    let (store, coordinator) = reconciliation_context_tests::manager(&store, "retry-owner").await;
+    let authority = coordinator.acquire(&agent.id).await.unwrap().unwrap();
     let candidate = AgentConnectionRecoveryCandidate::from_agent(&agent).unwrap();
     let now = recovery_time();
-    let ConnectionRetryAdmission::Due(observed) =
-        store.admit_connection_retry(&candidate, now).await.unwrap()
+    let ConnectionRetryAdmission::Due(observed) = authority
+        .run(store.admit_connection_retry(&candidate, now))
+        .await
+        .unwrap()
+        .unwrap()
     else {
         panic!("connection must be eligible before the failpoint");
     };
-    admin
+    let armed = admin
         .database("admin")
         .run_command(doc! {
             "configureFailPoint": "failCommand",
@@ -156,27 +161,39 @@ async fn connection_recovery_retries_one_retryable_mongo_update_without_double_m
             "data": {
                 "failCommands": ["update"],
                 "appName": &app_name,
+                "namespace": format!("{name}.{AGENTS}"),
                 "errorCode": 91_i32,
                 "closeConnection": false,
             },
         })
         .await
         .unwrap();
-    let result = store
-        .record_connection_retry(
+    let result = authority
+        .run(store.record_connection_retry(
             &observed,
             ConnectionRetryRefusal::RuntimeUnavailable,
             now,
             Duration::from_secs(30),
-        )
+        ))
         .await;
-    admin
+    let disabled = admin
         .database("admin")
         .run_command(doc! { "configureFailPoint": "failCommand", "mode": "off" })
         .await
         .expect("update failpoint must be disabled before assertions");
 
-    assert!(result.unwrap());
+    let hits = |reply: &Document| {
+        reply
+            .get_i64("count")
+            .or_else(|_| reply.get_i32("count").map(i64::from))
+            .unwrap()
+    };
+    assert_eq!(
+        hits(&disabled) - hits(&armed),
+        1,
+        "the Agent update must fail once"
+    );
+    assert!(result.unwrap().unwrap());
     let stored = store
         .agents
         .find_one(doc! {"_id": agent.id.as_str()})
