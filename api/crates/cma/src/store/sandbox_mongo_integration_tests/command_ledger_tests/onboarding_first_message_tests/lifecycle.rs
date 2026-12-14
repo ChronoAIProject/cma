@@ -82,6 +82,7 @@ impl LifecycleHarness {
                 .await
                 .unwrap(),
         );
+        store.install_sandbox_admission_routing_fixture().unwrap();
         let operations = Arc::new(
             crate::store::MongoAgentLifecycleStore::open(db)
                 .await
