@@ -50,6 +50,11 @@
     min-block-size: calc(var(--space-16) + var(--space-2));
   }
 
+  .viewport:has(> .history :global(.agent-event--tool[data-outcome='running'])):has(> .activity) {
+    --compact-history-height: calc(var(--space-16) + var(--space-4));
+    min-block-size: calc(var(--compact-history-height) + var(--space-16));
+  }
+
   /* The active summary needs this space while the preceding feedback slot is empty. */
   :empty + .viewport:has(> .activity) {
     margin-block-start: 0;
