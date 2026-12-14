@@ -25,10 +25,13 @@ const MINUTE: &str = "2026-09-05T00:01:00Z";
 async fn retained_work_fence_survives_stop_and_delete_admission() {
     for delete in [false, true] {
         let store = ready_store(1).await;
-        let mut original =
-            created(store.admit_agent(admission("retained-work")).await.unwrap()).agent;
-        original.status = AgentStatus::Ready;
-        original.work.settle(NOW.into());
+        let creation = created(store.admit_agent(admission("retained-work")).await.unwrap());
+        let status = if delete {
+            AgentStatus::Stopped
+        } else {
+            AgentStatus::Ready
+        };
+        let mut original = terminal_agent(creation.agent, status);
         original.work.next_fence = 17;
         replace_agent(&store, original.clone());
         let result = if delete {
