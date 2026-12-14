@@ -229,16 +229,25 @@ for (const [pages, retained] of [
       );
       expect(snapshots).toHaveLength(pages);
       const checks = observed.requests.filter((request) => request.path === '/auth/session');
-      const beforeData = checks.filter((request) => request.startMs < snapshots[0]!.startMs).length;
+      const start = snapshots[0]!.startMs;
+      // The preview check runs alongside the snapshot. The browser may emit
+      // either request first, but only completed checks could admit that read.
+      const beforeData = checks.filter(
+        (request) => request.endMs !== undefined && request.endMs <= start,
+      ).length;
+      const parallel = checks.filter(
+        (request) =>
+          request.startMs <= start && (request.endMs === undefined || request.endMs > start),
+      ).length;
       // App startup has its own identity read and remains outside #1799.
-      expect(beforeData - 1).toBe(
-        process.env.CMA_IDENTITY_HANDOFF === '1' ? (retained ? 1 : 2) : 3,
-      );
+      expect(beforeData - 1).toBe(retained ? 1 : 2);
+      expect(parallel).toBeLessThanOrEqual(1);
       await info.attach('identity-counts', {
         body: JSON.stringify({
           pages,
           retained,
           beforeDataExcludingStartup: beforeData - 1,
+          parallel,
           total: checks.length,
         }),
         contentType: 'application/json',

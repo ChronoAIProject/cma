@@ -49,7 +49,6 @@ it('overlaps prepared replay with load admission and consumes each read only onc
   h.currentUser
     .mockClear()
     .mockReturnValueOnce(admission.promise)
-    .mockResolvedValueOnce('alice')
     .mockReturnValueOnce(final.promise);
   const publish = vi.fn();
   const settled = vi.fn();
@@ -70,7 +69,7 @@ it('overlaps prepared replay with load admission and consumes each read only onc
   expect(h.snapshot).toHaveBeenCalledOnce();
   expect(h.head).toHaveBeenCalledOnce();
   admission.resolve('alice');
-  await waitFor(() => expect(h.currentUser).toHaveBeenCalledTimes(3));
+  await waitFor(() => expect(h.currentUser).toHaveBeenCalledTimes(2));
   expect(publish).not.toHaveBeenCalled();
   expect(settled).not.toHaveBeenCalled();
   final.resolve('alice');
@@ -79,8 +78,8 @@ it('overlaps prepared replay with load admission and consumes each read only onc
   expect(publish).not.toHaveBeenCalled();
   expect(h.snapshot).toHaveBeenCalledOnce();
   expect(h.head).toHaveBeenCalledOnce();
-  // Entry, one completed projection batch, then fresh final completion.
-  expect(h.currentUser).toHaveBeenCalledTimes(3);
+  // Entry and final publication remain fresh. No preview is published.
+  expect(h.currentUser).toHaveBeenCalledTimes(2);
   expect(
     new URL(h.snapshot.mock.calls[0]![0], 'https://fixture.invalid').searchParams.get('limit'),
   ).toBe('200');

@@ -49,10 +49,7 @@ export async function loadV2Agent(
     }
   };
   let pageHandoff: (() => boolean) | undefined;
-  const readPage = async (
-    pageCursor?: string,
-    preparedPage?: Promise<V2AgentEventPage | undefined>,
-  ) => {
+  const readPage = async (pageCursor?: string) => {
     try {
       // Only the immediately preceding post-page proof can admit the next
       // page. Publication callbacks and expired handoffs require a fresh read.
@@ -60,7 +57,6 @@ export async function loadV2Agent(
       pageHandoff = undefined;
       signal.throwIfAborted();
       v2.journal.read();
-      if (preparedPage !== undefined) return await preparedPage;
       return await v2.events.snapshot(agentId, {
         limit: OPENING_EVENT_PAGE_LIMIT,
         pageCursor,
@@ -105,6 +101,7 @@ export async function loadV2Agent(
     () => v2.authorize(signal),
     () => v2.journal.read(),
     signal,
+    preparedHistoryComplete,
   );
   const hierarchyPublished =
     onInputReady === undefined
@@ -147,10 +144,16 @@ export async function loadV2Agent(
     ...metadata,
     preview,
   }));
-  const firstPageRead = readPage(undefined, prepared?.replay?.firstPage).then((page) => {
-    completedFirstPage = page;
-    return page;
-  });
+  const firstPageRead = (prepared?.replay?.firstPage ?? readPage()).then(
+    (page) => {
+      completedFirstPage = page;
+      return page;
+    },
+    (error: unknown) => {
+      if (signal.aborted || !allowIncomplete || !transientReadFailure(error)) throw error;
+      return undefined;
+    },
+  );
   const liveHead = (async () => {
     if (onInputReady === undefined) return undefined;
     try {
