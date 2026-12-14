@@ -49,13 +49,18 @@ async fn startup_migration_provisions_reporting_before_serving() {
     profile::assert_no_startup_ddl(&fixture.db, launched, first_response).await;
 
     let profiler = fixture.db.collection::<Document>("system.profile");
+    // On an empty queue the worker checks for an eligible job by ID and
+    // returns before acquiring a lease or issuing findAndModify.
     timeout(Duration::from_secs(15), async {
         loop {
             if profiler
                 .find_one(doc! {
                     "appName": profile::APP,
                     "ts": {"$gt":first_response},
-                    "command.findAndModify": JOBS,
+                    "command.find": JOBS,
+                    "command.filter.logical_expires_at": {"$exists":true},
+                    "command.projection": {"_id":1},
+                    "nreturned": 0,
                     "errCode": {"$exists":false},
                     "exception": {"$exists":false},
                     "ok": {"$ne":0},
@@ -72,6 +77,18 @@ async fn startup_migration_provisions_reporting_before_serving() {
     .await
     .expect("reporting worker must use the pre-provisioned collection after readiness");
     let after_worker = profile::clock(&fixture.db).await;
+    assert!(
+        profiler
+            .find_one(doc! {
+                "appName": profile::APP,
+                "ts": {"$gte":launched, "$lte":after_worker},
+                "command.findAndModify": JOBS,
+            })
+            .await
+            .unwrap()
+            .is_none(),
+        "the worker must not claim work on an empty report queue"
+    );
     profile::assert_no_startup_ddl(&fixture.db, first_response, after_worker).await;
     let mut after = fixture.db.list_collection_names().await.unwrap();
     after.sort_unstable();
