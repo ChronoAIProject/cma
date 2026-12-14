@@ -16,6 +16,8 @@ pub(super) const MAX_CONCURRENT_AGENT_OPENS_PER_SANDBOX: usize = 2;
 
 pub(super) struct OpenConcurrencyGate {
     pod: Arc<Semaphore>,
+    pod_limit: usize,
+    settings: Option<crate::concurrency::Limits>,
     per_sandbox_limit: usize,
     sandboxes: Mutex<HashMap<SandboxId, Weak<Semaphore>>>,
 }
@@ -38,10 +40,13 @@ impl OpenConcurrencyGate {
         let requests = capacity
             .request_limit
             .saturating_sub(capacity.unpooled_request_reserve());
-        // Preserve the original four of twelve ordinary slots at the adapter
-        // default. A small deployment still needs one slot to make progress.
-        let limit = (sessions.min(requests) / 3).max(1);
-        Self::with_limits(limit, MAX_CONCURRENT_AGENT_OPENS_PER_SANDBOX)
+        let limit = layer2_core::platform::agent_open_limit(sessions, requests);
+        Self::with_limits(usize::from(limit), MAX_CONCURRENT_AGENT_OPENS_PER_SANDBOX)
+    }
+
+    pub(super) fn with_settings(mut self, settings: Option<crate::concurrency::Limits>) -> Self {
+        self.settings = settings;
+        self
     }
 
     pub(super) fn with_limits(pod_limit: usize, per_sandbox_limit: usize) -> Self {
@@ -52,6 +57,8 @@ impl OpenConcurrencyGate {
         );
         Self {
             pod: Arc::new(Semaphore::new(pod_limit)),
+            pod_limit,
+            settings: None,
             per_sandbox_limit,
             sandboxes: Mutex::new(HashMap::new()),
         }
@@ -69,8 +76,10 @@ impl OpenConcurrencyGate {
             .acquire_owned()
             .await
             .expect("per-sandbox open concurrency semaphore never closes");
-        let pod_permit = Arc::clone(&self.pod)
-            .acquire_owned()
+        let pod_permit =
+            crate::concurrency::acquire(&self.pod, self.pod_limit, self.settings.clone(), |s| {
+                s.agent_open_concurrency
+            })
             .await
             .expect("per-pod open concurrency semaphore never closes");
         OpenConcurrencyPermits {
@@ -174,6 +183,64 @@ mod tests {
         assert_eq!(gate.pod.available_permits(), 29);
         drop(held);
         assert_eq!(gate.pod.available_permits(), 33);
+    }
+
+    #[tokio::test]
+    async fn online_limits_drain_then_wake_without_revoking_or_exceeding_local_capacity() {
+        let (tx, rx) = tokio::sync::watch::channel((0, Default::default()));
+        let gate =
+            OpenConcurrencyGate::new(RuntimeCapacityConfig::default()).with_settings(Some(rx));
+        let change = |limit| {
+            tx.send_modify(|(rev, settings)| {
+                *rev += 1;
+                settings.agent_open_concurrency = limit;
+            })
+        };
+        let ids = (0..5).map(|n| SandboxId(n.to_string())).collect::<Vec<_>>();
+        let first = gate.acquire(&ids[0]).await;
+        let second = gate.acquire(&ids[1]).await;
+        change(Some(1));
+        let mut third = Box::pin(gate.acquire(&ids[2]));
+        assert!(futures_util::poll!(third.as_mut()).is_pending());
+        drop(second);
+        assert!(futures_util::poll!(third.as_mut()).is_pending());
+        change(Some(2));
+        let third = third.await;
+        let mut fourth = Box::pin(gate.acquire(&ids[3]));
+        assert!(futures_util::poll!(fourth.as_mut()).is_pending());
+        change(None);
+        let fourth = fourth.await;
+        change(Some(41));
+        let fifth = gate.acquire(&ids[4]).await;
+        let mut waiting = Box::pin(gate.acquire(&ids[1]));
+        assert!(futures_util::poll!(waiting.as_mut()).is_pending());
+        drop(first);
+        drop(waiting.await);
+        drop((third, fourth, fifth));
+        assert_eq!(gate.pod.available_permits(), 4);
+    }
+
+    #[tokio::test]
+    async fn unrelated_writes_preserve_fifo_and_cancelled_waiters_release_headroom() {
+        let (tx, rx) = tokio::sync::watch::channel((0, Default::default()));
+        let gate =
+            OpenConcurrencyGate::new(RuntimeCapacityConfig::default()).with_settings(Some(rx));
+        tx.send_modify(|(_, settings)| settings.agent_open_concurrency = Some(1));
+        let a = SandboxId("a".into());
+        let b = SandboxId("b".into());
+        let first = gate.acquire(&a).await;
+        let mut second = Box::pin(gate.acquire(&a));
+        let mut third = Box::pin(gate.acquire(&b));
+        assert!(futures_util::poll!(second.as_mut()).is_pending());
+        assert!(futures_util::poll!(third.as_mut()).is_pending());
+        tx.send_modify(|(_, settings)| settings.file_preview_concurrency = Some(2));
+        assert!(futures_util::poll!(second.as_mut()).is_pending());
+        drop(first);
+        assert!(futures_util::poll!(third.as_mut()).is_pending());
+        drop(second);
+        drop(tx);
+        drop(third.await);
+        assert_eq!(gate.pod.available_permits(), 4);
     }
 
     #[tokio::test]

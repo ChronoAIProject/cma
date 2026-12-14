@@ -130,6 +130,7 @@ pub(super) fn lifecycle_config(
 ) -> crate::sandbox::SandboxLifecycleConfig {
     crate::sandbox::SandboxLifecycleConfig {
         runtime_capacity: config.runtime.capacity,
+        concurrency: stores.settings.concurrency(),
         renewable_work: config.agent_manager_replicas.is_some(),
         workspace_prepare_observations: config.features.workspace_prepare_observations,
         ownership,

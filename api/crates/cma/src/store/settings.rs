@@ -31,6 +31,8 @@ struct SettingsDoc {
     settings: PlatformSettings,
     #[serde(default)]
     concurrency: layer2_core::platform::ConcurrencySettings,
+    #[serde(default)]
+    agent_open_concurrency: Option<u16>,
     revision: i64,
     #[serde(default)]
     setting_changes: Option<Bson>,
@@ -56,6 +58,7 @@ pub(super) fn read_settings(document: Document) -> Result<StoredPlatformSettings
 fn from_doc(mut document: SettingsDoc) -> Result<StoredPlatformSettings, StoreError> {
     schema::require_current(document.document_schema_version)?;
     document.settings.concurrency = document.concurrency;
+    document.settings.concurrency.agent_open_concurrency = document.agent_open_concurrency;
     let revision = u64::try_from(document.revision).map_err(|_| {
         StoreError::Malformed("platform settings revision must not be negative".into())
     })?;
@@ -82,12 +85,14 @@ fn update_pipeline(
 ) -> Result<Vec<Document>, StoreError> {
     let concurrency = mongodb::bson::serialize_to_bson(&settings.concurrency)
         .map_err(|error| StoreError::Malformed(format!("platform concurrency: {error}")))?;
+    let agent_open_concurrency = settings.concurrency.agent_open_concurrency.map(i32::from);
     let settings = mongodb::bson::serialize_to_bson(settings)
         .map_err(|error| StoreError::Malformed(format!("platform settings: {error}")))?;
     let mut set = doc! {
         "document_schema_version": DOCUMENT_SCHEMA_VERSION,
         "settings": { "$literal": settings },
         "concurrency": { "$literal": concurrency },
+        "agent_open_concurrency": { "$literal": agent_open_concurrency },
         "revision": { "$add": [{ "$ifNull": ["$revision", 0_i64] }, 1_i64] },
     };
     if let Some((revision, entries)) = changes {
@@ -390,6 +395,7 @@ mod tests {
             settings,
             revision: 1,
             concurrency: Default::default(),
+            agent_open_concurrency: None,
             setting_changes: Some(metadata),
         };
         assert_eq!(from_doc(current.clone()).unwrap().changes, entries);
@@ -407,6 +413,7 @@ mod tests {
             document_schema_version: DOCUMENT_SCHEMA_VERSION,
             settings: PlatformSettings::default(),
             concurrency: Default::default(),
+            agent_open_concurrency: None,
             revision: -1,
             setting_changes: None,
         })

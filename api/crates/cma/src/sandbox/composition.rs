@@ -63,6 +63,7 @@ pub(crate) struct SandboxLifecycleDependencies {
 
 pub(crate) struct SandboxLifecycleConfig {
     pub runtime_capacity: layer3_adapter::agent_sandbox::RuntimeCapacityConfig,
+    pub concurrency: crate::concurrency::Limits,
     pub renewable_work: bool,
     pub workspace_prepare_observations: bool,
     pub ownership: Option<Arc<layer2_core::agent_ownership::OwnershipCoordinator>>,
@@ -306,6 +307,7 @@ impl SandboxLifecycleComposition {
                 .with_access_transport_migration(config.access_transport_migration);
         agent_config.owner_stop_settlement_enabled = config.owner_stop_settlement_enabled;
         agent_config.runtime_capacity = config.runtime_capacity;
+        agent_config.concurrency = Some(config.concurrency);
         agent_config.inspection_refusal = config.inspection_refusal;
         let agent_worker = AgentWorker::new(
             AgentWorkerDependencies {

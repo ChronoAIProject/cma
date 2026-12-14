@@ -189,9 +189,10 @@ pub(crate) async fn replace(
     SettingsJson(body): SettingsJson<ReplaceRequest>,
 ) -> Result<Json<SettingsView>, Failure> {
     let has_concurrency = body.settings.has_concurrency();
+    let has_agent_open_limit = body.settings.has_agent_open_limit();
     let has_budget = body.settings.has_model_budget();
     let mut settings: PlatformSettings = body.settings.into();
-    let stored = if has_concurrency && has_budget {
+    let stored = if has_agent_open_limit && has_budget {
         service
             .configure_platform(&caller, body.expected_revision, &settings)
             .await?
@@ -203,6 +204,9 @@ pub(crate) async fn replace(
                 }
                 if !has_concurrency {
                     settings.concurrency = current.concurrency;
+                } else if !has_agent_open_limit {
+                    settings.concurrency.agent_open_concurrency =
+                        current.concurrency.agent_open_concurrency;
                 }
                 Ok::<_, Failure>(settings)
             })

@@ -122,6 +122,12 @@ impl PlatformSettingsBody {
         self.concurrency.is_some()
     }
 
+    pub(super) fn has_agent_open_limit(&self) -> bool {
+        self.concurrency
+            .as_ref()
+            .is_some_and(|limits| limits.agent_open_concurrency.is_some())
+    }
+
     pub(super) fn has_model_budget(&self) -> bool {
         self.model_budget.is_some()
     }
@@ -296,7 +302,15 @@ pub(crate) struct PatchRequest {
 }
 
 impl PatchRequest {
-    pub(super) fn apply(self, mut settings: PlatformSettings) -> Result<PlatformSettings, Failure> {
+    pub(super) fn apply(
+        mut self,
+        mut settings: PlatformSettings,
+    ) -> Result<PlatformSettings, Failure> {
+        if let PatchField::Value(limits) = &mut self.concurrency {
+            limits
+                .agent_open_concurrency
+                .get_or_insert(settings.concurrency.agent_open_concurrency);
+        }
         let mut changed = apply(self.concurrency, &mut settings.concurrency, "concurrency")?;
         changed |= apply(
             self.model_budget,
@@ -374,14 +388,13 @@ const MODEL_BUDGET: &[FieldSpec] = &[
     leaf("owners"),
     leaf("default_policy"),
 ];
+const CONCURRENCY: &[FieldSpec] = &[
+    leaf("ordinary_relay_requests"),
+    leaf("file_preview_concurrency"),
+    leaf("agent_open_concurrency"),
+];
 const PLATFORM: &[FieldSpec] = &[
-    branch(
-        "concurrency",
-        &[
-            leaf("ordinary_relay_requests"),
-            leaf("file_preview_concurrency"),
-        ],
-    ),
+    branch("concurrency", CONCURRENCY),
     branch("model_budget", MODEL_BUDGET),
     branch("usage_reporting", USAGE_REPORTING),
     branch("defaults", DEFAULTS),
@@ -393,13 +406,7 @@ const PLATFORM: &[FieldSpec] = &[
 ];
 const REPLACE: &[FieldSpec] = &[leaf("expected_revision"), branch("settings", PLATFORM)];
 const PATCH: &[FieldSpec] = &[
-    branch(
-        "concurrency",
-        &[
-            leaf("ordinary_relay_requests"),
-            leaf("file_preview_concurrency"),
-        ],
-    ),
+    branch("concurrency", CONCURRENCY),
     branch("model_budget", MODEL_BUDGET),
     branch("usage_reporting", USAGE_REPORTING),
     leaf("expected_revision"),

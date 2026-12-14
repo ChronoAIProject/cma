@@ -86,6 +86,12 @@ impl SettingsView {
                 file_preview_concurrency: Some(
                     layer2_core::platform::DEFAULT_FILE_PREVIEW_CONCURRENCY,
                 ),
+                agent_open_concurrency: service.runtime_limits().map(|limits| {
+                    Some(layer2_core::platform::agent_open_limit(
+                        limits.connections - limits.connection_reserve,
+                        limits.requests - limits.unpooled_request_reserve,
+                    ))
+                }),
             },
             model_budget_writes_available: service.model_budget_writes_enabled(),
             model_request_budget_writes_available: service.model_request_budget_writes_enabled(),

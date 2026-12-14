@@ -45,6 +45,10 @@ pub(super) fn changes(
             before.concurrency.file_preview_concurrency
                 != next.concurrency.file_preview_concurrency,
         ),
+        (
+            "agent_open_concurrency",
+            before.concurrency.agent_open_concurrency != next.concurrency.agent_open_concurrency,
+        ),
         ("spend_controls", spend.enabled != next_spend.enabled),
         (
             "platform_period",

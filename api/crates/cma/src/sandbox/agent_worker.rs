@@ -86,6 +86,7 @@ pub(crate) struct AgentWorkerDependencies {
 #[derive(Clone)]
 pub(crate) struct AgentWorkerConfig {
     pub(super) runtime_capacity: layer3_adapter::agent_sandbox::RuntimeCapacityConfig,
+    pub(super) concurrency: Option<crate::concurrency::Limits>,
     pub ownership_retry_hints: Option<Arc<dyn super::ownership_retry_hint::OwnershipRetryHints>>,
     pub ownership: Option<Arc<layer2_core::agent_ownership::OwnershipCoordinator>>,
     skip_ineligible_reconciliation: bool,
@@ -113,6 +114,7 @@ impl AgentWorkerConfig {
     pub fn new(holder: impl Into<String>, deployment_id: impl Into<String>) -> Self {
         Self {
             runtime_capacity: Default::default(),
+            concurrency: None,
             ownership: None,
             skip_ineligible_reconciliation: false,
             defer_foreign_reconciliation: false,
@@ -257,7 +259,8 @@ impl AgentWorker {
         );
         Arc::new(Self {
             dependencies,
-            open_concurrency: open_concurrency::OpenConcurrencyGate::new(config.runtime_capacity),
+            open_concurrency: open_concurrency::OpenConcurrencyGate::new(config.runtime_capacity)
+                .with_settings(config.concurrency.clone()),
             startup_holds: config
                 .startup_sibling_hold_enabled
                 .then(startup_holds::StartupHolds::default),

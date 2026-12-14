@@ -61,7 +61,8 @@
             },
             "concurrency": {
               "ordinary_relay_requests": null,
-              "file_preview_concurrency": null
+              "file_preview_concurrency": null,
+              "agent_open_concurrency": null
             }
           },
           "model_budget_writes_available": false,
@@ -145,7 +146,8 @@
             },
             "concurrency": {
               "ordinary_relay_requests": null,
-              "file_preview_concurrency": null
+              "file_preview_concurrency": null,
+              "agent_open_concurrency": null
             }
           },
           "model_budget_writes_available": false,
@@ -303,7 +305,8 @@
             },
             "concurrency": {
               "ordinary_relay_requests": null,
-              "file_preview_concurrency": null
+              "file_preview_concurrency": null,
+              "agent_open_concurrency": null
             }
           },
           "model_budget_writes_available": false,
@@ -400,7 +403,8 @@
             },
             "concurrency": {
               "ordinary_relay_requests": null,
-              "file_preview_concurrency": null
+              "file_preview_concurrency": null,
+              "agent_open_concurrency": null
             }
           },
           "model_budget_writes_available": false,
@@ -562,7 +566,8 @@
             },
             "concurrency": {
               "ordinary_relay_requests": null,
-              "file_preview_concurrency": null
+              "file_preview_concurrency": null,
+              "agent_open_concurrency": null
             }
           },
           "model_budget_writes_available": false,
@@ -661,7 +666,8 @@
             },
             "concurrency": {
               "ordinary_relay_requests": null,
-              "file_preview_concurrency": null
+              "file_preview_concurrency": null,
+              "agent_open_concurrency": null
             }
           },
           "model_budget_writes_available": false,

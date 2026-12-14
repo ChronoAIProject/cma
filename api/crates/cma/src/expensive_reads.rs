@@ -106,29 +106,10 @@ impl ReadBudget {
     }
 
     async fn preview_permit(&self) -> Option<OwnedSemaphorePermit> {
-        let Some(mut settings) = self.concurrency.clone() else {
-            return self.previews.clone().acquire_owned().await.ok();
-        };
-        loop {
-            let limit = settings
-                .borrow_and_update()
-                .1
-                .file_preview_concurrency
-                .unwrap_or(DEFAULT_FILE_PREVIEW_CONCURRENCY);
-            // Acquire the unused headroom together with one preview, then keep
-            // only the preview. A lower limit never revokes existing reads.
-            let required = 1 + PREVIEWS - usize::from(limit).clamp(1, PREVIEWS);
-            tokio::select! {
-                biased;
-                // Cancelling an acquire loses its place in the semaphore queue.
-                Ok(_) = settings.wait_for(|(_, current)| {
-                    current.file_preview_concurrency.unwrap_or(DEFAULT_FILE_PREVIEW_CONCURRENCY) != limit
-                }) => continue,
-                permit = self.previews.clone().acquire_many_owned(required as u32) => {
-                    return permit.ok()?.split(1);
-                }
-            }
-        }
+        crate::concurrency::acquire(&self.previews, PREVIEWS, self.concurrency.clone(), |s| {
+            s.file_preview_concurrency
+        })
+        .await
     }
 
     // Preserve FIFO position while the same queue advances. Give up when

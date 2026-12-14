@@ -13,6 +13,14 @@ pub const DEFAULT_PROFILE_REVISION: u32 = 1;
 pub const DEFAULT_FILE_PREVIEW_CONCURRENCY: u16 = 8;
 pub const DEFAULT_ORDINARY_RELAY_REQUESTS: u16 = 256;
 pub const MAX_ORDINARY_RELAY_REQUESTS: u16 = 4096;
+/// One third of the largest native session pool after its protected reserve.
+pub const MAX_AGENT_OPEN_CONCURRENCY: u16 = (128 - 4) / 3;
+
+/// Keep the other two thirds available for ongoing runtime interactions.
+pub fn agent_open_limit(ordinary_sessions: usize, ordinary_requests: usize) -> u16 {
+    (ordinary_sessions.min(ordinary_requests) / 3).clamp(1, usize::from(MAX_AGENT_OPEN_CONCURRENCY))
+        as u16
+}
 
 /// Per-process overrides. An absent limit inherits the deployment's startup value.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -20,6 +28,9 @@ pub const MAX_ORDINARY_RELAY_REQUESTS: u16 = 4096;
 pub struct ConcurrencySettings {
     pub ordinary_relay_requests: Option<u16>,
     pub file_preview_concurrency: Option<u16>,
+    // Persist separately so older, strict readers can still decode this group.
+    #[serde(skip)]
+    pub agent_open_concurrency: Option<u16>,
 }
 
 pub const MIN_PAUSE_AFTER_SECONDS: u64 = 60;
@@ -194,6 +205,11 @@ impl PlatformSettings {
                 "file_preview_concurrency",
                 self.concurrency.file_preview_concurrency,
                 DEFAULT_FILE_PREVIEW_CONCURRENCY,
+            ),
+            (
+                "agent_open_concurrency",
+                self.concurrency.agent_open_concurrency,
+                MAX_AGENT_OPEN_CONCURRENCY,
             ),
         ] {
             if limit.is_some_and(|limit| !(1..=maximum).contains(&limit)) {

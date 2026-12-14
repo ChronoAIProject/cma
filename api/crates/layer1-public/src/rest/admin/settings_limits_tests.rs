@@ -276,6 +276,9 @@ async fn runtime_capacity_is_projected_only_when_available_and_never_writable() 
     let app = fixture(false).app;
     let old = response_json(send(&app, Method::GET, PATH, None, ADMIN).await).await;
     assert!(old.get("runtime_capacity").is_none());
+    assert!(old["concurrency_defaults"]
+        .get("agent_open_concurrency")
+        .is_none());
     let service = PlatformSettingsService::new(
         Arc::new(MemorySettings::default()),
         ActivityService::new(Arc::new(MemoryActivity::default())),
@@ -301,6 +304,7 @@ async fn runtime_capacity_is_projected_only_when_available_and_never_writable() 
         })
     );
     assert!(initial["settings"].get("runtime_capacity").is_none());
+    assert_eq!(initial["concurrency_defaults"]["agent_open_concurrency"], 4);
     let body = json!({"expected_revision":0, "runtime_capacity":initial["runtime_capacity"]});
     let result = send(&app, Method::PATCH, PATH, Some(body), ADMIN).await;
     assert_eq!(result.status(), StatusCode::UNPROCESSABLE_ENTITY);
@@ -334,7 +338,7 @@ async fn concurrency_edits_merge_one_store_snapshot_and_keep_sibling_limits() {
     assert_eq!(store.reads.load(std::sync::atomic::Ordering::Relaxed), 2);
     assert_eq!(
         response_json(saved).await["settings"]["concurrency"],
-        json!({"ordinary_relay_requests":5, "file_preview_concurrency":3})
+        json!({"ordinary_relay_requests":5, "file_preview_concurrency":3, "agent_open_concurrency":null})
     );
     assert_eq!(
         send(&app, Method::PUT, PATH, Some(replace), ADMIN)
@@ -342,4 +346,57 @@ async fn concurrency_edits_merge_one_store_snapshot_and_keep_sibling_limits() {
             .status(),
         StatusCode::CONFLICT
     );
+}
+
+#[tokio::test]
+async fn agent_open_edits_distinguish_legacy_clients_and_explicit_reset() {
+    let app = fixture(false).app;
+    let mut limits = json!({"ordinary_relay_requests":5,"file_preview_concurrency":3});
+    for invalid in [json!(0), json!(42), json!(1.5)] {
+        limits["agent_open_concurrency"] = invalid;
+        let patch = json!({"expected_revision":0, "concurrency":limits});
+        assert_eq!(
+            send(&app, Method::PATCH, PATH, Some(patch), ADMIN)
+                .await
+                .status(),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
+    limits["agent_open_concurrency"] = 41.into();
+    let patch = json!({"expected_revision":0, "concurrency":limits});
+    let saved = response_json(send(&app, Method::PATCH, PATH, Some(patch), ADMIN).await).await;
+    assert_eq!(saved["settings"]["concurrency"], limits);
+    let mut legacy = saved["settings"].clone();
+    legacy["concurrency"]
+        .as_object_mut()
+        .unwrap()
+        .remove("agent_open_concurrency");
+    legacy["concurrency"]["ordinary_relay_requests"] = 6.into();
+    let put = json!({"expected_revision":1, "settings":legacy});
+    let saved = response_json(send(&app, Method::PUT, PATH, Some(put), ADMIN).await).await;
+    assert_eq!(
+        saved["settings"]["concurrency"]["agent_open_concurrency"],
+        41
+    );
+    assert_eq!(
+        saved["settings"]["concurrency"]["ordinary_relay_requests"],
+        6
+    );
+
+    let mut limits = legacy["concurrency"].clone();
+    limits["file_preview_concurrency"] = 2.into();
+    let patch = json!({"expected_revision":2, "concurrency":limits});
+    let saved = response_json(send(&app, Method::PATCH, PATH, Some(patch), ADMIN).await).await;
+    assert_eq!(
+        saved["settings"]["concurrency"]["agent_open_concurrency"],
+        41
+    );
+    assert_eq!(
+        saved["settings"]["concurrency"]["file_preview_concurrency"],
+        2
+    );
+    limits["agent_open_concurrency"] = Value::Null;
+    let reset = json!({"expected_revision":3, "concurrency":limits});
+    let saved = response_json(send(&app, Method::PATCH, PATH, Some(reset), ADMIN).await).await;
+    assert_eq!(saved["settings"]["concurrency"], limits);
 }
