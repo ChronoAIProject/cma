@@ -6,6 +6,7 @@ for (const kind of ['workspace', 'agent'] as const) {
     page,
     baseURL,
   }) => {
+    test.setTimeout(30_000);
     const fixture = new LocalStartup();
     await fixture.route(page, baseURL!);
     const sandbox = {
@@ -134,8 +135,10 @@ for (const kind of ['workspace', 'agent'] as const) {
     const tree = navigation.getByRole('tree').filter({
       has: page.getByRole('link', { name: new RegExp(sandbox.name) }),
     });
+    await expect(tree).toBeVisible();
     const expand = tree.getByRole('button', { name: `Expand ${sandbox.name}` });
     if (await expand.isVisible()) await expand.click();
+    await expect(tree.locator(`a[href="/workspaces/${workspace.id}"]`)).toBeVisible();
     if (kind === 'agent') {
       const open = tree.getByRole('button', { name: `Expand ${workspace.name}` });
       if (await open.isVisible()) await open.click();
@@ -146,7 +149,9 @@ for (const kind of ['workspace', 'agent'] as const) {
     const collapse = tree.getByRole('button', { name: `Collapse ${workspace.name}` });
     if (await collapse.isVisible()) await collapse.click();
     revoked = true;
-    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    if (kind === 'workspace')
+      await page.getByRole('button', { name: 'Refresh Workspace access' }).click();
+    else await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await expect.poll(() => pointDenials).toBeGreaterThan(0);
     await expect(page.getByRole('heading', { name: title, exact: true })).toHaveCount(0);
     await expect(page.locator('[data-route-announcement]')).not.toContainText(title);
