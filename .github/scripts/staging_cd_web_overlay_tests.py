@@ -22,12 +22,12 @@ from staging_cd_web_overlay import (
 
 
 def fixture_archive(directory, source, version, *, stylesheet=b"unchanged", extra=None, history=None,
-                    extra_assets=None):
+                    extra_assets=None, build_info=None):
     key = source[0]
     assets = {"index-" + key + ".js": ("release-" + key).encode(), "common.css": stylesheet}
     assets.update(extra_assets or {})
     html = ('<script type="module" src="/assets/index-' + key + '.js"></script>').encode()
-    info = encoded({"local": False, "revision": source, "version": version})
+    info = encoded({"local": False, "revision": source, "version": version, **(build_info or {})})
     payloads = list((CURRENT + name, payload) for name, payload in assets.items())
     payloads.extend(((HTML, html), (BUILD_INFO, info)))
     raw = io.BytesIO()
