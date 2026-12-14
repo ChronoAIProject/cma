@@ -36,6 +36,7 @@ trait CommandScheduleWork: Send + Sync {
     async fn discover(
         &self,
         page: &PageRequest,
+        interrupts_only: bool,
     ) -> Result<Page<ScheduledAgentCommand>, CommandLedgerError>;
     async fn run_one(&self, id: &AgentCommandId) -> Result<Duration, CommandLedgerError>;
 }
@@ -45,10 +46,11 @@ impl CommandScheduleWork for AgentCommandWorker {
     async fn discover(
         &self,
         page: &PageRequest,
+        interrupts_only: bool,
     ) -> Result<Page<ScheduledAgentCommand>, CommandLedgerError> {
         let discovery = DiagnosticContext::background("command_scheduler")
             .with_phase("discovery")
-            .scope(self.discover_scheduled(page))
+            .scope(self.discover_scheduled_page(page, interrupts_only))
             .await?;
         if discovery.heads_failed {
             crate::telemetry::command_reconcile::heads_failed();
@@ -306,7 +308,7 @@ impl ScheduledWork {
         let task = self.tasks.spawn(async move {
             crate::worker_supervision::discover(
                 activity,
-                worker.discover(&page),
+                worker.discover(&page, interrupts_only),
                 CommandLedgerError::Unavailable,
             )
             .await
@@ -436,7 +438,6 @@ impl ScheduledWork {
                 self.queued.extend(
                     page.items
                         .into_iter()
-                        .filter(|item| !interrupts_only || item.interrupt)
                         .filter(|item| {
                             !self.in_flight.contains(&item.id)
                                 && !self.not_before.contains_key(&item.id)

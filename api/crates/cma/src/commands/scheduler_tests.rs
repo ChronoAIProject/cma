@@ -44,8 +44,9 @@ impl CommandScheduleWork for ObservedWork {
     async fn discover(
         &self,
         page: &PageRequest,
+        interrupts_only: bool,
     ) -> Result<Page<ScheduledAgentCommand>, CommandLedgerError> {
-        let result = self.inner.discover(page).await?;
+        let result = self.inner.discover(page, interrupts_only).await?;
         let _ = self
             .observations
             .try_send(result.items.iter().map(|item| item.id.clone()).collect());
@@ -150,6 +151,7 @@ impl CommandScheduleWork for Probe {
     async fn discover(
         &self,
         page: &PageRequest,
+        interrupts_only: bool,
     ) -> Result<Page<ScheduledAgentCommand>, CommandLedgerError> {
         self.discovery_calls.lock().unwrap().push(Instant::now());
         if self.fail_poll.swap(false, Ordering::SeqCst) {
@@ -172,6 +174,7 @@ impl CommandScheduleWork for Probe {
         Ok(Page {
             items: ids
                 .into_iter()
+                .filter(|id| !interrupts_only || self.interrupts.lock().unwrap().contains(id))
                 .map(|id| {
                     let dispatched = self.dispatched.lock().unwrap();
                     ScheduledAgentCommand {

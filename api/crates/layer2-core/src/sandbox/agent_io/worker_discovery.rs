@@ -17,6 +17,10 @@ pub struct CommandDiscovery {
     pub heads_failed: bool,
 }
 
+fn pending_interrupt(command: &AdmittedAgentCommand) -> bool {
+    command.work.dispatch.is_none() && command.receipt.envelope.command == AgentCommand::Interrupt
+}
+
 impl AgentCommandWorker {
     /// Head reads are optional scheduling hints. Unavailable hints must not
     /// prevent the authoritative reconciliation from making progress.
@@ -24,10 +28,22 @@ impl AgentCommandWorker {
         &self,
         request: &PageRequest,
     ) -> Result<CommandDiscovery, CommandLedgerError> {
+        self.discover_scheduled_page(request, false).await
+    }
+
+    pub async fn discover_scheduled_page(
+        &self,
+        request: &PageRequest,
+        interrupts_only: bool,
+    ) -> Result<CommandDiscovery, CommandLedgerError> {
         if usize::from(request.limit) > MAX_COMMAND_RECONCILE_HEADS {
             return Err(CommandLedgerError::Invalid);
         }
-        let page = self.discover(request).await?;
+        let mut page = self.discover(request).await?;
+        if interrupts_only {
+            // Keep the scanned ledger cursor, including on sparse pages.
+            page.items.retain(pending_interrupt);
+        }
         let ids: Vec<_> = page
             .items
             .iter()
@@ -62,8 +78,7 @@ impl AgentCommandWorker {
                 .items
                 .into_iter()
                 .map(|command| ScheduledAgentCommand {
-                    interrupt: command.work.dispatch.is_none()
-                        && command.receipt.envelope.command == AgentCommand::Interrupt,
+                    interrupt: pending_interrupt(&command),
                     turn_wait_agent: (command.work.dispatch.is_none()
                         && (command.receipt.envelope.is_interactive_followup()
                             || command.receipt.envelope.is_first_message()
@@ -79,7 +94,11 @@ impl AgentCommandWorker {
             next: page.next,
         };
         Ok(CommandDiscovery {
-            page: self.include_funding_work(request, page).await,
+            page: if interrupts_only {
+                page
+            } else {
+                self.include_funding_work(request, page).await
+            },
             heads_failed,
         })
     }
