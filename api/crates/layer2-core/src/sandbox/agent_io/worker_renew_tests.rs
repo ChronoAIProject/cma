@@ -10,6 +10,9 @@ use crate::ids::AgentResponseId;
 use crate::sandbox::AgentOperationDelivery;
 use crate::{AgentId, SubjectId};
 
+#[path = "worker_settlement_tests.rs"]
+mod settlement;
+
 #[derive(Clone)]
 pub(super) enum RenewOutcome {
     Ok,
@@ -34,6 +37,8 @@ pub(super) struct HarnessState {
     pub(super) renew_starts: Vec<Instant>,
     pub(super) reconciles: usize,
     pub(super) releases: usize,
+    read_unavailable: bool,
+    handoff_after_read: Option<AdmittedAgentCommand>,
     started: usize,
     pub(super) completed: bool,
 }
@@ -102,6 +107,8 @@ impl ScriptedHarness {
                 renew_starts: Vec::new(),
                 reconciles: 0,
                 releases: 0,
+                read_unavailable: false,
+                handoff_after_read: None,
                 started: 0,
                 completed: false,
             }),
@@ -136,8 +143,16 @@ impl AgentCommandStore for ScriptedHarness {
         &self,
         id: &AgentCommandId,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
-        let cmd = &self.state.lock().unwrap().command;
-        Ok((&cmd.receipt.envelope.command_id == id).then(|| cmd.clone()))
+        let mut state = self.state.lock().unwrap();
+        if state.read_unavailable {
+            return Err(CommandLedgerError::Unavailable);
+        }
+        let cmd = &state.command;
+        let observed = (&cmd.receipt.envelope.command_id == id).then(|| cmd.clone());
+        if let Some(successor) = state.handoff_after_read.take() {
+            state.command = successor;
+        }
+        Ok(observed)
     }
     async fn get_response_command(
         &self,
@@ -254,11 +269,13 @@ impl AgentCommandWorkerStore for ScriptedHarness {
     }
     async fn reject_command(
         &self,
-        _: &CommandClaim,
-        _: CommandFailureCode,
-        _: String,
+        claim: &CommandClaim,
+        code: CommandFailureCode,
+        now: String,
     ) -> Result<AdmittedAgentCommand, CommandLedgerError> {
-        Err(CommandLedgerError::Unavailable)
+        let mut state = self.state.lock().unwrap();
+        state.command.reject_before_dispatch(claim, code, now)?;
+        Ok(state.command.clone())
     }
 }
 

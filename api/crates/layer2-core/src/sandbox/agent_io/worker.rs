@@ -454,12 +454,16 @@ impl AgentCommandWorker {
         current.require_claim(claim, &now)?;
         match attempt {
             CommandAttempt::Finished => Err(CommandLedgerError::Corrupt),
-            CommandAttempt::RetryAttachment if current.queue_expired(&now) => bounded(
-                self.store
-                    .reject_command(claim, CommandFailureCode::QueueTimeout, now),
-            )
-            .await
-            .map(|_| Duration::ZERO),
+            CommandAttempt::Retry | CommandAttempt::RetryAttachment
+                if current.queue_expired(&now) =>
+            {
+                bounded(
+                    self.store
+                        .reject_command(claim, CommandFailureCode::QueueTimeout, now),
+                )
+                .await
+                .map(|_| Duration::ZERO)
+            }
             CommandAttempt::Retry | CommandAttempt::RetryAttachment => {
                 bounded(self.store.release_command_claim(claim, now.clone())).await?;
                 // Only a confirmed release of an unbound command can yield this
