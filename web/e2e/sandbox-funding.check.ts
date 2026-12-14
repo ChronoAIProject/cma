@@ -4,6 +4,8 @@ import { LocalUsageMetrics } from './usage-metrics.fixture';
 
 const retained = ['read_history', 'download_files', 'delete_sandbox', 'top_up'];
 const spending = ['create_sandbox', 'resume_sandbox', 'new_conversation', 'continue_compute'];
+const checkoutOrigin = 'https://identity.example';
+const checkoutConfigured = process.env.VITE_CMA_NYXID_CHECKOUT_ORIGIN === checkoutOrigin;
 
 async function standingFixture(page: Page, origin: string) {
   const backend = new LocalStartup();
@@ -39,7 +41,7 @@ async function standingFixture(page: Page, origin: string) {
       });
     }
     const now = Date.now();
-    const checkout = new URL('https://identity.example/billing/top-up');
+    const checkout = new URL('/billing/top-up', checkoutOrigin);
     checkout.searchParams.set('return_to', origin + '/usage?billing_return=1');
     return route.fulfill({
       json: {
@@ -97,13 +99,15 @@ for (const width of [390, 1440]) {
         ).toBeVisible();
         await expect(usage.getByText(/exported Deliverables can be downloaded now/)).toBeVisible();
         const checkout = usage.getByRole('link', { name: 'Top up in NyxID' });
-        await expect(checkout).toHaveCount(1);
-        await expect(checkout).toHaveAttribute('href', /^https:\/\/identity\.example\//);
+        await expect(checkout).toHaveCount(checkoutConfigured ? 1 : 0);
+        if (checkoutConfigured) {
+          await expect(checkout).toHaveAttribute('href', /^https:\/\/identity\.example\//);
+          const box = await checkout.boundingBox();
+          expect(box && box.x + box.width).toBeLessThanOrEqual(width);
+        }
         await expect(
           usage.getByRole('status').filter({ hasText: 'Your account is restricted.' }),
         ).toHaveAttribute('aria-live', 'polite');
-        const box = await checkout.boundingBox();
-        expect(box && box.x + box.width).toBeLessThanOrEqual(width);
 
         const recheck = usage.getByRole('button', { name: 'Recheck billing status' });
         await recheck.focus();
@@ -134,7 +138,9 @@ test('LOCAL grace is quiet outside the notice and disabled enforcement has no fu
   await page.goto('/usage');
   const usage = page.getByRole('dialog', { name: 'Your usage' });
   await expect(usage.getByText(/Your Sandbox is still available/)).toBeVisible();
-  await expect(usage.getByRole('link', { name: 'Top up in NyxID' })).toHaveCount(1);
+  await expect(usage.getByRole('link', { name: 'Top up in NyxID' })).toHaveCount(
+    checkoutConfigured ? 1 : 0,
+  );
   fixture.set('disabled');
   await page.reload();
   await expect.poll(() => fixture.reads.length).toBeGreaterThan(1);
