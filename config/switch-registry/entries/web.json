@@ -169,6 +169,27 @@
       "status": "active"
     },
     {
+      "id": "web:VITE_TASK_HOME_PREFILL_ENABLED",
+      "key": "VITE_TASK_HOME_PREFILL_ENABLED",
+      "service": "web",
+      "kind": "bool",
+      "default": {"literal": false},
+      "definition": {"path": "web/src/routing/historyDocument.ts", "symbol": "landing"},
+      "read_sites": [{"path": "web/src/routing/historyDocument.ts", "symbol": "landing"}],
+      "owner_role": "web",
+      "lifecycle": "build",
+      "supported_environments": ["development", "staging", "production"],
+      "restart": "web_rebuild",
+      "allowed_values": [false, true],
+      "dependencies": [],
+      "rollback_class": "restore_input",
+      "issues": [6490],
+      "expiry_policy": "not_supported",
+      "exposure": "safe",
+      "read_contract": {"origin": "vite", "default_sources": ["web"], "boundary": "build"},
+      "status": "active"
+    },
+    {
       "id": "web:VITE_VISITOR_ALLOWANCE_GUIDANCE_ENABLED",
       "key": "VITE_VISITOR_ALLOWANCE_GUIDANCE_ENABLED",
       "service": "web",
