@@ -4,6 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { recordReadActivity } from './fe-auth-reads.diagnostics';
+import { registerQueueRenewalCases } from './fe-auth-reads-queue.cases';
 import {
   agentPath,
   checkIdleReadBudget,
@@ -55,6 +56,8 @@ test('waits for the account response before resuming the settled conversation', 
 }, info) => {
   await checkIdleReadBudget({ page, baseURL }, info, 'held');
 });
+
+registerQueueRenewalCases();
 
 test.describe('layout and false-status regressions', () => {
   test('keeps conversation landmarks fixed when raw history export fails', async ({

@@ -43,6 +43,7 @@ export function useAgentController(
   const runtime = useReadRuntime();
   const [revision, setRevision] = useState(0);
   const [replayRevision, setReplayRevision] = useState(0);
+  const [queueReconnectRevision, setQueueReconnectRevision] = useState(0);
   const [, setRequestRevision] = useState(0);
   const preparationHint = useRef<(() => void) | undefined>(undefined);
   const [pending, setPending] = useState<AgentCommand>();
@@ -272,6 +273,7 @@ export function useAgentController(
             observeApprovalProjection(v2, agentId, controller.signal, stateRef, setState),
             stop,
             (signal) => v2.authorizeReplay(runtime, options.authEpoch ?? 0, signal),
+            () => setQueueReconnectRevision((revision) => revision + 1),
           );
     void replay.catch((error: unknown) => {
       if (controller.signal.aborted || onIdentityChange(error)) return;
@@ -353,9 +355,10 @@ export function useAgentController(
     activeTurn,
     state.status === 'ready' ? queueObservationRevision(state.conversation) : '',
     onIdentityChange,
-    v2?.admittedInputCount,
+    selectedV2?.admittedInputCount,
     conversation?.messages,
     responseTarget,
+    queueReconnectRevision,
   );
   const lifecycle = lifecycleCommands(client, command);
   return {

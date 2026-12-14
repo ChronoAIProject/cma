@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from '@playwright/test';
+import { browserProjects } from './browser-projects';
 
 const baseline = process.env.FE_1C_MEASUREMENT_MODE === 'baseline';
 const port = baseline ? 4392 : 4391;
@@ -7,6 +8,7 @@ const baseURL = `http://127.0.0.1:${port}`;
 export default defineConfig({
   testDir: '.',
   testMatch: 'fe-auth-reads.check.ts',
+  projects: browserProjects(),
   workers: 1,
   retries: 0,
   forbidOnly: true,
@@ -21,11 +23,9 @@ export default defineConfig({
   },
   use: {
     baseURL,
-    browserName: 'chromium',
     headless: true,
     viewport: { width: 1600, height: 1000 },
     trace: 'off',
     screenshot: 'off',
-    launchOptions: { executablePath: process.env.CMA_E2E_BROWSER_PATH },
   },
 });

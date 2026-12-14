@@ -42,7 +42,7 @@ function fixture() {
   return { ...h, journal, session };
 }
 
-it.each(['hint', 'refresh', 'idle'] as const)(
+it.each(['hint', 'refresh', 'remote', 'idle'] as const)(
   'preserves queue discovery across account suspension and reconnect (%s)',
   async (work) => {
     const h = fixture();
@@ -64,7 +64,7 @@ it.each(['hint', 'refresh', 'idle'] as const)(
       const row = () => json(queuedPage('Queued before suspension'));
       const late = deferred<Response>();
       const revision = work === 'hint' ? '1' : '0';
-      h.listQueued.mockImplementation(async () => row());
+      if (work !== 'idle') h.listQueued.mockImplementation(async () => row());
       if (work === 'hint') hook.rerender({ enabled: true, revision });
       if (work === 'refresh') {
         h.listQueued.mockReturnValueOnce(late.promise);
@@ -87,11 +87,15 @@ it.each(['hint', 'refresh', 'idle'] as const)(
       act(() => window.dispatchEvent(new Event('online')));
       hook.rerender({ enabled: true, revision });
       await advance(100);
-      expect(h.listQueued).toHaveBeenCalledTimes(work === 'hint' ? 2 : work === 'refresh' ? 3 : 1);
+      expect(h.listQueued).toHaveBeenCalledTimes(work === 'refresh' ? 3 : 2);
       expect(hook.result.current.items.map(({ input }) => input)).toEqual(
         work === 'idle' ? [] : ['Queued before suspension'],
       );
       expect(h.post).not.toHaveBeenCalled();
+      if (work === 'idle') {
+        await advance(60_000);
+        expect(h.listQueued).toHaveBeenCalledTimes(2);
+      }
     } finally {
       act(() => window.dispatchEvent(new Event('online')));
       hook.unmount();
@@ -99,6 +103,56 @@ it.each(['hint', 'refresh', 'idle'] as const)(
     }
   },
 );
+
+it('lists once per return after a completed send and stops polling an empty queue', async () => {
+  const h = fixture();
+  const hook = renderHook(
+    ({ enabled }) => useQueuedInputs(h.session, enabled, false, 'settled', unchangedIdentity, 1),
+    { initialProps: { enabled: true } },
+  );
+  await advance(0);
+  for (let gap = 1; gap <= 3; gap += 1) {
+    hook.rerender({ enabled: false });
+    await advance(60_000);
+    expect(h.listQueued).toHaveBeenCalledTimes(gap);
+    hook.rerender({ enabled: true });
+    await advance(0);
+    hook.rerender({ enabled: true });
+    await advance(60_000);
+    expect(h.listQueued).toHaveBeenCalledTimes(gap + 1);
+  }
+  expect(h.post).not.toHaveBeenCalled();
+});
+
+it('publishes the authorized list while an unrelated command status is held', async () => {
+  const h = fixture();
+  h.journal.queuedInputs.remember(['cmd_unrelated']);
+  const status = deferred<never>();
+  const readCommand = vi.spyOn(h.session.responses, 'readCommand').mockReturnValue(status.promise);
+  h.listQueued.mockImplementation(async () => json(queuedPage('Discovered before status')));
+  const hook = renderHook(() => useQueuedInputs(h.session, true, false, '', unchangedIdentity));
+  await advance(0);
+  expect(readCommand).toHaveBeenCalledOnce();
+  expect(hook.result.current.items.map(({ input }) => input)).toEqual(['Discovered before status']);
+  expect(h.post).not.toHaveBeenCalled();
+});
+
+it('joins concurrent explicit refreshes and reads again on the next click', async () => {
+  const h = fixture();
+  const hook = renderHook(() => useQueuedInputs(h.session, true, false, '', unchangedIdentity));
+  await advance(0);
+  const held = deferred<Response>();
+  h.listQueued.mockReturnValueOnce(held.promise);
+  act(() => hook.result.current.refresh());
+  await advance(0);
+  act(() => hook.result.current.refresh());
+  await act(async () => held.resolve(json({ ...queuedPage(), data: [] })));
+  await advance(300);
+  expect(h.listQueued).toHaveBeenCalledTimes(2);
+  act(() => hook.result.current.refresh());
+  await advance(0);
+  expect(h.listQueued).toHaveBeenCalledTimes(3);
+});
 
 it.each(['hint', 'focus', 'visibility', 'refresh'])(
   'recovers queue discovery after a compatibility 404 through %s without remounting',

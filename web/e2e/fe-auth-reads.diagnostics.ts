@@ -14,6 +14,8 @@ const expectedFixtureErrors = new Map([
   ['/api/v2/ui/task-experience', 404],
 ]);
 const scenarioErrors = new Map([
+  [accountPath, [503]],
+  [`${agentV2Path}/queued-inputs`, [503]],
   [historyExport, [503]],
   [agentAccess, [403]],
   [sandboxAccess, [401, 403, 503]],
@@ -182,6 +184,13 @@ export function recordReadActivity(page: Page, baseURL: string) {
   });
 
   return {
+    expectQueueCancellation(route: Route) {
+      const request = route.request();
+      const observed = requests.get(request);
+      if (request.method() !== 'GET' || observed?.route !== `${agentV2Path}/queued-inputs`)
+        throw new Error('Unregistered queue cancellation');
+      observed.cancelIn = 'hidden';
+    },
     expectFailure(route: Route, status: number) {
       const request = route.request();
       const observed = requests.get(request);

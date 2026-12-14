@@ -45,6 +45,7 @@ export function useQueuedInputs(
   requestRevision = 0,
   messages?: readonly ConversationMessage[],
   binding?: ConversationState['responseBinding'],
+  reconnectRevision = 0,
 ): QueuedInputsControl {
   const { current: discovery, setRevision: setReviewRevision } = useCommandReviews(
     session,
@@ -62,8 +63,12 @@ export function useQueuedInputs(
     () => session && new QueuedCommandTracker(session, epoch),
     [session, epoch],
   );
+  const lifetime = useMemo(
+    () => (enabled && tracker ? { tracker } : undefined),
+    [tracker, enabled],
+  );
   const [stored, setStored] = useState<{
-    tracker: QueuedCommandTracker;
+    lifetime: NonNullable<typeof lifetime>;
     view: ReturnType<QueuedCommandTracker['snapshot']>;
   }>();
   const [operations, setOperations] = useState<{
@@ -74,23 +79,26 @@ export function useQueuedInputs(
   const actions = useRef(new Map<string, AbortController>());
   const errors = useRef(new Map<string, string>());
   const active = useRef(activeTurn);
-  const scope = useRef({ tracker, enabled, messages });
+  const scope = useRef({ lifetime, messages });
   useLayoutEffect(() => {
     active.current = activeTurn;
-    scope.current = { tracker, enabled, messages };
-  }, [tracker, enabled, activeTurn, messages]);
+    scope.current = { lifetime, messages };
+  }, [lifetime, activeTurn, messages]);
   const readRuntime = useReadRuntime();
-  const schedule = useRef<Pick<ReturnType<typeof watchRecovery>, 'refresh'>>(undefined);
-  const refreshQueue = useCallback(() => {
-    tracker?.refresh();
-    schedule.current?.refresh('mutation');
-  }, [tracker]);
+  const schedule = useRef<(reason: 'user' | 'mutation' | 'event') => void>(undefined);
+  const refreshQueue = useCallback(() => schedule.current?.('mutation'), []);
   const refresh = useCallback(() => {
-    refreshQueue();
+    schedule.current?.('user');
     setReviewRevision((revision) => revision + 1);
-  }, [refreshQueue, setReviewRevision]);
-  const observed = useRef({ session, eventRevision, activeTurn, requestRevision });
-  const current = stored?.tracker === tracker ? stored?.view : undefined;
+  }, [setReviewRevision]);
+  const observed = useRef({
+    lifetime,
+    eventRevision,
+    activeTurn,
+    requestRevision,
+    reconnectRevision,
+  });
+  const current = lifetime && stored?.lifetime === lifetime ? stored.view : undefined;
   const bump = useCallback(
     () =>
       setOperations({
@@ -102,8 +110,9 @@ export function useQueuedInputs(
   );
   const local = operations.tracker === tracker ? operations : undefined;
   const publish = useCallback(() => {
-    if (tracker) setStored({ tracker, view: tracker.snapshot() });
-  }, [tracker]);
+    if (lifetime && scope.current.lifetime === lifetime)
+      setStored({ lifetime, view: lifetime.tracker.snapshot() });
+  }, [lifetime]);
 
   useEffect(() => {
     errors.current.clear();
@@ -116,19 +125,26 @@ export function useQueuedInputs(
   }, [session, enabled, bump]);
 
   useEffect(() => {
-    if (!tracker || !enabled || !session) return;
+    if (!lifetime || !session) return;
+    const { tracker } = lifetime;
+    tracker.refresh();
+    let discoveryPending = true;
+    let awaitingInitialList = true;
     let failures = 0;
     const observer: ReturnType<typeof watchRecovery> = watchRecovery<
-      | {
-          kind: 'view';
-          view: ReturnType<QueuedCommandTracker['snapshot']>;
-          resolved: readonly string[];
-        }
-      | { kind: 'identity-changed'; error: unknown }
+      { lifetime: typeof lifetime } & (
+        | {
+            kind: 'view';
+            view: ReturnType<QueuedCommandTracker['snapshot']>;
+            resolved: readonly string[];
+          }
+        | { kind: 'identity-changed'; error: unknown }
+      )
     >(
       readRuntime,
       {
-        forgetOnDispose: () => scope.current.tracker !== tracker || scope.current.enabled,
+        notBefore: tracker.retryAt || undefined,
+        refetchOnMount: 'always',
         identity: [
           session.owner,
           tracker.epoch,
@@ -145,11 +161,11 @@ export function useQueuedInputs(
         const identityChanged = (error: unknown) => {
           if (!changed && isIdentityChanged(error)) {
             changed = true;
-            deliver({ kind: 'identity-changed', error });
+            deliver({ lifetime, kind: 'identity-changed', error });
           }
           return changed;
         };
-        const current = () => !signal.aborted;
+        const current = () => !signal.aborted && scope.current.lifetime === lifetime;
         try {
           const result = await tracker.observe(
             signal,
@@ -166,17 +182,28 @@ export function useQueuedInputs(
               ) ?? false,
             (responseId) => resolved.push(responseId),
             current,
-            () => observer.captureEvent(),
+            () => {
+              discoveryPending = true;
+              awaitingInitialList = false;
+              return observer.captureEvent();
+            },
+            () => {
+              discoveryPending = false;
+              deliver({ lifetime, kind: 'view', view: tracker.snapshot(), resolved });
+            },
           );
           if (!current() || changed) return;
-          deliver({ kind: 'view', view: tracker.snapshot(), resolved });
+          discoveryPending = false;
+          deliver({ lifetime, kind: 'view', view: tracker.snapshot(), resolved });
           failures = 0;
           return result;
         } catch (error) {
           if (!current() || changed || identityChanged(error)) return;
+          discoveryPending = false;
           const next = rateLimitDelay(error, Math.min(2000 * 2 ** ++failures, 10000), failures);
           deliver({
             kind: 'view',
+            lifetime,
             resolved,
             view: {
               ...tracker.snapshot(),
@@ -187,7 +214,7 @@ export function useQueuedInputs(
         }
       },
       (evidence) => {
-        if (scope.current.tracker !== tracker || !scope.current.enabled) return;
+        if (scope.current.lifetime !== lifetime || evidence.lifetime !== lifetime) return;
         if (evidence.kind === 'identity-changed') {
           setStored(undefined);
           onIdentityChange(evidence.error);
@@ -197,30 +224,35 @@ export function useQueuedInputs(
         let changed = false;
         for (const responseId of resolved) changed = errors.current.delete(responseId) || changed;
         if (changed) bump();
-        setStored({ tracker, view });
+        setStored({ lifetime, view });
       },
     );
-    schedule.current = observer;
-    const pendingDiscovery = tracker.pendingDiscovery;
-    if (pendingDiscovery) observer.refresh(pendingDiscovery);
+    const refresh: NonNullable<typeof schedule.current> = (reason) => {
+      if (reason === 'user' && discoveryPending) return;
+      if (reason !== 'event') tracker.refresh(reason === 'user');
+      if (reason === 'mutation' && awaitingInitialList) return;
+      discoveryPending = true;
+      observer.refresh(reason);
+    };
+    schedule.current = refresh;
     return () => {
       observer.dispose();
-      if (schedule.current === observer) schedule.current = undefined;
+      if (schedule.current === refresh) schedule.current = undefined;
     };
-  }, [tracker, session, enabled, onIdentityChange, bump, readRuntime]);
+  }, [lifetime, session, onIdentityChange, bump, readRuntime]);
 
   useEffect(() => {
     const previous = observed.current;
-    observed.current = { session, eventRevision, activeTurn, requestRevision };
-    if (previous.session !== session) return;
-    if (previous.requestRevision !== requestRevision || previous.activeTurn !== activeTurn) {
-      tracker?.refresh(false);
-      schedule.current?.refresh('mutation');
-    } else if (previous.eventRevision !== eventRevision) {
-      tracker?.hint();
-      schedule.current?.refresh('event');
-    }
-  }, [session, eventRevision, activeTurn, requestRevision, tracker]);
+    observed.current = { lifetime, eventRevision, activeTurn, requestRevision, reconnectRevision };
+    if (!lifetime || previous.lifetime !== lifetime) return;
+    if (
+      previous.requestRevision !== requestRevision ||
+      previous.activeTurn !== activeTurn ||
+      previous.reconnectRevision !== reconnectRevision
+    ) {
+      schedule.current?.('mutation');
+    } else if (previous.eventRevision !== eventRevision) schedule.current?.('event');
+  }, [lifetime, eventRevision, activeTurn, requestRevision, reconnectRevision]);
 
   let intents: readonly QueuedInputIntent[] = [];
   let unappliedEdits: readonly QueuedInputIntent[] = [];

@@ -33,7 +33,6 @@ export class QueuedCommandTracker {
   private discoveryRetryAt = 0;
   private discoveryPollAt = 0;
   private refreshRevision = 0;
-  private discoveryRequest?: { readonly reason: 'event' | 'mutation' };
   private queueRevision?: string;
   private discoveryNext = Infinity;
   private discoveryFailures = 0;
@@ -143,19 +142,14 @@ export class QueuedCommandTracker {
     };
   }
 
-  refresh(allowCompatibilityRetry = true) {
-    this.discoveryRequest = { reason: 'mutation' };
+  refresh(allowCompatibilityRetry = false) {
     this.refreshRevision += 1;
     this.discoveryPollAt = 0;
     if (allowCompatibilityRetry && this.discoveryFailures === 0) this.discoveryRetryAt = 0;
   }
 
-  hint() {
-    this.discoveryRequest = { reason: this.discoveryRequest?.reason ?? 'event' };
-  }
-
-  get pendingDiscovery() {
-    return this.discoveryRequest?.reason;
+  get retryAt() {
+    return Math.max(this.discoveryRetryAt, this.throttleUntil);
   }
 
   beginMutation(item: QueuedInputRow) {
@@ -196,6 +190,7 @@ export class QueuedCommandTracker {
     resolved?: (responseId: string) => void,
     isCurrent = () => !signal.aborted,
     captureEvent?: () => () => void,
+    publishDiscovery?: () => void,
   ) {
     if (Date.now() < this.throttleUntil)
       return { next: Math.max(2000, this.throttleUntil - Date.now()), cooldown: 2000 };
@@ -220,7 +215,6 @@ export class QueuedCommandTracker {
     if (Date.now() >= discoveryAfter) {
       const generation = this.generation;
       const refreshRevision = this.refreshRevision;
-      const discoveryRequest = this.discoveryRequest;
       try {
         const acknowledge = captureEvent?.();
         const page = await this.session.responses.listQueuedInputs(this.session.journal.agentId, {
@@ -229,7 +223,8 @@ export class QueuedCommandTracker {
         await this.session.authorize(signal);
         discoveryProof = createIdentityHandoff();
         signal.throwIfAborted();
-        if (generation === this.generation) {
+        if (!isCurrent()) return;
+        if (generation === this.generation && refreshRevision === this.refreshRevision) {
           // Validate all identities before changing any queue membership.
           for (const item of page.data)
             this.validate(this.retain(item.response.receipt.command_id), item.response);
@@ -262,8 +257,8 @@ export class QueuedCommandTracker {
           this.discoveryFailures = 0;
           this.discoveryRetryAt = 0;
           this.discoveryRetry = 2000;
-          if (this.discoveryRequest === discoveryRequest) this.discoveryRequest = undefined;
           acknowledge?.();
+          publishDiscovery?.();
         }
         const revision = JSON.stringify(
           page.data.map(({ response, command_revision, editable }) => [

@@ -163,6 +163,15 @@ export async function layoutResult(page: Page) {
 const idleWindowMs = 600_000;
 const hiddenWindowMs = 65_000;
 const conversationStream = `${agentV2Path}/events`;
+const queuePath = `${agentV2Path}/queued-inputs`;
+
+export function queueBudgetCounts(
+  activity: ReturnType<ReturnType<typeof recordReadActivity>['between']>,
+) {
+  return [accountPath, queuePath, conversationStream].map(
+    (endpoint) => activity.totalByEndpoint[endpoint] ?? 0,
+  );
+}
 
 export function heldResponse() {
   let release!: () => void;
@@ -194,7 +203,8 @@ export async function checkIdleReadBudget(
   }
   const { fixture, close, activity } = await routeSettledConversation(page, baseURL!);
   const foregroundAccount = heldResponse();
-  const holdAccount = mode === 'candidate' && foreground === 'held';
+  const renewalStarted = heldResponse();
+  const holdAccount = foreground === 'held';
   const visibility: { at: number; state: string }[] = [];
   const sampleVisibility = async () =>
     visibility.push({
@@ -225,6 +235,7 @@ export async function checkIdleReadBudget(
     const hidden = activity.between(hiddenStart, hiddenStart + hiddenWindowMs);
     if (holdAccount) {
       await page.route(`**${accountPath}`, async (route) => {
+        renewalStarted.release();
         await foregroundAccount.ready;
         await route.fallback();
       });
@@ -235,11 +246,14 @@ export async function checkIdleReadBudget(
     await sampleVisibility();
     expect(visibility.at(-1)?.state).toBe('visible');
     if (holdAccount) {
-      await expect
-        .poll(() => activity.between(returnedAt, performance.now()).totalByEndpoint[accountPath])
-        .toBe(1);
+      await renewalStarted.ready;
       await wait(250);
-      expect(fixture.streams.size).toBe(0);
+      if (mode === 'candidate') {
+        expect(queueBudgetCounts(activity.between(returnedAt, performance.now()))).toEqual([
+          1, 0, 0,
+        ]);
+        expect(fixture.streams.size).toBe(0);
+      }
       foregroundAccount.release();
     }
     await expect.poll(() => fixture.streams.size).toBe(1);
@@ -279,15 +293,14 @@ export async function checkIdleReadBudget(
       }
       expect(hidden.starts).toBe(0);
       expect(hiddenStreamCount).toBe(0);
-      expect(returnActivity.totalByEndpoint[accountPath]).toBe(1);
-      expect(returnActivity.totalByEndpoint[conversationStream]).toBe(1);
+      expect(queueBudgetCounts(returnActivity)).toEqual([3, 1, 1]);
       const resumed = fixture.reads
         .filter((path) => path.startsWith('/api/v2/agents/agt_contract/events?'))
         .at(-1);
       expect(new URLSearchParams(resumed?.split('?')[1]).get('after_cursor')).toBe(
         fixture.items.at(-1)?.cursor,
       );
-      for (const endpoint of ['events/head', 'events/snapshot', 'command-reviews', 'queued-inputs'])
+      for (const endpoint of ['events/head', 'events/snapshot', 'command-reviews'])
         expect(returnActivity.totalByEndpoint[`${agentV2Path}/${endpoint}`]).toBeUndefined();
     }
   } catch (error) {

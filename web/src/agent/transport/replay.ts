@@ -49,12 +49,14 @@ export async function followV2Agent(
   onExternalApprovalProjection?: (projection: ExternalApprovalProjection) => void,
   stop?: StopReplayWake,
   authorize = (signal: AbortSignal) => v2.authorize(signal),
+  onReconnect?: () => void,
 ): Promise<void> {
   let cursor = afterCursor;
   let retry = 250;
   let failures = 0;
   let ordinaryAt: number | undefined;
   let generation = 0;
+  let connected = false;
   let notice: ReturnType<typeof setTimeout> | undefined;
   let attempt: AbortController | undefined;
   const releaseFocus = subscribeToPageFocus(() => {
@@ -81,7 +83,12 @@ export async function followV2Agent(
         generation += 1;
         await v2.events.events(v2.journal.agentId, {
           externalApprovals: true,
-          onExternalApprovalProjection,
+          onExternalApprovalProjection(projection) {
+            observing.throwIfAborted();
+            onExternalApprovalProjection?.(projection);
+            if (connected) onReconnect?.();
+            connected = true;
+          },
           afterCursor: cursor,
           messageBindings: true,
           toolOutput: true,
