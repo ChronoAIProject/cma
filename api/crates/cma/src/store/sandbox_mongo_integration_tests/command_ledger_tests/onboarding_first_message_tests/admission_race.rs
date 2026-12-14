@@ -201,6 +201,7 @@ async fn onboarding_setup_fence_race_admits_one_public_append() {
         Order::ConfirmedBeforeRefresh,
         Order::ConfirmedDuringProof,
         Order::UserWins,
+        Order::TaskWins,
         Order::LostCommitReply,
     ] {
         Box::pin(admission_case(order)).await;
@@ -211,7 +212,6 @@ async fn onboarding_setup_fence_race_admits_one_public_append() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn onboarding_setup_fence_race_preserves_refusals() {
     for order in [
-        Order::TaskWins,
         Order::Stop,
         Order::Pinned,
         Order::UnknownAbort,
@@ -308,14 +308,15 @@ async fn admission_case(order: Order) {
     }
     if matches!(
         order,
-        Order::TaskWins
-            | Order::Stop
+        Order::Stop
             | Order::UnknownAbort
             | Order::SecondAbort
             | Order::ProofUnavailable
             | Order::ProofCorrupt
     ) {
         let status = first.status();
+        // A successful Append is a live event stream with no bounded JSON body.
+        assert!(!status.is_success(), "{order:?} unexpectedly admitted");
         let problem: serde_json::Value =
             serde_json::from_slice(&to_bytes(first.into_body(), 4096).await.unwrap()).unwrap();
         let reserve_count = race.reserves.load(Ordering::SeqCst);
@@ -352,7 +353,8 @@ async fn admission_case(order: Order) {
                 assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
                 assert_eq!(problem["error"]["code"], "agent_command_admission_aborted");
             }
-            _ => assert!(!status.is_success(), "{order:?}"),
+            Order::Stop => {}
+            _ => unreachable!(),
         }
         f.close().await;
         return;

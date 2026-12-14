@@ -61,6 +61,8 @@ impl Saturated {
             .await
             .unwrap()
             .with_global_sandbox_limit(HOME_LIMIT);
+        store.install_sandbox_admission_routing_fixture().unwrap();
+        peer.install_sandbox_admission_routing_fixture().unwrap();
         assert_eq!(store.sandboxes.count_documents(doc! {}).await.unwrap(), 1);
         let first = admission(0, "capacity-owner-a");
         let second = admission(1, "capacity-owner-b");

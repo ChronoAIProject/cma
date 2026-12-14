@@ -16,7 +16,9 @@ async fn targeted_inspection_proves_stale_absence_and_recovers_existing_receipts
             if event.command.get_bool("startTransaction").unwrap_or(false) {
                 observed.store(0, Ordering::Relaxed);
             }
-            if event.command.get_str("find").ok() == Some(AGENTS) {
+            if matches!(event.command_name.as_str(), "find" | "aggregate")
+                && event.command.get_str(&event.command_name).ok() == Some(AGENTS)
+            {
                 observed.fetch_add(1, Ordering::Relaxed);
             }
         }
