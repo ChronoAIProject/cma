@@ -627,6 +627,79 @@ async fn monitored_fixture() -> (MongoAgentOwnership, Commands) {
     )
 }
 
+#[tokio::test]
+#[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
+async fn captured_effects_share_one_member_fence_and_match_every_exact_owner() {
+    let (store, commands) = monitored_fixture().await;
+    let tokens = owners(&store).await;
+    let mut expected = snapshots(&store, &tokens).await;
+    for row in std::iter::once(&mut expected.0).chain(&mut expected.1) {
+        row.insert(
+            "effect_revision",
+            row.get_i64("effect_revision").unwrap_or(0) + 1,
+        );
+    }
+    let mut session = store.client.start_session().await.unwrap();
+    start_transaction(&mut session).await.unwrap();
+    commands.lock().unwrap().clear();
+    let mut reversed = tokens.to_vec();
+    reversed.reverse();
+    assert!(
+        super::super::effects::fence_captured_tokens(&store, reversed, &mut session)
+            .await
+            .is_ok()
+    );
+    let trace = std::mem::take(&mut *commands.lock().unwrap());
+    assert_eq!(
+        trace,
+        [
+            ("find".into(), MEMBERS.into(), false),
+            ("update".into(), MEMBERS.into(), false),
+            ("update".into(), OWNERS.into(), true),
+        ]
+    );
+    assert!(matches!(
+        commit_transaction(&mut session).await,
+        CommitOutcome::Committed
+    ));
+    assert_eq!(snapshots(&store, &tokens).await, expected);
+    store.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
+async fn partial_capture_and_later_drain_rollback_the_entire_effect() {
+    use super::super::effects::{fence_captured_tokens, CapturedFenceError};
+    let store = fixture().await;
+    let tokens = owners(&store).await;
+    let mut session = store.client.start_session().await.unwrap();
+    for scenario in ["stale", "duplicate", "drain"] {
+        let mut captured = tokens.to_vec();
+        match scenario {
+            "stale" => captured[1].epoch += 1,
+            "duplicate" => captured[1] = tokens[0].clone(),
+            _ => {
+                store.heartbeat(INSTANCE, true).await.unwrap();
+            }
+        }
+        let before = snapshots(&store, &tokens).await;
+        start_transaction(&mut session).await.unwrap();
+        let result = fence_captured_tokens(&store, captured, &mut session).await;
+        assert!(
+            matches!(
+                result,
+                Err(CapturedFenceError::Fence(FenceError::Domain(
+                    SandboxStoreError::Conflict
+                )))
+            ),
+            "{scenario}"
+        );
+        session.abort_transaction().await.unwrap();
+        assert_eq!(snapshots(&store, &tokens).await, before, "{scenario}");
+    }
+    store.database.drop().await.unwrap();
+}
+
 fn assert_owner_commands(commands: &Commands, size: usize, policy: &str, writes: bool) {
     let trace = std::mem::take(&mut *commands.lock().unwrap());
     let owner_commands: Vec<_> = trace

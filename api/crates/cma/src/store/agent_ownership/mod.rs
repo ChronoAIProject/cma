@@ -118,20 +118,25 @@ impl MongoAgentOwnership {
         token: &OwnershipToken,
         session: &mut ClientSession,
     ) -> Result<(), FenceError> {
-        self.fence_transaction_observed(token, session)
+        self.fence_transaction_observed(std::slice::from_ref(token), session)
             .await
             .map_err(ObservedFenceError::into_fence_error)
     }
 
     pub(super) async fn fence_transaction_observed(
         &self,
-        token: &OwnershipToken,
+        tokens: &[OwnershipToken],
         session: &mut ClientSession,
     ) -> Result<(), ObservedFenceError> {
+        let token = tokens
+            .first()
+            .ok_or(ObservedFenceError::Fence(FenceError::Domain(
+                SandboxStoreError::Conflict,
+            )))?;
         self.open_with_read(&token.instance_id, session)
             .await
             .map_err(ObservedFenceError::Read)?;
-        self.fence_transaction_writes(token, session)
+        self.fence_transaction_writes(token, tokens, session)
             .await
             .map_err(ObservedFenceError::Fence)
     }
@@ -139,6 +144,7 @@ impl MongoAgentOwnership {
     async fn fence_transaction_writes(
         &self,
         token: &OwnershipToken,
+        tokens: &[OwnershipToken],
         session: &mut ClientSession,
     ) -> Result<(), FenceError> {
         let write_error = |phase, error: mongodb::error::Error| {
@@ -189,17 +195,24 @@ impl MongoAgentOwnership {
             InterruptBindReject::ManagerMember.record();
             return Err(FenceError::Domain(SandboxStoreError::Conflict));
         }
-        let matched = self
-            .owners
-            .update_one(
-                token_filter(token).map_err(|_| FenceError::Domain(SandboxStoreError::Conflict))?,
-                doc! {"$inc": {"effect_revision": 1_i64}},
-            )
-            .session(&mut *session)
-            .await
-            .map_err(|error| write_error("agent_owner", error))?
-            .matched_count;
-        if matched == 1 {
+        let update = doc! {"$inc": {"effect_revision": 1_i64}};
+        let invalid = |_| FenceError::Domain(SandboxStoreError::Conflict);
+        let result = if tokens.len() == 1 {
+            self.owners
+                .update_one(token_filter(token).map_err(invalid)?, update)
+                .session(&mut *session)
+                .await
+        } else {
+            self.owners
+                .update_many(
+                    renewal_batch::owner_filter(tokens).map_err(invalid)?,
+                    update,
+                )
+                .session(&mut *session)
+                .await
+        }
+        .map_err(|error| write_error("agent_owner", error))?;
+        if result.matched_count == tokens.len() as u64 {
             Ok(())
         } else {
             InterruptBindReject::AgentOwner.record();

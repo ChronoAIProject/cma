@@ -76,6 +76,10 @@ impl<'a> RenewalSet<'a> {
     }
 }
 
+pub(super) fn owner_filter(tokens: &[OwnershipToken]) -> Result<Document, OwnershipError> {
+    Ok(RenewalSet::new(tokens)?.owners)
+}
+
 enum Attempt {
     Updated(Vec<OwnershipLease>),
     PartialMatch,

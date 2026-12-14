@@ -12,7 +12,7 @@ pub(in crate::store) enum CapturedFenceError {
     Fence(FenceError),
 }
 
-async fn fence_captured_tokens(
+pub(super) async fn fence_captured_tokens(
     ownership: &MongoAgentOwnership,
     mut tokens: Vec<OwnershipToken>,
     session: &mut ClientSession,
@@ -39,10 +39,13 @@ async fn fence_captured_tokens(
     if !missing.is_empty() {
         return Err(CapturedFenceError::NeedMembers(missing));
     }
-    for token in &tokens {
+    // One member fence per captured group. The owner update still matches every
+    // exact epoch, and a partial match aborts the entire caller transaction.
+    for group in tokens.chunk_by(|a, b| a.instance_id == b.instance_id) {
         ownership
-            .fence_transaction_typed(token, session)
+            .fence_transaction_observed(group, session)
             .await
+            .map_err(ObservedFenceError::into_fence_error)
             .map_err(CapturedFenceError::Fence)?;
     }
     Ok(())
@@ -261,7 +264,9 @@ impl MongoSandboxStore {
             .ok_or(ObservedFenceError::Fence(FenceError::Domain(
                 SandboxStoreError::Conflict,
             )))?;
-        store.fence_transaction_observed(&token, session).await
+        store
+            .fence_transaction_observed(std::slice::from_ref(&token), session)
+            .await
     }
 
     /// Revalidate the task's captured owner epoch inside a snapshot transaction
