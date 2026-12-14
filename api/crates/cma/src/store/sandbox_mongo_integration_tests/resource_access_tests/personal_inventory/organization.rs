@@ -198,17 +198,7 @@ impl Wave {
 
 async fn organization_readers(distinct: bool, observe: bool) -> Wave {
     use tracing::instrument::WithSubscriber;
-    use tracing_subscriber::prelude::*;
-    let deadlines = tracing::Dispatch::new(
-        tracing_subscriber::registry().with(
-            tracing_subscriber::fmt::layer()
-                .without_time()
-                .with_ansi(false)
-                .with_filter(tracing_subscriber::filter::filter_fn(|m| {
-                    m.target() == "cma.agent_inventory.timeout"
-                })),
-        ),
-    );
+    let deadlines = profile::dispatch(None);
     let f = owned_with_command_observer(201, distinct, observe).await;
     for reader in 2..101 {
         f.identity.add_reader(reader).await;

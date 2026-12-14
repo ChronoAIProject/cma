@@ -55,14 +55,36 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for Profile {
 }
 impl Profile {
     pub fn dispatch(&self) -> tracing::Dispatch {
-        tracing::Dispatch::new(
-            tracing_subscriber::registry().with(self.clone().with_filter(
-                tracing_subscriber::filter::filter_fn(|m| m.target() == "cma.agent_inventory"),
-            )),
-        )
+        dispatch(Some(self.clone()))
     }
     pub fn take(&self) -> Phases {
         std::mem::take(&mut *self.0.lock().unwrap())
+    }
+}
+pub(super) fn dispatch(phases: Option<Profile>) -> tracing::Dispatch {
+    let deadlines = tracing_subscriber::fmt::layer()
+        .without_time()
+        .with_ansi(false)
+        .with_filter(tracing_subscriber::filter::filter_fn(|m| {
+            m.target() == "cma.agent_inventory.timeout"
+        }));
+    let phases = phases.map(|p| {
+        p.with_filter(tracing_subscriber::filter::filter_fn(|m| {
+            m.target() == "cma.agent_inventory"
+        }))
+    });
+    tracing::Dispatch::new(tracing_subscriber::registry().with(deadlines).with(phases))
+}
+#[test]
+fn phase_sampling_preserves_deadline_events() {
+    for sampled in [false, true] {
+        let profile = Profile::default();
+        let dispatch = dispatch(sampled.then(|| profile.clone()));
+        tracing::dispatcher::with_default(&dispatch, || {
+            assert!(tracing::enabled!(target: "cma.agent_inventory.timeout", tracing::Level::WARN));
+            let _span = tracing::debug_span!(target: "cma.agent_inventory", "serialize").entered();
+        });
+        assert_eq!(profile.take().contains_key("serialize"), sampled);
     }
 }
 pub(super) fn report(requests: &[Phases]) {
