@@ -199,13 +199,12 @@ async fn organization_readers(distinct: bool, observe: bool) -> (meter::Stats, u
     let mut readers = tokio::task::JoinSet::new();
     for reader in 1..101 {
         let (app, barrier, expected) = (app.clone(), barrier.clone(), expected.clone());
+        let counts = counts.clone();
         readers.spawn(async move {
             barrier.wait().await;
             let start = Instant::now();
-            assert_eq!(
-                public::request_cookie(&app, PATH, &identity::cookie(reader)).await,
-                expected
-            );
+            let result = public::request_cookie(&app, PATH, &identity::cookie(reader)).await;
+            counts.check_page(&result, &expected);
             start.elapsed().as_micros()
         });
     }
@@ -214,15 +213,15 @@ async fn organization_readers(distinct: bool, observe: bool) -> (meter::Stats, u
     while let Some(result) = readers.join_next().await {
         times.push(result.unwrap());
     }
-    counts.assert_overlap();
     times.sort_unstable();
     let stats = f.meter.take();
+    f.close().await;
+    counts.assert_complete(&times);
     assert!(stats.checkouts <= 2000, "{stats:?}");
     assert_eq!(stats.checkout_failed, 0);
     assert_eq!(stats.failed, 0);
     if observe {
         assert_eq!(stats.count(), stats.checkouts);
     }
-    f.close().await;
     (stats, times[94], times[98])
 }

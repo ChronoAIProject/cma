@@ -8,6 +8,7 @@ use std::time::Instant;
 pub(super) struct Readers {
     active: AtomicUsize,
     peak: AtomicUsize,
+    failures: std::sync::Mutex<std::collections::BTreeMap<(u16, String), usize>>,
 }
 
 impl Readers {
@@ -29,15 +30,73 @@ impl Readers {
         (app, readers)
     }
 
-    pub(super) fn assert_overlap(&self) {
+    // A task panic drops the JoinSet and cancels the rest of the wave.
+    pub(super) fn check_page(
+        &self,
+        actual: &(StatusCode, serde_json::Value),
+        expected: &(StatusCode, serde_json::Value),
+    ) {
+        if actual != expected {
+            let code = actual
+                .1
+                .get("code")
+                .and_then(|v| v.as_str())
+                .unwrap_or("page_mismatch");
+            let mut failures = self.failures.lock().unwrap();
+            *failures
+                .entry((actual.0.as_u16(), code.to_owned()))
+                .or_default() += 1;
+        }
+    }
+
+    pub(super) fn assert_complete(&self, times: &[u128]) {
+        assert_eq!(times.len(), 100);
         let peak = self.peak.load(Ordering::SeqCst);
-        println!("AGENT_LIST_OVERLAP peak={peak}");
+        let failures = self.failures.lock().unwrap();
+        println!(
+            "AGENT_LIST_OVERLAP peak={peak} completed={} failures={failures:?}",
+            times.len()
+        );
+        assert!(
+            failures.is_empty(),
+            "failed pages: {failures:?}, p95_us={} p99_us={}",
+            times[94],
+            times[98]
+        );
         assert_eq!(
             peak, 100,
             "all 100 requests must overlap at the HTTP router"
         );
         assert_eq!(self.active.load(Ordering::SeqCst), 0);
     }
+}
+
+#[test]
+#[should_panic(expected = "failed pages:")]
+fn all_reader_errors_are_counted_before_rejecting_a_wave() {
+    let counts = Readers::default();
+    let expected = (StatusCode::OK, serde_json::json!({"items":[]}));
+    let unavailable = (
+        StatusCode::SERVICE_UNAVAILABLE,
+        serde_json::json!({"code":"resource_access_unavailable"}),
+    );
+    for _ in 0..88 {
+        counts.check_page(&expected, &expected);
+    }
+    for _ in 0..11 {
+        counts.check_page(&unavailable, &expected);
+    }
+    counts.check_page(
+        &(StatusCode::OK, serde_json::json!({"items":[1]})),
+        &expected,
+    );
+    let failures = counts.failures.lock().unwrap();
+    assert_eq!(failures.len(), 2);
+    assert_eq!(failures[&(503, "resource_access_unavailable".into())], 11);
+    assert_eq!(failures[&(200, "page_mismatch".into())], 1);
+    drop(failures);
+    counts.peak.store(100, Ordering::SeqCst);
+    counts.assert_complete(&[1; 100]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -89,6 +148,7 @@ async fn readers(path: &'static str, provenance: bool, profiling: bool) {
         let mut readers = tokio::task::JoinSet::new();
         for (cookie, expected) in expected_pages {
             let (app, barrier) = (app.clone(), barrier.clone());
+            let counts = counts.clone();
             readers.spawn(async move {
                 barrier.wait().await;
                 let start = Instant::now();
@@ -100,16 +160,7 @@ async fn readers(path: &'static str, provenance: bool, profiling: bool) {
                 } else {
                     work.await
                 };
-                assert_eq!(
-                    result.0,
-                    expected.0,
-                    "{}",
-                    result.1.get("code").unwrap_or(&serde_json::Value::Null)
-                );
-                assert!(
-                    result.1 == expected.1,
-                    "concurrent page differs from its owner's reference"
-                );
+                counts.check_page(&result, &expected);
                 (start.elapsed().as_micros(), phases.take())
             });
         }
@@ -121,7 +172,6 @@ async fn readers(path: &'static str, provenance: bool, profiling: bool) {
             times.push(time);
             phases.push(phase);
         }
-        counts.assert_overlap();
         times.sort_unstable();
         let mut stats = f.meter.take();
         if profiling {
@@ -151,11 +201,12 @@ async fn readers(path: &'static str, provenance: bool, profiling: bool) {
             expected_commands.remove("agents/find");
             expected_commands.insert("agents/aggregate".into(), 300);
         }
+        f.close().await;
+        counts.assert_complete(&times);
         assert_eq!(stats.commands, expected_commands);
         assert_eq!(stats.failed, 0);
         assert_eq!(stats.count(), stats.checkouts);
         percentiles.push((distinct, times[94], times[98]));
-        f.close().await;
     }
     assert!(
         percentiles.iter().all(|(_, p95, _)| *p95 <= 500_000),
