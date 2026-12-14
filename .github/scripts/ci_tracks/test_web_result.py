@@ -1,6 +1,7 @@
-"""The Web result job fails unless each named Web job succeeded."""
+"""Stage-1 required Web and qualification contracts exercised at their entrypoints."""
 
 from contextlib import redirect_stdout
+from copy import deepcopy
 from io import StringIO
 import json
 import os
@@ -9,170 +10,315 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from gate import evaluate
+from test_gates import needs as gate_needs
+import web_qualification
 import web_result
-from web_unit_reports import CRITICAL_SOURCES, METRICS, REPORT_JOBS
+from web_job_evidence import successful_attempts
+from web_unit_reports import CRITICAL_SOURCES, LIVE_COMPAT_CASE, METRICS, REPORT_JOBS, WORK_STEPS
+
+REVISION = "a" * 40
+RUN_ID = 123
+QUALIFICATION_LEGACY = {name: ["Run the full suite"] for name in web_qualification.LEGACY_JOBS}
+QUALIFICATION_STEPS = {**web_qualification.MATRIX_STEPS, **QUALIFICATION_LEGACY}
 
 
-def needs(**overrides):
-    value = {name: {"result": "success", "outputs": {}} for name in web_result.JOBS}
-    for name, result in overrides.items():
-        name = name.replace("_", "-")
-        if result is None:
-            value.pop(name)
-        else:
-            value[name] = {"result": result, "outputs": {}}
-    return value
+def needs(jobs):
+    return {name: {"result": "success", "outputs": {}} for name in jobs}
+
+
+def execution(name, steps, attempt=1, conclusion="success"):
+    return {
+        "name": f"Web call / {name}", "run_id": RUN_ID, "run_attempt": attempt,
+        "status": "completed", "conclusion": conclusion,
+        "steps": [{"name": step, "conclusion": "success"} for step in steps],
+    }
 
 
 class WebResultTests(unittest.TestCase):
-    def test_all_job_successes_pass(self):
-        self.assertIsNone(web_result.check(needs()))
-
-    def test_skipped_cancelled_or_failed_children_fail(self):
-        for result in ("skipped", "cancelled", "failure", "", "SUCCESS"):
-            with self.subTest(result=result):
-                self.assertIn("web-conversation", web_result.check(needs(web_conversation=result)))
-                self.assertIn("web-screenshots", web_result.check(needs(web_screenshots=result)))
-                self.assertIn("web-units", web_result.check(needs(web_units=result)))
-                self.assertIn("web-critical-coverage", web_result.check(needs(web_critical_coverage=result)))
-
-    def test_absent_extra_or_malformed_needs_fail(self):
-        self.assertIsNotNone(web_result.check(needs(web_design=None)))
-        self.assertIsNotNone(web_result.check(needs(web_units=None)))
-        self.assertIsNotNone(web_result.check(needs(web_critical_coverage=None)))
-        self.assertIsNotNone(web_result.check(needs(web_screenshots=None)))
-        self.assertIsNotNone(web_result.check(dict(needs(), extra={"result": "success"})))
-        for value in (None, [], "success", {"web": "success"}):
-            with self.subTest(value=value):
-                self.assertIsNotNone(web_result.check(value))
-
-    def test_entrypoint_exit_codes_and_diagnostics(self):
-        cases = (
-            ("success", json.dumps(needs()), 0, "PASS web result: all 8 Web jobs succeeded"),
-            ("missing job", json.dumps(needs(web=None)), 1, "Web result must need exactly"),
-            ("invalid JSON", "not json", 1, "Web result must need exactly"),
-            ("failed job", json.dumps(needs(web="failure")), 1, "Web jobs did not succeed: web"),
-        )
-        for case, payload, exit_code, message in cases:
-            with self.subTest(case=case):
-                output = StringIO()
-                with (patch.dict(os.environ, {"NEEDS": payload, "RUNNER_TEMP": "/reports",
-                                              "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "1",
-                                              "GITHUB_SHA": "revision"}),
-                      patch.object(web_result, "read_json"), patch.object(web_result, "report_attempts"),
-                      patch.object(web_result, "require_reports", return_value=4), redirect_stdout(output)):
-                    self.assertEqual(web_result.main(), exit_code)
-                diagnostic = output.getvalue()
-                self.assertIn(message, diagnostic)
-                self.assertEqual(
-                    diagnostic.startswith("::error title=Web track incomplete::"),
-                    exit_code == 1,
-                )
-
-
-class WebReportTests(unittest.TestCase):
     def setUp(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.temp = Path(directory.name)
         self.folder = self.temp / "web-unit-reports"
         self.folder.mkdir()
-        self.jobs = [self.job(name) for name in REPORT_JOBS]
-        self.root = self.folder / "workspace" / "web"
+        self.root = self.temp / "checkout" / "web"
+        self.required = needs(web_result.JOBS)
+        self.jobs = [execution(name, steps) for name, steps in WORK_STEPS.items()]
+        self.jobs.append(execution("Web lint and types", ("Lint", "Type check")))
         self.files = [self.root / f"file{i}.test.ts" for i in range(1, 5)]
-        self.coverage_folder = self.receipt("coverage", self.files[0])
-        self.write(self.coverage_folder / "discovery.json", [{"file": str(file)} for file in self.files])
-        self.coverage_directory = self.coverage_folder / "coverage"
-        self.coverage_directory.mkdir()
-        self.summary = {str(self.root / path): {} for path in CRITICAL_SOURCES}
-        self.write(self.coverage_directory / "coverage-final.json", self.summary)
-        self.summary["total"] = {metric: {"total": 100, "covered": 80} for metric in METRICS}
-        self.write(self.coverage_directory / "coverage-summary.json", self.summary)
+        self.coverage = self.write_receipt("coverage", self.files[0])
+        self.write(self.coverage / "coverage-selection.json", [self.files[0].name])
+        self.discovery = self.coverage / "discovery.json"
+        self.write_discovery(self.files)
+        self.coverage_dir = self.coverage / "coverage"
+        self.coverage_dir.mkdir()
+        sources = {str(self.root / path): {} for path in CRITICAL_SOURCES}
+        self.write(self.coverage_dir / "coverage-final.json", sources)
+        self.metrics = {metric: {"total": 100, "covered": 80} for metric in METRICS}
+        self.summary = {**sources, "total": self.metrics}
+        self.write(self.coverage_dir / "coverage-summary.json", self.summary)
         for number, file in enumerate(self.files, 1):
-            self.receipt(f"shard-{number}", file)
+            self.write_receipt(f"shard-{number}", file)
 
     def write(self, path, value):
         path.write_text(json.dumps(value), encoding="utf-8")
 
-    def job(self, name, attempt=1, conclusion="success"):
-        return {"name": f"Web checks / {name}", "run_id": 123, "run_attempt": attempt,
-                "status": "completed", "conclusion": conclusion}
+    def write_discovery(self, files):
+        self.write(self.discovery, [{"file": str(file)} for file in files])
 
-    def receipt(self, name, file, attempt=1):
-        folder = self.folder / f"web-unit-report-{attempt}-{name}"
+    def receipt(self, name, attempt=1):
+        return self.folder / f"web-unit-report-{attempt}-{name}"
+
+    def write_receipt(self, name, file, *, attempt=1, revision=REVISION, extra_case=None):
+        folder = self.receipt(name, attempt)
         folder.mkdir(exist_ok=True)
-        self.write(folder / "environment.json", {"root": str(self.root), "revision": "revision"})
+        self.write(folder / "environment.json", {
+            "root": str(self.root), "revision": revision, "responseCompatEnabled": False,
+        })
+        cases = [{"fullName": "works", "status": "passed"}]
+        if extra_case is not None:
+            cases.append(extra_case)
         self.write(folder / "tests.json", {
-            "success": True, "numFailedTests": 0, "numTotalTests": 1, "numPassedTests": 1,
-            "testResults": [{"name": str(file), "status": "passed",
-                             "assertionResults": [{"fullName": "works", "status": "passed"}]}],
+            "success": True, "numFailedTests": 0, "numTotalTests": len(cases), "numPassedTests": 1,
+            "numPendingTests": int(extra_case is not None and extra_case["status"] == "skipped"),
+            "numTodoTests": 0,
+            "testResults": [{"name": str(file), "status": "passed", "assertionResults": cases}],
         })
         return folder
 
-    def check(self, attempt=1):
-        attempts = web_result.report_attempts([{"jobs": self.jobs}], 123, attempt)
-        return web_result.require_reports(self.folder, attempts, "revision")
-
-    def test_disjoint_discovery_and_coverage_pass(self):
-        self.assertEqual(self.check(), 4)
-
-    def test_missing_shard_fails_even_when_matrix_reports_success(self):
-        (self.folder / "web-unit-report-1-shard-4" / "tests.json").unlink()
+    def run_result(self, *, attempt=1, jobs=None, required=None):
+        self.write(self.temp / "web-unit-jobs.json", [{"jobs": self.jobs if jobs is None else jobs}])
+        payload = json.dumps(self.required if required is None else required)
         output = StringIO()
-        self.write(self.temp / "web-unit-jobs.json", [{"jobs": self.jobs}])
-        with (patch.dict(os.environ, {"NEEDS": json.dumps(needs()), "RUNNER_TEMP": str(self.temp),
-                                      "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "1",
-                                      "GITHUB_SHA": "revision"}),
-              redirect_stdout(output)):
-            self.assertEqual(web_result.main(), 1)
-        self.assertIn("Web reports incomplete", output.getvalue())
+        with (patch.dict(os.environ, {"NEEDS": payload, "RUNNER_TEMP": str(self.temp),
+                                      "GITHUB_RUN_ID": str(RUN_ID), "GITHUB_RUN_ATTEMPT": str(attempt),
+                                      "GITHUB_SHA": REVISION}), redirect_stdout(output)):
+            status = web_result.main()
+        return status, output.getvalue()
 
-    def test_browser_only_rerun_retains_successful_unit_reports(self):
-        self.jobs.append(self.job("Web browser: harness and journeys", attempt=2))
-        self.assertEqual(self.check(attempt=2), 4)
+    def rejects(self, pattern, **kwargs):
+        status, output = self.run_result(**kwargs)
+        self.assertEqual(status, 1)
+        self.assertIn(pattern, output)
 
-    def test_single_shard_rerun_requires_its_new_report(self):
-        self.jobs.insert(0, self.job("Web units (4/4)", attempt=2))
-        with self.assertRaisesRegex(FileNotFoundError, "web-unit-report-2-shard-4"):
-            self.check(attempt=2)
-        self.receipt("shard-4", self.files[3], attempt=2)
-        self.assertEqual(self.check(attempt=2), 4)
+    def test_required_job_results_and_discovery(self):
+        self.assertEqual(web_result.JOBS, ("web-units", "web-critical-coverage", "web-quality"))
+        status, output = self.run_result()
+        self.assertEqual(status, 0)
+        self.assertIn("PASS required Web lint, typecheck, units and critical coverage: 4 discovered files", output)
+        for name in self.required:
+            for result in ("failure", "cancelled", "skipped", "timed_out", None):
+                with self.subTest(job=name, outcome=result):
+                    mutated = deepcopy(self.required)
+                    if result is None:
+                        del mutated[name]
+                    else:
+                        mutated[name]["result"] = result
+                    self.rejects("Required Web tests incomplete", required=mutated)
+        self.rejects("must need exactly", required={**self.required, "web-journeys": {"result": "success"}})
 
-    def test_latest_failed_cancelled_or_skipped_shard_rejects_older_success(self):
-        for conclusion in ("failure", "cancelled", "skipped"):
-            with self.subTest(conclusion=conclusion):
-                rerun = self.job("Web units (4/4)", attempt=2, conclusion=conclusion)
-                self.jobs.append(rerun)
-                with self.assertRaisesRegex(ValueError, r"Web units \(4/4\) did not succeed"):
-                    self.check(attempt=2)
-                self.jobs.remove(rerun)
+    def test_malformed_required_payload_cannot_claim_success(self):
+        for payload in ([], "success", {"web-units": "success", "web-critical-coverage": {}}):
+            with self.subTest(payload=payload):
+                self.rejects("Required Web tests incomplete", required=payload)
 
-    def test_missing_job_is_rejected_even_with_a_report(self):
-        self.jobs.pop()
-        with self.assertRaisesRegex(ValueError, "Web critical coverage did not succeed"):
-            self.check()
+    def test_every_required_job_and_execution_step_fails_closed(self):
+        for index, original in enumerate(self.jobs):
+            with self.subTest(job=original["name"], change="missing job"):
+                self.rejects("Missing Web execution", jobs=self.jobs[:index] + self.jobs[index + 1:])
+            for result in ("failure", "cancelled", "skipped", "timed_out"):
+                with self.subTest(job=original["name"], change=result):
+                    rerun = dict(original, conclusion=result, run_attempt=2)
+                    self.rejects("did not succeed", attempt=2, jobs=[rerun, *self.jobs])
+            for step in original["steps"]:
+                others = [item for item in original["steps"] if item != step]
+                changes = [[], [step, step]]
+                changes.extend([dict(step, conclusion=result)]
+                               for result in ("skipped", "failure", "cancelled", "timed_out"))
+                for change in changes:
+                    with self.subTest(job=original["name"], step=step["name"], entries=change):
+                        rerun = dict(original, steps=[*others, *change], run_attempt=2)
+                        self.rejects("Required work did not succeed", attempt=2, jobs=[rerun, *self.jobs])
+            with self.subTest(job=original["name"], change="wrong run"):
+                wrong_run = dict(original, run_id=RUN_ID + 1)
+                self.rejects("Unexpected Web execution", jobs=[wrong_run, *self.jobs])
+            with self.subTest(job=original["name"], change="duplicate attempt"):
+                self.rejects("Unexpected Web execution", jobs=[original, *self.jobs])
 
-    def test_overlapping_or_incomplete_shards_fail(self):
-        self.receipt("shard-4", self.files[0])
-        with self.assertRaisesRegex(ValueError, "repeats files"):
-            self.check()
-        self.receipt("shard-4", self.root / "unexpected.test.ts")
-        with self.assertRaisesRegex(ValueError, "differ from Vitest discovery"):
-            self.check()
+    def test_latest_quality_attempt_can_recover_without_a_test_receipt(self):
+        old = dict(self.jobs[-1], conclusion="failure")
+        new = dict(old, conclusion="success", run_attempt=2)
+        self.assertEqual(self.run_result(attempt=2, jobs=[old, new, *self.jobs[:-1]])[0], 0)
 
-    def test_missing_coverage_source_or_failed_threshold_fails(self):
-        path = self.coverage_directory / "coverage-summary.json"
-        source = next(str(self.root / file) for file in CRITICAL_SOURCES)
-        original = self.summary.pop(source)
-        self.write(path, self.summary)
-        with self.assertRaisesRegex(ValueError, "both designated sources"):
-            self.check()
-        self.summary[source] = original
-        self.summary["total"]["branches"]["covered"] = 79
-        self.write(path, self.summary)
-        with self.assertRaisesRegex(ValueError, "branches threshold"):
-            self.check()
+    def test_every_required_execution_needs_its_current_report_and_revision(self):
+        for name, receipt in REPORT_JOBS.items():
+            file = self.receipt(receipt) / "tests.json"
+            with self.subTest(job=name, change="missing receipt"):
+                original = file.read_bytes()
+                try:
+                    file.unlink()
+                    self.rejects("Web execution evidence incomplete")
+                    file.write_text("{", encoding="utf-8")
+                    self.rejects("Web execution evidence incomplete")
+                finally:
+                    file.write_bytes(original)
+            environment = file.with_name("environment.json")
+            with self.subTest(job=name, change="wrong revision"):
+                original = environment.read_bytes()
+                try:
+                    payload = json.loads(original)
+                    self.write(environment, {**payload, "revision": "b" * 40})
+                    self.rejects("does not identify this checkout")
+                finally:
+                    environment.write_bytes(original)
+            with self.subTest(job=name, change="stale rerun"):
+                rerun = execution(name, WORK_STEPS[name], attempt=2)
+                self.rejects(f"web-unit-report-2-{receipt}", attempt=2, jobs=[rerun, *self.jobs])
+        self.assertEqual(self.run_result(attempt=2)[0], 0)
+        self.write_receipt("shard-4", self.files[3], attempt=2)
+        jobs = [execution("Web units (4/4)", WORK_STEPS["Web units (4/4)"], attempt=2), *self.jobs]
+        self.assertEqual(self.run_result(attempt=2, jobs=jobs)[0], 0)
+
+    def test_discovery_rejects_overlap_and_omitted_files_in_each_shard(self):
+        for index, file in enumerate(self.files):
+            receipt = f"shard-{index + 1}"
+            with self.subTest(shard=receipt, change="overlap"):
+                self.write_receipt(receipt, self.files[(index + 1) % len(self.files)])
+                self.rejects("repeats files")
+            with self.subTest(shard=receipt, change="omitted discovered file"):
+                self.write_receipt(receipt, self.root / "unexpected.test.ts")
+                self.rejects("differ from Vitest discovery")
+            self.write_receipt(receipt, file)
+        self.write_discovery(self.files[:-1])
+        self.rejects("differ from Vitest discovery")
+        self.write_discovery(self.files + [self.root / "new.test.ts"])
+        self.rejects("differ from Vitest discovery")
+
+    def test_coverage_must_execute_its_complete_selected_file_set(self):
+        self.write(self.coverage / "coverage-selection.json", [file.name for file in self.files[:2]])
+        self.rejects("Critical coverage files differ")
+        self.write_receipt("coverage", self.files[1])
+        self.write(self.coverage / "coverage-selection.json", [self.files[0].name])
+        self.rejects("Critical coverage files differ")
+
+    def test_coverage_sources_and_each_threshold_are_required(self):
+        summary = self.coverage_dir / "coverage-summary.json"
+        for source in CRITICAL_SOURCES:
+            with self.subTest(source=source):
+                path = str(self.root / source)
+                self.write(summary, {key: value for key, value in self.summary.items() if key != path})
+                self.rejects("both designated sources")
+        for metric in METRICS:
+            with self.subTest(metric=metric):
+                self.metrics[metric]["covered"] = 79
+                self.write(summary, self.summary)
+                self.rejects(f"{metric} threshold")
+                self.metrics[metric]["covered"] = 80
+
+    def test_only_the_known_live_compat_case_can_be_skipped_in_fixture_mode(self):
+        file, title = LIVE_COMPAT_CASE
+        case = {"fullName": title, "status": "skipped"}
+        self.write_receipt("shard-4", self.files[3], extra_case=case)
+        self.rejects("Unexpected unexecuted")
+        self.files[3] = self.root / file
+        self.write_discovery(self.files)
+        folder = self.write_receipt("shard-4", self.files[3], extra_case=case)
+        status, output = self.run_result()
+        self.assertEqual(status, 0)
+        self.assertIn("Fixture-mode exclusion", output)
+        environment = folder / "environment.json"
+        payload = json.loads(environment.read_text())
+        self.write(environment, {**payload, "responseCompatEnabled": True})
+        self.rejects("Unexpected unexecuted")
+        self.write_receipt("shard-4", self.files[3], extra_case={**case, "fullName": "different case"})
+        self.rejects("Unexpected unexecuted")
+        self.write_receipt("shard-4", self.files[3], extra_case={**case, "status": "pending"})
+        self.rejects("Unexpected unexecuted")
+
+    def qualification(self, jobs, outcomes):
+        self.write(self.temp / "web-qualification-jobs.json", [{"jobs": jobs}])
+        self.write(self.temp / "web-qualification-steps.json", QUALIFICATION_LEGACY)
+        summary = self.temp / "step-summary.md"
+        output = StringIO()
+        with (patch.dict(os.environ, {"NEEDS": json.dumps(outcomes), "RUNNER_TEMP": str(self.temp),
+                                      "GITHUB_RUN_ID": str(RUN_ID), "GITHUB_RUN_ATTEMPT": "1",
+                                      "GITHUB_STEP_SUMMARY": str(summary)}), redirect_stdout(output)):
+            status = web_qualification.main()
+        self.assertTrue(summary.read_text().endswith(output.getvalue()))
+        return status, output.getvalue()
+
+    def test_qualification_outcomes_do_not_modify_required_receipts_or_result(self):
+        jobs = [execution(name, steps) for name, steps in QUALIFICATION_STEPS.items()]
+        qualified = needs(web_qualification.JOBS)
+        self.assertEqual(self.qualification(jobs, qualified)[0], 0)
+        for result, expected in (("failure", "failed"), ("cancelled", "incomplete"),
+                                 ("skipped", "incomplete"), (None, "incomplete")):
+            with self.subTest(qualification=result):
+                outcome = deepcopy(qualified)
+                if result is None:
+                    del outcome["web-journeys"]
+                else:
+                    outcome["web-journeys"]["result"] = result
+                status, detail = self.qualification(jobs, outcome)
+                self.assertEqual(status, 1)
+                self.assertIn(f"Web qualification {expected}", detail)
+                self.assertEqual(self.run_result(jobs=[*self.jobs, *jobs])[0], 0)
+                self.assertEqual(evaluate("web", gate_needs("web"), split=True), "passed")
+
+    def test_every_qualification_matrix_child_and_receipt_step_is_required_there(self):
+        jobs = [execution(name, steps) for name, steps in QUALIFICATION_STEPS.items()]
+        selected = needs(web_qualification.JOBS)
+        for index, job in enumerate(jobs):
+            with self.subTest(execution=job["name"], change="missing"):
+                status, _ = self.qualification(jobs[:index] + jobs[index + 1:], selected)
+                self.assertEqual(status, 1)
+            for step in job["steps"]:
+                with self.subTest(execution=job["name"], step=step["name"]):
+                    incomplete = dict(job, steps=[entry for entry in job["steps"] if entry != step])
+                    status, _ = self.qualification([incomplete, *jobs[:index], *jobs[index + 1:]], selected)
+                    self.assertEqual(status, 1)
+
+    def test_promotion_example_requires_both_html_engines_and_the_matching_preview(self):
+        promoted = {
+            name: QUALIFICATION_STEPS[name] for name in ("Build Web preview (html)",
+                                                         "Web browser (html-chromium)",
+                                                         "Web browser (html-webkit)")
+        }
+        jobs = [execution(name, steps) for name, steps in promoted.items()]
+        required_stage1 = [*self.jobs, *jobs]
+        for index, job in enumerate(jobs):
+            with self.subTest(execution=job["name"]):
+                incomplete = [*self.jobs, *jobs[:index], *jobs[index + 1:]]
+                self.assertEqual(self.run_result(jobs=incomplete)[0], 0)
+                with self.assertRaisesRegex(ValueError, "Missing Web execution"):
+                    successful_attempts([{"jobs": incomplete}], RUN_ID, 1, {**web_result.REQUIRED_STEPS, **promoted})
+        self.assertEqual(len(successful_attempts([{"jobs": required_stage1}], RUN_ID, 1,
+                                                 {**web_result.REQUIRED_STEPS, **promoted})), 9)
+        failed = dict(jobs[1], conclusion="failure")
+        stage1_jobs = [*self.jobs, jobs[0], failed, jobs[2]]
+        self.assertEqual(self.run_result(jobs=stage1_jobs)[0], 0)
+        with self.assertRaisesRegex(ValueError, "html-chromium.*did not succeed"):
+            successful_attempts([{"jobs": stage1_jobs}], RUN_ID, 1, {**web_result.REQUIRED_STEPS, **promoted})
 
 
-if __name__ == "__main__":
-    unittest.main()
+class OuterWebGateTests(unittest.TestCase):
+    def test_both_callers_preserve_selection_and_the_image_exception(self):
+        for split in (False, True):
+            self.assertEqual(evaluate("web", gate_needs("web"), split=split), "passed")
+            self.assertEqual(evaluate("web", gate_needs("web", False), split=split), "skipped-by-path")
+            for invalid in ("failure", "cancelled", "missing output"):
+                with self.subTest(split=split, selection=invalid), self.assertRaises(ValueError):
+                    data = gate_needs("web", False)
+                    if invalid == "missing output":
+                        del data["changes"]["outputs"]["web"]
+                    else:
+                        data["changes"]["result"] = invalid
+                    evaluate("web", data, split=split)
+        data = gate_needs("web")
+        data["changes"]["outputs"]["pr_image_candidate"] = "mongo-validation-only"
+        data["web-images"]["result"] = "skipped"
+        self.assertEqual(evaluate("web", data, split=True, image_skip_enabled=True), "passed")
+        data["web"]["result"] = "skipped"
+        with self.assertRaises(ValueError):
+            evaluate("web", data, split=True, image_skip_enabled=True)

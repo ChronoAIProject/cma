@@ -1,0 +1,219 @@
+[
+  {
+    "config": "e2e/html-preview.config.ts",
+    "spec": "e2e/html-preview-deliverable.check.ts",
+    "projects": ["chromium", "webkit"],
+    "titles": [
+      "dark 1440px fills the preview stage during a failed file read and recovers on Retry",
+      "dark 1440px keeps deliverable chrome in two rows and warns only for blocked active content",
+      "dark 390px fills the preview stage during a failed file read and recovers on Retry",
+      "dark 390px keeps deliverable chrome in two rows and warns only for blocked active content",
+      "light 1440px fills the preview stage during a failed file read and recovers on Retry",
+      "light 1440px keeps deliverable chrome in two rows and warns only for blocked active content",
+      "light 390px fills the preview stage during a failed file read and recovers on Retry",
+      "light 390px keeps deliverable chrome in two rows and warns only for blocked active content",
+      "names the SVG graphic and blocks requests from matching role selectors",
+      "the emitted shell authorizes its exact renderer bytes"
+    ]
+  },
+  {
+    "config": "e2e/html-preview.config.ts",
+    "spec": "e2e/html-preview-files-retry.check.ts",
+    "projects": ["chromium", "webkit"],
+    "titles": [
+      "dark replaces the selected path and keeps Retry clickable after switching views",
+      "light replaces the selected path and keeps Retry clickable after switching views"
+    ]
+  },
+  {
+    "config": "e2e/html-preview.config.ts",
+    "spec": "e2e/html-preview.check.ts",
+    "projects": ["chromium", "webkit"],
+    "titles": [
+      "SVG negative · animate-href",
+      "SVG negative · animate-motion",
+      "SVG negative · animate-transform-event",
+      "SVG negative · cross-svg-reference",
+      "SVG negative · data-gradient-href",
+      "SVG negative · data-image",
+      "SVG negative · data-paint",
+      "SVG negative · duplicate-id",
+      "SVG negative · entity-url",
+      "SVG negative · escaped-url",
+      "SVG negative · external-gradient-href",
+      "SVG negative · external-image",
+      "SVG negative · external-pattern-xlink",
+      "SVG negative · external-use",
+      "SVG negative · external-xlink-use",
+      "SVG negative · filter-feimage",
+      "SVG negative · foreignobject-html",
+      "SVG negative · html-in-desc",
+      "SVG negative · invalid-length-path",
+      "SVG negative · javascript-anchor",
+      "SVG negative · javascript-gradient-href",
+      "SVG negative · javascript-paint",
+      "SVG negative · local-use",
+      "SVG negative · reference-cycle",
+      "SVG negative · remote-clip-mask",
+      "SVG negative · remote-paint",
+      "SVG negative · script",
+      "SVG negative · set-event",
+      "SVG negative · shape-onclick",
+      "SVG negative · style-attribute-url",
+      "SVG negative · svg-css-import",
+      "SVG negative · svg-custom-property",
+      "SVG negative · svg-onload",
+      "SVG negative · svg-stylesheet-url",
+      "SVG negative · uppercase-handler",
+      "SVG negative · wrong-reference-type",
+      "SVG negative · xml-base",
+      "SVG positive · clip-path",
+      "SVG positive · geometry-illustration",
+      "SVG positive · gradient-inheritance",
+      "SVG positive · icon-currentcolor",
+      "SVG positive · linear-gradient",
+      "SVG positive · mask",
+      "SVG positive · pattern",
+      "SVG positive · radial-gradient",
+      "SVG positive · text-and-transform",
+      "SVG positive · xlink-inheritance",
+      "applies the production rule budget to 2000 total CSS rules",
+      "applies the production rule budget to 2001 total CSS rules",
+      "dark 1440px Files renders the draft with CSS and blocks content requests",
+      "dark 1440px deliverables render in the opaque shell and restore focus",
+      "dark 390px Files renders the draft with CSS and blocks content requests",
+      "dark 390px deliverables render in the opaque shell and restore focus",
+      "hash mismatch fails closed and keeps the source available",
+      "light 1440px Files renders the draft with CSS and blocks content requests",
+      "light 1440px deliverables render in the opaque shell and restore focus",
+      "light 390px Files renders the draft with CSS and blocks content requests",
+      "light 390px deliverables render in the opaque shell and restore focus",
+      "reports rendered for a clean HTML document"
+    ]
+  },
+  {
+    "config": "e2e/channel-outbound.config.ts",
+    "spec": "e2e/channel-outbound.check.ts",
+    "projects": [""],
+    "titles": [
+      "LOCAL producer retains the failed delivery at 1600px in dark",
+      "LOCAL producer retains the failed delivery at 1600px in light",
+      "LOCAL producer retains the failed delivery at 390px in dark",
+      "LOCAL producer retains the failed delivery at 390px in light"
+    ]
+  },
+  {
+    "config": "e2e/deliverable-preview.config.ts",
+    "spec": "e2e/deliverable-preview.check.ts",
+    "projects": [""],
+    "titles": [
+      "1440px isolates unsafe samples, renders a raster, falls back for PDF and clears revoked content",
+      "1440px preserves conversation, attachment and pending file save through preview and return focus",
+      "390px isolates unsafe samples, renders a raster, falls back for PDF and clears revoked content",
+      "390px preserves conversation, attachment and pending file save through preview and return focus"
+    ]
+  },
+  {
+    "config": "e2e/event-worker-profile.config.ts",
+    "spec": "e2e/migration/s3f-06.check.ts",
+    "projects": [""],
+    "titles": [
+      "Event Worker Profile validation and submit at 1600px in dark",
+      "Event Worker Profile validation and submit at 1600px in light",
+      "Event Worker Profile validation and submit at 390px in dark",
+      "Event Worker Profile validation and submit at 390px in light"
+    ]
+  },
+  {
+    "config": "e2e/profile-authoring.config.ts",
+    "spec": "e2e/profile-authoring.check.ts",
+    "projects": [""],
+    "titles": [
+      "LOCAL authoring release and resource states fit 1440px",
+      "LOCAL authoring release and resource states fit 320px",
+      "LOCAL authoring release and resource states fit 390px"
+    ]
+  },
+  {
+    "config": "e2e/answer-deliverables.config.ts",
+    "spec": "e2e/answer-deliverables.check.ts",
+    "projects": [""],
+    "titles": [
+      "LOCAL answer deliveries retain versions and save verified bytes at 1440px in dark",
+      "LOCAL answer deliveries retain versions and save verified bytes at 1440px in light",
+      "LOCAL answer deliveries retain versions and save verified bytes at 390px in dark",
+      "LOCAL answer deliveries retain versions and save verified bytes at 390px in light",
+      "LOCAL long history fetches visible references only and keeps the reader still when metadata arrives"
+    ]
+  },
+  {
+    "config": "e2e/agent-open.config.ts",
+    "spec": "e2e/agent-open-history.check.ts",
+    "projects": ["chromium", "firefox", "webkit"],
+    "titles": [
+      "LOCAL complete opening 205-row history",
+      "LOCAL complete opening 4MiB-trimmed history"
+    ]
+  },
+  {
+    "config": "e2e/agent-open.config.ts",
+    "spec": "e2e/agent-open.check.ts",
+    "projects": ["chromium", "firefox", "webkit"],
+    "titles": [
+      "LOCAL Agent opening cold",
+      "LOCAL Agent opening hover",
+      "LOCAL Agent opening list",
+      "LOCAL Agent opening retained",
+      "LOCAL Agent opening slow-connections",
+      "LOCAL Agent opening slow-history",
+      "LOCAL Agent opening slow-sandbox",
+      "LOCAL first text Send waits for its action check and the server receipt"
+    ]
+  },
+  {
+    "config": "e2e/ui-performance.config.ts",
+    "spec": "e2e/agent-polling.check.ts",
+    "projects": ["chromium", "firefox", "webkit"],
+    "titles": [
+      "LOCAL queue discovery resumes after an older server returns 404",
+      "LOCAL stream hints preserve queue failure backoff",
+      "LOCAL stream hints preserve queue polling bounds"
+    ]
+  },
+  {
+    "config": "e2e/ui-performance.config.ts",
+    "spec": "e2e/agent-requests.check.ts",
+    "projects": ["chromium", "firefox", "webkit"],
+    "titles": [
+      "LOCAL concurrent slow Sandbox consumers share one request",
+      "LOCAL identity checks for 1 history pages, retained=false",
+      "LOCAL identity checks for 1 history pages, retained=true",
+      "LOCAL identity checks for 10 history pages, retained=true",
+      "LOCAL identity checks for 3 history pages, retained=true",
+      "LOCAL readiness, idle and visibility request counts",
+      "LOCAL slow composer refresh and visibility preserve valid input",
+      "LOCAL twelve-Agent idle tree after management=false",
+      "LOCAL twelve-Agent idle tree after management=true"
+    ]
+  },
+  {
+    "config": "e2e/ui-performance.config.ts",
+    "spec": "e2e/hierarchy-polling.check.ts",
+    "projects": ["chromium", "firefox", "webkit"],
+    "titles": [
+      "LOCAL hierarchy sandboxes/sbx_route with 1 tab(s)",
+      "LOCAL hierarchy workspaces/wks_route with 1 tab(s)"
+    ]
+  },
+  {
+    "config": "e2e/ui-performance.config.ts",
+    "spec": "e2e/ui-performance.check.ts",
+    "projects": ["chromium", "firefox", "webkit"],
+    "titles": [
+      "Agent inventory first render and usable rows",
+      "Agent open, send, active stream and cached return",
+      "operations shell, content and filters",
+      "usage shell, content and filters"
+    ]
+  }
+]
