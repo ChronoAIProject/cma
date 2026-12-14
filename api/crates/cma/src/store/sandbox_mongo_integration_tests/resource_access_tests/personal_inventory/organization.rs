@@ -216,6 +216,8 @@ async fn organization_readers(distinct: bool, observe: bool) -> (meter::Stats, u
     times.sort_unstable();
     let stats = f.meter.take();
     f.close().await;
+    // Preserve driver evidence even when a failed page prevents the timed wave.
+    println!("ORGANIZATION_WAVE distinct={distinct} observe={observe} stats={stats:?}");
     counts.assert_complete(&times);
     assert!(stats.checkouts <= 2000, "{stats:?}");
     assert_eq!(stats.checkout_failed, 0);
