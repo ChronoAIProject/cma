@@ -34,6 +34,7 @@ import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { NavigationFilters, type NavigationView } from './NavigationFilters';
 import { TreeCreationScope } from './treeCreationScope';
 import { useNavigationFilterState } from './navigationFilterState';
+import { useTreeFocus } from './useTreeFocus';
 
 export interface EnvironmentNavigationHandle {
   openEnvironments(options?: {
@@ -300,6 +301,12 @@ function ViewerNavigation({
           deletions.delete(sandbox.id);
       }
   }
+  // The tree can unmount during account renewal while its focused row still has a parent.
+  const environmentFocus = useTreeFocus(
+    view === 'sandbox' && environmentScope === '',
+    filtersOpen ? statusButtonRef : filterButtonRef,
+    navigation.status === 'loading',
+  );
   const navigationPanel = (panelView: NavigationView) => (
     <ScopedNavigation
       route={panelView === 'agent' && view === 'sandbox' ? taskReturn.route : route}
@@ -327,6 +334,7 @@ function ViewerNavigation({
                 onShowAll={() => filters.select('agent', 'all')}
                 showAllRef={panelView === 'agent' ? itemRef('show-all') : undefined}
                 focusFallbackRef={filtersOpen ? statusButtonRef : filterButtonRef}
+                restoreRowFocus={panelView !== 'sandbox'}
                 attention={observedAttention}
                 showDeletionProgress={false}
                 currentTask={
@@ -458,7 +466,9 @@ function ViewerNavigation({
             {navigationPanel('agent')}
           </div>
           {environmentsOpened ? (
-            <div hidden={view !== 'sandbox'}>{navigationPanel('sandbox')}</div>
+            <div hidden={view !== 'sandbox'} {...environmentFocus}>
+              {navigationPanel('sandbox')}
+            </div>
           ) : null}
         </TreeCreationScope>
       </div>

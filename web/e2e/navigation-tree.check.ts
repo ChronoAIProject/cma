@@ -133,6 +133,7 @@ for (const width of [390, 1600]) {
         (await focusedRow(environments)) === workspaceKey;
       const environmentAgent = environments.getByRole('treeitem', { name: /Zulu example Agent/ });
       await environmentAgent.focus();
+      await expect(environmentAgent).toBeFocused();
       boundary.workspace = {
         ...boundary.workspace,
         agents: boundary.workspace.agents.filter(({ id }) => id !== second.id),
