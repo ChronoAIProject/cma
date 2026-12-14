@@ -65,6 +65,7 @@ impl MongoSandboxStore {
             scope_mode: Default::default(),
             expected_scope_revision: None,
             catalog_bindings: catalog.as_ref().map(|catalog| catalog.bindings.clone()),
+            conversation_sequence: None,
             id,
             requester,
             proposal,

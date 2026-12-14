@@ -42,6 +42,7 @@ fn ready() -> (AgentAccessRecord, Agent, Sandbox) {
         scope_mode: Default::default(),
         expected_scope_revision: None,
         catalog_bindings: None,
+        conversation_sequence: None,
         id: "access-request-original".into(),
         requester: AgentAccessRequester {
             agent_id: agent.id.clone(),

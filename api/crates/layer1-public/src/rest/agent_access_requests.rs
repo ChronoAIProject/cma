@@ -51,6 +51,9 @@ pub(crate) struct AgentAccessRequestView {
     pub services: Vec<String>,
     pub reason: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(minimum = 1, maximum = 9007199254740991_u64)]
+    pub conversation_sequence: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub retry_of: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub connection: Option<AgentAccessConnection>,
@@ -93,6 +96,7 @@ impl From<AgentAccessRequest> for AgentAccessRequestView {
             },
             services: value.services,
             reason: value.reason,
+            conversation_sequence: value.conversation_sequence,
             retry_of: value.retry_of,
             connection,
             error: value.error,

@@ -17,6 +17,7 @@ pub(super) struct Service {
 fn receipt(status: AgentAccessStatus) -> AgentAccessRequest {
     AgentAccessRequest {
         retry_of: None,
+        conversation_sequence: None,
         id: "access-one".into(),
         agent_id: AgentId("agent-one".into()),
         status,
@@ -26,6 +27,22 @@ fn receipt(status: AgentAccessStatus) -> AgentAccessRequest {
         github_approval: None,
     }
 }
+
+#[test]
+fn owner_request_view_serializes_only_present_conversation_sequence() {
+    use super::agent_access_requests::AgentAccessRequestView;
+
+    let legacy = receipt(AgentAccessStatus::Denied);
+    let absent = serde_json::to_value(AgentAccessRequestView::from(legacy.clone())).unwrap();
+    assert!(absent.get("conversation_sequence").is_none());
+
+    let mut encoded = serde_json::to_value(legacy).unwrap();
+    encoded["conversation_sequence"] = json!(3);
+    let request = serde_json::from_value::<AgentAccessRequest>(encoded).unwrap();
+    let present = serde_json::to_value(AgentAccessRequestView::from(request)).unwrap();
+    assert_eq!(present["conversation_sequence"], 3);
+}
+
 impl Service {
     fn result(&self, status: AgentAccessStatus) -> Result<AgentAccessRequest, AgentAccessError> {
         self.error

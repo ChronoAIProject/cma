@@ -122,6 +122,7 @@ impl AgentAccessToolAdmission for Stub {
             status: AgentAccessStatus::Pending,
             services: proposal.services,
             reason: proposal.reason,
+            conversation_sequence: None,
             error: None,
             github_approval: None,
         })
@@ -366,6 +367,7 @@ async fn failed_attempt_returns_explicit_fresh_retry_without_claiming_owner_cons
         id: failed_id.clone(),
         agent_id: requester().agent_id,
         status: AgentAccessStatus::Failed,
+        conversation_sequence: Some(3),
         services: vec!["api-github".into()],
         reason: "Read owner repository".into(),
         retry_of: None,
@@ -383,6 +385,7 @@ async fn failed_attempt_returns_explicit_fresh_retry_without_claiming_owner_cons
     assert_eq!(response["result"]["isError"], true);
     assert_eq!(value["request_id"], failed_id);
     assert_eq!(value["status"], "failed");
+    assert!(value.get("conversation_sequence").is_none());
     assert_eq!(value["error"], "access_update_cannot_continue");
     assert_eq!(value["requires_owner_approval"], true);
     let mut next: AgentAccessProposal =
@@ -432,6 +435,7 @@ fn legacy_proposals_keep_their_digest_and_terminal_denial_has_no_retry_instructi
         id: format!("aar_{}", "b".repeat(64)),
         agent_id: requester().agent_id,
         status: AgentAccessStatus::Denied,
+        conversation_sequence: None,
         services: vec!["api-github".into()],
         reason: "Read owner repository".into(),
         retry_of: None,
