@@ -285,6 +285,7 @@ async fn assignment_cli_gates_network_authenticates_and_rebinds_retained_home_af
     let installation = BootstrapRuntimePayload {
         rt_op_id: "a".repeat(64),
         credential: CredentialPlan {
+            github_public_only: false,
             value: layer3_adapter::RuntimeCredential::new("fixture-only"),
             custody_generation: Some(1),
             github_route: None,

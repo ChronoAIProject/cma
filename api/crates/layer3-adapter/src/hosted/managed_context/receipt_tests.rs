@@ -11,6 +11,7 @@ fn status() -> RuntimeStatus {
         agent_model_catalog: false,
         exact_github_credential_route: false,
         github_repository_scope: false,
+        github_public_only: false,
         sandbox_id: "sandbox".into(),
         generation: 3,
         home_identity: "a".repeat(43),

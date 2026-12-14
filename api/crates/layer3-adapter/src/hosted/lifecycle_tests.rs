@@ -87,6 +87,7 @@ fn rotation(
         RotateCredentialPayload {
             rt_op_id: id,
             credential: CredentialPlan {
+                github_public_only: false,
                 value: RuntimeCredential::new("fixture-replacement"),
                 custody_generation: Some(generation),
                 github_route: None,

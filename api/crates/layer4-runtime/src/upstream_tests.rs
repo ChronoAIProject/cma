@@ -27,6 +27,7 @@ async fn model_credit_required_refuses_before_the_upstream_write() {
     let credential = CredentialHolder::new();
     credential
         .install(&CredentialPlan {
+            github_public_only: false,
             value: RuntimeCredential::new("fixture-model-credential"),
             custody_generation: Some(1),
             github_route: None,
@@ -97,6 +98,7 @@ async fn holder_refuses_generation_rollback_and_conflict() {
     let holder = CredentialHolder::new();
     holder
         .install(&CredentialPlan {
+            github_public_only: false,
             value: RuntimeCredential::new("secret-one"),
             custody_generation: Some(2),
             github_route: None,
@@ -105,6 +107,7 @@ async fn holder_refuses_generation_rollback_and_conflict() {
         .unwrap();
     let rollback = holder
         .install(&CredentialPlan {
+            github_public_only: false,
             value: RuntimeCredential::new("secret-two"),
             custody_generation: Some(1),
             github_route: None,
@@ -114,6 +117,7 @@ async fn holder_refuses_generation_rollback_and_conflict() {
     assert_eq!(rollback.code, "credential_generation_rollback");
     let conflict = holder
         .install(&CredentialPlan {
+            github_public_only: false,
             value: RuntimeCredential::new("secret-three"),
             custody_generation: Some(2),
             github_route: None,
@@ -147,6 +151,7 @@ async fn model_proxy_strips_provider_routing_authority_before_upstream() {
     let credential = CredentialHolder::new();
     credential
         .install(&CredentialPlan {
+            github_public_only: false,
             value: RuntimeCredential::new("current-scoped-title-key"),
             custody_generation: Some(3),
             github_route: None,
@@ -158,6 +163,7 @@ async fn model_proxy_strips_provider_routing_authority_before_upstream() {
         credential,
         client: reqwest::Client::new(),
         github_client: None,
+        github_public: None,
         allowed_host: None,
         model_proxy: true,
         model_credit_required: false,
@@ -231,6 +237,7 @@ async fn only_model_proxy_repairs_tool_free_compaction_and_keeps_credential_boun
         let credential = CredentialHolder::new();
         credential
             .install(&CredentialPlan {
+                github_public_only: false,
                 value: RuntimeCredential::new("fixture-scoped-credential"),
                 custody_generation: Some(1),
                 github_route: None,
@@ -344,6 +351,7 @@ async fn selected_github_write_preserves_the_provider_scope_decision() {
     let credential = CredentialHolder::new();
     credential
         .install(&CredentialPlan {
+            github_public_only: false,
             value: RuntimeCredential::new("proxy-fixture"),
             custody_generation: Some(1),
             github_route: Some(GithubCredentialRoute {

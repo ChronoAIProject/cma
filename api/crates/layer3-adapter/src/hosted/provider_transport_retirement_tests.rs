@@ -12,6 +12,7 @@ pub(super) fn retained_reopen_request() -> RestoreAndReopenBatchRequest {
         RestoreAndReopenBatchPayload {
             rt_op_id: "b".repeat(64),
             credential: CredentialPlan {
+                github_public_only: false,
                 value: crate::RuntimeCredential::new("fixture"),
                 custody_generation: Some(1),
                 github_route: None,

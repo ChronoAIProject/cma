@@ -62,6 +62,7 @@ pub(super) async fn repair_response(head: &str, bytes: &[u8], counts: &Counts) -
             agent_model_catalog: false,
             exact_github_credential_route: false,
             github_repository_scope: false,
+            github_public_only: false,
             sandbox_id: request.sandbox_id,
             generation: request.generation,
             home_identity: request.home_identity,

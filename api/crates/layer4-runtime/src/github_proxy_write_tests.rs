@@ -51,6 +51,7 @@ async fn github_writes_expose_the_upstream_decision_and_do_not_retry_a_lost_resp
     let holder = CredentialHolder::new();
     holder
         .install(&CredentialPlan {
+            github_public_only: false,
             value: "github-write-fixture-key".into(),
             custody_generation: Some(1),
             github_route: Some(layer3_adapter::GithubCredentialRoute {

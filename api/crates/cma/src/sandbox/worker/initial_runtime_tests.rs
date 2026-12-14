@@ -111,6 +111,56 @@ fn cold_bootstrap_passes_only_the_original_supplied_key() {
 }
 
 #[test]
+fn public_github_delivery_requires_the_exact_receiver_and_effective_scope() {
+    let mut sandbox = lifecycle_sandbox(None, None);
+    let key = layer2_core::sandbox::binding::ProvidedCredential::new(
+        "nyx_fixture_supplied_0000000000000003".into(),
+    )
+    .unwrap();
+    let mut material =
+        ManagedSandboxCredentials::provided_material(&sandbox.id, &sandbox.owner, &[], &key)
+            .unwrap();
+    material.source = sandbox.credential.source.clone();
+    material.authority.grant_fingerprint =
+        content_digest(&sandbox.credential.effective_reaches()).unwrap();
+    let identity = RuntimeIdentity {
+        sandbox_id: sandbox.id.to_string(),
+        generation: 3,
+        home_identity: "a".repeat(43),
+        boot_id: "b".repeat(32),
+    };
+    let mut status: layer3_adapter::RuntimeStatus = serde_json::from_value(serde_json::json!({
+        "sandbox_id": identity.sandbox_id,
+        "generation": identity.generation,
+        "home_identity": identity.home_identity,
+        "boot_id": identity.boot_id,
+        "installation_ready": true,
+        "credential_ready": true,
+        "restore_pending": false,
+        "agent_processes": 0,
+    }))
+    .unwrap();
+    let allows = |sandbox: &Sandbox, status: &layer3_adapter::RuntimeStatus, enabled| {
+        material
+            .clone()
+            .runtime_plan(sandbox, enabled, Some((&identity, status)))
+            .github_public_only
+    };
+    assert!(!allows(&sandbox, &status, true));
+    status.github_public_only = true;
+    assert!(!allows(&sandbox, &status, false));
+    assert!(allows(&sandbox, &status, true));
+    status.generation += 1;
+    assert!(!allows(&sandbox, &status, true));
+    status.generation -= 1;
+    sandbox
+        .credential
+        .reaches
+        .push(layer2_core::ServiceId::new(crate::trigger::GITHUB_SERVICE));
+    assert!(!allows(&sandbox, &status, true));
+}
+
+#[test]
 fn cold_bootstrap_preserves_admitted_operation_across_takeover() {
     let mut sandbox = lifecycle_sandbox(None, None);
     sandbox.work.execution = Some(layer2_core::sandbox::ProvisioningExecution::default());
@@ -170,6 +220,7 @@ fn cold_bootstrap_preserves_admitted_operation_across_takeover() {
         repository_connection_id: None,
     };
     let credential = CredentialPlan {
+        github_public_only: false,
         value: RuntimeCredential::new("fixture-material"),
         custody_generation: Some(1),
         github_route: None,

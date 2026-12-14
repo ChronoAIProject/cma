@@ -48,6 +48,7 @@ impl HostedControlTransport for Transport {
             agent_browser: false,
             exact_github_credential_route: false,
             github_repository_scope: false,
+            github_public_only: false,
             owner_watermark: None,
         }))
     }

@@ -384,6 +384,7 @@ async fn attachment_runtime_writer_requires_actual_capability_and_exact_boot() {
             agent_browser: false,
             exact_github_credential_route: false,
             github_repository_scope: false,
+            github_public_only: false,
             sandbox_id: "sbx_test".into(),
             generation: 1,
             home_identity: home.attachment().unwrap().identity().unwrap(),

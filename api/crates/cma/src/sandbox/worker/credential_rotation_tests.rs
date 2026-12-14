@@ -7,7 +7,8 @@ use layer3_adapter::wire::v4::{
 };
 use layer3_adapter::{
     AdapterError, HomeVolumeAttachment, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeRequest,
-    HomeVolumeStore, RuntimeProvisionRequest, SandboxAdapter, SandboxSpec, WorkspaceSource,
+    HomeVolumeStore, RuntimeCredential, RuntimeProvisionRequest, SandboxAdapter, SandboxSpec,
+    WorkspaceSource,
 };
 
 /// The exact retained Home of an Active Sandbox; nothing allocates or removes it.
@@ -63,6 +64,7 @@ fn bound_home(sandbox: &SandboxId) -> HomeVolumeAttachment {
 
 fn credential(generation: u64) -> CredentialPlan {
     CredentialPlan {
+        github_public_only: false,
         value: RuntimeCredential::new(format!("fixture-credential-{generation}").as_str()),
         custody_generation: Some(generation),
         github_route: None,

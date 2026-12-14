@@ -33,7 +33,7 @@ fn validate_credential(plan: &CredentialPlan) -> crate::Result<()> {
         return Err(AdapterError::Rejected("invalid runtime credential".into()));
     }
     // The in-memory backend has no credential-bearing proxy that can enforce a route.
-    if plan.github_route.is_some() {
+    if plan.github_route.is_some() || plan.github_public_only {
         return Err(AdapterError::Unsupported(
             "bound GitHub credential route".into(),
         ));
@@ -299,6 +299,7 @@ mod tests {
             v4::RotateCredentialPayload {
                 rt_op_id: state::digest(b"fixture-rotation"),
                 credential: v4::CredentialPlan {
+                    github_public_only: false,
                     value: RuntimeCredential::new("fixture-rotated-credential"),
                     custody_generation: Some(2),
                     github_route: None,

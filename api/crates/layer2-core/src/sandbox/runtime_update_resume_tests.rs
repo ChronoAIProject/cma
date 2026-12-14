@@ -104,6 +104,7 @@ fn retained_startup_policy_keeps_the_admitted_image_on_ordinary_resume() {
                 agent_model_catalog: false,
                 exact_github_credential_route: false,
                 github_repository_scope: false,
+                github_public_only: false,
                 sandbox_id: sandbox.id.to_string(),
                 generation: binding.provision_generation.unwrap(),
                 home_identity: sandbox

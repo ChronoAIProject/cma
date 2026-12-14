@@ -128,6 +128,7 @@ impl Fixture {
                         .supervisor_operation_key("bootstrap")
                         .to_string(),
                         credential: layer3_adapter::wire::v4::CredentialPlan {
+                            github_public_only: false,
                             value: layer3_adapter::RuntimeCredential::new("fixture-secret"),
                             custody_generation: Some(1),
                             github_route: None,

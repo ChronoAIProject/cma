@@ -47,6 +47,31 @@ fn credential() -> Value {
     json!({"value": "fixture-only", "custody_generation": 4})
 }
 
+#[test]
+fn github_public_only_changes_new_credential_identity_and_preserves_legacy_bytes() {
+    let old_wire = credential();
+    let old: CredentialPlan = serde_json::from_value(old_wire.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&old).unwrap(), old_wire);
+    assert_eq!(
+        serde_json::to_vec(&old.receipt_identity()).unwrap(),
+        b"[4,null]"
+    );
+
+    let mut negotiated = old.clone();
+    negotiated.github_public_only = true;
+    assert_ne!(negotiated, old);
+    let wire = serde_json::to_value(&negotiated).unwrap();
+    assert_eq!(wire["github_public_only"], true);
+    assert_eq!(
+        serde_json::from_value::<CredentialPlan>(wire).unwrap(),
+        negotiated
+    );
+    assert_eq!(
+        serde_json::to_vec(&negotiated.receipt_identity()).unwrap(),
+        b"[4,null,true]",
+    );
+}
+
 fn commands() -> Value {
     json!({
         "commands": ["true"], "timeout_s": 10, "total_timeout_s": 20, "output_limit": 256

@@ -215,6 +215,7 @@ async fn publish_mixed_reopen(failed_index: usize) -> MixedReopenPublished {
             now_ms,
         },
         CredentialPlan {
+            github_public_only: false,
             value: RuntimeCredential::new(""),
             custody_generation: None,
             github_route: None,

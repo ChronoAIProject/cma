@@ -68,6 +68,7 @@ impl HostedBackend for Files {
                     agent_browser: false,
                     exact_github_credential_route: false,
                     github_repository_scope: false,
+                    github_public_only: false,
                     sandbox_id: identity.sandbox_id,
                     generation: identity.generation + u64::from(self.fault == 5),
                     home_identity: identity.home_identity,

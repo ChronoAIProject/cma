@@ -1,10 +1,11 @@
 //! Exercise the production proxy constructor and its complete request deadline.
 use super::*;
 use axum::body::{to_bytes, Bytes};
-use layer3_adapter::RuntimeCredential;
+use layer3_adapter::{wire::v4::CredentialPlan, RuntimeCredential};
 use serde_json::json;
 use std::{
     sync::atomic::{AtomicUsize, Ordering},
+    sync::Arc,
     time::Duration,
 };
 use tokio::sync::{mpsc, oneshot};
@@ -49,6 +50,7 @@ impl Peer {
         let credential = CredentialHolder::new();
         credential
             .install(&CredentialPlan {
+                github_public_only: false,
                 value: RuntimeCredential::new("contract-scoped-fixture"),
                 custody_generation: Some(1),
                 github_route: None,

@@ -296,6 +296,7 @@ async fn v4_hosted_public_agent_receipts_validate_home_before_attachment_publica
             PrepareAgentResourcesPayload {
                 rt_op_id: open.request.rt_op_id.clone(),
                 credential: crate::wire::v4::CredentialPlan {
+                    github_public_only: false,
                     value: crate::RuntimeCredential::new("fixture"),
                     custody_generation: Some(1),
                     github_route: None,

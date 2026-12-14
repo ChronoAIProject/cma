@@ -99,6 +99,7 @@ fn v4_stale_refusal_requires_the_exact_conflict_status_and_body() {
 #[test]
 fn credential_debug_is_redacted_while_the_wire_retains_its_value() {
     let plan = v4::CredentialPlan {
+        github_public_only: false,
         value: RuntimeCredential::new("synthetic-redaction-value"),
         custody_generation: Some(4),
         github_route: None,

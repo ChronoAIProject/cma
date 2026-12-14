@@ -58,6 +58,7 @@ fn issue_1164_revive_reopen_cannot_renew_the_original_deadline() {
                 now_ms: at,
             },
             CredentialPlan {
+                github_public_only: false,
                 value: layer3_adapter::RuntimeCredential::new(""),
                 custody_generation: None,
                 github_route: None,

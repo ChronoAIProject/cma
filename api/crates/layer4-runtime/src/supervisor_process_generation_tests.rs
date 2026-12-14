@@ -99,6 +99,7 @@ async fn post_start_ledger_corruption_fences_v4_mutations() {
         BootstrapRuntimePayload {
             rt_op_id: "a".repeat(64),
             credential: CredentialPlan {
+                github_public_only: false,
                 value: layer3_adapter::RuntimeCredential::new("fixture"),
                 custody_generation: Some(1),
                 github_route: None,
