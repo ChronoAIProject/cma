@@ -49,26 +49,10 @@ action supplies consent and admits the durable operation.
 
 ## 2. Repository layout
 
-The repository root contains **exactly** these entries. Nothing else may exist at root:
-
-```
-.github/     CI workflows and repository automation
-api/         backend — a single Rust project (workspace root lives here)
-config/      checked-in switch registry schema and catalog
-web/         frontend — a single React project
-CLAUDE.md
-AGENTS.md
-CONTRIBUTING.md
-README.md
-LICENSE
-NOTICE
-.gitignore
-.dockerignore
-```
-
-Adding any other root-level file or directory is a CI failure.
-
-Tooling config that would normally sit at root (`Cargo.toml`, `Cargo.lock`, `deny.toml`, `rust-toolchain.toml`, `package.json`, `tsconfig.json`, lockfiles) lives inside `api/`, `web/`, as appropriate.
+Keep CI in `.github/`, the Rust workspace in `api/`, and the React project in
+`web/`. The switch registry schema and catalog live in `config/`.
+Root files are limited to `CLAUDE.md`, `AGENTS.md`, `CONTRIBUTING.md`, `README.md`,
+`LICENSE`, `NOTICE`, `.gitignore`, and `.dockerignore`. Keep project tooling and lockfiles below the root.
 
 ### 2.1 Terminology
 
@@ -108,14 +92,9 @@ Historical profile-based targets retain their recorded reuse policy for replay.
 
 ### Public repository boundary
 
-Only application source, tests, component build recipes, and intentionally public
-product assets belong here. Internal documentation, runbooks, verification
-records, notes, plans and investigations are not committed to this public repository.
-Do not create a root documentation directory or copy private material into another
-tracked directory. Keep private references outside GitHub.
-
-The web application owns its internal API client under `web/src/api-client`.
-There are no separately distributed SDK packages in this repository.
+Keep this repository for source, tests, component build recipes, and approved public assets.
+Follow the public repository boundary in [AGENTS.md](AGENTS.md#public-repository-boundary).
+The Web API client is internal to the application and lives in `web/src/api-client`.
 
 ---
 
@@ -285,19 +264,11 @@ missing versions. The supervisor uses fenced operations for runtime bootstrap,
 workspace and Agent preparation, batch restore and reopen, and Agent lifecycle
 control.
 
-### Dependency rule: enforced in CI
+### Layer dependencies
 
-```
-layer1-public -> layer2-core -> layer3-adapter
-layer4-runtime (independent; shares only wire-protocol types)
-```
-
-- Layer 1 must not depend on Layer 3.
-- Layer 2 must not depend on Layer 1.
-- Layer 3 must not depend on Layer 1 or Layer 2.
-- Nothing in the control plane may depend on `layer4-runtime`.
-
-A dependency edge not in this list is a CI failure, not a review comment.
+CI allows `layer1-public` to depend on `layer2-core` and `layer2-core` to depend on
+`layer3-adapter`. Reject skipped layers and reverse dependencies. The control plane
+depends on no `layer4-runtime` code. The independent runtime shares only wire-protocol types.
 
 ### Service extraction in progress
 
@@ -364,11 +335,7 @@ architecture Markdown; regenerate and review the SVGs with
 
 ## 4. Infrastructure stays outside GitHub
 
-Never commit infrastructure or deployment manifests, Kubernetes or Helm YAML,
-cloud project, cluster, IAM or service-account identifiers, internal hostnames
-or IPs, Terraform state, or environment-specific configuration to this public
-repository. Infrastructure lives outside GitHub. The ignored `infra/`, `sdk/`
-and `docs/` root paths must stay untracked.
+Follow the infrastructure restrictions in [AGENTS.md](AGENTS.md#public-repository-boundary).
 
 Build recipes live only at `web/Dockerfile`, `api/crates/cma/Dockerfile`,
 `api/crates/cmaeg/Dockerfile`, `api/crates/cma-journey-probe/Dockerfile`, and
@@ -477,58 +444,27 @@ owner to manually restart an Agent after deployment.
 | `main` | production; each merge is a release | protected; no force push; accepts PRs **only** from `develop` or from a `release/<name>` branch |
 | `release/<name>` | one frozen release candidate | cut from a commit on `develop`'s first-parent history; never receives commits of its own |
 
-### CI gates on every PR into `develop`
+### CI for pull requests into `develop`
 
-**Backend** (`api/`)
-- Format — `cargo fmt --all --check`
-- Lint — `cargo clippy --all-targets --all-features -- -D warnings`
-- Tests — `cargo nextest run`, plus `cargo test --doc`
-- Build with `--locked` so a stale `Cargo.lock` fails loudly
-- Dependency audit — `cargo deny check` (advisories, licenses, banned crates)
+CI selects tracks and image checks by changed paths. See the
+[CI workflow](.github/workflows/ci.yml) for the current repository and Rust jobs.
+Keep Cargo builds locked. Follow the gitleaks rule in §8 and the public repository boundary in AGENTS.md.
 
-**Frontend** (`web/`)
-- `CI / Web` checks path selection and applies the existing Web image policy. For selected Web changes, it also requires the six executions below.
-- Four Vitest shards cover the complete discovered unit test inventory without overlap. A separate critical coverage job verifies both designated sources and requires at least 80% aggregate lines, branches, functions and statements.
-- `Web lint and types` runs `npm run lint` (ESLint with `--max-warnings=0`) and `npm run typecheck` (`tsc --noEmit`). Both named steps must succeed. The required jobs install dependencies with `npm ci`.
-- The required result verifies the latest execution of all six jobs and checks the five unit and coverage receipts against the tested revision.
-- The separate Web qualification track reports formatting, migration counts, dependency audit, CSS collision checking, browser tests, screenshots and preview builds. These suites have their own summary and can be promoted individually after review.
-
-**Cross-cutting**
-- Secret scanning — **gitleaks**. No credential, secret, or sensitive value may exist anywhere in the repository, including tests and fixtures. **Nothing may be allowlisted or bypassed.** If a test string trips gitleaks, change the string — never add an exception.
-- Docker builds follow track and path selection and the existing image policy for `api`, `web`, `runtime`, `cmaeg`, and `runtime-omarchy`.
-- Image vulnerability scan
-- Repository structure — root contains only the allowed entries; the public-tree guard enforces private-path and manifest exclusions; layer dependency rule holds
+For selected Web changes, the [required Web workflow](.github/workflows/ci-web-required.yml)
+checks the unit and coverage receipts against the tested revision. Section 7
+lists the required checks and rollout. The separate
+[Web qualification workflow](.github/workflows/ci-web.yml) reports its own results.
 
 ### Additional gates on a PR from `develop` into `main`
 
 A release PR's head is `develop` or a `release/<name>` branch. A release branch freezes one `develop` commit, so the release candidate stops moving while the merge queue keeps advancing `develop`; CI and the release gate then run once on exactly what is released. Its head must be a commit on `develop`'s first-parent history, with no commits of its own, and it must contain `main`. A fix goes to `develop` first, and a new release branch is cut from it.
 
-Everything above, plus:
-
 - The PR is merged with a merge commit, never squashed or rebased. Production CD treats the merge's second parent as the released `develop` commit and refuses a merge whose tree differs from it.
 - Exactly one of the labels `release:major`, `release:minor`, `release:patch`. The merge derives the version from it; a PR that declares nothing cannot be released.
-- A mandatory `## Release Notes` section in the PR body, in exactly this shape:
-
-```markdown
-## Release Notes
-
-### What's New
-- ...
-
-### What's Fixed
-- ...
-
-### What's Changed
-- ...
-```
-
-All three subsections, spelled and capitalised as above, in that order, each carrying at least one bullet, and nothing but bullets underneath. Anything else is rejected — these notes are the only description a release carries, and they are read by people who were not in the review, so what they contain is not left to whoever is writing them that day.
-
-**No version number appears in the PR.** The version is derived from the release label and the previous tag, and the publisher writes it into the notes as `## Release Notes vX.Y.Z`. A number typed by an author would be a guess at what the merge decides.
-
-That section, and only that section, becomes the annotated tag message and the release notes. It ends at the next `##` heading, so anything addressed to the reviewer belongs outside it and is never published.
-
-`.github/release-notes.sh` both validates and extracts it, and is run by the gate before the merge and by the publisher after it — one script, so the notes that ship are the notes that were reviewed.
+- Write the PR's `## Release Notes` for readers who did not see the review.
+  Use the headings and bullet format in the [release-notes validator](.github/release-notes.sh).
+  Leave the version number to the publisher. The validator extracts this section
+  for the annotated tag and published notes. Put reviewer notes in a later section.
 
 ### What a merge into `main` produces
 
@@ -643,18 +579,15 @@ selects the Web track. See [the frontend design system](web/design/SYSTEM.md).
 - **Small and frequent, not bulky and infrequent.** One logical change per commit.
 - **No `Co-Authored-By` trailers.** Not for agents, not for pairs, not for anyone.
 - Commit messages state what changed and why, in the imperative mood.
-- Never commit a secret. Never commit a generated artifact that CI can produce.
+- Keep secrets and sensitive values out of all tracked files, including fixtures.
+  Fix gitleaks findings at the source. Keep secret scanning enabled and its allowlist unchanged.
+- Never commit a generated artifact that CI can produce.
 
 ---
 
 ## 9. Working rules for agents
 
-- Read this file before making structural changes. It governs.
 - **Each layer explicitly owns its scope.** Code that is semantically foreign to the layer it sits in is moved to where it belongs — not tolerated, not wrapped, not left with a comment explaining itself. A kernel's name in the supervisor, a protocol's vocabulary in the core, an escape sequence anywhere above Layer 3: each is a defect of the same kind, and each is fixed by moving the code rather than by justifying it. This is checked deliberately, not assumed.
-- Never place a source file outside its layer's directory to make an import easier — fix the design instead.
 - **Never claim an ability that has not been demonstrated.** A capability, a resume path, a wire method: run it against the pinned version before advertising it. Where something cannot be done, declare the absence — a Sandbox or Agent refused by name at creation is something a caller can plan around, and one that accepts a request and silently drops it is not.
-- Never add a root-level file to satisfy a tool; move the tool's config into `api/` or `web/`.
 - Never weaken a CI gate to make a build pass. If a gate is wrong, change the gate deliberately in its own PR with a stated reason.
-- Never add a gitleaks allowlist entry. Change the offending string.
-- Communicate deployment-surface changes privately; keep deployment inputs outside GitHub.
-- Prefer many small PRs into `develop` over one large one.
+- Prefer small, focused pull requests into `develop`.
