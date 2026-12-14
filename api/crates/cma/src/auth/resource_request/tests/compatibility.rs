@@ -180,7 +180,7 @@ async fn legacy_identity_header_preserves_independently_verified_bearers_and_key
             .all(|form| form["token_type_hint"] == "resource_request"));
     }
     assert_eq!(userinfo_calls.load(Ordering::SeqCst), 0);
-    for (hint, credential) in [("access_token", &bearer), ("api_key", &key)] {
+    for (hint, credential) in [("access_token", bearer), ("api_key", key)] {
         assert_eq!(
             forms
                 .read()
