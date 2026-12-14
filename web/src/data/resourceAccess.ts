@@ -60,7 +60,7 @@ export function useResourceShares(
   });
 }
 
-function reportHierarchyDenial<Value>(
+function reportHierarchyPolicyChange<Value>(
   read: (signal: AbortSignal) => Promise<Value>,
   onAccessChanged?: () => void,
 ) {
@@ -68,12 +68,8 @@ function reportHierarchyDenial<Value>(
     try {
       return await read(signal);
     } catch (error) {
-      if (
-        !signal.aborted &&
-        error instanceof ApiError &&
-        [401, 403, 404, 409].includes(error.status)
-      )
-        onAccessChanged?.();
+      // Resource queries already withdraw point refusals and refresh affected projections.
+      if (!signal.aborted && error instanceof ApiError && error.status === 409) onAccessChanged?.();
       throw error;
     }
   };
@@ -89,7 +85,7 @@ export function useSandboxHierarchy(
     resourceClass: 'hierarchy',
     key: ['sandbox-hierarchy', id],
     read: enabled
-      ? reportHierarchyDenial((signal) => loadSandbox(client, id, signal), onAccessChanged)
+      ? reportHierarchyPolicyChange((signal) => loadSandbox(client, id, signal), onAccessChanged)
       : undefined,
   });
 }
@@ -105,7 +101,7 @@ export function useWorkspaceHierarchy(
     resourceClass: 'hierarchy',
     key: ['workspace-hierarchy', id, sandboxId ?? null],
     read: enabled
-      ? reportHierarchyDenial(
+      ? reportHierarchyPolicyChange(
           (signal) => loadWorkspace(client, id, signal, sandboxId),
           onAccessChanged,
         )
