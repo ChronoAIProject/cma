@@ -112,6 +112,22 @@ async fn recover_page(reconciler: &SandboxReconciler, db: &mongodb::Database, ca
             .unwrap_or_else(|_| i64::from(reply.get_i32("count").unwrap()))
     };
     let admin = db.client().database("admin");
+    // This fixture has no heartbeat task. Keep the registered member current
+    // while the failpoint holds the transaction or its acknowledgement.
+    let member = db
+        .collection::<Document>("cma_agent_manager_members")
+        .update_one(
+            doc! {
+                "_id": "fixture-member",
+                "protocol": i64::from(layer2_core::agent_ownership::PROTOCOL_VERSION),
+                "draining": false,
+                "$expr": {"$gt": ["$expires_at", "$$NOW"]},
+            },
+            vec![doc! {"$set": {"expires_at": {"$add": ["$$NOW", 30_000_i64]}}}],
+        )
+        .await
+        .unwrap();
+    assert_eq!(member.modified_count, 1);
     fault.insert("appName", db.name());
     let armed = admin
         .run_command(doc! {
