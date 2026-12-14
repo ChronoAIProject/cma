@@ -1,6 +1,173 @@
 use super::*;
+use crate::runtime_request_audit::tests::LogCapture;
+use crate::store::agent_log_integrity::metadata::parse_integrity;
+use crate::store::sandbox_maintenance::mongo_integration_tests::{
+    active_sandbox, database, ready_agent,
+};
+use layer2_core::sandbox::store::{AgentLogStore, AgentStore, SandboxStore};
+use layer2_core::sandbox::AgentLogKind;
 use std::future::pending;
 use tokio::time::sleep;
+use tracing::instrument::WithSubscriber as _;
+
+async fn seed_agent(store: &MongoSandboxStore, id: &AgentId) {
+    let sandbox = active_sandbox(&format!("sbx_{}", id.as_str()));
+    store.create_sandbox(sandbox.clone()).await.unwrap();
+    let mut agent = ready_agent(&sandbox, id.as_str());
+    agent.conversation.last_seq = 0;
+    agent.conversation.conversation_id = None;
+    agent.conversation.runtime_generation = None;
+    store.create_agent(agent.clone()).await.unwrap();
+    store
+        .append_agent_log(
+            id,
+            agent.created_at.clone(),
+            AgentLogKind::Created {
+                workspace_id: agent.workspace_id.clone(),
+                worktree_id: agent.creation_worktree_id().clone(),
+            },
+        )
+        .await
+        .unwrap();
+    let cleared = store
+        .agents
+        .update_one(
+            doc! { "_id": id.as_str() },
+            doc! { "$unset": { INTEGRITY_FIELD: "" } },
+        )
+        .await
+        .unwrap();
+    assert_eq!(cleared.matched_count, 1);
+}
+
+fn skip_audit() -> (LogCapture, impl tracing::Subscriber + Send + Sync) {
+    let output = LogCapture::default();
+    let subscriber = tracing_subscriber::fmt()
+        .json()
+        .without_time()
+        .with_writer(output.clone())
+        .finish();
+    (output, subscriber)
+}
+
+fn assert_skip_audit(output: &LogCapture, missing: &AgentId) {
+    let log = output.text();
+    let events: Vec<serde_json::Value> = log
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("structured startup event"))
+        .filter(|event: &serde_json::Value| event["fields"]["outcome"] == "skipped")
+        .collect();
+    assert_eq!(events.len(), 1);
+    let event = &events[0];
+    assert_eq!(event["target"], "cma_startup");
+    assert_eq!(event["level"], "WARN");
+    assert_eq!(event["fields"]["phase"], "agent_log_admission");
+    assert_eq!(event["fields"]["reason"], "agent_missing");
+    let expected = format!("{:x}", Sha256::digest(missing.as_str()));
+    assert_eq!(
+        event["fields"]["agent_hash"].as_str(),
+        Some(expected.as_str())
+    );
+    assert!(
+        !log.contains(missing.as_str()),
+        "raw Agent ID appeared in startup logs"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn missing_middle_agent_skips_only_that_member() {
+    let (client, name, store) = database().await;
+    let [first, missing, last] =
+        ["agt_prep_a", "agt_prep_b", "agt_prep_c"].map(|id| AgentId(id.into()));
+    seed_agent(&store, &first).await;
+    seed_agent(&store, &last).await;
+    let (output, subscriber) = skip_audit();
+    let result = store
+        .clone()
+        .prepare_bounded_admission(&[first.clone(), missing.clone(), last.clone()])
+        .with_subscriber(subscriber)
+        .await;
+    let mut proofs = Vec::new();
+    for id in [&first, &last] {
+        let row = store
+            .agents
+            .find_one(doc! { "_id": id.as_str() })
+            .await
+            .unwrap()
+            .unwrap();
+        proofs.push(parse_integrity(&row).unwrap());
+    }
+    let absent = store
+        .agents
+        .find_one(doc! { "_id": missing.as_str() })
+        .await
+        .unwrap()
+        .is_none();
+    client.database(&name).drop().await.unwrap();
+
+    let prepared = result.expect("optional missing cohort member must not block startup");
+    assert_eq!(prepared.bounded_admission_agents, [first, last].into());
+    assert!(absent);
+    for proof in proofs {
+        let proof = proof.expect("valid member requires integrity metadata");
+        assert_eq!(proof.head_seq, 1);
+        assert!(proof.semantic.valid);
+    }
+    assert_skip_audit(&output, &missing);
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn single_missing_agent_leaves_an_empty_admission_cohort() {
+    let (client, name, mut store) = database().await;
+    let missing = AgentId("agt_prep_missing".into());
+    store.bounded_admission_agents.insert(missing.clone());
+    assert_eq!(
+        prepare(&store, &missing).await,
+        Err(PreparationError::AgentMissing)
+    );
+    let (output, subscriber) = skip_audit();
+    let result = store
+        .prepare_bounded_admission(std::slice::from_ref(&missing))
+        .with_subscriber(subscriber)
+        .await;
+    client.database(&name).drop().await.unwrap();
+
+    assert!(result
+        .expect("optional missing cohort member must not block startup")
+        .bounded_admission_agents
+        .is_empty());
+    assert_skip_audit(&output, &missing);
+}
+
+#[tokio::test]
+async fn only_the_startup_missing_result_is_skipped() {
+    let ids = agents(4);
+    let mut calls = Vec::new();
+    let (output, subscriber) = skip_audit();
+    let result = prepare_cohort(
+        std::collections::BTreeSet::new(),
+        &ids,
+        Instant::now,
+        async |admitted, id| {
+            calls.push(id.clone());
+            let result = if id == &ids[1] {
+                Err(PreparationError::AgentMissing)
+            } else if id == &ids[2] {
+                Err(PreparationError::Failed("preparation lookup unavailable"))
+            } else {
+                Ok(())
+            };
+            admit_prepared_agent(admitted, id, result)
+        },
+    )
+    .with_subscriber(subscriber)
+    .await;
+    assert_eq!(result.unwrap_err(), "preparation lookup unavailable");
+    assert_eq!(calls, ids[..3]);
+    assert_skip_audit(&output, &ids[1]);
+}
 
 fn agents(count: usize) -> Vec<AgentId> {
     (0..count)
