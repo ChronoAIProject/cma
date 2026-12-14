@@ -17,7 +17,11 @@ const disabled: TaskExperienceCapabilities = {
 const online = () => onlineManager.isOnline();
 const subscribeOnline = (notify: () => void) => onlineManager.subscribe(notify);
 
-export function useTaskExperience(client: CmaWebClient, accountId?: string) {
+export function useTaskExperience(
+  client: CmaWebClient,
+  accountId?: string,
+  { requireFreshAdmission = false }: { requireFreshAdmission?: boolean } = {},
+) {
   const authority = useResourceAuthority();
   const connected = useSyncExternalStore(subscribeOnline, online, online);
   const reader = client.taskExperience;
@@ -52,7 +56,8 @@ export function useTaskExperience(client: CmaWebClient, accountId?: string) {
       });
   }, [authority.session, enabled, refresh]);
   const checking =
-    observation.kind === 'pending' || (observation.kind === 'ready' && observation.refreshing);
+    observation.kind === 'pending' ||
+    (requireFreshAdmission && observation.kind === 'ready' && observation.refreshing);
   const result = enabled && observation.kind === 'ready' ? observation.result.value : undefined;
   const settled = connected && authority.enabled && (!supported || !checking);
   const confirmed = result !== undefined && !checking;

@@ -69,7 +69,7 @@ function TaskHomeContent({
   home,
   onRefresh,
 }: TaskHomeProps & { readonly onRefresh: () => void }) {
-  const policy = useTaskExperience(client, viewerId);
+  const policy = useTaskExperience(client, viewerId, { requireFreshAdmission: true });
   const titleModeSupported = useTaskTitleModeSupport(client);
   const contextual = Boolean(workspaceId || sandboxId);
   const capacity = useSandboxCapacity(client, viewerId, !contextual);
