@@ -1,5 +1,5 @@
 import { createParser, type EventSourceMessage } from 'eventsource-parser';
-import { ProtocolError, TransportError } from '../errors.js';
+import { ProtocolError, TimeoutError, TransportError } from '../errors.js';
 import { raceWithAbortSignal } from '../http.js';
 import { AgentFrameBound } from './framing.js';
 import {
@@ -16,6 +16,9 @@ import {
   v2AgentStreamError,
   type V2AgentStreamFrame,
 } from './types.js';
+
+// A quiet Agent tail still receives a comment every 15 seconds.
+const READ_IDLE_MS = 45_000;
 
 export async function* agentFrames(
   response: Response,
@@ -98,9 +101,14 @@ export async function* agentFrames(
   const decoder = new TextDecoder('utf-8', { fatal: true });
   const bound = new AgentFrameBound();
   const reader = response.body.getReader();
+  const idle = new AbortController();
+  const reading = AbortSignal.any([signal, idle.signal]);
   try {
     while (true) {
-      const { done, value } = await raceWithAbortSignal(signal, () => reader.read());
+      const timer = setTimeout(() => idle.abort(new TimeoutError(READ_IDLE_MS)), READ_IDLE_MS);
+      const { done, value } = await raceWithAbortSignal(reading, () => reader.read()).finally(() =>
+        clearTimeout(timer),
+      );
       if (value !== undefined && value.byteLength > 2 * MAX_AGENT_BYTES)
         throw new ProtocolError('Agent transport chunk exceeds its byte boundary');
       if (value !== undefined) bound.inspect(value);
