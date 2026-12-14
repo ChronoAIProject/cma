@@ -10,12 +10,14 @@ use super::{
     verification_error::VerificationFailure,
 };
 
-const START_MS: u64 = 750;
 const END_MS: u64 = 2500;
 pub(super) const MAX_DELAY: Duration = Duration::from_millis(END_MS);
 const IMMEDIATE: usize = 8;
 // Read leaders include both paced callers and the batch doing live checks.
 pub(super) const MAX_INVENTORY: usize = 2 * MAX_VERIFICATIONS;
+// Reserve only the initial batch's share of the window. A longer gap
+// concentrates the remaining checks into a second burst.
+const START_MS: u64 = END_MS * IMMEDIATE as u64 / MAX_INVENTORY as u64;
 
 pub(super) struct InventoryAdmission {
     permits: Semaphore,

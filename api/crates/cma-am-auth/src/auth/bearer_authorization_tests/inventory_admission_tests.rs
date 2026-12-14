@@ -1,6 +1,28 @@
 use super::*;
 use crate::auth::RequestAuth;
 
+#[tokio::test(start_paused = true)]
+async fn a_hundred_reads_do_not_recreate_the_burst_after_the_initial_batch() {
+    use crate::auth::inventory_admission::InventoryAdmission;
+
+    let gate = InventoryAdmission::default();
+    let expedited = tokio::sync::Notify::new();
+    let mut starts = futures_util::future::join_all((0..100).map(|_| async {
+        let _permit = gate.admit(&expedited).await.unwrap();
+        let start = tokio::time::Instant::now();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        start
+    }))
+    .await;
+    starts.sort_unstable();
+    assert!(
+        starts
+            .windows(51)
+            .all(|batch| batch[50] - batch[0] >= Duration::from_secs(1)),
+        "a rolling second must not contain more than half the burst"
+    );
+}
+
 #[tokio::test]
 async fn browser_reads_join_one_paced_batch_while_control_expedites_its_bearer() {
     use axum::{body::Body, http::Request, middleware::from_fn_with_state};
