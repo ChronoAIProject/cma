@@ -356,3 +356,121 @@ async fn forged_response_ids_and_inaccessible_receipts_have_identical_not_found_
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(value["error"]["code"], "authentication_required");
 }
+
+#[tokio::test]
+async fn keyed_agent_input_can_acknowledge_only_its_receipt() {
+    let f = fixture().await;
+    let path = "/api/v2/agents/agt_fixture/responses";
+    let body = json!({"stream": true, "input": "queue this"});
+    let post = |subject, preference: bool| {
+        let mut req = request(
+            Method::POST,
+            path,
+            subject,
+            Some("same-key"),
+            Some(body.clone()),
+        );
+        if preference {
+            req.headers_mut()
+                .insert("prefer", "return=minimal".parse().unwrap());
+        }
+        f.router.clone().oneshot(req)
+    };
+    let minimal = post("owner-a", true).await.unwrap();
+    assert_eq!(minimal.status(), StatusCode::NO_CONTENT);
+    assert_eq!(minimal.headers()["preference-applied"], "return=minimal");
+    assert_eq!(minimal.headers()["cache-control"], "private, no-store");
+    let ids = minimal.headers().clone();
+    assert!(axum::body::to_bytes(minimal.into_body(), 1)
+        .await
+        .unwrap()
+        .is_empty());
+
+    let legacy = post("owner-a", false).await.unwrap();
+    assert_eq!(legacy.status(), StatusCode::OK);
+    assert_eq!(legacy.headers()["content-type"], "text/event-stream");
+    let (status, saved) = read_json(
+        &f.router,
+        Method::POST,
+        &format!("{path}/receipt"),
+        "owner-a",
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    for (header, field) in [
+        ("x-cma-command-id", "command_id"),
+        ("x-cma-response-id", "response_id"),
+    ] {
+        assert_eq!(legacy.headers()[header], ids[header]);
+        assert_eq!(saved["receipt"][field], ids[header].to_str().unwrap());
+    }
+    let foreign = post("stranger", true).await.unwrap();
+    assert!(!foreign.status().is_success());
+    assert!(!foreign.headers().contains_key("x-cma-command-id"));
+    assert!(!foreign.headers().contains_key("x-cma-response-id"));
+    assert_eq!(
+        f.store
+            .command_work_page(&PageRequest::default())
+            .await
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn minimal_receipt_withholds_ids_when_the_bearer_expires_during_release() {
+    use layer2_core::account_deletion::{AccountDeletionError, AccountStanding};
+    use std::sync::OnceLock;
+
+    struct DelayAfterCommit(OnceLock<Arc<InMemorySandboxStore>>);
+    #[async_trait]
+    impl AccountStanding for DelayAfterCommit {
+        async fn erasing(&self, _: &SubjectId) -> Result<bool, AccountDeletionError> {
+            if let Some(store) = self.0.get() {
+                if !store
+                    .command_work_page(&PageRequest::default())
+                    .await
+                    .unwrap()
+                    .items
+                    .is_empty()
+                {
+                    tokio::time::advance(Duration::from_secs(2)).await;
+                }
+            }
+            Ok(false)
+        }
+    }
+    let standing = Arc::new(DelayAfterCommit(OnceLock::new()));
+    let f = fixture_with_standing(standing.clone()).await;
+    assert!(standing.0.set(f.store.clone()).is_ok());
+    let mut req = request(
+        Method::POST,
+        "/api/v2/agents/agt_fixture/responses",
+        "owner-a",
+        Some("expires"),
+        Some(json!({"input":"queued text","stream":true})),
+    );
+    req.headers_mut()
+        .insert("prefer", "return=minimal".parse().unwrap());
+    let mut principal = context("owner-a");
+    principal.credential_source = CredentialSource::Independent {
+        expires_at: Some(SystemTime::now() + Duration::from_secs(1)),
+    };
+    req.extensions_mut().insert(principal);
+    let reply = f.router.oneshot(req).await.unwrap();
+    assert_eq!(
+        f.store
+            .command_work_page(&PageRequest::default())
+            .await
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
+    assert_eq!(reply.status(), StatusCode::UNAUTHORIZED);
+    assert!(!reply.headers().contains_key("x-cma-command-id"));
+    assert!(!reply.headers().contains_key("x-cma-response-id"));
+}

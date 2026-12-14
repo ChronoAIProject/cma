@@ -69,9 +69,12 @@ pub(super) async fn create(
 #[utoipa::path(
     post, path = "/api/v2/agents/{agent_id}/responses", tag = "responses v2",
     request_body = CreateV2ResponseRequest,
-    params(("agent_id" = String, Path), ("Idempotency-Key" = Option<String>, Header)),
+    params(("agent_id" = String, Path), ("Idempotency-Key" = Option<String>, Header),
+        ("Prefer" = Option<String>, Header, description = "For keyed Agent input, return=minimal requests only the authorized receipt IDs.")),
     responses(
         (status = 200, body = String, content_type = "text/event-stream"),
+        (status = 204, description = "Durable input receipt. Observe the Agent or response independently.", headers(
+            ("x-cma-command-id" = String), ("x-cma-response-id" = String), ("Preference-Applied" = String))),
         (status = 400, description = "Malformed or missing JSON (invalid_json)", body = error::ResponsesV2ErrorEnvelope),
         (status = 409, description = "Command admission conflict", body = error::ResponsesV2ErrorEnvelope),
         (status = 422, description = "Invalid request fields or reuse of a message key with different input (agent_command_key_conflict)", body = error::ResponsesV2ErrorEnvelope)
@@ -133,6 +136,11 @@ async fn submit(
     };
     let binding =
         auth.context.credential_source == layer2_core::resource_access::CredentialSource::Binding;
+    let receipt_only = !binding
+        && alias.is_some()
+        && headers.contains_key("idempotency-key")
+        && crate::agent_v2::preference(&headers, "return=minimal");
+    let credential_deadline = auth.context.credential_deadline();
     if !binding && body.get("event_context").is_some() {
         return error::error(
             StatusCode::FORBIDDEN,
@@ -322,6 +330,24 @@ async fn submit(
         }
         Err(value) => return error::admission(value),
     };
+    if receipt_only {
+        if credential_deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
+            return error::unauthenticated();
+        }
+        let Some(id) = &admitted.receipt.response_id else {
+            return error::admission(CommandLedgerError::Corrupt.into());
+        };
+        return (
+            StatusCode::NO_CONTENT,
+            [
+                ("preference-applied", "return=minimal"),
+                ("cache-control", "private, no-store"),
+                ("x-cma-command-id", admitted.receipt.command_id.as_str()),
+                ("x-cma-response-id", id.as_str()),
+            ],
+        )
+            .into_response();
+    }
     let mut failures =
         ObservationFailures::new(crate::rest::request_id_from_headers(&headers), true, None);
     failures.bind(&admitted.receipt);
