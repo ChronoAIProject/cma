@@ -86,8 +86,12 @@ class WebOverlayTests(unittest.TestCase):
         self.candidate, self.new_config, self.new_html = fixture_archive(self.root, "c" * 40, "0.22.10")
 
     def test_a_through_c_include_older_still_in_window_without_rewriting_html(self):
-        result = assemble(self.incumbent, self.candidate, [self.first], self.root, max_files=16, max_bytes=512)
-        self.assertEqual(result["asset_count"], 4)
+        old, _, _ = fixture_archive(self.root, "d" * 40, "0.22.7", extra_assets={"lazy-d.js": b"older chunk"})
+        retained = [replace(old, completed_rollouts=6), self.first]
+        with self.assertRaisesRegex(Refusal, "approved budget"):
+            assemble(self.incumbent, self.candidate, retained, self.root, max_files=5, max_bytes=512)
+        result = assemble(self.incumbent, self.candidate, retained, self.root, max_files=6, max_bytes=512)
+        self.assertEqual(result["asset_count"], 6)
         proof = result["asset_manifest_sha256"]
         for role, version, expected, raw in (("prepare", "0.22.9", self.incumbent, self.old_config),
                                              ("promote", "0.22.10", self.candidate, self.new_config)):
@@ -102,6 +106,8 @@ class WebOverlayTests(unittest.TestCase):
             self.assertNotIn(HTML, entries)
             marker = entries.pop(FALLBACK + "cma-asset-manifest-" + proof + ".json")
             self.assertEqual(hashed(marker), proof)
+            self.assertEqual(entries.pop(FALLBACK + "index-d.js"), b"release-d")
+            self.assertEqual(entries.pop(FALLBACK + "lazy-d.js"), b"older chunk")
             self.assertEqual(set(entries), {FALLBACK + name for name in
                                              ("index-a.js", "index-b.js", "index-c.js", "common.css")})
         self.assertEqual(result["sentinels"]["incumbent"]["path"], "/assets/index-b.js")
