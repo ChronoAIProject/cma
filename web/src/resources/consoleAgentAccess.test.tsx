@@ -88,6 +88,56 @@ it('reopens retained personal routes without preparing another transport and res
   view.unmount();
 });
 
+it('revalidates personal access without reloading usage and history for the same open Agent', async () => {
+  vi.useFakeTimers();
+  try {
+    const h = harness();
+    const sdk = createClient({
+      fetch: async () =>
+        Response.json({
+          ...WIRE_AGENT,
+          id: AGENT_DETAIL.id,
+          workspace: { ...WIRE_AGENT.workspace, id: AGENT_DETAIL.workspace.id },
+          sandbox: { ...WIRE_AGENT.sandbox, id: AGENT_DETAIL.sandbox.id },
+        }),
+    });
+    const client = { ...h.client, resourceViews: sdk };
+    const access = vi.spyOn(sdk.agents, 'readAccessible');
+    const usage = vi.spyOn(client, 'readAgentUsage');
+    const transcript = vi.spyOn(client, 'readAgentTranscript');
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const view = renderHook(() => {
+      const route = useConsoleAgentAccess(client, 'agt_1', 'alice', 0, navigate, true);
+      return useAgentController(client, route.personalAgentId, {
+        viewerId: 'alice',
+        authorizedLineage: route.agentAccess.personalLineage,
+        suspended: route.accessUncertain,
+      });
+    });
+    const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    await advance(1);
+    expect(view.result.current.state.status).toBe('ready');
+    expect(usage).toHaveBeenCalledOnce();
+    for (let interval = 0; interval < 20; interval++) await advance(30_000);
+    expect(access).toHaveBeenCalledTimes(21);
+    expect(usage).toHaveBeenCalledOnce();
+    expect(transcript).toHaveBeenCalledOnce();
+    visibility.mockReturnValue('hidden');
+    act(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
+    await advance(35_000);
+    expect(access).toHaveBeenCalledTimes(21);
+    visibility.mockReturnValue('visible');
+    act(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
+    await advance(1);
+    expect(access).toHaveBeenCalledTimes(22);
+    expect(usage).toHaveBeenCalledOnce();
+    expect(transcript).toHaveBeenCalledOnce();
+    view.unmount();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it.each(['personal', 'shared', 'denied'] as const)(
   'keeps transport selection and protected loading behind %s access classification',
   async (access) => {

@@ -73,8 +73,19 @@ export function useAgentAccess(
                   sandboxId: detail.sandbox.id,
                 },
               };
-              setKnown((current) =>
-                [
+              setKnown((current) => {
+                const latest = current.at(-1);
+                // Refresh access without restarting opening reads for an unchanged lineage.
+                if (
+                  latest?.client === client &&
+                  latest.viewerId === viewerId &&
+                  latest.context === context &&
+                  latest.agentId === agentId &&
+                  latest.lineage.workspaceId === detail.workspace.id &&
+                  latest.lineage.sandboxId === detail.sandbox.id
+                )
+                  return current;
+                return [
                   ...current.filter(
                     (item) =>
                       item.client === client &&
@@ -83,8 +94,8 @@ export function useAgentAccess(
                       item.agentId !== agentId,
                   ),
                   value,
-                ].slice(-6),
-              );
+                ].slice(-6);
+              });
               return { value: { detail } };
             }
             setKnown((current) => current.filter((item) => item.agentId !== agentId));
