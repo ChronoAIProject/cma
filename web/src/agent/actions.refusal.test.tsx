@@ -114,3 +114,39 @@ it('retains the server guidance for a temporarily unavailable Agent', async () =
     undefined,
   );
 });
+
+it('blocks dispatch when fresh paused-Sandbox proof fails', async () => {
+  const input = options();
+  const dispatch = vi.fn();
+  const verifyInput = vi.fn().mockResolvedValue({
+    allowed: false,
+    notice: 'Checking Sandbox status.',
+    onPausedDispatch: dispatch,
+  });
+  const view = renderHook(() => useAgentActions({ ...input, verifyInput }));
+  await act(() => view.result.current.run('Keep my draft'));
+  expect(verifyInput).toHaveBeenCalledOnce();
+  expect(input.client.runAgent).not.toHaveBeenCalled();
+  expect(dispatch).not.toHaveBeenCalled();
+});
+
+it.each([
+  { status: 403, settled: 1 },
+  { status: 503, settled: 0 },
+])(
+  'settles paused-Sandbox observation only on definite refusal ($status)',
+  async ({ status, settled }) => {
+    const input = options();
+    const settle = vi.fn();
+    const onPausedDispatch = vi.fn(() => ({ settle, identify: vi.fn() }));
+    const verifyInput = vi.fn().mockResolvedValue({ allowed: true, onPausedDispatch });
+    const run = vi.mocked(input.client.runAgent).mockImplementationOnce(async () => {
+      expect(onPausedDispatch).toHaveBeenCalledOnce();
+      throw new ApiError(status, 'Send failed');
+    });
+    const view = renderHook(() => useAgentActions({ ...input, verifyInput }));
+    await act(() => view.result.current.run('Keep my draft'));
+    expect(run).toHaveBeenCalledOnce();
+    expect(settle).toHaveBeenCalledTimes(settled);
+  },
+);

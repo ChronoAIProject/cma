@@ -133,3 +133,51 @@ it('checks the monotonic deadline on return even if background timers were suspe
   expect(hook.result.current.inputAvailability.notice).toBe('Checking Sandbox status.');
   hook.unmount();
 });
+
+it('keeps the original 90-second server floor after dispatch to a paused Sandbox', async () => {
+  vi.useFakeTimers();
+  const read = vi.fn(async () => sandboxFixture('paused'));
+  const client = agentClient({ readSandbox: read });
+  const hook = renderHook(() => useSandboxInput(client, 'agt_1', 'sbx_1'));
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  await act(async () => {
+    const proof = await hook.result.current.verifyInput(new AbortController().signal);
+    expect(proof.allowed).toBe(true);
+    expect(proof.onPausedDispatch).toBeDefined();
+    read.mockRejectedValueOnce(new ApiError(429, 'Wait', undefined, undefined, 90_000));
+    proof.onPausedDispatch!();
+  });
+  expect(read).toHaveBeenCalledTimes(3);
+  await act(() => vi.advanceTimersByTimeAsync(89_999));
+  expect(read).toHaveBeenCalledTimes(3);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(read).toHaveBeenCalledTimes(4);
+  expect(hook.result.current.inputAvailability.allowed).toBe(true);
+});
+
+it('does not restart a paused-send window on return after the monotonic deadline', async () => {
+  vi.useFakeTimers();
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  const read = vi.fn(async () => sandboxFixture('paused'));
+  const client = agentClient({ readSandbox: read });
+  const hook = renderHook(() => useSandboxInput(client, 'agt_1', 'sbx_1'));
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  await act(async () => {
+    const proof = await hook.result.current.verifyInput(new AbortController().signal);
+    expect(proof.onPausedDispatch).toBeDefined();
+    proof.onPausedDispatch!();
+  });
+  expect(read).toHaveBeenCalledTimes(3);
+  act(() => {
+    hidden.mockReturnValue(true);
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 35_000);
+  vi.setSystemTime(Date.now() + 35_000);
+  await act(async () => {
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await act(() => vi.advanceTimersByTimeAsync(20_000));
+  expect(read).toHaveBeenCalledTimes(3);
+});
