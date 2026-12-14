@@ -58,6 +58,10 @@ impl Proof {
         self.nonce.starts_with(FILE_PREVIEW_IDENTITY_NONCE)
     }
 
+    pub(super) fn is_current(&self) -> bool {
+        now().is_ok_and(|now| now < self.until && self.until <= now + 10)
+    }
+
     pub(super) fn reports_file_handoff(&self) -> bool {
         self.nonce.starts_with(FILE_HANDOFF_NONCE)
     }
@@ -248,8 +252,7 @@ impl Authentication {
         let proof: Proof =
             serde_json::from_slice(&URL_SAFE_NO_PAD.decode(encoded).map_err(|_| ())?)
                 .map_err(|_| ())?;
-        let now = now()?;
-        if proof.until <= now || proof.until > now + 10 {
+        if !proof.is_current() {
             return Err(());
         }
         Ok(proof)

@@ -3,6 +3,7 @@ mod acceptance;
 mod cluster_fixture;
 mod environment;
 mod live_reattach_tests;
+mod poke_membership;
 mod prepared_receipt_tests;
 mod reconcile_wake_tests;
 mod transport_auth;

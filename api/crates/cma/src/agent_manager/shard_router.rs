@@ -353,6 +353,14 @@ impl ShardView {
         self.members.get(slot)
     }
 
+    /// Only live, compatible, non-draining members enter a view. Its deadline
+    /// is capped at the earliest of their expirations.
+    pub(crate) fn contains_member(&self, instance: &str) -> bool {
+        self.members
+            .binary_search_by(|member| member.instance_id.as_str().cmp(instance))
+            .is_ok()
+    }
+
     pub(crate) fn my_assigned_buckets(&self) -> &[u16] {
         &self.assigned_buckets
     }

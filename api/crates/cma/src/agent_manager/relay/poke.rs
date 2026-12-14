@@ -475,7 +475,7 @@ pub(super) async fn serve(State(relay): State<Arc<Relay>>, request: Request) -> 
     let Ok(Hint { shard_id }) = serde_json::from_slice(&inbound.body) else {
         return StatusCode::BAD_REQUEST;
     };
-    if let Err(status) = inbound.owns(&relay, shard_id) {
+    if let Err(status) = inbound.owns(&relay, shard_id).await {
         return status;
     }
     inbound.notify_lanes();

@@ -287,7 +287,7 @@ pub(in crate::agent_manager::relay) async fn serve_prepared(
     let Some(wake) = receipt.into_wake(&inbound.proof.sender) else {
         return StatusCode::BAD_REQUEST;
     };
-    if let Err(status) = inbound.owns(&relay, wake.consumption.lane.shard_id()) {
+    if let Err(status) = inbound.owns(&relay, wake.consumption.lane.shard_id()).await {
         return status;
     }
     // Acknowledge only a receipt this member's hand-off now holds. A full

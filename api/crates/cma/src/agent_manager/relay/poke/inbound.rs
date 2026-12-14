@@ -7,10 +7,7 @@ use axum::{
     extract::Request,
     http::StatusCode,
 };
-use layer2_core::{
-    agent_ownership::{MembershipUpdate, PROTOCOL_VERSION},
-    sandbox_shard_id, SandboxId, SHARD_BUCKET_COUNT,
-};
+use layer2_core::{sandbox_shard_id, SandboxId, SHARD_BUCKET_COUNT};
 use std::sync::Arc;
 use tokio::{
     sync::{Notify, SemaphorePermit},
@@ -78,6 +75,7 @@ pub(super) async fn admit<'a>(
         peer.authentication
             .verify(proof, &parts.method, &parts.uri, &parts.headers, &body)
     else {
+        record("invalid_proof");
         return Err(StatusCode::FORBIDDEN);
     };
     Ok(Inbound {
@@ -91,40 +89,57 @@ pub(super) async fn admit<'a>(
 impl Inbound<'_> {
     /// Admit the hint for `bucket`: the sender is a live member and this
     /// member is the bucket's current owner, as the proof names it.
-    pub(super) fn owns(&self, relay: &Relay, bucket: u16) -> Result<(), StatusCode> {
+    pub(super) async fn owns(&self, relay: &Relay, bucket: u16) -> Result<(), StatusCode> {
         if bucket >= SHARD_BUCKET_COUNT {
             return Err(StatusCode::BAD_REQUEST);
         }
-        let now = Instant::now();
-        let membership = relay.coordinator.subscribe_membership();
-        let sender_is_live = match &*membership.borrow() {
-            MembershipUpdate::Confirmed(view) if now < view.valid_until => {
-                let elapsed = i64::try_from(
-                    now.saturating_duration_since(view.sample_started_at)
-                        .as_millis(),
-                )
-                .unwrap_or(i64::MAX);
-                let membership_now = view.membership.now_ms.saturating_add(elapsed);
-                view.membership.members.iter().any(|member| {
-                    member.instance_id == self.proof.sender
-                        && member.instance_id != self.wake.local
-                        && !member.draining
-                        && member.protocol == PROTOCOL_VERSION
-                        && member.is_live(membership_now)
-                })
-            }
-            _ => false,
-        };
-        if !sender_is_live {
-            // The cluster HMAC already verified this peer. Prompt an immediate
-            // membership refresh so a newly restarted incarnation is discovered
-            // without waiting out the heartbeat interval.
-            relay.coordinator.request_membership_refresh();
+        if self.proof.sender == self.wake.local || self.proof.owner.instance_id != self.wake.local {
+            record("wrong_peer");
             return Err(StatusCode::FORBIDDEN);
         }
-        let Some(view) = self.wake.routing.snapshot(now) else {
-            return Err(StatusCode::SERVICE_UNAVAILABLE);
+        // New peers may send before our next heartbeat. Subscribe before reading
+        // to cover publication racing the check. One coalesced refresh suffices
+        // for the whole burst, without replaying a proof or granting authority.
+        let mut revisions = self.wake.routing.subscribe_placement_revision();
+        let current = || self.wake.routing.snapshot(Instant::now());
+        let confirmed = || current().filter(|view| view.contains_member(&self.proof.sender));
+        let view = if let Some(view) = confirmed() {
+            view
+        } else {
+            relay.coordinator.request_membership_refresh();
+            // A delayed revision can already be superseded by another join or
+            // drain. Wait for matching membership and placement in one budget.
+            let wait = async {
+                while revisions.changed().await.is_ok() && relay.coordinator.is_ready() {
+                    if let Some(view) = confirmed() {
+                        return Some(view);
+                    }
+                }
+                None
+            };
+            let result = timeout(NETWORK_BUDGET / 2, wait).await;
+            if !relay.coordinator.is_ready()
+                || self
+                    .wake
+                    .peer
+                    .as_ref()
+                    .is_none_or(|p| p.inbound.is_closed())
+            {
+                return Err(StatusCode::SERVICE_UNAVAILABLE);
+            }
+            match result {
+                Ok(Some(view)) => view,
+                _ if current().is_none() => return Err(StatusCode::SERVICE_UNAVAILABLE),
+                _ => {
+                    record("unconfirmed_sender");
+                    return Err(StatusCode::FORBIDDEN);
+                }
+            }
         };
+        if !self.proof.is_current() {
+            record("expired_proof");
+            return Err(StatusCode::FORBIDDEN);
+        }
         let Some(owner) = view
             .owner_of(bucket)
             .filter(|owner| owner.instance_id == self.wake.local)
@@ -132,6 +147,7 @@ impl Inbound<'_> {
             return Err(StatusCode::CONFLICT);
         };
         if self.proof.owner != recipient(owner) {
+            record("wrong_recipient");
             return Err(StatusCode::FORBIDDEN);
         }
         Ok(())

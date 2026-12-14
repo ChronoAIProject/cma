@@ -125,8 +125,14 @@ pub(in crate::agent_manager::relay) mod poke_contracts {
     }
 
     async fn configure_router(instance: &Instance) -> (WakeAfterCommit, Lanes, Arc<ShardRouter>) {
+        instance.coordinator.maintain().await.unwrap();
+        install_registered_router(instance)
+    }
+
+    pub(in crate::agent_manager::relay) fn install_registered_router(
+        instance: &Instance,
+    ) -> (WakeAfterCommit, Lanes, Arc<ShardRouter>) {
         let coordinator = instance.coordinator.clone();
-        coordinator.maintain().await.unwrap();
         let router = Arc::new(ShardRouter::new(coordinator.instance_id.clone()));
         let updates = coordinator.subscribe_membership();
         router
