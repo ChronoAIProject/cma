@@ -17,7 +17,7 @@ import ci_retry
 from ci_tracks.git_comparison import comparison_details, first_parents, shallow
 from staging_cd_behind_fixture import Develop
 from staging_cd_common import Refusal
-from staging_cd_compatibility import GROUP, RECIPE, VERSION_FILE
+from staging_cd_compatibility import GROUP
 from staging_cd_contract_tests import fixture_source
 from staging_cd_history import DevelopHistory
 from staging_cd_plan_window import (MANIFEST, PROPAGATION_SECONDS, PlanRefused, Window, newest_finals, plan_window,
@@ -447,19 +447,14 @@ class Repository:
         self.run("commit", "--allow-empty", "-qm", "Root")
         added = added or {}
         names = sorted(set(DEPLOYABLES.values()) - {name for later in added.values() for name in later})
-        current = {}
         if contract_at is not None:
-            fixture_source(self.root)
-            current = {path: (self.root / path).read_text() for path in (RECIPE, VERSION_FILE)}
-            for path, content in current.items():
-                (self.root / path).write_text(content.replace('"3"', '"2"'))
+            fixture_source(self.root, runtime_contract="3")
         self.manifest(names)
         self.base = self.commit("Base")
         self.commits = []
         for index in range(count):
             if index == contract_at:
-                for path, content in current.items():
-                    (self.root / path).write_text(content)
+                fixture_source(self.root)
             if index in added:
                 names = sorted(names + added[index])
                 self.manifest(names)
