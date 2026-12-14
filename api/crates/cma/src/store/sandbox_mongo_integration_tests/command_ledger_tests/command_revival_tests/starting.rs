@@ -298,6 +298,11 @@ async fn assert_success(
         interrupted
     );
     let (_, before, _) = fixture.documents().await;
+    // Admission parks the command before a worker owns the Revive.
+    let original = reviving.in_flight_operation().unwrap();
+    let claimed = store.replace_reopen_fixture_owner(reviving, original).await;
+    let reviving = store.get_sandbox(&reviving.id).await.unwrap().unwrap();
+    assert_eq!(reviving.in_flight_operation(), Some(&claimed));
     let ctx = store
         .read_admitted_sandbox_operation(
             &reviving.id,
@@ -306,8 +311,10 @@ async fn assert_success(
         .await
         .unwrap()
         .unwrap();
+    assert_eq!(ctx.lease.op_id, original.op_id);
+    assert!(ctx.owner_epoch > 0);
     let active = store
-        .publish_original_image_without_followup_fixture(&ctx, reviving)
+        .publish_original_image_without_followup_fixture(&ctx, &reviving)
         .await;
     assert_eq!(active.status, SandboxStatus::Active);
     assert_eq!(
