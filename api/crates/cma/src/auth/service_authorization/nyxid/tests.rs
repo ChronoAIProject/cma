@@ -24,6 +24,7 @@ struct Peer {
     exchange: Mutex<Vec<BTreeMap<String, String>>>,
     identity: Mutex<Value>,
     retained_identity: Mutex<Value>,
+    exchanged_access: Mutex<String>,
 }
 struct Fixture {
     auth: Arc<AuthState>,
@@ -59,7 +60,7 @@ async fn introspect(
     Form(form): Form<BTreeMap<String, String>>,
 ) -> Json<Value> {
     assert_eq!(form["client_id"], "cma-fixture");
-    Json(if form["token"] == "exchanged-fixture" {
+    Json(if form["token"] == *peer.exchanged_access.lock().await {
         peer.identity.lock().await.clone()
     } else if form["token"] == "retained-fixture" || form["token"] == "refreshed-fixture" {
         peer.retained_identity.lock().await.clone()
@@ -71,7 +72,7 @@ impl Fixture {
     async fn new() -> Self {
         let peer = Arc::new(Peer {
             discovery: Mutex::new(json!({
-                "issuer":"https://identity.example", "authorization_endpoint":"https://api.identity.example/oauth/authorize",
+                "issuer":"https://identity.example", "authorization_endpoint":"https://login.identity.example/oauth/authorize",
                 "token_endpoint":"https://api.identity.example/oauth/token", "introspection_endpoint":"https://api.identity.example/oauth/introspect",
                 "userinfo_endpoint":"https://api.identity.example/oauth/userinfo"})),
             consents: Mutex::new(json!({"consents":[grant(&[DRIVE],None)]})),
@@ -82,6 +83,7 @@ impl Fixture {
             exchange: Mutex::new(Vec::new()),
             identity: Mutex::new(identity()),
             retained_identity: Mutex::new(identity()),
+            exchanged_access: Mutex::new("exchanged-fixture".into()),
         });
         let app =
             Router::new()
@@ -119,11 +121,11 @@ impl Fixture {
                         |State(peer): State<Arc<Peer>>,
                          Form(form): Form<BTreeMap<String, String>>| async move {
                             let token = if form.get("grant_type").is_some_and(|value| value == "refresh_token") {
-                                "refreshed-fixture"
+                                "refreshed-fixture".to_owned()
                             } else if form.get("redirect_uri").is_some_and(|value| value.ends_with("/auth/callback")) {
-                                "new-sign-in-fixture"
+                                "new-sign-in-fixture".to_owned()
                             } else {
-                                "exchanged-fixture"
+                                peer.exchanged_access.lock().await.clone()
                             };
                             peer.exchange.lock().await.push(form);
                             Json(json!({"access_token":token,"refresh_token":"refreshed-refresh-fixture","expires_in":3600}))
@@ -219,6 +221,11 @@ async fn live_grant_requests_only_exact_missing_uuid_and_preserves_original_logi
         .await
         .unwrap()
         .unwrap();
+    assert_eq!(
+        url.origin(),
+        f.authority().authorization_origin().unwrap().origin()
+    );
+    assert_eq!(url.host_str(), Some("login.identity.example"));
     let query: BTreeMap<_, _> = url.query_pairs().into_owned().collect();
     assert_eq!(query["requested_service_ids"], GITHUB);
     assert_eq!(query["service_access_mode"], "incremental");
@@ -379,29 +386,8 @@ async fn changed_or_legacy_grant_does_not_emit_a_stale_incremental_request() {
     assert!(f.authority().missing(&f.auth, &f.intent()).await.is_err());
 }
 
-#[tokio::test]
-async fn unsupported_management_credentials_do_not_mean_revoked_or_permit_recovery() {
-    let f = Fixture::new().await;
-    *f.peer.status.lock().await = StatusCode::FORBIDDEN;
-    *f.peer.consents.lock().await = json!({"error":"forbidden","details":{
-        "reason":"credential_type_unsupported","credential_type":"oauth_client",
-        "accepted":["user_session"]}});
-    let account = f
-        .authority()
-        .account(&f.auth, &SubjectId::new("owner"))
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(account.management_credential_unsupported);
-    assert_eq!(serde_json::to_value(account.status).unwrap(), "unknown");
-    assert!(f.authority().missing(&f.auth, &f.intent()).await.is_err());
-    assert!(f
-        .authority()
-        .consent_url(&f.auth, &f.intent(), "state", "challenge")
-        .await
-        .is_err());
-    assert!(f.peer.exchange.lock().await.is_empty());
-}
+#[path = "tests/incremental.rs"]
+mod incremental;
 
 #[tokio::test]
 async fn discovery_cannot_redirect_consent_or_exchange_outside_the_pinned_origins() {
