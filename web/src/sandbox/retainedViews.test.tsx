@@ -42,11 +42,13 @@ function fixture() {
     revalidate_at: null,
     policy_revision: 1,
   };
-  const access = vi.fn(async () => ({
-    capabilities: ['view_details'],
-    revalidate_at: null,
-    policy_revision: 1,
-  }));
+  const access = vi.fn(
+    async (): Promise<Omit<typeof grant, 'owner'> & { owner?: typeof grant.owner }> => ({
+      capabilities: ['view_details'],
+      revalidate_at: null,
+      policy_revision: 1,
+    }),
+  );
   const shared = { value: false };
   const sdk = createClient({
     baseUrl: 'https://fixture.invalid',
@@ -179,6 +181,34 @@ it('retains owner details under the independent proof and withdraws them when it
     vi.useRealTimers();
   }
 });
+
+it.each(['ownership', 'view capability'] as const)(
+  'withdraws retained Sandbox details when the current proof revokes %s',
+  async (revoked) => {
+    vi.useFakeTimers();
+    try {
+      const f = fixture();
+      render(f.authenticated());
+      await act(async () => {});
+      f.failDetail(503);
+      await act(() => vi.advanceTimersByTimeAsync(60_001));
+      expect(screen.getByRole('heading', { name: 'Atlas' })).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Pause' })).toBeDisabled();
+
+      f.access.mockResolvedValue({
+        capabilities: revoked === 'ownership' ? ['view_details'] : [],
+        owner: { kind: 'person', is_current_person: revoked !== 'ownership' },
+        revalidate_at: null,
+        policy_revision: 2,
+      });
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      expect(screen.queryByRole('heading', { name: 'Atlas' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Pause' })).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
 
 it('withholds cached owner details until access is checked and holds commands until detail is fresh', async () => {
   const f = fixture();

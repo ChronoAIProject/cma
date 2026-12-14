@@ -88,16 +88,19 @@ it('keeps a repeated read failure unknown without a new polling loop', async () 
   expect(screen.queryByText('Fresh owner environment')).not.toBeInTheDocument();
 });
 
-it.each([401, 403, 404])('does not treat %s as a transient recovery signal', async (status) => {
-  const f = fixture();
-  f.state.status = status;
-  render(f.draw());
-  await act(async () => {});
-  await act(async () => fireEvent(window, new Event('online')));
-  expect(f.fetch).toHaveBeenCalledTimes(1);
-  expect(screen.getByRole('button', { name: 'Check Sandbox access' })).toBeVisible();
-  expect(screen.queryByText('Fresh owner environment')).not.toBeInTheDocument();
-});
+it.each([401, 403, 404, 410])(
+  'does not treat %s as a transient recovery signal',
+  async (status) => {
+    const f = fixture();
+    f.state.status = status;
+    render(f.draw());
+    await act(async () => {});
+    await act(async () => fireEvent(window, new Event('online')));
+    expect(f.fetch).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Check Sandbox access' })).toBeVisible();
+    expect(screen.queryByText('Fresh owner environment')).not.toBeInTheDocument();
+  },
+);
 
 it.each([429, 503])(
   'preserves %s Retry-After across explicit retry and online recovery',
