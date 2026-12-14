@@ -82,6 +82,7 @@ pub(in crate::supervisor) fn workspace_plan(
 
 pub(in crate::supervisor) fn test_credential() -> layer3_adapter::wire::v4::CredentialPlan {
     layer3_adapter::wire::v4::CredentialPlan {
+        github_public_only: false,
         value: RuntimeCredential::new("synthetic"),
         custody_generation: Some(1),
         github_route: None,

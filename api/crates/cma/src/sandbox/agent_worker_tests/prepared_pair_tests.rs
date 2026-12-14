@@ -193,6 +193,7 @@ async fn prepared_pair_retains_each_legacy_prompt_and_conversation() {
             &reserved,
             &fixture.operation,
             CredentialPlan {
+                github_public_only: false,
                 value: layer3_adapter::RuntimeCredential::new("synthetic-credential"),
                 custody_generation: Some(1),
                 github_route: None,

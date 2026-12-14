@@ -91,6 +91,7 @@ async fn prepared_startup_preserves_the_original_conversation_across_takeover() 
         },
     };
     let credential = CredentialPlan {
+        github_public_only: false,
         value: layer3_adapter::RuntimeCredential::new("fixture-key"),
         custody_generation: Some(1),
         github_route: None,

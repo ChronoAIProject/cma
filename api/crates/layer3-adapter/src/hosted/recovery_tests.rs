@@ -201,6 +201,7 @@ async fn retained_reopen_replays_exactly_and_rejects_another_home() {
         RestoreAndReopenBatchPayload {
             rt_op_id: "c".repeat(64),
             credential: CredentialPlan {
+                github_public_only: false,
                 value: RuntimeCredential::new("fixture-reopen-credential"),
                 custody_generation: Some(2),
                 github_route: None,
@@ -282,6 +283,7 @@ async fn unbootstrapped_runtime_cannot_acknowledge_retained_reopen() {
         RestoreAndReopenBatchPayload {
             rt_op_id: "c".repeat(64),
             credential: CredentialPlan {
+                github_public_only: false,
                 value: crate::RuntimeCredential::new("fixture-reopen-credential"),
                 custody_generation: Some(1),
                 github_route: None,

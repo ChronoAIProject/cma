@@ -90,6 +90,7 @@ async fn github_write_budget_prevents_invalid_or_slow_writes_before_dispatch() {
     let holder = CredentialHolder::new();
     holder
         .install(&CredentialPlan {
+            github_public_only: false,
             value: "scoped-fixture".into(),
             custody_generation: Some(7),
             github_route: None,

@@ -90,6 +90,7 @@ impl Native {
             v4::BootstrapRuntimePayload {
                 rt_op_id: operation_key(&runtime.sandbox_id, "bootstrap_runtime"),
                 credential: v4::CredentialPlan {
+                    github_public_only: false,
                     value: RuntimeCredential::new("loopback-supervision-credential"),
                     custody_generation: Some(1),
                     github_route: None,

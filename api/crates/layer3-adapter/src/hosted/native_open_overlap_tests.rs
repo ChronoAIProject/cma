@@ -319,6 +319,7 @@ async fn attachment_replay_keeps_stream_and_exact_home_through_acknowledged_outp
             PrepareAgentResourcesPayload {
                 rt_op_id: open.request.rt_op_id.clone(),
                 credential: CredentialPlan {
+                    github_public_only: false,
                     value: crate::RuntimeCredential::new("fixture"),
                     custody_generation: Some(1),
                     github_route: None,

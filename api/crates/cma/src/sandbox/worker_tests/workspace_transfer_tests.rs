@@ -106,6 +106,7 @@ async fn owned(
         &prepared,
         &ctx,
         CredentialPlan {
+            github_public_only: false,
             value: layer3_adapter::RuntimeCredential::new(material.value.expose()),
             custody_generation: Some(material.authority.generation),
             github_route: material.github_route,

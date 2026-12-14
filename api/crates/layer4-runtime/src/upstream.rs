@@ -1,15 +1,17 @@
-use std::sync::Arc;
-
 use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse as _, Response};
 use axum::routing::any;
 use axum::Router;
-use layer3_adapter::{wire::v4::CredentialPlan, GithubCredentialRoute};
-use tokio::sync::RwLock;
 
 use crate::config::{ProxyConfig, RuntimeConfig};
+#[path = "upstream_credential.rs"]
+mod custody;
+use custody::Credential;
+pub(crate) use custody::CredentialHolder;
+#[path = "github_public_read.rs"]
+pub(crate) mod github_public_read;
 use crate::failure::{Result, RuntimeError};
 use crate::upstream_target::TargetBase;
 #[path = "github_scope_proxy.rs"]
@@ -21,125 +23,13 @@ mod headers;
 pub(crate) use headers::{copy_request_headers, copy_response_headers, encoded, headers_contain};
 
 const MAX_REQUEST_BYTES: usize = 16 * 1024 * 1024;
-const MAX_CREDENTIAL_BYTES: usize = 64 * 1024;
-
-#[derive(Clone, PartialEq, Eq)]
-struct Credential {
-    value: String,
-    generation: Option<u64>,
-    github_route: Option<GithubCredentialRoute>,
-}
-
-#[derive(Clone, Default)]
-pub(crate) struct CredentialHolder {
-    inner: Arc<RwLock<Option<Credential>>>,
-    pub(crate) tool_proxy_serving: Arc<std::sync::atomic::AtomicBool>,
-}
-
-impl CredentialHolder {
-    pub(crate) fn new() -> Self {
-        Self::default()
-    }
-
-    pub(crate) async fn install(&self, credential: &CredentialPlan) -> Result<()> {
-        let value = credential.value.expose();
-        if value.is_empty()
-            || value.len() > MAX_CREDENTIAL_BYTES
-            || value.contains('\r')
-            || value.contains('\n')
-        {
-            return Err(RuntimeError::rejected(
-                "credential_invalid",
-                "runtime credential is empty or not a usable bearer value",
-            ));
-        }
-        if credential.custody_generation == Some(0) {
-            return Err(RuntimeError::rejected(
-                "credential_generation_invalid",
-                "credential custody generation must be positive",
-            ));
-        }
-        if credential
-            .github_route
-            .as_ref()
-            .is_some_and(|route| credential.custody_generation.is_none() || !route.is_valid())
-        {
-            return Err(RuntimeError::rejected(
-                "credential_github_route_invalid",
-                "GitHub route requires a valid selector and credential generation",
-            ));
-        }
-        let candidate = Credential {
-            value: value.to_string(),
-            generation: credential.custody_generation,
-            github_route: credential.github_route.clone(),
-        };
-        let mut current = self.inner.write().await;
-        if let Some(installed) = current.as_ref() {
-            match (installed.generation, candidate.generation) {
-                (Some(old), Some(new)) if new < old => {
-                    return Err(RuntimeError::rejected(
-                        "credential_generation_rollback",
-                        "credential custody generation moved backwards",
-                    ));
-                }
-                (Some(old), Some(new)) if new == old && installed != &candidate => {
-                    return Err(RuntimeError::rejected(
-                        "credential_generation_conflict",
-                        "credential custody generation was reused with another value or route",
-                    ));
-                }
-                (Some(_), None) => {
-                    return Err(RuntimeError::rejected(
-                        "credential_generation_rollback",
-                        "a generated credential cannot be replaced without its generation",
-                    ));
-                }
-                _ => {}
-            }
-        }
-        let replaced = current.is_some();
-        *current = Some(candidate);
-        tracing::info!(replaced, "runtime credential installed");
-        Ok(())
-    }
-
-    async fn get(&self) -> Option<Credential> {
-        self.inner.read().await.clone()
-    }
-
-    pub(crate) async fn has_github_repository_scope(&self) -> bool {
-        self.inner.read().await.as_ref().is_some_and(|credential| {
-            credential
-                .github_route
-                .as_ref()
-                .is_some_and(|route| route.repository_scope.is_some())
-        })
-    }
-
-    pub(crate) async fn tool_proxy_generation(&self) -> Option<u64> {
-        if !self
-            .tool_proxy_serving
-            .load(std::sync::atomic::Ordering::Acquire)
-        {
-            return None;
-        }
-        self.get().await.and_then(|value| value.generation)
-    }
-
-    pub(crate) async fn current(&self) -> Option<layer3_adapter::RuntimeCredential> {
-        self.get()
-            .await
-            .map(|value| layer3_adapter::RuntimeCredential::new(value.value))
-    }
-}
-
 #[derive(Clone)]
 struct ProxyState {
     target: TargetBase,
     credential: CredentialHolder,
     client: reqwest::Client,
     github_client: Option<reqwest::Client>,
+    github_public: Option<github_public_read::Client>,
     allowed_host: Option<&'static str>,
     model_proxy: bool,
     model_credit_required: bool,
@@ -267,12 +157,33 @@ fn proxy_router(
     model_proxy: bool,
     model_credit_required: bool,
 ) -> Router {
+    let github_public =
+        (allowed_host == Some(github_public_read::HOST)).then(github_public_read::Client::new);
+    proxy_router_with_public(
+        target,
+        credential,
+        allowed_host,
+        model_proxy,
+        model_credit_required,
+        github_public,
+    )
+}
+
+pub(super) fn proxy_router_with_public(
+    target: TargetBase,
+    credential: CredentialHolder,
+    allowed_host: Option<&'static str>,
+    model_proxy: bool,
+    model_credit_required: bool,
+    github_public: Option<github_public_read::Client>,
+) -> Router {
     let client = proxy_client(reqwest::Client::builder());
     let state = ProxyState {
         target,
         credential,
         client,
         github_client: (!model_proxy).then(github_write::client),
+        github_public,
         allowed_host,
         model_proxy,
         model_credit_required,
@@ -391,6 +302,22 @@ async fn forward(State(state): State<ProxyState>, request: Request) -> Response 
                 .into_response()
         }
     };
+    if credential.github_public_only && credential.github_route.is_none() {
+        if let Some((client, read)) = state
+            .github_public
+            .as_ref()
+            .zip(github_public_read::PublicRead::classify(&parts, &body))
+        {
+            if !state.credential.is_current(&credential).await {
+                return (StatusCode::CONFLICT, "GitHub authority changed").into_response();
+            }
+            let response = client.read(read).await;
+            if !state.credential.is_current(&credential).await {
+                return (StatusCode::CONFLICT, "GitHub authority changed").into_response();
+            }
+            return response;
+        }
+    }
     let normalized = state
         .model_proxy
         .then(|| {

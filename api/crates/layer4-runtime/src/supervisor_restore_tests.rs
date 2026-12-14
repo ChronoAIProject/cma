@@ -107,6 +107,7 @@ impl Drop for Fixture {
 
 pub(super) fn credential() -> CredentialPlan {
     CredentialPlan {
+        github_public_only: false,
         value: layer3_adapter::RuntimeCredential::new("fixture-only"),
         custody_generation: Some(1),
         github_route: None,

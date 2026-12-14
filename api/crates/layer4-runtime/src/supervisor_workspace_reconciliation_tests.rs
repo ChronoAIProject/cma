@@ -62,6 +62,7 @@ fn restore_request(
     let payload = RestoreAndReopenBatchPayload {
         rt_op_id: key.to_string().repeat(64),
         credential: CredentialPlan {
+            github_public_only: false,
             value: "fixture-only".into(),
             custody_generation: Some(1),
             github_route: None,

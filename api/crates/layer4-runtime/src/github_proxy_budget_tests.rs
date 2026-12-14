@@ -91,6 +91,7 @@ impl Peer {
         let holder = CredentialHolder::new();
         holder
             .install(&CredentialPlan {
+                github_public_only: false,
                 value: CREDENTIAL.into(),
                 custody_generation: Some(7),
                 github_route: Some(layer3_adapter::GithubCredentialRoute {

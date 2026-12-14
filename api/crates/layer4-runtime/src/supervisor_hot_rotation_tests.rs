@@ -47,6 +47,7 @@ async fn rotate(
         RotateCredentialPayload {
             rt_op_id: format!("{fence:064x}"),
             credential: CredentialPlan {
+                github_public_only: false,
                 value: RuntimeCredential::new(value),
                 custody_generation: Some(generation),
                 github_route: None,

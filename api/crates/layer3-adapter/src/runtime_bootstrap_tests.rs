@@ -12,6 +12,7 @@ use crate::{
 
 fn credential() -> CredentialPlan {
     CredentialPlan {
+        github_public_only: false,
         value: RuntimeCredential::new("synthetic"),
         custody_generation: None,
         github_route: None,

@@ -80,6 +80,7 @@ fn request() -> v4::PrepareAgentResourcesRequest {
         v4::PrepareAgentResourcesPayload {
             rt_op_id: "a".repeat(64),
             credential: v4::CredentialPlan {
+                github_public_only: false,
                 value: crate::RuntimeCredential::new("fixture-only"),
                 custody_generation: Some(1),
                 github_route: None,

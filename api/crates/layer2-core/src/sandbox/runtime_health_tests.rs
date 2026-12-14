@@ -33,6 +33,7 @@ fn fixture() -> (Sandbox, RuntimeStatus) {
         agent_browser: false,
         exact_github_credential_route: false,
         github_repository_scope: false,
+        github_public_only: false,
         sandbox_id: sandbox.id.to_string(),
         generation: 1,
         home_identity: home.attachment().unwrap().identity().unwrap(),
