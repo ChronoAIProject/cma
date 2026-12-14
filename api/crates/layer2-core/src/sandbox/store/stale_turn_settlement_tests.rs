@@ -441,3 +441,177 @@ fn organization_owner_is_supported_for_stale_turn_recovery() {
         Err(SandboxStoreError::Conflict)
     );
 }
+
+#[test]
+fn only_the_sealed_original_prompt_can_release_its_unacknowledged_dispatch() {
+    let mut base = fixture(AgentOwner::Person {
+        subject: SubjectId::new("org-owner-subject"),
+    });
+    let operation = base.snapshot.agent.conversation.operation.as_mut().unwrap();
+    operation.state = AgentOperationDelivery::DispatchFenced;
+    operation.write_confirmed_at = None;
+    operation.validate().unwrap();
+    base.command.work.dispatch.as_mut().unwrap().delivery = AgentOperationDelivery::DispatchFenced;
+
+    let target =
+        StaleTurnSettlement::target(&base.snapshot, &base.parent, &base.command, &base.owner)
+            .expect(
+                "an unacknowledged original dispatch must be eligible for exact producer proof",
+            );
+    let seal = StaleTurnSeal {
+        version: SEAL_VERSION,
+        prompt_id: target.prompt().as_str().to_owned(),
+        target,
+        stop_receipt_id: "original-stop".into(),
+        output: SealedOutput::Empty {
+            stream_id: "66666666-6666-4666-8666-666666666666".into(),
+        },
+    };
+    let prepare = |snapshot, seal| {
+        StaleTurnSettlement::prepare(
+            snapshot,
+            base.parent.clone(),
+            base.command.clone(),
+            base.owner.clone(),
+            seal,
+            NOW.into(),
+        )
+    };
+    let mut wrong = seal.clone();
+    wrong.target.writer_epoch += 1;
+    assert!(matches!(
+        prepare(base.snapshot.clone(), wrong),
+        Err(SandboxStoreError::Conflict)
+    ));
+    let mut wrong = seal.clone();
+    wrong.target.turn_sequence += 1;
+    wrong.prompt_id = wrong.target.prompt().as_str().into();
+    assert!(matches!(
+        prepare(base.snapshot.clone(), wrong),
+        Err(SandboxStoreError::Conflict)
+    ));
+    let mut undrained = base.snapshot.clone();
+    undrained
+        .checkpoint
+        .as_mut()
+        .unwrap()
+        .assembly
+        .content
+        .push_str("pending output");
+    assert!(matches!(
+        prepare(undrained, seal.clone()),
+        Err(SandboxStoreError::Conflict)
+    ));
+    let mut replaced = base.snapshot.clone();
+    replaced
+        .agent
+        .conversation
+        .operation
+        .as_mut()
+        .unwrap()
+        .sequence += 2;
+    assert!(matches!(
+        prepare(replaced, seal.clone()),
+        Err(SandboxStoreError::Conflict)
+    ));
+
+    let proof = prepare(base.snapshot.clone(), seal.clone()).unwrap();
+    let settled = &proof.mutation().agent;
+    assert_eq!(settled.status, AgentStatus::Ready);
+    assert_eq!(settled.conversation.active_turn, None);
+    let operation = settled.conversation.operation.as_ref().unwrap();
+    assert_eq!(operation.sequence, seal.target.operation_sequence);
+    assert_eq!(operation.state, AgentOperationDelivery::ExecutionObserved);
+    assert!(!operation.blocks_dispatch());
+    assert!(matches!(
+        &proof.mutation().agent_logs[..],
+        [crate::sandbox::AgentLogKind::OperationDeliveryChanged { .. },
+         crate::sandbox::AgentLogKind::TurnFailed { turn_sequence, failure },
+         crate::sandbox::AgentLogKind::StatusChanged { .. }]
+        if *turn_sequence == seal.target.turn_sequence && failure.class == AGENT_TURN_NO_PROGRESS
+    ));
+    verify_sealed_command(&base, &proof);
+
+    let finished = AgentMessageSnapshot {
+        agent: settled.clone(),
+        checkpoint: Some(proof.checkpoint().clone()),
+    };
+    assert!(matches!(
+        prepare(finished, seal),
+        Err(SandboxStoreError::Conflict)
+    ));
+}
+
+fn verify_sealed_command(base: &Fixture, proof: &StaleTurnSettlement) {
+    use crate::sandbox::{
+        agent_io::{command_ready_for_claim, CommandEvidence, CommandLane},
+        AgentLogKind::*,
+    };
+
+    let mut command = base.command.clone();
+    let envelope = &command.receipt.envelope;
+    let mut evidence = CommandEvidence::from_trusted_message_prefix(&command).unwrap();
+    let before = [
+        OperationDeliveryChanged {
+            operation_sequence: 10,
+            operation: AgentOperationKind::SendMessage,
+            state: AgentOperationDelivery::DispatchFenced,
+        },
+        TurnStarted {
+            turn_sequence: 11,
+            model: None,
+            origin_key: Some(format!("command:{}", envelope.command_id)),
+        },
+        OwnerMessage {
+            content: "hello".into(),
+        },
+        StatusChanged {
+            from: AgentStatus::Ready,
+            to: AgentStatus::Working,
+        },
+        ModeChanged {
+            mode: "default".into(),
+        },
+    ];
+    for (index, kind) in before.into_iter().enumerate() {
+        evidence
+            .observe(&AgentLogEntry {
+                agent_id: envelope.agent_id.clone(),
+                seq: 10 + index as u64,
+                appended_at: NOW.into(),
+                kind,
+            })
+            .unwrap();
+    }
+    assert_eq!(
+        evidence
+            .verified_status(&command, &base.snapshot.agent)
+            .unwrap(),
+        AgentResponseStatus::InProgress
+    );
+    for entry in &proof.checkpoint().outcome.appended {
+        evidence.observe(entry).unwrap();
+    }
+    let settled = &proof.mutation().agent;
+    assert!(evidence
+        .apply(&mut command, &mut CommandLane::default(), settled)
+        .unwrap());
+    assert_eq!(command.status, AgentResponseStatus::Failed);
+    assert_eq!(command.receipt, base.command.receipt);
+    assert_eq!(command.work.dispatch, base.command.work.dispatch);
+    assert_eq!(
+        command.work.observation.as_ref().unwrap().delivery,
+        AgentOperationDelivery::ExecutionObserved
+    );
+
+    let mut next = command;
+    next.receipt.envelope.command_id = AgentCommandId("cmd_next".into());
+    next.status = AgentResponseStatus::Queued;
+    next.work = CommandWorkState::default();
+    assert!(!command_ready_for_claim(
+        &next,
+        Some(&base.snapshot.agent),
+        NOW
+    ));
+    assert!(command_ready_for_claim(&next, Some(settled), NOW));
+}

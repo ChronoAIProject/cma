@@ -4,7 +4,7 @@ use layer2_core::{
     sandbox::{
         agent_io::{AdmittedAgentCommand, AgentResponseStatus, CommandDispatch},
         store::{AgentMessageSnapshot, StaleTurnSettlement},
-        AgentOperationDelivery, AgentOperationKind, AgentStatus, Sandbox, SandboxStatus,
+        AgentOperationKind, AgentStatus, Sandbox, SandboxStatus,
     },
     seconds_from_rfc3339, AgentId,
 };
@@ -89,7 +89,7 @@ impl Candidate {
         })
     }
 
-    pub(crate) fn early_hold(row: &Document) -> Option<&'static str> {
+    pub(crate) fn early_hold(row: &Document, terminal_enabled: bool) -> Option<&'static str> {
         if row.get_str("status").ok() == Some("waiting_action") {
             return Some("approval_pending");
         }
@@ -99,8 +99,11 @@ impl Candidate {
             .ok()
             .and_then(|observation| observation.get_str("delivery").ok())
             .or_else(|| work.get_document("dispatch").ok()?.get_str("delivery").ok());
-        (!matches!(delivery, Some("write_confirmed" | "execution_observed")))
-            .then_some("delivery_uncertain")
+        match delivery {
+            Some("write_confirmed" | "execution_observed") => None,
+            Some("dispatch_fenced") if terminal_enabled => None,
+            _ => Some("delivery_uncertain"),
+        }
     }
 }
 
@@ -161,19 +164,6 @@ impl StaleTurnStore {
         if command.status == AgentResponseStatus::WaitingAction {
             return Ok(Observation::Hold("approval_pending"));
         }
-        if command.status != AgentResponseStatus::InProgress
-            || !matches!(
-                command
-                    .work
-                    .observation
-                    .as_ref()
-                    .map_or(dispatch.delivery, |value| value.delivery),
-                AgentOperationDelivery::WriteConfirmed | AgentOperationDelivery::ExecutionObserved
-            )
-        {
-            return Ok(Observation::Hold("delivery_uncertain"));
-        }
-
         let Some(row) = self
             .store
             .agents
@@ -188,6 +178,11 @@ impl StaleTurnStore {
         };
         let row = budget.take_row(row)?;
         let agent = read_agent(&row)?;
+        if command.status != AgentResponseStatus::InProgress
+            || !StaleTurnSettlement::delivery_allows_probe(&agent, &command, dispatch)
+        {
+            return Ok(Observation::Hold("delivery_uncertain"));
+        }
         let conversation = &agent.conversation;
         if conversation.active_turn != Some(candidate.turn)
             || conversation.runtime_generation != Some(candidate.generation)
@@ -344,4 +339,39 @@ fn bounded_key(row: &Document, field: &str) -> Option<String> {
 
 fn clock_seconds(now: DateTime) -> u64 {
     u64::try_from(now.timestamp_millis().max(0)).unwrap_or(0) / 1000
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unacknowledged_dispatch_can_seek_proof_only_with_terminal_reconciliation() {
+        let projected = |status: &str, observation: &str| {
+            doc! {
+                "status": status,
+                "record": {"work": {"dispatch": {"delivery": "dispatch_fenced"},
+                    "observation": {"delivery": observation}}}
+            }
+        };
+        let fenced = projected("in_progress", "dispatch_fenced");
+        assert_eq!(Candidate::early_hold(&fenced, true), None);
+        assert_eq!(
+            Candidate::early_hold(&fenced, false),
+            Some("delivery_uncertain")
+        );
+        let no_observation = doc! {"status": "in_progress", "record": {"work": {
+        "dispatch": {"delivery": "dispatch_fenced"}}}};
+        assert_eq!(Candidate::early_hold(&no_observation, true), None);
+        assert_eq!(
+            Candidate::early_hold(&projected("waiting_action", "dispatch_fenced"), true),
+            Some("approval_pending")
+        );
+        for state in ["recovery_required", "pre_write_failed", "runtime_lost"] {
+            assert_eq!(
+                Candidate::early_hold(&projected("in_progress", state), true),
+                Some("delivery_uncertain")
+            );
+        }
+    }
 }

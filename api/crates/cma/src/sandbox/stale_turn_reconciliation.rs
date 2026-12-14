@@ -192,7 +192,7 @@ impl Worker {
             let Some(candidate) = Candidate::from_row(row, now) else {
                 continue;
             };
-            if let Some(reason) = Candidate::early_hold(row) {
+            if let Some(reason) = Candidate::early_hold(row, self.terminal_adapter.is_some()) {
                 self.report_hold(candidate, reason);
                 continue;
             }

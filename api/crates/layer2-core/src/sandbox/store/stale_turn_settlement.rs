@@ -96,6 +96,38 @@ impl StaleTurnSettlement {
         !(is_turn_control && settled)
     }
 
+    /// A missing write acknowledgment may be resolved by a producer seal only
+    /// while the original message operation is still identifiable.
+    pub fn delivery_allows_probe(
+        agent: &Agent,
+        command: &AdmittedAgentCommand,
+        dispatch: &CommandDispatch,
+    ) -> bool {
+        use AgentOperationDelivery::{DispatchFenced, ExecutionObserved, WriteConfirmed};
+
+        match command
+            .work
+            .observation
+            .as_ref()
+            .map_or(dispatch.delivery, |observation| observation.delivery)
+        {
+            WriteConfirmed | ExecutionObserved => true,
+            DispatchFenced => agent
+                .conversation
+                .operation
+                .as_ref()
+                .is_some_and(|operation| {
+                    operation.sequence == dispatch.operation_sequence
+                        && operation.intent.kind() == AgentOperationKind::SendMessage
+                        && matches!(
+                            operation.state,
+                            DispatchFenced | WriteConfirmed | ExecutionObserved
+                        )
+                }),
+            _ => false,
+        }
+    }
+
     pub fn target(
         snapshot: &AgentMessageSnapshot,
         parent: &Sandbox,
@@ -126,11 +158,6 @@ impl StaleTurnSettlement {
             .dispatch
             .as_ref()
             .ok_or(SandboxStoreError::Conflict)?;
-        let delivery = command
-            .work
-            .observation
-            .as_ref()
-            .map_or(dispatch.delivery, |observation| observation.delivery);
         let turn = agent
             .conversation
             .active_turn
@@ -167,10 +194,7 @@ impl StaleTurnSettlement {
             || dispatch.claim.command_id != command_envelope.command_id
             || dispatch.turn_sequence != turn
             || dispatch.runtime_generation != generation
-            || !matches!(
-                delivery,
-                AgentOperationDelivery::WriteConfirmed | AgentOperationDelivery::ExecutionObserved
-            )
+            || !Self::delivery_allows_probe(agent, command, dispatch)
             || agent
                 .conversation
                 .operation
@@ -244,14 +268,21 @@ impl StaleTurnSettlement {
         ))
         .map_err(|_| SandboxStoreError::Conflict)?;
         let proof_sha256 = format!("{:x}", Sha256::digest(&proof_bytes));
-        let update = ConversationUpdate::WithoutPromptEvidence(Box::new(
-            ConversationUpdate::FailedForPrompt {
-                prompt_id: target.prompt(),
-                message: "The Agent turn ended after it stopped making progress.".into(),
-                capability: Some(AGENT_TURN_NO_PROGRESS.into()),
-            },
-        ));
         let current = &snapshot.agent;
+        let update = ConversationUpdate::FailedForPrompt {
+            prompt_id: target.prompt(),
+            message: "The Agent turn ended after it stopped making progress.".into(),
+            capability: Some(AGENT_TURN_NO_PROGRESS.into()),
+        };
+        // The seal proves execution of this prompt, never of a later control.
+        let update = if current.conversation.operation.as_ref().is_some_and(|op| {
+            op.sequence == target.operation_sequence
+                && op.state == AgentOperationDelivery::DispatchFenced
+        }) {
+            update
+        } else {
+            update.without_prompt_evidence()
+        };
         let FoldedConversationUpdate::Changed(change) =
             fold_update(current, &previous.assembly, update, &appended_at, true)
                 .map_err(|_| SandboxStoreError::Conflict)?
