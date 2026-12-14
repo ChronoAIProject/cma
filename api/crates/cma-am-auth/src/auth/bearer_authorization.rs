@@ -197,13 +197,14 @@ async fn verify_optional_metadata(
     #[cfg(test)]
     let flight = auth.bearer_verifications.acquire(&key).await;
     let paced = usage != BearerUse::Request;
+    let profile = usage == BearerUse::Profile;
     if !paced {
         // A control sharing the bearer can start a queued read immediately.
         flight.expedited.notify_one();
     }
     // Queuing reads must preserve the budget for a fresh provider verification.
     let caller_budget = if paced {
-        timeout + super::inventory_admission::MAX_DELAY
+        timeout + super::inventory_admission::max_delay(profile)
     } else {
         timeout
     };
@@ -213,18 +214,16 @@ async fn verify_optional_metadata(
         flight.result.get_or_init(|| async {
             led.store(true, std::sync::atomic::Ordering::Relaxed);
             let _inventory_permit = if paced {
-                Some(auth.inventory_admission.admit(&flight.expedited).await?)
+                Some(
+                    auth.inventory_admission
+                        .admit(&flight.expedited, profile)
+                        .await?,
+                )
             } else {
                 None
             };
             super::identity_retry::verify_detailed_with_profile(
-                auth,
-                metadata,
-                credential,
-                None,
-                None,
-                timeout,
-                usage == BearerUse::Profile,
+                auth, metadata, credential, None, None, timeout, profile,
             )
             .await
         }),
