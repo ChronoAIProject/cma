@@ -9,12 +9,116 @@ use layer2_core::sandbox::agent_access_catalog::{
     CatalogLookup, RequestableCatalog, RequestableCatalogSource, RequestableService,
 };
 use layer2_core::sandbox::agent_access_tool::AgentAccessToolAdmission;
-use layer2_core::sandbox::store::{AgentProvenanceStore, SandboxStore};
-use layer2_core::sandbox::SandboxPolicy;
+use layer2_core::sandbox::store::{AgentLogStore, AgentProvenanceStore, SandboxStore};
+use layer2_core::sandbox::{AgentLogKind, SandboxPolicy};
 use serde_json::json;
 
 use super::*;
 use crate::agent_access::AgentAccessService;
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn mongo_access_request_keeps_its_position_between_same_second_events() {
+    let (client, database, store, fixture) = tests::approved_fixture().await;
+    let requester = fixture.requester;
+    let agent = &requester.agent_id;
+    let second = "2026-01-01T00:00:00Z";
+    let before = store
+        .append_agent_log(
+            agent,
+            second.into(),
+            AgentLogKind::AgentMessage {
+                content: "The inventory is complete.".into(),
+            },
+        )
+        .await
+        .unwrap();
+    let proposal = AgentAccessProposal {
+        request_key: "inventory-access".into(),
+        retry_of: None,
+        services: vec!["formalization".into()],
+        reason: "Submit the reviewed inventory".into(),
+    };
+    let admitted = store
+        .request_agent_access(requester.clone(), proposal.clone())
+        .await
+        .unwrap();
+    let after = store
+        .append_agent_log(
+            agent,
+            second.into(),
+            AgentLogKind::AgentMessage {
+                content: "The review round is ready.".into(),
+            },
+        )
+        .await
+        .unwrap();
+
+    let filter = doc! {"_id": &admitted.id};
+    assert_eq!(
+        store
+            .agent_access_requests
+            .update_one(filter.clone(), doc! {"$set": {"record.created_at": second}})
+            .await
+            .unwrap()
+            .matched_count,
+        1
+    );
+    let saved = store
+        .read_access_request(&admitted.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.created_at, before.appended_at);
+    assert_eq!(saved.created_at, after.appended_at);
+    assert!(before.seq < after.seq);
+
+    let replay = store
+        .request_agent_access(requester.clone(), proposal.clone())
+        .await
+        .unwrap();
+    assert_eq!(replay, saved);
+    let denied = store
+        .deny_agent_access(&requester.owner, agent, &admitted.id, "skip-inventory")
+        .await
+        .unwrap();
+    assert_eq!(denied.phase, AgentAccessPhase::Denied);
+    for record in [admitted, saved, replay, denied] {
+        assert_eq!(
+            serde_json::to_value(record.view()).unwrap()["conversation_sequence"],
+            before.seq,
+            "the request belongs after the inventory and before the later message"
+        );
+    }
+
+    store
+        .agent_access_requests
+        .update_one(
+            filter.clone(),
+            doc! {"$unset": {"record.conversation_sequence": ""}},
+        )
+        .await
+        .unwrap();
+    let legacy = store
+        .request_agent_access(requester, proposal)
+        .await
+        .unwrap();
+    assert!(serde_json::to_value(legacy.view())
+        .unwrap()
+        .get("conversation_sequence")
+        .is_none());
+    let raw = store
+        .agent_access_requests
+        .find_one(filter)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!raw
+        .get_document("record")
+        .unwrap()
+        .contains_key("conversation_sequence"));
+    client.database(&database).drop().await.unwrap();
+}
 
 struct CatalogSource {
     owner: SubjectId,
@@ -218,6 +322,10 @@ async fn requestable_catalog_replays_skip_and_approval_without_a_fresh_read() {
         .await
         .unwrap();
     assert_eq!(approved.phase, AgentAccessPhase::Connecting);
+    assert_eq!(
+        approved.conversation_sequence,
+        pending.conversation_sequence
+    );
     source.online.store(false, Ordering::Relaxed);
     let ApprovalCatalog::Replay(replayed) = store
         .agent_access_approval_catalog(&selection)

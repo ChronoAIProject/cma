@@ -1,5 +1,6 @@
 //! The same synthetic failures exercise the current base and consent-intent repair.
 use super::*;
+use layer2_core::sandbox::{store::AgentLogStore, AgentLogKind};
 use mongodb::{
     bson::Document,
     event::{command::CommandEvent, EventHandler},
@@ -112,6 +113,17 @@ fn abort() -> Document {
 #[ignore = "requires a disposable MongoDB replica set with failpoints"]
 async fn consent_admission_retry_reuses_original_insert_bytes() {
     let fixture = Fixture::new().await;
+    let anchor = fixture
+        .observer
+        .append_agent_log(
+            &fixture.seed.requester.agent_id,
+            layer2_core::now_rfc3339(),
+            AgentLogKind::AgentMessage {
+                content: "The inventory is complete.".into(),
+            },
+        )
+        .await
+        .unwrap();
     let mut fault = abort();
     // Hold the aborted insert across a clock second so recreated timestamps differ.
     fault.insert("blockConnection", true);
@@ -134,7 +146,7 @@ async fn consent_admission_retry_reuses_original_insert_bytes() {
     assert_eq!(starts(&commands), 2);
     assert_eq!(attempts.len(), 2);
     assert_eq!(stored, result.ok());
-    assert!(stored.is_some());
+    assert_eq!(stored.unwrap().conversation_sequence, Some(anchor.seq));
     assert_eq!(attempts[0], attempts[1]);
 }
 
