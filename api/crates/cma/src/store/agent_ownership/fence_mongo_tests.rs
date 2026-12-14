@@ -476,7 +476,7 @@ pub(super) async fn revive_owner_fixture(
         });
         parked.push(previous);
     }
-    let mutation = SandboxLifecycleMutation {
+    let mut mutation = SandboxLifecycleMutation {
         guard: SandboxMutationGuard::capture(&reviving),
         sandbox: next,
         agents: changes,
@@ -484,5 +484,35 @@ pub(super) async fn revive_owner_fixture(
         appended_at: at,
         events,
     };
+    // Numbered pause children belong to the retained publisher. The generic
+    // lifecycle writer must reject them even before owner fencing is enabled.
+    assert_eq!(
+        store.commit_sandbox_lifecycle(mutation.clone()).await,
+        Err(SandboxStoreError::Conflict)
+    );
+    // Settled children keep the last allocated fence but no executing lease.
+    let legacy = store
+        .agents
+        .update_many(
+            doc! {
+                "sandbox_id": reviving.id.as_str(), "status": "paused",
+                "op_lease.op_kind": "pause_sandbox", "op_lease.op_id": &pause.op_id,
+                "op_lease.owner_member": &pause.owner_member,
+            },
+            doc! {"$unset": {
+                "op_lease.op_id": "", "op_lease.op_kind": "", "op_lease.owner_member": "",
+                "op_lease.lease_until_ms": "", "op_lease.deadline_at_ms": "",
+                "op_lease.phase": "", "op_lease.admitted_fence": "",
+            }},
+        )
+        .await
+        .unwrap();
+    assert_eq!(legacy.modified_count, parked.len() as u64);
+    for (previous, change) in parked.iter_mut().zip(&mut mutation.agents) {
+        previous.hydrate_operation_lease(None);
+        change.agent.hydrate_operation_lease(None);
+        assert!(previous.work.is_settled());
+        assert!(previous.operation_fence() > 0);
+    }
     (reviving, parked, mutation)
 }
