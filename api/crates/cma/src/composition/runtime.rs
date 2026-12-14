@@ -129,6 +129,7 @@ pub(super) fn lifecycle_config(
     stores: &MongoStores,
 ) -> crate::sandbox::SandboxLifecycleConfig {
     crate::sandbox::SandboxLifecycleConfig {
+        runtime_capacity: config.runtime.capacity,
         renewable_work: config.agent_manager_replicas.is_some(),
         workspace_prepare_observations: config.features.workspace_prepare_observations,
         ownership,
