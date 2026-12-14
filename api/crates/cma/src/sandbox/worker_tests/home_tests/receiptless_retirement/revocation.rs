@@ -39,5 +39,19 @@ pub(super) async fn settle_retirement(
         pool_claim_cleanup: None,
     };
     outbox.attempt_discovered(&debt).await.unwrap();
+    let row = fixture
+        .database
+        .collection::<Document>(cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS)
+        .find_one(doc! {"_id": &debt.debt_key})
+        .projection(doc! {"status": 1, "last_error": 1})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        row.get_str("status").unwrap(),
+        OutboxStatus::Settled.as_str(),
+        "revocation outbox status: {:?}",
+        row.get_str("last_error").ok(),
+    );
     assert_eq!(fixture.provider.revoked().len(), 1);
 }
