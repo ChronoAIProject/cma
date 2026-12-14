@@ -108,6 +108,8 @@ it.each(
               ],
         });
       }
+      if (method === 'GET' && requestPath === '/api/v1/account/sandbox-standing')
+        return reply({ enabled: false });
       if (method === 'GET' && requestPath === '/api/v1/sandboxes/capacity')
         return Response.json(AVAILABLE_CAPACITY);
       if (method === 'GET' && requestPath === '/api/v1/sandboxes') {
