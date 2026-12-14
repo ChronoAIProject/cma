@@ -186,8 +186,12 @@ export async function checkIdleReadBudget(
   const build = await page.request.get('/build-info.json');
   await expect(build).toBeOK();
   expect(await build.json()).toMatchObject({ revision: sourceSha });
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  if (page.context().browser()?.browserType().name() === 'chromium') {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  } else {
+    await page.bringToFront();
+  }
   const { fixture, close, activity } = await routeSettledConversation(page, baseURL!);
   const foregroundAccount = heldResponse();
   const holdAccount = mode === 'candidate' && foreground === 'held';
