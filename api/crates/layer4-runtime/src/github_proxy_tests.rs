@@ -95,11 +95,19 @@ fn configuration_prepares_managed_transport_without_a_grant_and_keeps_identity_o
     );
     assert_eq!(fixture.environment["GH_TOKEN"], PLACEHOLDER);
     assert_eq!(fixture.environment["GH_HOST"], "github.com");
+    for name in [
+        "GH_PROMPT_DISABLED",
+        "GH_NO_UPDATE_NOTIFIER",
+        "GH_NO_EXTENSION_UPDATE_NOTIFIER",
+    ] {
+        assert_eq!(fixture.environment[name], "1");
+        assert!(reserved_environment(name));
+    }
     assert!(!fixture
         .environment
         .keys()
         .any(|key| key.starts_with("GIT_")));
-    for name in ["GH_TOKEN", "GH_HOST", "GH_CONFIG_DIR", "GH_PROMPT_DISABLED"] {
+    for name in ["GH_TOKEN", "GH_HOST", "GH_CONFIG_DIR"] {
         assert!(reserved_environment(name));
     }
     assert!(!reserved_environment("AGENT_SETTING"));
