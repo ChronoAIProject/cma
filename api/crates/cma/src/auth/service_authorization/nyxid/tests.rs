@@ -230,7 +230,12 @@ async fn live_grant_requests_only_exact_missing_uuid_and_preserves_original_logi
     assert_eq!(query["requested_service_ids"], GITHUB);
     assert_eq!(query["service_access_mode"], "incremental");
     assert_eq!(query["scope"], "openid profile roles proxy");
-    assert!(!query.contains_key("resource"));
+    assert_eq!(
+        query["resource"],
+        service(GITHUB, "api-github")["resource_uri"]
+            .as_str()
+            .unwrap()
+    );
     let identity = f
         .authority()
         .redeem(&f.auth, &intent, "code", &SecretValue::new("proof".into()))
