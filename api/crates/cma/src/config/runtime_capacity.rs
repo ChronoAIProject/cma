@@ -4,6 +4,8 @@ use std::time::Duration;
 
 const ORDINARY_USERS: usize = 100;
 const DEFAULT_LIMIT: usize = ORDINARY_USERS + RuntimeCapacityConfig::DEFAULT_REQUEST_RESERVE;
+// A Machine user can keep both the agent conversation and desktop open.
+const DEFAULT_STREAM_LIMIT: usize = DEFAULT_LIMIT + ORDINARY_USERS;
 
 // Keep smaller pools usable and phase in headroom without reducing ordinary capacity.
 fn default_reserve(limit: usize) -> usize {
@@ -18,7 +20,7 @@ pub(super) fn from_lookup(
     let stream_limit = number(
         lookup,
         "CHRONO_RUNTIME_STREAM_LIMIT",
-        DEFAULT_LIMIT,
+        DEFAULT_STREAM_LIMIT,
         1,
         4096,
     )?;
@@ -101,8 +103,9 @@ mod tests {
         let defaults = from_lookup(&mut |_| Ok(None)).unwrap();
         assert_eq!(
             (defaults.usable_streams(), defaults.usable_requests()),
-            (100, 100)
+            (200, 100)
         );
+        assert_eq!(defaults.required_ready_instances(200, 100).unwrap(), 2);
         assert_eq!((defaults.stream_reserve, defaults.request_reserve), (8, 8));
         assert_eq!(
             (
@@ -215,7 +218,6 @@ mod tests {
         for (key, value) in [
             ("CHRONO_RUNTIME_STREAM_LIMIT", "0"),
             ("CHRONO_RUNTIME_REQUEST_LIMIT", "4097"),
-            ("CHRONO_RUNTIME_STREAM_RESERVE", "108"),
             ("CHRONO_RUNTIME_REQUEST_RESERVE", "108"),
             ("CHRONO_RUNTIME_NATIVE_HTTP_SESSION_LIMIT", "15"),
             ("CHRONO_RUNTIME_NATIVE_HTTP_SESSION_LIMIT", "129"),
@@ -225,6 +227,18 @@ mod tests {
             ("CHRONO_RUNTIME_REQUEST_QUEUE_MAX_WAIT_MS", "0"),
         ] {
             assert!(from_lookup(&mut |name| Ok((name == key).then(|| value.into()))).is_err());
+        }
+        for limit in [108, DEFAULT_STREAM_LIMIT] {
+            assert!(from_lookup(&mut |key| {
+                Ok(match key {
+                    "CHRONO_RUNTIME_STREAM_LIMIT" if limit != DEFAULT_STREAM_LIMIT => {
+                        Some(limit.to_string())
+                    }
+                    "CHRONO_RUNTIME_STREAM_RESERVE" => Some(limit.to_string()),
+                    _ => None,
+                })
+            })
+            .is_err());
         }
         assert!(from_lookup(&mut |_| Err("lookup failed".into())).is_err());
     }

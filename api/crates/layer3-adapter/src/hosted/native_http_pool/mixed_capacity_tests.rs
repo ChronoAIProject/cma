@@ -8,7 +8,7 @@ use tokio::task::JoinSet;
 #[tokio::test]
 async fn a_hundred_native_users_share_one_physical_pool_and_leave_control_room() {
     let config = RuntimeCapacityConfig {
-        stream_limit: 108,
+        stream_limit: 208,
         stream_reserve: 8,
         request_limit: 108,
         request_reserve: 8,
@@ -35,7 +35,8 @@ async fn exercise_mixed_users(config: RuntimeCapacityConfig) {
         let telemetry = telemetry.clone();
         calls.spawn(async move {
             start.wait().await;
-            let stream = capacity.try_acquire(Stream, Ordinary).unwrap();
+            let conversation = capacity.try_acquire(Stream, Ordinary).unwrap();
+            let desktop = capacity.try_acquire(Stream, Ordinary).unwrap();
             let request = capacity.try_acquire(Request, Ordinary).unwrap();
             let slot = if user % 2 == 0 {
                 let allocation = gate.try_admit_and_allocate_pooled(
@@ -78,7 +79,7 @@ async fn exercise_mixed_users(config: RuntimeCapacityConfig) {
                 };
                 (None, Some(slot))
             };
-            Some((stream, request, slot))
+            Some(((conversation, desktop), request, slot))
         });
     }
     let mut users = Vec::new();
@@ -121,6 +122,6 @@ async fn exercise_mixed_users(config: RuntimeCapacityConfig) {
     ));
     drop((users, protected));
     assert_eq!(gate.allocated_count(), 0);
-    assert_eq!(capacity.available_streams(), 108);
+    assert_eq!(capacity.available_streams(), config.stream_limit);
     assert_eq!(capacity.available_requests(), 108);
 }
