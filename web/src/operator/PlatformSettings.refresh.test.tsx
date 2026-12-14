@@ -1,4 +1,4 @@
-import { openSettingsEditors } from './settingsTestSupport';
+import { openSettingsEditors } from '../test/settingsTestSupport';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { ApiError } from '@cma/client';
 import { renderWithQueryClient as render } from '../test/query';

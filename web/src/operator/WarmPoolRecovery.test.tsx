@@ -5,7 +5,7 @@ import { ApiError, type WarmPoolView } from '@cma/client';
 import { describe, expect, it } from 'vitest';
 import { WarmPools } from './WarmPools';
 import { operatorClient, warmPool } from './testFixtures';
-import { cell } from './warmPoolTestHelpers';
+import { cell } from '../test/warmPoolTestHelpers';
 
 const currentImage = `registry.example/cma-runtime@sha256:${'a'.repeat(64)}`;
 const previousImage = `registry.example/cma-runtime@sha256:${'b'.repeat(64)}`;

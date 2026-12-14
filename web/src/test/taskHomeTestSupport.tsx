@@ -5,9 +5,9 @@ import { createRestWebClient } from '../api/rest';
 import type { CmaWebClient } from '../api/client';
 import { useAuth } from '../auth/context';
 import type { AuthProvider } from '../auth/types';
-import { AVAILABLE_CAPACITY } from '../test/capacity';
-import { taskExperience } from '../test/taskExperience';
-import { TaskHome } from './TaskHome';
+import { AVAILABLE_CAPACITY } from './capacity';
+import { taskExperience } from './taskExperience';
+import { TaskHome } from '../create/TaskHome';
 
 export function taskClient(transport: typeof fetch, repositorySupport = true) {
   const boundary: typeof fetch = async (input, options) =>

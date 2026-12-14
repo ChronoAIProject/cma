@@ -1,4 +1,4 @@
-import { openSettingsEditors } from './settingsTestSupport';
+import { openSettingsEditors } from '../test/settingsTestSupport';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderWithQueryClient as render } from '../test/query';
 import userEvent from '@testing-library/user-event';
@@ -7,7 +7,7 @@ import { createClient, type StoredPlatformSettings } from '@cma/client';
 import { PlatformSettings } from './PlatformSettings';
 import { createOperatorClient } from './client';
 import { stored } from './testFixtures';
-import { testBudget } from './spendTestFixtures';
+import { testBudget } from '../test/spendTestFixtures';
 
 const models = [{ model: 'fixture-model', input_overhead_tokens: 1 }];
 const retained = {

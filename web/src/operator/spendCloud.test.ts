@@ -8,7 +8,7 @@ import {
 } from './spendBudget';
 import { spendAvailability } from './spendAvailability';
 import { validateSpendBudget } from './spendValidation';
-import { testBudget } from './spendTestFixtures';
+import { testBudget } from '../test/spendTestFixtures';
 
 const cloud: CloudBudget = { run_rate_units_per_day: 12, max_observation_age_seconds: 60 };
 const budget = (value: CloudBudget | null | undefined = cloud) => ({

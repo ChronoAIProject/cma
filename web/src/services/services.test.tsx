@@ -3,7 +3,7 @@ import { renderServiceWithQueryClient as render } from '../data/services/test-su
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { AuthContextProvider } from '../auth/context';
-import { createMockAuthProvider } from '../auth/mock';
+import { createMockAuthProvider } from '../test/mock';
 import { ServicePage } from './ServicePage';
 import { consoleLinks } from '../ConsoleLinks';
 import { Sidebar } from '../shell/Sidebar';
