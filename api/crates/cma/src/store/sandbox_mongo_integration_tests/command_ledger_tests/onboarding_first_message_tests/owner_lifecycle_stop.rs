@@ -76,10 +76,17 @@ async fn check_owner_interruption(historical: bool, prior: PriorOutcome) {
             AgentResponseStatus::InProgress
         }
     );
-    if matches!(
+    let at = layer2_core::now_rfc3339();
+    let history = if historical {
+        Some(historical_owner_stop(&f, &current, &at).await)
+    } else {
+        None
+    };
+    let edited = matches!(
         prior,
         Cancelled | Completed | RuntimeLostWrongDelivery | RuntimeLostWrongCause
-    ) {
+    );
+    if edited {
         match prior {
             Cancelled => command.status = AgentResponseStatus::Cancelled,
             Completed => command.status = AgentResponseStatus::Completed,
@@ -97,14 +104,6 @@ async fn check_owner_interruption(historical: bool, prior: PriorOutcome) {
         command.work.lease = None;
         command.revision += 1;
         f.store
-            .agent_commands
-            .replace_one(
-                doc! {"_id":id.as_str()},
-                crate::store::agent_commands::command_document(&command).unwrap(),
-            )
-            .await
-            .unwrap();
-        f.store
             .agent_command_orders
             .update_one(
                 doc! {"_id":current.id.as_str()},
@@ -113,12 +112,17 @@ async fn check_owner_interruption(historical: bool, prior: PriorOutcome) {
             .await
             .unwrap();
     }
-    let at = layer2_core::now_rfc3339();
-    let before = if historical {
-        crate::store::MongoOperationStore::open_for_test(&f.client, &f.database)
+    if historical || edited {
+        f.store
+            .agent_commands
+            .replace_one(
+                doc! {"_id":id.as_str()},
+                crate::store::agent_commands::command_document(&command).unwrap(),
+            )
             .await
             .unwrap();
-        let (stopped, source) = stop_fixture_at(&f.store, current, &at, &at).await;
+    }
+    let before = if let Some((stopped, source)) = history {
         let mut session = f.client.start_session().await.unwrap();
         let mut entries = Vec::new();
         let summary = scan_complete_log_with_session(
@@ -151,6 +155,12 @@ async fn check_owner_interruption(historical: bool, prior: PriorOutcome) {
             )
             .await;
         assert_eq!(result.is_ok(), accepted, "historical {prior:?}: {result:?}");
+        if !accepted {
+            assert_eq!(
+                result.unwrap_err(),
+                layer2_core::sandbox::AgentServiceError::RestartTurnUnsettled
+            );
+        }
         stopped
     } else {
         // Stop seals the turn and settles its command when it is admitted.
@@ -189,6 +199,57 @@ async fn check_owner_interruption(historical: bool, prior: PriorOutcome) {
         );
     }
     f.close().await;
+}
+
+// Capture the fenced close with a coherent receipt before installing the
+// historical command variant. Older Stops interrupted the Turn and recorded
+// Stopped while leaving first-message settlement to Restart.
+async fn historical_owner_stop(
+    f: &Fixture,
+    current: &Agent,
+    at: &str,
+) -> (Agent, layer2_core::sandbox::store::AgentRestartSource) {
+    crate::store::MongoOperationStore::open_for_test(&f.client, &f.database)
+        .await
+        .unwrap();
+    let lane_key = doc! {"_id": current.id.as_str()};
+    let lane = f
+        .store
+        .agent_command_orders
+        .find_one(lane_key.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let (mut stopped, source) = stop_fixture_at(&f.store, current.clone(), at, at).await;
+    let head = i64::try_from(stopped.conversation.last_seq).unwrap();
+    let changed = f
+        .store
+        .agent_log
+        .update_one(
+            doc! {"agent_id": stopped.id.as_str(), "seq": head,
+            "record.kind.type": "first_message_changed", "record.kind.state": "failed"},
+            doc! {"$set": {"record.kind": {"type": "stopped", "reason": "owner"}}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(changed.modified_count, 1);
+    stopped
+        .conversation
+        .first_message
+        .clone_from(&current.conversation.first_message);
+    assert_eq!(
+        stopped.owner_restart_first_message_turn(),
+        current.conversation.active_turn
+    );
+    replace_agent_fixture(&f.store, &stopped).await;
+    let restored = f
+        .store
+        .agent_command_orders
+        .replace_one(lane_key, lane)
+        .await
+        .unwrap();
+    assert_eq!(restored.matched_count, 1);
+    (stopped, source)
 }
 
 async fn record_runtime_loss(f: &Fixture) {
