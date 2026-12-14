@@ -10,6 +10,9 @@ use mongodb::options::{ReadConcern, ReadPreference};
 use std::time::Duration;
 use tokio::time::{timeout_at, Instant};
 
+mod heartbeat_diagnostics;
+use heartbeat_diagnostics::HeartbeatAttempt;
+
 const HEARTBEAT_RESPONSE_MARGIN: Duration = Duration::from_millis(250);
 
 impl MongoAgentOwnership {
@@ -330,87 +333,102 @@ impl MongoAgentOwnership {
         instance_id: &str,
         until: Instant,
     ) -> Result<(Instant, Membership), HeartbeatError> {
+        let mut attempt = HeartbeatAttempt::new(until);
+        let result = timeout_at(
+            until,
+            self.confirm_heartbeat(instance_id, until, &mut attempt),
+        )
+        .await
+        .unwrap_or(Err(HeartbeatError::Deadline))
+        .and_then(|sample| {
+            (Instant::now() < until)
+                .then_some(sample)
+                .ok_or(HeartbeatError::Deadline)
+        });
+        attempt.finish(result.as_ref().err());
+        result
+    }
+
+    async fn confirm_heartbeat(
+        &self,
+        instance_id: &str,
+        until: Instant,
+        attempt: &mut HeartbeatAttempt,
+    ) -> Result<(Instant, Membership), HeartbeatError> {
         if until <= Instant::now() {
             return Err(HeartbeatError::Deadline);
         }
-        let sample = timeout_at(until, async {
-            let permit = self
-                .admit_member_write(instance_id, until, "heartbeat")
-                .await
-                .map_err(|_| HeartbeatError::Deadline)?;
-            let mut session = self.client.start_session().await.map_err(unavailable)?;
-            let max_time_ms =
-                heartbeat_max_time_ms(until.saturating_duration_since(Instant::now()))
-                    .ok_or(HeartbeatError::Deadline)?;
-            let (filter, change) = membership_update(instance_id, false);
-            // Use one command without automatic retry so a code 50 reply settles
-            // this attempt. A retry could mask an earlier ambiguous write.
-            let command = doc! {
-                "findAndModify": self.members.name(),
-                "query": filter,
-                "update": change,
-                "fields": {"_id": 1_i32},
-                "upsert": false,
-                "maxTimeMS": max_time_ms,
-                "writeConcern": {"w": "majority"},
-            };
-            let matched = with_member_permit_until_settled(
-                permit.map(|permit| AdmittedTransaction::new(permit, &session)),
-                async {
-                    let trace = MemberWrite::start(
-                        "heartbeat",
-                        instance_id,
-                        None,
-                        None,
-                        Some(session.id()),
-                    );
-                    trace
-                        .observe_match(
-                            async {
-                                let reply = self
-                                    .database
-                                    .run_command(command)
-                                    .session(&mut session)
-                                    .await?;
-                                heartbeat_reply(reply, instance_id)
-                            },
-                            |matched| u64::from(*matched),
-                        )
-                        .await
-                },
-                |result| match result {
-                    Ok(_) => true,
-                    Err(error) => {
-                        matches!(error.kind.as_ref(), ErrorKind::Command(reply) if reply.code == 50)
-                    }
-                },
-            )
+        attempt.enter("member_admission");
+        let permit = self
+            .admit_member_write(instance_id, until, "heartbeat")
             .await
-            .map_err(|error| {
-                if matches!(error.kind.as_ref(), ErrorKind::Command(reply) if reply.code == 50) {
-                    HeartbeatError::Deadline
-                } else {
-                    unavailable(error).into()
+            .map_err(|_| HeartbeatError::Deadline)?;
+        attempt.enter("start_session");
+        let mut session = self.client.start_session().await.map_err(unavailable)?;
+        attempt.enter("write_budget");
+        let max_time_ms = heartbeat_max_time_ms(until.saturating_duration_since(Instant::now()))
+            .ok_or(HeartbeatError::Deadline)?;
+        let (filter, change) = membership_update(instance_id, false);
+        // Use one command without automatic retry so a code 50 reply settles
+        // this attempt. A retry could mask an earlier ambiguous write.
+        let command = doc! {
+            "findAndModify": self.members.name(),
+            "query": filter,
+            "update": change,
+            "fields": {"_id": 1_i32},
+            "upsert": false,
+            "maxTimeMS": max_time_ms,
+            "writeConcern": {"w": "majority"},
+        };
+        attempt.enter("write");
+        let matched = with_member_permit_until_settled(
+            permit.map(|permit| AdmittedTransaction::new(permit, &session)),
+            async {
+                let trace =
+                    MemberWrite::start("heartbeat", instance_id, None, None, Some(session.id()));
+                trace
+                    .observe_match(
+                        async {
+                            let reply = self
+                                .database
+                                .run_command(command)
+                                .session(&mut session)
+                                .await?;
+                            heartbeat_reply(reply, instance_id)
+                        },
+                        |matched| u64::from(*matched),
+                    )
+                    .await
+            },
+            |result| match result {
+                Ok(_) => true,
+                Err(error) => {
+                    matches!(error.kind.as_ref(), ErrorKind::Command(reply) if reply.code == 50)
                 }
-            })?;
-            if !matched {
-                // A failed predicate never repairs a malformed stored expiry.
-                // Inspect the exact row within the original confirmation budget.
-                self.validate_member_expiry(instance_id).await?;
-                return Err(OwnershipError::Stale.into());
-            }
-            let started = Instant::now();
-            self.membership()
-                .await
-                .map(|membership| (started, membership))
-                .map_err(HeartbeatError::from)
-        })
+            },
+        )
         .await
-        .map_err(|_| HeartbeatError::Deadline)??;
-        if Instant::now() >= until {
-            return Err(HeartbeatError::Deadline);
+        .map_err(|error| {
+            attempt.driver_code = crate::store::driver_code(&error);
+            if matches!(error.kind.as_ref(), ErrorKind::Command(reply) if reply.code == 50) {
+                HeartbeatError::Deadline
+            } else {
+                unavailable(error).into()
+            }
+        })?;
+        if !matched {
+            // A failed predicate never repairs a malformed stored expiry.
+            // Inspect the exact row within the original confirmation budget.
+            attempt.enter("validate_expiry");
+            self.validate_member_expiry(instance_id).await?;
+            return Err(OwnershipError::Stale.into());
         }
-        Ok(sample)
+        attempt.enter("membership_read");
+        let started = Instant::now();
+        self.membership()
+            .await
+            .map(|membership| (started, membership))
+            .map_err(HeartbeatError::from)
     }
 
     async fn validate_member_expiry(&self, instance_id: &str) -> Result<(), OwnershipError> {

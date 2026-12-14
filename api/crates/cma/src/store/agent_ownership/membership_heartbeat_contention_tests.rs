@@ -151,6 +151,8 @@ async fn a_delayed_heartbeat_cannot_undo_a_concurrent_drain() {
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI"]
 async fn delayed_heartbeat_cleanup_cannot_reopen_an_expired_member() {
     let fixture = Fixture::new().await;
+    let events = HeartbeatEvents::default();
+    let _guard = events.capture();
     let (busy, mut session) = fixture.lock_member().await;
     // Keep the first write blocked until its server deadline. A cancelled
     // client must retain the heartbeat permit until the session is settled.
@@ -193,4 +195,9 @@ async fn delayed_heartbeat_cleanup_cannot_reopen_an_expired_member() {
     );
     assert!(expired);
     assert_eq!(late, Err(HeartbeatError::Store(OwnershipError::Stale)));
+    events.check(&[
+        r#"phase="write" outcome="caller_cancelled""#,
+        r#"phase="member_admission" outcome="deadline""#,
+        r#"phase="validate_expiry" outcome="stale""#,
+    ]);
 }

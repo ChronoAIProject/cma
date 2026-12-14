@@ -14,6 +14,52 @@ const WRITE: &str = "findAndModify";
 #[path = "membership_heartbeat_contention_tests.rs"]
 mod contention;
 
+#[derive(Clone, Default)]
+struct HeartbeatEvents(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for HeartbeatEvents {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl HeartbeatEvents {
+    fn capture(&self) -> tracing::subscriber::DefaultGuard {
+        let output = self.clone();
+        tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .without_time()
+                .with_ansi(false)
+                .with_max_level(tracing::Level::WARN)
+                .with_writer(move || output.clone())
+                .finish(),
+        )
+    }
+
+    fn check(&self, expected: &[&str]) {
+        let bytes = self.0.lock().unwrap();
+        let lines: Vec<_> = std::str::from_utf8(&bytes)
+            .unwrap()
+            .lines()
+            .filter(|line| line.contains("Membership heartbeat was not confirmed"))
+            .collect();
+        assert_eq!(lines.len(), expected.len(), "{lines:?}");
+        for (line, expected) in lines.into_iter().zip(expected) {
+            assert!(line.contains(expected), "{line}");
+            for field in ["budget_ms=", "elapsed_ms=", "phase_ms=", "remaining_ms="] {
+                assert!(line.contains(field), "{line}");
+            }
+            assert!(!line.contains(MEMBER));
+            assert!(!line.contains("synthetic write concern"));
+        }
+    }
+}
+
 struct Fixture {
     admin: Client,
     store: MongoAgentOwnership,
@@ -220,6 +266,8 @@ async fn a_live_heartbeat_reads_the_clock_with_its_majority_membership_view() {
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI"]
 async fn acknowledged_heartbeat_timeout_releases_admission_and_next_heartbeat_confirms() {
     let fixture = Fixture::new().await;
+    let events = HeartbeatEvents::default();
+    let _guard = events.capture();
     let confirmed_until = Instant::now() + Duration::from_secs(2);
     fixture.fault(WRITE, doc! {"errorCode": 50_i32}).await;
     let failed = join_cleanup(fixture.heartbeat(1200)).await;
@@ -247,12 +295,15 @@ async fn acknowledged_heartbeat_timeout_releases_admission_and_next_heartbeat_co
         Some("majority")
     );
     assert!(commands.iter().all(|(name, _)| name != "killSessions"));
+    events.check(&[r#"phase="write" outcome="server_deadline" driver_code=50"#]);
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI"]
 async fn ambiguous_heartbeat_reply_and_dropped_write_both_end_the_guarded_session() {
     let fixture = Fixture::new().await;
+    let events = HeartbeatEvents::default();
+    let _guard = events.capture();
     fixture
         .fault(
             WRITE,
@@ -276,6 +327,10 @@ async fn ambiguous_heartbeat_reply_and_dropped_write_both_end_the_guarded_sessio
         Err(HeartbeatError::Store(OwnershipError::Unavailable(_)))
     ));
     assert_eq!(cancelled, Err(HeartbeatError::Deadline));
+    events.check(&[
+        r#"phase="write" outcome="store_unavailable" driver_code=50"#,
+        r#"phase="write" outcome="deadline""#,
+    ]);
     for commands in [ambiguous_commands, cancelled_commands] {
         let (_, write) = commands.iter().find(|(name, _)| name == WRITE).unwrap();
         let (_, cleanup) = commands
@@ -319,6 +374,8 @@ async fn local_heartbeat_confirms_while_a_business_permit_is_still_held() {
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI"]
 async fn exhausted_queue_budget_dispatches_nothing_and_late_confirmation_is_unavailable() {
     let fixture = Fixture::new().await;
+    let events = HeartbeatEvents::default();
+    let _guard = events.capture();
     let permit = fixture
         .store
         .admit_member_write(MEMBER, Instant::now() + Duration::from_secs(1), "heartbeat")
@@ -347,6 +404,10 @@ async fn exhausted_queue_budget_dispatches_nothing_and_late_confirmation_is_unav
     assert!(late_commands.iter().any(|(name, _)| name == WRITE));
     assert!(late_commands.iter().any(|(name, _)| name == "find"));
     assert!(late_commands.iter().all(|(name, _)| name != "killSessions"));
+    events.check(&[
+        r#"phase="member_admission" outcome="deadline""#,
+        r#"phase="membership_read" outcome="deadline""#,
+    ]);
 }
 
 #[tokio::test]
