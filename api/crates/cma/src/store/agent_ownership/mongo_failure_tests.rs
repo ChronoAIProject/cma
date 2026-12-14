@@ -42,6 +42,38 @@ fn first() -> OwnershipFailure {
 
 #[tokio::test]
 #[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
+async fn a_receiver_diagnostic_never_competes_with_or_waits_for_a_renewal() {
+    use super::super::admission::{store_deadline, MemberAdmission};
+    use futures_util::FutureExt;
+
+    let (mut store, owner) = owned().await;
+    let member = &owner.token.instance_id;
+    store.admission = Some(Arc::new(MemberAdmission::new(member.clone())));
+    let before = row(&store, &owner.token).await;
+    let renewal = store
+        .admit_member_write(member, store_deadline(), "renew_batch")
+        .await
+        .unwrap()
+        .unwrap();
+    let attempt = store
+        .record_receiver_failure(&owner.token, first())
+        .now_or_never();
+    assert!(matches!(attempt, Some(Err(OwnershipError::Unavailable(_)))));
+    assert_eq!(renewal.waiting_writers(), 0);
+    assert_eq!(row(&store, &owner.token).await, before);
+    drop(renewal);
+
+    store
+        .record_receiver_failure(&owner.token, first())
+        .await
+        .unwrap();
+    let mut after = row(&store, &owner.token).await;
+    assert!(after.remove("receiver_failure").is_some());
+    assert_eq!(after, before);
+}
+
+#[tokio::test]
+#[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
 async fn new_writer_diagnostic_is_durable_and_decodes_with_the_predecessor_reader() {
     let (store, owner) = owned().await;
     let before = row(&store, &owner.token).await;
