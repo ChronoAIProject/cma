@@ -4,6 +4,11 @@ import { useState } from 'react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { ApiError, ProtocolError, TransportError } from '../../api-client/errors';
+import { CmaClientProvider } from '../../api/context';
+import { createProfileViewsClient } from '../../api/profiles';
+import { transport } from '../../api-client/tests/resource-fixtures';
+import { ScopePicker } from '../../agent/ScopePicker';
+import { agentClient } from '../../test/agent';
 import type { ServiceCatalogClient, ServiceCatalogEntry } from '../client';
 import { ServicePicker } from './ServicePicker';
 
@@ -226,4 +231,93 @@ it('returns focus to search when an unmatched service is unchecked and disappear
   await user.keyboard(' ');
   expect(selected).not.toBeInTheDocument();
   expect(search).toHaveFocus();
+});
+
+it('stages an eligible unconnected service and resolves fixed labels from the same catalog', async () => {
+  const sdk = transport();
+  sdk.answer({
+    view: 'requestable',
+    complete: true,
+    items: [
+      {
+        id: 'lean4human',
+        catalog_id: 'catalog-review',
+        name: 'Lean4Human',
+        auth_method: 'none',
+        connected: false,
+      },
+      { id: 'ornn-api', catalog_id: 'catalog-skill', name: 'Skill Library' },
+      { id: 'storage', catalog_id: 'catalog-storage', name: 'File Storage' },
+      { id: 'notes', catalog_id: 'catalog-notes', name: 'Project Notes' },
+    ],
+  });
+  const onChange = vi.fn();
+  render(
+    <CmaClientProvider client={agentClient()} profiles={createProfileViewsClient(sdk.client)}>
+      <ScopePicker
+        value={['storage', 'notes']}
+        fixed={['storage']}
+        requested={['notes', 'unlisted-example']}
+        disabled={false}
+        onChange={onChange}
+      />
+    </CmaClientProvider>,
+  );
+  await screen.findByText('Skill Library', { exact: true });
+  const fixed = screen.getByRole('list', { name: 'Services' });
+  expect(fixed).toHaveTextContent('Skill LibraryRequired');
+  expect(fixed).toHaveTextContent('File StorageAlready granted');
+  expect(fixed).toHaveTextContent('Project NotesRequested');
+  expect(fixed).toHaveTextContent('Service not listedRequested');
+  expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+  expect(screen.queryByText('unlisted-example')).not.toBeInTheDocument();
+
+  const user = userEvent.setup();
+  const search = screen.getByRole('searchbox', { name: 'Search services' });
+  await user.type(search, 'nonmatching');
+  expect(screen.getByRole('status')).toHaveTextContent('No services match your search.');
+  expect(onChange).not.toHaveBeenCalled();
+  await user.clear(search);
+  await user.type(search, 'lean4human');
+  expect(screen.getByRole('status')).toHaveTextContent('1 service matches your search.');
+  expect(screen.getByText('Connection required')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Select Lean4Human' }));
+  expect(onChange).toHaveBeenCalledWith([
+    'chrono-llm-public',
+    'ornn-api',
+    'storage',
+    'notes',
+    'unlisted-example',
+    'lean4human',
+  ]);
+  expect(sdk.calls.map(({ init, url }) => [init.method, new URL(url).search])).toEqual([
+    ['GET', '?view=requestable'],
+  ]);
+});
+
+it('keeps failed requestable reads distinct from an unlisted service or a search miss', async () => {
+  const sdk = transport();
+  sdk.answer(
+    { status: 503, code: 'profile_services_unavailable', detail: 'Catalog unavailable' },
+    503,
+  );
+  const onChange = vi.fn();
+  render(
+    <CmaClientProvider client={agentClient()} profiles={createProfileViewsClient(sdk.client)}>
+      <ScopePicker
+        value={[]}
+        requested={['unlisted-example']}
+        disabled={false}
+        onChange={onChange}
+      />
+    </CmaClientProvider>,
+  );
+  expect(await screen.findByRole('alert')).toHaveTextContent(/temporarily unavailable/);
+  expect(screen.getByRole('list', { name: 'Services' })).toHaveTextContent(
+    'Service unavailableRequested',
+  );
+  expect(screen.queryByText('Service not listed')).not.toBeInTheDocument();
+  expect(screen.getByRole('status')).not.toHaveTextContent('No services match your search.');
+  expect(onChange).not.toHaveBeenCalled();
+  expect(sdk.calls.map(({ url }) => new URL(url).search)).toEqual(['?view=requestable']);
 });

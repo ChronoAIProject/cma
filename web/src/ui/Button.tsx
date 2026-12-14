@@ -1,4 +1,8 @@
 import type { ComponentPropsWithRef, ReactNode } from 'react';
+import {
+  Button as AriaButton,
+  type ButtonProps as AriaButtonProps,
+} from 'react-aria-components/Button';
 import styles from './Button.module.css';
 
 /**
@@ -64,6 +68,15 @@ export function Button({
       {children}
     </button>
   );
+}
+
+export function PressButton({
+  variant = 'ghost',
+  size = 'md',
+  placement,
+  ...props
+}: Omit<AriaButtonProps, 'className'> & Pick<ButtonProps, 'variant' | 'size' | 'placement'>) {
+  return <AriaButton {...props} className={buttonClassName(variant, size, false, placement)} />;
 }
 
 /** Shares the Button treatment with a link or a library-owned control. */
