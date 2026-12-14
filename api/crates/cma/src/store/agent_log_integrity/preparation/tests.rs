@@ -50,13 +50,16 @@ fn skip_audit() -> (LogCapture, impl tracing::Subscriber + Send + Sync) {
     (output, subscriber)
 }
 
-fn assert_skip_audit(output: &LogCapture, missing: &AgentId) {
-    let log = output.text();
-    let events: Vec<serde_json::Value> = log
-        .lines()
+fn skip_events(log: &str) -> Vec<serde_json::Value> {
+    log.lines()
         .map(|line| serde_json::from_str(line).expect("structured startup event"))
         .filter(|event: &serde_json::Value| event["fields"]["outcome"] == "skipped")
-        .collect();
+        .collect()
+}
+
+fn assert_skip_audit(output: &LogCapture, missing: &AgentId) {
+    let log = output.text();
+    let events = skip_events(&log);
     assert_eq!(events.len(), 1);
     let event = &events[0];
     assert_eq!(event["target"], "cma_startup");
@@ -119,26 +122,49 @@ async fn missing_middle_agent_skips_only_that_member() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn single_missing_agent_leaves_an_empty_admission_cohort() {
+async fn single_missing_agent_is_admitted_after_reappearing_and_reopening() {
     let (client, name, mut store) = database().await;
     let missing = AgentId("agt_prep_missing".into());
+    let cohort = std::slice::from_ref(&missing);
     store.bounded_admission_agents.insert(missing.clone());
     assert_eq!(
         prepare(&store, &missing).await,
         Err(PreparationError::AgentMissing)
     );
     let (output, subscriber) = skip_audit();
-    let result = store
-        .prepare_bounded_admission(std::slice::from_ref(&missing))
+    let prepared = store
+        .prepare_bounded_admission(cohort)
         .with_subscriber(subscriber)
-        .await;
+        .await
+        .expect("optional missing cohort member must not block startup");
+    assert!(prepared.bounded_admission_agents.is_empty());
+    assert_skip_audit(&output, &missing);
+
+    seed_agent(&prepared, &missing).await;
+    drop(prepared);
+    let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();
+    assert!(reopened.bounded_admission_agents.is_empty());
+    let (output, subscriber) = skip_audit();
+    let prepared = reopened
+        .prepare_bounded_admission(cohort)
+        .with_subscriber(subscriber)
+        .await
+        .expect("a restored cohort member must prepare on restart");
+    let row = prepared
+        .agents
+        .find_one(doc! { "_id": missing.as_str() })
+        .await
+        .unwrap()
+        .unwrap();
     client.database(&name).drop().await.unwrap();
 
-    assert!(result
-        .expect("optional missing cohort member must not block startup")
-        .bounded_admission_agents
-        .is_empty());
-    assert_skip_audit(&output, &missing);
+    assert_eq!(prepared.bounded_admission_agents, [missing].into());
+    let proof = parse_integrity(&row)
+        .unwrap()
+        .expect("readmitted member requires integrity metadata");
+    assert_eq!(proof.head_seq, 1);
+    assert!(proof.semantic.valid);
+    assert!(skip_events(&output.text()).is_empty());
 }
 
 #[tokio::test]
