@@ -416,3 +416,52 @@ async fn planned_stop_still_requires_a_valid_member_reply() {
         }
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn independent_read_across_primary_clocks_cannot_extend_confirmed_authority() {
+    let local = member("local", 13_600);
+    let store = SampleStore::new(Membership {
+        now_ms: 10_000,
+        members: vec![local.clone()],
+    });
+    let coordinator = OwnershipCoordinator::register_with_policy(
+        store.clone(),
+        local.clone(),
+        false,
+        MaintenancePolicy::ContainFailures,
+    )
+    .await
+    .unwrap();
+    let updates = coordinator.subscribe_membership();
+    let MembershipUpdate::Confirmed(original) = updates.borrow().clone() else {
+        panic!("registration must confirm the original member");
+    };
+    let cutoff = original.valid_until;
+    tokio::time::advance(Duration::from_millis(1_000)).await;
+    // Both independent reads see the same durable expiry. A lagging primary
+    // projects too much lifetime, and a leading primary shortens placement.
+    for server_now_ms in [9_000, 12_000] {
+        *store.next_view.lock().unwrap() = Some((
+            Duration::ZERO,
+            Membership {
+                now_ms: server_now_ms,
+                members: vec![local.clone()],
+            },
+        ));
+        coordinator.refresh_membership_view().await.unwrap();
+        let MembershipUpdate::Confirmed(view) = updates.borrow().clone() else {
+            panic!("the sample still contains a live member");
+        };
+        let projected = view.sample_started_at
+            + Duration::from_millis((local.expires_at_ms - server_now_ms) as u64);
+        assert_eq!(view.valid_until, cutoff.min(projected));
+        assert_eq!(view.valid_until == cutoff, server_now_ms == 9_000);
+        assert!(coordinator.is_ready());
+    }
+    tokio::time::sleep_until(cutoff).await;
+    assert!(!coordinator.is_ready());
+    assert_eq!(
+        coordinator.refresh_membership_view().await,
+        Err(OwnershipError::Stale)
+    );
+}

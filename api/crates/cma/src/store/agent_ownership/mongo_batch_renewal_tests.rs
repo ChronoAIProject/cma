@@ -1353,3 +1353,6 @@ async fn batch_confirmed_metric_is_zero_on_abort_timeout_failed_and_unconfirmed_
         assert_eq!(batch_confirmed_count(&scrape), 0, "{scrape}");
     }
 }
+
+#[path = "mongo_member_overlap_tests.rs"]
+mod member_overlap;
