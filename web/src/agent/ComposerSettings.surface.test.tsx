@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../api/context';
@@ -70,7 +70,8 @@ it('preserves the same draft and uploaded attachment while opening and closing t
   fireEvent.drop(field, {
     dataTransfer: { files: [new File(['notes'], 'notes.txt', { type: 'text/plain' })] },
   });
-  await screen.findByText('Ready');
+  const attachments = await screen.findByRole('list', { name: 'Attachments' });
+  expect(await within(attachments).findByText('Ready')).toBeVisible();
   const chip = await screen.findByRole('button', { name: /^Model and reasoning effort:/ });
   expect(chip).toHaveTextContent('gpt-6 High');
   expect(models).not.toHaveBeenCalled();
