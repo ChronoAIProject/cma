@@ -9,20 +9,34 @@ use super::super::sandbox_mongo::{read_record, record_bson, signed, DOCUMENT_SCH
 pub(in crate::store) fn policy_document(
     record: &ResourcePolicyRecord,
 ) -> Result<Document, ResourceAccessStoreError> {
+    let mut document = policy_projection(record)?;
+    document.insert(
+        "record",
+        record_bson(record).map_err(|_| ResourceAccessStoreError::Corrupt)?,
+    );
+    Ok(document)
+}
+
+fn policy_projection(record: &ResourcePolicyRecord) -> Result<Document, ResourceAccessStoreError> {
     record.validate()?;
     let (kind, subject) = match &record.owner {
         ResourceOwner::Person { subject } => ("person", subject),
         ResourceOwner::Organization { subject } => ("organization", subject),
     };
-    Ok(
-        doc! {"_id":record.sandbox_id.as_str(),"document_schema_version":DOCUMENT_SCHEMA_VERSION,"owner_kind":kind,"owner_subject":subject.as_str(),"revision":signed(record.revision,"resource policy revision").map_err(|_|ResourceAccessStoreError::Corrupt)?,"record":record_bson(record).map_err(|_|ResourceAccessStoreError::Corrupt)?},
-    )
+    Ok(doc! {
+        "_id": record.sandbox_id.as_str(),
+        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+        "owner_kind": kind,
+        "owner_subject": subject.as_str(),
+        "revision": signed(record.revision, "resource policy revision")
+            .map_err(|_| ResourceAccessStoreError::Corrupt)?,
+    })
 }
 pub(in crate::store) fn read_policy(
     document: &Document,
 ) -> Result<ResourcePolicyRecord, ResourceAccessStoreError> {
     let record = read_record(document).map_err(|_| ResourceAccessStoreError::Corrupt)?;
-    check_projection(document, &policy_document(&record)?)?;
+    check_projection(document, &policy_projection(&record)?)?;
     Ok(record)
 }
 pub(in crate::store) fn share_document(
@@ -85,4 +99,60 @@ pub(in crate::store) fn read_receipt(
     let record = read_record(document).map_err(|_| ResourceAccessStoreError::Corrupt)?;
     check_projection(document, &receipt_document(&record)?)?;
     Ok(record)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use layer2_core::{
+        resource_access::{OrganizationOwnershipEvidence, ResourceActor},
+        SubjectId,
+    };
+
+    #[test]
+    fn organization_policy_reads_require_valid_evidence_and_matching_query_fields() {
+        let organization = SubjectId::new("org");
+        let policy = ResourcePolicyRecord {
+            sandbox_id: SandboxId("sandbox".into()),
+            sandbox_created_at: "2026-06-01T00:00:00Z".into(),
+            owner: ResourceOwner::Organization {
+                subject: organization.clone(),
+            },
+            organization_evidence: Some(OrganizationOwnershipEvidence {
+                issuer: "https://identity.test".into(),
+                organization,
+                admitted_by: ResourceActor::Human {
+                    subject: SubjectId::new("admin"),
+                },
+                verified_at: "2026-06-01T00:00:00Z".into(),
+            }),
+            revision: 1,
+        };
+        let row = policy_document(&policy).unwrap();
+        assert_eq!(read_policy(&row).unwrap(), policy);
+        for field in [
+            "_id",
+            "document_schema_version",
+            "owner_kind",
+            "owner_subject",
+            "revision",
+            "record",
+        ] {
+            let mut invalid = row.clone();
+            invalid.insert(field, "different");
+            assert_eq!(
+                read_policy(&invalid),
+                Err(ResourceAccessStoreError::Corrupt)
+            );
+        }
+        let mut missing = row;
+        missing
+            .get_document_mut("record")
+            .unwrap()
+            .remove("organization_evidence");
+        assert_eq!(
+            read_policy(&missing),
+            Err(ResourceAccessStoreError::Corrupt)
+        );
+    }
 }
