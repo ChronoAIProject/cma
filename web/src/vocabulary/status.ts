@@ -19,6 +19,8 @@ export const environmentStatusWord = defineVocabulary(
 ).fromWire;
 export const environmentParkedWord = 'Update needs attention';
 
+export type ResourceStatus = AgentStatus | SandboxStatus | WorkspaceStatus | WorktreeStatus;
+
 export const resourceStatusWords = {
   provisioning: 'Provisioning',
 
@@ -44,7 +46,7 @@ export const resourceStatusWords = {
   restarting: 'Restarting',
   deleting: 'Deleting',
   deleted: 'Deleted',
-} as const satisfies Record<AgentStatus | SandboxStatus | WorkspaceStatus | WorktreeStatus, string>;
+} as const satisfies Record<ResourceStatus, string>;
 
 const resourceStatuses = defineVocabulary(resourceStatusWords, 'Unknown status');
 
