@@ -17,6 +17,35 @@ fn first(limit: u16) -> AgentTranscriptPageRequest {
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn legacy_usage_keeps_the_same_summary_and_selected_rows_after_a_title_revision() {
+    let fixture = Fixture::new(4, 1, true).await;
+    let store = &fixture.store;
+    let agent = &fixture.agent;
+    let summary = store
+        .agent_log_usage_projection(agent)
+        .await
+        .unwrap()
+        .unwrap();
+    let rows = store.agent_log_usage(agent).await.unwrap().unwrap();
+    store
+        .agents
+        .update_one(
+            doc! {"_id": agent.id.as_str()},
+            doc! {"$inc": {"revision": 1_i64, "record.revision": 1_i64},
+            "$set": {"record.title": "Updated title"}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store.agent_log_usage_projection(agent).await.unwrap(),
+        Some(summary)
+    );
+    assert_eq!(store.agent_log_usage(agent).await.unwrap(), Some(rows));
+    fixture.cleanup().await;
+}
+
+#[tokio::test]
 #[ignore = "requires a disposable MongoDB replica set"]
 async fn privacy_export_pages_legacy_history_without_the_opening_index() {
     let fixture = Fixture::new(50, 1, true).await;

@@ -62,18 +62,30 @@ async fn snapshot_format(
     Ok((agent, segments::read_format(&row)?.is_some()))
 }
 
+pub(super) async fn usage_source(
+    store: &MongoSandboxStore,
+    expected: &Agent,
+    session: &mut ClientSession,
+) -> Result<(Agent, bool), SandboxStoreError> {
+    let (current, segmented) = snapshot_format(store, expected, session).await?;
+    if !expected.has_same_output_head(&current) {
+        return Err(SandboxStoreError::SequenceConflict);
+    }
+    Ok((current, segmented))
+}
+
 pub(super) async fn projected_usage(
     store: &MongoSandboxStore,
     expected: &Agent,
     session: &mut ClientSession,
 ) -> Result<Option<AgentUsageReading>, SandboxStoreError> {
-    // Capture below validates the head and source in this same snapshot.
-    if !is_segmented(store, expected, session).await? {
-        return super::agent_opening_reads::usage(store, expected, session).await;
+    let (current, segmented) = usage_source(store, expected, session).await?;
+    if !segmented {
+        return super::agent_opening_reads::usage(store, &current, session).await;
     }
     let source = segments::capture::capture(
         store,
-        expected,
+        &current,
         session,
         segments::capture::CaptureMode::Snapshot,
     )

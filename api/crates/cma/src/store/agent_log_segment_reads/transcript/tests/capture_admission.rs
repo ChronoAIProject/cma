@@ -2,6 +2,45 @@ use super::*;
 
 #[tokio::test]
 #[ignore = "requires a disposable replica set"]
+async fn usage_preserves_the_same_output_head_across_a_title_revision() {
+    let (_, db, store, captured, _) = fixture(0, false).await;
+    let original = store
+        .agent_log_usage_projection(&captured)
+        .await
+        .unwrap()
+        .unwrap();
+    store
+        .agents
+        .update_one(
+            doc! {"_id": captured.id.as_str()},
+            doc! {"$inc": {"revision": 1_i64, "record.revision": 1_i64},
+            "$set": {"record.title": "Updated title"}},
+        )
+        .await
+        .unwrap();
+    let reading = store
+        .agent_log_usage_projection(&captured)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(reading, original);
+    let mut earlier = captured.clone();
+    earlier.conversation.last_seq -= 1;
+    assert!(matches!(
+        store.agent_log_usage_projection(&earlier).await,
+        Err(SandboxStoreError::SequenceConflict)
+    ));
+    let mut foreign = captured;
+    foreign.owner = layer2_core::SubjectId("other-owner".into());
+    assert!(matches!(
+        store.agent_log_usage_projection(&foreign).await,
+        Err(SandboxStoreError::SequenceConflict)
+    ));
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable replica set"]
 async fn projection_capture_retains_head_authority_and_creation_refusals() {
     for fault in [
         "missing-head",
