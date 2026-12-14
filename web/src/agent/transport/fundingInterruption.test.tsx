@@ -269,10 +269,14 @@ it('keeps a confirmed-abort Send pending until an explicit retry is eligible', a
   expect(retained).toMatchObject({ state: 'pending' });
   funding = fundingState('restricted');
   rerender();
+  const receiptLookupsBeforeRecovery = h.inputReceipt.mock.calls.length;
   await act(async () => {
     await result.current.recoverPending?.();
   });
-  expect(h.inputReceipt).toHaveBeenCalledOnce();
+  expect(h.inputReceipt).toHaveBeenCalledTimes(receiptLookupsBeforeRecovery + 1);
+  expect(new Headers(h.inputReceipt.mock.lastCall?.[0]?.headers).get('idempotency-key')).toBe(
+    retained?.key,
+  );
   expect(h.post).toHaveBeenCalledOnce();
   expect(journal.read()).toEqual(retained);
   funding = fundingState('eligible');
