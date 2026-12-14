@@ -486,7 +486,7 @@ export function useAgentActions({
       setActionError,
       setRequestRevision,
       resetInitialSend: () => setInitialSend(undefined),
-      canRetryAborted: () => ownsAction() && canSpend(),
+      canSpend: () => ownsAction() && canSpend(),
       reportFailure,
     });
   };

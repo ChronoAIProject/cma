@@ -212,6 +212,83 @@ it.each(['interrupt', 'steer'] as const)(
   },
 );
 
+it.each(['interrupt', 'steer'] as const)(
+  'holds an ambiguous legacy %s until funding permits dispatch',
+  async (mode) => {
+    const h = activeHarness();
+    const journal = agentTransportJournal(sessionStorage, 'alice', 'agt_1');
+    journal.select(true);
+    const target = { turn_sequence: 1, expected_agent_revision: 10 };
+    const text = 'Keep draft';
+    const request = { key: 'legacy-pending', responseId: binding.response_id };
+    const saved =
+      mode === 'interrupt'
+        ? journal.interruption.retain({ ...request, receipt: null, body: { ...target, text } })
+        : journal.retainControl({
+            ...request,
+            commandId: null,
+            body: { ...target, command: { type: 'steer', text } },
+          });
+    const post = mode === 'interrupt' ? h.interrupt : h.control;
+    expect(post).not.toHaveBeenCalled();
+
+    let funding = fundingState('restricted');
+    const { result, rerender } = renderHook(() => useAgentController(h.client, 'agt_1'), {
+      wrapper: ({ children }: PropsWithChildren) => (
+        <SandboxFundingContext value={funding}>{children}</SandboxFundingContext>
+      ),
+    });
+    await waitFor(() => expect(result.current.pendingControl).toBe(true));
+    await act(() => result.current.recoverPending!());
+    expect(post).not.toHaveBeenCalled();
+    expect(journal.interruption.read() ?? journal.readControl()).toEqual(saved);
+    expect(result.current.pendingControl).toBe(true);
+
+    funding = fundingState('eligible');
+    rerender();
+    await act(() => result.current.recoverPending!());
+    expect(post).toHaveBeenCalledOnce();
+    const init = post.mock.lastCall?.[1];
+    expect(new Headers(init?.headers).get('idempotency-key')).toBe(saved.key);
+    expect(JSON.parse(String(init?.body))).toEqual(saved.body);
+  },
+);
+
+it.each(['interrupt', 'steer'] as const)(
+  'recovers a dispatched %s after a lost reply and blocked remount',
+  async (mode) => {
+    const h = activeHarness();
+    const post = mode === 'interrupt' ? h.interrupt : h.control;
+    post.mockRejectedValueOnce(new TypeError('Lost reply'));
+    let funding = fundingState('eligible');
+    const wrapper = ({ children }: PropsWithChildren) => (
+      <SandboxFundingContext value={funding}>{children}</SandboxFundingContext>
+    );
+    const mount = () => renderHook(() => useAgentController(h.client, 'agt_1'), { wrapper });
+    const first = mount();
+    await waitFor(() => expect(first.result.current.inputAvailability.allowed).toBe(true));
+    const submit =
+      mode === 'interrupt' ? first.result.current.interruptWithMessage : first.result.current.steer;
+    if (!submit) throw new Error('Expected a V2 response action');
+    await act(() => submit('Keep draft'));
+    expect(post).toHaveBeenCalledOnce();
+    const original = post.mock.lastCall?.[1];
+    first.unmount();
+
+    funding = fundingState('restricted');
+    const reopened = mount();
+    await waitFor(() => expect(reopened.result.current.pendingControl).toBe(true));
+    await act(() => reopened.result.current.recoverPending!());
+    expect(post).toHaveBeenCalledTimes(2);
+    const replay = post.mock.lastCall?.[1];
+    expect(replay?.body).toEqual(original?.body);
+    expect(new Headers(replay?.headers).get('idempotency-key')).toBe(
+      new Headers(original?.headers).get('idempotency-key'),
+    );
+    expect(reopened.result.current.pendingControl).toBe(false);
+  },
+);
+
 it('forwards a recovery 402 while preserving uncertainty about the dispatched pair', async () => {
   const h = activeHarness();
   const reportRefusal = vi.fn();

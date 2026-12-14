@@ -36,6 +36,7 @@ export interface OperationOptions {
 
 /** Options for one HTTP request. */
 export interface RequestOptions extends OperationOptions {
+  readonly beforeDispatch?: () => void;
   readonly cache?: RequestCache;
   readonly redirect?: RequestRedirect;
   readonly method?: string;
@@ -237,7 +238,9 @@ export async function send(
   }
   const headers = await headersFor(config, options.headers, { requestId });
   throwIfSignalAborted(signal);
-  const response = await config.fetch(urlOf(config, path), {
+  const url = urlOf(config, path);
+  options.beforeDispatch?.();
+  const response = await config.fetch(url, {
     method: options.method ?? 'GET',
     headers,
     credentials: config.cookies ? 'include' : 'omit',

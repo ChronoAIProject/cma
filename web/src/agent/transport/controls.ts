@@ -98,7 +98,7 @@ async function submitV2ControlAttempt(
       lookupReceipt: retained?.commandId === null,
       clearDefinitiveRefusal: false,
       retainOnDispatch,
-      beforeFreshSubmit: retained?.commandId === null ? undefined : beforeFreshSubmit,
+      beforeFreshSubmit,
     });
   } catch (error) {
     if (error instanceof FundingDispatchDenied || error instanceof SteeringNotSubmittedError)
@@ -206,6 +206,7 @@ export async function checkRestoredStop(
 export async function recoverV2Control(
   session: AgentV2Session,
   signal: AbortSignal,
+  requireFunding?: () => void,
 ): Promise<void> {
   const cancel = session.journal.readControl()?.body.command.type === 'cancel';
   return session.withRecovery(
@@ -215,7 +216,10 @@ export async function recoverV2Control(
       recoverySignal.throwIfAborted();
       const intent = session.journal.readControl();
       if (intent?.commandId === null)
-        await send(session, intent, recovery, { lookupReceipt: true });
+        await send(session, intent, recovery, {
+          lookupReceipt: true,
+          beforeFreshSubmit: requireFunding,
+        });
     },
     cancel,
   );
@@ -277,11 +281,27 @@ async function send(
   let lookupReceipt = options.lookupReceipt;
   let busy = false;
   let accepted: V2ResponseControl | undefined;
+  const requireRetained = () => {
+    if ((!options.retainOnDispatch || lookupReceipt) && !retainsControl(session, intent))
+      throw new Error('The retained control changed while its receipt was being recovered.');
+  };
   const authorizeRetained = async () => {
     await authorize(session, body.command, signal);
     recovery.checkDeadline();
-    if ((!options.retainOnDispatch || lookupReceipt) && !retainsControl(session, intent))
-      throw new Error('The retained control changed while its receipt was being recovered.');
+    requireRetained();
+  };
+  const steer = body.command.type === 'steer';
+  const beforeDispatch = () => {
+    requireRetained();
+    session.journal.recordSpendingDispatch('steer', intent.key, () => {
+      options.beforeFreshSubmit?.();
+      if (options.retainOnDispatch && !lookupReceipt) {
+        const retained = session.journal.retainControl(intent);
+        if (retained.key !== intent.key)
+          throw new Error('Recover your pending action before requesting a different action.');
+      }
+    });
+    lookupReceipt = true;
   };
   const sendAttempt = async () => {
     if (accepted === undefined) {
@@ -303,21 +323,21 @@ async function send(
         if (accepted === undefined) await authorizeRetained();
       }
       if (accepted === undefined) {
-        if (!lookupReceipt) {
-          options.beforeFreshSubmit?.();
-          if (options.retainOnDispatch) {
-            const retained = session.journal.retainControl(intent);
-            if (retained.key !== intent.key)
-              throw new Error('Recover your pending action before requesting a different action.');
-          }
+        if (!steer) {
+          if (!lookupReceipt) options.beforeFreshSubmit?.();
+          lookupReceipt = true;
         }
-        lookupReceipt = true;
         try {
           accepted = await session.responses.submitControl(
             session.journal.agentId,
             intent.responseId,
             body,
-            { idempotencyKey: intent.key, signal, timeoutMs: recovery.timeoutMs },
+            {
+              idempotencyKey: intent.key,
+              signal,
+              timeoutMs: recovery.timeoutMs,
+              beforeDispatch: steer ? beforeDispatch : undefined,
+            },
           );
         } catch (error) {
           busy ||= observe !== undefined && busyResponseControl(error);

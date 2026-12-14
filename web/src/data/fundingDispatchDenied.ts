@@ -1,6 +1,7 @@
-export class FundingDispatchDenied extends Error {
+import { CmaError } from '@cma/client';
+
+export class FundingDispatchDenied extends CmaError {
   constructor() {
-    super('The request was held. Your draft is saved.');
-    this.name = 'FundingDispatchDenied';
+    super('FundingDispatchDenied', 'The request was held. Your draft is saved.');
   }
 }

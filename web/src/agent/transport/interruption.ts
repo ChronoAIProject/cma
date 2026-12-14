@@ -97,12 +97,7 @@ async function submitV2InterruptionAttempt(
   if (submission === undefined) return undefined;
   const { intent } = submission;
   try {
-    return await send(
-      session,
-      intent,
-      recovery,
-      submission.kind === 'fresh' ? { beforeSubmit: beforeFreshSubmit } : undefined,
-    );
+    return await send(session, intent, recovery, submission.kind === 'fresh', beforeFreshSubmit);
   } catch (error) {
     if (error instanceof FundingDispatchDenied || error instanceof InterruptionNotSubmittedError)
       throw error;
@@ -189,12 +184,16 @@ function requireNoOtherPendingInput(session: AgentV2Session) {
     throw new Error('Recover your pending request before interrupting this turn.');
 }
 
-export async function recoverV2Interruption(session: AgentV2Session, signal: AbortSignal) {
+export async function recoverV2Interruption(
+  session: AgentV2Session,
+  signal: AbortSignal,
+  requireFunding: () => void,
+) {
   await session.withRecovery(signal, async (recovery) => {
     const intent = session.journal.interruption.read();
     if (intent?.receipt !== null) return;
     try {
-      await send(session, intent, recovery);
+      await send(session, intent, recovery, false, requireFunding);
     } catch (error) {
       if (isInterruptionRefusal(error)) session.journal.interruption.refused(intent.key);
       throw error;
@@ -225,14 +224,12 @@ async function send(
   session: AgentV2Session,
   intent: InterruptionRecord,
   recovery: RequestRecovery,
-  fresh?: { readonly beforeSubmit: (() => void) | undefined },
+  fresh: boolean,
+  requireFunding?: () => void,
 ) {
   const { signal } = recovery;
   let dispatched = false;
-  const authorize = async () => {
-    await session.authorizeCancel(signal);
-    recovery.checkDeadline();
-    if (fresh && !dispatched) return;
+  const requireRetained = () => {
     const saved = session.journal.interruption.read();
     if (
       saved?.key !== intent.key ||
@@ -241,23 +238,37 @@ async function send(
     )
       throw new Error('The pending interruption changed while checking its receipt.');
   };
+  const authorize = async () => {
+    await session.authorizeCancel(signal);
+    recovery.checkDeadline();
+    if (!fresh || dispatched) requireRetained();
+  };
   // A conflict can follow a committed pair. Only replay the original request
   // until the server confirms that neither command was admitted.
   const dispatch = async () => {
     await authorize();
-    if (fresh && !dispatched) {
-      fresh.beforeSubmit?.();
-      requireNoOtherPendingInput(session);
-      const retained = session.journal.interruption.retain(intent);
-      if (retained.key !== intent.key)
-        throw new Error('Recover your pending interruption before sending another input.');
-    }
-    dispatched = true;
     return session.responses.interruptWithInput(
       session.journal.agentId,
       intent.responseId,
       intent.body,
-      { idempotencyKey: intent.key, signal, timeoutMs: recovery.timeoutMs },
+      {
+        idempotencyKey: intent.key,
+        signal,
+        timeoutMs: recovery.timeoutMs,
+        beforeDispatch: () => {
+          if (!fresh || dispatched) requireRetained();
+          session.journal.recordSpendingDispatch('interrupt', intent.key, () => {
+            requireFunding?.();
+            if (fresh && !dispatched) {
+              requireNoOtherPendingInput(session);
+              const retained = session.journal.interruption.retain(intent);
+              if (retained.key !== intent.key)
+                throw new Error('Recover your pending interruption before sending another input.');
+            }
+          });
+          dispatched = true;
+        },
+      },
     );
   };
   const result = await recovery.retry(dispatch, retryResponseControl).catch((error: unknown) => {
