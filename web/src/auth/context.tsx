@@ -1,3 +1,4 @@
+import { createRequestCancellation } from '@cma/client';
 import { useReadAuthorityLifetime } from './useReadAuthorityLifetime';
 import { subscribeToPageFocus } from '../data/pageFocus';
 import {
@@ -74,13 +75,14 @@ export function AuthContextProvider({
   >(undefined);
   const signOutNotice = useRef<string | null>(null);
   const currentRead = useRef(0);
+  const createAccountReadCancellation = useCallback(() => createRequestCancellation(), []);
   const {
     signal: sessionReadSignal,
     allow: allowSessionReads,
     suspend,
     confirm,
     retire,
-  } = useReadAuthorityLifetime();
+  } = useReadAuthorityLifetime(createAccountReadCancellation);
   const [outage, setOutage] = useState<Extract<AuthState, { status: 'error' }>>();
   const refreshRef = useRef<() => void>(() => {});
   const suspendRecoveryRef = useRef<() => (next?: AuthState) => void>(() => () => {});
