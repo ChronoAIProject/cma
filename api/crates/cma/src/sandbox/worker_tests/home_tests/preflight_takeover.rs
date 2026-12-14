@@ -1,0 +1,210 @@
+use super::*;
+use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext, PhaseBError};
+use axum::{extract::State, http::StatusCode, routing::get, Json, Router};
+use layer3_adapter::provider::PersistentHomeVolumes;
+use mongodb::bson::{doc, Document};
+use serde_json::{json, Value};
+
+#[derive(Default)]
+struct PvcApi {
+    fail_template: AtomicBool,
+    fail_pvc: AtomicBool,
+    hold_post: AtomicBool,
+    arrived: Notify,
+    release: Notify,
+    sends: AtomicUsize,
+    disk: Mutex<Option<Value>>,
+}
+
+fn error(code: StatusCode, reason: &str) -> (StatusCode, Json<Value>) {
+    (
+        code,
+        Json(json!({"apiVersion":"v1","kind":"Status","status":"Failure",
+        "reason":reason,"message":"fixture","code":code.as_u16()})),
+    )
+}
+
+async fn template(State(api): State<Arc<PvcApi>>) -> (StatusCode, Json<Value>) {
+    if api.fail_template.load(Ordering::SeqCst) {
+        return error(StatusCode::INTERNAL_SERVER_ERROR, "InternalError");
+    }
+    (
+        StatusCode::OK,
+        Json(json!({
+            "apiVersion":"snapshot.storage.k8s.io/v1","kind":"VolumeSnapshot",
+            "metadata":{"name":"seed","uid":"seed-generation","annotations":{"cma/home-seed-format":"1"}},
+            "status":{"readyToUse":true}
+        })),
+    )
+}
+
+async fn lookup(State(api): State<Arc<PvcApi>>) -> (StatusCode, Json<Value>) {
+    if api.fail_pvc.load(Ordering::SeqCst) {
+        return error(StatusCode::INTERNAL_SERVER_ERROR, "InternalError");
+    }
+    match api.disk.lock().unwrap().clone() {
+        Some(claim) => (StatusCode::OK, Json(claim)),
+        None => error(StatusCode::NOT_FOUND, "NotFound"),
+    }
+}
+
+async fn allocate(
+    State(api): State<Arc<PvcApi>>,
+    Json(mut claim): Json<Value>,
+) -> (StatusCode, Json<Value>) {
+    api.sends.fetch_add(1, Ordering::SeqCst);
+    if api.hold_post.swap(false, Ordering::SeqCst) {
+        api.arrived.notify_one();
+        api.release.notified().await;
+    }
+    let mut disk = api.disk.lock().unwrap();
+    if disk.is_some() {
+        return error(StatusCode::CONFLICT, "AlreadyExists");
+    }
+    claim["metadata"]["uid"] = "original-pvc".into();
+    claim["metadata"]["resourceVersion"] = "1".into();
+    *disk = Some(claim.clone());
+    (StatusCode::CREATED, Json(claim))
+}
+
+async fn with_provider(api: Arc<PvcApi>) -> (ColdHomeFixture, tokio::task::JoinHandle<()>) {
+    let mut fixture = ColdHomeFixture::new(Vec::new()).await;
+    let routes = Router::new()
+        .route(
+            "/apis/snapshot.storage.k8s.io/v1/namespaces/runtime/volumesnapshots/seed",
+            get(template),
+        )
+        .route(
+            "/api/v1/namespaces/runtime/persistentvolumeclaims/{name}",
+            get(lookup),
+        )
+        .route(
+            "/api/v1/namespaces/runtime/persistentvolumeclaims",
+            axum::routing::post(allocate),
+        )
+        .with_state(api);
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
+    let client =
+        layer3_adapter::kube_requests::client(kube::Config::new(endpoint.parse().unwrap()))
+            .unwrap();
+    let storage =
+        PersistentHomeVolumes::namespaced(client, "runtime", "deployment", "local").unwrap();
+    assert_eq!(storage.allocation_scope(), fixture.homes.allocation_scope());
+    let mut spec = CodexSandboxSpec::default();
+    spec.deployment.image.uri =
+        crate::sandbox::worker_tests::native_suspension_tests::runtime_image();
+    fixture.adapter = Arc::new(
+        CodexAdapter::with_backend(fixture.harness.backend.clone(), spec)
+            .with_home_volumes(Arc::new(storage)),
+    );
+    (fixture, server)
+}
+
+async fn take_over(fixture: &ColdHomeFixture) -> OperationContext {
+    let id = &fixture.claim.sandbox_id;
+    let rows = fixture.database.collection::<Document>("sandboxes");
+    let expired = fixture.store.outbox_debts().server_time_ms().await.unwrap() - 1;
+    rows.update_one(
+        doc! {"_id":id.as_str()},
+        doc! {"$set":{"op_lease.lease_until_ms":expired}},
+    )
+    .await
+    .unwrap();
+    let previous = fixture
+        .store
+        .read_admitted_sandbox_operation(id, layer2_core::sandbox_shard_id(id.as_str()))
+        .await
+        .unwrap()
+        .unwrap();
+    let Confirmed::Applied(next) = fixture
+        .store
+        .sandbox_phases("provisioning")
+        .claim_expired_operation(&previous, "successor", previous.owner_epoch + 1)
+        .await
+        .unwrap()
+    else {
+        panic!("expected takeover")
+    };
+    next
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn failed_home_preflight_leaves_the_first_post_for_takeover() {
+    for template_fails in [true, false] {
+        let api = Arc::new(PvcApi::default());
+        api.fail_template.store(template_fails, Ordering::SeqCst);
+        api.fail_pvc.store(!template_fails, Ordering::SeqCst);
+        let (fixture, server) = with_provider(api.clone()).await;
+        assert!(matches!(
+            fixture.create(&fixture.claim).await,
+            Err(PhaseBError::RetryAfter(_))
+        ));
+        assert_eq!(api.sends.load(Ordering::SeqCst), 0);
+        api.fail_template.store(false, Ordering::SeqCst);
+        api.fail_pvc.store(false, Ordering::SeqCst);
+        let next = take_over(&fixture).await;
+        let result = fixture.create(&next).await;
+        assert_eq!(
+            api.sends.load(Ordering::SeqCst),
+            1,
+            "the successor must issue the first PVC POST"
+        );
+        let active = fixture.publish(&next, result.unwrap()).await;
+        assert_eq!(
+            active
+                .lifecycle
+                .home
+                .unwrap()
+                .receipt
+                .unwrap()
+                .storage_generation,
+            "original-pvc"
+        );
+        server.abort();
+        fixture.database.drop().await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn outstanding_home_post_and_scoped_absence_never_grant_a_second_post() {
+    let api = Arc::new(PvcApi::default());
+    api.hold_post.store(true, Ordering::SeqCst);
+    let (fixture, server) = with_provider(api.clone()).await;
+    // A takeover with an unresolved credential dispatch independently fences the Create.
+    fixture.accept_managed_key().await;
+    let mut original = Box::pin(fixture.create(&fixture.claim));
+    tokio::select! {
+        _ = api.arrived.notified() => (),
+        result = &mut original => panic!("expected blocked PVC POST: {:?}",result.err()),
+    }
+    let next = take_over(&fixture).await;
+    assert!(matches!(
+        fixture.create(&next).await,
+        Err(PhaseBError::RetryAfter(_))
+    ));
+    assert_eq!(api.sends.load(Ordering::SeqCst), 1);
+    api.release.notify_one();
+    assert!(original.await.is_err());
+    let result = fixture.create(&next).await.unwrap();
+    let active = fixture.publish(&next, result).await;
+    assert_eq!(
+        active
+            .lifecycle
+            .home
+            .unwrap()
+            .receipt
+            .unwrap()
+            .storage_generation,
+        "original-pvc"
+    );
+    assert_eq!(api.sends.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.provider.mint_requests().len(), 1);
+    server.abort();
+    fixture.database.drop().await.unwrap();
+}

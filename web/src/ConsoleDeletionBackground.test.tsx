@@ -1,4 +1,5 @@
-import { act, render, screen, within } from '@testing-library/react';
+import { ToastRegion } from './ui/ToastRegion';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { CmaClientProvider } from './api/context';
@@ -6,6 +7,7 @@ import type { User } from './auth/types';
 import { Console } from './Console';
 import { agentClient } from './test/agent';
 import { sandboxFixture } from './test/hierarchy';
+import { renderWithQueryClient as render } from './test/query';
 import { persistDeletion, restoreDeletions } from './deletionRecovery';
 
 it('keeps accepted cleanup optional across navigation and allows deleting another Sandbox', async () => {
@@ -39,6 +41,7 @@ it('keeps accepted cleanup optional across navigation and allows deleting anothe
         onNavigate={vi.fn()}
         onSignOut={vi.fn()}
       />
+      <ToastRegion />
     </CmaClientProvider>
   );
   const view = render(draw('first'));
@@ -55,7 +58,7 @@ it('keeps accepted cleanup optional across navigation and allows deleting anothe
   await remove();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(screen.queryByRole('treeitem', { name: /first/ })).not.toBeInTheDocument();
-  expect(screen.getByText('Cleaning up 1 sandboxes')).toBeInTheDocument();
+  expect(screen.getByText('Cleaning up 1 sandbox')).toBeInTheDocument();
   view.rerender(draw('second'));
   await act(async () => {});
   expect(screen.getByRole('button', { name: 'Pause' })).toBeEnabled();
@@ -67,15 +70,20 @@ it('keeps accepted cleanup optional across navigation and allows deleting anothe
   render(draw('second'));
   await act(async () => {});
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  await actor.click(screen.getByRole('button', { name: 'View deletion status' }));
+  await actor.click(screen.getByRole('button', { name: 'Deletion status' }));
   const progress = screen.getByRole('dialog', { name: 'Deletion progress' });
-  const second = within(progress).getByText('second', { selector: 'code' }).closest('li')!;
-  await actor.click(within(second).getByRole('button'));
+  await actor.click(
+    within(progress).getByRole('button', { name: 'View deletion status for Sandbox 2' }),
+  );
   expect(screen.getByRole('dialog', { name: 'Deleting Sandbox' })).toBeInTheDocument();
   expect(deleteSandbox).toHaveBeenCalledTimes(2);
 });
 
-it('reconciles accepted notices when an existing page read proves retirement after re-entry', async () => {
+it.each([
+  { name: 'while away despite list omission', returns: false, openProgress: false },
+  { name: 'on re-entry', returns: true, openProgress: false },
+  { name: 'with progress open and a stale list', returns: false, openProgress: true },
+])('reconciles an accepted notice $name', async ({ returns, openProgress }) => {
   const request = {
     action: { kind: 'delete_sandbox' as const, sandboxId: 'sbx_1' },
     key: 'synthetic-background-request',
@@ -83,28 +91,52 @@ it('reconciles accepted notices when an existing page read proves retirement aft
   };
   persistDeletion('owner', request);
   const readSandbox = vi.fn().mockResolvedValue(sandboxFixture('retiring'));
-  const client = agentClient({ readSandbox, listSandboxes: async () => ({ items: [] }) });
+  const listSandboxes = vi.fn().mockResolvedValue({
+    items: openProgress ? [sandboxFixture('retiring')] : [],
+  });
+  const client = agentClient({ readSandbox, listSandboxes });
   const draw = (home: boolean) => (
     <CmaClientProvider client={client}>
       <Console
-        user={{ id: 'owner', handle: 'Owner', visitor: false, capabilities: ['use_own_sandboxes'] }}
+        user={{
+          id: 'owner',
+          handle: 'Owner',
+          visitor: false,
+          capabilities: ['use_own_sandboxes'],
+        }}
         route={home ? { kind: 'home' } : { kind: 'sandbox', sandboxId: 'sbx_1' }}
         onNavigate={vi.fn()}
         onSignOut={vi.fn()}
       />
+      <ToastRegion />
     </CmaClientProvider>
   );
   const view = render(draw(false));
-  expect(await screen.findByRole('region', { name: 'Deletion request' })).toHaveTextContent(
+  expect(await screen.findByRole('list', { name: 'Current notifications' })).toHaveTextContent(
     'Deleting 1 environment',
   );
   view.rerender(draw(true));
   await act(async () => {});
   expect(restoreDeletions('owner')).toEqual([request]);
+  expect(screen.getByText('Cleaning up 1 sandbox')).toBeInTheDocument();
+  if (openProgress) {
+    const opener = screen.getByRole('button', { name: 'Deletion status' });
+    opener.focus();
+    fireEvent.click(opener);
+    expect(screen.getByRole('dialog', { name: 'Deletion progress' })).toBeVisible();
+  }
+  const listReads = listSandboxes.mock.calls.length;
   readSandbox.mockResolvedValue(sandboxFixture('retired'));
-  view.rerender(draw(false));
-  await act(async () => {});
-  expect(screen.queryByRole('region', { name: 'Deletion request' })).not.toBeInTheDocument();
-  expect(screen.queryByText('Cleaning up 1 sandboxes')).not.toBeInTheDocument();
-  expect(restoreDeletions('owner')).toEqual([]);
+  if (returns) view.rerender(draw(false));
+  await waitFor(
+    () => {
+      expect(screen.queryByRole('list', { name: 'Current notifications' })).not.toBeInTheDocument();
+      expect(screen.queryByText('Cleaning up 1 sandbox')).not.toBeInTheDocument();
+      expect(screen.queryByRole('dialog', { name: 'Deletion progress' })).not.toBeInTheDocument();
+      expect(restoreDeletions('owner')).toEqual([]);
+      expect(listSandboxes.mock.calls.length).toBeGreaterThan(listReads);
+      if (openProgress) expect(screen.getByRole('main')).toHaveFocus();
+    },
+    { timeout: 3200 },
+  );
 });

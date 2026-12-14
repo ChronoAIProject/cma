@@ -3,6 +3,7 @@ import { sandboxChildStatus } from '../sandbox/lifecycle';
 import type { SandboxStatusObservation } from '../sandbox/presentation';
 import { currentExternalApproval } from './externalApproval';
 import type { ConversationState } from './model';
+import type { StopDisplay } from './transport/stopPresentation';
 
 export type TurnAvailability = 'available' | 'unconfirmed' | 'covered';
 export type TurnStatus = 'activity' | 'unconfirmed' | 'stopping' | 'covered';
@@ -15,11 +16,10 @@ export function turnStatus(
   const runId = conversation.activeRunId;
   if (runId === undefined || availability === 'covered' || conversation.turnOutcomes?.[runId])
     return 'covered';
+  // A live-gap notice says some live text may be missing, not that the turn
+  // stopped: its activity row and Stop feedback stay, on recorded state.
   if (
     currentExternalApproval(conversation) ||
-    conversation.recovery.some(
-      (notice) => notice.runId === runId && notice.clearsOn !== undefined,
-    ) ||
     conversation.approvals.some(
       (item) => item.source !== 'external' && item.runId === runId && item.decision === undefined,
     )
@@ -27,6 +27,10 @@ export function turnStatus(
     return 'covered';
   if (stopping && availability === 'available') return 'stopping';
   return availability === 'unconfirmed' ? 'unconfirmed' : 'activity';
+}
+
+export function turnShowsStop(status: TurnStatus, stop?: StopDisplay): boolean {
+  return status === 'stopping' || (status !== 'covered' && !!stop && !('onCheckStatus' in stop));
 }
 
 export function ownerTurnAvailability(

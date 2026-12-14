@@ -6,7 +6,6 @@ import { createClient } from '@cma/client';
 import { createRestWebClient } from '../api/rest';
 import { CmaClientProvider } from '../api/context';
 import { WIRE_AGENT, WIRE_SANDBOX_DETAIL } from '../test/rest';
-import { ArtifactPublicationScope } from '../resources/artifactRecovery';
 import { AgentSidePanel } from '../agent/AgentSidePanel';
 import { TaskHome } from './TaskHome';
 import { taskDraftStorageKey } from './taskDraft';
@@ -176,7 +175,6 @@ it('recovers a lost desktop creation receipt after reload into the same task Age
             panel="browser"
             onClose={() => {}}
             onAccessChanged={() => {}}
-            publicationScope={new ArtifactPublicationScope()}
           />
         ) : (
           <TaskHome

@@ -1,3 +1,4 @@
+import { addIssue, throwFirst, type RuleIssue } from './issues';
 import {
   customUsesHmac,
   object,
@@ -89,22 +90,32 @@ export function hmacReferenceErrors(
   return errors;
 }
 
+export function hmacIssues(
+  draft: Fields,
+  values: Fields,
+  create: boolean,
+  saved?: Fields,
+): RuleIssue[] {
+  const issues: RuleIssue[] = [];
+  const rows = create || values.replace_hmac === true ? records(values.hmac_secrets) : [];
+  for (const [index, row] of rows.entries()) {
+    const keyMessage = hmacCredentialIdMessage(row.key_id, rows, index);
+    addIssue(issues, `/credentials/hmac_secrets/${index}/key_id`, keyMessage);
+    const secretMessage = hmacSecretMessage(row.secret);
+    addIssue(issues, `/credentials/hmac_secrets/${index}/secret`, secretMessage);
+  }
+  for (const [path, message] of hmacReferenceErrors(draft, values, create, saved))
+    issues.push({ path, message });
+  return issues;
+}
+
 export function validateHmacCredentials(
   draft: Fields,
   values: Fields,
   create: boolean,
   saved?: Fields,
-): void {
-  const rows = create || values.replace_hmac === true ? records(values.hmac_secrets) : [];
-  for (const [index, row] of rows.entries()) {
-    const keyMessage = hmacCredentialIdMessage(row.key_id, rows, index);
-    if (keyMessage) throw new Error(`/credentials/hmac_secrets/${index}/key_id: ${keyMessage}`);
-    const secretMessage = hmacSecretMessage(row.secret);
-    if (secretMessage)
-      throw new Error(`/credentials/hmac_secrets/${index}/secret: ${secretMessage}`);
-  }
-  const error = hmacReferenceErrors(draft, values, create, saved).entries().next().value;
-  if (error) throw new Error(`${error[0]}: ${error[1]}`);
+) {
+  throwFirst(hmacIssues(draft, values, create, saved));
 }
 
 export function nodeCredentials(values: Fields, section: EditorSection, draft: Fields): Fields {

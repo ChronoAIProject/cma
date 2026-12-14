@@ -1,8 +1,8 @@
-//! Durable MongoDB store for Warm Pool v2 (`lane_releases`, `warm_pool_targets_v2`, `pool_claim_leases`).
-//! Multi-document mutations use guarded snapshot transactions; mutation permits are single-row writes.
+//! Durable Warm Pool v2 store. Multi-document mutations use guarded snapshot transactions.
 
 pub(crate) mod adapter_contract;
 mod admin_ledger;
+mod admin_selection;
 mod admin_txns;
 mod claim_txns;
 pub(crate) mod detached_home;
@@ -19,6 +19,7 @@ mod reconcile_txns;
 mod release_queries;
 mod release_txns;
 mod release_txns_fast;
+pub(crate) mod selection;
 mod snapshot_tx;
 pub(crate) mod types;
 
@@ -45,13 +46,15 @@ use crate::{
 
 pub(crate) use documents::{LaneReleaseDoc, WarmPoolTargetDoc};
 pub(crate) use release_queries::WritablePoolShape;
-use types::AdminOpSettlementKey;
 pub(crate) use types::{
-    AdminAdmitOutcome, AdminPoolWriteKind, AdminPoolWriteRequest, ClaimGuardReceipt,
-    EnsureColdTargetInput, LanePromotionOutcome, LaneStageOutcome, Op1BClaimGuardInput,
-    OpLeaseTakeoverOutcome, PoolStatusTransitionInput, PreparedRefillGuardInput,
-    PromoteLaneCandidateInput, ReconcileObservation, StageLaneCandidateInput, WarmPoolV2StoreError,
+    AdminAdmitOutcome, AdminOpSettlementKey, AdminPoolWriteKind, AdminPoolWriteRequest,
+    ClaimGuardReceipt, EnsureColdTargetInput, LanePromotionOutcome, LaneStageOutcome,
+    Op1BClaimGuardInput, OpLeaseTakeoverOutcome, PoolStatusTransitionInput,
+    PreparedRefillGuardInput, PromoteLaneCandidateInput, ReconcileObservation,
+    StageLaneCandidateInput, WarmPoolV2StoreError,
 };
+
+const NON_RETIRED_STATUSES: [&str; 4] = ["preparing", "active", "draining", "removing"];
 
 /// MongoDB-backed implementation of `WarmPoolV2Store`.
 #[derive(Clone)]
@@ -90,11 +93,6 @@ impl MongoWarmPoolV2Store {
     ) -> Self {
         let database = store.client.database(&store.sandboxes.namespace().db);
         Self::new(&database, deployment_id)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn outbox(&self) -> &OutboxDebtStore {
-        &self.outbox
     }
 }
 
@@ -228,6 +226,7 @@ pub(crate) trait WarmPoolV2Store: Send + Sync {
     async fn tx_admin_admit_pool_op(
         &self,
         req: &AdminPoolWriteRequest,
+        ready: &crate::store::warm_pools_v2::types::PoolReadyCount<'_>,
     ) -> Result<AdminAdmitOutcome, WarmPoolV2StoreError>;
 
     async fn list_owned_non_retired_targets(
@@ -250,11 +249,9 @@ pub(crate) trait WarmPoolV2Store: Send + Sync {
         pool_id: &str,
     ) -> Result<Option<WarmPoolTargetDoc>, WarmPoolV2StoreError>;
 
-    async fn list_targets_for_admin(
+    async fn admin_inventory(
         &self,
-        lane: Option<WarmPoolLane>,
-        include_retired: bool,
-    ) -> Result<Vec<WarmPoolTargetDoc>, WarmPoolV2StoreError>;
+    ) -> Result<(Vec<WarmPoolTargetDoc>, Vec<LaneReleaseDoc>), WarmPoolV2StoreError>;
 
     async fn resolve_writable_pool_for_shape(
         &self,
@@ -443,8 +440,9 @@ impl WarmPoolV2Store for MongoWarmPoolV2Store {
     async fn tx_admin_admit_pool_op(
         &self,
         req: &AdminPoolWriteRequest,
+        ready: &crate::store::warm_pools_v2::types::PoolReadyCount<'_>,
     ) -> Result<AdminAdmitOutcome, WarmPoolV2StoreError> {
-        self.tx_admin_admit_pool_op_impl(req).await
+        self.tx_admin_admit_pool_op_impl(req, ready).await
     }
 
     async fn list_owned_non_retired_targets(
@@ -475,13 +473,10 @@ impl WarmPoolV2Store for MongoWarmPoolV2Store {
         self.get_target_impl(pool_id).await
     }
 
-    async fn list_targets_for_admin(
+    async fn admin_inventory(
         &self,
-        lane: Option<WarmPoolLane>,
-        include_retired: bool,
-    ) -> Result<Vec<WarmPoolTargetDoc>, WarmPoolV2StoreError> {
-        self.list_targets_for_admin_impl(lane, include_retired)
-            .await
+    ) -> Result<(Vec<WarmPoolTargetDoc>, Vec<LaneReleaseDoc>), WarmPoolV2StoreError> {
+        self.admin_inventory_impl().await
     }
 
     async fn resolve_writable_pool_for_shape(
@@ -496,4 +491,6 @@ impl WarmPoolV2Store for MongoWarmPoolV2Store {
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-pub(crate) use tests::migrate_test_db;
+pub(crate) use tests::{
+    insert_provisioning_sandbox, migrate_test_db, synthetic_op_ctx, synthetic_pool_target,
+};

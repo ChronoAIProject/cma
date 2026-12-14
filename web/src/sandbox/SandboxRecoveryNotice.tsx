@@ -59,7 +59,7 @@ export function SandboxRecoveryNotice({
     Date.parse(interruption.detectedAt) === Date.parse(result.startedAt);
   const prolonged = result?.state === 'recoverable_pending' && result.continuing;
   const title = parked
-    ? 'Runtime update needs attention'
+    ? sandboxProgressCopy.parkedStage
     : failed
       ? 'Sandbox recovery needs attention'
       : completion.completed

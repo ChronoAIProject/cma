@@ -30,10 +30,13 @@ TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,47}")
 SUBJECT = re.compile(r"[a-z][a-z0-9-]{0,47}")
 SITE = re.compile(r"(?:[A-Za-z0-9_-]{1,64}/){0,2}[A-Za-z0-9_-]{1,64}\.py:[1-9][0-9]{0,5}")
 SHA = re.compile(r"[0-9a-f]{7,40}")
+# The stage a failed runtime canary named in its own public-safe line.
+CANARY = re.compile(r"[a-z0-9:-]{1,64}")
 HEADER = "| Failed step | Reason | Where | Likely cause | Next step |"
 RULE = "|---|---|---|---|---|"
 # Fields a line template does not already carry are appended in this order.
-APPENDED = (("component", "component"), ("site", "at"), ("pr", "pr"), ("sha", "sha"), ("attempts", "attempts"))
+APPENDED = (("component", "component"), ("site", "at"), ("canary", "canary"), ("pr", "pr"), ("sha", "sha"),
+            ("attempts", "attempts"))
 # The existing machine line of each family; scripts and the controller parse these.
 LINES = {
     "step": "FAIL {subject} reason={code}",
@@ -129,6 +132,8 @@ def field(name, value, family=None):
         return value if isinstance(value, str) and SITE.fullmatch(value) else UNKNOWN
     if name == "sha":
         return value if isinstance(value, str) and SHA.fullmatch(value) else UNKNOWN
+    if name == "canary":
+        return value if isinstance(value, str) and CANARY.fullmatch(value) else UNKNOWN
     if name in ("pr", "attempts"):
         limit = 10_000_000 if name == "pr" else 1000
         return str(value) if type(value) is int and 0 < value < limit else UNKNOWN
@@ -237,7 +242,7 @@ def cell(text):
 
 
 def render(family, code, *, subject, stage=None, site=None, component=None, pr=None, sha=None,
-           attempts=None, recovery=None, level=None):
+           attempts=None, recovery=None, level=None, canary=None):
     """Return (machine line, annotation, summary row) built from validated fields only.
 
     Raises when the catalogue is unavailable; report() then prints the plain line.
@@ -251,7 +256,7 @@ def render(family, code, *, subject, stage=None, site=None, component=None, pr=N
     found = entry(family, token)
     values = {"code": token, "subject": field("subject", subject)}
     given = {"stage": stage, "component": component, "recovery": recovery, "site": site,
-             "pr": pr, "sha": sha, "attempts": attempts}
+             "pr": pr, "sha": sha, "attempts": attempts, "canary": canary}
     values.update({name: field(name, value, family) for name, value in given.items() if value is not None})
 
     line = machine_line(family, values)
@@ -274,6 +279,9 @@ def render(family, code, *, subject, stage=None, site=None, component=None, pr=N
     if "site" in values:
         details.append("Check: " + (FILE_PREFIX + values["site"] if values["site"] != UNKNOWN else UNKNOWN))
         where.append(values["site"])
+    if "canary" in values:
+        details.append("Canary stage: " + values["canary"])
+        where.append("canary stage " + values["canary"])
     if "recovery" in values:
         recovered = entry("deploy-verification", values["recovery"])
         details.append(f"Recovery check: {values['recovery']}. {recovered['meaning']}")
@@ -303,11 +311,11 @@ def render(family, code, *, subject, stage=None, site=None, component=None, pr=N
 
 
 def plain(family, code, *, subject, stage=None, site=None, component=None, pr=None, sha=None,
-          attempts=None, recovery=None):
+          attempts=None, recovery=None, canary=None):
     """The machine line alone, validated without the catalogue."""
     values = {"code": plain_field("code", code), "subject": field("subject", subject)}
     given = {"stage": stage, "component": component, "recovery": recovery, "site": site,
-             "pr": pr, "sha": sha, "attempts": attempts}
+             "pr": pr, "sha": sha, "attempts": attempts, "canary": canary}
     values.update({name: plain_field(name, value) for name, value in given.items() if value is not None})
     return machine_line(family if family in LINES else None, values)
 
@@ -342,7 +350,7 @@ def summarize(path, row):
 
 
 def report(family, code, *, subject, stage=None, site=None, component=None, pr=None, sha=None,
-           attempts=None, recovery=None, stream=None, env=None, level=None):
+           attempts=None, recovery=None, stream=None, env=None, level=None, canary=None):
     """Print one machine line, one annotation and one summary row; never raise.
 
     Without a readable catalogue only the plain machine line is printed. Returns
@@ -351,7 +359,7 @@ def report(family, code, *, subject, stage=None, site=None, component=None, pr=N
     stream = sys.stdout if stream is None else stream
     env = os.environ if env is None else env
     fields = dict(subject=subject, stage=stage, site=site, component=component, pr=pr, sha=sha,
-                  attempts=attempts, recovery=recovery)
+                  attempts=attempts, recovery=recovery, canary=canary)
     try:
         line, annotation, row = render(family, code, level=level, **fields)
     except Exception:  # noqa: BLE001 - reporting must never replace the caller's line or exit status.

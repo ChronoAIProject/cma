@@ -41,6 +41,60 @@ pub(super) fn profile_sha256() -> String {
     "a".repeat(64)
 }
 
+pub(crate) fn synthetic_pool_target(
+    lane: WarmPoolLane,
+    pool_id: &str,
+    image: &str,
+    mode: WarmPoolMode,
+    status: WarmPoolStatus,
+    now: i64,
+) -> WarmPoolTargetDoc {
+    WarmPoolTargetDoc {
+        target: WarmPoolTarget {
+            pool_id: pool_id.to_owned(),
+            shard_id: pool_shard_id(pool_id),
+            lane_machine: lane.is_machine(),
+            mode,
+            status,
+            isolation_profile_sha256: profile_sha256(),
+            target_replicas: if mode == WarmPoolMode::OnDemandCold {
+                0
+            } else {
+                2
+            },
+            operator_replicas: None,
+            active_claims: 0,
+            release_seq: 1,
+            retire_eligible_after_ms: None,
+            last_detached_at_ms: now,
+            idle_ttl_ms: None,
+            op_lease: Some(
+                PoolOpLease::successor(
+                    None,
+                    format!("seed:{pool_id}"),
+                    PoolOpKind::PrepareCandidate,
+                    "member-a".into(),
+                    now,
+                )
+                .unwrap(),
+            ),
+        },
+        image: image.into(),
+        configuration: None,
+        binding: None,
+        revision: 1,
+        last_op_fence: 1,
+        reconcile_requested: false,
+        pending_admin_settlement: None,
+        observed_ready_replicas: 2,
+        observed_spec_replicas: 2,
+        last_reconciled_at_ms: Some(now),
+        last_error: None,
+        created_at_ms: now,
+        updated_at_ms: now,
+    }
+}
+
 pub(super) fn now_ms() -> i64 {
     mongodb::bson::DateTime::now().timestamp_millis()
 }
@@ -123,7 +177,7 @@ pub(crate) async fn migrate_test_db(db: &Database) {
     }
 }
 
-pub(super) fn synthetic_op_ctx(
+pub(crate) fn synthetic_op_ctx(
     sandbox_id: &str,
     op_id: &str,
     owner_member: &str,
@@ -157,7 +211,7 @@ pub(super) fn synthetic_op_ctx(
 }
 
 /// Insert the executing cold Create row with its plain allocation dispatch marker.
-pub(super) async fn insert_provisioning_sandbox(
+pub(crate) async fn insert_provisioning_sandbox(
     db: &Database,
     ctx: &OperationContext,
     owner: &str,
@@ -309,4 +363,10 @@ fn document_codecs_encode_strict_i64_and_active_lane_status() {
     let claim_bson = encode_claim_lease(&claim).unwrap();
     assert!(matches!(claim_bson.get("op_fence"), Some(Bson::Int64(1))));
     assert_eq!(decode_claim_lease(&claim_bson).unwrap().lease, claim);
+}
+
+impl super::MongoWarmPoolV2Store {
+    pub(crate) fn outbox(&self) -> &crate::store::outbox_debts::OutboxDebtStore {
+        &self.outbox
+    }
 }

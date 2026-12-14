@@ -68,6 +68,7 @@ it('opens a narrow shared deep link without private ancestry, runtime or persona
   expect(screen.getByRole('note')).toHaveTextContent('Shared by Alex Chen');
   expect(screen.getByRole('note')).toHaveTextContent('View-only access');
   expect(screen.queryByRole('button', { name: 'Permission mode' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /^Model and reasoning effort:/ })).toBeNull();
   for (const read of [
     test.readAgent,
     test.readWorkspace,
@@ -75,12 +76,11 @@ it('opens a narrow shared deep link without private ancestry, runtime or persona
     test.readAgentResources,
   ])
     expect(read).not.toHaveBeenCalled();
-  await userEvent.setup().click(screen.getByRole('button', { name: 'Show Agent details' }));
-  expect(
-    await within(screen.getByRole('complementary', { name: 'Agent details' })).findByText(
-      'Created manually',
-    ),
-  ).toBeInTheDocument();
+  const access = screen.getByRole('region', { name: 'Shared Agent access' });
+  expect(await within(access).findByText('Created manually')).toBeVisible();
+  expect(screen.queryByRole('link', { name: /^Sandbox ·/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Show Agent files' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Agent details/i })).not.toBeInTheDocument();
 });
 
 it('allows a writable shared Agent to change settings and checks current access before each update', async () => {
@@ -97,21 +97,22 @@ it('allows a writable shared Agent to change settings and checks current access 
   });
   test.show();
   const user = userEvent.setup();
-  await user.click(await screen.findByRole('button', { name: /^Agent settings:/ }));
+  const permission = await screen.findByRole('button', { name: 'Permission mode' });
   expect(screen.getByRole('note')).toHaveTextContent('View and write access');
-  await user.click(screen.getByRole('button', { name: 'Permission mode' }));
+  await user.click(permission);
   await user.click(screen.getByRole('menuitemradio', { name: 'Guarded' }));
   await user.click(screen.getByRole('button', { name: 'Apply settings' }));
   await screen.findByText('Settings applied to this Agent.');
   expect(update).toHaveBeenCalledOnce();
   expect(update.mock.calls[0]?.[1]).toMatchObject({ permission_mode: 'guarded' });
-  await user.click(screen.getByRole('button', { name: 'Permission mode' }));
+  await user.click(permission);
   await user.click(screen.getByRole('menuitemradio', { name: 'Autonomous' }));
   test.state.capabilities = ['view_details', 'view_history'];
   await user.click(screen.getByRole('button', { name: 'Apply settings' }));
   await screen.findByText(/Your current access does not allow interaction/);
   expect(update).toHaveBeenCalledOnce();
   expect(screen.queryByRole('button', { name: 'Permission mode' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /^Model and reasoning effort:/ })).toBeNull();
 });
 
 it('allows current admin interaction through the public SDK and removes it on downgrade', async () => {
@@ -119,6 +120,11 @@ it('allows current admin interaction through the public SDK and removes it on do
   test.show();
   const user = userEvent.setup();
   const composer = await screen.findByRole('textbox', { name: 'Message' });
+  const form = within(screen.getByRole('form', { name: 'Message Agent' }));
+  expect(form.getByRole('button', { name: 'Context usage' })).toBeVisible();
+  expect(form.getByRole('button', { name: 'Turn token usage' })).toBeVisible();
+  expect(form.queryByRole('button', { name: /^Model and reasoning effort:/ })).toBeNull();
+  expect(form.queryByRole('button', { name: 'Permission mode' })).toBeNull();
   await user.type(composer, 'Review as the current admin');
   await user.click(screen.getByRole('button', { name: 'Send message' }));
   await waitFor(() =>
@@ -126,7 +132,6 @@ it('allows current admin interaction through the public SDK and removes it on do
   );
   expect(test.fetch.mock.calls.filter(([url]) => String(url).endsWith('/input'))).toHaveLength(1);
   test.state.capabilities = ['view_details', 'view_history'];
-  await user.click(screen.getByRole('button', { name: 'Show Agent details' }));
   await user.click(await screen.findByRole('button', { name: 'Refresh access' }));
   expect(
     await screen.findByText(/Your current access does not allow interaction/),
@@ -146,8 +151,6 @@ it('clears a revoked shared page and aborts its open stream without signing out'
   await screen.findByText(/Your current access does not allow interaction/);
   await waitFor(() => expect(streams.length).toBe(1));
   test.state.revoked = true;
-  await userEvent.setup().click(screen.getByRole('button', { name: 'More Agent actions' }));
-  await userEvent.setup().click(screen.getByRole('button', { name: 'Show Agent details' }));
   await userEvent.setup().click(await screen.findByRole('button', { name: 'Refresh access' }));
   expect(await screen.findByRole('heading', { name: 'Agent unavailable' })).toBeInTheDocument();
   expect(screen.queryByText(detail.title)).not.toBeInTheDocument();

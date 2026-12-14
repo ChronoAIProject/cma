@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { AgentSurfaceIssue } from './AgentSurfaceStates';
+import { AgentCommandNotices, AgentSurfaceIssue } from './AgentSurfaceStates';
 import { PendingRequestPanel } from './PendingRequestPanel';
 
 const message = 'Keep this exact message.\n包含原始文本';
@@ -53,6 +53,25 @@ it('only calls existing recovery on explicit input and does not pass a replaceme
   ).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Recover pending request' }));
   expect(recoverPending).toHaveBeenCalledExactlyOnceWith();
+});
+
+it('waits for the input cooldown without blocking a pending stop', () => {
+  const { rerender } = render(
+    <PendingRequestPanel
+      controller={{ ...controller, inputCoolingDown: true }}
+      unavailable={false}
+      starting={false}
+    />,
+  );
+  expect(screen.getByRole('button', { name: 'Recover pending request' })).toBeDisabled();
+  rerender(
+    <PendingRequestPanel
+      controller={{ ...controller, inputCoolingDown: true, pendingControl: true }}
+      unavailable={false}
+      starting={false}
+    />,
+  );
+  expect(screen.getByRole('button', { name: 'Recover pending request' })).toBeEnabled();
 });
 
 it('keeps message receipt checking separate from pending control recovery', () => {
@@ -131,4 +150,57 @@ it('uses the pending panel instead of the generic incomplete-operation error for
     />,
   );
   expect(screen.getByRole('alert')).toHaveTextContent('Access denied');
+});
+
+it('keeps an interrupting send quiet until it needs help and retries the original action', () => {
+  const recoverPending = vi.fn();
+  const held = {
+    inputAvailability: { allowed: true },
+    pendingControl: true,
+    pendingInterruption: true,
+    recoverPending,
+  };
+  const { rerender } = render(
+    <AgentCommandNotices
+      controller={{ ...held, pending: 'send' }}
+      starting={false}
+      unavailable={false}
+    />,
+  );
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  rerender(<AgentCommandNotices controller={held} starting={false} unavailable={false} />);
+  expect(screen.getByRole('alert')).toHaveTextContent('Your draft is saved');
+  expect(screen.queryByText(/recover pending request/i)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(recoverPending).toHaveBeenCalledOnce();
+});
+
+it('shows recovery only after the initial matching Stop becomes uncertain', () => {
+  const held = {
+    inputAvailability: { allowed: true },
+    pendingControl: true,
+    pending: 'interrupt' as const,
+    stopRequest: 'checking-request' as const,
+  };
+  const { rerender } = render(
+    <AgentCommandNotices controller={held} starting={false} unavailable={false} />,
+  );
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  rerender(
+    <AgentCommandNotices
+      controller={{ ...held, pending: 'approval' }}
+      starting={false}
+      unavailable={false}
+    />,
+  );
+  expect(screen.getByRole('alert')).toHaveTextContent('We can’t confirm this response action');
+  rerender(
+    <AgentCommandNotices
+      controller={{ ...held, pending: undefined }}
+      stopRetry={{ phase: 'needs-recovery', automaticRetryEnded: true }}
+      starting={false}
+      unavailable={false}
+    />,
+  );
+  expect(screen.getByRole('button', { name: 'Try stopping again' })).toBeEnabled();
 });

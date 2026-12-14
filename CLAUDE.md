@@ -206,10 +206,15 @@ Legacy `warm_sandboxes` records remain for already-claimed runtime recovery and
 cleanup only; production no longer admits or prepares new Profile warmups.
 
 New spare native capacity uses only the configured runtime image and current
-home/Pod policy. Operators cannot re-enable an obsolete target, but may configure
-multiple resource sizes for the current image. Release cleanup drains obsolete
-spares only after release authority, a durable admission barrier and fresh complete
-allocation/Claim checks exclude pending adoption. A settled retained home,
+home/Pod policy. Each runtime (Standard or Machine) has at most one enabled pool.
+That pool is the default, and its configured size is the size of new Agents.
+Creating a pool disables that runtime’s previous enabled pool and selects the
+submitted definition in the same transaction. With no enabled pool, new
+Agents start cold at the last selected size, or at the initial size if that runtime
+has never had a pool. Image releases still prepare a candidate at the selected size
+and switch to it when ready. Operators cannot re-enable an obsolete target.
+Release cleanup drains obsolete spares only after release authority, a durable
+admission barrier and fresh complete allocation/Claim checks exclude pending adoption. A settled retained home,
 including a failed home, does not require spare capacity; its exact original
 attachment must still be proved, or its original Claim/Sandbox/PVC graph proved
 fully absent. Its history remains intact. Definitions remain until the separate
@@ -475,17 +480,15 @@ owner to manually restart an Agent after deployment.
 - Dependency audit — `cargo deny check` (advisories, licenses, banned crates)
 
 **Frontend** (`web/`)
-- Format — Prettier (or Biome for format + lint in one pass)
-- Lint — ESLint with `--max-warnings=0`
-- Type check — `tsc --noEmit`, as its own gate; the bundler strips types without checking them
-- Tests — Vitest
-- Production build — `npm run build`; build failures and type failures are different things
-- Dependency audit — `npm audit --audit-level=high`
-- Lockfile integrity — `npm ci`, never `npm install`
+- `CI / Web` checks path selection and applies the existing Web image policy. For selected Web changes, it also requires the six executions below.
+- Four Vitest shards cover the complete discovered unit test inventory without overlap. A separate critical coverage job verifies both designated sources and requires at least 80% aggregate lines, branches, functions and statements.
+- `Web lint and types` runs `npm run lint` (ESLint with `--max-warnings=0`) and `npm run typecheck` (`tsc --noEmit`). Both named steps must succeed. The required jobs install dependencies with `npm ci`.
+- The required result verifies the latest execution of all six jobs and checks the five unit and coverage receipts against the tested revision.
+- The separate Web qualification track reports formatting, migration counts, dependency audit, CSS collision checking, browser tests, screenshots and preview builds. These suites have their own summary and can be promoted individually after review.
 
 **Cross-cutting**
 - Secret scanning — **gitleaks**. No credential, secret, or sensitive value may exist anywhere in the repository, including tests and fixtures. **Nothing may be allowlisted or bypassed.** If a test string trips gitleaks, change the string — never add an exception.
-- Docker build for all five images — `api`, `web`, `runtime`, `cmaeg`, `runtime-omarchy`
+- Docker builds follow track and path selection and the existing image policy for `api`, `web`, `runtime`, `cmaeg`, and `runtime-omarchy`.
 - Image vulnerability scan
 - Repository structure — root contains only the allowed entries; the public-tree guard enforces private-path and manifest exclusions; layer dependency rule holds
 
@@ -565,28 +568,15 @@ Full procedure in private maintainer guidance.
 
 ## 7. Frontend design authority
 
-The shared tokens and components in `web/src/styles` and `web/src/ui` are the **single source of truth** for frontend design and style. Use them for colours, spacing, typography, component patterns, and interactions. Preserve shared control props and styling when changing their implementation.
+1. Use one authority and reuse first. All interactive controls and feedback presentations belong in `web/src/ui/`. React Aria Components (version as in `web/package.json`) is the only unstyled interaction-primitive library. Use colocated `*.module.css` with zero new global CSS. Pages compose shared controls without ad-hoc replacements or one-off style overrides. Do not add Radix UI or a second headless or skinned component library.
 
-- Route application data reads through domain hooks in `web/src/data/`. This layer uses the existing API client and owns query keys, authority, caching, cancellation, retries, and polling. Keep TanStack Query imports inside it, with the root provider and test wiring exceptions named in ESLint.
-- Keep shared client state and browser storage access in `web/src/state/`. Import Zustand there. Keep component-local state with its component and keep shareable view state in the route.
-- Use interactive controls from `web/src/ui/`. Keep React Aria Components and the live announcer inside that layer. Use the shared action, focus recovery, and field contracts where the applicable lint rules cover the surface.
-- Use the shared native `Form` and `FormField` contracts for migrated forms. Use React Hook Form in the form owners named in ESLint and the shared adapters in `web/src/ui/forms/`. Use structured validation to attach field or indexed errors and preserve the API-client parser as the submission boundary. Follow the migrated Trigger form for multi-step validation and draft recovery.
+2. Apply the red lines to every component. Expose no internal IDs, protocol words, or raw errors. Preserve layout stability with CLS <= 0.01 and no queue-jumping "Checking" placeholders. Use the single real palette in `web/src/styles/design-platform.css` with soft hairline borders. Text colors are not border colors.
 
-Agent streaming, journal storage, replay, and recovery are transport-owned exceptions to the frontend migration. Keep them in `web/src/agent/controller.ts` and `web/src/agent/transport/`, including the raw network and storage access they require.
+3. Keep one read-scheduling boundary. Route application data reads through the shared scheduling layer. Bare fetch and caller-owned polling or retry engines are forbidden (existing streaming-transport exemptions: see SYSTEM.md). Preserve the boundary's authority and cancellation guarantees.
 
-Defer a generic stream-to-query bridge until the Agent transport owner provides a reviewed contract for publishing committed observations. The contract must carry the originating authority and session-read lifetime or provide equivalent safeguards. The bridge must check that authority both when it queues an observation and when it applies the queued observations to the query cache.
+4. Clean up obsolete tests during a deliberate redesign. Update or delete tests that enforce the superseded UI in the same change. Preserve behavioral, security, accessibility, and performance coverage.
 
-These exceptions cover the existing Agent transport and stop flows.
-
-- Keep the existing `AbortController` instances in `web/src/agent/actions.ts` for replay, Agent commands, and recovery of pending sends. These operations own their cancellation lifetimes.
-- Keep the existing `role="status"` regions in `web/src/agent/ActiveThinking.tsx` and `web/src/agent/DesktopPanel.tsx` for Agent stop notices. They report an interrupted response, a wait for the Agent to stop during Desktop takeover, or a lack of stop access.
-- Keep the per-turn submission state and conditional stop notice in `web/src/agent/ResponseStop.tsx`. They prevent duplicate stop requests and let the conversation announce progress when it owns the notice.
-- Keep the existing `AbortController` in `web/src/agent/presentation.ts`. It cancels retained-input journal recovery when the active session or command changes.
-- Keep the visibility listener in `web/src/agent/readinessWait.ts`. It wakes preparation and replay waits on return to the foreground while preserving their retry spacing.
-
-Apply these rules to new work and to surfaces as they migrate. ESLint defines covered paths and exceptions. The migration count checks guard against increases in existing per-directory usage. Keep component contracts and their tests aligned with deliberate design changes.
-
----
+5. Use `web/design/` as the authoritative visual reference source. Finalized public design assets are limited to the whitelist in [SYSTEM.md](web/design/SYSTEM.md), under `web/design/` only. Every UI change must pass its whole-page visual check before reporting. Component contracts and the detailed check live in SYSTEM.md.
 
 ## 8. Commits
 

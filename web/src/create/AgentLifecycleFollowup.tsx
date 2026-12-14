@@ -16,6 +16,7 @@ export interface LifecycleFollowupView {
   readonly lifecycle?: ReturnType<typeof useLifecycleIntent>;
   readonly context?: { readonly workspaceId?: string; readonly sandboxId?: string };
   readonly feedback: ReactNode;
+  readonly statusNotice?: ReactNode;
   readonly details?: ReactNode;
 }
 
@@ -107,6 +108,19 @@ function RetainedSetup({
   const waiting = matches && operation?.status === 'waiting_for_connection';
   const failed = matches && operation?.status === 'failed';
   const error = lifecycleFailureMessage(lifecycle.failure, retrySetupStatus) ?? connections.error;
+  const statusOnly = lifecycle.failure?.kind === 'status-unavailable' && !connections.error;
+  const retryNotice = error ? (
+    <Alert
+      tone="error"
+      actions={
+        <Button size="sm" onClick={lifecycle.retryStatus}>
+          {retrySetupStatus.label}
+        </Button>
+      }
+    >
+      {error}
+    </Alert>
+  ) : null;
   const details =
     matches && intent.receipt ? (
       <AgentProvisioningProgress receipt={intent.receipt} operation={operation} />
@@ -148,22 +162,17 @@ function RetainedSetup({
         intent={intent}
         operation={operation}
       />
-      {error ? (
-        <Alert
-          tone="error"
-          actions={
-            <Button size="sm" onClick={lifecycle.retryStatus}>
-              {retrySetupStatus.label}
-            </Button>
-          }
-        >
-          {error}
-        </Alert>
-      ) : null}
+      {statusOnly && render ? null : retryNotice}
     </>
   );
   return render ? (
-    render({ lifecycle, context: { workspaceId, sandboxId }, feedback, details })
+    render({
+      lifecycle,
+      context: { workspaceId, sandboxId },
+      feedback,
+      details,
+      statusNotice: statusOnly ? retryNotice : null,
+    })
   ) : (
     <>
       <div className="agent-lifecycle-followup__progress">{details}</div>

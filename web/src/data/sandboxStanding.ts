@@ -1,4 +1,12 @@
-import { createContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  createContext,
+  useContext,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   ApiError,
@@ -12,7 +20,9 @@ import { subscribeForeground } from './foreground';
 import { useDomainQuery, useReadScope, useReadVisible } from './readScope';
 
 type Reader = Pick<Cma['sandboxStanding'], 'read'>;
-type Observation = { readonly standing: SandboxStanding; readonly expires: number };
+type Observation =
+  | { readonly kind: 'disabled' }
+  | { readonly kind: 'enabled'; readonly standing: SandboxStanding; readonly expires: number };
 type Fence = {
   standing?: SandboxStanding;
   fingerprint?: string;
@@ -60,7 +70,7 @@ function observe(fence: Fence, standing: SandboxStanding, subject: string): Obse
   fence.standing = standing;
   fence.fingerprint = fingerprint;
   const remaining = validUntil - (now > observed ? now : observed);
-  return { standing, expires: performance.now() + Number(remaining) };
+  return { kind: 'enabled', standing, expires: performance.now() + Number(remaining) };
 }
 
 export function useSandboxStanding(api: Reader | undefined, active: boolean) {
@@ -79,7 +89,7 @@ export function useSandboxStanding(api: Reader | undefined, active: boolean) {
     fences.current.set(scopeToken, fence);
     return fence;
   }, [scopeToken]);
-  const read = useDomainQuery<Observation | null>(
+  const read = useDomainQuery<Observation>(
     'usage',
     source,
     ['sandbox-standing'],
@@ -94,12 +104,12 @@ export function useSandboxStanding(api: Reader | undefined, active: boolean) {
         });
         signal.throwIfAborted();
         if (result.enabled) return observe(fence, result.standing, subject);
-        fence.refusal = undefined;
-        return null;
+        fences.current.delete(scopeToken);
+        return { kind: 'disabled' };
       } catch (error) {
         // During mixed-version rollout an older server has no standing route.
         if (!fence.standing && !fence.refusal && error instanceof ApiError && error.status === 404)
-          return null;
+          return { kind: 'disabled' };
         throw error;
       }
     },
@@ -149,7 +159,8 @@ export function useSandboxStanding(api: Reader | undefined, active: boolean) {
   }, [recheck, visible]);
 
   const [expired, setExpired] = useState<Observation>();
-  const current = active && authority.ready ? read.data : undefined;
+  const current =
+    active && authority.ready && read.data?.kind === 'enabled' ? read.data : undefined;
   useEffect(() => {
     if (!current) return;
     const timeout = setTimeout(
@@ -160,20 +171,17 @@ export function useSandboxStanding(api: Reader | undefined, active: boolean) {
   }, [current]);
 
   const checking = read.isFetching || (read.isPending && !read.isError);
-  const unavailable =
-    active &&
-    visible &&
-    !checking &&
-    (read.isError || (current !== undefined && current !== null && current === expired));
+  const enabled = visible && current !== undefined;
+  const unavailable = enabled && !checking && (read.isError || current === expired);
   const standing = visible && !checking && !unavailable ? current?.standing : undefined;
-  const previous = visible && current !== null ? current?.standing : undefined;
+  const previous = visible ? current?.standing : undefined;
   const blocked =
     standing?.funding_state === 'restricted' ||
     (previous !== undefined &&
       (unavailable || (checking && previous.funding_state === 'restricted')));
   return {
     standing,
-    visible,
+    enabled,
     checking: visible && checking,
     unavailable,
     previous,
@@ -185,3 +193,7 @@ export function useSandboxStanding(api: Reader | undefined, active: boolean) {
 
 export type SandboxFunding = ReturnType<typeof useSandboxStanding>;
 export const SandboxFundingContext = createContext<SandboxFunding | undefined>(undefined);
+
+export function useSandboxFunding() {
+  return useContext(SandboxFundingContext);
+}

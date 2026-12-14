@@ -4,10 +4,12 @@ import { LocalStartup, localTime } from './agent-startup-fixtures';
 import {
   environments,
   expand,
+  expandIdleSandboxes,
   insideViewport,
   navigation,
   noEffects,
   resourceRow,
+  routeOtherWorkspace,
 } from './resource-lifecycle.fixture';
 
 async function pauseFixture(page: Page, origin: string) {
@@ -18,13 +20,14 @@ async function pauseFixture(page: Page, origin: string) {
     agents: boundary.workspace.agents.map((agent) => ({ ...agent, status: 'working' })),
   };
   const path = `/api/v1/sandboxes/${boundary.sandbox.id}`;
+  const pauseId = 'pause-fixture';
   const pausing: NonNullable<typeof boundary.sandbox.lifecycle> = {
     pause: { allowed: false, reason: 'not_active' },
     revive: { allowed: false, reason: 'not_paused' },
-    operation: { purpose: 'pause', phase: 'pause_agents', started_at: localTime },
+    operation: { op_id: pauseId, op_kind: 'pause_sandbox', phase: 'executing' },
     result: {
       state: 'in_progress',
-      operation_id: 'pause-fixture',
+      operation_id: pauseId,
       started_at: localTime,
       result_due_at: '2026-09-05T00:01:30Z',
       continuing: true,
@@ -48,7 +51,11 @@ test('LOCAL Pause settles after a working Agent becomes quiet', async ({ page, b
   const { boundary, pauseKeys } = await pauseFixture(page, baseURL!);
   await page.goto(`/sandboxes/${boundary.sandbox.id}`);
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
-  await expect(page.getByText('Pause request accepted.', { exact: true })).toBeVisible();
+  await expect(
+    page
+      .getByRole('list', { name: 'Current notifications' })
+      .getByText('Pause request accepted.', { exact: true }),
+  ).toBeVisible();
   await expect(page.getByText('Pause reached its wait limit', { exact: true })).toHaveCount(0);
   boundary.agent = { ...boundary.agent, status: 'paused' };
   boundary.sandbox = {
@@ -57,7 +64,11 @@ test('LOCAL Pause settles after a working Agent becomes quiet', async ({ page, b
     revision: 3,
     lifecycle: { pause: { allowed: false, reason: 'not_active' }, revive: { allowed: true } },
   };
-  await expect(page.getByText('Sandbox paused.', { exact: true })).toBeVisible();
+  await expect(
+    page
+      .getByRole('list', { name: 'Current notifications' })
+      .getByText('Sandbox paused.', { exact: true }),
+  ).toBeVisible();
   await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeEnabled();
   expect(pauseKeys).toHaveLength(1);
   noEffects(boundary);
@@ -90,7 +101,11 @@ for (const width of [390, 1600]) {
       });
       await page.goto(`/sandboxes/${boundary.sandbox.id}`);
       await page.getByRole('button', { name: 'Pause', exact: true }).click();
-      await expect(page.getByText('Pause request accepted.', { exact: true })).toBeVisible();
+      await expect(
+        page
+          .getByRole('list', { name: 'Current notifications' })
+          .getByText('Pause request accepted.', { exact: true }),
+      ).toBeVisible();
       const timedOut = {
         ...pausing.result!,
         state: 'recoverable_pending' as const,
@@ -125,9 +140,9 @@ for (const width of [390, 1600]) {
       const confirm = page.getByRole('dialog', { name: 'Delete Sandbox', exact: true });
       await confirm.getByRole('checkbox').check();
       await confirm.getByRole('button', { name: 'Request deletion', exact: true }).click();
-      await page.getByRole('button', { name: 'View status', exact: true }).click();
+      await page.getByRole('button', { name: 'Deletion status', exact: true }).click();
       await page
-        .getByRole('button', { name: 'View Sandbox deletion status (1)', exact: true })
+        .getByRole('button', { name: 'View deletion status for Sandbox 1', exact: true })
         .click();
       const progress = page.getByRole('dialog', { name: 'Deleting Sandbox', exact: true });
       await expect(progress).toBeVisible();
@@ -284,8 +299,8 @@ for (const width of [1440, 390]) {
       });
       await page.goto('/agent-manager');
       await environments(page);
-      if (kind !== 'Sandbox') await expand(resourceRow(page, 'sandbox', boundary.sandbox.id));
-      if (kind === 'Agent') await expand(resourceRow(page, 'workspace', boundary.workspace.id));
+      if (kind === 'Sandbox') await expandIdleSandboxes(page);
+      else await expand(resourceRow(page, 'sandbox', boundary.sandbox.id));
       const target = resourceRow(page, kind.toLowerCase(), id);
       const sibling = resourceRow(page, kind.toLowerCase(), siblingId);
       await expect(sibling).toBeVisible();
@@ -305,9 +320,11 @@ for (const width of [1440, 390]) {
         })
         .click();
       await expect(
-        page.getByText(`Deleting 1 ${kind === 'Sandbox' ? 'environment' : kind}`, {
-          exact: true,
-        }),
+        page
+          .getByRole('list', { name: 'Current notifications' })
+          .getByText(`Deleting 1 ${kind === 'Sandbox' ? 'environment' : kind}`, {
+            exact: true,
+          }),
       ).toBeVisible();
       await expect(confirm).toHaveCount(0);
       await expect(page.getByRole('dialog', { name: `${kind} deleted`, exact: true })).toHaveCount(
@@ -325,11 +342,11 @@ for (const width of [1440, 390]) {
       await expect.poll(stored).toMatchObject({ key: deletes[0], accepted: true });
       await navigation(page, false);
       await page
-        .getByRole('region', { name: 'Deletion request', exact: true })
-        .getByRole('button', { name: 'View status', exact: true })
+        .getByRole('list', { name: 'Current notifications', exact: true })
+        .getByRole('button', { name: 'Deletion status', exact: true })
         .click();
       await page
-        .getByRole('button', { name: `View ${kind} deletion status (1)`, exact: true })
+        .getByRole('button', { name: `View deletion status for ${kind} 1`, exact: true })
         .click();
       const progress = page.getByRole('dialog', { name: `Deleting ${kind}`, exact: true });
       await expect(progress).toBeVisible();
@@ -353,18 +370,23 @@ for (const width of [1440, 390]) {
       await expect(page.getByRole('dialog')).toHaveCount(0);
       await expect.poll(stored).toMatchObject({ key: deletes[0], accepted: true });
       await navigation(page, false);
-      await page.getByRole('button', { name: 'View deletion status', exact: true }).click();
       await page
-        .getByRole('button', { name: `View ${kind} deletion status (1)`, exact: true })
+        .getByRole('list', { name: 'Current notifications' })
+        .getByRole('button', { name: 'Deletion status', exact: true })
+        .click();
+      await page
+        .getByRole('button', { name: `View deletion status for ${kind} 1`, exact: true })
         .click();
       await expect(progress).toBeVisible();
       expect(deletes).toHaveLength(1);
       if (kind === 'Sandbox') boundary.sandbox = { ...boundary.sandbox, status: 'retired' };
       if (kind === 'Workspace') {
+        // Two ready directories keep the sibling's Workspace row visible after removal.
+        const otherWorkspace = await routeOtherWorkspace(page, siblingWorkspace);
         boundary.workspace = { ...boundary.workspace, status: 'removed' };
         boundary.sandbox = {
           ...boundary.sandbox,
-          workspaces: [boundary.workspace, siblingWorkspace],
+          workspaces: [boundary.workspace, siblingWorkspace, otherWorkspace],
         };
       }
       if (kind === 'Agent') {
@@ -380,8 +402,8 @@ for (const width of [1440, 390]) {
       await complete.getByRole('button', { name: 'Done', exact: true }).click();
       await page.reload();
       await environments(page);
+      if (kind === 'Workspace') await expandIdleSandboxes(page);
       if (kind !== 'Sandbox') await expand(resourceRow(page, 'sandbox', boundary.sandbox.id));
-      if (kind === 'Agent') await expand(resourceRow(page, 'workspace', boundary.workspace.id));
       await expect(target).toHaveCount(0);
       await expect(sibling).toBeVisible();
       expect(deletes).toHaveLength(1);
@@ -428,22 +450,29 @@ for (const width of [390, 1600]) {
       await boundary.route(page, baseURL!);
       await page.goto('/agent-manager');
       await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
-      const launcher = page.getByRole('button', { name: 'View deletion status', exact: true });
+      const launcher = page
+        .getByRole('list', { name: 'Current notifications' })
+        .getByRole('button', { name: 'Deletion status', exact: true });
       await launcher.focus();
       for (const attempt of [1, 2, 3]) {
-        await launcher.press('Enter');
+        await page.keyboard.press('Enter');
         const queue = page.getByRole('dialog', { name: 'Deletion progress' });
-        const row = queue.getByRole('listitem').filter({ hasText: boundary.sandbox.id });
+        const row = queue.getByRole('listitem');
         await expect(row, `queue visit ${attempt}`).toContainText(
-          'Sandbox delete request accepted. Open the receipt to check the current cleanup status.',
+          attempt === 1
+            ? 'Your deletion request was accepted. Select View deletion status to check progress.'
+            : 'Sandbox deletion stopped.',
         );
         await insideViewport(queue);
-        await row.getByRole('button', { name: 'View Sandbox deletion status (1)' }).press('Enter');
+        await row
+          .getByRole('button', { name: 'View deletion status for Sandbox 1' })
+          .press('Enter');
         const receipt = page.getByRole('dialog', { name: 'Sandbox deletion stopped' });
         await expect(receipt.getByRole('status')).toContainText(
           'Automatic cleanup stopped after repeated failures. Contact support with this request reference.',
         );
-        await expect(receipt.getByText(request.key, { exact: true })).toBeVisible();
+        await expect(receipt.getByRole('button', { name: 'Copy support reference' })).toBeVisible();
+        await expect(receipt).not.toContainText(request.key);
         await expect(receipt.getByText(/while deletion finishes/)).toHaveCount(0);
         if (attempt === 3) {
           boundary.sandbox = { ...boundary.sandbox, status: 'retired', lifecycle: undefined };
@@ -457,7 +486,9 @@ for (const width of [390, 1600]) {
           break;
         }
         await receipt.getByText('Close', { exact: true }).press('Enter');
-        await expect(launcher).toBeFocused();
+        await expect(
+          width === 390 ? launcher : page.getByRole('button', { name: 'View deletion receipts' }),
+        ).toBeFocused();
       }
       noEffects(boundary);
     });

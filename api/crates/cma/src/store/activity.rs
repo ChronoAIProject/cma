@@ -111,7 +111,7 @@ pub struct MongoActivityStore {
 
 impl MongoActivityStore {
     #[cfg(test)]
-    pub(super) async fn open(
+    pub(crate) async fn open(
         client: &Client,
         database: &str,
         retention: Duration,

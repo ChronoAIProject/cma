@@ -34,7 +34,7 @@ export function ProvisioningProgress({
               />
             </span>
             <span>{step.label}</span>
-            <strong>{step.status}</strong>
+            <strong>{step.status === "Didn't work" ? 'Needs attention' : step.status}</strong>
             {step.detail === undefined ? null : <p>{step.detail}</p>}
           </li>
         ))}
@@ -43,9 +43,7 @@ export function ProvisioningProgress({
         {failure === undefined ? null : (
           <div className="provisioning-progress__failure" role="alert">
             <p>{failure.detail}</p>
-            <p>
-              {failure.remediation ?? 'Review the selected profile before creating a replacement.'}
-            </p>
+            <p>{failure.remediation ?? 'Review the environment details for the next step.'}</p>
           </div>
         )}
       </Presence>

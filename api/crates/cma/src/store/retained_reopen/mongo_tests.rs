@@ -9,6 +9,8 @@ use layer2_core::sandbox::store::{SandboxEventStore, SandboxWorkerStore};
 
 use super::mongo_fixtures::reopen_fixture;
 
+#[path = "receiver_epoch_mongo_tests.rs"]
+mod receiver_epoch;
 #[path = "mongo_refusal_tests.rs"]
 mod refusals;
 

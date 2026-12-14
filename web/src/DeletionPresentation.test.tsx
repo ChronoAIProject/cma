@@ -255,7 +255,7 @@ it('labels the read time without presenting an inferred cleanup step as a confir
 });
 
 it.each(['denied', 'missing'] as const)(
-  'keeps the full request reference selectable when clipboard is %s',
+  'offers a safe retry when clipboard access is %s',
   async (failure) => {
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
@@ -269,9 +269,12 @@ it.each(['denied', 'missing'] as const)(
             },
     });
     render(<DeletionStatusPanel request={request} observation={observation} sending={false} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Copy reference' }));
-    expect(await screen.findByText(/Copy unavailable/)).toBeVisible();
-    expect(screen.getByText(request.key)).toBeVisible();
+    expect(document.body).not.toHaveTextContent(request.key);
+    fireEvent.click(screen.getByRole('button', { name: 'Copy support reference' }));
+    expect(
+      await screen.findByText('Couldn’t copy the support reference. Try again.'),
+    ).toBeVisible();
+    expect(document.body).not.toHaveTextContent(request.key);
   },
 );
 
@@ -279,9 +282,11 @@ it('copies the original reference and does not issue a command', async () => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
   render(<DeletionStatusPanel request={request} observation={observation} sending={false} />);
-  fireEvent.click(screen.getByRole('button', { name: 'Copy reference' }));
-  expect(await screen.findByText('Reference copied.')).toBeVisible();
+  expect(writeText).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Copy support reference' }));
+  expect(await screen.findByText('Support reference copied.')).toBeVisible();
   expect(writeText).toHaveBeenCalledExactlyOnceWith(request.key);
+  expect(document.body).not.toHaveTextContent(request.key);
 });
 
 it('stops all deletion observation after unmount without resubmitting', async () => {

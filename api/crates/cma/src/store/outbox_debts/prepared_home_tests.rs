@@ -152,6 +152,7 @@ fn prepared_home_debt_envelope_and_settlement_match_outbox_contract() {
         "pending_activated_at_ms": 1_700_000_000_000_i64,
         "attempts": 0_i64,
     });
+    assert!(same_identity(&pending, &envelope));
     verify_stored_identity(&pending).unwrap();
     validate_state(&pending, kind, Some(&origin)).unwrap();
     let decoded = decode_payload(&pending, kind, Some(&origin)).unwrap();
@@ -165,7 +166,7 @@ fn prepared_home_debt_envelope_and_settlement_match_outbox_contract() {
         "settlement",
         doc! { "at_ms": 1_700_000_001_234_i64, "evidence_id": &evidence_id },
     );
-    assert!(same_identity(&pending, &settled));
+    assert!(same_identity(&settled, &envelope));
     verify_stored_identity(&settled).unwrap();
     validate_state(&settled, kind, Some(&origin)).unwrap();
     let decoded_settled = decode_payload(&settled, kind, Some(&origin)).unwrap();

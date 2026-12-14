@@ -2,15 +2,17 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ComponentProps } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChannelNodeTests } from './ChannelNodeTests';
-import { ChannelOutboundMessage } from './ChannelOutboundMessage';
+import { SendPanel } from './studio/SendPanel';
 import { RelayCapabilitiesContext, type RelayDiscovery } from './RelayCapabilities';
 import { outboundStorageKey } from './outboundJournal';
 import type { Channel } from './channelTypes';
 
 const captured = vi.hoisted(() => new Map<string, () => void>());
 vi.mock('../ui/Button', async (importOriginal) => {
-  const { Button } = await importOriginal<typeof import('../ui/Button')>();
+  const actual = await importOriginal<typeof import('../ui/Button')>();
+  const { Button } = actual;
   return {
+    ...actual,
     Button: (props: ComponentProps<typeof Button>) => {
       if (typeof props.children === 'string' && props.onClick && !captured.has(props.children))
         captured.set(props.children, () => props.onClick!({} as never));
@@ -69,7 +71,7 @@ it('rejects an already captured test callback when channel readiness changes or 
 function composer(writable: boolean) {
   return (
     <RelayCapabilitiesContext value={capabilities}>
-      <ChannelOutboundMessage
+      <SendPanel
         owner="owner"
         channel={channel}
         selection={{ kind: 'producer', index: 0 }}

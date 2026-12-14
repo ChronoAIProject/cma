@@ -275,7 +275,9 @@ mod slots {
             .unwrap();
         binding.home_adoption = Some(HomeAdoption {
             operation: operation.clone(),
-            replacement: DirectoryIdentity::inspect(&stage).unwrap().unwrap(),
+            replacement: DirectoryIdentity::inspect(&fixture.supervisor.config.home, &stage)
+                .unwrap()
+                .unwrap(),
             populated: true,
             stage_attempt: 0,
             plan_digest: crate::supervisor::agent_resources::slot_home_plan(

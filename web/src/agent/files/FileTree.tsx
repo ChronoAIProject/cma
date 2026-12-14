@@ -39,7 +39,7 @@ export function FileTree({
   readonly loading: ReadonlySet<string>;
   readonly disabled?: boolean;
   readonly onDirectory: (path: string) => void;
-  readonly onFile: (file: AgentFileEntry) => void;
+  readonly onFile: (file: AgentFileEntry, opener: HTMLButtonElement) => void;
   readonly onRename?: (file: AgentFileEntry, opener: HTMLButtonElement) => void;
   readonly renameDisabledReason?: string;
 }) {
@@ -83,7 +83,9 @@ export function FileTree({
                   ? `${descriptionId} ${descriptionId}-changes`
                   : descriptionId
               }
-              onClick={() => (folder ? onDirectory(file.path) : onFile(file))}
+              onClick={(event) =>
+                folder ? onDirectory(file.path) : onFile(file, event.currentTarget)
+              }
               aria-haspopup={renamable ? 'menu' : undefined}
               aria-keyshortcuts={renamable ? 'F2 Shift+F10' : undefined}
               onContextMenu={(event) => {

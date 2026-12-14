@@ -1,9 +1,16 @@
 import { describe, expect, it } from 'vitest';
+import { triggerContent } from '@cma/client';
 import { blankContent, resultSentence, reuseExplanation, validateStep } from './model';
 import { validateSourceDraft } from './sourceDraft';
 import { content, profiles } from './fixtures';
 
 describe('Trigger publisher validation', () => {
+  it('rejects a wire-valid blank title when validating the presentation step', () => {
+    const draft = blankContent();
+    expect(triggerContent(draft)).toEqual(draft);
+    expect(validateStep(2, draft, {})).toHaveProperty(['presentation.title']);
+  });
+
   it('accepts the inline default and validates legacy target revisions', () => {
     expect(validateStep(0, blankContent(), {})).toEqual({});
     expect(validateStep(0, content, profiles)).toEqual({});

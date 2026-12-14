@@ -7,7 +7,7 @@ pub(super) fn handle() -> RuntimeHandle {
 pub(super) fn object(name: &str) -> Value {
     json!({"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox",
         "metadata":{"name":name,"namespace":"fixture","uid":sandbox_uid(name),"resourceVersion":"7","generation":1,
-            "labels":{"cma/control-plane":"fixture"}},
+            "labels":{"cma/control-plane":"fixture"}, "annotations":{"cma/runtime-generation":"1"}},
         "status":{"conditions":[{"type":"Ready","status":"True","observedGeneration":1}]}})
 }
 pub(super) fn sandbox_uid(name: &str) -> String {

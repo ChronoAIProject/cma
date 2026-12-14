@@ -250,6 +250,18 @@
 }
 
 /* The task repository specialization keeps the shared modal lifecycle. */
+.react-aria-ModalOverlay:has(.modal--drawer) {
+  justify-content: end;
+  padding: 0;
+}
+.react-aria-Dialog.modal--drawer {
+  width: min(32rem, 100vw);
+  max-width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  border-radius: 0;
+}
+
 .react-aria-ModalOverlay[data-presentation='repository'] {
   padding: 16px;
   background: var(--dsw-specific-task-scrim);

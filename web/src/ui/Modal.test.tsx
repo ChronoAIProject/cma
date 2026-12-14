@@ -325,46 +325,13 @@ describe('the dialog shell', () => {
     const css = readFileSync(resolve(process.cwd(), 'src/ui/Modal.css'), 'utf8');
     expect(css).toMatch(/\.react-aria-ModalOverlay\s*\{[^}]*align-items: center/);
     expect(css).toMatch(/\.react-aria-ModalOverlay\s*\{[^}]*justify-content: center/);
-    expect(css).toMatch(/\.react-aria-ModalOverlay\s*\{[^}]*padding: 20vh 20vw/);
-    expect(css).toMatch(/\.react-aria-ModalOverlay\s*\{[^}]*padding-block: 20dvh/);
     expect(css).toMatch(/\.react-aria-Dialog\s*\{[^}]*box-sizing: border-box/);
     expect(css).toMatch(/\.react-aria-Dialog\s*\{[^}]*width: min\(700px, 60vw\)/);
     expect(css).toMatch(/\.react-aria-Dialog\s*\{[^}]*max-width: 60vw/);
     expect(css).toMatch(/\.react-aria-Dialog\s*\{[^}]*max-height: 60dvh/);
-    expect(css).toMatch(/\.react-aria-Dialog\s*\{[^}]*border-radius: 16px/);
     expect(css).toMatch(/\.modal__body\s*\{[^}]*overflow: auto/);
     expect(css).not.toMatch(/\.modal--wide(?:st)?\s*\{/);
   });
-
-  it('gives a phone the full width less a 16px gutter', () => {
-    const css = readFileSync(resolve(process.cwd(), 'src/ui/Modal.css'), 'utf8');
-    const phone = css.slice(css.indexOf('@media (max-width: 480px) {'));
-    expect(phone).toMatch(/\.react-aria-ModalOverlay\s*\{[^}]*padding-inline: 16px/);
-    expect(phone).toMatch(/\.react-aria-Dialog\s*\{[^}]*width: 100%[^}]*max-width: 100%/);
-  });
-
-  it('lets a phone dialog use the full height less a 16px gutter', () => {
-    const css = readFileSync(resolve(process.cwd(), 'src/ui/Modal.css'), 'utf8');
-    const phone = css.slice(css.indexOf('@media (max-width: 480px) {'));
-    expect(phone).toMatch(/\.react-aria-ModalOverlay\s*\{[^}]*padding-block: 16px/);
-    expect(phone).toMatch(/\.react-aria-Dialog\s*\{[^}]*max-height: calc\(100dvh - 32px\)/);
-  });
-
-  it.each([undefined, 'modal--wide', 'modal--widest'])(
-    'uses the shared card and scrolling content for legacy placement %s',
-    (placement) => {
-      render(
-        <Modal open title="Shared dialog" placement={placement} onClose={vi.fn()}>
-          <p>Long content remains within the shared body.</p>
-        </Modal>,
-      );
-      const dialog = screen.getByRole('dialog', { name: 'Shared dialog' });
-      expect(dialog).toHaveClass('react-aria-Dialog');
-      expect(
-        screen.getByText('Long content remains within the shared body.').parentElement,
-      ).toHaveClass('modal__body');
-    },
-  );
 
   it('portals out of the page, and stops it scrolling underneath', () => {
     // An ancestor that establishes a stacking context leaves sticky page

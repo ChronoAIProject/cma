@@ -1,0 +1,123 @@
+{
+  "package": "simple-icons",
+  "version": "16.40.0",
+  "license": "CC0-1.0",
+  "tarball": "https://registry.npmjs.org/simple-icons/-/simple-icons-16.40.0.tgz",
+  "integrity": "sha512-mR75mzXiX1woDbERaCYfDOn9/AuneWb0c4N+fLjqi5foLEz7HT4nYJfXZD1p8qwbFRVYvMAGHkc7ME4TnDCQyA==",
+  "icons": [
+    {
+      "brand": "Airtable",
+      "slug": "airtable",
+      "source": "https://cdn.jsdelivr.net/npm/simple-icons@16.40.0/icons/airtable.svg",
+      "sha256": "5d65b71d7c21151d54ef18acdcbac914c264f7139e3e8160a0895979fe31e391"
+    },
+    {
+      "brand": "Anthropic",
+      "slug": "anthropic",
+      "source": "https://cdn.jsdelivr.net/npm/simple-icons@16.40.0/icons/anthropic.svg",
+      "sha256": "1cc599f6ebce2016dc388cf84e54a52c6b13487655c7e243554d654c7bce1882"
+    },
+    {
+      "brand": "Asana",
+      "slug": "asana",
+      "source": "https://cdn.jsdelivr.net/npm/simple-icons@16.40.0/icons/asana.svg",
+      "sha256": "ecdcda759ad672b2f4c90a872ba69ed0071e019741e01308f4bbbf8d4c54be0c"
+    },
+    {
+      "brand": "Bitbucket",
+      "slug": "bitbucket",
+      "source": "https://cdn.jsdelivr.net/npm/simple-icons@16.40.0/icons/bitbucket.svg",
+      "sha256": "887f3bbce5d63f56958fb3dbe3c1b850314ef71a1f21dd5f2099637f01e4b241"
+    },
+    {
+      "brand": "Discord",
+      "slug": "discord",
+      "source": "https://cdn.jsdelivr.net/npm/simple-icons@16.40.0/icons/discord.svg",
+      "sha256": "1d364b72c9eaf1fe37d17ca88cd8fb541308dc0f3b09e2ab3b824f380b3493d5"
+    },
+    {
+      "brand": "Dropbox",
+      "slug": "dropbox",
+      "source": "https://cdn.jsdelivr.net/npm/simple-icons@16.40.0/icons/dropbox.svg",
+      "sha256": "1c9ea4ac8e318f3f6a598568df1a38ece03b7bc52a3a72d48c9e760340d7aeec"
+    },
+    {
+      "brand": "Figma",
+      "slug": "figma",
+      "source": "https://cdn.jsdelivr.net/npm/simple-icons@16.40.0/icons/figma.svg",
+      "sha256": "2f86fca501dfed321a62f28743f29d9dd738dac91668eac5260ab746d1ef8840"
+    },
+    {
+      "brand": "GitHub",
+      "slug": "github",
+      "source": "https://cdn.jsdelivr.net/npm/simple-icons@16.40.0/icons/github.svg",
+      "sha256": "3bf8cceead820aec50d4ee825a3fd02c5a1cd6665cc9cf4cbf3d9c8861a204bb"
+    },
+    {
+      "brand": "GitLab",
+      "slug": "gitlab",
+      "source": "https://cdn.jsdelivr.net/npm/simple-icons@16.40.0/icons/gitlab.svg",
+      "sha256": "c7c39058bd1b6f9f40334383bd5136bb8c5ba5e6a24200f2d1f18365e2526e28"
+    },
+    {
+      "brand": "Gmail",
+      "slug": "gmail",
+      "source": "https://cdn.jsdelivr.net/npm/simple-icons@16.40.0/icons/gmail.svg",
+      "sha256": "a537f5d85d9a27efa3a5d6086e8df6072ee93f76b4d176639a5e483f74b74b9f"
+    },
+    {
+      "brand": "Google",
+      "slug": "google",
+      "source": "https://cdn.jsdelivr.net/npm/simple-icons@16.40.0/icons/google.svg",
+      "sha256": "d8cf9fb2d5e234e03254f1d6400d8cc8160c309b010d031a64f37084b5a21d01"
+    },
+    {
+      "brand": "Google Drive",
+      "slug": "googledrive",
+      "source": "https://cdn.jsdelivr.net/npm/simple-icons@16.40.0/icons/googledrive.svg",
+      "sha256": "7e678aba9e463140ec8603f0e6cc78bb80f6caf9cd3ee73335026a90729a1a40"
+    },
+    {
+      "brand": "Jira",
+      "slug": "jira",
+      "source": "https://cdn.jsdelivr.net/npm/simple-icons@16.40.0/icons/jira.svg",
+      "sha256": "68f8703698538ee7863bf69b72bf9f0d78a72d218e7eb7e0617237ae43ae5ade"
+    },
+    {
+      "brand": "Linear",
+      "slug": "linear",
+      "source": "https://cdn.jsdelivr.net/npm/simple-icons@16.40.0/icons/linear.svg",
+      "sha256": "90b91b61090f4f9c94f9cb24769642278f03e8eedcfe5680738cf3a186bfc00f"
+    },
+    {
+      "brand": "Notion",
+      "slug": "notion",
+      "source": "https://cdn.jsdelivr.net/npm/simple-icons@16.40.0/icons/notion.svg",
+      "sha256": "b17d2a2b592a06252efef522d5205f0c7a958f748d40df1011ed081417e42f85"
+    },
+    {
+      "brand": "Sentry",
+      "slug": "sentry",
+      "source": "https://cdn.jsdelivr.net/npm/simple-icons@16.40.0/icons/sentry.svg",
+      "sha256": "8ba32902ffbac503784607374f57df5e3cbcf57a99d0adff03e735575500adc6"
+    },
+    {
+      "brand": "Telegram",
+      "slug": "telegram",
+      "source": "https://cdn.jsdelivr.net/npm/simple-icons@16.40.0/icons/telegram.svg",
+      "sha256": "147fd8f8923e7e5f463fe98c0eb9913bead6b2ae59935728cda141002ec8a7c9"
+    },
+    {
+      "brand": "WhatsApp",
+      "slug": "whatsapp",
+      "source": "https://cdn.jsdelivr.net/npm/simple-icons@16.40.0/icons/whatsapp.svg",
+      "sha256": "8fb209a53a61618c3483594b3e070481a35575d6aaecbe00a6fe386670c8fb1c"
+    },
+    {
+      "brand": "Zoom",
+      "slug": "zoom",
+      "source": "https://cdn.jsdelivr.net/npm/simple-icons@16.40.0/icons/zoom.svg",
+      "sha256": "da5b2f13d38ca61c88a227f58e3bebcbcbb55412d97678ecff49ae7c603f9a7b"
+    }
+  ]
+}

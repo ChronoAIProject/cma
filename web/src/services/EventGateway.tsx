@@ -14,7 +14,8 @@ import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { focusElement } from '../ui/focus/focusElement';
 import { can, type Denied, type ServiceSession } from './client';
 import { PageStatus } from './data';
-import { ChannelEditor, type Channel } from './ChannelEditor';
+import { ChannelStudio } from './studio/ChannelStudio';
+import type { Channel } from './channelTypes';
 import { GatewayWelcome } from './GatewayWelcome';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { compactRecordDate, GatewayRecordMeta } from './GatewayRecordMeta';
@@ -183,6 +184,7 @@ function EventGatewayBody({
   };
   const finishCreate = (channel?: Channel) => {
     if (channel) {
+      setSelectionRevision((value) => value + 1);
       setCreated(channel);
       setSelected(channel.record_id);
     }
@@ -311,6 +313,24 @@ function EventGatewayBody({
     </section>
   );
   const createActive = active && creating;
+  const createHeader = (
+    <PageHeader
+      wrapIdentity
+      breadcrumb={[
+        {
+          label: 'Event Gateway',
+          href: homeHref,
+          onSelect: () => {
+            showChannels();
+            exitCreate();
+          },
+        },
+        { label: 'New channel' },
+      ]}
+      title="New channel"
+      placement="gateway-create-header"
+    />
+  );
   const content = (
     <div
       ref={contentRoot}
@@ -321,42 +341,30 @@ function EventGatewayBody({
     >
       {createStarted ? (
         <section className="gateway-detail gateway-detail--create" hidden={!createActive}>
-          <PageHeader
-            wrapIdentity
-            breadcrumb={[
-              {
-                label: 'Event Gateway',
-                href: homeHref,
-                onSelect: () => {
-                  showChannels();
-                  exitCreate();
-                },
-              },
-              { label: 'New channel' },
-            ]}
-            title="New channel"
-            placement="gateway-create-header"
-            description="Connect an event source to your agent."
-          />
           {recovered?.record ? (
-            <RecoverChannelCreation
-              owner={session.subject}
-              record={recovered.record}
-              denied={denied}
-              onFound={finishCreate}
-            />
+            <>
+              {createHeader}
+              <RecoverChannelCreation
+                owner={session.subject}
+                record={recovered.record}
+                denied={denied}
+                onFound={finishCreate}
+              />
+            </>
           ) : (
-            <ChannelEditor
+            <ChannelStudio
               active={createActive}
               ownerSubject={session.subject}
               recoverDraft
               initialDraft={recovered}
               onPendingChange={setCreatePending}
+              onCancel={cancelCreate}
+              createHeader={createHeader}
               denied={denied}
               onDone={finishCreate}
             />
           )}
-          <Button onClick={cancelCreate}>Cancel</Button>
+          {recovered?.record && <Button onClick={cancelCreate}>Cancel</Button>}
         </section>
       ) : null}
       {workspaces.map((channel) => (
@@ -368,6 +376,7 @@ function EventGatewayBody({
         >
           <ChannelDetail
             evidence={evidence.records.get(channel.record_id)!}
+            startAtSource={created?.record_id === channel.record_id}
             stale={stale}
             refreshing={channels.busy}
             onRead={evidence.observe}

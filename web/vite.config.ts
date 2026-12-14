@@ -11,6 +11,7 @@ import { systemText } from './build/systemText';
 import { componentCatalogue } from './build/componentCatalogue';
 import { compressLargeChunks } from './build/compressLargeChunks';
 import { devFixtures } from './build/devFixtures';
+import { htmlPreview } from './build/htmlPreview';
 import { fileURLToPath } from 'node:url';
 
 export default defineConfig(({ command, mode }) => {
@@ -21,6 +22,7 @@ export default defineConfig(({ command, mode }) => {
     // `npm run dev:fixtures` only: answers /auth and /api locally (build/devFixtures.ts).
     plugins: [
       react(),
+      htmlPreview(),
       componentCatalogue(),
       compressLargeChunks(),
       buildIdentityEvidence(identity),
@@ -73,6 +75,9 @@ export default defineConfig(({ command, mode }) => {
       exclude: [
         ...configDefaults.exclude,
         'e2e/owner-timing/run.test.mjs',
+        'scripts/ci-browser-inventory.test.mjs',
+        'scripts/ci-native-replay-bridge.test.mjs',
+        'scripts/ci-pinned-browser.test.mjs',
         'scripts/migration-counts.test.mjs',
       ],
       globals: true,

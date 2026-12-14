@@ -4,9 +4,9 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import type { PlatformSpend, StoredPlatformSettings } from '@cma/client';
 import { PlatformSettings } from './PlatformSettings';
-import { openSettingsEditors } from './settingsTestSupport';
+import { openSettingsEditors } from '../test/settingsTestSupport';
 import { cloudAmounts, ownerAmounts, platformAmounts } from './spendBudget';
-import { testBudget } from './spendTestFixtures';
+import { testBudget } from '../test/spendTestFixtures';
 import { operatorClient, settings, stored } from './testFixtures';
 
 const platformPeriodFields = [

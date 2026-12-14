@@ -62,13 +62,12 @@ impl ReceiverPauseLookup for MongoSandboxStore {
             return Ok(None);
         };
         let sandbox = read_sandbox(&row).map_err(|_| ReceiverSettlementFailure::Invalid)?;
-        Ok(replacement_lease(&row, &sandbox)
-            .and_then(|lease| committed_replacement(&row, &sandbox, &lease))
-            .filter(|(original, _)| {
-                original.runtime_id == runtime.as_str()
-                    && original.provision_generation == Some(predecessor_generation)
-            })
-            .map(|(_, successor)| successor))
+        Ok(receiver_replacement(
+            &row,
+            &sandbox,
+            runtime,
+            predecessor_generation,
+        ))
     }
 
     async fn committed_receiver_stop(
@@ -111,20 +110,28 @@ async fn lookup_committed_receiver_stop(
         return Ok(CommittedReceiverStop::default());
     };
     let sandbox = read_sandbox(&row).map_err(|_| ReceiverSettlementFailure::Invalid)?;
-    let paused = committed_generation(&row, &sandbox, runtime) == Some(generation);
-    let replacement = replacement_lease(&row, &sandbox)
-        .and_then(|lease| committed_replacement(&row, &sandbox, &lease))
-        .filter(|(original, _)| {
-            original.runtime_id == runtime.as_str()
-                && original.provision_generation == Some(generation)
-        })
-        .map(|(_, successor)| successor);
+    let paused_generation = committed_generation(&row, &sandbox, runtime)
+        .filter(|stopped| generation > 0 && generation <= *stopped);
+    let replacement = receiver_replacement(&row, &sandbox, runtime, generation);
     let retired = committed_retirement(&row, &sandbox, runtime, generation);
     Ok(CommittedReceiverStop {
-        paused,
+        paused_generation,
         replacement,
         retired,
     })
+}
+
+pub(super) fn receiver_replacement(
+    row: &Document,
+    sandbox: &Sandbox,
+    runtime: &RuntimeHandle,
+    captured: u64,
+) -> Option<ReceiverReplacement> {
+    let lease = replacement_lease(row, sandbox)?;
+    let (original, replacement) = committed_replacement(row, sandbox, &lease)?;
+    let predecessor = original.provision_generation?;
+    (original.runtime_id == runtime.as_str() && captured > 0 && captured <= predecessor)
+        .then_some(replacement)
 }
 
 fn committed_retirement(

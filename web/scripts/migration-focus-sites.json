@@ -215,19 +215,11 @@
     "reason": "An explicit status request moves focus to its result."
   },
   {
-    "path": "services/ChannelEditor.tsx",
+    "path": "services/studio/StudioFields.tsx",
     "metric": "focus",
     "anchor": "focusElement ( first )",
     "owner": "caller",
     "reason": "The Channel editor selects the first invalid control from the submitted form."
-  },
-  {
-    "path": "services/ChannelOutboundMessage.tsx",
-    "metric": "focus",
-    "anchor": "focusElement ( statusElement . current )",
-    "owner": "caller",
-    "reason": "Outbound message recovery moves focus to the result status. An explicit send or cancel selects the operation status.",
-    "count": 2
   },
   {
     "path": "services/ChannelPartitionRecovery.tsx",

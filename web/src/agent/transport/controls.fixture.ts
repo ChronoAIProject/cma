@@ -21,10 +21,12 @@ export function commandStatus(responseId: string | null, turn = 1, completed = f
   };
 }
 
-export function observation(responseId = 'resp_1', turn = 1, revision = 10) {
+export function observation(responseId = 'resp_1', turn = 1, revision = 10, commandId = 'cmd_1') {
+  const response = commandStatus(responseId, turn);
+  response.receipt.command_id = commandId;
   return {
     object: 'cma.response.controls',
-    response: commandStatus(responseId, turn),
+    response,
     target: { response_id: responseId, turn_sequence: turn },
     agent_revision: revision,
     target_active: true,

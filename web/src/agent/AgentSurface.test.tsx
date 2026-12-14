@@ -40,8 +40,7 @@ it('shows authorized history while later pages load and preserves the editable d
       <AgentSurface
         agentId="agt_1"
         controller={controller}
-        detailsOpen={false}
-        onDetailsOpenChange={vi.fn()}
+
         onNavigate={vi.fn()}
       />
     );
@@ -92,8 +91,7 @@ it('preserves a draft and visible history while incomplete event activity retrie
         <AgentSurface
           agentId="agt_1"
           controller={controller}
-          detailsOpen={false}
-          onDetailsOpenChange={vi.fn()}
+
           onNavigate={vi.fn()}
         />
       </>
@@ -156,8 +154,7 @@ it('shows the Workspace HTTP 503 and retry countdown while opening the Agent', a
       <AgentSurface
         agentId="agt_1"
         controller={controller}
-        detailsOpen={false}
-        onDetailsOpenChange={vi.fn()}
+
         onNavigate={vi.fn()}
       />
     );
@@ -202,8 +199,7 @@ it.each([true, false])(
           undefined,
           { streamError: notice },
         )}
-        detailsOpen={false}
-        onDetailsOpenChange={vi.fn()}
+
         onNavigate={vi.fn()}
       />,
     );
@@ -230,16 +226,44 @@ it('holds approval and Stop response controls during history hydration', async (
         conversation,
         historyLoading: true,
       })}
-      detailsOpen={false}
-      onDetailsOpenChange={vi.fn()}
+
       onNavigate={vi.fn()}
     />,
   );
-  expect(await screen.findByRole('button', { name: /^Agent settings:/ })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: 'Context usage' })).toBeInTheDocument();
   expect(screen.queryByLabelText('Sandbox resources')).not.toBeInTheDocument();
   expect(screen.getByRole('textbox', { name: 'Message' })).toBeEnabled();
   expect(screen.getByRole('button', { name: 'Allow' })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Stop response' })).toBeDisabled();
+});
+
+it('shows the same Stop in the header and active reply until the next turn', () => {
+  const draw = (stopping: boolean) => (
+    <AgentSurface
+      agentId="agt_1"
+      controller={controller(
+        {
+          status: 'ready',
+          detail: { ...AGENT_DETAIL, status: 'working' },
+          workspace: workspaceFixture(),
+          conversation: {
+            ...conversationFromTranscript(AGENT_TRANSCRIPT),
+            activeRunId: stopping ? 'first' : 'next',
+          },
+        },
+        undefined,
+        { stopRequest: stopping ? 'stopping' : undefined },
+      )}
+      onNavigate={vi.fn()}
+    />
+  );
+  const { rerender } = render(draw(true));
+  const banner = within(screen.getByRole('banner'));
+  expect(banner.queryByText('Working')).not.toBeInTheDocument();
+  expect(banner.getByText('Stopping')).toBeVisible();
+  rerender(draw(false));
+  expect(banner.getByText('Working')).toBeVisible();
+  expect(banner.queryByText('Stopping')).not.toBeInTheDocument();
 });
 
 it('holds approvals while saving and distinguishes pending admission from an actual active turn', async () => {
@@ -262,8 +286,7 @@ it('holds approvals while saving and distinguishes pending admission from an act
         undefined,
         { approve, interrupt, ...overrides },
       )}
-      detailsOpen={false}
-      onDetailsOpenChange={vi.fn()}
+
       onNavigate={vi.fn()}
     />
   );
@@ -273,7 +296,7 @@ it('holds approvals while saving and distinguishes pending admission from an act
     savingStartedAt: '2026-09-08T00:00:00Z',
   };
   const { rerender } = render(draw({ inputAvailability }));
-  expect(await screen.findByRole('button', { name: /^Agent settings:/ })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: 'Context usage' })).toBeInTheDocument();
   expect(screen.queryByLabelText('Sandbox resources')).not.toBeInTheDocument();
   const draft = screen.getByRole('textbox', { name: 'Message' });
   fireEvent.change(draft, { target: { value: 'Keep my draft' } });
@@ -300,8 +323,7 @@ it('leaves focus alone while loading, then focuses the composer for a usable Age
     <AgentSurface
       agentId="agt_1"
       controller={controller({ status: 'loading' })}
-      detailsOpen={false}
-      onDetailsOpenChange={vi.fn()}
+
       onNavigate={vi.fn()}
     />,
   );
@@ -319,18 +341,17 @@ it('leaves focus alone while loading, then focuses the composer for a usable Age
         workspace: workspaceFixture(),
         conversation,
       })}
-      detailsOpen={false}
-      onDetailsOpenChange={vi.fn()}
+
       onNavigate={vi.fn()}
     />,
   );
   expect(screen.getByRole('textbox', { name: 'Message' })).toHaveFocus();
-  expect(await screen.findByRole('button', { name: /^Agent settings:/ })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: 'Context usage' })).toBeInTheDocument();
   expect(screen.queryByLabelText('Sandbox resources')).not.toBeInTheDocument();
 });
 
-it('names the full lineage and exposes messages, approvals, tools, reasoning, usage, and details', async () => {
-  const onDetailsOpenChange = vi.fn();
+it('names the full lineage and exposes messages, approvals, tools, reasoning, usage, and Environment navigation', async () => {
+  const onNavigate = vi.fn();
   const approve = vi.fn().mockResolvedValue(undefined);
   const actor = userEvent.setup();
   const base = conversationFromTranscript(AGENT_TRANSCRIPT);
@@ -353,9 +374,8 @@ it('names the full lineage and exposes messages, approvals, tools, reasoning, us
     <AgentSurface
       agentId="agt_1"
       controller={ready}
-      detailsOpen={false}
-      onDetailsOpenChange={onDetailsOpenChange}
-      onNavigate={vi.fn()}
+
+      onNavigate={onNavigate}
     />,
   );
   expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).not.toBeInTheDocument();
@@ -370,13 +390,13 @@ it('names the full lineage and exposes messages, approvals, tools, reasoning, us
   expect(tool).toHaveTextContent('Duration unavailable');
   expect(screen.queryByText('Check the types.')).not.toBeInTheDocument();
   expect(screen.getByText('Conversation recovery')).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: /^Agent settings:/ })).toHaveAccessibleDescription(
+  expect(screen.getByRole('button', { name: 'Turn token usage' })).toHaveAccessibleDescription(
     /120 input/,
   );
   await actor.click(screen.getByRole('button', { name: 'Allow' }));
   expect(approve).toHaveBeenCalledWith('approval_1', 'allow');
-  await actor.click(screen.getByRole('button', { name: 'Show Agent details' }));
-  expect(onDetailsOpenChange).toHaveBeenCalledWith(true);
+  await actor.click(screen.getByRole('link', { name: /^Sandbox ·/ }));
+  expect(onNavigate).toHaveBeenCalledWith({ kind: 'sandbox', sandboxId: AGENT_DETAIL.sandbox.id });
 });
 
 it('removes completed preparation while preserving active and failed preparation', async () => {
@@ -391,13 +411,12 @@ it('removes completed preparation while preserving active and failed preparation
         conversation,
         sandboxEvents: [],
       })}
-      detailsOpen={false}
-      onDetailsOpenChange={vi.fn()}
+
       onNavigate={vi.fn()}
     />
   );
   const { rerender } = render(draw(AGENT_DETAIL));
-  expect(await screen.findByRole('button', { name: /^Agent settings:/ })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: 'Context usage' })).toBeInTheDocument();
   expect(screen.queryByLabelText('Sandbox resources')).not.toBeInTheDocument();
   expect(screen.queryByRole('region', { name: 'Agent preparation' })).not.toBeInTheDocument();
   rerender(
@@ -434,9 +453,8 @@ it('routes desktop access through the common computer panel while preserving the
           workspace: workspaceFixture(),
           conversation: conversationFromTranscript(AGENT_TRANSCRIPT),
         })}
-        detailsOpen={false}
         onFilesOpenChange={openComputer}
-        onDetailsOpenChange={vi.fn()}
+
         onNavigate={vi.fn()}
       />
     </CmaClientProvider>

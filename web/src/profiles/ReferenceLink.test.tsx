@@ -4,7 +4,24 @@ import { expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../api/context';
 import { unavailableClient } from '../api/client';
 import { referenceClient } from '../test/references';
+import { brandPaths } from '../ui/icons/brands/paths';
 import { ReferenceLink, ReferenceProvider } from './ReferenceLink';
+
+it('uses the canonical service ID for brand marks after resolving a catalog alias', async () => {
+  const profiles = referenceClient();
+  vi.spyOn(profiles.authoring!, 'listServices').mockResolvedValue([
+    { id: 'api-github', catalogId: 'catalog-alias', name: 'Repository host' },
+  ]);
+  render(
+    <CmaClientProvider client={unavailableClient} profiles={profiles}>
+      <ReferenceProvider onNavigate={vi.fn()}>
+        <ReferenceLink kind="service" id="catalog-alias" />
+      </ReferenceProvider>
+    </CmaClientProvider>,
+  );
+  const label = await screen.findByText('Repository host');
+  expect(label.querySelector('svg path')).toHaveAttribute('d', brandPaths.github);
+});
 
 it('resolves original names, deduplicates service reads, and links canonical identities', async () => {
   const profiles = referenceClient();

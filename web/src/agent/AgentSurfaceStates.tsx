@@ -125,14 +125,21 @@ export function AgentCommandNotices({
   starting,
   stopRetry,
 }: {
-  readonly controller: AgentController;
+  readonly controller: React.ComponentProps<typeof PendingRequestPanel>['controller'] &
+    Pick<AgentController, 'initialSendPending' | 'controlNotice' | 'checkingStopReceipt'>;
   readonly unavailable: boolean;
   readonly starting: boolean;
   readonly stopRetry?: AgentController['stopRetry'];
 }) {
   const pendingMessage = controller.initialSendPending ? undefined : controller.pendingMessage;
+  // Replay may retire a turn before its Stop receipt reaches the browser.
+  // The active request still owns recovery even without a displayed target.
   const showPendingControl =
-    controller.pendingControl && (stopRetry === undefined || stopRetry.phase === 'needs-recovery');
+    controller.pendingControl &&
+    !controller.checkingStopReceipt &&
+    controller.pending !== 'interrupt' &&
+    controller.pending !== 'send' &&
+    (stopRetry === undefined || stopRetry.phase === 'needs-recovery');
   return (
     <>
       {pendingMessage === undefined && !showPendingControl ? null : (

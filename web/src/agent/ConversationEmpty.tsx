@@ -1,6 +1,6 @@
 import { AgentMascot } from '../brand/AgentMascot';
 import type { AgentVisualAction } from '../brand/agentVisual';
-import type { ResourceStatus } from '../character/status';
+import type { ResourceStatus } from '../vocabulary/status';
 import './ConversationEmpty.css';
 
 const actions = {

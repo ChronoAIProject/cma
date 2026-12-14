@@ -23,7 +23,7 @@ export const warmPoolFailure = object({
 });
 export type WarmPoolFailure = Output<typeof warmPoolFailure>;
 
-export const warmPoolView = object({
+const poolFields = {
   id: text,
   revision: integer,
   image: text,
@@ -42,8 +42,19 @@ export const warmPoolView = object({
   /** The deployment-seeded shared desktop pool; older servers omit it. */
   machine: optional(boolean),
   current_runtime: optional(boolean),
-});
+} as const;
+export const warmPoolView = object(poolFields);
 export type WarmPoolView = Output<typeof warmPoolView>;
+
+const disabledPool = object({
+  id: text,
+  cpu_millis: integer,
+  memory_mib: integer,
+  target_replicas: integer,
+  ready_replicas: nullable(integer),
+});
+const configuredPool = object({ ...poolFields, disabled_pool: optional(nullable(disabledPool)) });
+export type ConfiguredWarmPool = Output<typeof configuredPool>;
 
 export const warmPoolList = object({
   items: array(warmPoolView),
@@ -55,6 +66,9 @@ export const warmPoolList = object({
   /** Configured shared desktop image; null when none is configured, absent from older servers. */
   machine_image: optional(nullable(text)),
   machine_config_sha256: optional(nullable(text)),
+  /** A selected pool can have no ready spares. Only explicit null denotes an empty slot. */
+  default_selectable_pool_id: optional(nullable(text)),
+  machine_selectable_pool_id: optional(nullable(text)),
   default_claim_pool_id: optional(nullable(text)),
   machine_claim_pool_id: optional(nullable(text)),
   default_capacity_pool_id: optional(nullable(text)),
@@ -64,6 +78,7 @@ export const warmPoolList = object({
 export type WarmPoolList = Output<typeof warmPoolList>;
 
 export interface ConfigureWarmPoolBody {
+  readonly runtime?: 'standard' | 'machine';
   readonly cpu_millis: number;
   readonly memory_mib: number;
   readonly target_replicas: number;
@@ -91,6 +106,9 @@ export function validateWarmPoolTarget(body: ConfigureWarmPoolBody | ResizeWarmP
   )
     throw new ValidationError('target_replicas must be an integer between 0 and 1000');
   if ('cpu_millis' in body) {
+    if (body.target_replicas === 0) throw new ValidationError('a new pool needs a positive target');
+    if (body.runtime !== undefined && body.runtime !== 'standard' && body.runtime !== 'machine')
+      throw new ValidationError('unknown warm pool runtime');
     for (const value of [body.cpu_millis, body.memory_mib])
       if (!Number.isInteger(value) || value < 1 || value > 1_048_576)
         throw new ValidationError(
@@ -121,7 +139,7 @@ export function configureWarmPool(
   options: OperationOptions & { readonly idempotencyKey: string },
 ) {
   validateWarmPoolTarget(body);
-  return read(config, '/api/v1/admin/warm-pools', warmPoolView, {
+  return read(config, '/api/v1/admin/warm-pools', configuredPool, {
     ...options,
     method: 'POST',
     expectedStatus: [200, 202],

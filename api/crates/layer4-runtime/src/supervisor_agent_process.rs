@@ -98,7 +98,7 @@ impl Supervisor {
         if !crate::agent_home::existing_parents_are_directories(home, &tree)? {
             return Ok(false);
         }
-        let identity = DirectoryIdentity::inspect(&tree)?.ok_or_else(invalid_slot_record)?;
+        let identity = DirectoryIdentity::inspect(home, &tree)?.ok_or_else(invalid_slot_record)?;
         let root = home.join(".cma/agents");
         let unconfirmed = || {
             RuntimeError::rejected(
@@ -122,13 +122,15 @@ impl Supervisor {
             };
             if binding.worktree.workspace != workspace
                 || binding.worktree.name != name
-                || binding.worktree_identity != Some(identity)
+                || !binding
+                    .worktree_identity
+                    .is_some_and(|saved| saved.matches_observed(Some(identity)))
             {
                 continue;
             }
             let operation = binding.worktree_operation()?;
             let (registration, identity) = binding.registration.as_ref().ok_or_else(unconfirmed)?;
-            identity.require(registration)?;
+            identity.require(home, registration)?;
             if slot_registration(home, &binding.worktree, &tree, operation)?.as_ref()
                 != Some(registration)
                 || outcome.replace(operation == incarnation_id).is_some()

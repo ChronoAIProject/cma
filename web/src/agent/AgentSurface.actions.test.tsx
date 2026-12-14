@@ -65,8 +65,7 @@ it.each([
             },
           },
         )}
-        detailsOpen={false}
-        onDetailsOpenChange={vi.fn()}
+
         onNavigate={vi.fn()}
       />,
     );
@@ -93,8 +92,7 @@ it.each([false, true])(
           undefined,
           { restart },
         )}
-        detailsOpen={false}
-        onDetailsOpenChange={vi.fn()}
+
         onNavigate={vi.fn()}
         permissions={ALL_ACTIONS}
       />,
@@ -124,8 +122,7 @@ it('offers Stop, Export and Delete for a running Agent owned by the viewer', asy
       agentId="agt_1"
       viewerId="owner"
       controller={ready}
-      detailsOpen={false}
-      onDetailsOpenChange={vi.fn()}
+
       onNavigate={vi.fn()}
       permissions={ALL_ACTIONS}
       onAgentAction={onAgentAction}
@@ -145,6 +142,7 @@ it('offers Stop, Export and Delete for a running Agent owned by the viewer', asy
     'Update skills',
     'Export retained conversation',
     'Export raw history',
+    'Sandbox operation progress',
     'View deletion status',
     'Stop agent',
     'Delete task',
@@ -182,8 +180,7 @@ it('holds every header action while another action is being confirmed', async ()
         undefined,
         { progressObservation: { sandbox: sandboxFixture(), stale: false } },
       )}
-      detailsOpen={false}
-      onDetailsOpenChange={vi.fn()}
+
       onNavigate={vi.fn()}
       permissions={ALL_ACTIONS}
       actionsBusy
@@ -198,7 +195,7 @@ it('holds every header action while another action is being confirmed', async ()
   expect(onAgentAction).not.toHaveBeenCalled();
 });
 
-it('offers only the Details toggle and creation origin to a reader without actions', async () => {
+it('offers only Environment navigation and creation origin to a reader without management actions', async () => {
   render(
     <AgentSurface
       agentId="agt_1"
@@ -208,16 +205,17 @@ it('offers only the Details toggle and creation origin to a reader without actio
         workspace: workspaceFixture(),
         conversation: conversationFromTranscript(AGENT_TRANSCRIPT),
       })}
-      detailsOpen={false}
-      onDetailsOpenChange={vi.fn()}
+
       onNavigate={vi.fn()}
     />,
   );
   await userEvent.setup().click(screen.getByRole('button', { name: 'More Agent actions' }));
-  expect(screen.getAllByRole('menuitem')).toHaveLength(6);
-  for (const item of screen.getAllByRole('menuitem'))
+  const progress = screen.getByRole('menuitem', { name: 'Sandbox operation progress' });
+  expect(progress).not.toHaveAttribute('aria-disabled', 'true');
+  expect(screen.getAllByRole('menuitem')).toHaveLength(7);
+  for (const item of screen.getAllByRole('menuitem').filter((item) => item !== progress))
     expect(item).toHaveAttribute('aria-disabled', 'true');
-  expect(screen.getByRole('button', { name: 'Show Agent details' })).toBeEnabled();
+  expect(screen.getByRole('link', { name: /^Sandbox ·/ })).toBeVisible();
 });
 
 it('omits management actions and parent links for a shared reader with account permissions', async () => {
@@ -241,8 +239,7 @@ it('omits management actions and parent links for a shared reader with account p
           },
         },
       )}
-      detailsOpen={false}
-      onDetailsOpenChange={vi.fn()}
+
       onNavigate={vi.fn()}
       permissions={ALL_ACTIONS}
       onAgentAction={onAgentAction}
@@ -314,8 +311,7 @@ it.each<{
             },
           },
         )}
-        detailsOpen={false}
-        onDetailsOpenChange={vi.fn()}
+
         onNavigate={onNavigate}
         permissions={ALL_ACTIONS}
         actionsBusy={busy}

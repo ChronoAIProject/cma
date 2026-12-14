@@ -198,18 +198,11 @@ impl FencedNativeFixture {
         worker: Arc<SandboxWorker>,
         workers: &ProductionWorkers,
     ) {
-        let due = self.retry_at(id).await.map_or(now, |retry| retry.max(now));
-        if let Ok(wait) = due.duration_since(SystemTime::now()) {
-            tokio::time::sleep(wait).await;
-        }
+        self.wait_for_step(id, now).await;
         let progressed = workers.sweep(worker).await.unwrap() > 0;
         let stored = self.stored(id).await;
         assert!(
-            progressed
-                || self
-                    .retry_at(id)
-                    .await
-                    .is_some_and(|retry| retry > SystemTime::now()),
+            progressed || !self.remaining_retry_delay(id).await.is_zero(),
             "numbered operation did not run on the production workers: {stored:?}"
         );
     }

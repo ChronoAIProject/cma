@@ -13,7 +13,7 @@ import { useIdentityUncertain } from './auth/context';
 import { AgentSidePanel } from './agent/AgentSidePanel';
 import { useAgentPanel } from './agent/useAgentPanel';
 import { useConsoleComputerObservation, prepareComputerReview } from './ConsoleComputer';
-import { affectsCurrentAgent } from './agent/resourceChange';
+import { affectsCurrentAgent, affectsCurrentDetail } from './agent/resourceChange';
 import { useAgentController } from './agent/controller';
 import type { ConsoleProps } from './ConsoleTypes';
 import { ProfileMenu } from './profile/ProfileMenu';
@@ -69,7 +69,7 @@ export function ConsoleContent({
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const selectedAgent = route.kind === 'agent' ? route.agentId : undefined;
   const panels = useAgentPanel(user.id, selectedAgent, surfaceRef);
-  const { panel, setPanel, detailsOpen, setDetailsOpen } = panels;
+  const { panel, setPanel } = panels;
   const positions = useMemo(() => new AgentViewPositions(user.id), [user.id]);
   const viewPosition = useMemo(() => positions.forAgent(selectedAgent), [positions, selectedAgent]);
   const [artifactPublicationScope] = useState(() => new ArtifactPublicationScope());
@@ -105,7 +105,7 @@ export function ConsoleContent({
   const usagePrincipal = useReportOwner(user.id, user.capabilities, authEpoch);
   const navigation = useNavigation(client);
   const refreshNavigation = navigation.refresh;
-  useEffect(refreshNavigation, [hierarchyRevision, refreshNavigation]);
+  useEffect(refreshNavigation, [hierarchyRevision, refreshNavigation, settlements]);
   const refresh = useCallback(() => {
     refreshNavigation();
     setRevision((value) => value + 1);
@@ -140,7 +140,8 @@ export function ConsoleContent({
   const actions = useResourceActions(
     client,
     (target) => {
-      refresh();
+      if (affectsCurrentDetail(target, route)) refresh();
+      else refreshNavigation();
       if (affectsCurrentAgent(target, agent.state)) agent.refreshDetail();
     },
     onCreate,
@@ -150,6 +151,8 @@ export function ConsoleContent({
     permissions,
     settlements,
     { view: routePath(route), environment: route.kind === 'sandbox', agentId: personalAgentId },
+    authEpoch,
+    navigation,
   );
   const environments = useEnvironmentNavigation(
     navigation,
@@ -200,10 +203,15 @@ export function ConsoleContent({
         computerObservation={computerObservation}
         detail={shared}
         onAccessChanged={agentAccess.reload}
+        access={
+          !accessUncertain && agentAccess.state.status === 'ready'
+            ? agentAccess.state.value.access
+            : undefined
+        }
+        publicationScope={artifactPublicationScope}
+        onOpenFiles={client.files ? panels.openFiles : undefined}
         filesOpen={panel === 'browser'}
         onFilesOpenChange={panels.setScreenOpen}
-        detailsOpen={detailsOpen}
-        onDetailsOpenChange={setDetailsOpen}
       />
     ) : selectedAgent !== undefined && pendingAccess ? (
       <AgentAccessPending access={agentAccess} onNavigate={onNavigate} />
@@ -226,8 +234,6 @@ export function ConsoleContent({
         filesOpen={panel === 'browser'}
         onFilesOpenChange={panels.setScreenOpen}
         onOpenFiles={client.files ? panels.openFiles : undefined}
-        detailsOpen={detailsOpen}
-        onDetailsOpenChange={setDetailsOpen}
         onNavigate={onNavigate}
         onPersonalHome={() => {
           setNavigationScope('');
@@ -330,7 +336,7 @@ export function ConsoleContent({
         homeMasthead={route.kind === 'home' || route.kind === 'agent_manager'}
         mainContent={{ id: 'agent-manager-main', path: selectedAgent && routePath(route) }}
         taskLayout
-        workspaceDetails={panel !== 'details'}
+        workspaceDetails
         detailsOpen={showAgentPanel && panel !== undefined}
         detailsExpanded={panels.computerExpanded}
         compactDetailsOverlay
@@ -359,10 +365,8 @@ export function ConsoleContent({
               observation={computerObservation}
               onClose={panels.closePanel}
               {...fileDownload.sidePanel}
-              publicationScope={artifactPublicationScope}
               historyLoading={historyIncomplete}
               controlReady={agent.controlBaselineReady}
-              pending={agent.pending}
               onOpenSandbox={
                 ready === undefined
                   ? undefined
@@ -402,7 +406,7 @@ export function ConsoleContent({
               operations: canOpenOperations(user.capabilities),
             })}
             onHome={() => {
-              setDetailsOpen(false);
+              setPanel(undefined);
               onSidebarNavigate();
               onNavigate({ kind: 'home' });
             }}
@@ -420,6 +424,7 @@ export function ConsoleContent({
                 route={route}
                 viewerId={user.id}
                 navigation={navigation}
+                settledDeletions={settlements?.requests}
                 currentAgent={ready?.detail}
                 currentActivity={ready?.activityStatus}
                 currentTurnId={historyIncomplete ? undefined : ready?.conversation.latestTurnId}
@@ -428,6 +433,7 @@ export function ConsoleContent({
                 busySandboxIds={actions.busySandboxIds}
                 deletingSandboxIds={actions.deletingSandboxIds}
                 onViewDeletion={actions.viewDeletion}
+                onViewAllDeletions={actions.viewAllDeletionReceipts}
                 deletionNotice={actions.environmentNotice}
                 onNavigate={(next) => {
                   if (next.kind !== 'usage') onSidebarNavigate();

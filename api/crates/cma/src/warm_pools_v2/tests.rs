@@ -12,6 +12,7 @@ mod metrics_tests;
 mod reconciler_tests;
 mod release_controller_tests;
 mod scheduler_tests;
+mod selectable_pool_tests;
 mod startup_tests;
 mod terminating_template_tests;
 mod wake_tests;
@@ -33,4 +34,10 @@ fn operator() -> layer2_core::Caller {
         layer2_core::SubjectId("operator".into()),
         layer2_core::Authorization::new([layer2_core::Capability::ConfigurePlatform]),
     )
+}
+
+pub(crate) fn test_pool_configuration(
+    image: &str,
+) -> layer3_adapter::agent_sandbox::NativePoolConfiguration {
+    fakes::configuration(fakes::spec(image, 1_000, 4_096))
 }

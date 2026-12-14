@@ -19,6 +19,7 @@ use crate::store::{
     agent_log_segments::transaction_scope::TransactionScope,
     sandbox_events::{append_with_receipt, reconcile_event_with_snapshot_session},
     sandbox_mongo::{record_bson, signed, DOCUMENT_SCHEMA_VERSION},
+    sandbox_transactions::{atomic_update::receiver_epoch, ApplyError as AdmissionError},
     sandboxes::{read_sandbox, sandbox_replacement_fields},
 };
 
@@ -112,7 +113,7 @@ pub(super) async fn apply_scoped(
         .await?;
     }
     fence_membership(store, &current, session).await?;
-    let mut fields = admission_fields(&row, &next, &lease)?;
+    let mut fields = admission_fields(&row, &parent, &next, &lease)?;
     fields.insert("op_revive_predecessor_operation", Bson::Null);
     let lease_duration_ms = i64::try_from(ActiveOpLease::LEASE_DURATION.as_millis())
         .expect("fixed lease duration fits in i64");
@@ -229,6 +230,7 @@ fn operation_id(sandbox: &Sandbox, revision: u64, key_sha256: &str, fence: u64) 
 
 fn admission_fields(
     row: &Document,
+    current: &Sandbox,
     next: &Sandbox,
     lease: &ActiveOpLease,
 ) -> Result<Document, ApplyError> {
@@ -240,7 +242,14 @@ fn admission_fields(
         Some(Bson::Int64(value)) if *value == i64::from(shard) => {}
         _ => return Err(conflict()),
     }
-    let epoch = crate::store::receiver_incarnation::read_epoch(row).map_err(ApplyError::Domain)?;
+    let epoch = crate::store::receiver_incarnation::read_epoch(row)
+        .map_err(ApplyError::Domain)?
+        .map(|observed| receiver_epoch(row, current, &lease.owner_member, observed))
+        .transpose()
+        .map_err(|error| match error {
+            AdmissionError::Domain(error) => ApplyError::Domain(error),
+            AdmissionError::Driver(error) => ApplyError::Driver(error),
+        })?;
     let binding = next.runtime.as_ref().ok_or_else(conflict)?;
     let generation = binding
         .provision_generation

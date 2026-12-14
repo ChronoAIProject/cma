@@ -174,20 +174,21 @@ async fn local_commit_wakes_before_fallback_and_precedes_stale_live() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn live_racing_durable_head_delivers_durable_first() {
+async fn live_racing_a_newer_record_is_not_held_behind_it() {
     let (mut open, f, _) = prepared(true).await;
-    publish(&open, "live after steering").await;
+    publish(&open, "live before steering").await;
     open.queue_live(false);
     append(
         &f.store,
         AgentLogKind::OwnerMessage {
-            content: "steering first".into(),
+            content: "later steering".into(),
         },
     )
     .await;
     let mut body = response(open).into_body().into_data_stream();
-    assert!(next_wire(&mut body).await.contains("steering first"));
-    assert!(next_wire(&mut body).await.contains("live after steering"));
+    // The fragment's recorded predecessor was delivered; the newer record follows it.
+    assert!(next_wire(&mut body).await.contains("live before steering"));
+    assert!(next_wire(&mut body).await.contains("later steering"));
 }
 
 #[tokio::test(start_paused = true)]
@@ -342,6 +343,9 @@ async fn failed_event_page_reports_the_redacted_read_phase() {
 
 #[path = "stream_wake_race_tests.rs"]
 mod races;
+
+#[path = "stream_wake_pace_tests.rs"]
+mod pace;
 
 #[tokio::test(start_paused = true)]
 async fn buffered_gap_resumes_immediately_after_durable_catchup() {

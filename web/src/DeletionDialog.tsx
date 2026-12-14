@@ -3,7 +3,11 @@ import { usePresenceExiting } from './ui/Presence';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CmaWebClient } from './api/client';
 import { detailReadSource } from './api/detailReads';
-import { deletionWasSettled, type DeletionSettlements } from './useDeletionNoticeReconciliation';
+import {
+  deletionWasSettled,
+  targetId,
+  type DeletionSettlements,
+} from './useDeletionNoticeReconciliation';
 import {
   DeletionBlocked,
   stopDeletionBlock,
@@ -34,7 +38,7 @@ import {
   deletionStatusTitle,
 } from './DeletionStatusPanel';
 import { transitionRefreshDelay } from './sandbox/lifecycle';
-import { readableError } from './vocabulary/errors';
+import { deletionCommandError, deletionDisplayName } from './deletionDisplayName';
 export function DeletionDialog({
   client,
   viewerId,
@@ -58,7 +62,7 @@ export function DeletionDialog({
   readonly onChanged: () => void;
   readonly onAccepted?: (request: DeletionRequest) => void;
   readonly onAbandoned?: (request: DeletionRequest) => void;
-  readonly onRequestChanged?: (request: DeletionRequest | undefined) => void;
+  readonly onRequestChanged?: (request: DeletionRequest | undefined, stopped?: boolean) => void;
   readonly backgroundOnAcceptance?: boolean;
   readonly agentPermissions?: AgentDeletionPermissions;
   readonly enabled?: boolean;
@@ -162,6 +166,8 @@ export function DeletionDialog({
     let reading = false;
     let retirementFailed = false;
     const startedAt = Date.now();
+    const authorized = enabled && client === identity.client && viewerId === identity.viewerId;
+    const observeRetirement = authorized && request.action.kind === 'delete_sandbox';
     const settled = () => completed.current || deletionWasSettled(client, latestRequest.current);
     const poll = () => {
       if (
@@ -181,11 +187,7 @@ export function DeletionDialog({
           if (
             request.stop &&
             !request.accepted &&
-            (identity.client !== client ||
-              identity.viewerId !== viewerId ||
-              !enabled ||
-              !authority?.permissions.stopAgent ||
-              !authority.permissions.deleteAgent)
+            (!authorized || !authority?.permissions.stopAgent || !authority.permissions.deleteAgent)
           )
             throw new DeletionBlocked(
               'Your current access does not allow this Stop and delete request.',
@@ -210,11 +212,11 @@ export function DeletionDialog({
           retirementFailed = next.retirementFailed === true;
           setReadError(undefined);
           if ((next.inProgress || retirementFailed) && !request.accepted && !settled()) {
-            const accepted = { ...request, accepted: true };
-            persist(accepted);
+            persist({ ...request, accepted: true });
             setStarted(true);
             changed.current();
           }
+          if (observeRetirement) requestChanged.current?.(latestRequest.current, retirementFailed);
           if (next.complete) {
             completed.current = true;
             if (request.action.kind === 'delete_sandbox')
@@ -227,21 +229,23 @@ export function DeletionDialog({
         })
         .catch((error: unknown) => {
           if (controller.signal.aborted || settled()) return;
+          const inaccessible = error instanceof ApiError && [401, 403, 404].includes(error.status);
           if (
             error instanceof DeletionBlocked ||
             (error instanceof ApiError && [400, 401, 403, 404, 409, 422].includes(error.status))
           )
-            block(error.message);
-          if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
+            block(deletionCommandError(error));
+          if (inaccessible) {
             events = [];
             agentEvents = [];
             setObservation(undefined);
+            if (observeRetirement) requestChanged.current?.(latestRequest.current, false);
           }
           // A missing resource can mean access loss, not proven deletion.
           setReadError(
             error instanceof DeletionBlocked
               ? undefined
-              : error instanceof ApiError && [401, 403, 404].includes(error.status)
+              : inaccessible
                 ? 'Deletion could not be verified. The resource is no longer accessible with this account.'
                 : 'Deletion status could not be refreshed. Reconnecting; completion is not yet confirmed.',
           );
@@ -372,17 +376,13 @@ export function DeletionDialog({
       } catch (error: unknown) {
         if (!current() || blocked()) return;
         autoDelete.current = false;
-        setCommandError(
-          error instanceof Error && error.name !== 'AbortError'
-            ? error.message
-            : readableError(error, 'The request could not be confirmed. Check its current status.'),
-        );
+        setCommandError(deletionCommandError(error));
         if (
           submitted.stop &&
           (error instanceof DeletionBlocked ||
             (error instanceof ApiError && [400, 401, 403, 404, 409, 422].includes(error.status)))
         )
-          block(error.message);
+          block(deletionCommandError(error));
         if (
           !submitted.stop &&
           error instanceof ApiError &&
@@ -467,7 +467,7 @@ export function DeletionDialog({
     <Modal
       open
       title={deletionStatusTitle(target, complete, observation)}
-      description={observation?.name ?? target}
+      description={deletionDisplayName(observation?.name, targetId(request.action), target)}
       dismissible={!sending}
       recoverFocusOnContentChange
       getReturnFocus={getReturnFocus}

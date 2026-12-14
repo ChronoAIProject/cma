@@ -10,11 +10,9 @@ import { Badge, toneDot } from '../ui/Badge';
 import type { TaskAcceptance } from '@cma/client';
 import { acceptanceForTurn, taskAcceptanceStatus } from './taskAcceptance';
 import { Menu, type MenuEntry } from '../ui/Menu';
-import type { Crumb } from '../ui/PageHeader';
 import { elapsedTime } from './workspaceTime';
 import {
   IconBranchOutline16,
-  IconChevronDownOutline14,
   IconCodeBracketsOutline16,
   IconEllipsisOutline16,
   IconPanelLeftOutline16,
@@ -31,6 +29,9 @@ export function AgentHeader({
   title,
   status,
   parentSandbox,
+  environmentHref,
+  onOpenEnvironment,
+  onOpenProgress,
   readOnly = false,
   activityStatus,
   activeRunStartedAt,
@@ -39,9 +40,7 @@ export function AgentHeader({
   turnId,
   taskAcceptance,
   headingRef,
-  detailsOpen,
-  detailsUnavailable = false,
-  onDetailsOpenChange,
+  accessUncertain = false,
   menu = [],
   onMenuSelect,
   onActionsOpenChange,
@@ -58,19 +57,19 @@ export function AgentHeader({
   readonly title: string;
   readonly status: AgentStatus;
   readonly parentSandbox?: SandboxStatusObservation;
+  readonly environmentHref?: string;
+  readonly onOpenEnvironment?: () => void;
+  readonly onOpenProgress?: () => void;
   readonly readOnly?: boolean;
   readonly activityStatus?: ActivityStatus;
   readonly turnId?: string;
   readonly taskAcceptance?: TaskAcceptance;
   readonly activeRunStartedAt?: string;
   readonly repository?: string;
-  readonly breadcrumb?: readonly Crumb[];
   readonly branch?: string;
   readonly headingRef?: Ref<HTMLHeadingElement>;
   readonly viewerId?: string;
-  readonly detailsOpen: boolean;
-  readonly detailsUnavailable?: boolean;
-  readonly onDetailsOpenChange: (open: boolean) => void;
+  readonly accessUncertain?: boolean;
   readonly menu?: readonly MenuEntry[];
   readonly onMenuSelect?: (id: string) => void;
   readonly onActionsOpenChange?: (open: boolean) => void;
@@ -86,7 +85,7 @@ export function AgentHeader({
 }) {
   const acceptance = status === 'ready' ? acceptanceForTurn(taskAcceptance, turnId) : undefined;
   const visual = agentVisual({
-    status: detailsUnavailable ? undefined : status,
+    status: accessUncertain ? undefined : status,
     sandbox: parentSandbox,
     task:
       taskAcceptanceStatus(acceptance) ??
@@ -103,7 +102,8 @@ export function AgentHeader({
           ? 'error'
           : 'neutral';
   const sandbox =
-    parentSandbox && !detailsUnavailable ? sandboxStatusPresentation(parentSandbox) : undefined;
+    parentSandbox && !accessUncertain ? sandboxStatusPresentation(parentSandbox) : undefined;
+  const SandboxPill = environmentHref ? 'a' : 'span';
   const startedAt = tone === 'active' ? Date.parse(activeRunStartedAt ?? '') : NaN;
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -149,6 +149,9 @@ export function AgentHeader({
       : []),
     ...(resume ? [resume] : []),
     ...(runtimeUpdate ? [runtimeUpdate] : []),
+    ...(onOpenProgress
+      ? [{ id: 'environment-progress', label: 'Sandbox operation progress' }]
+      : []),
     {
       id: 'deletion-status',
       label: 'View deletion status',
@@ -178,17 +181,9 @@ export function AgentHeader({
         ) : null}
         <AgentMascot visual={visual} size={32} decorative />
         <h1 ref={headingRef} tabIndex={-1} className="agent-toolbar__heading" aria-label={title}>
-          <button
-            type="button"
-            className="agent-toolbar__title"
-            title={title}
-            aria-label={detailsOpen ? 'Hide Agent details' : 'Show Agent details'}
-            disabled={detailsUnavailable}
-            onClick={() => onDetailsOpenChange(!detailsOpen)}
-          >
-            <span>{title}</span>
-            <IconChevronDownOutline14 />
-          </button>
+          <span className="agent-toolbar__title" title={title}>
+            {title}
+          </span>
           {repository ? (
             <small
               className="agent-toolbar__repository"
@@ -213,15 +208,31 @@ export function AgentHeader({
             </time>
           ) : null}
         </span>
-        {sandbox ? (
-          <span
+        {sandbox && parentSandbox ? (
+          <SandboxPill
+            href={environmentHref}
+            onClick={
+              onOpenEnvironment &&
+              ((event: React.MouseEvent) => {
+                if (
+                  event.button !== 0 ||
+                  event.metaKey ||
+                  event.ctrlKey ||
+                  event.shiftKey ||
+                  event.altKey
+                )
+                  return;
+                event.preventDefault();
+                onOpenEnvironment();
+              })
+            }
             className="agent-toolbar__pill"
             data-sandbox-status={sandbox.status}
             data-tone={sandbox.tone === 'active' ? 'neutral' : sandbox.tone}
           >
             {toneDot(sandbox.tone === 'active' ? 'neutral' : sandbox.tone)}
             Sandbox · {sandbox.label}
-          </span>
+          </SandboxPill>
         ) : null}
         {readOnly ? <Badge tone="neutral">Read only</Badge> : null}
       </div>
@@ -292,6 +303,7 @@ export function AgentHeader({
             setOpen(false);
             if (id === 'deletion-status') onViewDeletionStatus?.();
             else if (id === 'view_environment') onReviewEnvironment?.();
+            else if (id === 'environment-progress') onOpenProgress?.();
             else if (
               id === 'stop_agent' ||
               id === 'delete_agent' ||

@@ -1,7 +1,7 @@
 import { useState, type ComponentProps } from 'react';
 import type { AgentDetail } from '../api/types';
 import { useCmaClient } from '../api/context';
-import { AgentShareLinksDialog } from '../resources/AgentShareLinks';
+import { AgentShareLinksDialog } from '../resources/AgentShareLinksDialog';
 import { Modal } from '../ui/Modal';
 import { SkillsSettings } from './SkillsSettings';
 import { AgentHeader } from './AgentHeader';
@@ -10,7 +10,7 @@ import { usePromptAvailability } from '../data/agentAuxiliary/promptAvailability
 import { hasRetainedPromptIntent } from '../state/retainedPrompt';
 import { statusLabel } from '../vocabulary/status';
 
-/** Owner-only tools reuse the same public authorization as their Details controls. */
+/** Owner-only tools reuse the same public authorization for the conversation. */
 export function OwnerAgentHeader({
   detail,
   readOnly,
@@ -33,7 +33,7 @@ export function OwnerAgentHeader({
   const source = detail.workspace.source;
   const repository =
     !readOnly &&
-    !header.detailsUnavailable &&
+    !header.accessUncertain &&
     source &&
     source.type !== 'empty' &&
     URL.canParse(source.url)
@@ -73,7 +73,7 @@ export function OwnerAgentHeader({
         parentSandbox={readOnly ? undefined : sandbox}
         repository={repository}
         branch={repository ? detail.worktree.branch : undefined}
-        readOnly={readOnly && !header.detailsUnavailable}
+        readOnly={readOnly && !header.accessUncertain}
         onActionsOpenChange={setMenuOpen}
         onShare={readOnly || !client.resourceViews ? undefined : () => setDialog('share')}
         menu={[
@@ -163,7 +163,7 @@ export function OwnerAgentHeader({
           </Modal>
         </>
       )}
-      {client.resourceViews && (!readOnly || header.detailsUnavailable) ? (
+      {client.resourceViews && (!readOnly || header.accessUncertain) ? (
         <AgentShareLinksDialog
           client={client.resourceViews}
           ownerId={header.viewerId}

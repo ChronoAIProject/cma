@@ -40,6 +40,25 @@ export class LocalStartup {
   private createdWorkspace?: WorkspaceDetail;
   private readBodies?: WeakMap<Request, string>;
 
+  async addSiblingDirectory(page: Page) {
+    const sibling = {
+      ...this.workspace,
+      id: 'wks_sibling',
+      name: 'Sibling',
+      path: '/home/cma/sibling',
+      agents: [],
+      agent_count: 0,
+      worktrees: [],
+    };
+    this.sandbox = {
+      ...this.sandbox,
+      workspaces: [...this.sandbox.workspaces, sibling],
+    };
+    await page.route(`**/api/v1/workspaces/${sibling.id}`, (route) =>
+      route.fulfill({ json: sibling }),
+    );
+  }
+
   async waitForReadBody(page: Page, url: URL): Promise<unknown> {
     const bodies = (this.readBodies ??= new WeakMap());
     const response = await page.waitForResponse((response) => {
@@ -199,6 +218,9 @@ export class LocalStartup {
       switch (url.pathname.replace(agent.id, 'agt_contract')) {
         case '/api/v1/build-info':
           return reply({ version: '0.1.0', source_sha: 'b'.repeat(40) });
+        case '/api/v1/admin/settings/runtime-switches':
+        case '/api/v1/admin/effective-config':
+          return reply({ code: 'not_found' }, 404);
         case '/api/v1/documents/quota':
           return reply(recorded('document-quota.json', 'document-quota-ready'));
         case '/api/v1/agents/agt_contract/preferences':

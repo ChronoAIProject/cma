@@ -161,15 +161,24 @@ export async function loadV2Agent(
       if (head === undefined) return undefined;
       const conversation = conversationFromHead(head);
       observedHead = conversation;
-      // A head publication would queue behind this metadata publication anyway.
-      // If the complete fixed prefix has arrived meanwhile, the final fresh
-      // check can publish it directly. A pending/partial/older prefix still
-      // needs its independent head so live controls never wait for history.
+      // A matching one-page prefix can go straight to final publication only
+      // once its transcript and usage are ready as well.
       await hierarchyPublished;
+      const transcript = reads.completedTranscript();
+      const waitingAtHead =
+        completedFirstPage?.through_cursor === head.through_cursor &&
+        (transcript === undefined ||
+          (!usageComplete && transcript.throughSeq <= conversation.cursor)) &&
+        (!completedFirstPage.externalApprovalProjection ||
+          sameApprovalProjection(
+            conversation.externalApprovalProjection,
+            completedFirstPage.externalApprovalProjection,
+          ));
       if (
         completedFirstPage === undefined ||
         completedFirstPage.next_page_cursor !== null ||
-        conversation.cursor > Number(completedFirstPage.through_cursor.split('.').at(-1))
+        conversation.cursor > Number(completedFirstPage.through_cursor.split('.').at(-1)) ||
+        waitingAtHead
       )
         await publish((metadata) => {
           onInputReady({ ...metadata, v2, v2Items: [], conversation, historyLoading: true });

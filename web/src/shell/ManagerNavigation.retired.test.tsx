@@ -119,7 +119,8 @@ it('keeps one cleanup footer outside the scrolling tree, including UNKNOWN witho
   ).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Environments' }));
   expect(screen.getAllByText('2 deletions need checking')).toHaveLength(1);
-  expect(screen.getByText('sbx_unknown')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'View status for Environment' })).toBeVisible();
+  expect(screen.queryByText('sbx_unknown')).not.toBeInTheDocument();
 });
 
 it('repeated personal Environment entry preserves the original Tasks route, scope and scroll', async () => {

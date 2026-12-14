@@ -57,7 +57,7 @@ const taskVisuals: Partial<Record<TaskStatus, AgentVisual>> = {
   completed: turnEnded,
   working: lifecycle.working,
   waiting_approval: lifecycle.waiting_approval,
-  interrupted: visual('rest', taskWords.interrupted),
+  interrupted: lifecycle.ready,
   failed: visual('failed', 'This turn failed', true),
   unknown,
 };

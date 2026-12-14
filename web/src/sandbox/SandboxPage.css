@@ -65,32 +65,27 @@
   padding-top: 24px;
   border-top: 1px solid var(--dsw-alias-border-l2);
 }
-.sandbox-page dl,
-.sandbox-advanced dl {
+.sandbox-page dl {
   display: grid;
   gap: 12px;
   margin: 0;
 }
-.sandbox-page dl > div,
-.sandbox-advanced dl > div {
+.sandbox-page dl > div {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
   gap: 16px;
 }
-.sandbox-page dt,
-.sandbox-advanced dt {
+.sandbox-page dt {
   color: var(--dsw-alias-label-secondary);
 }
-.sandbox-page dd,
-.sandbox-advanced dd {
+.sandbox-page dd {
   margin: 0;
   overflow-wrap: anywhere;
 }
 .sandbox-page__workspace {
   padding: 16px 0;
 }
-.sandbox-page__workspace ul,
-.sandbox-page__events {
+.sandbox-page__workspace ul {
   padding: 0;
   list-style: none;
 }
@@ -184,11 +179,6 @@
   align-items: center;
   gap: 8px;
 }
-.sandbox-table__quiet {
-  color: var(--dsw-alias-label-secondary);
-  font-size: 0.8125rem;
-  line-height: 1.25rem;
-}
 .sandbox-page__references {
   display: flex;
   flex-wrap: wrap;
@@ -197,36 +187,9 @@
   margin: 0;
   list-style: none;
 }
-.sandbox-advanced {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.sandbox-advanced h3 {
-  font: var(--dsw-font-base-16);
-}
-.sandbox-advanced code {
-  overflow-wrap: anywhere;
-}
-.sandbox-advanced a {
-  color: var(--dsw-alias-brand-primary);
-}
-.sandbox-page__events li {
-  display: flex;
-  gap: 16px;
-  justify-content: space-between;
-  padding: 8px 0;
-  overflow-wrap: anywhere;
-}
-.sandbox-page__events time {
-  color: var(--dsw-alias-label-secondary);
-}
 @media (max-width: 30rem) {
   .sandbox-page {
     padding: 16px;
-  }
-  .sandbox-page__events li {
-    flex-direction: column;
-    gap: 8px;
   }
 }
 
@@ -271,4 +234,20 @@
 
 .sandbox-runtime-facts__copy > button {
   min-height: 44px;
+}
+
+.sandbox-overview__tasks > li,
+.sandbox-overview__summary {
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+}
+.sandbox-overview__tasks > li,
+.sandbox-overview__summary > div {
+  padding: var(--space-3) var(--space-4);
+}
+.sandbox-overview__summary > div + div {
+  border-top: 1px solid var(--dsw-alias-border-l2);
+}
+.sandbox-overview__summary .sandbox-page__toolbar {
+  margin: 0;
 }

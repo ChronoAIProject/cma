@@ -13,9 +13,11 @@ import {
 import { RetiredAgentRow } from './PersonalAgentTree';
 import { Tree as NavigationTree } from '../ui/Tree';
 import { DeletionProgressList } from './DeletionProgressList';
+import deletionStyles from '../DeletionProgress.module.css';
 import { runtimeAttention, type RuntimeAttention } from './runtimeAttention';
 import { SkeletonRows } from '../ui/Skeleton';
 import type { AgentDetail, SandboxSummary } from '../api/types';
+import type { DeletionRequest } from '../deletion';
 import type { AppRoute } from '../routing/routes';
 import type { ResourceViewsClient } from '../resources/client';
 import {
@@ -103,8 +105,10 @@ function ViewerNavigation({
   pending,
   busySandboxIds,
   deletingSandboxIds,
+  settledDeletions,
   onScope,
   onViewDeletion,
+  onViewAllDeletions,
   deletionNotice,
   onNavigate,
   onRestoreTaskRoute = onNavigate,
@@ -133,8 +137,10 @@ function ViewerNavigation({
   readonly pending: boolean;
   readonly busySandboxIds: ReadonlySet<string>;
   readonly deletingSandboxIds: ReadonlySet<string>;
+  readonly settledDeletions?: readonly DeletionRequest[];
   readonly onScope: (scope: string) => void;
   readonly onViewDeletion: (id: string) => void;
+  readonly onViewAllDeletions?: () => void;
   readonly deletionNotice?: ReactNode;
   readonly onNavigate: (route: AppRoute) => void;
   readonly onRestoreTaskRoute?: (route: AppRoute) => void;
@@ -274,6 +280,12 @@ function ViewerNavigation({
       if (!deletions.has(id)) deletions.set(id, { id, name: 'Environment', unknown: true });
     if (navigation.status === 'ready')
       for (const { sandbox } of navigation.items) {
+        if (
+          settledDeletions?.some(
+            ({ action }) => action.kind === 'delete_sandbox' && action.sandboxId === sandbox.id,
+          )
+        )
+          continue;
         if (sandbox.status === 'retiring' || deletions.has(sandbox.id))
           deletions.set(sandbox.id, {
             ...deletions.get(sandbox.id),
@@ -454,6 +466,17 @@ function ViewerNavigation({
           ) : null}
         </TreeCreationScope>
       </div>
+      {onViewAllDeletions && !sidebar?.collapsed ? (
+        <Button
+          variant="ghost"
+          size="sm"
+          placement={deletionStyles.control}
+          data-deletion-recovery
+          onClick={onViewAllDeletions}
+        >
+          View deletion receipts
+        </Button>
+      ) : null}
       <DeletionProgressList
         footer
         sandboxes={[...deletions.values()]}

@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
 import { LocalUsageMetrics } from './usage-metrics.fixture';
-import { testBudget } from '../src/operator/spendTestFixtures';
+import { testBudget } from '../src/test/spendTestFixtures';
 import { ownerAmounts } from '../src/operator/spendBudget';
 import type { PlatformSettings } from '@cma/client';
 
@@ -155,7 +155,7 @@ async function fixture(
 }
 
 async function openSettingsEditors(page: Page) {
-  await page.goto('/operations?tab=settings');
+  await page.goto('/operations?tab=settings&section=service-configuration');
   await expect(page.getByRole('navigation', { name: 'Settings overview' })).toBeVisible();
   const collapsed = page.getByRole('button', { name: /^(Edit |View fields for )/ });
   const count = await collapsed.count();
@@ -172,7 +172,7 @@ test('LOCAL Platform period cap validates on input and blur without a settings w
     value: true,
     budget: { enabled: false, owners: [] },
   });
-  await page.goto('/operations?tab=settings');
+  await page.goto('/operations?tab=settings&section=service-configuration');
   await page.getByRole('button', { name: 'Edit Platform period' }).click();
   await page.getByRole('button', { name: 'Configure platform period' }).click();
   const cap = page.getByRole('textbox', { name: 'Platform period cap (accounting units)' });

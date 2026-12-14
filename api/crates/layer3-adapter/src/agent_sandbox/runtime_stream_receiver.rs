@@ -45,7 +45,14 @@ impl AgentSandboxClient {
             .pools
             .member_successor_pod(name, uid, &predecessor.pod_uid)
             .await?;
-        if !model::owned_pod(&pod, &self.config, name, uid) {
+        if !model::owned_pod(&pod, &self.config, name, uid)
+            || (predecessor.pod_name != name
+                && self
+                    .pools
+                    .pod_absence_version(&predecessor.pod_name, uid, Some(&predecessor.pod_uid))
+                    .await?
+                    .is_none())
+        {
             return Err(unresolved());
         }
         let binding = model::runtime_pod_binding(&member, &pod)?;
@@ -67,8 +74,9 @@ impl AgentSandboxClient {
         if name != expected.sandbox_name
             || uid != expected.sandbox_uid
             || expected.pod_uid.is_empty()
-            || generation == 0
-            || expected.runtime_generation != Some(generation)
+            || expected
+                .runtime_generation
+                .is_none_or(|captured| captured == 0 || captured > generation)
         {
             return Err(rejected("Pause binding differs from the captured receiver"));
         }

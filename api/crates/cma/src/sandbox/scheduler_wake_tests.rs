@@ -145,10 +145,12 @@ async fn retry_wake_rearms_earlier_deadline_preserves_later_and_respects_capacit
     settle().await;
     assert_eq!(probe.calls.load(Ordering::SeqCst), 3);
 
-    // Fill the remaining slot and verify a due retry waits until capacity frees.
-    retry_wake.schedule(Instant::now() + Duration::from_millis(100));
-    tokio::time::advance(Duration::from_millis(100)).await;
-    settle().await;
+    // Fill every remaining slot before checking that a due retry waits for capacity.
+    for _ in 3..SANDBOX_CONCURRENT_SWEEPS {
+        retry_wake.schedule(Instant::now() + Duration::from_millis(100));
+        tokio::time::advance(Duration::from_millis(100)).await;
+        settle().await;
+    }
     assert_eq!(
         probe.active.load(Ordering::SeqCst),
         SANDBOX_CONCURRENT_SWEEPS

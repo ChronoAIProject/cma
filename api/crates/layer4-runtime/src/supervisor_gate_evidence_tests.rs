@@ -853,7 +853,7 @@ async fn purge_agent_slot_and_replay_succeed_for_conflict_cleaned_loser_without_
     win_binding
         .worktree_identity
         .unwrap()
-        .require(&published)
+        .require(&supervisor.config.home, &published)
         .unwrap();
     assert_eq!(std::fs::read(&winner_sentinel).unwrap(), b"winner-live");
     assert!(win_reg.is_dir());
@@ -1208,7 +1208,7 @@ async fn later_pre_binding_open_refusal_keeps_conflict_cleanup_evidence_valid_fo
     win_binding
         .worktree_identity
         .unwrap()
-        .require(&published)
+        .require(&supervisor.config.home, &published)
         .unwrap();
     assert_eq!(std::fs::read(&winner_sentinel).unwrap(), b"winner-live");
     assert!(win_reg.is_dir());

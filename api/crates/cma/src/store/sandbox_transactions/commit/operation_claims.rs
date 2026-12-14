@@ -16,6 +16,7 @@ use super::super::sandbox_save::operation_phase::{
 };
 
 mod takeover_guards;
+pub(crate) use takeover_guards::LostIssuance;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ClaimPolicy {
@@ -213,23 +214,32 @@ impl MongoSandboxPhases<'_> {
         Ok(updated.matched_count == 1)
     }
 
-    /// After takeover of `ClaimPreparedSandbox`, atomically enter `FencingRollback`
-    /// if the predecessor left `sandbox_credential_issuance` in `Unknown` with no
-    /// accepted credential material (an unresolved mint secret can never be
-    /// recovered; if acceptance won the race, leave Executing intact to replay it).
-    pub(crate) async fn mark_lost_prepared_issuance_rollback(
+    /// Atomically enter `FencingRollback` when this Create's one credential
+    /// dispatch is reserved in `sandbox_credential_issuance` as `Unknown` with no
+    /// accepted credential material: an unresolved mint secret can never be
+    /// recovered and the request is never sent twice. If acceptance won the
+    /// race, Executing stays intact so the next attempt replays it.
+    pub(crate) async fn mark_lost_create_issuance_rollback(
         &self,
         ctx: &OperationContext,
+        lost: LostIssuance,
     ) -> Result<Confirmed<RollbackCause>, SandboxStoreError> {
-        if ctx.lease.op_kind != MajorOpKind::ClaimPreparedSandbox
-            || ctx.lease.phase != OpExecPhase::Executing
-            || ctx.lease.op_fence <= ctx.lease.originating_fence()
-        {
+        let admitted = match lost {
+            LostIssuance::Predecessor => {
+                ctx.lease.op_kind == MajorOpKind::ClaimPreparedSandbox
+                    && ctx.lease.op_fence > ctx.lease.originating_fence()
+            }
+            LostIssuance::Settled => matches!(
+                ctx.lease.op_kind,
+                MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox
+            ),
+        };
+        if !admitted || ctx.lease.phase != OpExecPhase::Executing {
             return Ok(Confirmed::Superseded);
         }
         match self
             .run_phase_write(ctx, TransactionPhase::Rollback, |phases, ctx, session| {
-                Box::pin(phases.apply_lost_prepared_issuance_rollback(ctx, session))
+                Box::pin(phases.apply_lost_create_issuance_rollback(ctx, session, lost))
             })
             .await?
         {

@@ -82,7 +82,9 @@ impl Supervisor {
                 .home_adoption
                 .as_ref()
                 .ok_or_else(invalid_slot_record)?;
-            adoption.replacement.require(&home_stage.staging)?;
+            adoption
+                .replacement
+                .require(&self.config.home, &home_stage.staging)?;
             if *wt_failed_rx.borrow() {
                 return Err(RuntimeError::unavailable(
                     "worktree_prepare_failed",

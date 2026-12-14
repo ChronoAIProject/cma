@@ -277,7 +277,12 @@ describe('navigation option button disambiguation', () => {
       index === 1 ? { ...entry, sandbox: { ...entry.sandbox, name: 'Gamma Sandbox' } } : entry,
     );
 
-    renderTree({ view: 'sandbox', items: duplicatedSandboxItems, onAction });
+    renderTree({
+      view: 'sandbox',
+      items: duplicatedSandboxItems,
+      onAction,
+      groupDirectories: true,
+    });
 
     const optionButtons = screen.getAllByRole('button', { name: /^Options for / });
     const names = optionButtons.map((button) => button.getAttribute('aria-label'));
@@ -291,10 +296,10 @@ describe('navigation option button disambiguation', () => {
     expect(names).not.toContain('Options for /workspaces/shared-app');
 
     const firstStopped = screen.getByRole('button', {
-      name: 'Options for New Agent, Stopped, Gamma Sandbox, ID 839208',
+      name: 'Options for New Agent, Stopped, unique-repo, Gamma Sandbox',
     });
     const secondStopped = screen.getByRole('button', {
-      name: 'Options for New Agent, Stopped, Gamma Sandbox, ID 6d7e8f',
+      name: 'Options for New Agent, Stopped, unique-repo, Gamma Sandbox, item 2',
     });
     expect(firstStopped).toHaveAttribute('title', 'Options for New Agent');
     expect(secondStopped).toHaveAttribute('title', 'Options for New Agent');
@@ -302,7 +307,7 @@ describe('navigation option button disambiguation', () => {
     await user.click(firstStopped);
     expect(
       screen.getByRole('menu', {
-        name: 'Actions for New Agent, Stopped, Gamma Sandbox, ID 839208',
+        name: 'Actions for New Agent, Stopped, unique-repo, Gamma Sandbox',
       }),
     ).toBeVisible();
     await user.keyboard('{Escape}');

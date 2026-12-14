@@ -286,13 +286,13 @@ fn retire_stage(
     let mut saved = match (saved, staged) {
         (Some(saved), None) => saved,
         (Some(saved), Some(staged))
-            if !saved.isolated && DirectoryIdentity::from_file(staged)? == saved.identity =>
+            if !saved.isolated && saved.identity.matches(&config.home, staged)? =>
         {
             saved
         }
         (None, Some(staged)) => {
             let saved = StageIsolation {
-                identity: DirectoryIdentity::from_file(staged)?,
+                identity: DirectoryIdentity::on_volume(&config.home, staged)?,
                 name: vacant_isolation_name(&parent, &prefix)?,
                 original_digest: original_digest.to_owned(),
                 reclaim: false,
@@ -326,7 +326,14 @@ fn retire_stage(
             saved.name = vacant_isolation_name(&parent, &prefix)?;
             save_isolation_record(isolation, &saved)?;
         }
-        if !isolate(&parent, request, &parent, &saved.name, saved.identity)? {
+        if !isolate(
+            &config.home,
+            &parent,
+            request,
+            &parent,
+            &saved.name,
+            saved.identity,
+        )? {
             return Err(recovery_conflict());
         }
     }
@@ -338,7 +345,7 @@ fn retire_stage(
         return Err(recovery_conflict());
     }
     if let Some(isolated) = isolated {
-        if DirectoryIdentity::from_file(&isolated)? != saved.identity {
+        if !saved.identity.matches(&config.home, &isolated)? {
             return Err(recovery_conflict());
         }
         if !saved.isolated {

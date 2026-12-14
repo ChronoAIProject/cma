@@ -70,7 +70,7 @@ it('reports confirmed memory exhaustion and changes only with recorded recovery 
       }}
     />,
   );
-  expect(screen.getByText('Rolling back the operation')).toBeInTheDocument();
+  expect(screen.getByText('Recovering environment')).toBeInTheDocument();
   expect(screen.queryByText('Operation in progress')).not.toBeInTheDocument();
 });
 

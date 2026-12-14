@@ -2,14 +2,16 @@ import type { V2CommandStatus } from '@cma/client';
 
 export const queuedOutcomeText = {
   unknown: 'Message status could not be confirmed. Refresh status.',
-  waiting: 'Message is waiting to start. Its queue details are being refreshed.',
-  starting: 'Message is being prepared. Execution is not yet confirmed.',
+  waiting: undefined,
+  starting: undefined,
   review: 'Needs review',
-  running: 'Message has started. Conversation history is being refreshed.',
-  completed: 'Message completed. Conversation history is being refreshed.',
+  running: undefined,
+  completed: undefined,
   expired: 'Expired before starting',
-  cancelled: 'Message was cancelled.',
-  failed: 'Message failed. Review the conversation before submitting it again.',
+  cancelled: undefined,
+  delivered: undefined,
+  unsent: 'This message could not be sent.',
+  failed: 'Check the chat before sending this message again.',
   uncertain:
     'Message execution could not be confirmed. Review the conversation before trying again.',
   access:
@@ -44,6 +46,9 @@ export function commandOutcome(
       return { kind: 'access', terminal };
     if (status.failure === 'credential_setup_required' || status.failure === 'connections_required')
       return { kind: 'setup', terminal };
+    // The transcript owns the result of a run that already left the queue.
+    if (status.delivery === 'execution_observed') return { kind: 'delivered', terminal };
+    if (status.delivery === 'pre_write_failed') return { kind: 'unsent', terminal };
     return { kind: 'failed', terminal };
   }
   if (status.status === 'cancelled' || status.status === 'completed')

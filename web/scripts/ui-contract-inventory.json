@@ -31,7 +31,7 @@
     {
       "id": "focus-fields-5026",
       "issue": 5026,
-      "source": "src/services/channelForm/Fields.tsx",
+      "source": "src/services/studio/FieldControls.tsx",
       "primitive": "useFocusRecovery",
       "status": "migrated",
       "checks": ["focus"],

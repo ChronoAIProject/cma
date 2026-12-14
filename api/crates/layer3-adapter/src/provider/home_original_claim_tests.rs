@@ -135,3 +135,95 @@ async fn original_home_foreign_uid_absent_before_ack_and_lost_delete_ack_remain_
         fixture.finish().await;
     }
 }
+
+#[tokio::test]
+async fn ordinary_dispatched_home_recovery_preserves_the_disk_without_minting_post_evidence() {
+    let operation = "create-home";
+    let mut disk = claim("11", "original-claim-uid");
+    disk.metadata.labels.as_mut().unwrap().insert(
+        DISPATCH_LABEL.into(),
+        crate::provider::dispatch_marker(operation).unwrap(),
+    );
+    for (replies, acknowledged) in [
+        (vec![template(), status(404), row(disk.clone())], true),
+        (vec![template(), row(disk.clone())], false),
+        (vec![template(), status(404), status(409), row(disk)], false),
+    ] {
+        let count = replies.len();
+        let fixture = serve(replies).await;
+        let (receipt, evidence) = fixture
+            .store
+            .plan_dispatch(&request(), operation)
+            .await
+            .unwrap()
+            .finish()
+            .await
+            .unwrap();
+        assert_eq!(receipt.storage_generation, "original-claim-uid");
+        assert_eq!(evidence.is_some(), acknowledged);
+        if let Some(evidence) = evidence {
+            evidence.validate().unwrap();
+            assert_eq!(evidence.home().receipt, receipt);
+            assert_eq!(evidence.operation_id(), operation);
+        }
+        assert_eq!(fixture.finish().await.len(), count);
+    }
+}
+
+#[tokio::test]
+async fn applied_home_post_with_unavailable_response_recovers_by_get() {
+    let fixture = serve(vec![
+        template(),
+        status(404),
+        status(503),
+        row(claim("1", "original")),
+    ])
+    .await;
+    let request = request();
+    let (receipt, ack) = fixture
+        .store
+        .plan_dispatch(&request, "create-home")
+        .await
+        .unwrap()
+        .finish()
+        .await
+        .unwrap();
+    assert_eq!(receipt.storage_generation, "original");
+    assert!(
+        ack.is_none(),
+        "a recovered disk has no creation acknowledgement"
+    );
+    let calls = fixture.finish().await;
+    assert_eq!(
+        calls
+            .iter()
+            .map(|line| line.split_ascii_whitespace().next().unwrap())
+            .collect::<Vec<_>>(),
+        ["GET", "GET", "POST", "GET"]
+    );
+}
+
+#[tokio::test]
+async fn replay_reads_only_the_scoped_pvc_including_on_absence_and_errors() {
+    for (response, uid) in [
+        (status(404), None),
+        (status(500), None),
+        (row(claim("11", "original")), Some("original")),
+    ] {
+        let fixture = serve(vec![template(), response]).await;
+        let request = request();
+        let receipt = fixture
+            .store
+            .plan_dispatch(&request, "create-home")
+            .await
+            .and_then(HomePreparation::observed);
+        match uid {
+            Some(uid) => assert_eq!(receipt.unwrap().storage_generation, uid),
+            None => assert!(receipt.is_err()),
+        }
+        let calls = fixture.finish().await;
+        assert_eq!(calls.len(), 2);
+        assert!(calls.iter().all(|c| c.starts_with("GET ")));
+        assert!(calls[1].starts_with("GET /api/v1/namespaces/cma-test/persistentvolumeclaims/"));
+    }
+}

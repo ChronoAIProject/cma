@@ -36,7 +36,7 @@ it.each([
   ['not_started', 'ready', 'Ready to start', false],
   ['completed', 'ready', 'Turn ended', false],
   ['failed', 'failed', 'This turn failed', true],
-  ['interrupted', 'rest', 'Response interrupted', false],
+  ['interrupted', 'ready', 'Ready', false],
 ] satisfies [TaskStatus, AgentVisualAction, string, boolean][])(
   'presents %s independently of the Ready resource lifecycle',
   (task, action, label, canAnimate) => {
@@ -118,11 +118,11 @@ it('uses the current observations when a newer turn follows an earlier accepted 
 });
 
 it.each([
-  ['provisioning', 'preparing', 'Provisioning', true],
+  ['provisioning', 'preparing', 'Starting', true],
   ['pausing', 'rest', 'Pausing', false],
   ['paused', 'rest', 'Paused', false],
   ['reviving', 'preparing', 'Resuming', true],
-  ['rotating', 'preparing', 'Updating runtime', true],
+  ['rotating', 'preparing', 'Updating environment', true],
   ['retiring', 'rest', 'Deleting', false],
   ['retired', 'rest', 'Deleted', false],
   ['failed', 'failed', 'Needs attention', false],
@@ -173,11 +173,7 @@ function parentVisual(sandbox: SandboxSummary) {
 // task presentation; a Paused parked parent governs its child and reports itself.
 it.each([
   ['active', { action: 'question', label: 'Needs attention', canAnimate: false }, 'question'],
-  [
-    'paused',
-    { action: 'failed', label: 'Runtime update needs attention', canAnimate: false },
-    'failed',
-  ],
+  ['paused', { action: 'failed', label: 'Update needs attention', canAnimate: false }, 'failed'],
 ] as const)(
   'shows a working Agent under a settled %s parked update as static attention',
   (status, expected, action) => {
@@ -208,7 +204,7 @@ it.each([
 it('preserves the distinction between a stopped turn and a stopped Agent', () => {
   const row = { ...workspaceFixture().agents[0]!, taskStatus: 'stopped' as const };
   const task = observedTaskStatus(row, undefined);
-  expect(agentVisual({ status: row.status, task }).label).toBe('Response interrupted');
+  expect(agentVisual({ status: row.status, task }).label).toBe('Ready');
   expect(agentVisual({ status: 'stopped', task }).label).toBe('Agent stopped');
 });
 

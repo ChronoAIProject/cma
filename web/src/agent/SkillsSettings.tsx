@@ -3,7 +3,7 @@ import { recoverFocus } from '../ui/plate';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { observeRead } from './transport/readObserver';
 import { retrySchedule } from './transport/readRetry';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useCmaClient, useProfileViewsClient } from '../api/context';
 import { useAgentDetailRequest } from '../data/agentDetails/request';
 import type { AgentSkillsView } from '../api/client';
@@ -15,11 +15,13 @@ import { isSkillVersion } from '../profiles/validation';
 import { Button } from '../ui/Button';
 import { IconChevronRightOutline14, IconWarningOutline16 } from '../ui/icons';
 import { Input } from '../ui/Input';
+import { Modal } from '../ui/Modal';
 import { Picker } from '../ui/Picker';
 import './SkillsSettings.css';
 
 interface SkillsSettingsProps {
   readonly catalogOpen?: boolean;
+  readonly catalogDrawerFor?: string;
   readonly onClose?: () => void;
   readonly agentId: string;
   readonly viewerId?: string;
@@ -37,6 +39,7 @@ function SkillsSettingsForm({
   active,
   busy,
   catalogOpen = false,
+  catalogDrawerFor,
   onClose,
 }: SkillsSettingsProps) {
   const client = useCmaClient();
@@ -45,7 +48,13 @@ function SkillsSettingsForm({
   const [saved, setSaved] = useState<AgentSkillsView>();
   const [statusError, setStatusError] = useState<string>();
   const [reload, setReload] = useState(0);
-  const catalogState = useSkillCatalog(catalog, active, agentId, viewerId);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const catalogState = useSkillCatalog(
+    catalog,
+    active && (catalogDrawerFor === undefined || drawerOpen),
+    agentId,
+    viewerId,
+  );
   const { entries, query, next } = catalogState;
   const catalogLoading = catalogState.phase === 'loading';
   const catalogError =
@@ -74,6 +83,7 @@ function SkillsSettingsForm({
     error?: string;
   }>({});
   const { intent, error: installError } = installation;
+  const observingInstall = useEffectEvent(() => saved?.pending || intent !== undefined);
   const mutation = useRef<object | undefined>(undefined);
   useEffect(
     () => () => {
@@ -105,14 +115,24 @@ function SkillsSettingsForm({
         );
         failures = 0;
         if (value.pending) return { next: 1000, cooldown: 1000 };
+        if (!value.can_install) return { cooldown: 1000 };
       } catch (cause) {
-        if (!signal.aborted)
-          setStatusError(
-            cause instanceof Error
-              ? cause.message
-              : 'Skill installation status could not be loaded.',
-          );
-        if (!signal.aborted) return retrySchedule(cause, ++failures);
+        if (signal.aborted) return;
+        setStatusError(
+          cause instanceof Error ? cause.message : 'Skill installation status could not be loaded.',
+        );
+        const schedule = retrySchedule(cause, ++failures);
+        if (
+          failures >= 3 &&
+          cause instanceof AgentSkillsError &&
+          cause.status === 503 &&
+          cause.code === 'agent_owner_unavailable' &&
+          !observingInstall()
+        ) {
+          // An Agent can lack an owner indefinitely. Focus or explicit refresh can retry.
+          return { cooldown: schedule.cooldown, failed: true };
+        }
+        return schedule;
       }
     });
     return () => observer.dispose();
@@ -169,9 +189,9 @@ function SkillsSettingsForm({
       if (mutation.current === operation) mutation.current = undefined;
     }
   };
-  const disabled =
+  const installUnavailable = saved && !saved.pending && !saved.can_install;
+  const cannotInstall =
     !active ||
-    !catalogState.selectable ||
     statusError !== undefined ||
     busy ||
     sending ||
@@ -179,10 +199,151 @@ function SkillsSettingsForm({
     !saved?.can_install ||
     saved.pending ||
     !client.installAgentSkill;
+  const disabled = cannotInstall || !catalogState.selectable;
   const nameOf = (id: string, name?: string) =>
     name ?? entries.find((entry) => entry.id === id)?.name ?? id;
+  const catalogContent = (
+    <div className="agent-skills__catalog">
+      <label htmlFor={`agent-skill-search-${agentId}`}>Available Ornn skills</label>
+      <Input
+        ref={catalogSearch}
+        id={`agent-skill-search-${agentId}`}
+        aria-label="Search available Ornn skills"
+        value={query}
+        disabled={!active || !catalog || !catalogState.loaded}
+        readOnly={!catalogState.searchEnabled}
+        onChange={(event) => catalogState.search(event.target.value)}
+      />
+      <AsyncStatus
+        as="p"
+        live="polite"
+
+        aria-atomic="true"
+        className={catalogStatus ? undefined : 'sr-only'}
+      >
+        {catalogStatus}
+      </AsyncStatus>
+      {catalogError ? (
+        <div className="agent-skills__catalog-failure" role="alert">
+          <span aria-hidden="true">
+            <IconWarningOutline16 size={24} />
+          </span>
+          <h3>Couldn’t load the skills catalog</h3>
+          <p>{catalogError.message}</p>
+          <div className="agent-skills__catalog-diagnostics">
+            {catalogError.status === undefined ? null : <p>HTTP status: {catalogError.status}</p>}
+            {catalogError.code === undefined ? null : <p>Code: {catalogError.code}</p>}
+            {catalogError.requestId === undefined ? null : (
+              <p>Request ID: {catalogError.requestId}</p>
+            )}
+          </div>
+          {catalogState.waiting ? (
+            <AsyncStatus as="p" live="polite">
+              Waiting before another catalog request is allowed.
+            </AsyncStatus>
+          ) : null}
+          {catalogError.retry ? (
+            <Button
+              variant="primary"
+              disabled={catalogState.waiting}
+              onClick={(event) => {
+                if (event.currentTarget === document.activeElement) {
+                  if (catalogState.loaded) recoverFocus(catalogSearch.current);
+                  else recoverFocus(catalogSummary.current);
+                }
+                catalogState.retry();
+              }}
+            >
+              {catalogState.cursor === undefined ? 'Retry Ornn catalog' : 'Retry skill page'}
+            </Button>
+          ) : null}
+          {catalogError.kind === 'service_authorization' && viewerId ? (
+            <SkillCatalogAuthorization agentId={agentId} owner={viewerId} />
+          ) : null}
+          {onClose || catalogDrawerFor ? (
+            <Button onClick={onClose ?? (() => setDrawerOpen(false))}>Cancel</Button>
+          ) : null}
+        </div>
+      ) : null}
+      <ul
+        className="agent-skills__entries"
+        aria-label="Available Ornn skills"
+        aria-busy={catalogLoading && catalog !== undefined}
+      >
+        {entries.map((entry) => {
+          const available = entry.versions.filter(isSkillVersion);
+          const existing = saved?.items.find((item) => item.id === entry.id);
+          const selected = versions[entry.id];
+          const version =
+            existing?.version ??
+            (selected && available.includes(selected) ? selected : (available[0] ?? ''));
+          const description =
+            existing?.status === 'failed'
+              ? 'This installation failed. This Agent cannot retry or replace this skill.'
+              : available.length === 0
+                ? 'No published release is available.'
+                : entry.description;
+          return (
+            <li key={entry.id}>
+              <strong title={entry.name}>{entry.name}</strong>
+              <p title={description}>{description ?? '\u00a0'}</p>
+              <div className="agent-skills__actions">
+                <Picker
+                  label={`Version for ${entry.name}`}
+                  size="sm"
+                  value={version}
+                  options={[
+                    ...(existing && !available.includes(existing.version)
+                      ? [
+                          {
+                            value: existing.version,
+                            label: existing.version,
+                            unavailable: 'Saved version is not in the available catalog.',
+                          },
+                        ]
+                      : []),
+                    ...available.map((value) => ({ value, label: value })),
+                  ]}
+                  disabled={disabled || available.length === 0 || existing !== undefined}
+                  onChange={(value) =>
+                    setVersions((current) => ({ ...current, [entry.id]: value }))
+                  }
+                />
+                <Button
+                  size="sm"
+                  disabled={disabled || !version || existing !== undefined}
+                  aria-label={`Install ${entry.name}`}
+                  onClick={() => void install(entry.id, version)}
+                >
+                  {existing?.status === 'installed'
+                    ? 'Installed'
+                    : existing?.status === 'pending'
+                      ? 'Installing…'
+                      : existing?.status === 'failed'
+                        ? 'Installation failed'
+                        : 'Install'}
+                </Button>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {next ? (
+        <Button
+          size="sm"
+          disabled={catalogState.phase !== 'ready'}
+          onClick={(event) => {
+            if (event.currentTarget === document.activeElement) recoverFocus(catalogSearch.current);
+            catalogState.more();
+          }}
+        >
+          More Ornn skills
+        </Button>
+      ) : null}
+    </div>
+  );
   return (
-    <section className="agent-details__band agent-skills" aria-label="Agent skills">
+    <section className="agent-skills" aria-label="Agent skills">
       <h2>Skills</h2>
       {saved ? (
         saved.items.length ? (
@@ -225,7 +386,7 @@ function SkillsSettingsForm({
           Waiting for the Agent to confirm installation.
         </AsyncStatus>
       ) : null}
-      {saved && !saved.can_install && !saved.pending && !busy ? (
+      {installUnavailable && !busy ? (
         <p>
           {saved.unavailable_reason ?? 'This Agent runtime does not support installing skills yet.'}
         </p>
@@ -233,178 +394,54 @@ function SkillsSettingsForm({
       {busy ? (
         <p>Skills can be installed when the Agent is ready and its current turn has finished.</p>
       ) : null}
-      {statusError ? (
-        <div className="agent-skills__failure" role="alert">
-          <p>{statusError}</p>
-          <button
-            type="button"
-            className="agent-details__link"
-            disabled={sending}
-            onClick={() => setReload((value) => value + 1)}
-          >
+      {statusError || installUnavailable ? (
+        <div className="agent-skills__failure" role={statusError ? 'alert' : undefined}>
+          {statusError && <p>{statusError}</p>}
+          <Button size="sm" disabled={sending} onClick={() => setReload((value) => value + 1)}>
             Refresh skill status
-          </button>
+          </Button>
         </div>
       ) : null}
       {installError ? <p role="alert">{installError}</p> : null}
       {intent && !sending ? (
-        <button
-          type="button"
-          className="agent-details__link"
+        <Button
+          size="sm"
           disabled={busy || saved?.pending || !saved?.can_install}
           onClick={() => void install(intent.id, intent.version)}
         >
           Retry installation
-        </button>
+        </Button>
       ) : null}
-      <details className="agent-skills__add" open={catalogOpen || undefined}>
-        <summary ref={catalogSummary}>
-          Add skills
-          <span aria-hidden="true">
-            <IconChevronRightOutline14 />
-          </span>
-        </summary>
-        <div className="agent-skills__catalog">
-          <label htmlFor={`agent-skill-search-${agentId}`}>Available Ornn skills</label>
-          <Input
-            ref={catalogSearch}
-            id={`agent-skill-search-${agentId}`}
-            aria-label="Search available Ornn skills"
-            value={query}
-            disabled={!active || !catalog || !catalogState.loaded}
-            readOnly={!catalogState.searchEnabled}
-            onChange={(event) => catalogState.search(event.target.value)}
-          />
-          <AsyncStatus
-            as="p"
-            live="polite"
-
-            aria-atomic="true"
-            className={catalogStatus ? undefined : 'sr-only'}
+      {catalogDrawerFor === undefined ? (
+        <details className="agent-skills__add" open={catalogOpen || undefined}>
+          <summary ref={catalogSummary}>
+            Add skills
+            <span aria-hidden="true">
+              <IconChevronRightOutline14 />
+            </span>
+          </summary>
+          {catalogContent}
+        </details>
+      ) : (
+        <>
+          <Button
+            size="sm"
+            aria-label={`Add skill to ${catalogDrawerFor}`}
+            disabled={cannotInstall}
+            onClick={() => setDrawerOpen(true)}
           >
-            {catalogStatus}
-          </AsyncStatus>
-          {catalogError ? (
-            <div className="agent-skills__catalog-failure" role="alert">
-              <span aria-hidden="true">
-                <IconWarningOutline16 size={24} />
-              </span>
-              <h3>Couldn’t load the skills catalog</h3>
-              <p>{catalogError.message}</p>
-              <div className="agent-skills__catalog-diagnostics">
-                {catalogError.status === undefined ? null : (
-                  <p>HTTP status: {catalogError.status}</p>
-                )}
-                {catalogError.code === undefined ? null : <p>Code: {catalogError.code}</p>}
-                {catalogError.requestId === undefined ? null : (
-                  <p>Request ID: {catalogError.requestId}</p>
-                )}
-              </div>
-              {catalogState.waiting ? (
-                <AsyncStatus as="p" live="polite">
-                  Waiting before another catalog request is allowed.
-                </AsyncStatus>
-              ) : null}
-              {catalogError.retry ? (
-                <Button
-                  variant="primary"
-                  disabled={catalogState.waiting}
-                  onClick={(event) => {
-                    if (event.currentTarget === document.activeElement) {
-                      if (catalogState.loaded) recoverFocus(catalogSearch.current);
-                      else recoverFocus(catalogSummary.current);
-                    }
-                    catalogState.retry();
-                  }}
-                >
-                  {catalogState.cursor === undefined ? 'Retry Ornn catalog' : 'Retry skill page'}
-                </Button>
-              ) : null}
-              {catalogError.kind === 'service_authorization' && viewerId ? (
-                <SkillCatalogAuthorization agentId={agentId} owner={viewerId} />
-              ) : null}
-              {onClose ? <Button onClick={onClose}>Cancel</Button> : null}
-            </div>
-          ) : null}
-          <ul
-            className="agent-skills__entries"
-            aria-label="Available Ornn skills"
-            aria-busy={catalogLoading && catalog !== undefined}
+            Add skill
+          </Button>
+          <Modal
+            open={active && drawerOpen}
+            onClose={() => setDrawerOpen(false)}
+            title={`Add skill to ${catalogDrawerFor}`}
+            placement="modal--drawer"
           >
-            {entries.map((entry) => {
-              const available = entry.versions.filter(isSkillVersion);
-              const existing = saved?.items.find((item) => item.id === entry.id);
-              const selected = versions[entry.id];
-              const version =
-                existing?.version ??
-                (selected && available.includes(selected) ? selected : (available[0] ?? ''));
-              const description =
-                existing?.status === 'failed'
-                  ? 'This installation failed. This Agent cannot retry or replace this skill.'
-                  : available.length === 0
-                    ? 'No published release is available.'
-                    : entry.description;
-              return (
-                <li key={entry.id}>
-                  <strong title={entry.name}>{entry.name}</strong>
-                  <p title={description}>{description ?? '\u00a0'}</p>
-                  <div className="agent-skills__actions">
-                    <Picker
-                      label={`Version for ${entry.name}`}
-                      size="sm"
-                      value={version}
-                      options={[
-                        ...(existing && !available.includes(existing.version)
-                          ? [
-                              {
-                                value: existing.version,
-                                label: existing.version,
-                                unavailable: 'Saved version is not in the available catalog.',
-                              },
-                            ]
-                          : []),
-                        ...available.map((value) => ({ value, label: value })),
-                      ]}
-                      disabled={disabled || available.length === 0 || existing !== undefined}
-                      onChange={(value) =>
-                        setVersions((current) => ({ ...current, [entry.id]: value }))
-                      }
-                    />
-                    <Button
-                      size="sm"
-                      disabled={disabled || !version || existing !== undefined}
-                      aria-label={`Install ${entry.name}`}
-                      onClick={() => void install(entry.id, version)}
-                    >
-                      {existing?.status === 'installed'
-                        ? 'Installed'
-                        : existing?.status === 'pending'
-                          ? 'Installing…'
-                          : existing?.status === 'failed'
-                            ? 'Installation failed'
-                            : 'Install'}
-                    </Button>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-          {next ? (
-            <button
-              type="button"
-              className="agent-details__link"
-              disabled={catalogState.phase !== 'ready'}
-              onClick={(event) => {
-                if (event.currentTarget === document.activeElement)
-                  recoverFocus(catalogSearch.current);
-                catalogState.more();
-              }}
-            >
-              More Ornn skills
-            </button>
-          ) : null}
-        </div>
-      </details>
+            {catalogContent}
+          </Modal>
+        </>
+      )}
     </section>
   );
 }

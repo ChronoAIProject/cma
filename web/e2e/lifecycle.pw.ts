@@ -198,15 +198,15 @@ test('J6 image and inline Workspace tasks preserve identity through retry, pause
   }
   await page.goto(`${h.config.baseURL}/agents/${agentIds[0]}`);
   await page.getByRole('button', { name: 'More Agent actions' }).click();
-  await page.getByRole('menuitem', { name: 'Show Agent details' }).click();
-  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Stop agent', exact: true }).click();
   await page.getByRole('button', { name: 'Stop', exact: true }).click();
   await expect
     .poll(
       async () => (await h.get<{ status: string }>(page, `/api/v1/agents/${agentIds[0]}`)).status,
     )
     .toBe('stopped');
-  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await page.getByRole('button', { name: 'More Agent actions' }).click();
+  await page.getByRole('menuitem', { name: /^Delete task/ }).click();
   await page
     .getByLabel('I understand this Agent and Worktree will be deleted.', { exact: true })
     .check();

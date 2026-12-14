@@ -32,7 +32,8 @@ async fn v4_slot_purge_reclaims_home_checkout_and_git_registration() {
     assert_eq!(receipt.receipt.rt_op_id, purge.request.rt_op_id);
     assert_eq!(receipt.authority_fence, 2);
     assert!(paths.iter().all(|path| !path.exists()));
-    fs::create_dir(&paths[0]).unwrap();
+    assert!(!paths[0].parent().unwrap().exists());
+    fs::create_dir_all(&paths[0]).unwrap();
     fs::write(paths[0].join("keep"), b"successor").unwrap();
     crate::workspace_source::trash::sweep_once(config.home.clone(), 128)
         .await
@@ -216,12 +217,14 @@ async fn open_retries_from_claimed_partial_resources_and_preserves_namesakes() {
         home_plan_digest: None,
         home_adoption: Some(HomeAdoption {
             operation: operation.clone(),
-            replacement: DirectoryIdentity::inspect(&home_stage).unwrap().unwrap(),
+            replacement: DirectoryIdentity::inspect(&config.home, &home_stage)
+                .unwrap()
+                .unwrap(),
             plan_digest: home_plan.request_sha256,
             populated: false,
             stage_attempt: 0,
         }),
-        worktree_identity: DirectoryIdentity::inspect(&stage).unwrap(),
+        worktree_identity: DirectoryIdentity::inspect(&config.home, &stage).unwrap(),
         worktree_stage_attempt: 0,
         worktree_conflict_cleanup: false,
         checkout_refusal: None,
@@ -324,13 +327,15 @@ async fn v4_slot_open_refuses_changed_pinned_git_registration_before_launch() {
         home_identity: None,
         home_plan_digest: None,
         home_adoption: None,
-        worktree_identity: DirectoryIdentity::inspect(&stage).unwrap(),
+        worktree_identity: DirectoryIdentity::inspect(&config.home, &stage).unwrap(),
         worktree_stage_attempt: 0,
         worktree_conflict_cleanup: false,
         checkout_refusal: None,
         registration: Some((
             registration.clone(),
-            DirectoryIdentity::inspect(&registration).unwrap().unwrap(),
+            DirectoryIdentity::inspect(&config.home, &registration)
+                .unwrap()
+                .unwrap(),
         )),
         conversation: None,
         writer: None,

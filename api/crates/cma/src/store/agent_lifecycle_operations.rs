@@ -28,6 +28,7 @@ pub(crate) mod canary_admission;
 pub(crate) mod canary_key;
 mod custody;
 mod startup;
+mod winner;
 pub(crate) use canary_admission::CanaryProfiles;
 pub(super) use custody::seal_child_admission;
 pub(crate) use custody::LifecycleTakeover;
@@ -108,6 +109,7 @@ pub(crate) struct LifecycleInput {
 pub(crate) struct LifecycleAdmission {
     input: LifecycleInput,
     parent: Option<layer2_core::SandboxId>,
+    pub(crate) selection: Option<super::warm_pools_v2::selection::SelectedPool>,
 }
 
 impl From<LifecycleInput> for LifecycleAdmission {
@@ -115,13 +117,18 @@ impl From<LifecycleInput> for LifecycleAdmission {
         Self {
             input,
             parent: None,
+            selection: None,
         }
     }
 }
 
 impl From<(LifecycleInput, Option<layer2_core::SandboxId>)> for LifecycleAdmission {
     fn from((input, parent): (LifecycleInput, Option<layer2_core::SandboxId>)) -> Self {
-        Self { input, parent }
+        Self {
+            input,
+            parent,
+            selection: None,
+        }
     }
 }
 
@@ -258,7 +265,7 @@ impl MongoAgentLifecycleStore {
         }
     }
 
-    pub(crate) fn canary_database(&self) -> Database {
+    pub(crate) fn database(&self) -> Database {
         self.operations
             .client()
             .database(&self.operations.namespace().db)

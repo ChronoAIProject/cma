@@ -35,7 +35,7 @@ export function useEffectiveConfig(
   );
 }
 
-export function usePlatformSettings(client: OperatorClient) {
+export function usePlatformSettings(client: OperatorClient, enabled = true) {
   const clientCache = useQueryClient();
   type Observation =
     { kind: 'current'; value: StoredPlatformSettings } | { kind: 'unavailable'; error: unknown };
@@ -57,7 +57,7 @@ export function usePlatformSettings(client: OperatorClient) {
         return { kind: 'unavailable', error };
       }
     },
-    { retry: false, gcTime: 0, refetchOnWindowFocus: false },
+    { enabled, retry: false, gcTime: 0, refetchOnWindowFocus: false },
   );
   const observation = query.authority.ready
     ? query.data
@@ -142,7 +142,13 @@ export function useOperatorReadActions(client: OperatorClient) {
     });
   };
   return {
-    settings: () => read(['settings'], (signal) => client.admin.readSettings({ signal })),
+    settings: async () => {
+      const value = await read(['settings'], (signal) => client.admin.readSettings({ signal }));
+      if (authority.canRead()) {
+        queryClient.setQueryData([...scope, 'platform-settings'], { kind: 'current', value });
+      }
+      return value;
+    },
     spend: () => read(['spend'], (signal) => client.admin.readSpend({ signal })),
     pools: () => read(['warm-pools'], (signal) => client.admin.listWarmPools({ signal })),
     sandbox: (id: string) =>
@@ -230,6 +236,10 @@ export function useWarmPools(client: OperatorClient) {
       const wasRefreshing = cache.getQueryState(query.queryKey)?.fetchStatus === 'fetching';
       await cache.cancelQueries({ queryKey: query.queryKey, exact: true });
       if (!query.authority.canRead()) return;
+      const slot = pool.machine ? 'machine_selectable_pool_id' : 'default_selectable_pool_id';
+      const disabling =
+        pool.target_replicas === 0 &&
+        cache.getQueryData<WarmPoolList>(query.queryKey)?.[slot] === pool.id;
       cache.setQueryData<WarmPoolList>(query.queryKey, (current) =>
         current === undefined
           ? current
@@ -244,7 +254,23 @@ export function useWarmPools(client: OperatorClient) {
                 : [...current.items, pool],
             },
       );
-      if (wasRefreshing) void cache.invalidateQueries({ queryKey: query.queryKey, exact: true });
+      if (wasRefreshing || disabling)
+        void cache.invalidateQueries({ queryKey: query.queryKey, exact: true });
+    },
+    refreshSelection: async (runtime: 'standard' | 'machine') => {
+      if (!query.authority.canRead()) return;
+      await cache.cancelQueries({ queryKey: query.queryKey, exact: true });
+      if (!query.authority.canRead()) return;
+      // A write receipt cannot prove which pool owns the slot now, even on replay.
+      cache.setQueryData<WarmPoolList>(query.queryKey, (current) => {
+        if (!current) return current;
+        const next = { ...current };
+        delete next[
+          runtime === 'machine' ? 'machine_selectable_pool_id' : 'default_selectable_pool_id'
+        ];
+        return next;
+      });
+      await cache.invalidateQueries({ queryKey: query.queryKey, exact: true });
     },
   };
 }

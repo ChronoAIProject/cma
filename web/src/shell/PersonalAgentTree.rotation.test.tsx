@@ -197,7 +197,7 @@ describe('Agent navigation during environment updates', () => {
     (taskStatus) => {
       render(tree({ items: items({ taskStatus }) }));
       const row = within(screen.getByRole('group', { name: 'Earlier' })).getByRole('treeitem');
-      expect(row).toHaveTextContent(taskStatus === 'failed' ? 'Failed' : 'Response interrupted');
+      expect(row).toHaveTextContent(taskStatus === 'failed' ? 'Failed' : 'Turn ended');
       expect(row).toHaveTextContent('Runtime update failed');
       expect(screen.queryByRole('group', { name: 'Active' })).not.toBeInTheDocument();
     },
@@ -208,20 +208,27 @@ describe('Agent navigation during environment updates', () => {
     (state) => {
       render(
         tree({
-          items: items({}, {
-            status: 'rotating',
-            lifecycle: {
-              ...navigationFixture('rotating')[0]!.sandbox.lifecycle!,
-              operation: { opId: 'current-update', opKind: 'update_sandbox_image', phase: 'executing' },
+          items: items(
+            {},
+            {
+              status: 'rotating',
+              lifecycle: {
+                ...navigationFixture('rotating')[0]!.sandbox.lifecycle!,
+                operation: {
+                  opId: 'current-update',
+                  opKind: 'update_sandbox_image',
+                  phase: 'executing',
+                },
+              },
+              runtimeUpdate: state ? { ...update, state } : undefined,
             },
-            runtimeUpdate: state ? { ...update, state } : undefined,
-          }),
+          ),
         }),
       );
       const row = within(screen.getByRole('group', { name: 'Updating environment' })).getByRole(
         'treeitem',
       );
-      expect(row).toHaveTextContent('Updating runtime');
+      expect(row).toHaveTextContent('Updating environment');
       expect(row).toHaveTextContent('Turn ended');
       expect(screen.queryByText('Runtime update failed')).not.toBeInTheDocument();
     },

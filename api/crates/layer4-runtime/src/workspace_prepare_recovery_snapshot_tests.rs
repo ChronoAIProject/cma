@@ -55,6 +55,13 @@ impl Repository {
                         b"moved source"
                     })
                     .unwrap();
+                    if commit == "c".repeat(40) {
+                        // Extraction writes the first file, then refuses this one.
+                        let options = zip::write::SimpleFileOptions::default();
+                        let pointer = b"version https://git-lfs.github.com/spec/v1\n";
+                        zip.start_file("project/large", options).unwrap();
+                        zip.write_all(pointer).unwrap();
+                    }
                     return zip.finish().unwrap().into_inner().into_response();
                 }
                 Json(serde_json::json!({ "default_branch": "main" })).into_response()
@@ -222,39 +229,141 @@ async fn v4_workspace_snapshot_without_valid_checkout_evidence_refuses_replay() 
         }
         repository.reads.lock().unwrap().clear();
         let saved = std::fs::read(&checkpoint_path).unwrap();
-        let checkpoint_states: &[bool] = if matches!(evidence, "different" | "explicit-public") {
-            &[true]
-        } else {
-            &[true, false]
+        let Err(error) = staging::prepare(&config, &request).await else {
+            panic!("recovery accepted {evidence} checkout evidence");
         };
-        for &checkpoint_present in checkpoint_states {
-            if !checkpoint_present {
-                std::fs::remove_file(&checkpoint_path).unwrap();
-            }
-            let Err(error) = staging::prepare(&config, &request).await else {
-                panic!("recovery accepted {evidence} checkout evidence (checkpoint: {checkpoint_present})");
-            };
-            if evidence == "explicit-public" {
-                assert_eq!(error.code, "repository_source_invalid");
-            }
-            if checkpoint_present {
-                assert_eq!(
-                    std::fs::read(&checkpoint_path).unwrap(),
-                    saved,
-                    "{evidence}"
-                );
-            } else {
-                assert!(!checkpoint_path.exists(), "{evidence}");
-            }
-            assert!(!home.join("notes").exists(), "{evidence}");
-            assert!(!checkout.join("setup.log").exists(), "{evidence}");
-            assert!(repository.reads.lock().unwrap().is_empty(), "{evidence}");
-            assert_eq!(
-                std::fs::read(checkout.join("retained-work")).unwrap(),
-                b"original work",
-                "{evidence}"
-            );
+        if evidence == "explicit-public" {
+            assert_eq!(error.code, "repository_source_invalid");
         }
+        let retained = std::fs::read(checkpoint_path).unwrap();
+        assert_eq!(retained, saved, "{evidence}");
+        assert!(!home.join("notes").exists(), "{evidence}");
+        assert!(!checkout.join("setup.log").exists(), "{evidence}");
+        assert!(repository.reads.lock().unwrap().is_empty(), "{evidence}");
+        assert_eq!(
+            std::fs::read(checkout.join("retained-work")).unwrap(),
+            b"original work",
+            "{evidence}"
+        );
         std::fs::remove_dir_all(home).unwrap();
     }
+}
+
+#[tokio::test]
+async fn v4_workspace_snapshot_without_checkpoint_downloads_again() {
+    use std::os::unix::fs::MetadataExt;
+
+    for evidence in [
+        "missing",
+        "malformed",
+        "oversized",
+        "symlink",
+        "directory",
+        "different",
+        "intact",
+    ] {
+        let home = root(&format!("v4-snapshot-redo-{evidence}"));
+        let mut config = RuntimeConfig::for_test(home.clone());
+        let repository = Repository::serve(&mut config).await;
+        let request = snapshot_request();
+        let checkpoint = staging::prepare_checkpoint(&config, &request)
+            .await
+            .unwrap();
+        drop(checkpoint);
+        let directory = home.join(".cma/staging").join(&request.rt_op_id);
+        let checkout = directory.join("checkout/notes");
+        let info = checkout.join(".git/info");
+        let pin = info.join("cma-source-commit");
+        let outside = home.join("other-pin");
+        std::fs::write(&outside, "b".repeat(40)).unwrap();
+        // An interruption before the checkpoint also precedes the marker.
+        std::fs::remove_file(directory.join("stage.json")).unwrap();
+        std::fs::remove_file(info.join("cma-workspace-id")).unwrap();
+        if evidence != "intact" {
+            std::fs::remove_file(&pin).unwrap();
+        }
+        match evidence {
+            "missing" | "intact" => (),
+            "malformed" => std::fs::write(&pin, "main").unwrap(),
+            "oversized" => std::fs::write(&pin, "a".repeat(65)).unwrap(),
+            "symlink" => std::os::unix::fs::symlink(&outside, &pin).unwrap(),
+            "directory" => std::fs::create_dir(&pin).unwrap(),
+            "different" => std::fs::write(&pin, "b".repeat(40)).unwrap(),
+            _ => unreachable!(),
+        }
+        let inode = checkout.metadata().unwrap().ino();
+        repository.reads.lock().unwrap().clear();
+        let receipt = staging::prepare(&config, &request)
+            .await
+            .unwrap()
+            .publish()
+            .unwrap();
+        let reads = repository.reads.lock().unwrap().clone();
+        assert!(
+            reads.iter().any(|read| read.contains("/zipball/")),
+            "{evidence}: {reads:?}"
+        );
+        // Unrecorded pin evidence is set aside, never published.
+        let published = home.join("notes");
+        let published_pin = published.join(".git/info/cma-source-commit");
+        assert!(
+            published_pin.symlink_metadata().unwrap().is_file(),
+            "{evidence}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(published_pin).unwrap(),
+            "a".repeat(40),
+            "{evidence}"
+        );
+        assert_eq!(receipt.workspace.source_commit, Some("a".repeat(40)));
+        assert_eq!(
+            std::fs::read(published.join("retained-work")).unwrap(),
+            b"original work",
+            "{evidence}"
+        );
+        assert_ne!(published.metadata().unwrap().ino(), inode, "{evidence}");
+        let trash = home.join(".trash");
+        let set_aside = std::fs::read_dir(trash).unwrap().next().unwrap().unwrap();
+        assert_eq!(set_aside.metadata().unwrap().ino(), inode, "{evidence}");
+        assert_eq!(std::fs::read_to_string(outside).unwrap(), "b".repeat(40));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn v4_workspace_snapshot_refused_before_checkpoint_is_discarded() {
+    let home = root("v4-snapshot-refused");
+    let mut config = RuntimeConfig::for_test(home.clone());
+    let repository = Repository::serve(&mut config).await;
+    *repository.reference.lock().unwrap() = "c".repeat(40);
+    let request = snapshot_request();
+    let Err(error) = staging::prepare(&config, &request).await else {
+        panic!("an archive holding an LFS pointer was prepared");
+    };
+    assert_eq!(error.code, "repository_source_invalid");
+    assert!(!error.retryable);
+    let directory = home.join(".cma/staging").join(&request.rt_op_id);
+    let checkout = directory.join("checkout/notes");
+    // Extraction stopped part way: no Git metadata, marker or checkpoint.
+    assert_eq!(
+        std::fs::read(checkout.join("retained-work")).unwrap(),
+        b"moved source"
+    );
+    assert!(!checkout.join(".git").exists());
+    assert!(!directory.join("stage.json").exists());
+    // No setup starts without a checkpoint, so none has to be joined.
+    assert!(staging::can_discard_without_setup_join(&config, &request));
+    staging::discard(&config, &request).unwrap();
+    assert!(!checkout.exists());
+    let record = std::fs::read(directory.join("discarded.json")).unwrap();
+    let record: serde_json::Value = serde_json::from_slice(&record).unwrap();
+    assert_eq!(record["checkout"]["state"], "Absent");
+    // The discard is final: a retry is refused without another download.
+    repository.reads.lock().unwrap().clear();
+    let replay = staging::prepare(&config, &request).await.err().unwrap();
+    assert_eq!(replay.code, "workspace_setup_indeterminate");
+    assert!(!replay.retryable);
+    assert!(repository.reads.lock().unwrap().is_empty());
+    assert!(!home.join("notes").exists());
+    std::fs::remove_dir_all(home).unwrap();
 }

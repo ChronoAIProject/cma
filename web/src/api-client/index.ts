@@ -43,7 +43,7 @@ export { Profiles } from './profiles.js';
 export { Marketplace, type MarketplaceListOptions } from './marketplace.js';
 export { readDefaults, type PlatformDefaults } from './defaults.js';
 export * from './admin/index.js';
-export { ownerDayTimezoneKey, platformSettings } from './admin/settings.js';
+export { CONCURRENCY_LIMITS, ownerDayTimezoneKey, platformSettings } from './admin/settings.js';
 export { RuntimeCanaries } from './runtime-canary.js';
 export type {
   RuntimeCanaryGrant,
@@ -169,6 +169,10 @@ export {
   QuotedContextSummarySchema,
   SourceRequestSchema,
 } from './cmaeg/types.js';
+
+export { PartitionRuleSchema, ReplyPolicySchema } from './cmaeg/types/channels.js';
+export { ResourceConnectionListSchema } from './cmaeg/types/connections.js';
+export { AppListSchema, BindingSchema, GitHubCapabilitiesSchema } from './cmaeg/types/github.js';
 
 export * from './event-worker-profiles.js';
 

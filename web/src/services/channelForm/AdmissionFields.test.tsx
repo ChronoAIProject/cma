@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
-import { AdmissionFields } from './AdmissionFields';
+import { AdmissionFields } from '../studio/AdmissionFields';
 import type { Fields } from './model';
 
 function renderAdmission(initial: Fields) {

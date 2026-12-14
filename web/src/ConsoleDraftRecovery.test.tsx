@@ -192,7 +192,7 @@ it.each(['unavailable', 'network', 'timeout'])(
     expect(screen.getByText('The repository is ready.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'More Agent actions' }));
-    expect(screen.getByRole('button', { name: /^Show Agent details/ })).toBeDisabled();
+    expect(screen.queryByRole('link', { name: /^Sandbox ·/ })).not.toBeInTheDocument();
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.getByText(/Checking Agent access/)).toBeInTheDocument();
     fireEvent.submit(screen.getByRole('form', { name: 'Message Agent' }));

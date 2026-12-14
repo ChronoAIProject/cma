@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page } from '@playwright/test';
-import { LocalStartup } from './agent-startup-fixtures';
+import type { LocalStartup } from './agent-startup-fixtures';
 
 export const lifecycleViewports = [
   { width: 1440, height: 900 },
@@ -29,6 +29,30 @@ export async function navigation(page: Page, open: boolean) {
 export async function environments(page: Page) {
   await navigation(page, true);
   await page.getByRole('button', { name: 'Environments', exact: true }).click();
+}
+
+export async function expandIdleSandboxes(page: Page) {
+  await page.getByRole('button', { name: 'Expand Idle · No tasks sandboxes', exact: true }).click();
+}
+
+export async function routeOtherWorkspace(page: Page, sibling: LocalStartup['workspace']) {
+  const workspace = {
+    ...sibling,
+    id: 'wks_other',
+    name: 'Other Workspace',
+    path: '/home/cma/other-workspace',
+  };
+  const path = `/api/v1/workspaces/${workspace.id}`;
+  for (const [suffix, json] of [
+    ['', workspace],
+    ['/worktrees', { items: [] }],
+  ] as const) {
+    await page.route(`**${path}${suffix}`, (route) => {
+      expect(route.request().method()).toBe('GET');
+      return route.fulfill({ json });
+    });
+  }
+  return workspace;
 }
 
 export function resourceRow(page: Page, kind: string, id: string) {

@@ -20,15 +20,18 @@ struct PublicationIdentity {
 
 impl Stage {
     pub(crate) fn record_publication(
+        home: &Path,
         evidence: &Path,
         parent: &File,
         candidate: &File,
         displaced: Option<&File>,
     ) -> Result<()> {
         let record = PublicationIdentity {
-            parent: DirectoryIdentity::from_file(parent)?,
-            target: DirectoryIdentity::from_file(candidate)?,
-            displaced: displaced.map(DirectoryIdentity::from_file).transpose()?,
+            parent: DirectoryIdentity::on_volume(home, parent)?,
+            target: DirectoryIdentity::on_volume(home, candidate)?,
+            displaced: displaced
+                .map(|file| DirectoryIdentity::on_volume(home, file))
+                .transpose()?,
             confirmed: false,
         };
         Self::write_publication(evidence, &record)
@@ -42,6 +45,7 @@ impl Stage {
     }
 
     fn read_publication(
+        home: &Path,
         evidence: &Path,
         parent: &File,
         target: &File,
@@ -56,20 +60,19 @@ impl Stage {
         };
         let identity: PublicationIdentity =
             serde_json::from_slice(&bytes).map_err(|_| rejected("invalid skill publication"))?;
-        if identity.parent != DirectoryIdentity::from_file(parent)?
-            || identity.target != DirectoryIdentity::from_file(target)?
-        {
+        if !identity.parent.matches(home, parent)? || !identity.target.matches(home, target)? {
             return Err(rejected("skill publication custody changed"));
         }
         Ok(Some(identity))
     }
 
     pub(crate) fn verify_publication(
+        home: &Path,
         evidence: &Path,
         parent: &File,
         target: &File,
     ) -> Result<(bool, Option<DirectoryIdentity>)> {
-        match Self::read_publication(evidence, parent, target)? {
+        match Self::read_publication(home, evidence, parent, target)? {
             Some(identity) => Ok((
                 true,
                 if identity.confirmed {
@@ -83,14 +86,20 @@ impl Stage {
     }
 
     pub(in crate::agent_skill_upgrade) fn confirm_exchange(
+        home: &Path,
         evidence: &Path,
         parent: &File,
         target: &File,
         displaced: &File,
     ) -> Result<()> {
-        let mut record = Self::read_publication(evidence, parent, target)?
+        let mut record = Self::read_publication(home, evidence, parent, target)?
             .ok_or_else(|| rejected("skill exchange record is absent"))?;
-        if record.displaced != Some(DirectoryIdentity::from_file(displaced)?) {
+        if !record
+            .displaced
+            .map(|saved| saved.matches(home, displaced))
+            .transpose()?
+            .unwrap_or(false)
+        {
             return Err(rejected("skill displaced directory changed"));
         }
         record.confirmed = true;

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it } from 'vitest';
-import { ChannelPolicyFields } from './ChannelPolicyFields';
+import { ChannelPolicyFields } from './studio.test-support';
 import type { Fields } from './model';
 
 function ReplyDraft() {
@@ -28,8 +28,8 @@ it.each(['keyboard', 'pointer'] as const)(
       'Result webhook',
     ].entries()) {
       expect(
-        screen.getByRole('button', { name: `Destination ${index + 1} type` }),
-      ).toHaveTextContent(type);
+        screen.getByLabelText(`Destination ${index + 1} type`, { selector: 'button' }),
+      ).toHaveAccessibleName(`${type} Destination ${index + 1} type`);
     }
 
     for (const index of [3, 2, 1]) {

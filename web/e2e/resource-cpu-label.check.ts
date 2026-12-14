@@ -4,7 +4,7 @@ import { noEffects } from './resource-lifecycle.fixture';
 
 for (const width of [390, 1600]) {
   for (const theme of ['light', 'dark'] as const) {
-    test(`LOCAL one-core CPU limit in Sandbox and Agent details at ${width}px in ${theme}`, async ({
+    test(`LOCAL one-core CPU limit on Machine reached from the Environment and the Agent at ${width}px in ${theme}`, async ({
       page,
       baseURL,
     }) => {
@@ -37,6 +37,7 @@ for (const width of [390, 1600]) {
 
       await page.goto(`/sandboxes/${boundary.sandbox.id}`);
       await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+      await page.getByRole('tab', { name: 'Machine', exact: true }).click();
       await expect(page.getByRole('heading', { name: 'Machine resources' })).toBeVisible();
       await expect(page.getByText('CPU · 0.01 cores / 1 core', { exact: true })).toBeVisible({
         timeout: 12000,
@@ -47,8 +48,9 @@ for (const width of [390, 1600]) {
       );
 
       await page.goto(`/agents/${boundary.agent.id}`);
-      await page.getByRole('button', { name: 'Show Agent details', exact: true }).press('Enter');
-      const machine = page.getByRole('region', { name: 'Sandbox machine', exact: true });
+      await page.getByRole('link', { name: /^Sandbox ·/ }).press('Enter');
+      await page.getByRole('tab', { name: 'Machine', exact: true }).click();
+      const machine = page.getByRole('tabpanel', { name: 'Machine', exact: true });
       await expect(machine.getByText('CPU · 0.01 cores / 1 core', { exact: true })).toBeVisible({
         timeout: 12000,
       });

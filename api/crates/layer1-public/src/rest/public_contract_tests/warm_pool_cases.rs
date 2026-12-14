@@ -62,6 +62,8 @@ impl WarmPoolAdministration for Pools {
             ..desktop_view()
         };
         self.result(WarmPoolList {
+            default_selectable_pool_id: Some(view().id),
+            machine_selectable_pool_id: Some(desktop_view().id),
             items: vec![
                 WarmPoolView {
                     current_runtime: Some(true),

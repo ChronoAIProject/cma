@@ -678,10 +678,11 @@ fn settled_debt_finality_on_two_mib_workers() {
         .enumerate()
         .map(|(index, release)| {
             let observed = match &release {
-                HomeReleaseTarget::Confirmed(_) => None,
+                HomeReleaseTarget::Confirmed(_) | HomeReleaseTarget::Dispatched(_) => None,
                 HomeReleaseTarget::Reservation(cleanup) => Some(cleanup.as_ref().clone()),
             };
             HomeReleaseFinality {
+                dispatched: None,
                 target: release,
                 evidence_id: format!("fixture-home-absence-{index}"),
                 observed,

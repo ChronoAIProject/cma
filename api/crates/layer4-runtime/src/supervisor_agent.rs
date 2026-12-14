@@ -110,7 +110,7 @@ impl Supervisor {
                 if let Some((path, identity)) = &binding.registration {
                     owned.extend(owned_if_present(&config.home, path, Some(*identity))?);
                 }
-                let observed_home = DirectoryIdentity::inspect(&home)?;
+                let observed_home = DirectoryIdentity::inspect(&config.home, &home)?;
                 let home_identity = if let Some(adoption) = &binding.home_adoption {
                     let adoption_stage = crate::agent_home::adoption_stage_path(
                         &config,
@@ -119,7 +119,7 @@ impl Supervisor {
                         adoption.stage_attempt,
                     );
                     let (expected_home, expected_stage) =
-                        if observed_home == Some(adoption.replacement) {
+                        if adoption.replacement.matches_observed(observed_home) {
                             (Some(adoption.replacement), binding.home_identity)
                         } else {
                             (binding.home_identity, Some(adoption.replacement))
@@ -165,7 +165,7 @@ impl Supervisor {
             .publish_mutation(permit, move || {
                 require_stopped_binding(&config, &binding)?;
                 let home = config.agent_home(binding.slot.as_str());
-                if DirectoryIdentity::inspect(&home)?.is_some() {
+                if DirectoryIdentity::inspect(&config.home, &home)?.is_some() {
                     return Err(invalid_slot_record());
                 }
                 SlotBinding::remove(&config, &binding.slot)?;
@@ -333,7 +333,7 @@ pub(super) fn verify_worktree_publication(
     binding
         .worktree_identity
         .ok_or_else(invalid_slot_record)?
-        .require_directory(&checkout)?;
+        .require_directory(&config.home, &checkout)?;
     let forward = registration_record(&checkout, ".git")?.ok_or_else(invalid_slot_record)?;
     let linked_metadata = forward
         .strip_prefix("gitdir: ")
@@ -426,8 +426,8 @@ pub(in crate::supervisor) fn reserve_worktree_stage_dir(
     loop {
         let stage = binding.worktree_stage(&config.home)?;
         if let Some(identity) = binding.worktree_identity {
-            if DirectoryIdentity::inspect(&stage)?.is_some() {
-                return identity.require(&stage);
+            if DirectoryIdentity::inspect(&config.home, &stage)?.is_some() {
+                return identity.require(&config.home, &stage);
             }
             binding.worktree_identity = None;
         } else {
@@ -436,8 +436,10 @@ pub(in crate::supervisor) fn reserve_worktree_stage_dir(
             match std::fs::create_dir(&stage) {
                 Ok(()) => {
                     dirty_parents.insert(parent.to_path_buf());
-                    binding.worktree_identity =
-                        Some(DirectoryIdentity::inspect(&stage)?.ok_or_else(invalid_slot_record)?);
+                    binding.worktree_identity = Some(
+                        DirectoryIdentity::inspect(&config.home, &stage)?
+                            .ok_or_else(invalid_slot_record)?,
+                    );
                     return Ok(());
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}

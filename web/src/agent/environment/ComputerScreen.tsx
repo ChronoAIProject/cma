@@ -56,7 +56,7 @@ export function ComputerScreen({
   readonly onClose: () => void;
 }) {
   const client = useCmaClient();
-  const policy = useTaskExperience(client, subject);
+  const policy = useTaskExperience(client, active ? subject : undefined);
   const features = environment.state.status === 'ready' ? environment.state.value : undefined;
   const plan = features?.recovery;
   const recovery =

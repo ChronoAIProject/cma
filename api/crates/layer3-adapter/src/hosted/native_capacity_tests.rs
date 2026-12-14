@@ -971,18 +971,18 @@ async fn permit_starvation_40_startup_burst_enforces_unified_16_session_cap_and_
         4
     );
 
-    // Warm one pooled Control session and pre-bind one distinct runtime so we
-    // can test both idle pooled lane reuse and a distinct pooled lane under saturation.
+    // Warm the separate runtime so its Control stream stays idle and the burst
+    // exercises ephemeral admission on the startup runtime.
+    let extra_runtime = bind_distinct_runtime(&fixture, "burst-extra", "sandbox-burst-extra").await;
     assert!(matches!(
         fixture
             .transport
-            .exchange(&handle(), RequestFrame::Resources)
+            .exchange(&extra_runtime, RequestFrame::Resources)
             .await
             .unwrap(),
         ResponseFrame::Resources(_)
     ));
     let endpoint = fixture.endpoint().await;
-    let extra_runtime = bind_distinct_runtime(&fixture, "burst-extra", "sandbox-burst-extra").await;
     let extra_endpoint = fixture.transport.endpoint(&extra_runtime).await.unwrap();
     let pod_lists_before = fixture.state.pod_list_reads.load(Ordering::SeqCst);
     let pod_gets_before = fixture.state.pod_get_reads.load(Ordering::SeqCst);
@@ -1229,15 +1229,6 @@ async fn mixed_ordinary_opens_and_pooled_calls_enforce_four_session_ownership_re
         0
     );
 
-    // Warm an idle pooled Control lane on handle() and bind 5 distinct runtimes.
-    assert!(matches!(
-        fixture
-            .transport
-            .exchange(&handle(), RequestFrame::Resources)
-            .await
-            .unwrap(),
-        ResponseFrame::Resources(_)
-    ));
     let endpoint = fixture.endpoint().await;
     let mut pooled_handles = Vec::new();
     let mut pooled_endpoints = Vec::new();
@@ -1253,6 +1244,15 @@ async fn mixed_ordinary_opens_and_pooled_calls_enforce_four_session_ownership_re
         pooled_endpoints.push(ep);
     }
 
+    // The fifth pooled key exercises idle reuse. The Open target has no pooled stream.
+    assert!(matches!(
+        fixture
+            .transport
+            .control(&pooled_endpoints[4], &RequestFrame::Resources)
+            .await
+            .unwrap(),
+        ResponseFrame::Resources(_)
+    ));
     // Phase 1: Hold 12 ordinary one-shot Opens, then attempt 4 ordinary pooled
     // calls on distinct pool keys plus 1 ordinary reuse of the idle pooled lane.
     fixture
@@ -1286,15 +1286,10 @@ async fn mixed_ordinary_opens_and_pooled_calls_enforce_four_session_ownership_re
     assert_eq!(fixture.transport.runtime_capacity.available_requests(), 20);
 
     let mut blocked_pooled = tokio::task::JoinSet::new();
-    for ep in pooled_endpoints.iter().take(4).cloned() {
+    for ep in pooled_endpoints.iter().cloned() {
         let transport = fixture.transport.clone();
         blocked_pooled.spawn(async move { transport.control(&ep, &RequestFrame::Resources).await });
     }
-    blocked_pooled.spawn({
-        let transport = fixture.transport.clone();
-        let idle_ep = endpoint.clone();
-        async move { transport.control(&idle_ep, &RequestFrame::Resources).await }
-    });
     let mut refused_pooled = 0;
     while let Some(result) = blocked_pooled.join_next().await {
         let err = result

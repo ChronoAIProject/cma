@@ -3,7 +3,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { createClient } from '@cma/client';
-import { AgentShareLinksDialog } from './AgentShareLinks';
+import { AgentShareLinksDialog } from './AgentShareLinksDialog';
 import { readRevocations } from './revocationIntent';
 import { retainTaskViewer } from '../create/taskIdentity';
 

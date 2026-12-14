@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { channelCapabilities } from '../../../build/fixtures/eventGateway';
 import { RelayCapabilitiesContext } from '../RelayCapabilities';
-import { SourceFields } from './SourceFields';
+import { SourceFields } from '../studio/ConnectionPanel';
 import type { Fields } from './model';
 
 function source(platform: string, verification: Fields): Fields {

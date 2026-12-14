@@ -58,7 +58,9 @@ test('LOCAL completed-turn recovery agrees across task, header and tools after r
       'Inspect synthetic file - running',
     );
     fixture.gap(1);
-    await expect(conversationStatus(page, 'Refreshing live updates…')).toHaveCount(1);
+    await expect(
+      conversationStatus(page, 'Live reply may be incomplete. Waiting for recorded output.'),
+    ).toHaveCount(1);
     complete(fixture);
     await expect(page.getByText('Synthetic final answer', { exact: true })).toBeVisible();
     await page.locator('.tool-calls__toggle').click();
@@ -71,14 +73,18 @@ test('LOCAL completed-turn recovery agrees across task, header and tools after r
     await expect(headerStatus(page, 'Ready')).toBeVisible();
     await expect(progress.getByText('Turn ended', { exact: true })).toHaveCount(0);
     await expect(progress.locator('.agent-mascot__artwork')).toHaveCount(0);
-    await expect(conversationStatus(page, 'Refreshing live updates…')).toHaveCount(0);
+    await expect(
+      conversationStatus(page, 'Live reply may be incomplete. Waiting for recorded output.'),
+    ).toHaveCount(0);
     await expect(page.locator('[data-streaming]')).toHaveCount(0);
     await page.reload();
     await expect.poll(() => fixture.streams.size).toBe(1);
     fixture.gap(null);
     await expect(task(page)).toHaveAccessibleName(/Turn ended/);
     await expect(headerStatus(page, 'Ready')).toBeVisible();
-    await expect(conversationStatus(page, 'Refreshing live updates…')).toHaveCount(0);
+    await expect(
+      conversationStatus(page, 'Live reply may be incomplete. Waiting for recorded output.'),
+    ).toHaveCount(0);
     await page.goto('/agent-manager');
     await task(page).click();
     await expect(page.getByText('Synthetic final answer', { exact: true })).toBeVisible();
@@ -90,14 +96,20 @@ test('LOCAL completed-turn recovery agrees across task, header and tools after r
     );
     fixture.append({ type: 'status_changed', from: 'ready', to: 'working' });
     fixture.gap(next);
-    await expect(conversationStatus(page, 'Refreshing live updates…')).toHaveCount(1);
+    await expect(
+      conversationStatus(page, 'Live reply may be incomplete. Waiting for recorded output.'),
+    ).toHaveCount(1);
     fixture.append({ type: 'turn_completed', turn_sequence: 1 });
     await expect(task(page)).toHaveAccessibleName(/Working/);
     await expect(headerStatus(page, 'Working')).toBeVisible();
-    await expect(conversationStatus(page, 'Refreshing live updates…')).toHaveCount(1);
+    await expect(
+      conversationStatus(page, 'Live reply may be incomplete. Waiting for recorded output.'),
+    ).toHaveCount(1);
     fixture.append({ type: 'turn_completed', turn_sequence: next });
     fixture.append({ type: 'status_changed', from: 'working', to: 'ready' });
-    await expect(conversationStatus(page, 'Refreshing live updates…')).toHaveCount(0);
+    await expect(
+      conversationStatus(page, 'Live reply may be incomplete. Waiting for recorded output.'),
+    ).toHaveCount(0);
     await expect(task(page)).toHaveAccessibleName(/Turn ended/);
     noWrites(fixture);
   } finally {
@@ -184,7 +196,9 @@ for (const failure of ['503', 'stream close']) {
       await expect(
         conversationStatus(page, 'Live updates are reconnecting. Recorded activity is retained.'),
       ).toBeVisible();
-      await expect(conversationStatus(page, 'Refreshing live updates…')).toHaveCount(0);
+      await expect(
+        conversationStatus(page, 'Live reply may be incomplete. Waiting for recorded output.'),
+      ).toHaveCount(0);
       await expect(page.getByText('Synthetic final answer', { exact: true })).toBeVisible();
       unavailable = false;
       await expect.poll(() => fixture.streams.size).toBe(1);
@@ -193,7 +207,9 @@ for (const failure of ['503', 'stream close']) {
         conversationStatus(page, 'Live updates are reconnecting. Recorded activity is retained.'),
       ).toHaveCount(0);
       await expect(page.getByText('Synthetic final answer', { exact: true })).toBeVisible();
-      await expect(conversationStatus(page, 'Refreshing live updates…')).toHaveCount(0);
+      await expect(
+        conversationStatus(page, 'Live reply may be incomplete. Waiting for recorded output.'),
+      ).toHaveCount(0);
       noWrites(fixture);
     } finally {
       await fixture.close(page);

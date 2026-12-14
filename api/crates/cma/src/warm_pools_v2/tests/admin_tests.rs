@@ -18,6 +18,7 @@ async fn a_keyed_create_is_accepted_replayed_settled_and_refused_when_reused() {
     harness.source.release(WarmPoolLane::Agent, 1, 2);
     let admin = harness.admin();
     let body = ConfigureWarmPoolBody {
+        runtime: Default::default(),
         cpu_millis: 2_000,
         memory_mib: 4_096,
         target_replicas: 3,
@@ -32,9 +33,16 @@ async fn a_keyed_create_is_accepted_replayed_settled_and_refused_when_reused() {
     assert_eq!(fresh.pool.target_replicas, 3);
     assert_eq!(fresh.pool.status, "pending");
     assert!(!fresh.pool.machine);
-    assert_eq!(harness.wake.take(), [Wake::Pool(pool_id.clone())]);
+    assert_eq!(
+        harness.wake.take(),
+        [
+            Wake::Pool(pool_id.clone()),
+            Wake::Lane(WarmPoolLane::Agent),
+            Wake::Prepared(WarmPoolLane::Agent)
+        ]
+    );
     let record = harness.store.target(&pool_id);
-    assert_eq!(record.target.mode, WarmPoolMode::OperatorCustom);
+    assert_eq!(record.target.mode, WarmPoolMode::LaneDefault);
     // Admin admission does not install a foreign HTTP-pod op_lease; the shard
     // owner acquires the lease immediately without a 5s busy stall.
     assert_eq!(record.target.op_lease, None);
@@ -51,7 +59,12 @@ async fn a_keyed_create_is_accepted_replayed_settled_and_refused_when_reused() {
     let record = harness.store.target(&pool_id);
     let step = harness
         .reconciler()
-        .reconcile(&record, &[], "other-shard-owner", NOW)
+        .reconcile(
+            &record,
+            &[harness.store.lane(WarmPoolLane::Agent)],
+            "other-shard-owner",
+            NOW,
+        )
         .await
         .unwrap();
     assert_eq!(step, PoolStep::Converged);
@@ -229,11 +242,21 @@ async fn the_list_projects_every_lifecycle_onto_the_released_admin_vocabulary() 
     ] {
         let mut record = target(
             WarmPoolLane::Agent,
-            WarmPoolMode::OperatorCustom,
+            if version == 1 {
+                WarmPoolMode::LaneDefault
+            } else {
+                WarmPoolMode::OperatorCustom
+            },
             status,
             version,
             replicas,
         );
+        if version == 1 {
+            let mut lane = harness.store.lane(WarmPoolLane::Agent);
+            lane.active_default_pool_id = Some(record.target.pool_id.clone());
+            lane.active_image = Some(record.configuration.spec.image.uri.clone());
+            harness.store.set_lane(lane);
+        }
         record.last_reconciliation_failure = failure.map(str::to_owned);
         if let Some((desired, ready)) = provided {
             harness
@@ -300,13 +323,17 @@ async fn a_resize_successor_supersedes_its_predecessors_failure_until_its_own_fe
     harness.store.seed_lane_releases(NOW).await.unwrap();
     let mut record = target(
         WarmPoolLane::Agent,
-        WarmPoolMode::OperatorCustom,
+        WarmPoolMode::LaneDefault,
         WarmPoolStatus::Active,
         1,
         2,
     );
     record.last_reconciliation_failure = Some("quota".into());
     let pool_id = record.target.pool_id.clone();
+    let mut lane = harness.store.lane(WarmPoolLane::Agent);
+    lane.active_default_pool_id = Some(pool_id.clone());
+    lane.active_image = Some(record.configuration.spec.image.uri.clone());
+    harness.store.set_lane(lane);
     harness.control.provide(&pool_id, 2, 2);
     harness.store.insert(record);
     let admin = harness.admin();

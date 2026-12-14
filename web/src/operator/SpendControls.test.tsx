@@ -1,4 +1,4 @@
-import { openSettingsEditors } from './settingsTestSupport';
+import { openSettingsEditors } from '../test/settingsTestSupport';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { renderWithQueryClient as render } from '../test/query';
 import userEvent from '@testing-library/user-event';
@@ -7,7 +7,7 @@ import { ApiError } from '@cma/client';
 import { PlatformSettings } from './PlatformSettings';
 import { Operations } from './Operations';
 import { operatorClient, settings, stored } from './testFixtures';
-import { testBudget } from './spendTestFixtures';
+import { testBudget } from '../test/spendTestFixtures';
 
 function setup() {
   const client = operatorClient();
@@ -258,7 +258,7 @@ describe('admin spend controls', () => {
     const { client } = setup();
     render(<Operations client={client} capabilities={['read_activity_log']} />);
     await screen.findByRole('tab', { name: 'Activity' });
-    expect(screen.queryByRole('tab', { name: 'Platform settings' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Platform Settings' })).not.toBeInTheDocument();
     expect(screen.queryByText('Spend controls')).not.toBeInTheDocument();
     expect(client.admin.readSettings).not.toHaveBeenCalled();
   });

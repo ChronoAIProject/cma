@@ -23,7 +23,7 @@ for (const phase of ['first', 'recovery'] as const) {
       const action =
         phase === 'first'
           ? stop
-          : page.getByRole('button', { name: 'Recover pending request', exact: true });
+          : page.getByRole('button', { name: 'Try stopping again', exact: true });
       if (phase === 'recovery') {
         await stop.click();
         await expect(action).toBeEnabled();
@@ -68,7 +68,7 @@ for (const phase of ['first', 'recovery'] as const) {
       const bodyMs = performance.now() - invoked;
       expect(accepted.status()).toBe(202);
       await expect(
-        page.getByRole('button', { name: 'Recover pending request', exact: true }),
+        page.getByRole('button', { name: 'Try stopping again', exact: true }),
       ).toHaveCount(0);
       const timing = await page.evaluate(
         () =>

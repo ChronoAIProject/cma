@@ -132,14 +132,14 @@ export function registerChannelUpdateRecoveryCases() {
           });
         });
         await page.getByRole('button', { name: /^Channel: Team workspace/ }).click();
-        const dialog = page.getByRole('dialog', { name: 'Channel settings' });
+        const dialog = page.getByRole('complementary', { name: 'Channel settings' });
         const name = dialog.getByLabel('Channel name', { exact: true });
         await dialog.getByRole('button', { name: 'Remove destination 1', exact: true }).click();
         const legacyId = dialog.getByLabel('Destination 1 HMAC key ID', { exact: true });
         await expect(legacyId).toHaveValue(' legacy');
         await expect(legacyId).not.toHaveAttribute('aria-invalid', 'true');
         await name.fill('Confirmed edit');
-        await dialog.getByRole('button', { name: 'Save channel', exact: true }).click();
+        await dialog.getByRole('button', { name: 'Save configuration', exact: true }).click();
         const retry = dialog.getByRole('button', { name: 'Retry same request', exact: true });
         await retry.click();
         await expect(
@@ -150,7 +150,7 @@ export function registerChannelUpdateRecoveryCases() {
         expect(JSON.parse(attempts[0]!.body!).reply.sinks).toEqual([webhook]);
         expect(commits).toBe(1);
         await name.fill('Draft after conflict');
-        await dialog.getByRole('button', { name: 'Save channel', exact: true }).click();
+        await dialog.getByRole('button', { name: 'Save configuration', exact: true }).click();
         await expect(dialog.getByRole('alert')).toContainText('The channel version has changed');
         await expect(name).toHaveValue('Draft after conflict');
         expect(attempts[2]?.key).not.toBe(attempts[0]?.key);
@@ -231,11 +231,11 @@ export function channelLifecycleCases() {
     await page.getByRole('button', { name: 'Load more channels', exact: true }).click();
     await page.getByRole('treeitem').filter({ hasText: 'Second page' }).click();
     await page.getByRole('button', { name: /^Channel: Second page/ }).click();
-    const dialog = page.getByRole('dialog', { name: 'Channel settings' });
+    const dialog = page.getByRole('complementary', { name: 'Channel settings' });
     const input = dialog.getByLabel('Channel name', { exact: true });
     const originalInput = await input.elementHandle();
     await input.fill('Retained second-page draft');
-    await dialog.getByRole('button', { name: 'Save channel', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Save configuration', exact: true }).click();
     await expect(
       dialog.getByRole('button', { name: 'Retry same request', exact: true }),
     ).toBeEnabled();
@@ -252,9 +252,11 @@ export function channelLifecycleCases() {
     await expect(
       dialog.getByRole('button', { name: 'Retry same request', exact: true }),
     ).toBeDisabled();
+    await dialog.getByRole('tab', { name: 'Advanced / JSON' }).click();
     await expect(
       dialog.getByRole('button', { name: 'Delete channel', exact: true }),
     ).toBeDisabled();
+    await dialog.getByRole('tab', { name: 'Connection' }).click();
     await dialog
       .locator('form')
       .first()
@@ -361,9 +363,9 @@ export function channelLifecycleCases() {
         });
       }
       await page.getByRole('button', { name: /^Channel: Team workspace/ }).click();
-      const dialog = page.getByRole('dialog', { name: 'Channel settings' });
+      const dialog = page.getByRole('complementary', { name: 'Channel settings' });
       await expect(
-        dialog.getByRole('button', { name: 'Save channel', exact: true }),
+        dialog.getByRole('button', { name: 'Save configuration', exact: true }),
       ).toBeDisabled();
       await expect(
         dialog.getByRole('button', { name: 'Send test event', exact: true }),
@@ -377,16 +379,18 @@ export function channelLifecycleCases() {
       expect(writes).toEqual([]);
       await dialog.getByRole('button', { name: 'Close', exact: true }).click();
       await page.getByRole('button', { name: /^Producer: Telegram, NyxID relay/ }).click();
-      const producer = page.getByRole('dialog');
+      const producer = page.getByRole('complementary');
       await expect(
         producer.getByRole('button', { name: 'Save producer', exact: true }),
       ).toBeDisabled();
       await expect(
         producer.getByRole('button', { name: 'Check configuration', exact: true }),
       ).toBeDisabled();
+      await producer.getByRole('tab', { name: 'Send Message' }).click();
       await expect(
         producer.getByRole('button', { name: 'Review message', exact: true }),
       ).toBeDisabled();
+      await producer.getByRole('tab', { name: 'Connection' }).click();
       await producer
         .locator('form')
         .first()
@@ -409,7 +413,7 @@ export function channelLifecycleCases() {
         'Retained lifecycle draft',
       );
       await expect(
-        dialog.getByRole('button', { name: 'Save channel', exact: true }),
+        dialog.getByRole('button', { name: 'Save configuration', exact: true }),
       ).toBeDisabled();
       await dialog.getByRole('button', { name: 'Close', exact: true }).click();
       const endLayoutRecovery = await allowLayoutDuringRecovery();
@@ -422,7 +426,7 @@ export function channelLifecycleCases() {
         'Retained lifecycle draft',
       );
       await endLayoutRecovery();
-      await dialog.getByRole('button', { name: 'Save channel', exact: true }).click();
+      await dialog.getByRole('button', { name: 'Save configuration', exact: true }).click();
       await expect(
         dialog.getByRole('button', { name: 'Retry same request', exact: true }),
       ).toBeEnabled();
@@ -461,11 +465,14 @@ export function channelLifecycleCases() {
       endpoints: undefined,
     });
     await page.getByRole('button', { name: /^Channel: Team workspace/ }).click();
-    const dialog = page.getByRole('dialog', { name: 'Channel settings' });
-    await expect(dialog.getByRole('button', { name: 'Save channel', exact: true })).toBeDisabled();
+    const dialog = page.getByRole('complementary', { name: 'Channel settings' });
+    await expect(
+      dialog.getByRole('button', { name: 'Save configuration', exact: true }),
+    ).toBeDisabled();
     await expect(
       dialog.getByRole('button', { name: 'Send test event', exact: true }),
     ).toBeDisabled();
+    await dialog.getByRole('tab', { name: 'Advanced / JSON' }).click();
     await dialog.getByRole('button', { name: 'Delete channel', exact: true }).click();
     await dialog.getByRole('button', { name: 'Confirm delete', exact: true }).click();
     await expect(dialog.getByRole('alert')).toHaveText('Local result unconfirmed');

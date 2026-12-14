@@ -1,12 +1,10 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../../api/context';
 import { unavailableClient } from '../../api/client';
 import { fileBase64, type AgentFilesClient } from '../../api/agentFiles';
-import { AgentFiles } from './AgentFiles';
-
-import { holdOverlayExit } from '../../ui/overlayTestAnimation';
+import { AgentSidePanel } from '../AgentSidePanel';
 
 function fixture() {
   const files: AgentFilesClient = {
@@ -26,54 +24,17 @@ function fixture() {
   const client = { ...unavailableClient, files };
   const view = (active = true, agentId = 'agent-one') => (
     <CmaClientProvider client={client}>
-      <AgentFiles agentId={agentId} active={active} />
+      <AgentSidePanel
+        agentId={agentId}
+        shared={false}
+        panel={active ? 'files' : undefined}
+        onClose={vi.fn()}
+        onAccessChanged={vi.fn()}
+      />
     </CmaClientProvider>
   );
   return { files, view, ...render(view()) };
 }
-
-it('keeps draft confirmation interactive, then fades an inert dialog before unmounting', async () => {
-  const { files } = fixture();
-  const browse = screen.getByRole('button', { name: 'Browse files' });
-  await userEvent.click(browse);
-  await userEvent.click(await screen.findByRole('button', { name: 'draft.txt' }));
-  const editor = await screen.findByRole('textbox', { name: 'Contents of draft.txt' });
-  fireEvent.change(editor, { target: { value: 'unsaved work' } });
-  const modal = document.querySelector('.react-aria-ModalOverlay')!;
-  const finish = holdOverlayExit(modal);
-  fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-  expect(modal).not.toHaveAttribute('data-exiting');
-  expect(editor).toHaveValue('unsaved work');
-  expect(screen.getByRole('alert')).toHaveTextContent('Discard');
-  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-  expect(editor).toHaveValue('unsaved work');
-  fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
-  expect(screen.queryByRole('dialog')).toBeNull();
-  expect(modal).toHaveAttribute('data-exiting');
-  expect(modal).toHaveAttribute('inert');
-  await waitFor(() => expect(browse).toHaveFocus());
-  expect(document.documentElement.style.overflow).not.toBe('hidden');
-  expect(modal).toBeInTheDocument();
-  await act(async () => finish());
-  expect(modal).not.toBeInTheDocument();
-  expect(files.write).not.toHaveBeenCalled();
-});
-
-it('cancels a stale exit timer when Files is quickly reopened', async () => {
-  fixture();
-  const browse = screen.getByRole('button', { name: 'Browse files' });
-  await userEvent.click(browse);
-  await screen.findByRole('button', { name: 'draft.txt' });
-  const modal = document.querySelector('.react-aria-ModalOverlay')!;
-  const finish = holdOverlayExit(modal);
-  fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-  fireEvent.click(browse);
-  await act(async () => finish());
-  expect(screen.getAllByRole('dialog', { name: 'Files' })).toHaveLength(1);
-  expect(modal).not.toHaveAttribute('data-exiting');
-  expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus();
-});
 
 it('removes previews and cancels requests immediately when the panel becomes inactive', async () => {
   const { files, view, rerender } = fixture();
@@ -82,11 +43,10 @@ it('removes previews and cancels requests immediately when the panel becomes ina
     readSignal = options?.signal;
     return new Promise(() => {});
   });
-  await userEvent.click(screen.getByRole('button', { name: 'Browse files' }));
   await userEvent.click(await screen.findByRole('button', { name: 'draft.txt' }));
   expect(readSignal?.aborted).toBe(false);
   rerender(view(false));
-  expect(document.querySelector('.react-aria-ModalOverlay')).toBeNull();
+  expect(screen.queryByRole('complementary', { name: 'Agent computer' })).not.toBeInTheDocument();
   expect(readSignal?.aborted).toBe(true);
 });
 
@@ -97,7 +57,6 @@ it('clears old previews and cancels requests immediately when the Agent changes'
     readSignal = options?.signal;
     return new Promise(() => {});
   });
-  await userEvent.click(screen.getByRole('button', { name: 'Browse files' }));
   await userEvent.click(await screen.findByRole('button', { name: 'draft.txt' }));
   rerender(view(true, 'agent-two'));
   expect(readSignal?.aborted).toBe(true);

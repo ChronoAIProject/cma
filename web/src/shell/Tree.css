@@ -211,13 +211,6 @@ body:not([data-ds-dark-theme])
   color: var(--dsw-alias-state-error-primary);
 }
 
-.tree-row__paused {
-  display: inline-flex;
-  width: 14px;
-  height: 14px;
-  color: var(--dsw-alias-state-warn-primary);
-}
-
 .tree-row[data-reviving] .tree-row__icon {
   animation: tree-reviving var(--ds-transition-duration-slow) var(--ds-ease-in-out) infinite
     alternate;
@@ -463,5 +456,26 @@ body:not([data-ds-dark-theme])
 
   .task-running__dot {
     animation: none;
+  }
+}
+
+.tree-row__quick-actions {
+  display: none;
+  flex: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  /* Reserve space for both action groups so a focus change cannot move a child mid-click. */
+  .tree-row:has(.tree-row__quick-actions) {
+    grid-template-columns: 20px minmax(0, 1fr) auto auto;
+  }
+
+  .tree-row__quick-actions {
+    display: inline-flex;
+    visibility: hidden;
+  }
+
+  .tree-row:is(:hover, :focus-within) .tree-row__quick-actions {
+    visibility: visible;
   }
 }

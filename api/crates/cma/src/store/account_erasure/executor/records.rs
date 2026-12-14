@@ -72,7 +72,7 @@ pub(super) async fn run(
     .await;
     let batch = match result {
         Ok(batch) => batch,
-        Err(Error::Interrupted { error, batch }) if progressed(&batch) => {
+        Err(Error::Interrupted { error, batch }) if batch.progressed() => {
             // Keep the partial progress with the error's own disposition: a
             // permanent refusal blocks, anything else resumes from here.
             acknowledge(&mut inventory, &mut checkpoint, &batch, subject);
@@ -146,13 +146,6 @@ pub(super) fn known_from(
         operations: checkpoint.mint_operations.iter().cloned().collect(),
         missing_proof: false,
     }
-}
-
-fn progressed(batch: &Batch) -> bool {
-    !batch.deleted.is_empty()
-        || !batch.redacted.is_empty()
-        || !batch.discovered.is_empty()
-        || !batch.pending_key_ids.is_empty()
 }
 
 /// Union the batch's discoveries and key obligations into the durable

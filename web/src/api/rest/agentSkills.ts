@@ -2,8 +2,8 @@ import { ApiError, ProtocolError, retryAfterMilliseconds } from '@cma/client';
 import type { AgentSkillsView, CmaWebClient } from '../client';
 
 export class AgentSkillsError extends ApiError {
-  constructor(message: string, status: number, retryAfterMs?: number) {
-    super(status, message, undefined, undefined, retryAfterMs);
+  constructor(message: string, status: number, retryAfterMs?: number, code?: string) {
+    super(status, message, code, undefined, retryAfterMs);
   }
 }
 async function request(id: string, init: RequestInit): Promise<AgentSkillsView> {
@@ -13,11 +13,15 @@ async function request(id: string, init: RequestInit): Promise<AgentSkillsView> 
     ...init,
   });
   if (!response.ok) {
-    const problem = (await response.json().catch(() => ({}))) as { detail?: unknown };
+    const problem = (await response.json().catch(() => null)) as {
+      detail?: unknown;
+      code?: unknown;
+    } | null;
     throw new AgentSkillsError(
-      typeof problem.detail === 'string' ? problem.detail : 'Agent skills are unavailable.',
+      typeof problem?.detail === 'string' ? problem.detail : 'Agent skills are unavailable.',
       response.status,
       retryAfterMilliseconds(response),
+      problem?.code === 'agent_owner_unavailable' ? problem.code : undefined,
     );
   }
   const value = (await response.json()) as AgentSkillsView;

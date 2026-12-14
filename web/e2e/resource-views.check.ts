@@ -188,21 +188,17 @@ test('LOCAL organization inventory, retained creation export and shared Agent co
     page.getByRole('menu', { name: 'More Agent actions' }).getByText('Created manually'),
   ).toBeVisible();
   await page.keyboard.press('Escape');
-  const showDetails = page.getByRole('button', { name: 'Show Agent details', exact: true });
-  const details = page.getByRole('complementary', { name: 'Agent details' });
-  const refreshAccess = details.getByRole('button', { name: 'Refresh access', exact: true });
-  await showDetails.click();
+  const details = page.getByRole('region', { name: 'Shared Agent access' });
+  const refreshAccess = page.getByRole('button', { name: 'Refresh access', exact: true });
   await expect(details.getByText('Created manually', { exact: true })).toBeVisible();
   admin = true;
   await refreshAccess.click();
-  await details.getByRole('button', { name: 'Close Agent details', exact: true }).click();
   await page
     .getByRole('textbox', { name: 'Message', exact: true })
     .fill('Review from the current organization admin.');
   await page.getByRole('button', { name: 'Send message' }).click();
   await expect.poll(() => writes.length).toBe(1);
   expect(writes).toEqual([{ text: 'Review from the current organization admin.' }]);
-  await showDetails.click();
   revoked = true;
   await refreshAccess.click();
   await expect(page.getByRole('heading', { name: 'Agent unavailable' })).toBeVisible();
@@ -211,7 +207,7 @@ test('LOCAL organization inventory, retained creation export and shared Agent co
   await page.getByRole('button', { name: 'Show navigation', exact: true }).click();
   await page.getByRole('button', { name: 'Refresh Agents', exact: true }).click();
   await expect(page.getByText('No Agents match this scope and status on this page.')).toBeVisible();
-  await expect(page.getByText(agent.title, { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: agent.title, exact: true })).toHaveCount(0);
   expect(forbidden).toEqual([]);
   expect(boundary.unexpected).toEqual([]);
   expect(boundary.errors).toEqual([]);

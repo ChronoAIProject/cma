@@ -12,7 +12,7 @@ use mongodb::ClientSession;
 
 // A live retained boot rejects a different manager at its incumbent epoch.
 // The caller keeps using the observed epoch as the compare-and-set predicate.
-pub(super) fn receiver_epoch(
+pub(in crate::store) fn receiver_epoch(
     row: &Document,
     current: &Sandbox,
     member: &str,

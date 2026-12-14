@@ -1,7 +1,10 @@
+import { enterChannelField, enterStudioAgent, nextStudioStep } from './fields.test-support';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ChannelEditor, type Channel, type EditorSection } from '../ChannelEditor';
+import { ChannelStudio } from '../studio/ChannelStudio';
+import type { Channel } from '../channelTypes';
+import type { EditorSection } from '../channelForm/model';
 import { fixtureProfile } from './model.fixtures';
 import {
   maxMcpServerUrlBytes,
@@ -123,7 +126,8 @@ it.each(['keyboard', 'pointer'])(
   'focuses Add MCP server after %s removal of the only server',
   async (method) => {
     const user = userEvent.setup();
-    render(<ChannelEditor ownerSubject="local-owner" onDone={vi.fn()} denied={vi.fn()} />);
+    render(<ChannelStudio ownerSubject="local-owner" onDone={vi.fn()} denied={vi.fn()} />);
+    enterStudioAgent();
     await user.click(screen.getByText('Advanced Agent tools and environment'));
     const add = screen.getByRole('button', { name: 'Add MCP server' });
     await user.click(add);
@@ -137,7 +141,7 @@ it.each(['keyboard', 'pointer'])(
   },
 );
 
-describe('MCP server URL validation in ChannelEditor', () => {
+describe('MCP server URL validation in ChannelStudio', () => {
   it('rejects bare https:// and malformed endpoints across recreated rows, and saves valid HTTPS endpoints', async () => {
     const channel = channelFixture();
     const fetcher = vi.fn().mockImplementation(async (_url, init) => {
@@ -151,7 +155,7 @@ describe('MCP server URL validation in ChannelEditor', () => {
     vi.stubGlobal('fetch', fetcher);
 
     render(
-      <ChannelEditor
+      <ChannelStudio
         channel={channel}
         section={{ kind: 'consumer', id: 'default' }}
         onDone={vi.fn()}
@@ -246,7 +250,7 @@ describe('MCP server URL validation in ChannelEditor', () => {
     vi.stubGlobal('fetch', fetcher);
 
     render(
-      <ChannelEditor
+      <ChannelStudio
         channel={channelFixture()}
         section={{ kind: 'consumer', id: 'default' }}
         onDone={vi.fn()}
@@ -278,15 +282,17 @@ describe('MCP server URL validation in ChannelEditor', () => {
     );
   });
 
-  it('disables Create channel when a new channel has an invalid MCP server URL', async () => {
+  it('blocks the Agent step when a new channel has an invalid MCP server URL', async () => {
     const fetcher = vi.fn();
     vi.stubGlobal('fetch', fetcher);
 
-    render(<ChannelEditor ownerSubject="local-owner" onDone={vi.fn()} denied={vi.fn()} />);
+    render(<ChannelStudio ownerSubject="local-owner" onDone={vi.fn()} denied={vi.fn()} />);
 
     const user = userEvent.setup();
-    const create = screen.getByRole('button', { name: 'Create channel' });
-    expect(create).toBeEnabled();
+    enterStudioAgent();
+    enterChannelField('Model', 'gpt-fixture');
+    enterChannelField('Provider agent key', 'fixture-provider');
+    await user.click(screen.getByText('Advanced Agent tools and environment'));
 
     await user.click(screen.getByRole('button', { name: 'Add MCP server' }));
     const urlInput = screen.getByLabelText('Server 1 URL');
@@ -294,17 +300,20 @@ describe('MCP server URL validation in ChannelEditor', () => {
 
     expect(urlInput).toHaveAttribute('aria-invalid', 'true');
     expect(urlInput).toBeInvalid();
-    expect(create).toBeDisabled();
+    nextStudioStep();
+    expect(screen.getByRole('heading', { name: 'Fix these fields to continue' })).toHaveFocus();
+    expect(fetcher).not.toHaveBeenCalled();
 
     fireEvent.change(urlInput, { target: { value: 'https://tools.example/mcp' } });
     expect(urlInput).toBeValid();
-    expect(create).toBeEnabled();
+    nextStudioStep();
+    expect(screen.getByRole('button', { name: 'Create channel' })).toBeEnabled();
   });
 
   it('keeps channel settings saves unblocked by an unsaved invalid MCP server URL draft', async () => {
     const channel = channelFixture();
     const view = (section: EditorSection) => (
-      <ChannelEditor channel={channel} section={section} onDone={vi.fn()} denied={vi.fn()} />
+      <ChannelStudio channel={channel} section={section} onDone={vi.fn()} denied={vi.fn()} />
     );
     const { rerender } = render(view({ kind: 'consumer', id: 'default' }));
     await userEvent.click(screen.getByRole('button', { name: 'Add MCP server' }));
@@ -312,6 +321,6 @@ describe('MCP server URL validation in ChannelEditor', () => {
     expect(screen.getByRole('button', { name: 'Save agent settings' })).toBeDisabled();
 
     rerender(view({ kind: 'channel' }));
-    expect(screen.getByRole('button', { name: 'Save channel' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Save configuration' })).toBeEnabled();
   });
 });

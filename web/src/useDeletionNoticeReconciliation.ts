@@ -1,17 +1,31 @@
 import { useLayoutEffect, useMemo, useState } from 'react';
 import type { CmaWebClient, ReadOptions } from './api/client';
 import type { AgentDetail } from './api/types';
+import { ApiError } from '@cma/client';
+import { currentSuccessToast, invalidateToastResult } from './state/toasts';
+import { sandboxActionResource } from './sandbox/sandboxActionRequest';
 import { coalesceDetailReads } from './api/detailReads';
 import { agentDetail } from './api/rest/hierarchy';
 import type { DeleteAction, DeletionRequest } from './deletion';
 import { forgetDeletion, restoreDeletions, sameDeletionRequest } from './deletionRecovery';
 
-function targetId(action: DeleteAction) {
+export function targetId(action: DeleteAction) {
   return action.kind === 'delete_sandbox'
     ? action.sandboxId
     : action.kind === 'remove_workspace'
       ? action.workspaceId
       : action.agentId;
+}
+
+export function acceptedDeletionForTarget(
+  requests: readonly DeletionRequest[],
+  kind: DeleteAction['kind'],
+  id: string | undefined,
+) {
+  const matches = requests.filter(
+    (request) => request.action.kind === kind && targetId(request.action) === id,
+  );
+  return matches.length === 1 && matches[0]?.accepted ? matches[0] : undefined;
 }
 
 const completedRequests = new WeakMap<CmaWebClient, DeletionRequest[]>();
@@ -91,14 +105,12 @@ function observeAcceptedDeletions(
   let authority: ReadAuthority | undefined;
   const latestAgentReads = new Map<string, object>();
   const matching = (kind: DeleteAction['kind'], id: string) =>
-    restoreDeletions(viewerId).filter(
-      (request) => request.action.kind === kind && targetId(request.action) === id,
-    );
+    acceptedDeletionForTarget(restoreDeletions(viewerId), kind, id);
   const isCurrent = (permission: ReadAuthority | undefined, options?: ReadOptions) =>
     active && permission?.authorized && authority === permission && !options?.signal?.aborted;
   const settle = (request: DeletionRequest) => {
     const current = matching(request.action.kind, targetId(request.action));
-    if (current.length === 1 && current[0]?.accepted && sameDeletionRequest(current[0], request)) {
+    if (current && sameDeletionRequest(current, request)) {
       completed.push(request);
       forgetDeletion(viewerId, request.key);
       onSettled(request);
@@ -112,8 +124,7 @@ function observeAcceptedDeletions(
     ) =>
     async (id: string, options?: ReadOptions): Promise<T> => {
       const permission = authority;
-      const before = matching(kind, id);
-      const request = before.length === 1 && before[0]?.accepted ? before[0] : undefined;
+      const request = matching(kind, id);
       const value = await read(id, options);
       if (request && isCurrent(permission, options) && complete(value, id)) settle(request);
       return value;
@@ -136,16 +147,9 @@ function observeAcceptedDeletions(
           const detail = project(value);
           const retired = detail !== undefined && hasRetiredParent(detail, id);
           if (permission?.selectedAgentId === id) onAgent(permission, retired ? detail : undefined);
-          const parent = before.filter(
-            (request) =>
-              request.action.kind === 'delete_sandbox' &&
-              targetId(request.action) === detail?.sandbox.id,
-          );
-          if (retired && parent.length === 1 && parent[0]?.accepted) settle(parent[0]);
-          const agent = before.filter(
-            (request) => request.action.kind === 'delete_agent' && targetId(request.action) === id,
-          );
-          const request = agent.length === 1 && agent[0]?.accepted ? agent[0] : undefined;
+          const parent = acceptedDeletionForTarget(before, 'delete_sandbox', detail?.sandbox.id);
+          if (retired && parent) settle(parent);
+          const request = acceptedDeletionForTarget(before, 'delete_agent', id);
           if (
             settleAgent &&
             request &&
@@ -186,14 +190,41 @@ function observeAcceptedDeletions(
             ),
           ),
         );
+  const readSandbox = observe(
+    'delete_sandbox',
+    source.readSandbox.bind(source),
+    (value, id) => value.id === id && value.status === 'retired',
+  );
   const client: CmaWebClient = {
     ...source,
     resourceViews,
-    readSandbox: observe(
-      'delete_sandbox',
-      source.readSandbox.bind(source),
-      (value, id) => value.id === id && value.status === 'retired',
-    ),
+    async readSandbox(id, options) {
+      const permission = authority;
+      const result =
+        permission &&
+        currentSuccessToast(viewerId, permission.authEpoch, sandboxActionResource(id));
+      try {
+        const detail = await readSandbox(id, options);
+        if (
+          result &&
+          isCurrent(permission, options) &&
+          detail.id === id &&
+          (detail.lifecycle?.operation !== undefined ||
+            !result.scope.stateRevision.startsWith(`${detail.status}:`))
+        )
+          invalidateToastResult(result);
+        return detail;
+      } catch (failure) {
+        if (
+          result &&
+          isCurrent(permission, options) &&
+          failure instanceof ApiError &&
+          [401, 403, 404].includes(failure.status)
+        )
+          invalidateToastResult(result);
+        throw failure;
+      }
+    },
     readWorkspace: observe(
       'remove_workspace',
       source.readWorkspace.bind(source),
@@ -202,7 +233,7 @@ function observeAcceptedDeletions(
     readAgent: observeAgent(source.readAgent.bind(source), (value) => value, true),
   };
 
-  const reads = coalesceDetailReads(client);
+  const reads = coalesceDetailReads(client, () => authority, source);
   completedRequests.set(reads.client, completed);
   completedRequests.set(client, completed);
   return {

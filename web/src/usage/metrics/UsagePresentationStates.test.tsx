@@ -135,31 +135,35 @@ it('renders authoritative, parked, unavailable, and stale lifecycle badges in ta
   );
 
   const parkedRow = (await screen.findByRole('button', { name: 'Parked Sandbox' })).closest('tr')!;
-  expect(within(parkedRow).getByText('Runtime update needs attention')).toBeVisible();
-  expect(within(parkedRow).queryByText('Updating runtime')).not.toBeInTheDocument();
+  expect(within(parkedRow).getByText('Update needs attention')).toBeVisible();
+  expect(within(parkedRow).queryByText('Updating environment')).not.toBeInTheDocument();
 
   const updatingRow = screen.getByRole('button', { name: 'Updating Sandbox' }).closest('tr')!;
-  expect(within(updatingRow).getByText('Updating runtime')).toBeVisible();
+  expect(within(updatingRow).getByText('Updating environment')).toBeVisible();
 
   const unavailableRow = screen.getByRole('button', { name: 'Unavailable Sandbox' }).closest('tr')!;
   expect(within(unavailableRow).getByText('Status unavailable')).toBeVisible();
-  expect(within(unavailableRow).queryByText('Updating runtime')).not.toBeInTheDocument();
+  expect(within(unavailableRow).queryByText('Updating environment')).not.toBeInTheDocument();
 
   await actor.click(screen.getByRole('button', { name: 'Unavailable Sandbox' }));
   const detail = await screen.findByRole('region', { name: 'Sandbox usage details' });
   expect(await within(detail).findByText('Status unavailable')).toBeVisible();
-  expect(within(detail).getByText('Current lifecycle status could not be verified.')).toBeVisible();
+  expect(
+    within(detail).getByText(
+      'We couldn’t confirm the environment’s status. Refresh to check again.',
+    ),
+  ).toBeVisible();
 
   await actor.click(screen.getByRole('button', { name: 'Parked Sandbox' }));
   const parkedDetail = await screen.findByRole('region', { name: 'Sandbox usage details' });
-  expect(await within(parkedDetail).findByText('Runtime update needs attention')).toBeVisible();
-  expect(within(parkedDetail).queryByText('Updating runtime')).not.toBeInTheDocument();
+  expect(await within(parkedDetail).findByText('Update needs attention')).toBeVisible();
+  expect(within(parkedDetail).queryByText('Updating environment')).not.toBeInTheDocument();
   expect(
-    within(parkedDetail).getByText('A runtime update did not finish and needs attention.'),
+    within(parkedDetail).getByText('The update stopped. Review the update before retrying.'),
   ).toBeVisible();
 });
 
-it('marks active transitions Status stale while refreshing and commits updated authoritative state', async () => {
+it('marks active transitions Last known status while refreshing and commits updated authoritative state', async () => {
   const actor = userEvent.setup();
   const updatingRow: UsageMetricRow = {
     ...metricRow,
@@ -210,25 +214,23 @@ it('marks active transitions Status stale while refreshing and commits updated a
   );
 
   const row = (await screen.findByRole('button', { name: 'Transitioning Sandbox' })).closest('tr')!;
-  expect(within(row).getByText('Updating runtime')).toBeVisible();
+  expect(within(row).getByText('Updating environment')).toBeVisible();
   await actor.click(screen.getByRole('button', { name: 'Transitioning Sandbox' }));
   const detail = await screen.findByRole('region', { name: 'Sandbox usage details' });
-  expect(await within(detail).findByText('Updating runtime')).toBeVisible();
+  expect(await within(detail).findByText('Updating environment')).toBeVisible();
 
   await actor.click(screen.getByRole('button', { name: 'Refresh usage' }));
-  expect(within(row).getByText('Status stale')).toBeVisible();
-  expect(within(row).queryByText('Updating runtime')).not.toBeInTheDocument();
-  expect(within(detail).getByText('Status stale')).toBeVisible();
+  expect(within(row).getByText('Last known status')).toBeVisible();
+  expect(within(row).queryByText('Updating environment')).not.toBeInTheDocument();
+  expect(within(detail).getByText('Last known status')).toBeVisible();
   expect(
-    within(detail).getByText(
-      'Lifecycle status is from an earlier snapshot. Refresh to verify current state.',
-    ),
+    within(detail).getByText('This is the last confirmed status. Refresh to check again.'),
   ).toBeVisible();
 
   await act(async () => finishRefresh(reportFixture(false, 'report-two')));
   const nextRow = (await screen.findByRole('button', { name: 'Transitioning Sandbox' })).closest(
     'tr',
   )!;
-  expect(await within(nextRow).findByText('Live')).toBeVisible();
-  expect(within(nextRow).queryByText('Updating runtime')).not.toBeInTheDocument();
+  expect(await within(nextRow).findByText('Running')).toBeVisible();
+  expect(within(nextRow).queryByText('Updating environment')).not.toBeInTheDocument();
 });

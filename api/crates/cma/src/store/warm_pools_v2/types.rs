@@ -3,8 +3,7 @@
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
 use layer2_core::{
     warm_pool::{
-        CandidatePromotionError, PoolOpLease, WarmPoolLane, WarmPoolMode, WarmPoolStatus,
-        WarmPoolTransitionError,
+        CandidatePromotionError, PoolOpLease, WarmPoolLane, WarmPoolStatus, WarmPoolTransitionError,
     },
     SandboxId, SubjectId,
 };
@@ -133,6 +132,7 @@ pub(crate) struct EnsureColdTargetInput {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PoolStatusTransitionInput {
     pub pool_id: String,
+    pub expected_revision: u64,
     /// `Some(fence)` guards an in-flight leased transition; `None` guards an unleased transition.
     pub expected_fence: Option<u64>,
     pub from: WarmPoolStatus,
@@ -165,7 +165,7 @@ pub(crate) struct ReconcileObservation {
 /// Admin write intent evaluated against the 5-state concurrency matrix.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum AdminPoolWriteKind {
-    CreateOrUpdate {
+    Create {
         image: String,
         lane: WarmPoolLane,
         target_replicas: u32,
@@ -175,7 +175,6 @@ pub(crate) enum AdminPoolWriteKind {
         target_replicas: u32,
     },
     Reconcile,
-    Delete,
 }
 
 /// Idempotent admin mutation request backed by `operation_claims`.
@@ -193,20 +192,27 @@ pub(crate) struct AdminPoolWriteRequest {
     pub kind: AdminPoolWriteKind,
     pub expected_revision: Option<u64>,
     pub configuration: Option<NativePoolConfiguration>,
-    pub mode_override: Option<WarmPoolMode>,
+
     pub now_ms: i64,
 }
+
+pub(crate) use layer1_public::rest::admin::warm_pools::DisabledWarmPool;
+/// Synchronous lookup in the local informer, sampled for the transaction's actual predecessor.
+pub(crate) type PoolReadyCount<'a> = dyn Fn(&str) -> Option<u32> + Sync + 'a;
 
 /// Outcome of 3-state admin idempotency admission (`operation_claims`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum AdminAdmitOutcome {
+    Ambiguous,
     Accepted {
         target: WarmPoolTargetDoc,
         is_replay: bool,
+        disabled_pool: Option<DisabledWarmPool>,
     },
     SettledReplay {
         target: WarmPoolTargetDoc,
         outcome: AdminSettledOutcome,
+        disabled_pool: Option<DisabledWarmPool>,
     },
     PayloadMismatch,
     RevisionConflict,

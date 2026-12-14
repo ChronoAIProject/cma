@@ -170,7 +170,7 @@ async fn replace(
     .await?;
     if receipt_matches {
         let (published, pending_exchange) =
-            Stage::verify_publication(&reservation_path, &skills, &installed)
+            Stage::verify_publication(&config.home, &reservation_path, &skills, &installed)
                 .map_err(|_| recovery_conflict())?;
         let proof = match proof {
             Ok(proof) => proof,
@@ -186,7 +186,7 @@ async fn replace(
             return Err(recovery_conflict());
         }
         if let Some(identity) = proof.as_ref().and_then(|proof| proof.candidate_directory) {
-            if DirectoryIdentity::from_file(&installed)? != identity {
+            if !identity.matches(&config.home, &installed)? {
                 return Err(recovery_conflict());
             }
         }
@@ -206,12 +206,18 @@ async fn replace(
             .map_err(|_| recovery_conflict())?;
             let displaced =
                 tree::child_directory(&staged, "new").map_err(|_| recovery_conflict())?;
-            if DirectoryIdentity::from_file(&displaced)? != expected {
+            if !expected.matches(&config.home, &displaced)? {
                 return Err(recovery_conflict());
             }
             require_live_target(&parent, &skills, &request.skill.id, &installed)
                 .map_err(|_| recovery_conflict())?;
-            Stage::confirm_exchange(&reservation_path, &skills, &installed, &displaced)?;
+            Stage::confirm_exchange(
+                &config.home,
+                &reservation_path,
+                &skills,
+                &installed,
+                &displaced,
+            )?;
         }
         return finish_published(
             config,
@@ -280,10 +286,10 @@ async fn replace(
     // preserve all staged, installed and journal evidence for owner action.
     if proof
         .previous_directory
-        .is_some_and(|identity| DirectoryIdentity::from_file(&installed).ok() != Some(identity))
+        .is_some_and(|identity| !identity.matches(&config.home, &installed).unwrap_or(false))
         || proof
             .candidate_directory
-            .is_some_and(|identity| DirectoryIdentity::from_file(&candidate).ok() != Some(identity))
+            .is_some_and(|identity| !identity.matches(&config.home, &candidate).unwrap_or(false))
         || tree::digest_open(&installed, upgrade.previous_receipt.as_ref())
             .ok()
             .as_deref()
@@ -306,7 +312,13 @@ async fn replace(
             .require_current()
             .map_err(|_| recovery_conflict())?;
     }
-    Stage::record_publication(&reservation_path, &skills, &candidate, Some(&installed))?;
+    Stage::record_publication(
+        &config.home,
+        &reservation_path,
+        &skills,
+        &candidate,
+        Some(&installed),
+    )?;
     tree::exchange(&skills, &staged, &request.skill.id, &installed, &candidate)
         .map_err(|_| recovery_conflict())?;
     if let Some(reservation) = &reservation {
@@ -321,7 +333,13 @@ async fn replace(
     }
     require_live_target(&parent, &skills, &request.skill.id, &candidate)
         .map_err(|_| recovery_conflict())?;
-    Stage::confirm_exchange(&reservation_path, &skills, &candidate, &installed)?;
+    Stage::confirm_exchange(
+        &config.home,
+        &reservation_path,
+        &skills,
+        &candidate,
+        &installed,
+    )?;
     point(config, "exchanged")?;
     finish_published(
         config,
@@ -360,7 +378,7 @@ async fn prepare(
         // A profile installation has no marker. Live installations must carry
         // the exact previous receipt; a marker alone never proves its files.
         let installed = tree::directory(target)?;
-        let previous_directory = DirectoryIdentity::from_file(&installed)?;
+        let previous_directory = DirectoryIdentity::on_volume(&config.home, &installed)?;
         let (previous, comparison_tree) =
             tree::prove_previous(&comparison, &installed, upgrade.previous_receipt.as_ref())?;
         if previous.has_extra {
@@ -380,8 +398,8 @@ async fn prepare(
             retain_previous: previous.has_extra,
             comparison_tree: Some(comparison_tree),
             previous_directory: Some(previous_directory),
-            comparison_directory: Some(DirectoryIdentity::from_file(&comparison)?),
-            candidate_directory: Some(DirectoryIdentity::from_file(&extracted)?),
+            comparison_directory: Some(DirectoryIdentity::on_volume(&config.home, &comparison)?),
+            candidate_directory: Some(DirectoryIdentity::on_volume(&config.home, &extracted)?),
         };
         publish_proof(evidence, &proof)?;
         point(config, "proof_published")?;

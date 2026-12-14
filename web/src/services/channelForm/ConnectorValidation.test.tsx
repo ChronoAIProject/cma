@@ -1,6 +1,7 @@
+import { chooseStudioSource, nextStudioStep } from './fields.test-support';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ChannelEditor } from '../ChannelEditor';
+import { ChannelStudio } from '../studio/ChannelStudio';
 import { RelayCapabilitiesContext } from '../RelayCapabilities';
 import {
   available,
@@ -11,7 +12,7 @@ import {
   response,
   source,
 } from './NativeLarkSourceFields.fixtures';
-import { SourceFields } from './SourceFields';
+import { SourceFields } from '../studio/ConnectionPanel';
 import { defaultSource } from './model';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -35,7 +36,7 @@ it.each([
     definition: { ...channel.definition, sources: [defaultSource(type)] },
   };
   render(
-    <ChannelEditor
+    <ChannelStudio
       channel={saved}
       section={{ kind: 'producer', index: 0 }}
       onDone={vi.fn()}
@@ -76,7 +77,7 @@ it('returns focus to the Direct Lark webhook confirmation before sending a reque
   };
   render(
     <RelayCapabilitiesContext value={available}>
-      <ChannelEditor
+      <ChannelStudio
         channel={saved}
         section={{ kind: 'producer', index: 1 }}
         onDone={vi.fn()}
@@ -112,13 +113,11 @@ it('requires an allowed sender in a new direct Lark channel, including after rem
   vi.stubGlobal('fetch', fetcher);
   render(
     <RelayCapabilitiesContext value={available}>
-      <ChannelEditor ownerSubject="local-owner" onDone={vi.fn()} denied={vi.fn()} />
+      <ChannelStudio ownerSubject="local-owner" onDone={vi.fn()} denied={vi.fn()} />
     </RelayCapabilitiesContext>,
   );
   enter('Channel name', 'Lark channel');
-  enter('Provider agent key', 'fixture-agent-key');
-  fireEvent.click(screen.getByRole('button', { name: 'Producer 1 connection type' }));
-  fireEvent.click(screen.getByRole('option', { name: 'Direct Lark / Feishu app' }));
+  chooseStudioSource('Lark / Feishu');
   const senders = within(screen.getByRole('group', { name: 'Allowed sender IDs' }));
   const add = senders.getByRole('button', { name: 'Add Allowed sender IDs' });
   const missingSender = 'Add at least one allowed sender ID.';
@@ -131,17 +130,17 @@ it('requires an allowed sender in a new direct Lark channel, including after rem
   fireEvent.click(screen.getByRole('checkbox', { name: /This is a separate app/ }));
   enterBundle();
 
-  const create = screen.getByRole('button', { name: 'Create channel' });
-  fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'gpt-fixture' } });
-  fireEvent.click(create);
+  nextStudioStep();
   expect(senders.getByText(missingSender)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: /Add at least one allowed sender ID/ }));
   expect(add).toHaveFocus();
   expect(fetcher).not.toHaveBeenCalled();
 
   fireEvent.click(add);
   enter('Allowed sender IDs 1', '   ');
   expect(senders.getByText(missingSender)).toBeVisible();
-  fireEvent.click(create);
+  nextStudioStep();
+  fireEvent.click(screen.getByRole('button', { name: /Enter a sender ID/ }));
   expect(senders.getByLabelText('Allowed sender IDs 1')).toHaveFocus();
   expect(senders.getByText('Enter a sender ID.')).toBeVisible();
   expect(fetcher).not.toHaveBeenCalled();
@@ -151,13 +150,18 @@ it('requires an allowed sender in a new direct Lark channel, including after rem
   fireEvent.click(senders.getByRole('button', { name: 'Remove Allowed sender IDs 1' }));
   expect(senders.getByText(missingSender)).toBeVisible();
   expect(add).toHaveAccessibleDescription(missingSender);
-  fireEvent.click(create);
+  nextStudioStep();
+  fireEvent.click(screen.getByRole('button', { name: /Add at least one allowed sender ID/ }));
   expect(add).toHaveFocus();
   expect(fetcher).not.toHaveBeenCalled();
 
   fireEvent.click(add);
   enter('Allowed sender IDs 1', 'ou_fixture_sender');
-  await act(async () => fireEvent.click(create));
+  nextStudioStep();
+  enter('Model', 'gpt-fixture');
+  enter('Provider agent key', 'fixture-agent-key');
+  nextStudioStep();
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Create channel' })));
   expect(fetcher).toHaveBeenCalledOnce();
   expect(JSON.parse(fetcher.mock.calls[0]![1].body).sources[0].admission).toEqual({
     type: 'allowlist',

@@ -96,7 +96,7 @@ for (const purpose of ['image_rotation', 'revive'] as const) {
     await page.goto('/agent-manager');
     await environments(page);
     const row = resourceRow(page, 'sandbox', boundary.sandbox.id);
-    await expect(row).toContainText('Runtime update needs attention');
+    await expect(row).toContainText('Update needs attention');
     await expect(
       row.locator('xpath=ancestor::*[contains(@class,"resource-tree__section")]').first(),
     ).toContainText('Needs attention');
@@ -107,7 +107,7 @@ for (const purpose of ['image_rotation', 'revive'] as const) {
     await page.reload();
     await environments(page);
     await expect(resourceRow(page, 'sandbox', boundary.sandbox.id)).toContainText(
-      'Runtime update needs attention',
+      'Update needs attention',
     );
     allowDetails = true;
     await page.getByRole('button', { name: 'Tasks', exact: true }).click();
@@ -125,16 +125,15 @@ for (const purpose of ['image_rotation', 'revive'] as const) {
     await page.getByRole('menuitem', { name: /^Retry runtime update/ }).click();
     await expect(page).toHaveURL(`${baseURL}/sandboxes/${boundary.sandbox.id}`);
     expect(writes).toEqual([]);
-    await page.getByRole('tab', { name: 'Activity', exact: true }).click();
-    const activity = page.getByRole('region', { name: 'Activity', exact: true });
+    const activity = page.getByRole('tabpanel', { name: 'Overview', exact: true });
     if (purpose === 'revive') {
       await expect(activity.getByRole('region', { name: 'Sandbox progress' })).toContainText(
-        'Runtime update needs attention',
+        'Update needs attention',
       );
     } else {
       await expect(activity).toContainText('No Sandbox operation is in progress.');
       await expect(
-        page.getByRole('main').locator('header').getByText('Runtime update needs attention', {
+        page.getByRole('main').locator('header').getByText('Update needs attention', {
           exact: true,
         }),
       ).toBeVisible();
@@ -175,10 +174,16 @@ for (const purpose of ['image_rotation', 'revive'] as const) {
       runtime_update: {
         ...boundary.sandbox.runtime_update!,
         state: 'up_to_date',
+        current_version: 'image-newer',
+        target_version: 'image-newer',
+        update_available: false,
         completed_at: localTime,
       },
     };
-    await expect(page.getByRole('main').getByText('Live', { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole('main').locator('header').getByText('Running', { exact: true }),
+    ).toBeVisible();
+    await expect(runtime.getByRole('status')).toHaveText('Runtime updated');
     expect(boundary.writes).toEqual([]);
     expect(boundary.unexpected).toEqual([]);
     expect(boundary.errors).toEqual([]);

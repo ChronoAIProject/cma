@@ -259,6 +259,16 @@ done
         }
     }
 
+    // The shell writes its marker before reading stdin. EOF lets it finish that
+    // write and exit even if the test runs ahead of the newly launched shell.
+    async fn finish_batch_agent(bridge: &crate::bridge::Bridge) {
+        bridge.seal_slot_ingress().await;
+        tokio::time::timeout(std::time::Duration::from_secs(5), bridge.wait_reaped())
+            .await
+            .expect("batch fixture Agent must exit on EOF")
+            .unwrap();
+    }
+
     async fn retained_batch() -> (
         Fixture,
         Arc<Supervisor>,
@@ -394,7 +404,8 @@ done
         let first_left = first_left.unwrap().unwrap();
         let second_left = second_left.unwrap().unwrap();
         assert!(Arc::ptr_eq(&first_left, &second_left));
-        assert!(right.unwrap().is_some());
+        let right = right.unwrap().unwrap();
+        tokio::join!(finish_batch_agent(&first_left), finish_batch_agent(&right));
         assert!(!supervisor.has_dormant_slot("left").await);
         assert!(!supervisor.has_dormant_slot("right").await);
         assert_eq!(
@@ -405,6 +416,123 @@ done
             std::fs::read(fixture.root.join("right")).unwrap(),
             b"spawn\n"
         );
+    }
+
+    #[tokio::test]
+    async fn retained_directory_identity_survives_device_renumbering() {
+        use std::os::unix::fs::MetadataExt;
+
+        use layer3_adapter::ConversationId;
+        use serde_json::json;
+        let mut fixture = Fixture::new();
+        let original = fixture.start_before_sweeper().await;
+        let install = fixture.request(&original, 1, bootstrap(11, vec![]));
+        let initialized: BootstrapRuntimeResponse =
+            receipt(&original, BOOTSTRAP_RUNTIME_PATH, &install).await;
+        let workspace = initialized.receipt.default_workspace;
+        let repository = fixture.config.home.join(&workspace.name);
+        let mut agents = Vec::new();
+        for name in ["left", "right"] {
+            let home = fixture.config.agent_home(name);
+            std::fs::create_dir_all(home.join("sessions")).unwrap();
+            std::fs::write(
+                home.join("sessions/retained.jsonl"),
+                format!("{{\"payload\":{{\"id\":\"{name}\"}}}}\n"),
+            )
+            .unwrap();
+            let cwd = crate::worktree::expected_path(&fixture.config.home, &workspace.name, name);
+            let operation = format!("{:064x}", agents.len() + 20);
+            let branch = crate::worktree::slot_branch(name, &operation);
+            let status = std::process::Command::new("git")
+                .current_dir(&repository)
+                .args(["worktree", "add", "-b", &branch])
+                .arg(&cwd)
+                .arg(&workspace.resolved_commit)
+                .status()
+                .unwrap();
+            assert!(status.success());
+            let registered = repository.join(".git/worktrees").join(name);
+            let identity = |path: &std::path::Path| {
+                let stat = std::fs::metadata(path).unwrap();
+                json!({"device": stat.dev() ^ 1, "inode": stat.ino()})
+            };
+            // The prior runtime has already stopped these slots and released their writers.
+            let record = json!({
+                "slot": name, "workspace": workspace.workspace_id,
+                "worktree": {"workspace":workspace.name,"name":name}, "operation":operation,
+                "resources": {"agent_id":name,"worktree_path":cwd,"branch":branch,
+                    "base_commit":workspace.resolved_commit,"home":home},
+                "home_identity":identity(&home), "worktree_identity":identity(&cwd),
+                "registration":[registered,identity(&registered)], "conversation":name, "writer":null
+            });
+            std::fs::write(
+                home.parent().unwrap().join("slot.json"),
+                serde_json::to_vec(&record).unwrap(),
+            )
+            .unwrap();
+            agents.push(ReopenAgent {
+                agent_id: AgentSlot::new(name),
+                conversation_id: ConversationId::new(name),
+                home: home.to_str().unwrap().into(),
+                cwd: cwd.to_str().unwrap().into(),
+                launch: launch(&fixture, name),
+            });
+        }
+        let right_home = fixture.config.agent_home("right");
+        let prior_home = right_home.with_file_name("prior-home");
+        let session = std::path::Path::new("sessions/retained.jsonl");
+        std::fs::rename(&right_home, &prior_home).unwrap();
+        std::fs::create_dir_all(right_home.join("sessions")).unwrap();
+        std::fs::copy(prior_home.join(session), right_home.join(session)).unwrap();
+        assert_ne!(
+            std::fs::metadata(&right_home).unwrap().ino(),
+            std::fs::metadata(&prior_home).unwrap().ino()
+        );
+        let refused_record = right_home.parent().unwrap().join("slot.json");
+        let record_bytes = std::fs::read(&refused_record).unwrap();
+        drop(original);
+        fixture.config.generation += 1;
+        let supervisor = fixture.restart_before_sweeper().await;
+        let request = fixture.request(
+            &supervisor,
+            4,
+            RestoreAndReopenBatchPayload {
+                rt_op_id: format!("{:064x}", 40),
+                credential: credential(),
+                pending_dir_tombstones: vec![],
+                agents,
+            },
+        );
+        let transcript = fixture
+            .config
+            .agent_home("right")
+            .join("sessions/retained.jsonl");
+        let git_file = std::path::Path::new(&request.request.agents[1].cwd).join(".git");
+        let git_bytes = std::fs::read(&git_file).unwrap();
+        let registration = repository.join(".git/worktrees/right/gitdir");
+        let registration_bytes = std::fs::read(&registration).unwrap();
+        let history = std::fs::read(&transcript).unwrap();
+        let response: RestoreAndReopenBatchResponse =
+            receipt(&supervisor, RESTORE_AND_REOPEN_BATCH_PATH, &request).await;
+        validate_reopen_batch_receipt(&request, &response).unwrap();
+        let [AgentReopenOutcome::Reopened(left), AgentReopenOutcome::AgentFault(right)] =
+            response.receipt.agents.as_slice()
+        else {
+            panic!("expected retained conversation after device renumbering and refusal for changed inode: {:?}", response.receipt.agents);
+        };
+        assert_eq!(
+            left.conversation_id,
+            request.request.agents[0].conversation_id
+        );
+        assert_eq!(right.agent_id.as_str(), "right");
+        assert_eq!(right.code, "agent_slot_identity_changed");
+        assert!(!supervisor.has_dormant_slot("right").await);
+        assert!(supervisor.bridge("right").await.is_none());
+        assert_eq!(std::fs::read(&refused_record).unwrap(), record_bytes);
+        assert_eq!(std::fs::read(prior_home.join(session)).unwrap(), history);
+        assert_eq!(std::fs::read(transcript).unwrap(), history);
+        assert_eq!(std::fs::read(git_file).unwrap(), git_bytes);
+        assert_eq!(std::fs::read(registration).unwrap(), registration_bytes);
     }
 
     #[tokio::test]
@@ -493,6 +621,7 @@ done
             &supervisor.bridge("left").await.unwrap()
         ));
         assert!(supervisor.has_dormant_slot("right").await);
+        finish_batch_agent(&left).await;
         assert_eq!(
             std::fs::read(fixture.root.join("left")).unwrap(),
             b"spawn\n"
@@ -515,14 +644,8 @@ done
         assert_eq!(overlap.code, "mutation_ledger_writer_held");
         for slot in ["left", "right"] {
             // Materialize and reap the old processes without clearing their durable writer records.
-            original
-                .ensure_bridge(slot)
-                .await
-                .unwrap()
-                .unwrap()
-                .terminate()
-                .await
-                .unwrap();
+            let bridge = original.ensure_bridge(slot).await.unwrap().unwrap();
+            finish_batch_agent(&bridge).await;
         }
         drop(original);
 
@@ -551,9 +674,9 @@ done
         assert!(successor.has_dormant_slot("right").await);
         assert!(successor.bridge("left").await.is_none());
         assert!(successor.bridge("right").await.is_none());
-        assert!(successor.ensure_bridge("left").await.unwrap().is_some());
-        assert!(successor.ensure_bridge("right").await.unwrap().is_some());
         for slot in ["left", "right"] {
+            let bridge = successor.ensure_bridge(slot).await.unwrap().unwrap();
+            finish_batch_agent(&bridge).await;
             assert_eq!(
                 std::fs::read(fixture.root.join(slot)).unwrap(),
                 b"spawn\nspawn\n"
@@ -620,7 +743,8 @@ done
                 binding.writer.as_ref().map(|w| w.boot.as_str()),
                 Some(supervisor.boot_id())
             );
-            assert!(supervisor.ensure_bridge(name).await.unwrap().is_some());
+            let bridge = supervisor.ensure_bridge(name).await.unwrap().unwrap();
+            finish_batch_agent(&bridge).await;
         }
         assert!(SlotBinding::read(&fixture.config, &bad.agent_id)
             .unwrap()

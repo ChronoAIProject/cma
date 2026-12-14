@@ -1,44 +1,112 @@
 import { useRef, useState } from 'react';
-import { ApiError, type ConfigureWarmPoolBody, type WarmPoolView } from '@cma/client';
+import {
+  ApiError,
+  type ConfigureWarmPoolBody,
+  type ConfiguredWarmPool,
+  type WarmPoolView,
+} from '@cma/client';
 import { Button } from '../ui/Button';
+import { Picker } from '../ui/Picker';
 import type { OperatorClient } from './client';
 import { operatorFailure, type OperatorFailure } from './failure';
 import { FailureNotice } from './records';
+import { warmPoolSizeLabel } from './warmPoolLabels';
 import { validPoolNumber, WarmPoolNumber } from './WarmPoolFields';
 
-export function WarmPoolCreate({
-  client,
-  image,
-  cpuMillis,
-  memoryMib,
-  onChanged,
-}: {
-  readonly client: OperatorClient;
+type Runtime = NonNullable<ConfigureWarmPoolBody['runtime']>;
+interface RuntimeOption {
+  readonly value: Runtime;
+  readonly label: string;
   readonly image: string;
+  readonly selected: WarmPoolView | null | undefined;
+}
+interface CreateProps {
+  readonly client: OperatorClient;
+  readonly runtimes: readonly RuntimeOption[];
   readonly cpuMillis: number;
   readonly memoryMib: number;
-  readonly onChanged: (pool: WarmPoolView) => void;
+  readonly onResult: (runtime: Runtime, receipt: ConfiguredWarmPool) => void;
+}
+
+export function WarmPoolCreate(props: CreateProps) {
+  const [choice, setChoice] = useState<Runtime>('standard');
+  const known = props.runtimes.filter((item) => item.selected !== undefined);
+  const active = known.find((item) => item.value === choice) ?? known[0];
+  return (
+    <details className="warm-pool-create" hidden={!active}>
+      {active && <summary>Configure a warm pool</summary>}
+      {props.runtimes.map((runtime) => (
+        <CreateForm
+          key={runtime.value}
+          {...props}
+          runtimes={known}
+          runtime={runtime}
+          visible={runtime === active}
+          onChoose={setChoice}
+        />
+      ))}
+    </details>
+  );
+}
+
+function CreateForm({
+  client,
+  runtimes,
+  runtime,
+  onChoose,
+  visible,
+  cpuMillis,
+  memoryMib,
+  onResult,
+}: CreateProps & {
+  readonly runtime: RuntimeOption;
+  readonly visible: boolean;
+  readonly onChoose: (value: Runtime) => void;
 }) {
-  const [cpu, setCpu] = useState(String(cpuMillis));
-  const [memory, setMemory] = useState(String(memoryMib));
+  const image = runtime.image;
+  const selected = runtime.selected;
+  const [cpu, setCpu] = useState(
+    selected
+      ? String(selected.cpu_millis)
+      : runtime.value === 'standard' && cpuMillis > 0
+        ? String(cpuMillis)
+        : '',
+  );
+  const [memory, setMemory] = useState(
+    selected
+      ? String(selected.memory_mib)
+      : runtime.value === 'standard' && memoryMib > 0
+        ? String(memoryMib)
+        : '',
+  );
   const [target, setTarget] = useState('2');
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<OperatorFailure>();
-  const [saved, setSaved] = useState(false);
   const [pending, setPending] = useState<{
     body: ConfigureWarmPoolBody;
     key: string;
     image: string;
   }>();
   const submitting = useRef(false);
+  if (!visible || selected === undefined) return null;
   const valid =
     validPoolNumber(cpu, 1, 1_048_576) &&
     validPoolNumber(memory, 1, 1_048_576) &&
-    validPoolNumber(target);
+    validPoolNumber(target, 1);
+  const matchesSize =
+    selected?.cpu_millis === Number(cpu) &&
+    selected.memory_mib === Number(memory) &&
+    selected.image === image;
+  const confirmLabel = selected
+    ? matchesSize
+      ? `Configure pool ${selected.id}`
+      : `Create pool and disable ${selected.id}`
+    : 'Save pool target';
   async function save() {
     if (submitting.current || (!pending && (!valid || !image))) return;
     const request = pending ?? {
       body: {
+        runtime: runtime.value,
         cpu_millis: Number(cpu),
         memory_mib: Number(memory),
         target_replicas: Number(target),
@@ -50,14 +118,12 @@ export function WarmPoolCreate({
     setPending(request);
     setBusy(true);
     setFailure(undefined);
-    setSaved(false);
     try {
-      const pool = await client.admin.configureWarmPool(request.body, {
+      const receipt = await client.admin.configureWarmPool(request.body, {
         idempotencyKey: request.key,
       });
       setPending(undefined);
-      setSaved(true);
-      onChanged(pool);
+      onResult(runtime.value, receipt);
     } catch (error) {
       if (
         error instanceof ApiError &&
@@ -73,67 +139,78 @@ export function WarmPoolCreate({
     }
   }
   return (
-    <details className="warm-pool-create">
-      <summary>Configure a warm pool</summary>
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          void save();
-        }}
-      >
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save();
+      }}
+    >
+      <p className="operator-notice">
+        This pool sets the CPU and memory for new Agents on the selected runtime.
+      </p>
+      <Picker
+        label="Runtime"
+        value={runtime.value}
+        options={runtimes}
+        onChange={onChoose}
+        disabled={busy || pending !== undefined}
+      />
+      <div className="warm-pool-image">
+        <span>System runtime image</span>
+        <code>{pending?.image || image || 'No runtime image configured'}</code>
+      </div>
+      <div className="operator-settings-grid">
+        <WarmPoolNumber
+          label="CPU (millicores)"
+          value={cpu}
+          onChange={setCpu}
+          minimum={1}
+          maximum={1_048_576}
+          disabled={busy || pending !== undefined}
+        />
+        <WarmPoolNumber
+          label="Memory (MiB)"
+          value={memory}
+          onChange={setMemory}
+          minimum={1}
+          maximum={1_048_576}
+          disabled={busy || pending !== undefined}
+        />
+        <WarmPoolNumber
+          label="Ready Sandbox target"
+          minimum={1}
+          value={target}
+          onChange={setTarget}
+          disabled={busy || pending !== undefined}
+        />
+      </div>
+      {selected && (
         <p className="operator-notice">
-          Keep ready Sandboxes for new Agents using the current system runtime image. CPU and memory
-          must match the Agent’s requested resources.
+          {pending
+            ? 'Currently enabled pool'
+            : matchesSize
+              ? 'This size matches the current pool'
+              : 'Creating this pool disables'}{' '}
+          {selected.id} ({warmPoolSizeLabel(selected)}, target {selected.target_replicas}, Ready{' '}
+          {(selected.observed ? selected.ready_replicas : null) ?? 'unknown'}).
+          {!pending &&
+            (matchesSize
+              ? ' The same definition keeps this pool. A different definition disables it.'
+              : ' Its spares drain and claimed Sandboxes keep running.')}
         </p>
-        <div className="warm-pool-image">
-          <span>System runtime image</span>
-          <code>{pending?.image || image || 'No runtime image configured'}</code>
-        </div>
-        <div className="operator-settings-grid">
-          <WarmPoolNumber
-            label="CPU (millicores)"
-            value={cpu}
-            onChange={setCpu}
-            minimum={1}
-            maximum={1_048_576}
-            disabled={busy || pending !== undefined}
-          />
-          <WarmPoolNumber
-            label="Memory (MiB)"
-            value={memory}
-            onChange={setMemory}
-            minimum={1}
-            maximum={1_048_576}
-            disabled={busy || pending !== undefined}
-          />
-          <WarmPoolNumber
-            label="Ready Sandbox target"
-            value={target}
-            onChange={setTarget}
-            disabled={busy || pending !== undefined}
-          />
-        </div>
-        <FailureNotice failure={failure} />
-        {pending && !busy ? (
-          <p role="status">
-            The result is unconfirmed. Retry keeps the original resources and request identity.
-          </p>
-        ) : null}
-        <div className="operator-actions">
-          <Button
-            type="submit"
-            variant="primary"
-            disabled={busy || (!pending && (!valid || !image))}
-          >
-            {busy ? 'Saving target…' : pending ? 'Retry same request' : 'Save pool target'}
-          </Button>
-          {saved ? (
-            <p role="status">
-              Pool target saved. Ready capacity updates after the controller applies it.
-            </p>
-          ) : null}
-        </div>
-      </form>
-    </details>
+      )}
+      <FailureNotice failure={failure} />
+      {pending && !busy ? (
+        <p role="status">
+          The result is unconfirmed. Retry keeps the original resources and request identity. A
+          replay returns the original result.
+        </p>
+      ) : null}
+      <div className="operator-actions">
+        <Button type="submit" variant="primary" disabled={busy || (!pending && (!valid || !image))}>
+          {busy ? 'Saving target…' : pending ? 'Retry same request' : confirmLabel}
+        </Button>
+      </div>
+    </form>
   );
 }

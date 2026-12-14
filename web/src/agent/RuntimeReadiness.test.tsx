@@ -3,7 +3,6 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError, createClient, type AgentEnvironment } from '@cma/client';
 import { CmaClientProvider } from '../api/context';
 import { agentClient } from '../test/agent';
-import { ArtifactPublicationScope } from '../resources/artifactRecovery';
 import { AgentSidePanel, type AgentPanel } from './AgentSidePanel';
 import { SessionSettings } from './SessionSettings';
 import { AGENT_DETAIL } from '../test/agent';
@@ -37,7 +36,7 @@ const onClose = vi.fn();
 const onAccessChanged = vi.fn();
 function panel(
   client: ReturnType<typeof agentClient>,
-  tab: AgentPanel = 'files',
+  tab: AgentPanel | null = 'files',
   onSelect = vi.fn(),
   detail = AGENT_DETAIL,
   viewerId = 'owner-a',
@@ -50,11 +49,10 @@ function panel(
         shared={false}
         detail={detail}
         viewerId={viewerId}
-        panel={tab}
+        panel={tab ?? undefined}
         onSelect={onSelect}
         onClose={onClose}
         onAccessChanged={onAccessChanged}
-        publicationScope={new ArtifactPublicationScope()}
       />
     </CmaClientProvider>
   );
@@ -146,7 +144,7 @@ it('refreshes unavailable files when readiness changes and preserves an edited f
   const editor = await screen.findByRole('textbox', { name: 'Contents of notes.txt' });
   fireEvent.change(editor, { target: { value: 'Retain the unsaved draft' } });
   view.rerender(panel(client, 'activity'));
-  view.rerender(panel(client, 'details'));
+  view.rerender(panel(client, null));
   view.rerender(panel(client));
   expect(await screen.findByRole('textbox', { name: 'Contents of notes.txt' })).toHaveValue(
     'Retain the unsaved draft',
@@ -339,14 +337,14 @@ it('keeps stored settings visible and defers only models until ready, including 
     </CmaClientProvider>
   );
   const view = render(draw(false));
-  expect(await screen.findByRole('button', { name: /^Agent settings:/ })).toBeVisible();
+  expect(await screen.findByRole('button', { name: /^Model and reasoning effort:/ })).toBeVisible();
   expect(readAgentModels).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole('button', { name: /^Agent settings:/ }));
+  fireEvent.click(screen.getByRole('button', { name: /^Model and reasoning effort:/ }));
   expect(readAgentModels).not.toHaveBeenCalled();
   view.rerender(draw(true));
   await waitFor(() => expect(readAgentModels).toHaveBeenCalledTimes(1));
   view.rerender(draw(false));
-  expect(screen.getByRole('button', { name: /^Agent settings:/ })).toBeVisible();
+  expect(screen.getByRole('button', { name: /^Model and reasoning effort:/ })).toBeVisible();
   view.rerender(draw(true));
   await waitFor(() => expect(readAgentModels).toHaveBeenCalledTimes(2));
 });

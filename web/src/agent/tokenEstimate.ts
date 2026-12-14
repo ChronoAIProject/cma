@@ -1,10 +1,10 @@
 import type { ConversationState } from './model';
 
-export interface VisibleText {
+interface VisibleText {
   readonly id: string;
   readonly text: string;
 }
-export interface VisibleTokenEstimate {
+interface VisibleTokenEstimate {
   readonly tokens: number;
   readonly partial: boolean;
 }

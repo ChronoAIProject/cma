@@ -55,6 +55,7 @@ it('keeps disabled enforcement quiet and never gates spending', async () => {
   const hook = renderHook(() => useSandboxStanding(source, true));
   await waitFor(() => expect(hook.result.current.checking).toBe(false));
   expect(hook.result.current).toMatchObject({
+    enabled: false,
     blocked: false,
     unavailable: false,
     standing: undefined,
@@ -158,4 +159,33 @@ it('refreshes on foreground return and presents outages as unavailable', async (
   await waitFor(() => expect(hook.result.current.unavailable).toBe(true));
   expect(hook.result.current.standing).toBeUndefined();
   expect(hook.result.current.blocked).toBe(true);
+});
+
+it('keeps funding off while enablement is unknown and after initial standing errors', async () => {
+  const read = vi.fn<Read>().mockRejectedValue(new ApiError(503, 'Dependency unavailable'));
+  const source = { read };
+  const hook = renderHook(() => useSandboxStanding(source, true));
+  expect(hook.result.current.enabled).toBe(false);
+  await waitFor(() => expect(hook.result.current.checking).toBe(false));
+  expect(read).toHaveBeenCalledOnce();
+  expect(hook.result.current).toMatchObject({ enabled: false, unavailable: false, blocked: false });
+});
+
+it('withdraws enabled funding state after the service explicitly disables it', async () => {
+  const read = vi
+    .fn<Read>()
+    .mockResolvedValueOnce(decision('restricted'))
+    .mockResolvedValueOnce({ enabled: false });
+  const source = { read };
+  const hook = renderHook(() => useSandboxStanding(source, true));
+  await waitFor(() => expect(hook.result.current.blocked).toBe(true));
+  await act(async () => hook.result.current.recheck());
+  await waitFor(() =>
+    expect(hook.result.current).toMatchObject({
+      enabled: false,
+      blocked: false,
+      standing: undefined,
+      previous: undefined,
+    }),
+  );
 });

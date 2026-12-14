@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { RelayCapabilitiesContext, type RelayDiscovery } from '../RelayCapabilities';
-import { LarkResourceFields } from './LarkResourceFields';
+import { LarkResourceFields } from '../studio/RelayFields';
 
 const capability: RelayDiscovery = {
   status: 'ready',

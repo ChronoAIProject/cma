@@ -1,5 +1,5 @@
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
-use crate::store::sandbox_transactions::ApplyError;
+use crate::store::sandbox_transactions::{atomic_update::receiver_epoch, ApplyError};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, AdmissionRequest, MajorOpKind};
 use layer2_core::sandbox::store::{SandboxLifecycleAgentMutation, SandboxStoreError};
 use layer2_core::sandbox::{Agent, AgentLogKind, AgentStatus, Sandbox, SandboxReviveCause};
@@ -35,6 +35,13 @@ impl MongoSandboxStore {
                 None,
             )
             .await?;
+        if self
+            .pending_legacy_reuse(&expected.id, session)
+            .await
+            .map_err(ApplyError::Driver)?
+        {
+            return Err(conflict());
+        }
         let pausing = self
             .stage_retained_pause_parent(session, expected, &row, request, &lease)
             .await?;
@@ -79,14 +86,10 @@ impl MongoSandboxStore {
         let mut next = expected.clone();
         next.begin_pause(request.at.into(), request.notice, lease.clone())
             .map_err(|_| conflict())?;
-        if self
-            .legacy_reuse_blocks_quiescence(expected, &next, session)
-            .await
-            .map_err(ApplyError::Driver)?
-        {
-            return Err(conflict());
-        }
         let mut fields = retained_operation_fields(row, &next, request.owner_epoch)?;
+        let observed = signed(request.owner_epoch, "owner epoch").map_err(corrupt)?;
+        let epoch = receiver_epoch(row, expected, request.owner_member, observed)?;
+        fields.insert("owner_epoch", epoch);
         fields.insert("runtime_generation", generation);
         fields.insert("runtime_image", &runtime.runtime_version);
         fields.insert("op_pause_cause", cause);
@@ -109,20 +112,6 @@ impl MongoSandboxStore {
         self.stage_retained_operation(session, expected, row, &next, lease, fields)
             .await?;
         Ok(next)
-    }
-
-    /// Stage Op 6, its parked Agents, and the exact active-turn cutoffs in
-    /// one transaction. The caller adds the control receipt or policy fence
-    /// before committing and wakes the scheduler only after confirmation.
-    #[cfg(test)]
-    pub(in crate::store) async fn stage_retained_pause_with_agents<'session>(
-        &self,
-        scope: crate::store::agent_log_segments::transaction_scope::TransactionScope<'session>,
-        expected: &Sandbox,
-        request: RetainedPause<'_>,
-    ) -> Result<(&'session mut ClientSession, Sandbox, ActiveOpLease), ApplyError> {
-        self.stage_retained_pause_with_agents_at(scope, expected, request, None)
-            .await
     }
 
     /// Reuse a Mongo clock observation captured before the caller opened the scope.
@@ -153,7 +142,8 @@ impl MongoSandboxStore {
             .await?;
         let (session, pausing) = self
             .stage_pause_cohort(scope, expected, &parent, request, &lease)
-            .await?;
+            .await?
+            .ok_or_else(conflict)?;
         Ok((session, pausing, lease))
     }
 
@@ -164,11 +154,19 @@ impl MongoSandboxStore {
         parent: &Document,
         request: RetainedPause<'_>,
         lease: &ActiveOpLease,
-    ) -> Result<(&'session mut ClientSession, Sandbox), ApplyError> {
+    ) -> Result<Option<(&'session mut ClientSession, Sandbox)>, ApplyError> {
         use crate::store::agent_log_segments::read_format;
         use crate::store::agents::read_agent;
         use layer2_core::sandbox::AgentLogEntry;
 
+        // A durable command can commit a terminal refusal only before any child has been parked.
+        if scope
+            .pending_legacy_reuse(self, expected)
+            .await
+            .map_err(ApplyError::Driver)?
+        {
+            return Ok(None);
+        }
         self.verify_pause_profile_roster(&mut scope, expected)
             .await?;
         let rows = self.retained_agents_in_scope(
@@ -258,7 +256,7 @@ impl MongoSandboxStore {
                     .map_err(command_apply_error)?;
             }
         }
-        Ok((session, pausing))
+        Ok(Some((session, pausing)))
     }
 
     /// Park the exact idle cohort after the caller stages guarded Op 8 admission.
@@ -459,8 +457,12 @@ fn prepare_parked_agent(
     at: &str,
 ) -> Result<SandboxLifecycleAgentMutation, ApplyError> {
     let mut agent = current.clone();
-    let mut logs = Vec::with_capacity(2);
+    let mut logs = Vec::with_capacity(3);
     logs.extend(agent.conversation.interrupt_active_turn());
+    // Nothing that only the outgoing runtime could settle stays open across the park.
+    agent.conversation.drop_unresolved_operation();
+    let first = agent.conversation.fail_interrupted_first_message(at);
+    logs.extend(first.map_err(|error| corrupt(error.to_string()))?);
     agent.conversation.turn_timeout = None;
     agent
         .transition(AgentStatus::Paused, at.to_owned(), None)
@@ -485,3 +487,7 @@ fn prepare_parked_agent(
         logs,
     })
 }
+
+#[cfg(test)]
+#[path = "admission_park_tests.rs"]
+mod park_tests;

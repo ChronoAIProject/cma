@@ -1,7 +1,7 @@
 import { beforeEach, expect, it } from 'vitest';
 import { TransportError } from '@cma/client';
 import { harness, json } from './controller.fixture';
-import { recoverV2Control } from './controls';
+import { checkRestoredStop, recoverV2Control } from './controls';
 import { controlReceipt } from './controls.fixture';
 import { clearAgentTransport } from './journal';
 import { IdentityChangedError } from './identity';
@@ -152,6 +152,32 @@ it.each(['accepted', 'absent'] as const)(
     else h.session.journal.refusedControl(h.intent.key);
     await recoverV2Control(h.session, new AbortController().signal);
     expect(h.currentUser).not.toHaveBeenCalled();
+    expect(h.control).not.toHaveBeenCalled();
+  },
+);
+
+it.each(['account', 'intent'] as const)(
+  'discards a restored Stop receipt after its %s changes without sending anything',
+  async (change) => {
+    const h = await retained();
+    h.controlLookup.mockImplementationOnce(async () => {
+      if (change === 'account') h.currentUser.mockResolvedValue('bob');
+      else {
+        h.session.journal.refusedControl(h.intent.key);
+        h.session.journal.retainControl({ ...h.intent, key: 'new-stop' });
+      }
+      return json({
+        state: 'admitted',
+        control: controlReceipt(h.intent.responseId, h.intent.body),
+      });
+    });
+    const receipt = checkRestoredStop(h.session, h.intent, new AbortController().signal);
+    if (change === 'account') await expect(receipt).rejects.toBeInstanceOf(IdentityChangedError);
+    else {
+      await receipt;
+      expect(h.session.journal.readControl()).toMatchObject({ key: 'new-stop', commandId: null });
+    }
+    expect(h.controlLookup).toHaveBeenCalledOnce();
     expect(h.control).not.toHaveBeenCalled();
   },
 );

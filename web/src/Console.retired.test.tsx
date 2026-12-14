@@ -5,6 +5,7 @@ import { createClient } from '@cma/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CmaClientProvider } from './api/context';
 import { Console } from './Console';
+import { ToastRegion } from './ui/ToastRegion';
 import { ConsoleContent } from './ConsoleContent';
 import type { ConsoleProps } from './ConsoleTypes';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, agentClient } from './test/agent';
@@ -53,6 +54,7 @@ it('projects the authorized selected retired Agent despite an empty hierarchy an
   const draw = (changes: Partial<ConsoleProps> = {}) => (
     <CmaClientProvider client={client}>
       <Console {...props} {...changes} />
+      <ToastRegion />
     </CmaClientProvider>
   );
   const view = render(draw());
@@ -65,10 +67,12 @@ it('projects the authorized selected retired Agent despite an empty hierarchy an
   expect(group.querySelector('img')?.getAttribute('src')).toContain('/rest/poster-');
   expect(screen.getByText('No other agents to show.')).toBeVisible();
   expect(restoreDeletions('owner')).toEqual([sibling]);
-  expect(screen.queryByRole('region', { name: 'Deletion request' })).not.toBeInTheDocument();
+  expect(screen.getByRole('list', { name: 'Current notifications' })).toHaveTextContent(
+    'We couldn’t confirm 1 deletion request',
+  );
   await userEvent.setup().click(screen.getByRole('button', { name: 'Environments' }));
-  expect(screen.getByRole('region', { name: 'Deletion request' })).toHaveTextContent(
-    '1 deletion request · 1 unconfirmed',
+  expect(screen.getByRole('list', { name: 'Current notifications' })).toHaveTextContent(
+    'We couldn’t confirm 1 deletion request',
   );
   expect(
     screen.getByText('1 deletion needs checking').closest('.manager-navigation__list'),
@@ -182,14 +186,9 @@ it.each(['ready', 'error'] as const)(
     expect(screen.getByText('The repository is ready.')).toBeVisible();
     await waitFor(() => expect(replay).toHaveBeenCalled());
     const liveSignal = replay.mock.lastCall![1].signal;
-    if (outcome === 'ready') {
-      fireEvent.click(screen.getByRole('button', { name: 'Show Agent computer' }));
-      fireEvent.click(screen.getByRole('tab', { name: 'Files' }));
-    } else {
-      fireEvent.click(screen.getByRole('button', { name: 'Show Agent details' }));
-    }
-    const selection = outcome === 'ready' ? 'Agent computer' : 'Agent details';
-    expect(screen.getByRole('complementary', { name: selection })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Show Agent computer' }));
+    if (outcome === 'ready') fireEvent.click(screen.getByRole('tab', { name: 'Files' }));
+    expect(screen.getByRole('complementary', { name: 'Agent computer' })).toBeVisible();
     const storedDraft = readAgentDraft('owner', 'agt_1');
     expect(storedDraft.content).toBe('Keep this unsent draft');
     const storedBytes = sessionStorage.getItem(agentDraftKey('owner', 'agt_1'));
@@ -253,7 +252,7 @@ it.each(['ready', 'error'] as const)(
       releaseAccess();
     });
     await waitFor(() => expect(replay.mock.calls.length).toBeGreaterThan(replays));
-    expect(screen.getByRole('complementary', { name: selection })).toBeVisible();
+    expect(screen.getByRole('complementary', { name: 'Agent computer' })).toBeVisible();
     if (outcome === 'ready')
       expect(screen.getByRole('tab', { name: 'Files' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('Keep this unsent draft');

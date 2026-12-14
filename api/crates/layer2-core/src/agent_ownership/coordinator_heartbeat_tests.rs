@@ -375,17 +375,19 @@ async fn maintain_legacy_confirmed_distinguishes_skipped_and_confirmed_ticks() {
         tokio::time::sleep_until(t0 + TICK).await;
         fixture.store.heartbeat_mode.store(mode, Ordering::SeqCst);
         let outcome = if mode == 1 {
+            let budget = Duration::from_millis(STORE_DEADLINE_MS);
+            let last_pending = budget - Duration::from_millis(1);
             let mut pending = Box::pin(fixture.manager.maintain_legacy_confirmed());
             assert!(
-                tokio::time::timeout(Duration::from_millis(1_999), &mut pending)
+                tokio::time::timeout(last_pending, &mut pending)
                     .await
                     .is_err(),
-                "mode 1 must stay pending at t=4,999"
+                "the delayed heartbeat must stay pending until its store deadline"
             );
-            assert_eq!(Instant::now() - t0, Duration::from_millis(4_999));
+            assert_eq!(Instant::now() - t0, TICK + last_pending);
             tokio::time::advance(Duration::from_millis(1)).await;
             let result = pending.await.unwrap();
-            assert_eq!(Instant::now() - t0, Duration::from_millis(5_000));
+            assert_eq!(Instant::now() - t0, TICK + budget);
             result
         } else {
             fixture.manager.maintain_legacy_confirmed().await.unwrap()
@@ -407,7 +409,7 @@ async fn maintain_legacy_confirmed_distinguishes_skipped_and_confirmed_ticks() {
             assert!(durable_expiry_after_skip > durable_expiry_t0);
         }
 
-        tokio::time::sleep_until(t0 + Duration::from_millis(6_000)).await;
+        tokio::time::advance(TICK).await;
         fixture.store.heartbeat_mode.store(0, Ordering::SeqCst);
         let confirmed = fixture.manager.maintain_legacy_confirmed().await.unwrap();
         assert!(confirmed.is_some());

@@ -245,6 +245,7 @@ impl WarmPoolV2Store for FakeStore {
     async fn tx_admin_admit_pool_op(
         &self,
         _: &AdminPoolWriteRequest,
+        _ready: &crate::store::warm_pools_v2::types::PoolReadyCount<'_>,
     ) -> Result<AdminAdmitOutcome, WarmPoolV2StoreError> {
         unreachable!()
     }
@@ -269,11 +270,9 @@ impl WarmPoolV2Store for FakeStore {
     async fn get_target(&self, _: &str) -> Result<Option<WarmPoolTargetDoc>, WarmPoolV2StoreError> {
         unreachable!()
     }
-    async fn list_targets_for_admin(
+    async fn admin_inventory(
         &self,
-        _: Option<WarmPoolLane>,
-        _: bool,
-    ) -> Result<Vec<WarmPoolTargetDoc>, WarmPoolV2StoreError> {
+    ) -> Result<(Vec<WarmPoolTargetDoc>, Vec<LaneReleaseDoc>), WarmPoolV2StoreError> {
         unreachable!()
     }
 }
@@ -410,6 +409,7 @@ fn test_request(image: &str) -> ProvisionPoolV2Request {
     )
     .unwrap();
     ProvisionPoolV2Request {
+        capacity: Default::default(),
         ctx: OperationContext {
             sandbox_id: sandbox_id.clone(),
             resource: OperationResource::Sandbox,

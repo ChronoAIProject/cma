@@ -210,6 +210,7 @@ mod resource_access;
 mod retained_reopen;
 pub(crate) mod retirement_archive;
 mod sandbox_admission;
+pub(crate) use sandbox_admission::atomic_create::HomeDispatch;
 #[cfg(test)]
 pub(crate) mod sandbox_admission_mongo_integration_tests;
 pub(crate) mod sandbox_billing;
@@ -247,7 +248,7 @@ pub(crate) use sandbox_transactions::atomic_update::{
 };
 pub(crate) use sandbox_transactions::cold_allocation_custody::V2ExecutingHomeRecovery;
 pub(crate) use sandbox_transactions::receiver_incarnation;
-pub(crate) use sandbox_transactions::OwnedLeaseRenewal;
+pub(crate) use sandbox_transactions::{LostIssuance, OwnedLeaseRenewal};
 mod sandbox_unpublished_recovery;
 pub(crate) mod sandbox_usage;
 pub(crate) mod sandbox_usage_export;
@@ -299,8 +300,8 @@ pub(crate) use agent_access_tools::MongoAgentAccessToolSource;
 pub(crate) use agent_lifecycle_operations::canary_admission as runtime_canary;
 pub(crate) use agent_lifecycle_operations::canary_key;
 pub(crate) use agent_lifecycle_operations::{
-    CanaryProfiles, CreateResult, LifecycleBehavior, LifecycleCreateError, LifecycleInput,
-    LifecycleLease, LifecycleRecord, LifecycleTakeover, MongoAgentLifecycleStore,
+    CanaryProfiles, CreateResult, LifecycleAdmission, LifecycleBehavior, LifecycleCreateError,
+    LifecycleInput, LifecycleLease, LifecycleRecord, LifecycleTakeover, MongoAgentLifecycleStore,
     PublicRepositoryPin, RepositoryAccessPin, DISCOVERY_BATCH, HEARTBEAT,
 };
 pub use auth::MongoAuthStore;

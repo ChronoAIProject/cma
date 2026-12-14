@@ -42,7 +42,7 @@ export function UsageDialog({
     <Modal keepMounted open={open} title="Your usage" onClose={onClose} placement="usage-dialog">
       {funding && (
         <FundingReturn
-          requested={open && billingReturn && funding.visible}
+          requested={open && billingReturn && funding.enabled}
           consume={consume}
           recheck={funding.recheck}
         />
@@ -75,12 +75,14 @@ export function UsageDialog({
           active={open}
           selection={selection}
           onSelection={onSelection}
-          agentPicker={(draft, update) => (
+          agentPicker={(draft, update, authorized, reportScope) => (
             <UsageAgentPicker
               client={client}
               sandbox={draft.sandbox}
               value={draft.agent}
               active={open}
+              authorized={authorized}
+              reportScope={reportScope}
               onChange={(agent) => update({ ...draft, agent })}
             />
           )}

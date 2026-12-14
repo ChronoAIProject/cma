@@ -13,7 +13,7 @@ describe('public Sandbox lifecycle presentation', () => {
   it('keeps history readable and labels runtime rotation without pretending it is a resume', () => {
     const sandbox = sandboxFixture('rotating');
     expect(sandboxChildrenReadable(sandbox)).toBe(true);
-    expect(sandboxLifecycleLabel(sandbox)).toBe('Updating runtime');
+    expect(sandboxLifecycleLabel(sandbox)).toBe('Updating environment');
     expect(sandboxUnavailableNotice(sandbox)).toContain('history remain available');
     expect(sandboxRefreshDelay(sandbox)).toBe(1500);
   });
@@ -21,7 +21,7 @@ describe('public Sandbox lifecycle presentation', () => {
     const sandbox = sandboxFixture();
     expect(sandboxChildrenReadable(sandbox)).toBe(true);
     expect(sandboxChildStatus(sandbox, 'working')).toBe('working');
-    expect(sandboxLifecycleLabel(sandbox)).toBe('Live');
+    expect(sandboxLifecycleLabel(sandbox)).toBe('Running');
     expect(sandboxUnavailableNotice(sandbox)).toBeUndefined();
   });
   it.each(['active', 'paused'] as const)(
@@ -52,7 +52,7 @@ describe('public Sandbox lifecycle presentation', () => {
         revive: { allowed: false, reason: 'not_paused' as const },
       },
     };
-    expect(sandboxLifecycleLabel(saving)).toBe('Live');
+    expect(sandboxLifecycleLabel(saving)).toBe('Running');
     expect(sandboxRefreshDelay(saving)).toBe(1500);
     expect(sandboxLifecycleAction(saving)).toMatchObject({
       kind: 'pause_sandbox',

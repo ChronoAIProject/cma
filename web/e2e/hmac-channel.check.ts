@@ -1,13 +1,16 @@
 import { test, expect, type Page } from '@playwright/test';
-import { setup } from './channel-setup.fixture';
+import {
+  chooseStudioPlatform,
+  fillStudioAgent,
+  nextStudioStep,
+  setup,
+} from './channel-setup.fixture';
 
 const secret = Buffer.from('synthetic channel signing material').toString('base64');
 
 async function configureCustom(page: Page) {
   await page.getByLabel('Channel name', { exact: true }).fill('Synthetic HMAC channel');
-  await page.getByLabel('Provider agent key', { exact: true }).fill('synthetic-provider');
-  await page.getByRole('button', { name: 'Producer 1 connection type', exact: true }).click();
-  await page.getByRole('option', { name: 'Custom event', exact: true }).click();
+  await chooseStudioPlatform(page, 'Custom webhook');
   await page.getByLabel('HMAC key ID', { exact: true }).fill('events');
   await page.getByRole('button', { name: 'Add HMAC credential', exact: true }).click();
 }
@@ -28,13 +31,15 @@ for (const width of [390, 1440]) {
     const create = page.getByRole('button', { name: 'Create channel', exact: true });
     const sourceId = page.getByLabel('HMAC key ID', { exact: true });
     const secretInput = page.getByLabel('HMAC 1 secret', { exact: true });
-    await create.click();
+    await nextStudioStep(page);
+    await page.getByRole('button', { name: /^HMAC key ID:/ }).click();
     await expect(sourceId).toBeFocused();
     await expect(sourceId).toHaveAccessibleDescription(/exact key ID/);
     expect(writes).toHaveLength(0);
 
     await page.getByLabel('HMAC 1 key ID', { exact: true }).fill('events');
-    await create.click();
+    await nextStudioStep(page);
+    await page.getByRole('button', { name: /^HMAC 1 secret:/ }).click();
     await expect(secretInput).toBeFocused();
     await expect(secretInput).toHaveAccessibleDescription(/standard base64/i);
     expect(writes).toHaveLength(0);
@@ -42,6 +47,10 @@ for (const width of [390, 1440]) {
 
     await secretInput.fill(secret);
     await expect(secretInput).not.toHaveAttribute('aria-invalid', 'true');
+    await nextStudioStep(page);
+    await fillStudioAgent(page);
+    await nextStudioStep(page);
+    expect(writes).toHaveLength(0);
     await create.click();
     await expect(
       page.getByRole('button', { name: 'Retry same request', exact: true }),
@@ -79,11 +88,17 @@ test('LOCAL backend HMAC validation names and focuses the field without a JSON p
         })
       : route.fallback(),
   );
+  await nextStudioStep(page);
+  await fillStudioAgent(page);
+  await nextStudioStep(page);
   await page.getByRole('button', { name: 'Create channel', exact: true }).click();
-  const alert = page.getByRole('alert');
+  const alert = page.getByRole('region', {
+    name: 'Review these issues before creating the channel',
+  });
   await expect(alert).toContainText('HMAC 1 secret');
   await expect(alert).toContainText('must be base64');
   await expect(alert).not.toContainText('/credentials/');
   await expect(alert).not.toContainText(secret);
+  await alert.getByRole('button', { name: /^HMAC 1 secret:/ }).click();
   await expect(page.getByLabel('HMAC 1 secret', { exact: true })).toBeFocused();
 });

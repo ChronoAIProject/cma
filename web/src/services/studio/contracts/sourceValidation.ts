@@ -1,3 +1,4 @@
+import { addIssue, throwFirst, type RuleIssue } from './issues';
 import {
   modeUnavailable,
   nativeDiscordProviderUnavailable,
@@ -5,9 +6,9 @@ import {
   nativeLarkUnavailable,
   nativeWhatsappUnavailable,
   type RelayDiscovery,
-} from '../../RelayCapabilities';
+} from './capabilities';
 import {
-  credentialsPatch,
+  projectCredentials,
   object,
   records,
   strings,
@@ -23,16 +24,19 @@ import {
 } from './sources';
 
 /** Block new unsupported selections, never rewrite saved records or uncertain retries. */
-export function validateRelayAuthoring(
+export function relayAuthoringIssues(
   discovery: RelayDiscovery,
   next: Fields,
   previous?: Fields,
   credentials: Fields = {},
 ) {
+  const issues: RuleIssue[] = [];
+  const patch = projectCredentials(credentials, false).patch;
   const issue = sourceListIssue(discovery, next, previous);
-  if (issue) throw new Error(`${issue.path}: ${issue.message}`);
+  if (issue) issues.push(issue);
   const oldSources = records(previous?.sources);
   for (const [index, source] of records(next.sources).entries()) {
+    const addSourceIssue = (message: string) => addIssue(issues, `/sources/${index}`, message);
     const unchanged = oldSources.some((old) => canonical(old) === canonical(source));
     if (source.type === 'native_lark') {
       if (
@@ -40,7 +44,7 @@ export function validateRelayAuthoring(
         !unchanged &&
         discovery.authoring?.native_lark_conversation_history_enabled !== true
       )
-        throw new Error(
+        addSourceIssue(
           'New Lark / Feishu history consent is disabled on this gateway. Your draft has been retained.',
         );
       const saved = oldSources.some((old) => old.type === 'native_lark');
@@ -52,11 +56,11 @@ export function validateRelayAuthoring(
           canonical({ ...old, conversation_history: undefined }) ===
             canonical({ ...source, conversation_history: undefined }),
       );
-      const replacement = credentialsPatch(credentials, false)?.native_lark;
+      const replacement = patch?.native_lark;
       const reason = nativeLarkUnavailable(discovery, !saved);
       if (reason && ((!unchanged && !onlyRemovedHistory) || replacement))
-        throw new Error(`${reason} Your draft has been retained.`);
-      if (!saved && !replacement) throw new Error('Enter all three Lark / Feishu credentials.');
+        addSourceIssue(`${reason} Your draft has been retained.`);
+      if (!saved && !replacement) addSourceIssue('Enter all three Lark / Feishu credentials.');
       const identity = object(source.identity);
       const safeId = (value: unknown) => /^[A-Za-z0-9_-]{1,128}$/.test(text(value));
       if (
@@ -65,22 +69,24 @@ export function validateRelayAuthoring(
         !text(identity.app_id).startsWith('cli_') ||
         !text(identity.bot_open_id).startsWith('ou_')
       )
-        throw new Error(
+        addSourceIssue(
           'Enter the exact Lark / Feishu region, app ID (cli_), tenant key and bot open ID (ou_).',
         );
       if (source.separate_app !== true)
-        throw new Error(
-          `/sources/${index}/separate_app: Confirm that this is a separate app with its own webhook.`,
+        addIssue(
+          issues,
+          `/sources/${index}/separate_app`,
+          `Confirm that this is a separate app with its own webhook.`,
         );
       if (object(source.admission).bot_messages === 'native_mentions')
-        throw new Error('Direct Lark / Feishu receives human messages only.');
+        addSourceIssue('Direct Lark / Feishu receives human messages only.');
       if (object(next.reply).thread_contract != null)
-        throw new Error('Direct Lark / Feishu does not support native thread following.');
+        addSourceIssue('Direct Lark / Feishu does not support native thread following.');
       continue;
     }
     if (source.type === 'whatsapp') {
       const saved = oldSources.some((old) => old.type === 'whatsapp');
-      const replacement = credentialsPatch(credentials, false)?.whatsapp;
+      const replacement = patch?.whatsapp;
       const groups = strings(source.group_ids);
       if (
         source.group_ids !== undefined &&
@@ -90,7 +96,7 @@ export function validateRelayAuthoring(
           new Set(groups).size !== groups.length ||
           groups.some((id) => !/^[A-Za-z0-9_+/=-]{1,512}$/.test(id)))
       )
-        throw new Error('Enter at most 16 unique, exact WhatsApp group IDs.');
+        addSourceIssue('Enter at most 16 unique, exact WhatsApp group IDs.');
       const retained = oldSources.some(
         (old) =>
           old.type === 'whatsapp' &&
@@ -122,7 +128,7 @@ export function validateRelayAuthoring(
             ),
         )
       )
-        throw new Error(
+        addSourceIssue(
           'New WhatsApp group opt-ins are disabled on this gateway. Your draft has been retained.',
         );
       if (
@@ -136,7 +142,7 @@ export function validateRelayAuthoring(
         (discovery.authoring?.native_whatsapp_forms_enabled !== true ||
           discovery.authoring?.native_whatsapp_flow_writes_enabled !== true)
       ) {
-        throw new Error(
+        addSourceIssue(
           'New WhatsApp form consent is disabled on this gateway. Your draft has been retained.',
         );
       }
@@ -150,23 +156,23 @@ export function validateRelayAuthoring(
             ['app_id', 'waba_id', 'phone_number_id'].every((key) => old[key] === source[key]),
         )
       )
-        throw new Error(
+        addSourceIssue(
           'New WhatsApp incoming message change consent is disabled on this gateway. Your draft has been retained.',
         );
       const reason = nativeWhatsappUnavailable(discovery, !saved);
       if (reason && (!retained || replacement))
-        throw new Error(`${reason} Your draft has been retained.`);
-      if (!saved && !replacement) throw new Error('Enter all three WhatsApp credentials.');
+        addSourceIssue(`${reason} Your draft has been retained.`);
+      if (!saved && !replacement) addSourceIssue('Enter all three WhatsApp credentials.');
       if (
         ['app_id', 'waba_id', 'phone_number_id'].some(
           (key) => !/^[1-9][0-9]{0,31}$/.test(text(source[key])),
         )
       )
-        throw new Error(
+        addSourceIssue(
           'Enter the numeric Meta app, WhatsApp Business account and phone number IDs.',
         );
       if (object(next.partition).key === 'thread')
-        throw new Error(
+        addSourceIssue(
           'Direct WhatsApp uses private chats or explicitly allowed groups. Choose a conversation partition.',
         );
       continue;
@@ -182,7 +188,7 @@ export function validateRelayAuthoring(
           new Set(memberJoinChats).size !== memberJoinChats.length ||
           memberJoinChats.some((id) => !allowed.includes(id))
         )
-          throw new Error(
+          addSourceIssue(
             relay
               ? 'Telegram member joins require a bot ID, bound relay routes and exact group IDs from Chat admission.'
               : 'Telegram member joins require message events and exact group IDs from Chat admission.',
@@ -201,7 +207,7 @@ export function validateRelayAuthoring(
           ? discovery.authoring?.relay_telegram_member_joins_enabled
           : discovery.authoring?.native_telegram_member_joins_enabled;
         if (enabled !== true && !retained)
-          throw new Error('New Telegram member join settings are disabled on this gateway.');
+          addSourceIssue('New Telegram member join settings are disabled on this gateway.');
       }
     }
     if (
@@ -209,7 +215,7 @@ export function validateRelayAuthoring(
       source.channel_posts === true &&
       source.message_events !== true
     )
-      throw new Error('Channel posts require message events to retain original routing.');
+      addSourceIssue('Channel posts require message events to retain original routing.');
     if (
       source.type === 'telegram' &&
       source.message_events === true &&
@@ -233,7 +239,7 @@ export function validateRelayAuthoring(
       ) &&
       discovery.authoring?.native_telegram_message_events_enabled !== true
     )
-      throw new Error(
+      addSourceIssue(
         'New or changed Telegram message event settings are disabled on this gateway. Your draft has been retained.',
       );
     if (
@@ -262,7 +268,7 @@ export function validateRelayAuthoring(
       ) &&
       discovery.authoring?.native_telegram_topic_lifecycle_enabled !== true
     )
-      throw new Error(
+      addSourceIssue(
         'New or changed Telegram topic management is disabled on this gateway. Your draft has been retained.',
       );
     if (
@@ -289,7 +295,7 @@ export function validateRelayAuthoring(
       ) &&
       discovery.authoring?.native_telegram_topic_creation_enabled !== true
     )
-      throw new Error(
+      addSourceIssue(
         'New or changed Telegram topic creation is disabled on this gateway. Your draft has been retained.',
       );
     if (source.type === 'discord') {
@@ -299,7 +305,7 @@ export function validateRelayAuthoring(
         !unchanged &&
         discovery.authoring?.native_discord_reactions_enabled !== true
       )
-        throw new Error(
+        addSourceIssue(
           'New or changed reaction access is disabled on this gateway. Your draft has been retained.',
         );
       if (
@@ -307,7 +313,7 @@ export function validateRelayAuthoring(
         !unchanged &&
         discovery.authoring?.native_discord_thread_history_enabled !== true
       )
-        throw new Error(
+        addSourceIssue(
           'New or changed thread history access is disabled on this gateway. Your draft has been retained.',
         );
       if (
@@ -315,7 +321,7 @@ export function validateRelayAuthoring(
         !unchanged &&
         discovery.authoring?.native_discord_thread_lifecycle_enabled !== true
       )
-        throw new Error(
+        addSourceIssue(
           'New or changed thread management access is disabled on this gateway. Your draft has been retained.',
         );
       if (
@@ -323,7 +329,7 @@ export function validateRelayAuthoring(
         !unchanged &&
         discovery.authoring?.native_discord_conversation_history_enabled !== true
       )
-        throw new Error(
+        addSourceIssue(
           'New or changed conversation history access is disabled on this gateway. Your draft has been retained.',
         );
       const hasSavedNative = oldSources.some((old) => old.type === 'discord');
@@ -332,15 +338,12 @@ export function validateRelayAuthoring(
         (!hasSavedNative
           ? nativeDiscordProviderUnavailable(discovery, text(object(next.provider).slug))
           : undefined);
-      if (
-        reason &&
-        (!unchanged || Boolean(credentialsPatch(credentials, false)?.discord_bot_token))
-      )
-        throw new Error(
+      if (reason && (!unchanged || Boolean(patch?.discord_bot_token)))
+        addSourceIssue(
           `${reason} Keep saved Discord settings unchanged. Your draft has been retained.`,
         );
-      if (!hasSavedNative && !credentialsPatch(credentials, false)?.discord_bot_token)
-        throw new Error('Enter the Discord bot token. Saved token values are never displayed.');
+      if (!hasSavedNative && !patch?.discord_bot_token)
+        addSourceIssue('Enter the Discord bot token. Saved token values are never displayed.');
       continue;
     }
     if (source.type !== 'nyxid_relay') continue;
@@ -348,7 +351,7 @@ export function validateRelayAuthoring(
       const effects = object(source.lark_message_effects);
       const binding = object(effects.connection);
       if (discovery.authoring?.lark_message_effects_writes_enabled !== true)
-        throw new Error(
+        addSourceIssue(
           'New or changed message effects are disabled on this gateway. Your draft has been retained.',
         );
       if (
@@ -357,7 +360,7 @@ export function validateRelayAuthoring(
           (field) => !text(binding[field]).trim(),
         )
       )
-        throw new Error(
+        addSourceIssue(
           'Select at least one message effect and confirm its bot API connection and app ID. Your draft has been retained.',
         );
     }
@@ -368,7 +371,7 @@ export function validateRelayAuthoring(
           (field) => !text(binding[field]).trim(),
         )
       )
-        throw new Error(
+        addSourceIssue(
           'Choose a bot API connection or enter both connection IDs, and confirm the receiving app ID. Your draft has been retained.',
         );
     }
@@ -377,7 +380,7 @@ export function validateRelayAuthoring(
       discovery.authoring?.lark_resource_writes_enabled !== true &&
       !unchanged
     )
-      throw new Error(
+      addSourceIssue(
         'New or changed embedded media bindings are disabled on this gateway. Keep the saved source unchanged or remove its media binding. Your draft has been retained.',
       );
     const platform = String(source.platform);
@@ -390,7 +393,7 @@ export function validateRelayAuthoring(
             ? 'native_event'
             : undefined;
     if (!mode && !unchanged)
-      throw new Error(`Choose an explicit incoming message verification policy for ${platform}.`);
+      addSourceIssue(`Choose an explicit incoming message verification policy for ${platform}.`);
     if (!mode) continue;
     const reason = modeUnavailable(discovery, platform, mode);
     if (!reason) continue;
@@ -399,11 +402,9 @@ export function validateRelayAuthoring(
       (mode === 'raw_event' &&
         (canonical(next.sources) !== canonical(previous?.sources) ||
           canonical(next.partition) !== canonical(previous?.partition) ||
-          Object.keys(credentialsPatch(credentials, false) ?? {}).some(
-            (key) => key !== 'agent_key',
-          )));
+          Object.keys(patch ?? {}).some((key) => key !== 'agent_key')));
     if (sourceChanged)
-      throw new Error(
+      addSourceIssue(
         `${reason} Keep the saved source settings unchanged, or ask the gateway operator to enable this mode. Your draft has been retained.`,
       );
   }
@@ -414,8 +415,20 @@ export function validateRelayAuthoring(
     discovery.authoring?.thread_contract_writes_enabled === false &&
     canonical(thread) !== canonical(object(previous?.reply).thread_contract)
   ) {
-    throw new Error(
+    addIssue(
+      issues,
+      '/reply/thread_contract',
       'New or changed thread-following settings are disabled on this gateway. Your draft has been retained.',
     );
   }
+  return issues;
+}
+
+export function validateRelayAuthoring(
+  discovery: RelayDiscovery,
+  next: Fields,
+  previous?: Fields,
+  credentials?: Fields,
+) {
+  throwFirst(relayAuthoringIssues(discovery, next, previous, credentials));
 }

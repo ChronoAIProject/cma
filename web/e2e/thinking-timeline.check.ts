@@ -1,9 +1,15 @@
 import { createServer, type ServerResponse } from 'node:http';
 import { test, expect } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
+import {
+  activityAnchors,
+  checkActivityLayout,
+  expectStableActivity,
+  observeActivityShifts,
+} from './turn-activity-layout';
 
 for (const theme of ['light', 'dark']) {
-  test(`LOCAL ${theme} Thinking follows the reply, restores its clock and separates finished tools`, async ({
+  test(`LOCAL ${theme} Thinking stays above the composer, restores its clock and separates finished tools`, async ({
     page,
     baseURL,
   }, info) => {
@@ -165,9 +171,12 @@ for (const theme of ['light', 'dark']) {
       await expect(toggle).toBeFocused();
       await expect(toggle).toHaveAttribute('aria-expanded', 'true');
       await expect(page.locator('.thinking__activity')).toHaveCount(2);
-      await expect(page.locator('.agent-event--tool')).toHaveCount(0);
+      const command = page.getByRole('article', { name: 'Tool call: Run tests', exact: true });
+      await expect(page.locator('.agent-event--tool')).toHaveCount(1);
+      await expect(command.getByRole('img', { name: 'In progress' })).toBeVisible();
       emit('REASONING_MESSAGE_CONTENT', { messageId: 'reason', delta: 'Inspecting dependencies' });
       await expect(page.locator('.thinking__reasoning')).toHaveText('Inspecting dependencies');
+      const beforeGrowth = await activityAnchors(page);
       const text = 'Live progress remains readable.\n\n'.repeat(70);
       const messageSeq = append({ type: 'agent_message', content: text });
       emit('TEXT_MESSAGE_START', { messageId: 'update', role: 'assistant' });
@@ -176,71 +185,32 @@ for (const theme of ['light', 'dark']) {
       await expect(page.locator('.message--assistant')).toContainText(
         'Live progress remains readable.',
       );
-      const scroller = page.locator('.agent-surface__conversation');
-      const fits = () =>
-        page.evaluate(() => {
-          const dock = document.querySelector('.thinking')!.getBoundingClientRect();
-          const history = document
-            .querySelector('.agent-surface__conversation')!
-            .getBoundingClientRect();
-          const composer = document.querySelector('.agent-composer')!.getBoundingClientRect();
-          return (
-            document
-              .querySelector('.message-stream')!
-              .contains(document.querySelector('.thinking')) &&
-            dock.top >= history.top - 1 &&
-            dock.bottom <= history.bottom + 1 &&
-            history.bottom <= composer.top + 1 &&
-            dock.left >= 0 &&
-            dock.right <= innerWidth &&
-            document.documentElement.scrollWidth <= innerWidth + 1
-          );
-        });
+      await expectStableActivity(page, beforeGrowth);
       await page.evaluate(
         (dark) => document.body.toggleAttribute('data-ds-dark-theme', dark),
         theme === 'dark',
       );
-      for (const width of [1440, 390, 320]) {
-        await page.setViewportSize({ width, height: 900 });
-        await toggle.scrollIntoViewIfNeeded();
-        await expect.poll(fits).toBe(true);
-        await scroller.evaluate((element) => {
-          element.scrollTop = 0;
-          element.dispatchEvent(new Event('scroll'));
-        });
-        await expect
-          .poll(() =>
-            page.locator('.thinking').evaluate((element) => {
-              const history = element.closest('.agent-surface__conversation')!;
-              return element.getBoundingClientRect().top >= history.getBoundingClientRect().bottom;
-            }),
-          )
-          .toBe(true);
-        await toggle.scrollIntoViewIfNeeded();
-        await expect.poll(fits).toBe(true);
-        await page.screenshot({
-          path: info.outputPath(`thinking-${theme}-${width}.png`),
-          animations: 'disabled',
-        });
-      }
-      await page.emulateMedia({ reducedMotion: 'reduce' });
-      await expect(toggle).toBeVisible();
-      await expect.poll(fits).toBe(true);
-      await page.setViewportSize({ width: 1440, height: 900 });
+      await checkActivityLayout(page, info, `thinking-${theme}`);
+      const toolAnchors = await activityAnchors(page);
+      const checkShifts = await observeActivityShifts(page);
       emit(
         'TOOL_CALL_END',
         { toolCallId: 'fast', 'cma:status': 'completed' },
         append({ type: 'tool_call_updated', call_id: 'fast', status: 'completed' }),
       );
       await expect(page.locator('.thinking__activity')).toHaveCount(1);
+      await expectStableActivity(page, toolAnchors);
       await page.locator('.tool-calls__toggle[aria-expanded="false"]').click();
-      await expect(page.locator('.tool-call__literal')).toHaveText(['Read package']);
+      await expect(page.locator('.tool-call__literal')).toHaveText(['Read package', 'Run tests']);
+      await expect(command.getByRole('img', { name: 'In progress' })).toBeVisible();
       emit(
         'TOOL_CALL_END',
         { toolCallId: 'slow', 'cma:status': 'failed' },
         append({ type: 'tool_call_updated', call_id: 'slow', status: 'failed' }),
       );
       await expect(page.locator('.thinking__activity')).toHaveCount(0);
+      await expectStableActivity(page, toolAnchors);
+      await checkShifts();
       await expect(page.locator('.tool-call__literal')).toHaveText(['Read package', 'Run tests']);
       const beforeNavigation = await elapsed();
       await page.locator('.sidebar').getByRole('link', { name: 'CMA home', exact: true }).click();

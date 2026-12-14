@@ -76,7 +76,11 @@ fn assessment_never_substitutes_image_or_changes_authority() {
             3 => held.sandbox.runtime.as_mut().unwrap().provision_generation = None,
             4 => held.sandbox.lifecycle.runtime_generation_high_water += 1,
             5 => held.sandbox.lifecycle.home.as_mut().unwrap().released = true,
-            6 => held.sandbox.lifecycle.home.as_mut().unwrap().native_pool = None,
+            6 => {
+                let home = held.sandbox.lifecycle.home.as_mut().unwrap();
+                home.native_pool = None;
+                home.receipt.as_mut().unwrap().native_authority = None;
+            }
             7 => {
                 held.sandbox.status = SandboxStatus::Reviving;
                 held.sandbox.failure = None;

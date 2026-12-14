@@ -94,7 +94,7 @@ for (const theme of ['light', 'dark']) {
         });
       }
       expect(edits).toHaveLength(1);
-      const recover = page.getByRole('button', { name: 'Recover request', exact: true });
+      const recover = page.getByRole('button', { name: 'Retry edit', exact: true });
       await recover.click();
       await expect.poll(() => edits.length).toBe(2);
       await expect(saved).toHaveValue(text);

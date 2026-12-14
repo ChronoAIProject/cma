@@ -62,8 +62,7 @@ function surface(
     controller: controls,
     accessUncertain: overrides.accessUncertain,
     permissions: { ...permissions, deleteSandbox: overrides.deleteSandbox ?? true },
-    detailsOpen: false,
-    onDetailsOpenChange: vi.fn(),
+
     onNavigate,
     onAgentAction,
   };

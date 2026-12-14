@@ -2,10 +2,10 @@ import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { Channel } from './ChannelEditor';
+import type { Channel } from './channelTypes';
 import { ChannelMap } from './ChannelMap';
 import { ChannelNodeTests } from './ChannelNodeTests';
-import { NodeInspector } from './NodeInspector';
+import { Inspector } from './studio/Inspector';
 import type { ChannelSelection } from './channelTopology';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -67,7 +67,7 @@ function MapFixture() {
         }}
         inspectorId="node-inspector"
       />
-      <NodeInspector
+      <Inspector
         id="node-inspector"
         channel={channel}
         selection={selection}
@@ -75,7 +75,7 @@ function MapFixture() {
         onClose={() => setOpen(false)}
       >
         <p>Scoped settings</p>
-      </NodeInspector>
+      </Inspector>
     </>
   );
 }
@@ -101,7 +101,7 @@ it('maps all producers and consumers with distinct identities and scoped facts w
   await userEvent.click(relay);
   expect(relay).toHaveAttribute('aria-pressed', 'true');
   expect(relay).toHaveAttribute('aria-controls', 'node-inspector');
-  const inspector = screen.getByRole('region', { name: 'Telegram' });
+  const inspector = screen.getByRole('complementary', { name: 'Telegram' });
   expect(within(inspector).getByText('telegram-route')).toBeVisible();
   expect(within(inspector).getByText('https://gateway.example/callback')).toBeVisible();
   expect(within(inspector).queryByText('https://gateway.example/telegram')).not.toBeInTheDocument();
@@ -112,7 +112,7 @@ it('maps all producers and consumers with distinct identities and scoped facts w
   );
   expect(screen.getByText('binding-reviewer')).toBeVisible();
   expect(screen.queryByText('binding-default')).not.toBeInTheDocument();
-  expect(container.querySelector('pre')).toBeNull();
+  expect(container.querySelector('pre')).not.toBeVisible();
   expect(container).not.toHaveTextContent('must-never-appear');
   expect(fetcher).not.toHaveBeenCalled();
 });
@@ -124,8 +124,12 @@ it('keeps keyboard navigation as normal buttons and leaves unknown identities ex
   unknown.focus();
   await userEvent.keyboard('{Enter}');
   expect(unknown).toHaveAttribute('aria-pressed', 'true');
-  expect(screen.getByRole('region', { name: 'custom' })).toHaveTextContent('internal-worker');
-  expect(screen.getByRole('region', { name: 'custom' })).toHaveTextContent('Binding pending');
+  expect(screen.getByRole('complementary', { name: 'custom' })).toHaveTextContent(
+    'internal-worker',
+  );
+  expect(screen.getByRole('complementary', { name: 'custom' })).toHaveTextContent(
+    'Binding pending',
+  );
 });
 it('distinguishes a direct WhatsApp producer from its relay without loading credentials', async () => {
   const fetcher = vi.fn();

@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { createClient, type AgentShareLink, type CreateAgentShareLinkRequest } from '@cma/client';
-import { AgentShareLinksDialog } from './AgentShareLinks';
+import { AgentShareLinksDialog } from './AgentShareLinksDialog';
 import { chooseOption } from '../test/select';
 
 const owner = { subject: 'owner', display_name: 'Alex', avatar_url: null };

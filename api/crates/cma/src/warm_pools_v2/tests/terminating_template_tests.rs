@@ -32,7 +32,7 @@ async fn terminating_template_holds_zero_target_while_claim_is_active() {
     let lane = WarmPoolLane::Agent;
     let mut record = target(
         lane,
-        WarmPoolMode::OperatorCustom,
+        WarmPoolMode::LaneDefault,
         WarmPoolStatus::Active,
         1,
         0,

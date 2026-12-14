@@ -1,4 +1,4 @@
-import { openSettingsEditors } from './settingsTestSupport';
+import { openSettingsEditors } from '../test/settingsTestSupport';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderWithQueryClient as render } from '../test/query';
 import userEvent from '@testing-library/user-event';
@@ -272,6 +272,32 @@ describe('platform settings', () => {
       { expected_revision: 4, settings },
       { signal: expect.any(AbortSignal) },
     );
+  });
+
+  it('names other sections whose unsaved changes Save also writes', async () => {
+    const client = operatorClient();
+    const user = userEvent.setup();
+    const notice = 'Unsaved changes in Sandbox Limits will also be saved.';
+    const { rerender } = render(<PlatformSettings client={client} section="sandbox-limits" />);
+    await openSettingsEditors();
+    fireEvent.change(screen.getByLabelText('Visitor Sandboxes', { selector: 'input' }), {
+      target: { value: '3' },
+    });
+    expect(screen.queryByText(/will also be saved/)).not.toBeInTheDocument();
+
+    rerender(<PlatformSettings client={client} section="feature-switches" />);
+    expect(screen.getByText(notice)).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Save settings' }));
+    await screen.findByText('Settings saved at revision 5.');
+    expect(client.admin.replaceSettings).toHaveBeenCalledWith(
+      {
+        expected_revision: 4,
+        settings: { ...settings, limits: { ...settings.limits, visitor_max_sandboxes: 3 } },
+      },
+      { signal: expect.any(AbortSignal) },
+    );
+    expect(screen.queryByText(/will also be saved/)).not.toBeInTheDocument();
   });
 
   it('retains newer root, section, and reference fields while reviewing edited values', () => {

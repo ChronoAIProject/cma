@@ -17,15 +17,13 @@ export function SandboxFundingNotice({
   readonly returned?: boolean;
   readonly returning?: boolean;
 }) {
-  if (!funding) return null;
+  if (!funding?.enabled) return null;
   const { standing, previous, checking, unavailable, recheck } = funding;
   const state = standing?.funding_state;
   const restricted = state === 'restricted';
   const pending =
-    funding.visible &&
-    (returning ||
-      (checking &&
-        (previous?.funding_state === 'restricted' || previous?.funding_state === 'grace')));
+    returning ||
+    (checking && (previous?.funding_state === 'restricted' || previous?.funding_state === 'grace'));
   if (!pending && !unavailable && !restricted && state !== 'grace') {
     return usage && state === 'normal' ? (
       <p className="usage-section-description">Usage and billing are managed by NyxID</p>

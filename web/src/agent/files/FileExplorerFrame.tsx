@@ -15,6 +15,7 @@ import { IconCloseOutline16 } from '../../ui/icons';
 import { Modal } from '../../ui/Modal';
 import { FilePath } from './FilePaths';
 import { absoluteFilePath } from './filePath';
+import { ImagePreview } from './ImagePreview';
 
 export function FileExplorerFrame({
   panel,
@@ -28,7 +29,7 @@ export function FileExplorerFrame({
   readonly embedded?: boolean;
   readonly busy: boolean;
   readonly onClose: () => void;
-  readonly expanded?: { title: string; content: ReactNode; onClose: () => void };
+  readonly expanded?: { title: string; source: string | Blob; onClose: () => void };
   readonly children: ReactNode;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
@@ -44,7 +45,12 @@ export function FileExplorerFrame({
       placement="image-viewer-dialog"
       onClose={expanded.onClose}
     >
-      {expanded.content}
+      <ImagePreview
+        expanded
+        name={expanded.title}
+        source={expanded.source}
+        onToggle={expanded.onClose}
+      />
     </Modal>
   ) : null;
   if (!panel)

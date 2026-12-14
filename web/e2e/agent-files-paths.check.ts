@@ -283,9 +283,8 @@ for (const [width, theme] of [
       await computer.getByRole('button', { name, exact: true }).click();
       await expect(editor).toHaveValue(concurrentEdit);
       await computer.getByRole('button', { name: 'Close computer' }).click();
-      await page.getByRole('button', { name: 'Show Agent details', exact: true }).click();
-      await page.getByRole('button', { name: 'Browse files' }).click();
-      const dialog = page.getByRole('dialog', { name: 'Files', exact: true });
+      await page.getByRole('button', { name: 'Show Agent files' }).click();
+      const dialog = page.getByRole('tabpanel', { name: 'Files', exact: true });
       await expect(dialog.getByLabel('Current directory', { exact: true })).toHaveText(
         `Current directory/home/${directory}`,
       );

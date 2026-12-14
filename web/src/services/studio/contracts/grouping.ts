@@ -1,4 +1,5 @@
-import type { RelayDiscovery } from '../../RelayCapabilities';
+import { throwFirst } from './issues';
+import type { RelayDiscovery } from './capabilities';
 import { canonical } from './sources';
 import { object, records, text, without, type Fields } from '../../channelForm/model';
 
@@ -237,14 +238,18 @@ export function schemaIssue(sources: unknown): AuthoringIssue | undefined {
  * Refuse a channel write the gateway is certain to reject, or one that would
  * promise replies it cannot deliver. Unchanged saved settings are not re-judged.
  */
-export function validateAuthoringRules(discovery: RelayDiscovery, next: Fields, previous?: Fields) {
+export function authoringIssues(discovery: RelayDiscovery, next: Fields, previous?: Fields) {
   const changed = (key: string) =>
     previous === undefined || canonical(next[key]) !== canonical(previous[key]);
-  const issue =
-    schemaIssue(next.sources) ??
-    (changed('partition') || changed('sources')
+  return [
+    schemaIssue(next.sources),
+    changed('partition') || changed('sources')
       ? partitionIssue(discovery, next.partition, next.sources)
-      : undefined) ??
-    (changed('reply') ? replyIssue(next.reply, previous?.reply) : undefined);
-  if (issue) throw new Error(`${issue.path}: ${issue.message}`);
+      : undefined,
+    changed('reply') ? replyIssue(next.reply, previous?.reply) : undefined,
+  ].filter((issue) => issue !== undefined);
+}
+
+export function validateAuthoringRules(discovery: RelayDiscovery, next: Fields, previous?: Fields) {
+  throwFirst(authoringIssues(discovery, next, previous));
 }

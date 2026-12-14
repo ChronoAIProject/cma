@@ -1,8 +1,10 @@
 //! Contract-4 workspace preparation. The bound operation owns the staging
 //! checkpoint and only its admitted publisher can expose the finished checkout.
+use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use layer3_adapter::wire::v4::{
     CommandPlan, InitializeWorkspaceCheckpoint, InitializeWorkspacePayload,
@@ -157,6 +159,7 @@ pub(super) async fn prepare_checkpoint(
                 return Err(setup_indeterminate());
             }
             require_absent(&published)?;
+            clear_unrecorded(&config.home, &checkout, &payload.rt_op_id)?;
             let request = WorkspaceRequest::with_clone_depth(
                 &payload.rt_op_id,
                 &plan.workspace_id,
@@ -165,11 +168,7 @@ pub(super) async fn prepare_checkpoint(
                 plan.clone_depth,
             )
             .with_repository_connection(plan.repository_connection_id.clone());
-            let receipt = if exists(&checkout)? {
-                workspace_source::inspect_prepared(&checkout_root, config.allow_local_git, &request)
-                    .await?
-                    .ok_or_else(|| invalid("workspace clone completion is unproved"))?
-            } else if matches!(
+            let receipt = if matches!(
                 plan.source,
                 WorkspaceSource::RepositorySnapshot { .. }
                     | WorkspaceSource::PublicRepositorySnapshot { .. }
@@ -179,6 +178,13 @@ pub(super) async fn prepare_checkpoint(
                 workspace_source::prepare(&checkout_root, config.allow_local_git, &request).await?
             };
             let metadata = checked_checkout(&checkout, &plan.workspace_id)?;
+            if metadata.dev()
+                != std::fs::symlink_metadata(&config.home)
+                    .map_err(io_error)?
+                    .dev()
+            {
+                return Err(invalid("workspace checkout is on another filesystem"));
+            }
             let checkpoint = Checkpoint {
                 request_sha256,
                 operation: InitializeWorkspaceCheckpoint {
@@ -212,6 +218,59 @@ fn setup_indeterminate() -> RuntimeError {
     )
 }
 
+/// Staged checkouts that a detached blocking writer may still change after the
+/// attempt that started it was dropped.
+static WRITERS: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+fn writers() -> MutexGuard<'static, BTreeSet<PathBuf>> {
+    WRITERS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+struct CheckoutWriter(PathBuf);
+
+impl Drop for CheckoutWriter {
+    fn drop(&mut self) {
+        writers().remove(&self.0);
+    }
+}
+
+/// Runs `write` on the blocking pool with `checkout` registered until `write`
+/// returns, which can be after its caller stopped waiting.
+pub(crate) fn spawn_checkout_writer<T: Send + 'static>(
+    checkout: &Path,
+    write: impl FnOnce(&Path) -> T + Send + 'static,
+) -> Result<tokio::task::JoinHandle<T>> {
+    if !writers().insert(checkout.to_path_buf()) {
+        return Err(writer_active());
+    }
+    let writer = CheckoutWriter(checkout.to_path_buf());
+    // The task owns the registration, so it ends only when `write` returns.
+    Ok(tokio::task::spawn_blocking(move || write(&writer.0)))
+}
+
+/// Sets aside the checkout of an operation that recorded nothing about it. No
+/// setup starts before the checkpoint is saved, so without a checkpoint, setup
+/// evidence or discard record nothing was set up, published or reported.
+pub(crate) fn clear_unrecorded(home: &Path, checkout: &Path, operation: &str) -> Result<()> {
+    if writers().contains(checkout) {
+        return Err(writer_active());
+    }
+    match fs::symlink_metadata(checkout) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(io_error(error)),
+        // Only the entry itself goes: a link never leads the removal elsewhere.
+        Ok(entry) if !entry.is_dir() => fs_durability::remove_file(checkout).map_err(io_error),
+        Ok(_) => {
+            let owned = super::trash::OwnedPath::capture(home, checkout)?;
+            super::trash::atomic_move_to_trash(home, &owned, operation)
+        }
+    }
+}
+
+fn writer_active() -> RuntimeError {
+    discard_unconfirmed("a dropped preparation may still write the staged checkout")
+}
+
 impl Stage {
     fn checkout(&self) -> PathBuf {
         self.directory.join("checkout").join(&self.plan.name)
@@ -228,7 +287,11 @@ impl Stage {
     fn owns(&self, path: &Path) -> Result<()> {
         let metadata =
             super::checked_staged_checkout(path, &self.plan, &self.checkpoint.source_commit)?;
-        if (metadata.dev(), metadata.ino()) != (self.checkpoint.device, self.checkpoint.inode)
+        if metadata.ino() != self.checkpoint.inode
+            || metadata.dev()
+                != std::fs::symlink_metadata(&self.home)
+                    .map_err(io_error)?
+                    .dev()
             || fs_durability::mount_identity(path).map_err(io_error)?
                 != fs_durability::mount_identity(&self.home).map_err(io_error)?
         {

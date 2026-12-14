@@ -68,7 +68,8 @@ it('enables a changed service scope after opening the Access tab', async () => {
   }
   const user = userEvent.setup();
   render(<Page />);
-  await user.click(screen.getByRole('tab', { name: 'Access' }));
+  await user.click(screen.getByRole('tab', { name: 'Tools & Skills' }));
+  await user.click(await screen.findByText('Add or remove tools'));
   await user.click(await screen.findByRole('checkbox', { name: 'Chrono Storage' }));
   await waitFor(() => expect(screen.getByRole('button', { name: 'Save scope' })).toBeEnabled());
   await user.click(screen.getByRole('button', { name: 'Save scope' }));

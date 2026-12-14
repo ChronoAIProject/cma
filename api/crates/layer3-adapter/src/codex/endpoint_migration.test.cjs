@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const { randomBytes, createHash } = require('node:crypto');
 const { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } = require('node:fs');
 const { createServer } = require('node:http');
@@ -85,7 +85,12 @@ test('idle endpoint migration retains native conversation, history, capability, 
       const pid = pending.pop();
       try {
         const command = readFileSync('/proc/' + pid + '/cmdline', 'utf8');
-        if (pid === bridge.pid || command.includes('app-server')) found.push(String(pid));
+        if (pid === bridge.pid || command.includes('app-server')) {
+          const stat = readFileSync('/proc/' + pid + '/stat', 'utf8');
+          const session = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[3];
+          assert.equal(session, String(bridge.pid), 'provider must belong to the fixture session');
+          found.push(String(pid));
+        }
         const children = readFileSync('/proc/' + pid + '/task/' + pid + '/children', 'utf8').trim();
         if (children) pending.push(...children.split(/\s+/).map(Number));
       } catch (error) { if (error.code !== 'ENOENT') throw error; }
@@ -122,5 +127,15 @@ test('idle endpoint migration retains native conversation, history, capability, 
     // The exact old credential remains valid at the canonical transport endpoint.
     console.log(JSON.stringify({ version, bridgeSha256: createHash('sha256').update(readFileSync(bridgePath)).digest('hex'),
       calls: state.calls, sameConversation: true, sameProcesses: true, sameCapability: true, historyPreserved: true, ownerFilesPreserved: true }));
-  } finally { await bridge.close(); await fixtureServer.close(); rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    await bridge.close();
+    await fixtureServer.close();
+    // processRpc starts a detached session. Its native provider can finish writing
+    // the fixture home after the bridge exits. Wait for the session's remaining PIDs.
+    const wait = spawnSync('pidwait', ['--session', String(bridge.pid)], { encoding: 'utf8', timeout: 30000 });
+    assert.ifError(wait.error);
+    assert.equal(wait.stderr, '', 'could not observe fixture process exits');
+    assert.ok(wait.status === 0 || wait.status === 1, 'fixture processes did not exit'); // 1 = already gone
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

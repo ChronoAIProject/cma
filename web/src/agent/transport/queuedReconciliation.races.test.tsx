@@ -9,7 +9,7 @@ import {
   unavailable,
 } from './queuedReconciliation.fixture';
 import { json, accepted } from './controller.fixture';
-import { queuedReceipt } from './queued.fixture';
+import { queuedReceipt, seedLegacyRemoval } from './queued.fixture';
 import { commandStatus } from './controls.fixture';
 import type { ConversationMessage } from '../model';
 
@@ -182,7 +182,7 @@ it.each(['cancelled', 'completed', 'expired'] as const)(
 
 it('observes and resolves an older legacy cancellation even when another input is current', async () => {
   const h = reconciliationHarness();
-  h.journal.queuedCancellation.retain({
+  seedLegacyRemoval('agt_1', {
     key: 'legacy_key',
     responseId: 'resp_1',
     commandId: null,
@@ -223,6 +223,47 @@ it('reads a pending cancellation through discovery failure and keeps it until th
   expect(hook.result.current.items).toEqual([]);
   expect(hook.result.current.outcomes[0]).toMatchObject({ kind: 'cancelled', terminal: true });
   expect(h.fetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+  hook.unmount();
+});
+
+it('rechecks only the retried removal when its source is parked for review', async () => {
+  const h = reconciliationHarness();
+  const original = h.fetch.getMockImplementation()!;
+  h.fetch.mockImplementation(async (url, init) =>
+    init?.method === 'POST' ? unavailable(409) : original(url, init),
+  );
+  h.journal.queuedInputs.retain(removal(1));
+  h.journal.queuedInputs.retain(removal(2));
+  const review = (id: number) => ({ ...status(id, 'starting'), review_required: true });
+  h.command.mockImplementation(async (id) => json(review(id)));
+  const hook = renderHook(() => useQueuedInputs(h.session, true, false, '0', identity));
+  await advance();
+  expect(h.command.mock.calls.map(([id]) => id).sort()).toEqual([1, 2]);
+  const retryFirst = () =>
+    act(async () => {
+      const row = hook.result.current.items.find((item) => item.commandId === 'cmd_1')!;
+      expect(row.needsRecovery).toBe(true);
+      await expect(hook.result.current.recover(row)).rejects.toMatchObject({ status: 409 });
+    });
+  await retryFirst();
+  await advance(10_000);
+  expect(h.command.mock.calls.slice(2)).toEqual([[1]]);
+  expect(h.journal.queuedInputs.read()).toEqual([removal(1), removal(2)]);
+
+  h.command.mockImplementation(async (id) => json(id === 1 ? status(id, 'cancelled') : review(id)));
+  await retryFirst();
+  await advance(10_000);
+  expect(h.command.mock.calls.slice(2)).toEqual([[1], [1]]);
+  expect(h.journal.queuedInputs.read()).toEqual([removal(2)]);
+  expect(hook.result.current.items).toMatchObject([{ commandId: 'cmd_2', needsRecovery: true }]);
+  expect(hook.result.current.outcomes).toContainEqual(
+    expect.objectContaining({ commandId: 'cmd_1', kind: 'cancelled', terminal: true }),
+  );
+  const writes = h.fetch.mock.calls.filter(([, init]) => init?.method === 'POST');
+  expect(writes).toHaveLength(2);
+  expect(writes[1]?.[1]?.body).toBe(writes[0]?.[1]?.body);
+  for (const [, init] of writes)
+    expect(new Headers(init?.headers).get('idempotency-key')).toBe(removal(1).key);
   hook.unmount();
 });
 

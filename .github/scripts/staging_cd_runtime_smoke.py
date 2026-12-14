@@ -30,12 +30,34 @@ CLEANUP_STEPS = ("quiesce", "container_list", "container_remove", "volume_list",
                  "verify_empty", "image_remove", "interrupted", "unknown")
 CLEANUP_FAILURES = ("helpers_unquiesced", "timeout", "command_failed", "incomplete", "identity_refused",
                     "interrupted", "error")
+# The one line of the canary's private output this module reads: the campaign's
+# own public-safe statement of where it failed. Only the token leaves it.
+CANARY_STAGE = re.compile(rb"Runtime image campaign failed at ([a-z0-9:-]{1,64}); raw diagnostics withheld")
+
+
+def canary_stage(stderr):
+    """Return the stage a failed canary named on a whole line of its own, else "unknown"."""
+    for line in (stderr or b"").split(b"\n"):
+        match = CANARY_STAGE.fullmatch(line)
+        if match:
+            # The first statement is the failure; a later one only follows from it.
+            return match[1].decode("ascii")
+    return "unknown"
+
+
+class SmokeFailed(Refusal):
+    """The canary ran to its own exit and refused the image; nothing was interrupted."""
+
+    def __init__(self, stage):
+        super().__init__("Runtime canary refused the image")
+        self.canary_stage = stage
 
 
 class CleanupIncomplete(Refusal):
     def __init__(self, campaign, quiesced, reconciled, *, smoke="not_run", step=None, failure=None,
-                 attempts=0):
+                 attempts=0, canary_stage=None):
         super().__init__("Runtime canary cleanup incomplete; retain the campaign receipt")
+        self.canary_stage = canary_stage
         self.receipt = {"schema": "cma-runtime-cleanup-v2", "campaign": campaign,
                         "helpers_quiesced": quiesced, "inventory_reconciled": reconciled,
                         "cleanup": "incomplete",
@@ -139,7 +161,7 @@ def qualify(archive, identity, digest, scanned, directory, runner, *, source=Non
     local = "cma-runtime-qualification:" + attempt
     campaign = "cma-runtime-ci-" + attempt
     evidence = directory / "runtime-smoke.json"
-    quiesced, interrupted, smoke = True, False, "not_run"
+    quiesced, interrupted, smoke, stage = True, False, "not_run", None
     try:
         runner(["skopeo", "copy", "oci-archive:" + str(archive), "docker-daemon:" + local], timeout=180)
         manifest = json.loads(runner(["skopeo", "inspect", "--raw", "oci-archive:" + str(archive)], timeout=30))
@@ -165,8 +187,14 @@ def qualify(archive, identity, digest, scanned, directory, runner, *, source=Non
                         "CMA_RUNTIME_EVIDENCE_MANIFEST": digest,
                         **profile})
         except BaseException as error:
-            interrupted, smoke = True, "interrupted"
             quiesced = isinstance(error, CanaryProcessFailure) and error.quiesced
+            if quiesced and error.reason == "abnormal_exit":
+                # The canary ended by itself and left no helper: it refused the
+                # image. Nothing was killed here, so the reconciliation below
+                # proves cleanup exactly as it does after a passed canary.
+                smoke, stage = "failed", canary_stage(error.stderr)
+                raise SmokeFailed(stage) from None
+            interrupted, smoke = True, "interrupted"
             raise
         smoke = "failed"
         raw = evidence.read_bytes()
@@ -194,10 +222,11 @@ def qualify(archive, identity, digest, scanned, directory, runner, *, source=Non
             passes = reconcile(runner, campaign, local)
         except ReconcileFailure as failure:
             raise CleanupIncomplete(campaign, True, False, smoke=smoke, step=failure.step,
-                                    failure=failure.failure, attempts=getattr(failure, "attempts", 0)) from None
+                                    failure=failure.failure, attempts=getattr(failure, "attempts", 0),
+                                    canary_stage=stage) from None
         except BaseException:
             raise CleanupIncomplete(campaign, True, False, smoke=smoke, step="interrupted",
-                                    failure="interrupted") from None
+                                    failure="interrupted", canary_stage=stage) from None
         if interrupted:
             raise CleanupIncomplete(campaign, True, True, smoke=smoke, step="interrupted",
                                     failure="interrupted", attempts=passes) from None

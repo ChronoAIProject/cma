@@ -76,6 +76,12 @@ export function foldV2Item(state: ConversationState, item: V2AgentEventItem): Co
       ),
     };
   }
+  if (
+    (item.kind?.type === 'turn_cancelled' || item.kind?.type === 'turn_completed') &&
+    state.responseBinding?.turnSequence === item.kind.turn_sequence &&
+    state.activeRunId === String(item.kind.turn_sequence)
+  )
+    next = { ...next, lastClosedResponse: state.responseBinding };
   if (next.activeRunId === undefined) next = { ...next, responseBinding: undefined };
   if (
     next.livePrefixUnverifiedRun !== undefined &&
@@ -156,7 +162,7 @@ function gap(
         title: live
           ? state.activeRunId === undefined
             ? 'Live updates interrupted'
-            : 'Refreshing live updates…'
+            : 'Live reply may be incomplete. Waiting for recorded output.'
           : 'Incomplete conversation history',
         detail,
         clearsOn: live
@@ -203,7 +209,7 @@ export function foldV2Frame(
       `live-gap:${state.cursor}`,
       state.activeRunId === undefined
         ? 'The live connection was interrupted. Recorded messages and tool activity are retained.'
-        : 'Recorded messages and tool activity are retained. The latest reply is being restored.',
+        : 'Recorded messages and tool activity are retained. Some live reply text may be missing. The visible text will be reconciled when recorded output or a turn outcome becomes available.',
       true,
     );
   }

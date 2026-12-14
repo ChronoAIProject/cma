@@ -1,0 +1,50 @@
+name: "Web preview builds"
+on:
+  workflow_call: {}
+permissions:
+  contents: read
+jobs:
+  preview:
+    name: "Build Web preview (${{ matrix.profile }})"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: default
+          - profile: html
+            html: "true"
+          - profile: outbound
+            outbound: "true"
+          - profile: opening
+            first-send: "true"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: "24.15.0"
+          package-manager-cache: false
+      - run: npm ci
+      - name: "Build compiled preview"
+        env:
+          CHRONO_BUILD_SHA: "${{ github.sha }}"
+          CHRONO_BUILD_ARTIFACT: "${{ matrix.profile == 'default' && 'promotable' || 'local' }}"
+          NODE_OPTIONS: "--max-old-space-size=4608"
+          VITE_HTML_PREVIEW_ENABLED: "${{ matrix.html || 'false' }}"
+          VITE_OUTBOUND_SEPARATE_MESSAGE_ENABLED: "${{ matrix.outbound || 'false' }}"
+          VITE_FIRST_TEXT_SEND_INTENT_ENABLED: "${{ matrix.first-send || 'false' }}"
+        run: CHRONO_BUILD="git-${GITHUB_SHA:0:12}" npm run build
+      - name: "Upload compiled preview"
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: web-preview-${{ matrix.profile }}
+          path: web/dist/
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true

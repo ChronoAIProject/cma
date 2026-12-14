@@ -19,7 +19,7 @@ fn orphan(name: &str, owner_uid: &str, labels: Value) -> Value {
 }
 
 #[tokio::test]
-async fn cleanup_ignores_fifty_two_unrelated_pods_with_direct_get_only() {
+async fn unknown_claim_post_with_fifty_two_unrelated_pods_holds_without_inventory() {
     let fixture = Fixture::new().await;
     let original = NativePoolCleanup {
         request: tests::request(
@@ -54,18 +54,15 @@ async fn cleanup_ignores_fifty_two_unrelated_pods_with_direct_get_only() {
         }
         state.calls.clear();
     }
-    fixture
-        .client
-        .observe_cleanup_pods(&original)
-        .await
-        .and_then(CleanupObservation::require_absence)
-        .unwrap();
-    let calls = fixture.state.lock().unwrap().calls.clone();
-    assert_eq!(calls.len(), 1, "one direct Pod GET and zero LISTs");
-    assert!(calls[0].0.contains(&format!("{PODS}/cma-claim-")));
-    assert!(!calls
-        .iter()
-        .any(|(c, _)| c.ends_with("/pods") || c.ends_with("/sandboxes")));
+    assert!(matches!(
+        fixture
+            .client
+            .observe_cleanup_pods(&original)
+            .await
+            .unwrap(),
+        CleanupObservation::Pending("native Claim creation outcome is unknown")
+    ));
+    assert!(fixture.state.lock().unwrap().calls.is_empty());
 }
 
 #[tokio::test]
@@ -316,12 +313,9 @@ async fn cleanup_requires_successful_pod_read_before_deleting_pvc() {
         })
         .await
         .unwrap();
-    fixture.state.lock().unwrap().read_replies.push_back((
-        format!("{PODS}/warm-member"),
-        500,
-        json!({"apiVersion": "v1", "kind": "Status", "status": "Failure", "code": 500,
-            "reason": "InternalError", "message": "synthetic Pod read failure"}),
-    ));
+    fixture.state.lock().unwrap().watch.push_script(PODS, super::fixture_watch::WatchScript::Events(vec![json!({
+        "type":"ERROR", "object":{"apiVersion": "v1", "kind": "Status", "status":"Failure", "code":500, "reason":"InternalError", "message":"synthetic Pod read failure"}
+    })]));
     let delete_volume = format!("DELETE {VOLUME}");
     assert!(matches!(
         fixture.client.cleanup(&planned).await,
@@ -329,7 +323,7 @@ async fn cleanup_requires_successful_pod_read_before_deleting_pvc() {
     ));
     {
         let state = fixture.state.lock().unwrap();
-        assert!(state.read_replies.is_empty());
+        assert!(state.watch.scripts[PODS].is_empty());
         assert!(state.rows.contains_key(VOLUME));
         assert!(!state.calls.iter().any(|(call, _)| call == &delete_volume));
     }
@@ -344,5 +338,81 @@ async fn cleanup_requires_successful_pod_read_before_deleting_pvc() {
             .filter(|(call, _)| call == &delete_volume)
             .count(),
         1
+    );
+}
+
+#[tokio::test]
+async fn unknown_pod_parent_requires_exact_foreign_uid_and_claim_ancestry() {
+    let fixture = Fixture::new().await;
+    let mut claim = super::home_tests::assigned(&fixture).await;
+    claim.sandbox_name = None;
+    let original = NativePoolCleanup {
+        request: claim.request.clone(),
+        claim: Some(claim.clone()),
+        members: vec![],
+    };
+    let mut pod = orphan("worker-pod", "parent-uid", json!({}));
+    pod["metadata"]["ownerReferences"][0]["name"] = json!("unrecorded-parent");
+    let key = format!("{MEMBERS}/unrecorded-parent");
+    fixture
+        .state
+        .lock()
+        .unwrap()
+        .rows
+        .insert(format!("{PODS}/worker-pod"), pod);
+    for (parent_uid, owner, absent) in [
+        (None, "other", false),
+        (Some("replaced-uid"), "other", false),
+        (Some("parent-uid"), claim.uid.as_str(), false),
+        (Some("parent-uid"), "other", true),
+    ] {
+        if let Some(uid) = parent_uid {
+            fixture.state.lock().unwrap().rows.insert(key.clone(),json!({
+                "apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox","metadata":{
+                    "name":"unrecorded-parent","namespace":"cma-test","uid":uid,
+                    "ownerReferences":[{"apiVersion":API_VERSION,"kind":"SandboxClaim","controller":true,"name":"other","uid":owner}]
+                }
+            }));
+        }
+        let result = fixture
+            .client
+            .observe_cleanup_pods(&original)
+            .await
+            .and_then(CleanupObservation::require_absence);
+        assert_eq!(result.is_ok(), absent, "{parent_uid:?} {owner}");
+    }
+}
+
+#[tokio::test]
+async fn concurrent_retirements_need_independent_initial_end_bookmarks() {
+    let fixture = Fixture::new().await;
+    let claim = super::home_tests::assigned(&fixture).await;
+    let original = NativePoolCleanup {
+        request: claim.request.clone(),
+        claim: Some(claim),
+        members: vec![],
+    };
+    fixture
+        .state
+        .lock()
+        .unwrap()
+        .watch
+        .push_script(PODS, super::fixture_watch::WatchScript::Events(vec![]));
+    let (a, b) = tokio::join!(
+        fixture.client.observe_cleanup_pods(&original),
+        fixture.client.observe_cleanup_pods(&original)
+    );
+    let outcomes = [a, b].map(|r| r.and_then(CleanupObservation::require_absence));
+    assert_eq!(outcomes.iter().filter(|r| r.is_ok()).count(), 1);
+    assert_eq!(
+        fixture
+            .state
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .filter(|(call, _)| call == &format!("WATCH {PODS}"))
+            .count(),
+        2
     );
 }

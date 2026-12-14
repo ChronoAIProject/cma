@@ -1,0 +1,23 @@
+.pageShellScroll {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  background: var(--dsw-alias-bg-base);
+  padding: 26px 36px 56px;
+}
+
+.pageShellColumn {
+  display: grid;
+  gap: 24px;
+  min-width: 0;
+  max-width: 840px;
+  margin-inline: auto;
+}
+
+@media (max-width: 860px) {
+  .pageShellScroll {
+    padding: 18px 16px 40px;
+  }
+}

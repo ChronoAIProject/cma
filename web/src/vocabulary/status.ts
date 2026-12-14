@@ -1,6 +1,26 @@
 import type { AgentStatus, SandboxStatus, WorkspaceStatus, WorktreeStatus } from '../api/types';
 import { defineVocabulary } from './catalog';
 
+const environmentStatusWords = {
+  provisioning: 'Starting',
+  active: 'Running',
+  pausing: 'Pausing',
+  paused: 'Paused',
+  reviving: 'Resuming',
+  rotating: 'Updating environment',
+  failed: 'Needs attention',
+  retiring: 'Deleting',
+  retired: 'Deleted',
+} as const satisfies Record<SandboxStatus, string>;
+
+export const environmentStatusWord = defineVocabulary(
+  environmentStatusWords,
+  'Status unavailable',
+).fromWire;
+export const environmentParkedWord = 'Update needs attention';
+
+export type ResourceStatus = AgentStatus | SandboxStatus | WorkspaceStatus | WorktreeStatus;
+
 export const resourceStatusWords = {
   provisioning: 'Provisioning',
 
@@ -26,7 +46,7 @@ export const resourceStatusWords = {
   restarting: 'Restarting',
   deleting: 'Deleting',
   deleted: 'Deleted',
-} as const satisfies Record<AgentStatus | SandboxStatus | WorkspaceStatus | WorktreeStatus, string>;
+} as const satisfies Record<ResourceStatus, string>;
 
 const resourceStatuses = defineVocabulary(resourceStatusWords, 'Unknown status');
 
@@ -82,27 +102,27 @@ export const statusLabel = resourceStatuses.label;
 export const statusLabelFromWire = resourceStatuses.fromWire;
 
 const events: Readonly<Record<string, string>> = {
-  created: 'Sandbox created',
-  status_changed: 'Sandbox status changed',
-  workspace_created: 'Workspace created',
+  created: 'Environment created',
+  status_changed: 'Environment status changed',
+  workspace_created: 'Workspace added',
   workspace_ready: 'Workspace ready',
   workspace_failed: 'Workspace needs attention',
   workspace_removed: 'Workspace removed',
-  worktree_created: 'Worktree created',
-  worktree_removed: 'Worktree removed',
-  agent_created: 'Agent created',
-  agent_status_changed: 'Agent status changed',
-  agent_deleted: 'Agent deleted',
-  credential_changed: 'Account access updated',
-  runtime_recovery_admitted: 'Runtime recovery requested',
-  runtime_recovery_quiesced: 'Runtime recovery prepared',
-  revived: 'Sandbox resumed',
-  home_restored: 'Sandbox home restored',
-  rotated: 'Sandbox updated',
-  failed: 'Sandbox needs attention',
+  worktree_created: 'Task folder created',
+  worktree_removed: 'Task folder removed',
+  agent_created: 'Task created',
+  agent_status_changed: 'Task status changed',
+  agent_deleted: 'Task deleted',
+  credential_changed: 'Connection details updated',
+  runtime_recovery_admitted: 'Recovery requested',
+  runtime_recovery_quiesced: 'Recovery prepared',
+  revived: 'Environment resumed',
+  home_restored: 'Files restored',
+  rotated: 'Environment updated',
+  failed: 'Environment needs attention',
 };
 
-export const eventLabel = defineVocabulary(events, 'Status updated').fromWire;
+export const eventLabel = defineVocabulary(events, 'Activity recorded').fromWire;
 
 export const failureCategoryWords = {
   retryable_transient: 'Retryable failure',

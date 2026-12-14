@@ -3,12 +3,12 @@ import { renderServiceWithQueryClient as render } from '../data/services/test-su
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { AuthContextProvider } from '../auth/context';
-import { createMockAuthProvider } from '../auth/mock';
+import { createMockAuthProvider } from '../test/mock';
 import { ServicePage } from './ServicePage';
 import { consoleLinks } from '../ConsoleLinks';
 import { Sidebar } from '../shell/Sidebar';
 import { teamChannel } from '../../build/fixtures/eventGateway';
-import { ChannelEditor } from './ChannelEditor';
+import { ChannelStudio } from './studio/ChannelStudio';
 import { parseRoute, routePath } from '../routing/routes';
 afterEach(() => {
   cleanup();
@@ -50,12 +50,12 @@ describe('independent CMA service navigation', () => {
     const done = vi.fn();
     render(
       <ServicePage service="event-gateway">
-        {(_, denied) => <ChannelEditor channel={teamChannel} denied={denied} onDone={done} />}
+        {(_, denied) => <ChannelStudio channel={teamChannel} denied={denied} onDone={done} />}
       </ServicePage>,
     );
     const input = await screen.findByLabelText('Channel name');
     fireEvent.change(input, { target: { value: 'Retained channel' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save channel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save configuration' }));
     await waitFor(() => expect(writes).toHaveLength(1));
     fireEvent.focus(window);
     await screen.findByText('Session refresh interrupted');
@@ -103,10 +103,10 @@ describe('independent CMA service navigation', () => {
       vi.stubGlobal('fetch', fetcher);
       render(
         <ServicePage service="event-gateway">
-          {(_, denied) => <ChannelEditor channel={teamChannel} denied={denied} onDone={vi.fn()} />}
+          {(_, denied) => <ChannelStudio channel={teamChannel} denied={denied} onDone={vi.fn()} />}
         </ServicePage>,
       );
-      const submit = await screen.findByRole('button', { name: 'Save channel' });
+      const submit = await screen.findByRole('button', { name: 'Save configuration' });
       fireEvent.focus(window);
       await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
       fireEvent.click(submit);
@@ -120,7 +120,7 @@ describe('independent CMA service navigation', () => {
         finishCheck(new Response(JSON.stringify(session)));
       });
       expect(await refusal).toBeVisible();
-      expect(screen.queryByRole('button', { name: 'Save channel' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Save configuration' })).toBeNull();
       expect(screen.queryByRole('button', { name: 'Retry same request' })).toBeNull();
     },
   );

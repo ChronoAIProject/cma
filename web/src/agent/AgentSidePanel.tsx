@@ -9,11 +9,7 @@ import { agentWorkingDirectory } from './files/filePath';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgentDetail } from '../api/types';
 import { useCmaClient } from '../api/context';
-import { SharedAgentDetails } from '../resources/SharedAgentDetails';
 import { useAgentAccess } from '../resources/agentAccess';
-import type { ArtifactPublicationScope } from '../resources/artifactRecovery';
-import type { AgentCommand } from './controller';
-import { AgentDetails } from './Details';
 import { FileExplorer } from './files/FileExplorer';
 import { Tab, TabList, TabPanel, Tabs } from '../ui/Tabs';
 import { Button } from '../ui/Button';
@@ -40,7 +36,7 @@ import {
 } from './environment/useComputerFullscreen';
 import { agentInitialized } from './modelReadiness';
 
-export type AgentPanel = 'details' | 'files' | 'activity' | 'browser' | undefined;
+export type AgentPanel = 'files' | 'activity' | 'browser' | undefined;
 
 /** Sibling of the conversation: resizing or switching this panel never remounts a stream. */
 export function AgentSidePanel({
@@ -52,10 +48,8 @@ export function AgentSidePanel({
   onAccessChanged,
   beginFileDownload,
   onOpenSandbox,
-  pending,
   historyLoading,
   controlReady,
-  publicationScope,
   conversation,
   onSelect,
   observation,
@@ -77,10 +71,8 @@ export function AgentSidePanel({
   readonly onAccessChanged: (downloadMessage?: string) => void;
   readonly beginFileDownload?: () => (message: string) => void;
   readonly onOpenSandbox?: () => void;
-  readonly pending?: AgentCommand;
   readonly historyLoading?: boolean;
   readonly controlReady?: boolean;
-  readonly publicationScope: ArtifactPublicationScope;
   readonly conversation?: ConversationState;
   readonly onSelect?: (panel: AgentPanel, expected?: AgentPanel) => void;
   readonly observation?: AgentComputerObservation;
@@ -90,7 +82,7 @@ export function AgentSidePanel({
 }) {
   const client = useCmaClient();
   const filesOpen = panel === 'files';
-  const computerOpen = panel !== undefined && panel !== 'details';
+  const computerOpen = panel !== undefined;
   const computerRef = useRef<HTMLElement>(null);
   const [connectionRevision, reconnect] = useState(0);
   const fullscreen = useComputerFullscreen(computerRef, fullscreenFallback);
@@ -239,11 +231,9 @@ export function AgentSidePanel({
       (environment.state.status === 'ready' && features?.files.state !== 'forbidden'));
   if (filesOpen && mayRead && !visited)
     setVisitedScope({ client, agentId, subject, generation: (visitedScope?.generation ?? 0) + 1 });
-  const mayWrite = features
-    ? features.files.writable
-    : client.files?.environment && !environmentReady
-      ? false
-      : !shared || authorized?.capabilities.includes('operate_agent') === true;
+  const mayWrite =
+    (!shared || authorized?.capabilities.includes('operate_agent') === true) &&
+    (features?.files.writable ?? (!client.files?.environment || environmentReady));
   const fileAvailability = lifecycleNotice ?? (
     <FileAvailability
       shared={shared}
@@ -254,226 +244,196 @@ export function AgentSidePanel({
     />
   );
   return (
-    <>
-      <div
-        className="agent-side-panel"
-        hidden={panel !== 'details'}
-        inert={panel !== 'details' || undefined}
-      >
-        {shared ? (
-          <SharedAgentDetails
-            agent={agentId}
-            workingDirectory={workingDirectory}
-            open={panel === 'details'}
-            onClose={onClose}
-            onAccessChanged={onAccessChanged}
-            publicationScope={publicationScope}
-          />
-        ) : (
-          <AgentDetails
-            viewerId={subject}
-            availability={resourceAvailability}
-            detail={detail}
-            workingDirectory={workingDirectory}
-            open={panel === 'details'}
-            onClose={onClose}
-            onOpenSandbox={onOpenSandbox}
-            pending={pending}
-            historyLoading={historyLoading}
-          />
-        )}
-      </div>
-      <aside
-        ref={computerRef}
-        aria-label="Agent computer"
-        id="agent-files-panel"
-        className="agent-computer"
-        data-computer-expanded={expanded || undefined}
-        hidden={!computerOpen}
-        inert={!computerOpen || undefined}
-        onKeyDownCapture={(event) => {
-          if (event.key !== 'Escape' || document.fullscreenElement !== computerRef.current) return;
-          event.preventDefault();
-          event.stopPropagation();
-          exitFullScreen();
+    <aside
+      ref={computerRef}
+      aria-label="Agent computer"
+      id="agent-files-panel"
+      className="agent-computer"
+      data-computer-expanded={expanded || undefined}
+      hidden={!computerOpen}
+      inert={!computerOpen || undefined}
+      onKeyDownCapture={(event) => {
+        if (event.key !== 'Escape' || document.fullscreenElement !== computerRef.current) return;
+        event.preventDefault();
+        event.stopPropagation();
+        exitFullScreen();
+      }}
+    >
+      <Tabs<'browser' | 'activity' | 'files'>
+        selected={computerOpen ? (operationsUnavailable ? 'browser' : panel) : null}
+        onSelect={(tab) => {
+          // The mounted tab list can choose a default while the computer is closed.
+          if (computerOpen) onSelect?.(tab);
         }}
       >
-        <Tabs<'browser' | 'activity' | 'files'>
-          selected={computerOpen ? (operationsUnavailable ? 'browser' : panel) : null}
-          onSelect={(tab) => {
-            // The mounted tab list can choose a default while the computer is closed.
-            if (computerOpen) onSelect?.(tab);
-          }}
-        >
-          <header className="agent-computer__header">
-            <h2 className="sr-only">Agent computer</h2>
-            <TabList className="agent-computer__tabs" label="Agent computer views">
-              <Tab id="browser">Screen</Tab>
-              {terminalAvailable || (panel === 'activity' && !historyLoaded) ? (
-                <Tab id="activity">Operations</Tab>
-              ) : null}
-              <Tab id="files">Files</Tab>
-            </TabList>
-            <div className="agent-computer__actions">
-              {panel === 'browser' &&
-              !lifecycleHeld &&
-              ((!shared && detail?.desktop === true) || showScreenReconnect(features?.browser)) ? (
-                <Button
-                  size="sm"
-                  icon={<IconRefreshOutline14 />}
-                  aria-label="Reconnect"
-                  title="Reconnect"
-                  onClick={() => {
-                    fullscreen.clearScreenError();
-                    reconnect((revision) => revision + 1);
-                    environment.reload();
-                  }}
-                />
-              ) : null}
-              {panel === 'browser' || expanded || fullScreen ? (
-                <Button
-                  size="sm"
-                  icon={<IconFullscreenOutline16 />}
-                  aria-label={fullscreen.screenSizeLabel}
-                  title={fullscreen.screenSizeLabel}
-                  onClick={fullscreen.toggleScreenSize}
-                />
-              ) : null}
+        <header className="agent-computer__header">
+          <h2 className="sr-only">Agent computer</h2>
+          <TabList className="agent-computer__tabs" label="Agent computer views">
+            <Tab id="browser">Screen</Tab>
+            {terminalAvailable || (panel === 'activity' && !historyLoaded) ? (
+              <Tab id="activity">Operations</Tab>
+            ) : null}
+            <Tab id="files">Files</Tab>
+          </TabList>
+          <div className="agent-computer__actions">
+            {panel === 'browser' &&
+            !lifecycleHeld &&
+            ((!shared && detail?.desktop === true) || showScreenReconnect(features?.browser)) ? (
               <Button
                 size="sm"
-                icon={<IconCloseOutline16 />}
-                aria-label="Close computer"
-                title="Close computer"
+                icon={<IconRefreshOutline14 />}
+                aria-label="Reconnect"
+                title="Reconnect"
                 onClick={() => {
-                  if (document.fullscreenElement === computerRef.current) exitFullScreen();
-                  onClose();
+                  fullscreen.clearScreenError();
+                  reconnect((revision) => revision + 1);
+                  environment.reload();
                 }}
               />
-            </div>
-          </header>
-          {screenError ? <AsyncStatus kind="error" message={screenError} /> : null}
-          <TabPanel
-            id="files"
-            className="agent-computer__page agent-computer__files"
-            hidden={!filesOpen}
-            keepMounted
-          >
-            {mayRead && client.files ? (
-              <details className="agent-computer__scope">
-                <summary>About file access</summary>
-                <p>
-                  Browse authorized files under /home/. Full paths identify their location in the
-                  Sandbox. Private runtime directories are excluded.
-                </p>
-              </details>
             ) : null}
-            {visited && mayRetain && !mayRead ? fileAvailability : null}
-            {visited && mayRetain && client.files ? (
-              <FileExplorer
-                initialDirectory={homeFilePath(workingDirectory ?? '')}
-                navigationMemory={currentObservation?.fileNavigation}
-                changes={changedFiles(operations?.toolCalls, workingDirectory)}
-                key={`${agentId}:${shared}:${subject}:${currentObservation?.scope.authEpoch}:${visitedScope?.generation}:${runtime?.revision ?? 0}`}
-                panel
-                embedded
-                active={mayRead}
-                preserveListing={preserveListing}
-                client={client.files}
-                agentId={agentId}
-                viewerId={subject}
-                readOnly={!mayWrite}
-                renameEnabled={features?.file_rename === true}
-                onClose={onClose}
-                onAccessChanged={accessChanged}
-                beginDownload={shared && computerOpen ? beginFileDownload : undefined}
+            {panel === 'browser' || expanded || fullScreen ? (
+              <Button
+                size="sm"
+                icon={<IconFullscreenOutline16 />}
+                aria-label={fullscreen.screenSizeLabel}
+                title={fullscreen.screenSizeLabel}
+                onClick={fullscreen.toggleScreenSize}
               />
-            ) : filesOpen ? (
-              <aside className="agent-files-panel" aria-label="Agent files">
-                <header className="agent-files-panel__header">
-                  <h2>Files</h2>
-                  <Button size="sm" onClick={onClose}>
-                    Close files
-                  </Button>
-                </header>
-                <div className="agent-files-panel__body">{fileAvailability}</div>
-              </aside>
             ) : null}
-          </TabPanel>
-          <TabPanel
-            id="activity"
-            className="agent-computer__page agent-computer__output"
-            hidden={panel !== 'activity'}
-            keepMounted
-          >
-            {shared && authorized?.capabilities.includes('view_history') !== true ? (
-              <>
-                <AsyncStatus
-                  kind={access.state.status === 'ready' ? 'empty' : access.state.status}
-                  message={
-                    access.state.status === 'loading'
-                      ? 'Checking operation output access…'
-                      : access.state.status === 'error'
-                        ? 'Operation output access could not be checked. Try again.'
-                        : 'Operation output access is not permitted.'
-                  }
-                />
-                {access.state.status === 'error' ? (
-                  <Button size="sm" onClick={access.reload}>
-                    Check output access again
-                  </Button>
-                ) : null}
-              </>
-            ) : !lifecycleHeld && features && features.operation_output.state !== 'available' ? (
-              <FeatureAvailability name="Operation output" feature={features.operation_output} />
-            ) : !lifecycleHeld &&
-              client.files?.environment &&
-              environment.state.status !== 'ready' ? (
-              <EnvironmentAvailability subject="operation" environment={environment} />
-            ) : (
-              <OperationOutput
-                toolCalls={historyLoaded || terminalAvailable ? operations?.toolCalls : undefined}
-                activeRunId={running ? operations?.activeRunId : undefined}
-                active={panel === 'activity'}
-                observation={observation}
-                workingDirectory={workingDirectory}
-              />
-            )}
-          </TabPanel>
-          <TabPanel
-            id="browser"
-            className="agent-computer__page agent-computer__screen"
-            hidden={panel !== 'browser'}
-            keepMounted
-          >
-            {lifecycleNotice}
-            <ComputerScreen
-              onPrepareComputerReview={onPrepareComputerReview}
-              authEpoch={currentObservation?.scope.authEpoch}
-              onReturnToConversation={onReturnToConversation}
-              agentId={agentId}
-              detail={detail}
-              shared={shared}
-              active={panel === 'browser'}
-              environment={environment}
-              lifecycleHeld={lifecycleHeld}
-              runtimeVersion={
-                resourceAvailability?.state === 'live'
-                  ? resourceAvailability.runtimeVersion
-                  : undefined
-              }
-              subject={subject}
-              lastScreen={lastScreen}
-              connectionRevision={connectionRevision}
-              running={running}
-              runId={operations?.activeRunId}
-              controlsReady={controlsReady}
-              mayViewHistory={!shared || authorized?.capabilities.includes('view_history') === true}
-              onStopForControl={onStopForControl}
-              onClose={onClose}
+            <Button
+              size="sm"
+              icon={<IconCloseOutline16 />}
+              aria-label="Close computer"
+              title="Close computer"
+              onClick={() => {
+                if (document.fullscreenElement === computerRef.current) exitFullScreen();
+                onClose();
+              }}
             />
-          </TabPanel>
-        </Tabs>
-      </aside>
-    </>
+          </div>
+        </header>
+        {screenError ? <AsyncStatus kind="error" message={screenError} /> : null}
+        <TabPanel
+          id="files"
+          className="agent-computer__page agent-computer__files"
+          hidden={!filesOpen}
+          keepMounted
+        >
+          {mayRead && client.files ? (
+            <details className="agent-computer__scope">
+              <summary>About file access</summary>
+              <p>
+                Browse authorized files under /home/. Full paths identify their location in the
+                Sandbox. Private runtime directories are excluded.
+              </p>
+            </details>
+          ) : null}
+          {visited && mayRetain && !mayRead ? fileAvailability : null}
+          {visited && mayRetain && client.files ? (
+            <FileExplorer
+              initialDirectory={homeFilePath(workingDirectory ?? '')}
+              navigationMemory={currentObservation?.fileNavigation}
+              changes={changedFiles(operations?.toolCalls, workingDirectory)}
+              key={`${agentId}:${shared}:${subject}:${currentObservation?.scope.authEpoch}:${visitedScope?.generation}:${runtime?.revision ?? 0}`}
+              panel
+              embedded
+              active={mayRead}
+              preserveListing={preserveListing}
+              client={client.files}
+              agentId={agentId}
+              viewerId={subject}
+              readOnly={!mayWrite}
+              renameEnabled={features?.file_rename === true}
+              onClose={onClose}
+              onAccessChanged={accessChanged}
+              beginDownload={shared && computerOpen ? beginFileDownload : undefined}
+            />
+          ) : filesOpen ? (
+            <aside className="agent-files-panel" aria-label="Agent files">
+              <header className="agent-files-panel__header">
+                <h2>Files</h2>
+                <Button size="sm" onClick={onClose}>
+                  Close files
+                </Button>
+              </header>
+              <div className="agent-files-panel__body">{fileAvailability}</div>
+            </aside>
+          ) : null}
+        </TabPanel>
+        <TabPanel
+          id="activity"
+          className="agent-computer__page agent-computer__output"
+          hidden={panel !== 'activity'}
+          keepMounted
+        >
+          {shared && authorized?.capabilities.includes('view_history') !== true ? (
+            <>
+              <AsyncStatus
+                kind={access.state.status === 'ready' ? 'empty' : access.state.status}
+                message={
+                  access.state.status === 'loading'
+                    ? 'Checking operation output access…'
+                    : access.state.status === 'error'
+                      ? 'Operation output access could not be checked. Try again.'
+                      : 'Operation output access is not permitted.'
+                }
+              />
+              {access.state.status === 'error' ? (
+                <Button size="sm" onClick={access.reload}>
+                  Check output access again
+                </Button>
+              ) : null}
+            </>
+          ) : !lifecycleHeld && features && features.operation_output.state !== 'available' ? (
+            <FeatureAvailability name="Operation output" feature={features.operation_output} />
+          ) : !lifecycleHeld &&
+            client.files?.environment &&
+            environment.state.status !== 'ready' ? (
+            <EnvironmentAvailability subject="operation" environment={environment} />
+          ) : (
+            <OperationOutput
+              toolCalls={historyLoaded || terminalAvailable ? operations?.toolCalls : undefined}
+              activeRunId={running ? operations?.activeRunId : undefined}
+              active={panel === 'activity'}
+              observation={observation}
+              workingDirectory={workingDirectory}
+            />
+          )}
+        </TabPanel>
+        <TabPanel
+          id="browser"
+          className="agent-computer__page agent-computer__screen"
+          hidden={panel !== 'browser'}
+          keepMounted
+        >
+          {lifecycleNotice}
+          <ComputerScreen
+            onPrepareComputerReview={onPrepareComputerReview}
+            authEpoch={currentObservation?.scope.authEpoch}
+            onReturnToConversation={onReturnToConversation}
+            agentId={agentId}
+            detail={detail}
+            shared={shared}
+            active={panel === 'browser'}
+            environment={environment}
+            lifecycleHeld={lifecycleHeld}
+            runtimeVersion={
+              resourceAvailability?.state === 'live'
+                ? resourceAvailability.runtimeVersion
+                : undefined
+            }
+            subject={subject}
+            lastScreen={lastScreen}
+            connectionRevision={connectionRevision}
+            running={running}
+            runId={operations?.activeRunId}
+            controlsReady={controlsReady}
+            mayViewHistory={!shared || authorized?.capabilities.includes('view_history') === true}
+            onStopForControl={onStopForControl}
+            onClose={onClose}
+          />
+        </TabPanel>
+      </Tabs>
+    </aside>
   );
 }

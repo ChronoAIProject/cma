@@ -17,6 +17,7 @@ import {
   agentReadFailure,
   agentReadRetryAt,
   errorMessage,
+  isAgentAccessIssue,
   retainHistoryOnFailure,
 } from './controllerError';
 import { loadAgent, transientReadFailure, type AgentLoadLineage } from './loadAgent';
@@ -38,6 +39,7 @@ import { lifecycleCommands, sameStopResponse } from './lifecycleCommands';
 import { useAgentActionError, useAgentIdentityChange } from './actionError';
 import { useStopObservation } from './transport/useStopObservation';
 import { useFirstReplyStop } from './transport/firstReplyStop';
+import { completedInterruptTarget, confirmOrdinaryInput } from './transport/interruption';
 import { useQueuedInputs } from './transport/queuedInputsStatus';
 import { usePresentedAgent, usePresentedRetainedInputs } from './presentation';
 import { useAgentSummary } from './useAgentSummary';
@@ -52,9 +54,31 @@ export function useAgentController(
   const { suspended, lineage, retained } = useControllerMode(client, agentId, options);
   const [revision, setRevision] = useState(0);
   const [replayRevision, setReplayRevision] = useState(0);
-  const [requestRevision, setRequestRevision] = useState(0);
+  const [, setRequestRevision] = useState(0);
   const [readinessWake] = useState(() => new ReadinessWake());
-  const [state, setState, stateRef] = useRetainedAgentState(client, options.viewerId, agentId);
+  const [pending, setPending] = useState<AgentCommand>();
+  const [actionError, setActionError, recoverInputError] = useAgentActionError();
+  const actionAbortRef = useRef<AbortController | undefined>(undefined);
+  const actionKindRef = useRef<AgentCommand | undefined>(undefined);
+  const settleStop = useCallback(
+    (retired: boolean) => {
+      if (actionKindRef.current === 'interrupt') {
+        actionAbortRef.current?.abort();
+        actionAbortRef.current = undefined;
+        actionKindRef.current = undefined;
+        setPending(undefined);
+      }
+      if (retired && actionKindRef.current === undefined)
+        setActionError((current) => (isAgentAccessIssue(current) ? current : undefined));
+    },
+    [setActionError],
+  );
+  const [state, setState, stateRef] = useRetainedAgentState(
+    client,
+    options.viewerId,
+    agentId,
+    settleStop,
+  );
   const loaded = useRef<
     | { client: CmaWebClient; agentId?: string; revision: number; lineage?: AgentLoadLineage }
     | undefined
@@ -82,12 +106,8 @@ export function useAgentController(
     state.status === 'ready' && state.detail.id === agentId ? state.conversation : undefined;
   const activeTurn = conversation?.activeRunId !== undefined;
   const responseTarget = activeTurn ? conversation?.responseBinding : undefined;
-  const [pending, setPending] = useState<AgentCommand>();
-  const [actionError, setActionError, recoverInputError] = useAgentActionError();
   const [streamError, setStreamError] = useState<string>();
   const [keys] = useState(() => new CommandKeys());
-  const actionAbortRef = useRef<AbortController | undefined>(undefined);
-  const actionKindRef = useRef<AgentCommand | undefined>(undefined);
   const replayAbortRef = useRef<AbortController | undefined>(undefined);
   const liveCursor = useRef(0);
   const hydration = useRef(new ConversationHydration());
@@ -437,7 +457,7 @@ export function useAgentController(
     activeTurn,
     state.status === 'ready' ? queueObservationRevision(state.conversation) : '',
     onIdentityChange,
-    requestRevision,
+    v2?.admittedInputCount,
     conversation?.messages,
     responseTarget,
   );
@@ -459,7 +479,15 @@ export function useAgentController(
     progressObservation,
     setupAuthority,
     pending,
-    initialSendPending: pending === 'send' && initialSend,
+    initialSendPending: pending === 'send' && initialSend === 'send',
+    stopRequest:
+      (pending === 'send' || pending === 'interrupt') &&
+      typeof initialSend === 'object' &&
+      initialSend.responseId === responseTarget?.responseId &&
+      initialSend.commandId === responseTarget.commandId &&
+      initialSend.turnSequence === responseTarget.turnSequence
+        ? 'stopping'
+        : controlStatus.stopRequest,
     actionError: actionError ?? streamError,
     streamError,
     reload,
@@ -479,8 +507,22 @@ export function useAgentController(
     interruptWithMessage:
       v2 === undefined
         ? undefined
-        : (content, onAccepted, onReceiptObserved, onRefused, onOrdinaryInput) =>
-            run(content, onAccepted, onReceiptObserved, onRefused, 'interrupt', onOrdinaryInput),
+        : async (content, onAccepted, onReceiptObserved, onRefused, onOrdinaryInput) => {
+            if (!sameStopResponse(state, stateRef.current)) {
+              if (!completedInterruptTarget(state, stateRef.current)) return onRefused?.();
+              return run(content, onAccepted, onReceiptObserved, onRefused, 'send', () =>
+                confirmOrdinaryInput(state, stateRef.current, onOrdinaryInput),
+              );
+            }
+            await run(
+              content,
+              onAccepted,
+              onReceiptObserved,
+              onRefused,
+              'interrupt',
+              onOrdinaryInput,
+            );
+          },
     approve: (approvalId, decision) => run({ id: approvalId, decision }),
     ...lifecycle,
     interrupt: async () => {

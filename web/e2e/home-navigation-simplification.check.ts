@@ -33,9 +33,13 @@ test('LOCAL the last live environment scrolls fully into view in a short sidebar
   const sidebar = page.getByRole('complementary', { name: 'Application navigation' });
   const environments = sidebar.getByRole('button', { name: 'Environments', exact: true });
   await environments.click();
+  await sidebar.getByRole('button', { name: 'Expand Idle · No tasks sandboxes' }).click();
   await sidebar.locator('[data-navigation-footer] summary').click();
   await environments.focus();
-  const last = sidebar.getByRole('tree', { name: 'Live sandboxes' }).getByRole('treeitem').last();
+  const last = sidebar
+    .getByRole('tree', { name: 'Idle · No tasks sandboxes' })
+    .getByRole('treeitem')
+    .last();
   await expect(last).toContainText('Live environment 5');
   await expect(last).not.toBeInViewport({ ratio: 1 });
   const list = (await sidebar.locator('.manager-navigation__list').boundingBox())!;
@@ -50,11 +54,10 @@ function parked() {
   const boundary = new LocalStartup();
   boundary.sandbox = {
     ...boundary.sandbox,
-    status: 'rotating',
+    status: 'active',
     lifecycle: {
       pause: { allowed: false },
       revive: { allowed: false },
-      operation: { purpose: 'image_rotation', phase: 'conversation_reopen', started_at: localTime },
       result: {
         state: 'failed',
         code: 'runtime_update_parked',
@@ -251,12 +254,15 @@ for (const width of [1440, 390, 320]) {
       await expect(footer.getByText('Deletion not confirmed', { exact: true })).toBeVisible();
       await expect(footer.getByText('Deleting', { exact: true })).toBeVisible();
       await footer
-        .getByRole('button', { name: 'Copy identifier for Environment', exact: true })
+        .getByRole('button', { name: 'Copy support reference for Environment', exact: true })
         .click();
       await expect(
-        footer.getByText('Copy unavailable. Select the full identifier below.'),
+        page
+          .locator('[aria-label="Notifications"]')
+          .getByText('Copy unavailable. Try again or contact support.', { exact: true })
+          .first(),
       ).toBeVisible();
-      await expect(footer.locator('.deletion-progress__full')).toHaveText('sbx_unknown');
+      await expect(footer).not.toContainText('sbx_unknown');
       expect(
         await footer.evaluate((element) => element.closest('.manager-navigation__list') === null),
       ).toBe(true);

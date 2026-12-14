@@ -6,6 +6,7 @@ use crate::store::sandbox_transactions::atomic_update::ImageUpdateTarget;
 #[test]
 fn image_update_retirement_requires_the_exact_committed_replacement() {
     let mut parent = sandbox("sbx_receiver_replacement");
+    parent.status = SandboxStatus::Active;
     let home = native_home(&parent.id);
     let runtime = original_native_runtime_id(&home).unwrap();
     let original = RuntimeBinding {
@@ -68,6 +69,22 @@ fn image_update_retirement_requires_the_exact_committed_replacement() {
     assert_eq!(original.provision_generation, Some(2));
     assert_eq!(successor.generation, 3);
     assert_eq!(successor.boot_id, "b".repeat(32));
+    let runtime = RuntimeHandle::new(&original.runtime_id);
+    for captured in [1, 2] {
+        assert!(matches!(
+            retirement::receiver_replacement(&row, &parent, &runtime, captured),
+            Some(ReceiverReplacement::ImageUpdate(identity)) if identity == successor
+        ));
+    }
+    for ineligible in [0, 3, 4] {
+        assert!(retirement::receiver_replacement(&row, &parent, &runtime, ineligible).is_none());
+    }
+    let mut rollback = row.clone();
+    rollback
+        .get_document_mut("op_image_update_result")
+        .unwrap()
+        .insert("rollback", true);
+    assert!(retirement::receiver_replacement(&rollback, &parent, &runtime, 1).is_none());
     let proof = RetirementReplacement::capture(&row, &parent, &retire).unwrap();
     assert_eq!(proof.predecessor, update);
     assert_eq!(proof.retire_fence, retire.op_fence);

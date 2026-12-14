@@ -141,13 +141,6 @@
     "lint": true
   },
   {
-    "path": "services/ConfigurationSections.tsx",
-    "metric": "focus",
-    "anchor": "focusTarget ( target , { preventScroll : true } )",
-    "owner": "navigation",
-    "reason": "Configuration navigation selects the requested section."
-  },
-  {
     "path": "services/EventGateway.tsx",
     "metric": "focus",
     "anchor": "focusElement ( content ?. querySelector < HTMLElement > ( '.gateway-create-header h1' ) )",

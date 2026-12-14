@@ -140,6 +140,8 @@ describe('warm pool disclosure accessible names', () => {
       default_memory_mib: 4096,
       default_config_sha256: warmPool.config_sha256,
       default_image: currentStandardImage,
+      default_selectable_pool_id: items[0]!.id,
+      machine_selectable_pool_id: 'wp_desk_cur_2000',
       default_claim_pool_id: `wp_${'0'.repeat(56)}1111aaaa`,
       default_capacity_pool_id: `wp_${'0'.repeat(56)}1111aaaa`,
       machine_image: currentDesktopImage,
@@ -215,8 +217,8 @@ describe('warm pool disclosure accessible names', () => {
     );
 
     // History section disclosures disambiguate Standard vs Shared desktop.
-    expect(names).toContain('Previous runtime pools (2) — Standard runtime');
-    expect(names).toContain('Previous runtime pools (1) — Shared desktop runtime');
+    expect(names).toContain('Pool history (3) — Standard runtime');
+    expect(names).toContain('Pool history (1) — Shared desktop runtime');
     expect(names).toContain('Retained previous templates (1) — Standard runtime');
     expect(names).toContain('Retained previous templates (1) — Shared desktop runtime');
   });

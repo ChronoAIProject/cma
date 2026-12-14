@@ -77,20 +77,6 @@ export class QueuedCancellationJournal {
     );
   }
 
-  retain(intent: QueuedCancellationRecord): QueuedCancellationRecord {
-    const prior = this.read();
-    if (prior?.commandId === null) {
-      if (
-        prior.responseId !== intent.responseId ||
-        JSON.stringify(prior.body) !== JSON.stringify(intent.body)
-      )
-        throw new Error('Recover your pending cancellation before cancelling another message.');
-      return prior;
-    }
-    this.save(intent);
-    return this.read()!;
-  }
-
   accepted(key: string, commandId: string): void {
     const intent = this.read();
     if (

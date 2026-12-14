@@ -32,17 +32,18 @@ fn buckets_of(index: usize) -> Vec<u16> {
         .collect()
 }
 
-/// Twenty unconverged operator pools: storage knows them, the provider does not.
+/// Twenty unconverged on-demand pools: storage knows them, the provider does not.
 fn pools(harness: &Harness) -> Vec<String> {
     (0..20)
         .map(|version| {
-            let record = target(
+            let mut record = target(
                 WarmPoolLane::Agent,
-                WarmPoolMode::OperatorCustom,
+                WarmPoolMode::OnDemandCold,
                 WarmPoolStatus::Active,
                 version,
-                1,
+                0,
             );
+            record.target.active_claims = 1;
             let pool_id = record.target.pool_id.clone();
             harness.store.insert(record);
             pool_id
@@ -134,7 +135,7 @@ async fn a_surviving_member_takes_over_a_lost_members_pool_after_its_lease_expir
         )
         .await;
     assert_eq!(late, Err(PoolControlError::Superseded));
-    assert_eq!(harness.control.state().pools[&pool_id].desired, 1);
+    assert_eq!(harness.control.state().pools[&pool_id].desired, 0);
 }
 
 #[tokio::test]
@@ -142,7 +143,7 @@ async fn converged_pools_cost_no_write_and_no_provider_request() {
     let harness = Harness::new();
     harness.store.seed_lane_releases(NOW).await.unwrap();
     for pool_id in pools(&harness) {
-        harness.control.provide(&pool_id, 1, 1);
+        harness.control.provide(&pool_id, 0, 0);
     }
     let scheduler = harness.scheduler(harness.shards.clone());
     let admin = harness.admin();
@@ -331,8 +332,10 @@ impl PoolStore for HoldAfterTakeStore {
         self.inner.pool_target(pool_id).await
     }
 
-    async fn admin_pool_targets(&self) -> Result<Vec<PoolTargetRecord>, WarmPoolV2Error> {
-        self.inner.admin_pool_targets().await
+    async fn admin_inventory(
+        &self,
+    ) -> Result<(Vec<PoolTargetRecord>, Vec<LaneRelease>), WarmPoolV2Error> {
+        self.inner.admin_inventory().await
     }
 
     async fn ensure_cold_target(
@@ -411,8 +414,9 @@ impl PoolStore for HoldAfterTakeStore {
     async fn admit_admin_write(
         &self,
         write: &AdminPoolWrite,
+        ready: &crate::store::warm_pools_v2::types::PoolReadyCount<'_>,
     ) -> Result<AdminAdmission, WarmPoolV2Error> {
-        self.inner.admit_admin_write(write).await
+        self.inner.admit_admin_write(write, ready).await
     }
 }
 
@@ -449,7 +453,7 @@ async fn held_reconcile_does_not_block_other_targets_or_superseding_retirement()
 
     let mut c2_record = target(
         WarmPoolLane::Agent,
-        WarmPoolMode::OperatorCustom,
+        WarmPoolMode::LaneDefault,
         WarmPoolStatus::Active,
         52,
         1,
@@ -503,8 +507,8 @@ async fn held_reconcile_does_not_block_other_targets_or_superseding_retirement()
     // attempt for the identical (pool_id, revision, status); inserting C3 and
     // awaiting its convergence proves a subsequent pass actually executed.
     let mut c3_record = target(
-        WarmPoolLane::Agent,
-        WarmPoolMode::OperatorCustom,
+        WarmPoolLane::Machine,
+        WarmPoolMode::LaneDefault,
         WarmPoolStatus::Active,
         53,
         1,

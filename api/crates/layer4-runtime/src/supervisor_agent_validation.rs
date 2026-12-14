@@ -95,7 +95,7 @@ impl Supervisor {
             &binding.worktree.workspace,
             &binding.worktree.name,
         );
-        if DirectoryIdentity::inspect(&target)?.is_some() {
+        if DirectoryIdentity::inspect(&self.config.home, &target)?.is_some() {
             if let Err(refusal) = self
                 .resume_conflicting_worktree_cleanup(permit, &binding, worktree)
                 .await?
@@ -113,7 +113,9 @@ impl Supervisor {
             .clone();
         let mut stage = binding.worktree_stage(&self.config.home)?;
         let reserved = match binding.worktree_identity {
-            Some(identity) => DirectoryIdentity::inspect(&stage)? == Some(identity),
+            Some(identity) => {
+                identity.matches_observed(DirectoryIdentity::inspect(&self.config.home, &stage)?)
+            }
             None => false,
         };
         if !reserved {
@@ -133,7 +135,7 @@ impl Supervisor {
             stage = binding.worktree_stage(&self.config.home)?;
         }
         let identity = binding.worktree_identity.ok_or_else(invalid_slot_record)?;
-        identity.require(&stage)?;
+        identity.require(&self.config.home, &stage)?;
         let mut freshly_staged = false;
         let mut home_populated = false;
         if std::fs::read_dir(&stage)
@@ -187,7 +189,7 @@ impl Supervisor {
                 let config = self.config.clone();
                 let isolated = ledger
                     .publish_mutation(permit, move || {
-                        identity.require(&stage)?;
+                        identity.require(&config.home, &stage)?;
                         let owned = OwnedPath::capture(&config.home, &stage)?;
                         if let Some(registration) = interrupted_git_registration(
                             &config,
@@ -215,12 +217,12 @@ impl Supervisor {
                 };
             }
         }
-        identity.require(&stage)?;
+        identity.require(&self.config.home, &stage)?;
         let registration =
             slot_registration(&self.config.home, &binding.worktree, &stage, &operation)?
                 .ok_or_else(invalid_slot_record)?;
-        let registered =
-            DirectoryIdentity::inspect(&registration)?.ok_or_else(invalid_slot_record)?;
+        let registered = DirectoryIdentity::inspect(&self.config.home, &registration)?
+            .ok_or_else(invalid_slot_record)?;
         binding.registration = Some((registration, registered));
         Ok(Ok((binding, home_populated)))
     }
@@ -235,7 +237,7 @@ impl Supervisor {
     ) -> Fenced<String> {
         let (agent_id, worktree_target, base) = target;
         let home = self.config.agent_home(agent_id.as_str());
-        if DirectoryIdentity::inspect(&home)?.is_some() {
+        if DirectoryIdentity::inspect(&self.config.home, &home)?.is_some() {
             return Err(invalid_slot_record());
         }
         let worktree = crate::worktree::expected_path(
@@ -243,23 +245,24 @@ impl Supervisor {
             &worktree_target.workspace,
             &worktree_target.name,
         );
-        let (occupied, resolved) = if DirectoryIdentity::inspect(&worktree)?.is_some() {
-            (Some(worktree.as_path()), Err(invalid_slot_record()))
-        } else {
-            let repository = self.config.home.join(&worktree_target.workspace);
-            let resolved = match crate::paths::validate_selector(base, "worktree base") {
-                Ok(()) => {
-                    if let Some(commit) = crate::git::resolve_loose_commit(&repository, base) {
-                        Ok(commit)
-                    } else {
-                        let git = crate::git::GitRunner::new(self.config.allow_local_git);
-                        crate::workspace_source::resolve_commit(&repository, &git, base).await
+        let (occupied, resolved) =
+            if DirectoryIdentity::inspect(&self.config.home, &worktree)?.is_some() {
+                (Some(worktree.as_path()), Err(invalid_slot_record()))
+            } else {
+                let repository = self.config.home.join(&worktree_target.workspace);
+                let resolved = match crate::paths::validate_selector(base, "worktree base") {
+                    Ok(()) => {
+                        if let Some(commit) = crate::git::resolve_loose_commit(&repository, base) {
+                            Ok(commit)
+                        } else {
+                            let git = crate::git::GitRunner::new(self.config.allow_local_git);
+                            crate::workspace_source::resolve_commit(&repository, &git, base).await
+                        }
                     }
-                }
-                Err(error) => Err(error),
+                    Err(error) => Err(error),
+                };
+                (None, resolved)
             };
-            (None, resolved)
-        };
         match resolved {
             Ok(commit) => Ok(Ok(commit)),
             Err(error) if unbound && !error.retryable => {
@@ -296,14 +299,14 @@ impl Supervisor {
                 move || {
                     let home = config.agent_home(slot.as_str());
                     if SlotBinding::read(&config, &slot)?.is_some()
-                        || DirectoryIdentity::inspect(&home)?.is_some()
+                        || DirectoryIdentity::inspect(&config.home, &home)?.is_some()
                         || conflict_evidence::WorktreeConflictCleanupEvidence::read(&config, &slot)?
                             .is_some_and(|evidence| evidence.operation == expected_op)
                     {
                         return Err(invalid_slot_record());
                     }
                     if let Some(path) = occupied_worktree.as_deref() {
-                        if DirectoryIdentity::inspect(path)?.is_none() {
+                        if DirectoryIdentity::inspect(&config.home, path)?.is_none() {
                             return Err(invalid_slot_record());
                         }
                     }
@@ -354,8 +357,16 @@ fn interrupted_git_registration(
         {
             continue;
         }
-        let identity = DirectoryIdentity::inspect(&path)?.ok_or_else(invalid_slot_record)?;
-        identity.require_directory(&directory)?;
+        let identity =
+            DirectoryIdentity::inspect(&config.home, &path)?.ok_or_else(invalid_slot_record)?;
+        if identity
+            != DirectoryIdentity::on_home(
+                &config.home,
+                &directory.metadata().map_err(slot_record_io)?,
+            )?
+        {
+            return Err(invalid_slot_record());
+        }
         if matching.is_some() {
             return Err(invalid_slot_record());
         }
@@ -390,26 +401,26 @@ pub(super) fn publish_worktree_with_binding(
             .registration
             .as_ref()
             .ok_or_else(invalid_slot_record)?;
-        registered.require(metadata)?;
+        registered.require(&config.home, metadata)?;
         let canonical = target.join(".git");
         let directory = OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
             .open(metadata)
             .map_err(slot_record_io)?;
-        registered.require_directory(&directory)?;
+        registered.require_directory(&config.home, &directory)?;
         let recorded =
             registration_record(&directory, "gitdir")?.ok_or_else(invalid_slot_record)?;
         let linked = Path::new(recorded.trim_end()) == canonical;
         if !linked && Path::new(recorded.trim_end()) != stage.join(".git") {
             return Err(invalid_slot_record());
         }
-        let already_moved = DirectoryIdentity::inspect(target)?.is_some();
+        let already_moved = DirectoryIdentity::inspect(&config.home, target)?.is_some();
         let checkout = if already_moved { target } else { &stage };
-        identity.require(checkout)?;
+        identity.require(&config.home, checkout)?;
         super::agent::verify_worktree_publication(config, binding, checkout, &directory, metadata)?;
         if linked {
-            identity.require(target)?;
+            identity.require(&config.home, target)?;
             return Ok(None);
         }
         let path = canonical.to_str().ok_or_else(invalid_slot_record)?;
@@ -467,7 +478,7 @@ pub(super) fn publish_worktree_with_binding(
             return Err(slot_record_io(error));
         }
     }
-    identity.require(target)?;
+    identity.require(&config.home, target)?;
     // Both entries are relative to the verified Git registration directory.
     if unsafe { libc::renameat(fd, source.as_ptr(), fd, c"gitdir".as_ptr()) } != 0 {
         return Err(slot_record_io(std::io::Error::last_os_error()));

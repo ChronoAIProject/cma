@@ -20,7 +20,7 @@ export function ChangedFiles({
   readonly agentId: string;
   readonly active: boolean;
   readonly busy: boolean;
-  readonly onSelect: (file: AgentFileEntry) => void;
+  readonly onSelect: (file: AgentFileEntry, opener: HTMLButtonElement) => void;
   readonly onError: (cause: unknown) => void;
 }) {
   const request = useRef<object | undefined>(undefined);
@@ -33,7 +33,7 @@ export function ChangedFiles({
     },
     [active, reads],
   );
-  const open = async (path: string) => {
+  const open = async (path: string, opener: HTMLButtonElement) => {
     if (!active || !reads.ready || busy || request.current) return;
     const attempt = {};
     request.current = attempt;
@@ -43,7 +43,7 @@ export function ChangedFiles({
       if (request.current !== attempt) return;
       const file = entries.find((entry) => entry.path === path && entry.kind === 'file');
       if (!file) throw new Error('The changed file is no longer available.');
-      onSelect(file);
+      onSelect(file, opener);
     } catch (error) {
       if (request.current === attempt) onError(error);
     } finally {
@@ -61,7 +61,7 @@ export function ChangedFiles({
               type="button"
               className="changed-files__file"
               disabled={!active || busy || loading.size > 0}
-              onClick={() => void open(change.path)}
+              onClick={(event) => void open(change.path, event.currentTarget)}
               aria-label={`Open changed file ${change.path}`}
             >
               <span className="agent-files__file-label">

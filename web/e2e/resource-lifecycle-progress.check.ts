@@ -120,7 +120,7 @@ for (const width of [1440, 390]) {
       await expect(
         progress.getByText('The Sandbox is carrying out the recorded operation.'),
       ).toBeVisible();
-      await progress.getByText('Activity details').click();
+      if (surface === 'launch') await progress.getByText('Activity details').click();
       await expect(progress.getByText('In progress', { exact: true })).toBeVisible();
       await expect(progress.getByText('Done', { exact: true })).toHaveCount(0);
       for (const dark of [false, true]) {
@@ -155,9 +155,10 @@ for (const width of [1440, 390]) {
           operation: { ...operation, phase: 'fencing_rollback' },
         },
       };
-      await expect(progress.getByText('Rolling back the operation', { exact: true })).toBeVisible({
-        timeout: 10_000,
-      });
+      await expect(
+        progress.getByText('The environment is returning to a safe state.', { exact: true }),
+      ).toBeVisible({ timeout: 10_000 });
+      await expect(progress.getByRole('listitem')).toContainText('Recovering environment');
       await expect(progress.getByText('Done', { exact: true })).toHaveCount(0);
       await expect(progress.getByText('In progress', { exact: true })).toBeVisible();
       await expect(progress.getByText(/Status updates interrupted/)).toHaveCount(0);

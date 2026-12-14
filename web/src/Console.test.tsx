@@ -4,6 +4,7 @@ import { expect, it, vi } from 'vitest';
 import type { User } from './auth/types';
 import { CmaClientProvider } from './api/context';
 import { Console } from './Console';
+import { ToastRegion } from './ui/ToastRegion';
 import { agentClient, AGENT_DETAIL } from './test/agent';
 import { renderAgentRoute } from './test/renderAgentRoute';
 import { sandboxFixture } from './test/hierarchy';
@@ -22,8 +23,8 @@ it('acknowledges pause immediately and refreshes after admission without claimin
   let accept: () => void = () => {};
   const pauseSandbox = vi.fn(
     () =>
-      new Promise<void>((resolve) => {
-        accept = resolve;
+      new Promise<number>((resolve) => {
+        accept = () => resolve(6);
       }),
   );
   const client = agentClient({ pauseSandbox });
@@ -37,21 +38,27 @@ it('acknowledges pause immediately and refreshes after admission without claimin
         onNavigate={vi.fn()}
         onSignOut={vi.fn()}
       />
+      <ToastRegion />
     </CmaClientProvider>,
   );
   await actor.click(await screen.findByRole('button', { name: 'Pause' }));
-  expect(screen.getByText('Submitting pause request…')).toBeInTheDocument();
+  expect(
+    within(screen.getByRole('region', { name: 'Notifications' })).getByRole('status'),
+  ).toBeEmptyDOMElement();
   expect(screen.getByRole('button', { name: 'Pause' })).toBeDisabled();
   const reads = readSandbox.mock.calls.length;
   await act(async () => accept());
-  expect(screen.getByText('Pause request accepted.')).toBeVisible();
-  expect(screen.getByText('Waiting for the Sandbox to pause.')).not.toBeVisible();
+  expect(screen.getByRole('list', { name: 'Current notifications' })).toHaveTextContent(
+    'Pause request accepted.',
+  );
+  expect(screen.queryByText('Waiting for the Sandbox to pause.')).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Pause' })).toBeDisabled();
-  expect(screen.queryByText('Sandbox paused.')).not.toBeInTheDocument();
+  expect(
+    within(screen.getByRole('region', { name: 'Notifications' })).queryByText('Sandbox paused.'),
+  ).not.toBeInTheDocument();
   expect(readSandbox.mock.calls.length).toBeGreaterThan(reads);
-  await actor.click(screen.getByText('Operation progress'));
-  expect(screen.getByText('Waiting for the Sandbox to pause.')).toBeVisible();
-  expect(screen.getByRole('button', { name: 'View Sandbox progress' })).toBeVisible();
+  await actor.click(screen.getByText('Progress and history'));
+  expect(screen.getByText('Progress and history').closest('details')).toHaveAttribute('open');
   expect(pauseSandbox).toHaveBeenCalledTimes(1);
 });
 
@@ -89,14 +96,14 @@ it('removes an accepted deletion from active navigation before cleanup and keeps
   expect(screen.queryByRole('treeitem', { name: /Atlas/ })).not.toBeInTheDocument();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   await actor.click(
-    screen.getAllByText('Cleaning up 1 sandboxes').find((element) => !element.closest('[hidden]'))!,
+    screen.getAllByText('Cleaning up 1 sandbox').find((element) => !element.closest('[hidden]'))!,
   );
   await actor.click(screen.getByRole('button', { name: 'View status for Atlas' }));
   expect(screen.getByRole('dialog', { name: 'Deleting Sandbox' })).toBeInTheDocument();
   expect(deleteSandbox).toHaveBeenCalledTimes(1);
 });
 
-it('keeps composer settings available while Details and tree navigation remain usable', async () => {
+it('keeps composer settings available while Environment and tree navigation remain usable', async () => {
   const onNavigate = vi.fn();
   const actor = userEvent.setup();
   render(
@@ -122,26 +129,18 @@ it('keeps composer settings available while Details and tree navigation remain u
   await waitFor(() => expect(screen.getByRole('textbox', { name: 'Message' })).toHaveFocus());
   expect(screen.getByText('The repository is ready.')).toBeInTheDocument();
   const composer = within(screen.getByRole('form', { name: 'Message Agent' }));
-  await actor.click(await composer.findByRole('button', { name: /^Agent settings:/ }));
   expect(
     await composer.findByRole('button', { name: /^Model and reasoning effort/ }),
   ).toHaveTextContent('gpt-6 High');
   expect(composer.getByLabelText('Permission mode')).toHaveTextContent('Autonomous');
   await actor.click(screen.getByRole('button', { name: 'More Agent actions' }));
-  await actor.click(screen.getByRole('button', { name: 'Show Agent details' }));
-  const panel = within(screen.getByRole('complementary', { name: 'Agent details' }));
-  expect(panel.queryByLabelText('Model')).not.toBeInTheDocument();
-  expect(panel.queryByLabelText(/Model and reasoning effort/)).not.toBeInTheDocument();
-  expect(panel.queryByLabelText('Reasoning effort')).not.toBeInTheDocument();
-  expect(panel.queryByLabelText('Permission mode')).not.toBeInTheDocument();
-  expect(panel.getByRole('link', { name: 'Manage on Sandbox' })).toHaveAttribute(
+  expect(screen.getByRole('menuitem', { name: 'Sandbox operation progress' })).toBeVisible();
+  expect(screen.getByRole('link', { name: /^Sandbox ·/ })).toHaveAttribute(
     'href',
-    '/sandboxes/sbx_1?tab=access',
+    '/sandboxes/sbx_1',
   );
-  expect(panel.getByRole('button', { name: 'Sandbox operation progress' })).toBeVisible();
-  expect(panel.queryByText('https://example.test/chrono-bot.git')).not.toBeInTheDocument();
-  expect(panel.queryByRole('heading', { name: 'Creation' })).not.toBeInTheDocument();
-  await actor.click(screen.getByRole('button', { name: 'Close Agent details' }));
+  expect(screen.queryByRole('complementary', { name: 'Agent details' })).not.toBeInTheDocument();
+  await actor.keyboard('{Escape}');
   await actor.click(screen.getByRole('button', { name: 'Options for Agent one' }));
   expect(screen.getByRole('menuitem', { name: 'Stop' })).toBeEnabled();
   expect(screen.getByRole('menuitem', { name: /^Delete / })).toHaveAttribute(
@@ -181,10 +180,14 @@ it.each(['network', 'idempotency_in_flight', 'idempotency_recovery_required'])(
           onNavigate={vi.fn()}
           onSignOut={vi.fn()}
         />
+        <ToastRegion />
       </CmaClientProvider>,
     );
     await actor.click(await screen.findByRole('button', { name: 'Pause' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Connection lost');
+    expect(await screen.findByRole('list', { name: 'Current notifications' })).toHaveTextContent(
+      'We couldn’t confirm the pause request. Check Sandbox status before trying again.',
+    );
+    expect(screen.getByRole('button', { name: 'View Sandbox progress' })).toBeVisible();
     await actor.click(screen.getByRole('button', { name: 'Pause' }));
     await waitFor(() => expect(pauseSandbox).toHaveBeenCalledTimes(2));
     const first = pauseSandbox.mock.calls[0]!;

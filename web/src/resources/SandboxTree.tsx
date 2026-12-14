@@ -11,9 +11,17 @@ import { scopeValue } from './scope';
 import { accessibleSandboxObservation, SandboxBranch, type TreeExpansion } from './HierarchyTree';
 import { Tree } from '../ui/Tree';
 import '../shell/Tree.css';
-import { sandboxFilterEmpty, sandboxNavigation } from '../shell/navigationStatuses';
+import {
+  environmentGroupExpanded,
+  environmentGroupKey,
+  sandboxFilterEmpty,
+  sandboxNavigation,
+} from '../shell/navigationStatuses';
 import { DeletionProgressList } from '../shell/DeletionProgressList';
 import { useTreeFocus } from '../shell/useTreeFocus';
+import { useTreeCollapse } from '../state/navigation';
+import { useAuthenticatedSubject } from '../auth/context';
+import { sandboxCheckpointCaptureHeld } from '../sandbox/lifecycle';
 
 interface Props {
   readonly client: ResourceViewsClient;
@@ -36,28 +44,28 @@ function SandboxTreePage({
   route = { kind: 'home' },
   statusFilter = 'all',
 }: Props) {
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
-  const toggle = useCallback(
-    (id: string) =>
-      setCollapsed((previous) => {
-        const next = new Set(previous);
-        if (next.has(id)) next.delete(id);
-        else next.add(id);
-        return next;
-      }),
-    [],
-  );
-  const collapse = useCallback(
-    (id: string) => setCollapsed((previous) => new Set([...previous, id])),
-    [],
-  );
-  const expansion = { collapsed, toggle, collapse };
+  const viewer = useAuthenticatedSubject();
+  const expansion = useTreeCollapse(viewer ?? 'anonymous');
   const [cursors, setCursors] = useState<readonly (string | undefined)[]>([undefined]);
   const cursor = cursors.at(-1);
   const current = useSandboxList(client, organization, shared, cursor);
   const focus = useTreeFocus();
   const items = current.state.status === 'ready' ? current.state.value.items : [];
-  const { groups, deleting } = sandboxNavigation(items, accessibleSandboxObservation, statusFilter);
+  const { groups, deleting } = sandboxNavigation(
+    items,
+    accessibleSandboxObservation,
+    statusFilter,
+    undefined,
+    (sandbox) => ({
+      empty:
+        sandbox.access !== 'shared' &&
+        sandbox.agent_count === 0 &&
+        sandbox.workspace_count === 0 &&
+        accessibleSandboxObservation(sandbox).lifecycle !== undefined &&
+        !sandboxCheckpointCaptureHeld(accessibleSandboxObservation(sandbox)),
+      failed: false,
+    }),
+  );
   const accessSummaries = useAccessSummaries(
     client,
     'sandbox',
@@ -81,7 +89,7 @@ function SandboxTreePage({
             sandboxes={deleting}
             onViewStatus={(sandboxId) => onNavigate({ kind: 'sandbox', sandboxId })}
           />
-          {current.state.value.items.length === 0 ? (
+          {groups.length === 0 && (statusFilter !== 'all' || deleting.length === 0) ? (
             <p>
               {statusFilter !== 'all'
                 ? sandboxFilterEmpty(statusFilter, true)
@@ -99,6 +107,7 @@ function SandboxTreePage({
               {groups.map(({ id, label, items }) => (
                 <SandboxGroup
                   key={id}
+                  id={id}
                   label={label}
                   items={items}
                   client={client}
@@ -140,6 +149,7 @@ function SandboxTreePage({
 }
 
 function SandboxGroup({
+  id,
   label,
   expansion,
   items,
@@ -150,6 +160,7 @@ function SandboxGroup({
   onAccessChanged,
   statusFilter,
 }: {
+  readonly id: string;
   readonly label: string;
   readonly expansion: TreeExpansion;
   readonly items: readonly AccessibleSandboxSummary[];
@@ -161,8 +172,10 @@ function SandboxGroup({
   readonly statusFilter: string;
 }) {
   const groupId = useId();
-  const node = `group:${label}`;
-  const open = !expansion.collapsed.has(node);
+  const node = environmentGroupKey(id, statusFilter);
+  const defaultExpanded = environmentGroupExpanded(id, statusFilter);
+  const open = expansion.isExpanded(node, defaultExpanded);
+  const toggleRow = (key: string) => expansion.toggle(key, !key.startsWith('sandbox:'));
   const [workspaceKeys, setWorkspaceKeys] = useState<ReadonlyMap<string, readonly string[]>>(
     () => new Map(),
   );
@@ -179,7 +192,7 @@ function SandboxGroup({
   const expandedKeys = new Set(
     items
       .flatMap(({ id }) => [`sandbox:${id}`, ...(workspaceKeys.get(id) ?? [])])
-      .filter((id) => !expansion.collapsed.has(id)),
+      .filter((key) => expansion.isExpanded(key, !key.startsWith('sandbox:'))),
   );
   const selectedKey =
     route.kind === 'sandbox'
@@ -197,25 +210,19 @@ function SandboxGroup({
         aria-expanded={open}
         aria-controls={groupId}
         aria-label={`${open ? 'Collapse' : 'Expand'} ${label} sandboxes`}
-        onClick={() => expansion.toggle(node)}
+        onClick={() => expansion.toggle(node, defaultExpanded)}
       >
         {open ? <IconChevronDownOutline14 /> : <IconChevronRightOutline14 />}
         <span>{label}</span>
         <span className="resource-tree__count">{items.length}</span>
       </button>
       <div id={groupId} hidden={!open}>
-        {!open ? null : items.length === 0 ? (
-          <p className="resource-tree__empty">
-            {statusFilter === 'all'
-              ? `No ${label.toLowerCase()} sandboxes on this page.`
-              : sandboxFilterEmpty(statusFilter, true)}
-          </p>
-        ) : (
+        {open ? (
           <Tree
             aria-label={`${label} sandboxes`}
             aria-busy={accessSummaries.pending || undefined}
             expandedKeys={expandedKeys}
-            onExpandedChange={expansion.toggle}
+            onExpandedChange={toggleRow}
             selectedKey={selectedKey}
           >
             {items.map((sandbox) => (
@@ -232,7 +239,7 @@ function SandboxGroup({
               />
             ))}
           </Tree>
-        )}
+        ) : null}
       </div>
     </section>
   );

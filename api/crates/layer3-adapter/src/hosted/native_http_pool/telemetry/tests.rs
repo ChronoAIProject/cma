@@ -286,7 +286,7 @@ async fn wire_failure_and_oversized_body_preserve_results_and_release_checkout()
 async fn incarnation_replacement_releases_cache_before_any_stale_send() {
     let (fixture, probe, endpoint) = fixture(0).await;
     request(&fixture, &endpoint).await;
-    fixture.state.restarted.store(true, Ordering::SeqCst);
+    fixture.restart_container().await;
     assert!(fixture
         .transport
         .control(&endpoint, &RequestFrame::Resources)

@@ -155,9 +155,10 @@ it('keeps the conversation mounted through explicit panel choices and resets on 
   view.rerender(draw('agt_1'));
   expect(screen.getByRole('complementary', { name: 'Agent computer' })).toBeVisible();
   await actor.click(screen.getByRole('button', { name: 'Close computer' }));
-  await actor.click(screen.getByRole('button', { name: 'Show Agent details' }));
+  await actor.click(screen.getByRole('button', { name: 'Show Agent computer' }));
+  await actor.click(screen.getByRole('tab', { name: 'Files' }));
   expectConversation();
-  await actor.click(screen.getByRole('button', { name: 'Hide Agent details' }));
+  await actor.click(screen.getByRole('button', { name: 'Close computer' }));
   fireEvent(window, new Event('resize'));
   fireEvent(window, new Event('focus'));
   expect(screen.queryByRole('complementary', { name: 'Agent computer' })).not.toBeInTheDocument();

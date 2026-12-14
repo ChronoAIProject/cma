@@ -18,8 +18,8 @@ pub trait SandboxStore: Send + Sync {
         ))
     }
 
-    /// Read compatible history for this exact failed aggregate; never backfill it.
-    async fn failed_lifecycle_admission(
+    /// Read compatible history for this exact lifecycle operation; never backfill it.
+    async fn lifecycle_result_admission(
         &self,
         _sandbox: &Sandbox,
     ) -> Result<Option<crate::sandbox::SandboxLifecycleAdmission>, SandboxStoreError> {

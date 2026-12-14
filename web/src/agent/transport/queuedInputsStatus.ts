@@ -2,7 +2,7 @@ import { rateLimitDelay } from './readRetry';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { AgentV2Session } from './client';
 import type { QueuedInputIntent } from './queuedInputJournal';
-import { sendQueuedInputIntent } from './queuedInputs';
+import { queuedInputFeedback, sendQueuedInputIntent } from './queuedInputs';
 import { recoverQueuedCancellation } from './queuedCancellation';
 import { observeRead } from './readObserver';
 import { QueuedCommandTracker } from './queuedCommandTracker';
@@ -76,11 +76,14 @@ export function useQueuedInputs(
     scope.current = { session, enabled, messages };
   }, [session, enabled, activeTurn, messages]);
   const schedule = useRef<ReturnType<typeof observeRead> | undefined>(undefined);
-  const refresh = useCallback(() => {
+  const refreshQueue = useCallback(() => {
     tracker?.refresh();
     schedule.current?.refresh();
+  }, [tracker]);
+  const refresh = useCallback(() => {
+    refreshQueue();
     setReviewRevision((revision) => revision + 1);
-  }, [tracker, setReviewRevision]);
+  }, [refreshQueue, setReviewRevision]);
   const observed = useRef({ session, eventRevision, activeTurn, requestRevision });
   const current = stored?.tracker === tracker ? stored?.view : undefined;
   const bump = useCallback(
@@ -218,12 +221,17 @@ export function useQueuedInputs(
   ) => {
     if (!session || !tracker || !enabled || actions.current.has(item.responseId) || storageError)
       throw new Error('This queued message cannot be changed right now.');
+    const action = kind === 'recover' ? (item.pendingEdit === undefined ? 'remove' : 'edit') : kind;
     const request = new AbortController();
     actions.current.set(item.responseId, request);
     tracker.beginMutation(item);
     errors.current.delete(item.responseId);
     bump();
+    let retryingRemoval = false;
+    let confirmed = false;
     try {
+      // Retention and dispatch are synchronous after this check. Both send
+      // paths recheck the account after I/O before settling the journal.
       await session.authorize(request.signal);
       session.journal.queuedInputs.remember([item.commandId]);
       const legacy = session.journal.queuedCancellation.read();
@@ -232,9 +240,10 @@ export function useQueuedInputs(
         legacy?.commandId === null &&
         legacy.responseId === item.responseId
       ) {
-        const result = await recoverQueuedCancellation(session, request.signal);
+        retryingRemoval = legacy.body.source_command_id === item.commandId;
+        const result = await recoverQueuedCancellation(session, legacy, request.signal);
         request.signal.throwIfAborted();
-        tracker.finishMutation(item, result ? { response: result } : undefined);
+        tracker.finishMutation(item, result ? { response: result } : undefined, retryingRemoval);
         publish();
         return;
       }
@@ -256,23 +265,24 @@ export function useQueuedInputs(
               ...(kind === 'edit' ? { text } : {}),
             });
       if (!intent) throw new Error('There is no pending request for this message.');
+      retryingRemoval =
+        kind === 'recover' && intent.action === 'remove' && intent.commandId === item.commandId;
       const result = await sendQueuedInputIntent(session, intent, request.signal);
       request.signal.throwIfAborted();
-      tracker.finishMutation(item, result);
+      tracker.finishMutation(item, result, retryingRemoval);
       publish();
+      confirmed = result !== undefined && kind !== 'recover';
     } catch (error) {
-      if (!request.signal.aborted) tracker.finishMutation(item);
+      if (!request.signal.aborted) tracker.finishMutation(item, undefined, retryingRemoval);
       if (!request.signal.aborted && !onIdentityChange(error))
-        errors.current.set(
-          item.responseId,
-          error instanceof Error ? error.message : 'The queued request could not be confirmed.',
-        );
+        errors.current.set(item.responseId, queuedInputFeedback[action].uncertain);
       throw error;
     } finally {
       if (actions.current.get(item.responseId) === request) {
         actions.current.delete(item.responseId);
         bump();
-        refresh();
+        if (confirmed) refreshQueue();
+        else refresh();
       }
     }
   };

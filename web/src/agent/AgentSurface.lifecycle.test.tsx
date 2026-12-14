@@ -25,8 +25,7 @@ it('submits exactly once during a slow successful Sandbox refresh without losing
       <AgentSurface
         agentId="agt_1"
         controller={controller}
-        detailsOpen={false}
-        onDetailsOpenChange={vi.fn()}
+
         onNavigate={vi.fn()}
       />
     );
@@ -100,8 +99,7 @@ it('retains usage and drafts across lifecycle changes without polling machine re
       <AgentSurface
         agentId="agt_1"
         controller={controller}
-        detailsOpen={false}
-        onDetailsOpenChange={vi.fn()}
+
         onNavigate={vi.fn()}
       />
     );
@@ -119,8 +117,10 @@ it('retains usage and drafts across lifecycle changes without polling machine re
   expect(readSandbox).toHaveBeenCalledTimes(3);
   expect(readAgentResources).not.toHaveBeenCalled();
   expect(screen.queryByLabelText('Sandbox resources')).not.toBeInTheDocument();
-  const ring = screen.getByRole('button', { name: /^Agent settings:/ });
-  expect(ring).toHaveAccessibleDescription(/Total tokens.*120 input · 60 output/);
+  expect(screen.getByRole('button', { name: 'Context usage' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Turn token usage' })).toHaveAccessibleDescription(
+    /Agent total.*120 input · 60 output/,
+  );
   expect(document.querySelector('.context-ring')).toBeNull();
   const draft = screen.getByRole('textbox', { name: 'Message' });
   fireEvent.change(draft, { target: { value: 'Preserve this draft' } });
@@ -165,8 +165,7 @@ it.each(['minimum', 'maximum', 'changing'] as const)(
         <AgentSurface
           agentId="agt_1"
           controller={controller}
-          detailsOpen={false}
-          onDetailsOpenChange={vi.fn()}
+
           onNavigate={vi.fn()}
         />
       );
@@ -185,7 +184,7 @@ it.each(['minimum', 'maximum', 'changing'] as const)(
       ['pausing', 'pause_sandbox', 'executing', 'Pausing'],
       ['pausing', 'pause_sandbox', 'fencing_rollback', 'Pausing'],
       ['reviving', 'revive_sandbox', 'executing', 'Resuming'],
-      ['rotating', 'update_sandbox_image', 'executing', 'Updating runtime'],
+      ['rotating', 'update_sandbox_image', 'executing', 'Updating environment'],
     ] as const) {
       // Exercise unchanged observations up to the maximum backoff before the
       // next phase. Assertions wait for its completed read within the bound.
@@ -236,7 +235,7 @@ it.each(['minimum', 'maximum', 'changing'] as const)(
 
     unavailable = true;
     await observeNext();
-    expect(draft).toHaveAccessibleDescription(/Updating runtime/);
+    expect(draft).toHaveAccessibleDescription(/Updating environment/);
     expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
     await observeNext();
     expect(draft).toHaveAccessibleDescription(/Reconnecting/);

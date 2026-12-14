@@ -16,9 +16,10 @@ export function useUsageAgentPage(
   sandbox: string,
   cursor: string | undefined,
   active: boolean,
+  reportScope?: string,
 ) {
   return useUsageRead(
-    ['agents', sandbox, cursor],
+    ['agents', sandbox, cursor, reportScope],
     async (signal) => {
       const result = await api.list({ sandbox, cursor, limit: 50, signal });
       if (result.items.some((agent) => agent.sandboxId !== sandbox))

@@ -27,8 +27,7 @@ it.each([
         <AgentSurface
           agentId={AGENT_DETAIL.id}
           controller={controller}
-          detailsOpen={false}
-          onDetailsOpenChange={vi.fn()}
+
           onNavigate={vi.fn()}
         />
       );

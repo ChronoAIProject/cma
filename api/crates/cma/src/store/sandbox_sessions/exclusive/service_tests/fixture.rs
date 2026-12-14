@@ -24,7 +24,7 @@ pub(super) struct Services {
 
 struct Resources;
 
-struct NoOrganizations;
+pub(super) struct NoOrganizations;
 #[async_trait::async_trait]
 impl OrganizationAuthority for NoOrganizations {
     async fn organization_choices(

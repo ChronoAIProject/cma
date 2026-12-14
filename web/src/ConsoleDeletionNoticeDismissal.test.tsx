@@ -1,3 +1,4 @@
+import { ToastRegion } from './ui/ToastRegion';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
@@ -12,7 +13,8 @@ it.each([
   { status: 'retired', title: 'Sandbox deleted', dismiss: 'Done', remaining: true },
   { status: 'retired', title: 'Sandbox deleted', dismiss: 'Done', remaining: false },
   { status: 'retiring', title: 'Sandbox deletion stopped', dismiss: 'Close', remaining: true },
-] as const)('returns focus to deletion status when dismissing $title', async (receipt) => {
+  { status: 'retiring', title: 'Sandbox deletion stopped', dismiss: 'Close', remaining: false },
+] as const)('keeps status and focus for $title (mixed: $remaining)', async (receipt) => {
   const actor = userEvent.setup();
   const sandbox = sandboxFixture(receipt.status);
   const viewer = `receipt-${receipt.dismiss}-${receipt.remaining}`;
@@ -47,26 +49,48 @@ it.each([
   render(
     <CmaClientProvider client={client}>
       <Console
-        user={{ id: viewer, handle: 'Owner', visitor: false, capabilities: ['use_own_sandboxes'] }}
+        user={{
+          id: viewer,
+          handle: 'Owner',
+          visitor: false,
+          capabilities: ['use_own_sandboxes'],
+        }}
         route={{ kind: 'home' }}
         onNavigate={vi.fn()}
         onSignOut={vi.fn()}
       />
+      <ToastRegion />
     </CmaClientProvider>,
   );
-  const openProgress = () => screen.getByRole('button', { name: 'View deletion status' });
+  const openProgress = () => screen.getByRole('button', { name: 'View deletion receipts' });
   await actor.click(openProgress());
   const progress = screen.getByRole('dialog', { name: 'Deletion progress' });
   await actor.click(
-    within(progress).getByRole('button', { name: /Sandbox deletion status \(1\)/ }),
+    within(progress).getByRole('button', { name: 'View deletion status for Sandbox 1' }),
   );
   const dialog = await screen.findByRole('dialog', { name: receipt.title });
   const dismiss = within(dialog).getByText(receipt.dismiss, { selector: 'button' });
   dismiss.focus();
   await actor.keyboard('{Enter}');
+  const stopped = receipt.status === 'retiring';
   await waitFor(() =>
-    expect(receipt.remaining ? openProgress() : screen.getByRole('main')).toHaveFocus(),
+    expect(stopped || receipt.remaining ? openProgress() : screen.getByRole('main')).toHaveFocus(),
   );
+  if (!stopped) return;
+
+  await actor.click(screen.getByRole('button', { name: 'Environments' }));
+  const notice = screen.getByRole('list', { name: 'Current notifications' });
+  expect(notice).toHaveTextContent(
+    receipt.remaining
+      ? 'Deleting 1 environment · 1 deletion needs attention'
+      : '1 deletion needs attention',
+  );
+  await actor.click(within(notice).getByRole('button', { name: 'Deletion status' }));
+  const reopened = screen.getByRole('dialog', { name: 'Deletion progress' });
+  const row = within(reopened).getByText('Sandbox deletion stopped.').closest('li')!;
+  expect(row).toHaveTextContent('Sandbox deletion stopped.');
+  await actor.click(within(row).getByRole('button'));
+  expect(await screen.findByRole('dialog', { name: receipt.title })).toBeVisible();
 });
 
 it('remembers dismissal across navigation and reload while all progress remains reachable', async () => {
@@ -104,20 +128,21 @@ it('remembers dismissal across navigation and reload while all progress remains 
         onNavigate={vi.fn()}
         onSignOut={vi.fn()}
       />
+      <ToastRegion />
     </CmaClientProvider>
   );
   const environment: AppRoute = { kind: 'sandbox', sandboxId: 'sbx_1' };
   const view = render(draw(environment));
-  await actor.click(await screen.findByRole('button', { name: 'Dismiss deletion notice' }));
-  expect(screen.queryByRole('region', { name: 'Deletion request' })).not.toBeInTheDocument();
+  await actor.click(await screen.findByRole('button', { name: 'Dismiss notification' }));
+  expect(screen.queryByRole('list', { name: 'Current notifications' })).not.toBeInTheDocument();
   view.rerender(draw({ kind: 'home' }));
   await act(async () => {});
-  expect(screen.queryByRole('region', { name: 'Deletion request' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('list', { name: 'Current notifications' })).not.toBeInTheDocument();
   view.unmount();
   const reloaded = render(draw(environment));
   await act(async () => {});
-  expect(screen.queryByRole('region', { name: 'Deletion request' })).not.toBeInTheDocument();
-  await actor.click(screen.getByRole('button', { name: 'View deletion status' }));
+  expect(screen.queryByRole('list', { name: 'Current notifications' })).not.toBeInTheDocument();
+  await actor.click(screen.getByRole('button', { name: 'View deletion receipts' }));
   const progress = screen.getByRole('dialog', { name: 'Deletion progress' });
   expect(within(progress).getAllByRole('listitem')).toHaveLength(3);
   expect(restoreDeletions('owner')).toEqual(expect.arrayContaining(requests));
@@ -127,12 +152,12 @@ it('remembers dismissal across navigation and reload while all progress remains 
   reloaded.rerender(draw({ kind: 'home' }));
   reloaded.rerender(draw(environment));
   await act(async () => {});
-  expect(screen.queryByRole('region', { name: 'Deletion request' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('list', { name: 'Current notifications' })).not.toBeInTheDocument();
   expect(restoreDeletions('owner')).toEqual(expect.arrayContaining(requests.slice(1)));
   expect(restoreDeletions('owner')).toHaveLength(2);
 });
 
-it('keeps restored notices off unrelated pages and exposes them inside Environments', async () => {
+it('keeps restored notices in the single overlay across navigation', async () => {
   const actor = userEvent.setup();
   persistDeletion('owner', {
     key: 'old-request',
@@ -148,14 +173,15 @@ it('keeps restored notices off unrelated pages and exposes them inside Environme
         onNavigate={vi.fn()}
         onSignOut={vi.fn()}
       />
+      <ToastRegion />
     </CmaClientProvider>,
   );
   await act(async () => {});
-  expect(screen.queryByRole('region', { name: 'Deletion request' })).not.toBeInTheDocument();
+  expect(screen.getByRole('list', { name: 'Current notifications' })).toBeVisible();
   await actor.click(screen.getByRole('button', { name: 'Environments' }));
-  const notice = screen.getByRole('region', { name: 'Deletion request' });
+  const notice = screen.getByRole('list', { name: 'Current notifications' });
   expect(notice.closest('main')).toBeNull();
-  await actor.click(within(notice).getByRole('button', { name: 'Dismiss deletion notice' }));
-  expect(screen.queryByRole('region', { name: 'Deletion request' })).not.toBeInTheDocument();
+  await actor.click(within(notice).getByRole('button', { name: 'Dismiss notification' }));
+  expect(screen.queryByRole('list', { name: 'Current notifications' })).not.toBeInTheDocument();
   expect(restoreDeletions('owner')).toHaveLength(1);
 });

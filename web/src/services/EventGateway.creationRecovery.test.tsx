@@ -1,9 +1,13 @@
-import { act, fireEvent, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { renderServiceWithQueryClient as render } from '../data/services/test-support';
 import { afterEach, expect, it, vi } from 'vitest';
 import { channelDraftStorageKey } from '../state/channels';
 import { EventGateway } from './EventGateway';
-import { channelInput, enterChannelField } from './channelForm/fields.test-support';
+import {
+  enterChannelField,
+  enterStudioAgent,
+  nextStudioStep,
+} from './channelForm/fields.test-support';
 import type { ChannelListItem } from './channelTypes';
 import { teamChannel } from '../../build/fixtures/eventGateway';
 
@@ -42,17 +46,12 @@ it('keeps independent pending-create recovery when the list exposes its incomple
     render(<EventGateway session={session} denied={vi.fn()} />);
   });
   fireEvent.click(screen.getAllByRole('button', { name: 'New channel' })[0]!);
+  enterStudioAgent('Pending creation');
+  enterChannelField('Model', 'gpt-fixture');
+  enterChannelField('Provider agent key', 'fixture-key');
+  nextStudioStep();
   const form = screen.getByRole('button', { name: 'Create channel' }).closest('form')!;
-  const editor = within(form.parentElement!);
-  for (const [label, value] of [
-    ['Model', 'gpt-fixture'],
-    ['Channel name', 'Pending creation'],
-    ['Provider agent key', 'fixture-key'],
-    ['NyxID issuer', 'https://nyx.example'],
-    ['Signing key ID', 'fixture-signing'],
-    ['Route IDs 1', 'fixture-route'],
-  ] as const)
-    enterChannelField(label, value, form);
+  const editor = within(form);
   await act(async () => {
     fireEvent.submit(form);
   });
@@ -66,7 +65,7 @@ it('keeps independent pending-create recovery when the list exposes its incomple
   expect(form).not.toBeVisible();
   fireEvent.click(screen.getAllByRole('button', { name: 'New channel' })[0]!);
   expect(form).toBeVisible();
-  expect(channelInput('Channel name', form)).toHaveValue('Pending creation');
+  expect(editor.getByText('Pending creation')).toBeVisible();
   await act(async () => {
     fireEvent.click(editor.getByRole('button', { name: 'Retry same request' }));
   });
@@ -103,17 +102,12 @@ it('retains a submitted record across reload, isolates owners, and resolves it b
   vi.stubGlobal('EventSource', undefined);
   const first = render(<EventGateway session={session} denied={vi.fn()} />);
   fireEvent.click(screen.getAllByRole('button', { name: 'New channel' })[0]!);
-  const submit = screen.getByRole('button', { name: 'Create channel' });
-  const form = submit.closest('form')!;
-  for (const [label, value] of [
-    ['Model', 'gpt-fixture'],
-    ['Channel name', 'Retained pending channel'],
-    ['Provider agent key', 'synthetic-private-provider'],
-    ['NyxID issuer', 'https://relay.example.test'],
-    ['Signing key ID', 'fixture-signing'],
-    ['Route IDs 1', 'fixture-route'],
-  ])
-    fireEvent.change(within(form).getByLabelText(label!), { target: { value } });
+  await waitFor(() => expect(screen.getByRole('radio', { name: 'Telegram' })).toBeEnabled());
+  enterStudioAgent('Retained pending channel');
+  enterChannelField('Model', 'gpt-fixture');
+  enterChannelField('Provider agent key', 'synthetic-private-provider');
+  nextStudioStep();
+  const form = screen.getByRole('button', { name: 'Create channel' }).closest('form')!;
   await act(async () => fireEvent.submit(form));
   expect(record).toBeTruthy();
   expect(JSON.stringify(sessionStorage)).not.toContain('synthetic-private-provider');

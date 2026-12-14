@@ -1,4 +1,5 @@
-import { screen, within } from '@testing-library/react';
+import { ToastRegion } from '../ui/ToastRegion';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { navigationFixture } from '../test/hierarchy';
@@ -55,7 +56,7 @@ describe('Sandbox navigation tree', () => {
 
   it('allows removing a Workspace with live Agents through the deletion dialog', async () => {
     const onAction = vi.fn();
-    renderTree({ onAction });
+    renderTree({ onAction, groupDirectories: true });
     const actor = userEvent.setup({ delay: null });
     await actor.click(
       withinTreeRow('/workspaces/chrono-bot').getByRole('button', {
@@ -73,7 +74,7 @@ describe('Sandbox navigation tree', () => {
     });
   });
 
-  it('groups live and paused Sandboxes separately and remembers each group per owner', async () => {
+  it('groups active and paused Sandboxes separately and remembers each group per owner', async () => {
     const actor = userEvent.setup();
     const items = [
       ...navigationFixture(),
@@ -84,16 +85,16 @@ describe('Sandbox navigation tree', () => {
       })),
     ];
     const view = renderTree({ items });
-    expect(screen.getByRole('tree', { name: 'Live sandboxes' })).toHaveTextContent('Atlas');
+    expect(screen.getByRole('tree', { name: 'Active sandboxes' })).toHaveTextContent('Atlas');
     expect(screen.getByRole('tree', { name: 'Paused sandboxes' })).toHaveTextContent(
       'Sandbox Machine - paused',
     );
-    await actor.click(screen.getByRole('button', { name: 'Collapse Live sandboxes' }));
+    await actor.click(screen.getByRole('button', { name: 'Collapse Active sandboxes' }));
     expect(screen.queryByText('Atlas')).not.toBeInTheDocument();
     expect(screen.getByText('Sandbox Machine - paused')).toBeInTheDocument();
     view.unmount();
     const restored = renderTree({ items });
-    expect(screen.getByRole('button', { name: 'Expand Live sandboxes' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: 'Expand Active sandboxes' })).toHaveAttribute(
       'aria-expanded',
       'false',
     );
@@ -141,8 +142,8 @@ describe('Sandbox navigation tree', () => {
       },
     }));
     renderTree({ items });
-    expect(screen.getByRole('tree', { name: 'Changing sandboxes' })).toHaveTextContent('Atlas');
-    expect(screen.getByRole('tree', { name: 'Paused sandboxes' })).not.toHaveTextContent('Atlas');
+    expect(screen.getByRole('tree', { name: 'Active sandboxes' })).toHaveTextContent('Atlas');
+    expect(screen.queryByRole('region', { name: 'Paused sandboxes' })).not.toBeInTheDocument();
     expect(withinTreeRow('Atlas').getByRole('link', { name: /Atlas/ })).toHaveTextContent(
       'Resuming',
     );
@@ -154,7 +155,7 @@ describe('Sandbox navigation tree', () => {
     );
   });
 
-  it('keeps Live during reported saving and disables Pause without restricting child creation', async () => {
+  it('keeps Running during reported saving and disables Pause without restricting child creation', async () => {
     const onAction = vi.fn();
     const actor = userEvent.setup({ delay: null });
     const items = navigationFixture().map((item) => ({
@@ -167,8 +168,10 @@ describe('Sandbox navigation tree', () => {
         },
       },
     }));
-    renderTree({ items, onAction });
-    expect(withinTreeRow('Atlas').getByRole('link', { name: /Atlas/ })).toHaveTextContent('Live');
+    renderTree({ items, onAction, groupDirectories: true });
+    expect(withinTreeRow('Atlas').getByRole('link', { name: /Atlas/ })).toHaveTextContent(
+      'Running',
+    );
     await actor.click(withinTreeRow('Atlas').getByRole('button', { name: 'Options for Atlas' }));
     const sandboxMenu = withinActions('Atlas');
     const pause = sandboxMenu.getByRole('menuitem', { name: /^Pause/ });
@@ -240,7 +243,7 @@ describe('Sandbox navigation tree', () => {
   it('keeps Agent navigation available during runtime updates', () => {
     renderTree({ items: navigationFixture('rotating') });
     expect(screen.getByText('Agent one')).toBeInTheDocument();
-    expect(screen.getByText('/workspaces/chrono-bot')).toBeInTheDocument();
+    expect(screen.queryByText('/workspaces/chrono-bot')).not.toBeInTheDocument();
     expect(screen.getAllByText('Updating runtime').length).toBeGreaterThan(0);
   });
 
@@ -273,7 +276,7 @@ describe('Sandbox navigation tree', () => {
       });
       expect(screen.queryByRole('treeitem')).not.toBeInTheDocument();
       expect(screen.queryByText('Agent one')).not.toBeInTheDocument();
-      await userEvent.setup().click(screen.getByText('Cleaning up 1 sandboxes'));
+      await userEvent.setup().click(screen.getByText('Cleaning up 1 sandbox'));
       await userEvent.setup().click(screen.getByRole('button', { name: 'View status for Atlas' }));
       expect(
         screen.getByText(status === 'retiring' ? 'Deleting' : 'Deletion requested'),
@@ -288,10 +291,11 @@ describe('Sandbox navigation tree', () => {
     const onAction = vi.fn();
     const onViewDeletion = vi.fn();
     renderTree({ items: navigationFixture('retiring'), onAction, onViewDeletion });
-    await user.click(screen.getByText('Cleaning up 1 sandboxes'));
-    await user.click(screen.getByRole('button', { name: 'Copy identifier for Atlas' }));
+    render(<ToastRegion />);
+    await user.click(screen.getByText('Cleaning up 1 sandbox'));
+    await user.click(screen.getByRole('button', { name: 'Copy support reference for Atlas' }));
     expect(write).toHaveBeenCalledExactlyOnceWith('sbx_1');
-    expect(screen.getByRole('status')).toHaveTextContent('Identifier copied.');
+    expect(screen.getByRole('status')).toHaveTextContent('Support reference copied.');
     expect(onAction).not.toHaveBeenCalled();
     expect(onViewDeletion).not.toHaveBeenCalled();
     write.mockRestore();
@@ -302,7 +306,7 @@ describe('Sandbox navigation tree', () => {
     const onAction = vi.fn();
     renderTree({ items: navigationFixture('retiring'), onNavigate, onAction });
     const user = userEvent.setup();
-    await user.click(screen.getByText('Cleaning up 1 sandboxes'));
+    await user.click(screen.getByText('Cleaning up 1 sandbox'));
     await user.click(screen.getByRole('button', { name: 'View status for Atlas' }));
     expect(onNavigate).toHaveBeenCalledExactlyOnceWith({ kind: 'sandbox', sandboxId: 'sbx_1' });
     expect(onAction).not.toHaveBeenCalled();
@@ -324,7 +328,7 @@ describe('Sandbox navigation tree', () => {
       },
     }));
     renderTree({ items });
-    expect(screen.getAllByRole('treeitem')).toHaveLength(3);
+    expect(screen.getAllByRole('treeitem')).toHaveLength(2);
     expect(screen.getByRole('link', { name: /Agent one/ })).toHaveTextContent('Resuming');
     expect(screen.queryByText('Ready')).not.toBeInTheDocument();
   });
@@ -334,7 +338,12 @@ describe('Sandbox navigation tree', () => {
     async (status) => {
       const onNavigate = vi.fn();
       const onAction = vi.fn();
-      renderTree({ items: navigationFixture(status), onNavigate, onAction });
+      renderTree({
+        items: navigationFixture(status),
+        onNavigate,
+        onAction,
+        groupDirectories: true,
+      });
       const actor = userEvent.setup();
       await actor.click(screen.getByRole('link', { name: /Agent one/ }));
       expect(onNavigate).toHaveBeenCalledExactlyOnceWith({ kind: 'agent', agentId: 'agt_1' });
@@ -378,7 +387,7 @@ describe('Sandbox navigation tree', () => {
   it('removes terminal Sandboxes, Workspaces and Agents from working navigation', () => {
     const retired = renderTree({ items: navigationFixture('retired') });
     expect(screen.queryByText('Atlas')).not.toBeInTheDocument();
-    expect(screen.getByText('No Sandboxes')).toBeInTheDocument();
+    expect(screen.getByText('No environments')).toBeInTheDocument();
     retired.unmount();
     const removed = renderTree({
       items: navigationFixture().map((item) => ({
@@ -413,7 +422,7 @@ describe('Sandbox navigation tree', () => {
   it('offers the specified row actions and reports the chosen resource', async () => {
     const actions: TreeAction[] = [];
     const actor = userEvent.setup({ delay: null });
-    renderTree({ onAction: (action) => actions.push(action) });
+    renderTree({ groupDirectories: true, onAction: (action) => actions.push(action) });
 
     await actor.click(withinTreeRow('Atlas').getByRole('button', { name: 'Options for Atlas' }));
     const sandboxMenu = withinActions('Atlas');
@@ -483,7 +492,7 @@ describe('Sandbox navigation tree', () => {
     rows[0]?.focus();
     await actor.keyboard('{ArrowDown}');
     expect(rows[1]).toHaveFocus();
-    await actor.keyboard('{ArrowDown}{Enter}');
+    await actor.keyboard('{Enter}');
     expect(onNavigate).toHaveBeenCalledWith({ kind: 'agent', agentId: 'agt_1' });
   });
 });

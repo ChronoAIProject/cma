@@ -64,6 +64,9 @@ function decodeDraft(owner: string, value: unknown): NewChannelDraft | undefined
   const restored = draftSettings(fields);
   const profile = object(initial.profile);
   const savedProfile = object(restored.profile);
+  const savedReply = object(restored.reply);
+  // JSON stores a cleared number field as null. Restore the invalid input value.
+  if (savedReply.ack_after_ms === null) restored.reply = { ...savedReply, ack_after_ms: NaN };
   return {
     fields: {
       ...initial,

@@ -135,29 +135,3 @@ export function CreationBadge({
     </span>
   );
 }
-
-export function CreationSummary({
-  ids,
-  facts,
-}: {
-  readonly ids: readonly string[];
-  readonly facts: CreationFacts;
-}) {
-  if (
-    ids.length === 0 ||
-    ids.some((id) => facts.get(id) === undefined || facts.get(id) === 'unavailable')
-  )
-    return null;
-  const categories = Object.keys(shortLabels) as AgentCreationCategory[];
-  const label = categories
-    .flatMap((category) => {
-      const count = ids.filter((id) => facts.get(id) === category).length;
-      return count === 0 ? [] : [`${String(count)} ${shortLabels[category].toLowerCase()}`];
-    })
-    .join(', ');
-  return (
-    <span className="tree-row__origin" title={`Agent creation origins: ${label}`}>
-      {label}
-    </span>
-  );
-}

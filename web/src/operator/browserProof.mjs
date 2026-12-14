@@ -302,7 +302,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
   await page.keyboard.press('End');
   await page.waitForFunction(() => document.activeElement?.textContent === 'Activity');
   await page.keyboard.press('Home');
-  await page.waitForFunction(() => document.activeElement?.textContent === 'Sandboxes & usage');
+  await page.waitForFunction(() => document.activeElement?.textContent === 'Sandboxes & Usage');
   await page.waitForSelector('[aria-label="Runtime details for Research environment"]');
   await page.click('[aria-label="Runtime details for Research environment"]');
   await page.waitForSelector('[role="dialog"] .operator-timeline li');
@@ -335,7 +335,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
     await page.evaluate(() => document.activeElement?.getAttribute('aria-label')),
     'Runtime details for Research environment',
   );
-  await clickText('[role="tab"]', 'Platform settings');
+  await clickText('[role="tab"]', 'Platform Settings');
   await page.waitForSelector('[aria-label="Settings overview"]');
   assert.equal(
     await page.$$eval('[aria-label="Settings overview"] a', (links) => links.length),
@@ -374,7 +374,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
     revision: 3,
   });
   assert.equal(writes[1].body.settings.triggers.orchestration_paused, true);
-  for (const view of ['Sandboxes & usage', 'Platform settings', 'Activity']) {
+  for (const view of ['Sandboxes & Usage', 'Platform Settings', 'Activity']) {
     await page.setViewport({ width: 390, height: 844 });
     await clickText('[role="tab"]', view);
     await page.waitForFunction(
@@ -386,14 +386,14 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
       path: join(output, `mobile-${view.replaceAll(' ', '-').toLowerCase()}.png`),
       fullPage: true,
     });
-    if (view === 'Platform settings') {
+    if (view === 'Platform Settings') {
       await page.$eval('.operator-scroll', (element) => {
         element.scrollTop = element.scrollHeight;
       });
       await page.screenshot({ path: join(output, 'mobile-settings-limits.png'), fullPage: true });
     }
   }
-  await clickText('[role="tab"]', 'Sandboxes & usage');
+  await clickText('[role="tab"]', 'Sandboxes & Usage');
   await page.waitForSelector('[aria-label="Runtime details for Research environment"]');
   await page.click('[aria-label="Runtime details for Research environment"]');
   await page.waitForSelector('.operator-timeline li');

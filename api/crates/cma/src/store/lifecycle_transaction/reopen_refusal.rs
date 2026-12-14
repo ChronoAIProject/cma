@@ -85,6 +85,7 @@ pub(super) async fn fence(
         lanes
             .fence_snapshot(released, lane, session)
             .await
+            .and_then(|fence| fence.held())
             .map_err(ApplyError::Domain)?;
     }
     match (&store.agent_ownership, &refusal.owner) {

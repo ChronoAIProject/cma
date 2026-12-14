@@ -21,6 +21,7 @@ REFUSAL_REASONS = {
     "Registry publication outcome is uncertain": "registry_write_uncertain",
     "Registry copy budget expired": "command_timeout",
     "Runtime canary cleanup incomplete; retain the campaign receipt": "runtime_cleanup_incomplete",
+    "Runtime canary refused the image": "runtime_smoke_failed",
     "Registry write is not visible yet": "registry_not_visible",
 }
 REASONS = frozenset({"registry_denied", "build_failed", "command_failed", "build_timeout", "command_timeout",
@@ -114,6 +115,7 @@ class PublicationDiagnostics:
         self.site = None
         self.scan_evidence = None
         self.web_copy_failure = None
+        self.canary_stage = None
 
     def mark(self, stage):
         if stage not in STAGES:
@@ -162,6 +164,8 @@ def run_publication(operation, *, on_superseded=None, component=None, outcome=No
         except Exception as error:
             diagnostics.reason = diagnostics.classify(error)
             diagnostics.site = error_site(error)
+            # Only a refusal of the runtime canary names the stage where it failed.
+            diagnostics.canary_stage = getattr(error, "canary_stage", None)
             if diagnostics.stage == "registry_copy" and isinstance(error, ImageCommandRefusal):
                 diagnostics.web_copy_failure = error.web_copy_failure
             if outcome is not None and diagnostics.reason == "registry_denied":
@@ -176,13 +180,14 @@ def run_publication(operation, *, on_superseded=None, component=None, outcome=No
         print(f"SKIP publication stage={diagnostics.stage} reason=reservation_superseded")
     if status:
         # No exception text, paths, identifiers or scanner findings cross here:
-        # only fixed tokens and the public source line that failed.
+        # only fixed tokens, the public source line that failed and the stage
+        # token a failed runtime canary named, which the reporter validates.
         stage = diagnostics.stage if diagnostics.stage in STAGES else "validate"
         reason = diagnostics.reason if diagnostics.reason in REASONS else "unexpected_error"
         if outcome is not None:
             outcome["stage"] = stage
         report("publication", reason, subject="publication", stage=stage, site=diagnostics.site,
-               component=component)
+               component=component, canary=diagnostics.canary_stage)
         if diagnostics.web_copy_failure is not None:
             role, phase, http_status, reason, milestone, version = diagnostics.web_copy_failure
             print(f"Web registry copy failed image_role={role} skopeo_phase={phase} "

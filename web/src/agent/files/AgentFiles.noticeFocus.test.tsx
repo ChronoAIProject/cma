@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { AgentFileError, type AgentFileEntry, type AgentFilesClient } from '../../api/agentFiles';
-import { FileExplorer } from './AgentFiles';
+import { FileExplorer } from './FileExplorer';
 
 function openFiles(list: AgentFilesClient['list'], options?: Partial<AgentFilesClient>) {
   const client: AgentFilesClient = {
