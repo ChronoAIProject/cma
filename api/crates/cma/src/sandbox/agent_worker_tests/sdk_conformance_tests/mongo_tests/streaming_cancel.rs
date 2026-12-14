@@ -185,7 +185,8 @@ async fn exercise(
         control_pickup::exercise(
             &harness,
             &router,
-            worker.with_ownership(Some(coordinator)),
+            worker.with_ownership(Some(coordinator.clone())),
+            coordinator,
             &original,
             &active,
             &controls_path,

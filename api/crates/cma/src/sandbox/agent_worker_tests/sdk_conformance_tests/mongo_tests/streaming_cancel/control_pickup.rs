@@ -80,6 +80,7 @@ pub(super) async fn exercise(
     harness: &Harness<MongoSandboxStore>,
     router: &Router,
     worker: Arc<AgentCommandWorker>,
+    coordinator: Arc<layer2_core::agent_ownership::OwnershipCoordinator>,
     original: &AdmittedAgentCommand,
     active: &Agent,
     controls_path: &str,
@@ -95,6 +96,7 @@ pub(super) async fn exercise(
     let (release, hold) = oneshot::channel();
     let (shutdown, signal) = watch::channel(false);
     let scheduler = CommandScheduler::new(worker)
+        .with_control_pickup(harness.store.clone(), Some(coordinator))
         .with_cancel_wake(Some(wake))
         .with_turn_terminal_wake(harness.store.agent_turn_terminal.clone())
         .observe_discovery(observed, Some(hold))
