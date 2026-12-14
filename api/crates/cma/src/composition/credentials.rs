@@ -148,6 +148,7 @@ pub(super) fn sandbox_credentials(
             stores.sandbox_credentials.clone(),
         )
         .with_exact_connections(broker)
+        .with_public_github_reads(config.features.public_github_reads_v1)
         .with_retirement_reauthorization(retirement_reauthorization)
     });
     let ordinary: Arc<dyn SandboxCredentialController> = match managed.as_ref() {
