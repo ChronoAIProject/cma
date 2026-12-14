@@ -1,7 +1,7 @@
 //! Prove current Pod ownership at the storage release boundary.
 use std::{collections::BTreeSet, time::Duration};
 
-use futures_util::{pin_mut, TryStreamExt};
+use futures_util::{future::try_join_all, pin_mut, TryStreamExt};
 use kube::{
     api::{DynamicObject, WatchEvent, WatchParams},
     core::PartialObjectMeta,
@@ -13,6 +13,7 @@ use super::{
     api_error,
     association::{associated, owners, warm_pool_label_matches, CLAIM_UID_LABEL},
     cleanup::CleanupObservation,
+    management::INVENTORY_DISCOVERY_CONCURRENCY,
     model, unavailable, AgentSandboxPools, NativePoolClaim, NativePoolCleanup, Result, API_VERSION,
 };
 
@@ -50,6 +51,7 @@ impl AgentSandboxPools {
             .await
             .map_err(api_error)?;
         pin_mut!(stream);
+        let mut parents = Vec::with_capacity(INVENTORY_DISCOVERY_CONCURRENCY);
         for _ in 0..=10_000 {
             let Some(event) = stream.try_next().await.map_err(api_error)? else {
                 break;
@@ -78,7 +80,11 @@ impl AgentSandboxPools {
                             "native member Pods remain present",
                         ));
                     }
-                    self.exclude_pod_parent(&pod, claim, &names).await?;
+                    parents.push(pod);
+                    if parents.len() == INVENTORY_DISCOVERY_CONCURRENCY {
+                        self.exclude_pod_parents(&parents, claim, &names).await?;
+                        parents.clear();
+                    }
                 }
                 WatchEvent::Bookmark(end)
                     if end
@@ -89,6 +95,9 @@ impl AgentSandboxPools {
                         && !end.metadata.resource_version.is_empty()
                         && end.metadata.resource_version != "0" =>
                 {
+                    // The bookmark completes the Pod snapshot. Every parent in
+                    // its final partial batch must also be proven foreign.
+                    self.exclude_pod_parents(&parents, claim, &names).await?;
                     return Ok(CleanupObservation::Absent {
                         pod_list_version: end.metadata.resource_version,
                     });
@@ -97,6 +106,20 @@ impl AgentSandboxPools {
             }
         }
         Err(unavailable("incomplete initial Pod ownership watch"))
+    }
+
+    async fn exclude_pod_parents(
+        &self,
+        pods: &[PartialObjectMeta<DynamicObject>],
+        claim: &NativePoolClaim,
+        names: &BTreeSet<&str>,
+    ) -> Result<()> {
+        try_join_all(
+            pods.iter()
+                .map(|pod| self.exclude_pod_parent(pod, claim, names)),
+        )
+        .await?;
+        Ok(())
     }
 
     async fn exclude_pod_parent(

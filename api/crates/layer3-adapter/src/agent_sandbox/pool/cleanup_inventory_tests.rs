@@ -384,6 +384,68 @@ async fn unknown_pod_parent_requires_exact_foreign_uid_and_claim_ancestry() {
 }
 
 #[tokio::test]
+async fn cleanup_checks_foreign_parents_concurrently_before_accepting_the_bookmark() {
+    let fixture = Fixture::new().await;
+    let claim = super::home_tests::assigned(&fixture).await;
+    let original = NativePoolCleanup {
+        request: claim.request.clone(),
+        claim: Some(claim.clone()),
+        members: vec![],
+    };
+    for name in ["first", "second"] {
+        let uid = format!("{name}-uid");
+        let mut state = fixture.state.lock().unwrap();
+        state
+            .rows
+            .insert(format!("{PODS}/{name}"), orphan(name, &uid, json!({})));
+        state.rows.insert(
+            format!("{MEMBERS}/{name}"),
+            json!({
+                "apiVersion": "agents.x-k8s.io/v1beta1", "kind": "Sandbox",
+                "metadata": {"namespace":"cma-test", "name":name, "uid":uid,
+                    "ownerReferences":[{"apiVersion":API_VERSION, "kind":"SandboxClaim",
+                        "name":"foreign-claim", "uid":"foreign-uid", "controller":true}]}
+            }),
+        );
+    }
+
+    // Both parent requests must enter before either reply is released.
+    let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(2));
+    let backend = fixture.kubernetes.clone();
+    let service = tower::service_fn(move |request: http::Request<kube::client::Body>| {
+        let backend = backend.clone();
+        let barrier = barrier.clone();
+        async move {
+            if request.uri().path().starts_with(MEMBERS) {
+                barrier.wait().await;
+            }
+            backend.send(request).await
+        }
+    });
+    let client = AgentSandboxPools::new(
+        kube::Client::new(service, "cma-test"),
+        super::super::tests::config(),
+    );
+    client
+        .observe_cleanup_pods(&original)
+        .await
+        .unwrap()
+        .require_absence()
+        .unwrap();
+
+    // The same complete Pod watch cannot clear a member of the original Claim.
+    fixture
+        .state
+        .lock()
+        .unwrap()
+        .rows
+        .get_mut(&format!("{MEMBERS}/second"))
+        .unwrap()["metadata"]["ownerReferences"][0]["uid"] = json!(claim.uid);
+    assert!(matches!(client.observe_cleanup_pods(&original).await,
+        Err(crate::AdapterError::Unavailable(reason)) if reason == "native Pod parent finality remains uncertain"));
+}
+
+#[tokio::test]
 async fn concurrent_retirements_need_independent_initial_end_bookmarks() {
     let fixture = Fixture::new().await;
     let claim = super::home_tests::assigned(&fixture).await;
