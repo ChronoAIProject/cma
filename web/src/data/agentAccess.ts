@@ -71,11 +71,12 @@ export function useAgentAccess(
     reloadProof?.();
   }, [reloadDetail, reloadProof]);
   const proofValue = proof?.state.status === 'ready' ? proof.state.value : undefined;
+  const refreshDetail = detail.refresh;
   const changedToShared =
     detail.state.status === 'ready' && !shared && proofValue?.shared_by !== undefined;
   useEffect(() => {
-    if (changedToShared) reloadDetail();
-  }, [changedToShared, proofValue?.policy_revision, reloadDetail]);
+    if (changedToShared) refreshDetail('event');
+  }, [changedToShared, proofValue?.policy_revision, refreshDetail]);
   const state = changedToShared
     ? { status: 'loading' as const }
     : projectAccess(detail.state, proof?.state);
