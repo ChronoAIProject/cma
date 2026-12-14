@@ -104,6 +104,21 @@ struct Steady {
 
 impl Steady {
     async fn bind(uri: &str, runtime: &Runtime, conditional_write_retry: bool) -> Self {
+        Self::bind_with_policy(
+            uri,
+            runtime,
+            conditional_write_retry,
+            MaintenancePolicy::Legacy,
+        )
+        .await
+    }
+
+    async fn bind_with_policy(
+        uri: &str,
+        runtime: &Runtime,
+        conditional_write_retry: bool,
+        policy: MaintenancePolicy,
+    ) -> Self {
         let admin = Client::with_uri_str(uri).await.unwrap();
         let name = format!("cma_file_steady_{}", uuid::Uuid::new_v4().simple());
         let db = admin.database(&name);
@@ -112,7 +127,18 @@ impl Steady {
         let address = format!("http://{}", listener.local_addr().unwrap());
         let client = Client::with_uri_str(uri).await.unwrap();
         let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
-        let ownership = Arc::new(MongoAgentOwnership::open(&client, &name).await.unwrap());
+        let ownership = if policy == MaintenancePolicy::ContainFailures {
+            store
+                .as_ref()
+                .clone()
+                .enable_agent_ownership_with_admission("steady-owner".into(), true)
+                .await
+                .unwrap()
+                .agent_ownership
+                .unwrap()
+        } else {
+            Arc::new(MongoAgentOwnership::open(&client, &name).await.unwrap())
+        };
         let coordinator = OwnershipCoordinator::prepare_with_policy_options(
             ownership,
             Member {
@@ -125,7 +151,7 @@ impl Steady {
                 max_owned_agents: 16,
             },
             false,
-            MaintenancePolicy::Legacy,
+            policy,
             true,
         );
         coordinator.activate().await.unwrap();
