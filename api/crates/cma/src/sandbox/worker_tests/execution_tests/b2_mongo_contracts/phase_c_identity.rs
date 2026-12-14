@@ -370,7 +370,13 @@ async fn exercise_with_write_conflict(occupancy: Occupancy, fault: Option<WriteC
                     assert_next_remove_fence(&store, &database, &stored, initial_lease, &now).await;
                 }
             }
-            if let Some(agent) = early_agent {
+            if let Some(mut agent) = early_agent {
+                let mut lease = agent.operation_lease().unwrap().clone();
+                let ready_at =
+                    mongodb::bson::DateTime::parse_rfc3339_str(stored.ready_at.unwrap()).unwrap();
+                lease.deadline_at_ms = ready_at.timestamp_millis()
+                    + i64::try_from(MajorOpKind::StartAgent.hard_deadline().as_millis()).unwrap();
+                agent.hydrate_operation_lease(Some(lease));
                 assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
             }
         }

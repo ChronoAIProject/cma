@@ -233,6 +233,7 @@ fn image() -> String {
 
 mod connection_recovery_tests;
 mod creation_revival;
+pub(super) use creation_revival::retained_agent_worker;
 
 pub(super) fn workspace_for(agent: &Agent, now: SystemTime) -> layer2_core::sandbox::Workspace {
     creation_revival::workspace_for(agent, now)

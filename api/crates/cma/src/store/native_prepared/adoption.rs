@@ -139,27 +139,33 @@ impl MongoSandboxStore {
         {
             return Err(SandboxStoreError::Conflict);
         }
-        let corrupt =
-            |error: mongodb::bson::error::Error| SandboxStoreError::Corrupt(error.to_string());
+        self.rollback_startup_from_row(&mut session, &row, agent)
+            .await
+            .map_err(|error| match error {
+                ApplyError::Domain(error) => error,
+                ApplyError::Driver(error) => unavailable(error),
+            })
+    }
+
+    pub(in crate::store) async fn rollback_startup_from_row(
+        &self,
+        session: &mut ClientSession,
+        row: &mongodb::bson::Document,
+        agent: layer2_core::sandbox::Agent,
+    ) -> Result<CreateStartup, ApplyError> {
         let lease = mongodb::bson::deserialize_from_document(
             row.get_document("op_lease")
-                .map_err(|_| SandboxStoreError::Conflict)?
+                .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?
                 .clone(),
         )
-        .map_err(corrupt)?;
+        .map_err(create_corrupt)?;
         let startup = crate::store::agent_log_segments::admission::first_message::command_witness(
-            self,
-            &row,
-            &agent,
-            &mut session,
+            self, row, &agent, session,
         )
         .await
-        .map_err(|error| match create_guarded_error(error) {
-            ApplyError::Domain(error) => error,
-            ApplyError::Driver(error) => unavailable(error),
-        })?;
+        .map_err(create_guarded_error)?;
         if startup.pending != startup.receipt.is_some() {
-            return Err(SandboxStoreError::Conflict);
+            return Err(ApplyError::Domain(SandboxStoreError::Conflict));
         }
         Ok(CreateStartup {
             agent,
