@@ -95,6 +95,7 @@ export function ServicePicker({
         helpId={helpId}
         scopeHelp={scopeHelp}
         entries={visibleEntries}
+        catalogIds={catalogIds}
         granted={granted}
         unavailable={unavailable}
         disabled={disabled}

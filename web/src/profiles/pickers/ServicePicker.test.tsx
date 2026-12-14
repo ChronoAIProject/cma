@@ -321,3 +321,24 @@ it('keeps failed requestable reads distinct from an unlisted service or a search
   expect(onChange).not.toHaveBeenCalled();
   expect(sdk.calls.map(({ url }) => new URL(url).search)).toEqual(['?view=requestable']);
 });
+
+it('keeps an active optional grant removable when the catalog no longer lists it', async () => {
+  const sdk = transport();
+  sdk.answer({ view: 'requestable', complete: true, items: [] });
+  const onChange = vi.fn();
+  render(
+    <CmaClientProvider client={agentClient()} profiles={createProfileViewsClient(sdk.client)}>
+      <ScopePicker
+        value={['unlisted-active']}
+        granted={['unlisted-active']}
+        replace
+        disabled={false}
+        onChange={onChange}
+      />
+    </CmaClientProvider>,
+  );
+
+  await userEvent.click(await screen.findByRole('button', { name: 'Remove Service unavailable' }));
+  expect(onChange).toHaveBeenCalledWith(['chrono-llm-public', 'ornn-api']);
+  expect(screen.queryByText('unlisted-active')).not.toBeInTheDocument();
+});

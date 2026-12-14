@@ -17,8 +17,9 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
     await page.addInitScript((theme) => localStorage.setItem('cma:appearance', theme), colorScheme);
     const boundary = new LocalStartup();
-    boundary.agent = { ...boundary.agent, reach: baseline };
-    boundary.sandbox = { ...boundary.sandbox, status: 'active', nyxid_services: baseline };
+    const activeScope = [...baseline, 'file-storage'];
+    boundary.agent = { ...boundary.agent, reach: activeScope };
+    boundary.sandbox = { ...boundary.sandbox, status: 'active', nyxid_services: activeScope };
     await boundary.route(page, baseURL!);
     const catalogViews: (string | null)[] = [];
     await page.route('**/api/v1/profile-authoring/services*', (route) => {
@@ -30,6 +31,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
           items: [
             { id: 'chrono-llm-public', catalog_id: 'catalog-model', name: 'CMA model access' },
             { id: 'ornn-api', catalog_id: 'catalog-ornn', name: 'Ornn' },
+            { id: 'file-storage', catalog_id: 'catalog-storage', name: 'File Storage' },
             {
               id: 'lean4human',
               catalog_id: 'catalog-lean4human',
@@ -69,9 +71,12 @@ for (const colorScheme of ['light', 'dark'] as const) {
     const select = access.getByRole('button', { name: 'Select Lean4Human' });
     const remove = access.getByRole('button', { name: 'Remove Lean4Human' });
     const fixed = access.getByRole('list', { name: 'Services' });
+    const activeGrant = fixed.getByRole('listitem').filter({ hasText: 'File Storage' });
     const save = access.getByRole('button', { name: 'Save scope' });
     await expect(fixed.getByText('CMA model access')).toBeVisible();
     await expect(fixed.getByRole('listitem').filter({ hasText: 'Ornn' })).toContainText('Required');
+    await expect(activeGrant).toContainText('Already granted');
+    await expect(fixed.getByRole('button')).toHaveCount(0);
     await expect(access.getByRole('checkbox')).toHaveCount(0);
 
     const captures = process.env.CMA_PICKER_CAPTURES;
@@ -95,20 +100,47 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await expect(access.getByText('No services match your search.', { exact: true })).toBeVisible();
     await expect(select).toHaveCount(0);
     await expect(fixed.getByRole('listitem').filter({ hasText: 'Ornn' })).toContainText('Required');
+    await expect(activeGrant).toContainText('Already granted');
     await capture('p1-no-match');
 
     await search.fill('Lean4Human');
+    const selectPosition = await select.evaluate((button) => {
+      const { right, top } = button.getBoundingClientRect();
+      return { right, top };
+    });
     await select.press('Enter');
     await expect(access.getByText('Selected for review · Connection required')).toBeVisible();
+    await expect(remove).toBeFocused();
+    const removePosition = await remove.evaluate((button) => {
+      const { right, top } = button.getBoundingClientRect();
+      return { right, top };
+    });
+    expect(Math.abs(removePosition.right - selectPosition.right)).toBeLessThanOrEqual(1);
+    if (viewport.width === 1440) {
+      expect(Math.abs(removePosition.top - selectPosition.top)).toBeLessThanOrEqual(1);
+    }
     await expect(save).toBeDisabled();
     await expect(
       access.getByRole('button', { name: 'Connect services before saving' }),
     ).toBeVisible();
     await capture('p1-selected');
     await search.fill('Library sync');
+    await expect(access.getByText('No services match your search.', { exact: true })).toBeVisible();
+    await expect(remove).toBeEnabled();
     await remove.press('Enter');
     await expect(remove).toHaveCount(0);
     await expect(search).toBeFocused();
+    await expect(save).toBeDisabled();
+
+    await search.fill('File Storage');
+    const removeGrant = access.getByRole('button', { name: 'Remove File Storage' });
+    await expect(removeGrant).toBeEnabled();
+    await expect(activeGrant).toHaveCount(0);
+    await removeGrant.press('Enter');
+    const restoreGrant = access.getByRole('button', { name: 'Select File Storage' });
+    await expect(restoreGrant).toBeFocused();
+    await expect(save).toBeEnabled();
+    await restoreGrant.press('Enter');
     await expect(save).toBeDisabled();
     expect(catalogViews).toContain('requestable');
     expect(boundary.writes).toEqual([]);

@@ -17,6 +17,7 @@ export function RequestableServiceFields({
   helpId,
   scopeHelp,
   entries,
+  catalogIds,
   granted,
   unavailable,
   disabled,
@@ -33,6 +34,7 @@ export function RequestableServiceFields({
   readonly helpId: string;
   readonly scopeHelp?: string;
   readonly entries: ReturnType<typeof projectServicePicker>['visibleEntries'];
+  readonly catalogIds: ReadonlySet<string>;
   readonly granted: readonly string[];
   readonly unavailable: boolean;
   readonly disabled: boolean;
@@ -40,7 +42,9 @@ export function RequestableServiceFields({
   readonly onSelect: (id: string) => void;
   readonly onRemove: (id: string) => void;
 }) {
-  const fixed = entries.filter(({ pinned }) => pinned);
+  const isInformational = ({ entry, pinned, selected, matches }: (typeof entries)[number]) =>
+    pinned || (selected && !matches && catalogIds.has(entry.id) && granted.includes(entry.id));
+  const fixed = entries.filter(isInformational);
   return (
     <div className={styles.fields}>
       <FieldFrame className={styles.searchField} id={searchId} label="Search services">
@@ -66,7 +70,7 @@ export function RequestableServiceFields({
           {resultText}
         </AsyncStatus>
         {entries
-          .filter(({ pinned }) => !pinned)
+          .filter((row) => !isInformational(row))
           .map(({ entry, selected, matches }) => {
             const name = entry.name;
             const status = granted.includes(entry.id)
@@ -107,10 +111,10 @@ export function RequestableServiceFields({
       ) : null}
       {fixed.length ? (
         <ul className={styles.fixed} aria-label="Services">
-          {fixed.map(({ entry }) => (
+          {fixed.map(({ entry, pinned }) => (
             <li key={entry.id}>
               {entry.name}
-              <p className={styles.meta}>{entry.description}</p>
+              <p className={styles.meta}>{pinned ? entry.description : 'Already granted'}</p>
             </li>
           ))}
         </ul>
