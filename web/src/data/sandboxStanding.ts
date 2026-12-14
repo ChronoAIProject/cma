@@ -130,7 +130,14 @@ export function useSandboxStanding(api: Reader | undefined, active: boolean) {
     if (!visible || !authority.canRead()) return;
     await cache.cancelQueries({ queryKey: JSON.parse(queryKey), exact: true });
     if (!authority.canRead()) return;
-    await refetch();
+    const result = await refetch();
+    if (
+      authority.canRead() &&
+      result.isSuccess &&
+      result.data.kind === 'enabled' &&
+      performance.now() < result.data.expires
+    )
+      return result.data.standing;
   }, [authority, cache, queryKey, refetch, visible]);
   const reportRefusal = useCallback(
     (error: unknown) => {
@@ -182,6 +189,7 @@ export function useSandboxStanding(api: Reader | undefined, active: boolean) {
   return {
     standing,
     enabled,
+    hasCurrentLease: enabled && !read.isError && current !== expired,
     checking: visible && checking,
     unavailable,
     previous,

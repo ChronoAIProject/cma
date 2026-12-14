@@ -1,4 +1,5 @@
 import { useCallback, useContext, useId, useRef, useState } from 'react';
+import type { SandboxStanding } from '@cma/client';
 import { SandboxFundingContext } from '../data/sandboxStanding';
 import { SandboxFundingNotice } from './SandboxFundingNotice';
 import { FundingReturn } from './FundingReturn';
@@ -6,6 +7,8 @@ import { AsyncStatus } from '../ui/AsyncStatus';
 import type { UsageClient } from './client';
 import { Modal } from '../ui/Modal';
 import { focusTarget } from '../ui/focus';
+import { buttonClassName } from '../ui/Button';
+import { routePath } from '../routing/routes';
 import { MetricsDashboard } from './metrics/MetricsDashboard';
 import { useMeasuredUsage } from '../data/usage';
 import { useUsageSelection } from '../state/usageSelection';
@@ -34,12 +37,24 @@ export function UsageDialog({
   const billingHeading = useRef<HTMLHeadingElement>(null);
   const billingHeadingId = useId();
   const billingVisible = open && funding?.enabled === true;
-  const [returned, setReturned] = useState(false);
-  if (!open && returned) setReturned(false);
-  const consume = useCallback(() => {
-    setReturned(true);
-    consumeBillingReturn?.();
-  }, [consumeBillingReturn]);
+  const [returned, setReturned] = useState<SandboxStanding>();
+  if (!billingVisible && returned) setReturned(undefined);
+  const consume = useCallback(
+    (standing: SandboxStanding | undefined) => {
+      setReturned(standing);
+      consumeBillingReturn?.();
+    },
+    [consumeBillingReturn],
+  );
+  const currentStanding = funding?.standing;
+  const returnedEligible =
+    !billingReturn &&
+    returned !== undefined &&
+    returned.funding_state !== 'restricted' &&
+    currentStanding?.funding_state === returned.funding_state &&
+    currentStanding.account_ref === returned.account_ref &&
+    currentStanding.standing_revision === returned.standing_revision &&
+    currentStanding.owner_ref.subject === returned.owner_ref.subject;
   const measured = useMeasuredUsage(client?.readMeasuredUsage, open);
   const [selection, onSelection] = useUsageSelection(false, principal.principal);
   return (
@@ -53,7 +68,7 @@ export function UsageDialog({
     >
       {funding && (
         <FundingReturn
-          requested={open && billingReturn && funding.enabled}
+          requested={open && billingReturn && funding.hasCurrentLease}
           consume={consume}
           recheck={funding.recheck}
         />
@@ -115,9 +130,22 @@ export function UsageDialog({
           <SandboxFundingNotice
             usage
             funding={funding}
-            returned={returned}
-            returning={billingReturn}
+            returned={!billingReturn && returned?.funding_state === 'restricted'}
+            returning={billingReturn && funding.hasCurrentLease}
           />
+          {returnedEligible && (
+            <div>
+              <AsyncStatus as="p" live="polite">
+                Billing status updated. Open your Sandboxes to resume when you’re ready.
+              </AsyncStatus>
+              <a
+                className={buttonClassName('outline', 'sm')}
+                href={routePath({ kind: 'agent_manager', view: 'sandboxes' })}
+              >
+                Open your Sandboxes
+              </a>
+            </div>
+          )}
         </section>
       )}
     </Modal>

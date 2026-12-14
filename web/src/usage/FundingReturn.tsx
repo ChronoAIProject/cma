@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { billingReturnPath, classifyReturnTarget } from '../auth/returnTarget';
+import type { SandboxStanding } from '@cma/client';
 import type { SandboxFunding } from '../data/sandboxStanding';
 
 export function fundingCheckoutLink(value: string | undefined, origin = window.location.origin) {
@@ -31,14 +32,14 @@ export function FundingReturn({
   recheck,
 }: {
   readonly requested: boolean;
-  readonly consume?: () => void;
+  readonly consume: (standing: SandboxStanding | undefined) => void;
   readonly recheck: SandboxFunding['recheck'];
 }) {
   useEffect(() => {
-    if (!requested || !consume) return;
+    if (!requested) return;
     let active = true;
-    void recheck().then(() => {
-      if (active) consume();
+    void recheck().then((standing) => {
+      if (active) consume(standing);
     });
     return () => {
       active = false;

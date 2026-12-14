@@ -20,17 +20,20 @@ const standing: SandboxStanding = {
   valid_until_ms: '1760000030000',
   allowed_actions: ['read_history', 'download_files', 'delete_sandbox', 'top_up'],
   usage_watermark: 'fixture-cursor',
-  top_up_url: 'https://identity.example/billing/top-up',
+  top_up_url:
+    'https://identity.example/billing/top-up?return_to=' +
+    encodeURIComponent(window.location.origin + '/usage?billing_return=1'),
 };
 
 const funding: SandboxFunding = {
   standing,
   previous: standing,
   enabled: true,
+  hasCurrentLease: true,
   blocked: true,
   checking: false,
   unavailable: false,
-  recheck: vi.fn(async () => {}),
+  recheck: vi.fn(async () => undefined),
   reportRefusal: vi.fn(),
 };
 
@@ -41,7 +44,7 @@ it('describes a restriction at account level until a current paused Sandbox is k
   expect(screen.queryByText(/Retained disk continues to be billed/)).toBeNull();
 
   rerender(<SandboxFundingNotice funding={funding} paused />);
-  expect(screen.getByText('Your Sandbox is paused. Top up, then select Resume.')).toBeVisible();
+  expect(screen.getByText('Your Sandbox is paused.')).toBeVisible();
   expect(screen.getByText(/Retained disk continues to be billed/)).toBeVisible();
 });
 
@@ -66,4 +69,18 @@ it('adds a Billing destination without moving existing focus, and recovers focus
   rerender(dialog(undefined));
   expect(screen.queryByRole('region', { name: 'Billing' })).toBeNull();
   expect(close).toHaveFocus();
+});
+
+it('keeps the restriction visible during return checks and withdraws checkout until confirmed', () => {
+  const pending: SandboxFunding = { ...funding, standing: undefined, checking: true };
+  const { rerender } = render(<SandboxFundingNotice funding={pending} usage returning />);
+  expect(screen.getByText('Your account is restricted.')).toBeVisible();
+  expect(screen.getByText('Last confirmed billing status.')).toBeVisible();
+  expect(screen.getByText('Checking billing status…')).toBeVisible();
+  expect(screen.queryByRole('link', { name: 'Top up in NyxID' })).toBeNull();
+
+  rerender(<SandboxFundingNotice funding={{ ...pending, checking: false, unavailable: true }} />);
+  expect(screen.getByText('Billing status is temporarily unavailable')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Retry billing check' })).toBeEnabled();
+  expect(screen.queryByRole('link', { name: 'Top up in NyxID' })).toBeNull();
 });

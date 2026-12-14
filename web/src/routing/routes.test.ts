@@ -85,6 +85,19 @@ describe('application routes', () => {
     },
   );
 
+  it('opens the personal Sandbox list for its exact local view URL', () => {
+    const route = { kind: 'agent_manager', view: 'sandboxes' } satisfies AppRoute;
+    window.history.replaceState(null, '', routePath(route));
+    const { result } = renderHook(() => useAppRouter());
+    expect(result.current.route).toEqual(route);
+
+    act(() => {
+      window.history.replaceState(null, '', routePath(route) + '&view=agents');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    expect(result.current.route).toEqual({ kind: 'agent_manager' });
+  });
+
   it('tracks navigate, replace, and browser popstate from the current location', () => {
     window.history.replaceState(null, '', '/');
     const { result } = renderHook(() => useAppRouter());

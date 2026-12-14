@@ -7,7 +7,7 @@ export type ProfileKind = 'agent' | 'workspace' | 'sandbox';
 
 export type AppRoute =
   | { readonly kind: 'home' }
-  | { readonly kind: 'agent_manager' }
+  | { readonly kind: 'agent_manager'; readonly view?: 'sandboxes' }
   | { readonly kind: 'artifacts' }
   | { readonly kind: 'document'; readonly documentId: string }
   | { readonly kind: 'event_gateway' }
@@ -180,7 +180,7 @@ export function routePath(route: AppRoute): string {
     case 'home':
       return '/';
     case 'agent_manager':
-      return '/agent-manager';
+      return route.view === 'sandboxes' ? '/agent-manager?view=sandboxes' : '/agent-manager';
     case 'event_gateway':
       return '/event-gateway';
     case 'artifacts':
@@ -263,15 +263,22 @@ const SAFE_USAGE_BACKGROUND: AppRoute = { kind: 'agent_manager' };
 function savedBackground(): AppRoute | undefined {
   const value: unknown = window.history.state?.usageBackground;
   if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//')) return;
-  const path = new URL(value, window.location.origin).pathname;
-  const route = parseRoute(path);
+  const url = new URL(value, window.location.origin);
+  const route = parseBrowserRoute(url);
   return route.kind === 'usage' || route.kind === 'not_found' ? undefined : route;
+}
+
+function parseBrowserRoute(location: Pick<Location, 'pathname' | 'search' | 'hash'>): AppRoute {
+  const route = parseRoute(location.pathname);
+  if (route.kind === 'agent_manager' && location.search === '?view=sandboxes' && !location.hash)
+    return { kind: 'agent_manager', view: 'sandboxes' };
+  return route;
 }
 
 /** Retired URLs replace their entry; Back never repeats the redirect. */
 function currentRoute(): RouteState {
   const path = window.location.pathname;
-  const parsed = parseRoute(path);
+  const parsed = parseBrowserRoute(window.location);
   const status =
     path === '/agents' ? readInventoryStatus(window.history.state?.inventoryStatus) : undefined;
   const route =

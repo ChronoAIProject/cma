@@ -80,7 +80,7 @@ async function standingFixture(page: Page, origin: string) {
 for (const width of [390, 1440]) {
   for (const colorScheme of ['light', 'dark'] as const) {
     test.describe('LOCAL funding ' + width + 'px ' + colorScheme, () => {
-      test.use({ viewport: { width, height: 850 }, colorScheme });
+      test.use({ viewport: { width, height: 900 }, colorScheme });
       test('returns to the current account decision and checks again by keyboard', async ({
         page,
         baseURL,
@@ -113,7 +113,7 @@ for (const width of [390, 1440]) {
         await expect(restricted).toHaveCount(0);
         const retry = usage.getByRole('button', { name: 'Retry billing check' });
         await expect(retry).toBeFocused();
-        await expect(checkout).toBeVisible();
+        await expect(checkout).toHaveCount(0);
         fixture.set('normal');
         await retry.press('Enter');
         await expect(usage.getByText('Usage and billing are managed by NyxID')).toBeVisible();
@@ -155,7 +155,7 @@ test('LOCAL a fresh eligible decision enables only manual Resume', async ({ page
   };
   await page.goto('/sandboxes/' + backend.sandbox.id);
   const resume = page.getByRole('button', { name: 'Resume', exact: true });
-  await expect(page.getByText('Your Sandbox is paused. Top up, then select Resume.')).toBeVisible();
+  await expect(page.getByText('Your Sandbox is paused.')).toBeVisible();
   await expect(resume).toBeDisabled();
   const recheck = page.getByRole('button', { name: 'Recheck billing status' });
   fixture.set('normal');
@@ -188,4 +188,24 @@ test('LOCAL separate tabs converge on an eligible update through their own reads
   expect(second.reads).toContain('42');
   expect(first.backend.writes).toEqual([]);
   expect(second.backend.writes).toEqual([]);
+});
+
+test('LOCAL an eligible NyxID return opens the personal Sandbox list without resuming', async ({
+  page,
+  baseURL,
+}) => {
+  if (baseURL === undefined) throw new Error('Funding checks need a loopback base URL');
+  const fixture = await standingFixture(page, baseURL);
+  fixture.set('normal');
+  await page.goto('/usage?billing_return=1');
+
+  const usage = page.getByRole('dialog', { name: 'Your usage' });
+  await expect(usage.getByText(/Billing status updated/)).toBeVisible();
+  await expect(usage.getByRole('button', { name: 'Resume', exact: true })).toHaveCount(0);
+  expect(fixture.reads.length).toBeGreaterThanOrEqual(2);
+  expect(fixture.backend.writes).toEqual([]);
+
+  await usage.getByRole('link', { name: 'Open your Sandboxes' }).click();
+  await expect(page).toHaveURL(/\/agent-manager\?view=sandboxes$/);
+  expect(fixture.backend.writes).toEqual([]);
 });

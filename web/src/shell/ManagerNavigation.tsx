@@ -147,11 +147,12 @@ function ViewerNavigation({
   readonly onAgentIntent?: (agentId: string, active: boolean) => void;
   readonly onAction: (action: TreeAction) => void;
 }) {
-  const [view, setView] = useState<NavigationView>('agent');
+  const openSandboxes = route.kind === 'agent_manager' && route.view === 'sandboxes';
+  const [view, setView] = useState<NavigationView>(openSandboxes ? 'sandbox' : 'agent');
   const [environmentScope, setEnvironmentScope] = useState('');
   const sidebar = useContext(SidebarContext);
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [environmentsOpened, setEnvironmentsOpened] = useState(false);
+  const [environmentsOpened, setEnvironmentsOpened] = useState(openSandboxes);
   const root = useRef<HTMLDivElement>(null);
   const statusButtonRef = useRef<HTMLButtonElement>(null);
   const filterButtonRef = useRef<HTMLButtonElement>(null);

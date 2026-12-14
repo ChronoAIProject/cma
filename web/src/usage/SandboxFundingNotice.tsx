@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Alert } from '../ui/Alert';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button, buttonClassName } from '../ui/Button';
@@ -17,36 +18,50 @@ export function SandboxFundingNotice({
   readonly returned?: boolean;
   readonly returning?: boolean;
 }) {
+  const [rechecking, setRechecking] = useState(false);
   if (!funding?.enabled) return null;
   const { standing, previous, checking, unavailable, recheck } = funding;
-  const state = standing?.funding_state;
+  const current = standing ?? previous;
+  const state = current?.funding_state;
   const restricted = state === 'restricted';
-  const pending =
-    returning ||
-    (checking && (previous?.funding_state === 'restricted' || previous?.funding_state === 'grace'));
-  if (!pending && !unavailable && !restricted && state !== 'grace') {
+  const explicitCheck = returning || rechecking;
+  const pending = checking || explicitCheck;
+  if (!explicitCheck && !unavailable && !restricted && state !== 'grace') {
     return usage && state === 'normal' ? (
       <p className="usage-section-description">Usage and billing are managed by NyxID</p>
     ) : null;
   }
-  const checkout = fundingCheckoutLink((standing ?? previous)?.top_up_url);
-  const title = pending
-    ? 'Checking billing status…'
-    : unavailable
-      ? 'Billing status is temporarily unavailable'
+  const checkout = pending || unavailable ? undefined : fundingCheckoutLink(standing?.top_up_url);
+  const title = unavailable
+    ? 'Billing status is temporarily unavailable'
+    : restricted
+      ? paused
+        ? 'Your Sandbox is paused.'
+        : 'Your account is restricted.'
       : state === 'grace'
-        ? 'Your balance is slightly negative. Your Sandbox is still available. Top up in NyxID to avoid a pause.'
-        : paused
-          ? 'Your Sandbox is paused. Top up, then select Resume.'
-          : 'Your account is restricted.';
+        ? 'Your balance is slightly negative. Your Sandbox is still available.'
+        : undefined;
+
+  const refresh = async () => {
+    if (pending) return;
+    setRechecking(true);
+    try {
+      await recheck();
+    } finally {
+      setRechecking(false);
+    }
+  };
+
   return (
     <Alert
       live={false}
-      tone={pending || unavailable ? 'info' : 'warning'}
+      tone={unavailable || title === undefined ? 'info' : 'warning'}
       title={
-        <AsyncStatus as="span" live="polite">
-          {title}
-        </AsyncStatus>
+        title === undefined ? undefined : (
+          <AsyncStatus as="span" live="polite">
+            {title}
+          </AsyncStatus>
+        )
       }
       actions={
         <>
@@ -55,14 +70,12 @@ export function SandboxFundingNotice({
               Top up in NyxID
             </a>
           )}
-          {(state !== 'grace' || pending) && (
+          {(state !== 'grace' || unavailable) && (
             <Button
               variant="outline"
               size="sm"
-              aria-disabled={checking}
-              onClick={() => {
-                if (!checking) void recheck();
-              }}
+              aria-disabled={pending}
+              onClick={() => void refresh()}
             >
               {unavailable ? 'Retry billing check' : 'Recheck billing status'}
             </Button>
@@ -70,11 +83,20 @@ export function SandboxFundingNotice({
         </>
       }
     >
-      {restricted && !pending && (
+      {explicitCheck && (
+        <AsyncStatus as="p" live="polite">
+          Checking billing status…
+        </AsyncStatus>
+      )}
+      {explicitCheck && !unavailable && (restricted || state === 'grace') && (
+        <p>Last confirmed billing status.</p>
+      )}
+      {restricted && !unavailable && (
         <>
           {returned && (
             <p>Your account is still restricted; check the payment and available funds in NyxID.</p>
           )}
+          {paused && <p>Once billing is eligible, select Resume.</p>}
           {(usage || paused) && (
             <>
               <p>
@@ -83,7 +105,7 @@ export function SandboxFundingNotice({
               </p>
               <p>
                 Conversation history and exported Deliverables can be downloaded now. Workspace
-                files are preserved and become available after a top-up and manual Resume.
+                files are preserved and become available once billing is eligible and you resume.
               </p>
             </>
           )}
