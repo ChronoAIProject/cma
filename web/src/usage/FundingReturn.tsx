@@ -17,6 +17,7 @@ export function fundingCheckoutLink(
   const fields = [...candidate.searchParams];
   if (
     trusted.protocol !== 'https:' ||
+    trusted.port ||
     trustedOrigin.replace(/\/$/, '') !== trusted.origin ||
     candidate.origin !== trusted.origin ||
     candidate.protocol !== 'https:' ||
@@ -47,7 +48,7 @@ export function FundingReturn({
   useEffect(() => {
     if (!requested) return;
     let active = true;
-    void recheck().then((standing) => {
+    void recheck('return').then((standing) => {
       if (active) consume(standing);
     });
     return () => {

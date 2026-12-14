@@ -1,3 +1,5 @@
+import { deferred } from './testing/deferred.test-support';
+import { fundingRefusal } from '../test/sandboxFunding';
 import { ApiError, type Cma, type SandboxStanding } from '@cma/client';
 import { focusManager } from '@tanstack/react-query';
 import { act, waitFor } from '@testing-library/react';
@@ -188,4 +190,41 @@ it('withdraws enabled funding state after the service explicitly disables it', a
       previous: undefined,
     }),
   );
+});
+
+it('keeps normal spending blocked while retrying an unsuccessful standing read', async () => {
+  const retry = deferred<Reply>();
+  const read = vi
+    .fn<Read>()
+    .mockResolvedValueOnce(decision('normal'))
+    .mockRejectedValueOnce(new ApiError(503, 'Dependency unavailable'))
+    .mockReturnValueOnce(retry.promise);
+  const source = { read };
+  const hook = renderHook(() => useSandboxStanding(source, true));
+  await waitFor(() => expect(hook.result.current.standing?.funding_state).toBe('normal'));
+  await act(async () => {
+    await hook.result.current.recheck();
+  });
+  expect(hook.result.current.blocked).toBe(true);
+  act(() => {
+    void hook.result.current.recheck();
+  });
+  await waitFor(() => expect(hook.result.current.checking).toBe(true));
+  expect(hook.result.current.blocked).toBe(true);
+  await act(async () => retry.resolve(decision('normal', '44')));
+  await waitFor(() => expect(hook.result.current.blocked).toBe(false));
+});
+
+it('does not reopen spending on a normal reading at the definitive refusal revision', async () => {
+  const read = vi
+    .fn<Read>()
+    .mockResolvedValueOnce(decision('normal'))
+    .mockResolvedValueOnce(decision('normal', '43'));
+  const source = { read };
+  const hook = renderHook(() => useSandboxStanding(source, true));
+  await waitFor(() => expect(hook.result.current.standing?.funding_state).toBe('normal'));
+  act(() => hook.result.current.reportRefusal(fundingRefusal()));
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(hook.result.current.checking).toBe(false));
+  expect(hook.result.current.blocked).toBe(true);
 });

@@ -23,10 +23,16 @@ type Reader = Pick<Cma['sandboxStanding'], 'read'>;
 type Observation =
   | { readonly kind: 'disabled' }
   | { readonly kind: 'enabled'; readonly standing: SandboxStanding; readonly expires: number };
+type Confirmed = Extract<Observation, { kind: 'enabled' }>;
+type Refusal = {
+  readonly account: string;
+  readonly revision: string;
+  readonly reason: SandboxFundingError['funding']['reason_code'];
+};
 type Fence = {
-  standing?: SandboxStanding;
-  fingerprint?: string;
-  refusal?: { readonly account: string; readonly revision: string };
+  confirmed: { readonly observation: Confirmed; readonly fingerprint: string } | undefined;
+  refusal: Refusal | undefined;
+  failed: boolean;
 };
 
 const fallback: Reader = { read: async () => ({ enabled: false }) };
@@ -49,11 +55,15 @@ function observe(fence: Fence, standing: SandboxStanding, subject: string): Obse
     ...decision,
     allowed_actions: [...decision.allowed_actions].sort(),
   });
-  const { standing: previous, refusal } = fence;
+  const { confirmed, refusal } = fence;
+  const previous = confirmed?.observation.standing;
+  const revision = BigInt(standing.standing_revision);
   if (
     refusal &&
     (refusal.account !== standing.account_ref ||
-      BigInt(refusal.revision) > BigInt(standing.standing_revision))
+      BigInt(refusal.revision) > revision ||
+      (BigInt(refusal.revision) === revision &&
+        (standing.funding_state !== 'restricted' || standing.reason_code !== refusal.reason)))
   )
     throw new ProtocolError('Sandbox standing predates the spending refusal');
   if (
@@ -62,15 +72,20 @@ function observe(fence: Fence, standing: SandboxStanding, subject: string): Obse
       previous.service_id !== standing.service_id ||
       BigInt(previous.standing_revision) > BigInt(standing.standing_revision) ||
       (previous.standing_revision === standing.standing_revision &&
-        fence.fingerprint !== fingerprint))
+        confirmed?.fingerprint !== fingerprint))
   ) {
     throw new ProtocolError('Sandbox standing changed outside its observation fence');
   }
-  fence.refusal = undefined;
-  fence.standing = standing;
-  fence.fingerprint = fingerprint;
   const remaining = validUntil - (now > observed ? now : observed);
-  return { kind: 'enabled', standing, expires: performance.now() + Number(remaining) };
+  const observation: Confirmed = {
+    kind: 'enabled',
+    standing,
+    expires: performance.now() + Number(remaining),
+  };
+  fence.refusal = undefined;
+  fence.failed = false;
+  fence.confirmed = { observation, fingerprint };
+  return observation;
 }
 
 export function useSandboxStanding(api: Reader | undefined, active: boolean) {
@@ -85,7 +100,7 @@ export function useSandboxStanding(api: Reader | undefined, active: boolean) {
   const getFence = useCallback(() => {
     const previous = fences.current.get(scopeToken);
     if (previous) return previous;
-    const fence: Fence = {};
+    const fence: Fence = { confirmed: undefined, refusal: undefined, failed: false };
     fences.current.set(scopeToken, fence);
     return fence;
   }, [scopeToken]);
@@ -99,7 +114,8 @@ export function useSandboxStanding(api: Reader | undefined, active: boolean) {
       try {
         const result = await source.read({
           signal,
-          minStandingRevision: fence.refusal?.revision ?? fence.standing?.standing_revision,
+          minStandingRevision:
+            fence.refusal?.revision ?? fence.confirmed?.observation.standing.standing_revision,
           timeoutMs: 2000,
         });
         signal.throwIfAborted();
@@ -108,8 +124,9 @@ export function useSandboxStanding(api: Reader | undefined, active: boolean) {
         return { kind: 'disabled' };
       } catch (error) {
         // During mixed-version rollout an older server has no standing route.
-        if (!fence.standing && !fence.refusal && error instanceof ApiError && error.status === 404)
+        if (!fence.confirmed && !fence.refusal && error instanceof ApiError && error.status === 404)
           return { kind: 'disabled' };
+        if (!signal.aborted && fence.confirmed) fence.failed = true;
         throw error;
       }
     },
@@ -126,33 +143,58 @@ export function useSandboxStanding(api: Reader | undefined, active: boolean) {
   );
   const queryKey = JSON.stringify(read.queryKey);
   const { authority, refetch } = read;
-  const recheck = useCallback(async () => {
-    if (!visible || !authority.canRead()) return;
-    await cache.cancelQueries({ queryKey: JSON.parse(queryKey), exact: true });
-    if (!authority.canRead()) return;
-    const result = await refetch();
-    if (
-      authority.canRead() &&
-      result.isSuccess &&
-      result.data.kind === 'enabled' &&
-      performance.now() < result.data.expires
-    )
-      return result.data.standing;
-  }, [authority, cache, queryKey, refetch, visible]);
+  const recheck = useCallback(
+    async (source?: 'return') => {
+      const allowed = () => {
+        if (!authority.canRead()) return false;
+        if (source !== 'return') return true;
+        const { confirmed, failed } = getFence();
+        return (
+          confirmed !== undefined && !failed && performance.now() < confirmed.observation.expires
+        );
+      };
+      if (!visible || !allowed()) return;
+      await cache.cancelQueries({ queryKey: JSON.parse(queryKey), exact: true });
+      if (!allowed()) return;
+      const result = await refetch();
+      if (
+        authority.canRead() &&
+        result.isSuccess &&
+        result.data.kind === 'enabled' &&
+        performance.now() < result.data.expires
+      )
+        return result.data.standing;
+    },
+    [authority, cache, getFence, queryKey, refetch, visible],
+  );
+  const canSpend = useCallback(() => {
+    if (!authority.canRead()) return false;
+    const { confirmed, refusal, failed } = getFence();
+    if (!confirmed) return true;
+    const { observation } = confirmed;
+    return (
+      !refusal &&
+      !failed &&
+      performance.now() < observation.expires &&
+      observation.standing.funding_state !== 'restricted'
+    );
+  }, [authority, getFence]);
   const reportRefusal = useCallback(
     (error: unknown) => {
       if (!(error instanceof SandboxFundingError) || !authority.canRead()) return;
       const fence = getFence();
-      const { account_ref, standing_revision } = error.funding;
-      const known = fence.refusal?.account ?? fence.standing?.account_ref;
-      const minimum = fence.refusal?.revision ?? fence.standing?.standing_revision;
+      const { account_ref, standing_revision, reason_code } = error.funding;
+      const confirmed = fence.confirmed?.observation.standing;
+      const known = fence.refusal?.account ?? confirmed?.account_ref;
+      const minimum = fence.refusal?.revision ?? confirmed?.standing_revision;
       if (
+        error.status === 402 &&
         account_ref &&
         standing_revision &&
         (!known || known === account_ref) &&
         (minimum === undefined || BigInt(standing_revision) >= BigInt(minimum))
       ) {
-        fence.refusal = { account: account_ref, revision: standing_revision };
+        fence.refusal = { account: account_ref, revision: standing_revision, reason: reason_code };
       }
       void recheck();
     },
@@ -179,21 +221,21 @@ export function useSandboxStanding(api: Reader | undefined, active: boolean) {
 
   const checking = read.isFetching || (read.isPending && !read.isError);
   const enabled = visible && current !== undefined;
-  const unavailable = enabled && !checking && (read.isError || current === expired);
+  const stale = current !== undefined && (read.isError || current === expired);
+  const unavailable = enabled && stale;
   const standing = visible && !checking && !unavailable ? current?.standing : undefined;
   const previous = visible ? current?.standing : undefined;
-  const blocked =
-    standing?.funding_state === 'restricted' ||
-    (previous !== undefined &&
-      (unavailable || (checking && previous.funding_state === 'restricted')));
+  const blocked = enabled && (stale || previous?.funding_state === 'restricted');
   return {
     standing,
+    scope: scopeToken,
     enabled,
-    hasCurrentLease: enabled && !read.isError && current !== expired,
+    hasCurrentLease: enabled && !stale,
     checking: visible && checking,
     unavailable,
     previous,
     blocked,
+    canSpend,
     recheck,
     reportRefusal,
   };

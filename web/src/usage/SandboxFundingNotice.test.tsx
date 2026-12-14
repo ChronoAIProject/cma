@@ -34,10 +34,12 @@ const standing: SandboxStanding = {
 
 const funding: SandboxFunding = {
   standing,
+  scope: {},
   previous: standing,
   enabled: true,
   hasCurrentLease: true,
   blocked: true,
+  canSpend: () => false,
   checking: false,
   unavailable: false,
   recheck: vi.fn(async () => undefined),
@@ -79,7 +81,12 @@ it('adds a Billing destination without moving existing focus, and recovers focus
 });
 
 it('keeps the restriction visible during return checks and withdraws checkout until confirmed', () => {
-  const pending: SandboxFunding = { ...funding, standing: undefined, checking: true };
+  const pending: SandboxFunding = {
+    ...funding,
+    standing: undefined,
+    checking: true,
+    unavailable: true,
+  };
   const { rerender } = render(<SandboxFundingNotice funding={pending} usage returning />);
   expect(screen.getByText('Your account is restricted.')).toBeVisible();
   expect(screen.getByText('Last confirmed billing status.')).toBeVisible();

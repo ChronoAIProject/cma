@@ -26,13 +26,14 @@ export function SandboxFundingNotice({
   const restricted = state === 'restricted';
   const explicitCheck = returning || rechecking;
   const pending = checking || explicitCheck;
-  if (!explicitCheck && !unavailable && !restricted && state !== 'grace') {
+  const showUnavailable = unavailable && !pending;
+  if (!explicitCheck && !showUnavailable && !restricted && state !== 'grace') {
     return usage && state === 'normal' ? (
       <p className="usage-section-description">Usage and billing are managed by NyxID</p>
     ) : null;
   }
   const checkout = pending || unavailable ? undefined : fundingCheckoutLink(standing?.top_up_url);
-  const title = unavailable
+  const title = showUnavailable
     ? 'Billing status is temporarily unavailable'
     : restricted
       ? paused
@@ -55,7 +56,7 @@ export function SandboxFundingNotice({
   return (
     <Alert
       live={false}
-      tone={unavailable || title === undefined ? 'info' : 'warning'}
+      tone={showUnavailable || title === undefined ? 'info' : 'warning'}
       title={
         title === undefined ? undefined : (
           <AsyncStatus as="span" live="polite">
@@ -70,14 +71,14 @@ export function SandboxFundingNotice({
               Top up in NyxID
             </a>
           )}
-          {(state !== 'grace' || unavailable) && (
+          {(state !== 'grace' || showUnavailable) && (
             <Button
               variant="outline"
               size="sm"
               aria-disabled={pending}
               onClick={() => void refresh()}
             >
-              {unavailable ? 'Retry billing check' : 'Recheck billing status'}
+              {showUnavailable ? 'Retry billing check' : 'Recheck billing status'}
             </Button>
           )}
         </>
@@ -88,10 +89,10 @@ export function SandboxFundingNotice({
           Checking billing status…
         </AsyncStatus>
       )}
-      {explicitCheck && !unavailable && (restricted || state === 'grace') && (
+      {explicitCheck && !showUnavailable && (restricted || state === 'grace') && (
         <p>Last confirmed billing status.</p>
       )}
-      {restricted && !unavailable && (
+      {restricted && !showUnavailable && (
         <>
           {returned && (
             <p>Your account is still restricted; check the payment and available funds in NyxID.</p>
