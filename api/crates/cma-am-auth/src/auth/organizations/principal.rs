@@ -39,15 +39,25 @@ impl AuthState {
         if !bearer::permits_personal_authority(credential) {
             return Err(failure(Phase::Restriction, MembershipError::NotMember));
         }
-        let metadata = self
-            .verification_metadata()
-            .await
-            .map_err(|error| verification_failure(Phase::Metadata, error.into()))?;
-        // The detail is carried by the shared result, but this diagnostic belongs
-        // to the failed caller. A leader's task-local context cannot serve waiters.
-        let verified = bearer_authorization::verify_subject_detailed(self, &metadata, credential)
-            .await
-            .map_err(|error| verification_failure(Phase::Verification, error))?;
+        // Only the display list may consume this request's live bearer receipt.
+        // Individual membership decisions still require fresh provider proof.
+        let receipt = match operation {
+            Operation::Choices => {
+                crate::auth::identity_lifetime::request_bearer_evidence(self, credential)
+            }
+            Operation::Membership => None,
+        };
+        let verified = if let Some(receipt) = receipt {
+            receipt
+        } else {
+            let metadata = self
+                .verification_metadata()
+                .await
+                .map_err(|error| verification_failure(Phase::Metadata, error.into()))?;
+            bearer_authorization::verify_subject_detailed(self, &metadata, credential)
+                .await
+                .map_err(|error| verification_failure(Phase::Verification, error))?
+        };
         let PermissionEvidence::Active(permissions) = &verified.permissions else {
             return Err(failure(Phase::Permissions, MembershipError::Unavailable));
         };

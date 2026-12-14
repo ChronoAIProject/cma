@@ -1,6 +1,122 @@
 use futures_util::future::join_all;
 
 use super::*;
+use axum::{body::Body, http::Request, middleware::from_fn_with_state};
+use tower::ServiceExt;
+
+fn request() -> Request<Body> {
+    Request::get("/api/v1/organizations")
+        .header(header::AUTHORIZATION, "Bearer fixture-credential")
+        .body(Body::empty())
+        .unwrap()
+}
+
+#[tokio::test]
+async fn organization_choices_use_only_the_current_requests_bearer_verification() {
+    let f = Fixture::new().await;
+    f.block_verification().await.add_permits(5);
+    let auth = f.auth.clone();
+    let app = Router::new()
+        .route(
+            "/api/v1/organizations",
+            get(move |req: Request<Body>| async move {
+                let context = req.extensions().get::<CallerContext>().unwrap();
+                let token = req
+                    .extensions()
+                    .get::<layer1_public::DelegatedCredential>()
+                    .unwrap();
+                let choices = auth
+                    .organization_choices(&context.caller, token.value())
+                    .await
+                    .unwrap();
+                choices.len().to_string()
+            }),
+        )
+        .layer(from_fn_with_state(
+            f.auth.clone(),
+            crate::auth::middleware::attach_subject,
+        ));
+    for (round, expected) in [(1, "2"), (2, "0")] {
+        let response = app.clone().oneshot(request()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            axum::body::to_bytes(response.into_body(), 10)
+                .await
+                .unwrap(),
+            expected
+        );
+        assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), round);
+        assert_eq!(f.control.inventory_calls.load(Ordering::SeqCst), round);
+        *f.control.inventory.write().await = json!({"orgs":[]});
+    }
+}
+
+#[tokio::test]
+async fn choices_reverify_changed_or_expired_evidence_and_memberships_always_reverify() {
+    for case in [
+        "other-auth",
+        "other-token",
+        "revoked",
+        "expired",
+        "membership",
+    ] {
+        let f = Fixture::new().await;
+        f.block_verification().await.add_permits(2);
+        let exp = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 60;
+        f.control.introspection.write().await["exp"] = json!(exp);
+        let other = Fixture::new().await;
+        other.block_verification().await.add_permits(1);
+        let provider = if case == "other-auth" { &other } else { &f };
+        let auth = provider.auth.clone();
+        let control = provider.control.clone();
+        let app = Router::new()
+            .fallback(move || async move {
+                *control.introspection.write().await = json!({"active":false});
+                let mut credential = "fixture-credential";
+                match case {
+                    "other-token" => credential = "different",
+                    "revoked" => auth.identity_store.invalidate_token(credential),
+                    "expired" => {
+                        tokio::time::pause();
+                        tokio::time::advance(Duration::from_secs(61)).await;
+                        tokio::time::resume();
+                    }
+                    _ => {}
+                }
+                let denied = if case == "membership" {
+                    auth.organization_context(&caller(), credential, &SubjectId::new("org-a"))
+                        .await
+                        .is_err()
+                } else {
+                    auth.organization_choices(&caller(), credential)
+                        .await
+                        .is_err()
+                };
+                assert!(denied, "{case}");
+                StatusCode::FORBIDDEN
+            })
+            .layer(from_fn_with_state(
+                f.auth.clone(),
+                crate::auth::middleware::attach_subject,
+            ));
+        assert_eq!(
+            app.oneshot(request()).await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            f.control.introspection_calls.load(Ordering::SeqCst)
+                + other.control.introspection_calls.load(Ordering::SeqCst),
+            2,
+            "{case}"
+        );
+        assert_eq!(provider.control.inventory_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(provider.control.lookups.load(Ordering::SeqCst), 0);
+    }
+}
 
 impl Fixture {
     pub(super) async fn block_verification(&self) -> Arc<Semaphore> {
