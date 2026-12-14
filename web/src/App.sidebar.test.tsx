@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { AuthContextProvider } from './auth/context';
-import { createMockAuthProvider } from './auth/mock';
+import { createMockAuthProvider } from './test/mock';
 import { chooseService } from './test/services';
 
 function show(path = '/') {
