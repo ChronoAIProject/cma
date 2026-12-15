@@ -1,4 +1,7 @@
-export type CurrentUser = (signal?: AbortSignal) => Promise<string | undefined>;
+export type CurrentUser = (
+  signal?: AbortSignal,
+  options?: { readonly requireLatest?: boolean },
+) => Promise<string | undefined>;
 
 interface Subscriber {
   readonly resolve: (user: string | undefined) => void;
