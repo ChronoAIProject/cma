@@ -208,7 +208,7 @@ it('keeps the activity row on recorded tool state while a live gap notice is sho
   expect(slot()).toHaveTextContent(activeNotice);
   expect(turnStatus(state)).toBe('activity');
   expect(recordedTurnActivity(state).phase).toBe('Waiting for more activity');
-  expect(row()).toHaveTextContent('Working');
+  expect(row()).toHaveTextContent('Waiting for more activity');
   expect(row()).not.toHaveTextContent('Responding');
   expect(view.getByRole('button', { name: 'View activity' })).toBeVisible();
 });

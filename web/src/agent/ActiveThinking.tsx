@@ -31,7 +31,9 @@ export function ActiveThinking({
     return null;
 
   const activity =
-    runId !== undefined && status !== 'covered' ? recordedTurnActivity(conversation) : undefined;
+    runId !== undefined && status !== 'covered'
+      ? recordedTurnActivity(conversation, clock.now)
+      : undefined;
   return (
     <Presence>
       {activity === undefined ? null : (

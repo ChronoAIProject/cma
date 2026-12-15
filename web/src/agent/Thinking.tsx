@@ -80,11 +80,9 @@ export function Thinking({
         ? 'Activity status is unconfirmed'
         : stalled
           ? 'No new activity seen here'
-          : phase === 'Reasoning'
-            ? 'Thinking'
-            : phase === 'Responding' || phase === 'Running a tool'
-              ? phase
-              : 'Working';
+          : phase === undefined || phase === 'Waiting for a response'
+            ? 'Working'
+            : phase;
   const showElapsed = status === 'activity' && !stalled && seconds !== undefined;
   const admittedStop =
     stopPresentation && 'onCheckStatus' in stopPresentation ? stopPresentation : undefined;
