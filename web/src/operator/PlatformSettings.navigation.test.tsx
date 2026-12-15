@@ -6,7 +6,8 @@ import { needsNavigationConfirmation, requestNavigation } from '../routing/navig
 import { renderWithQueryClient as render } from '../test/query';
 import { PlatformSettings } from './PlatformSettings';
 import { openSettingsEditors } from '../test/settingsTestSupport';
-import { operatorClient } from './testFixtures';
+import { testBudget } from '../test/spendTestFixtures';
+import { operatorClient, settings, stored } from './testFixtures';
 
 const destination = { url: '/docs', state: null };
 
@@ -52,6 +53,56 @@ it('protects an unconfirmed clean write until explicit discard', async () => {
   expect(needsNavigationConfirmation(destination)).toBe(false);
   expect(warnsOnReload()).toBe(false);
 });
+
+it.each([
+  ['no other edits', false],
+  ['a saved policy', true],
+  ['another field edit', true],
+  ['an unconfirmed save', true],
+] as const)(
+  'protects changes after removing the default policy with %s: %s',
+  async (caseName, protectedAfterRemoval) => {
+    const user = userEvent.setup();
+    const client = operatorClient();
+    const model_budget =
+      caseName === 'a saved policy'
+        ? { enabled: false, owners: [], default_policy: testBudget.default_policy }
+        : { enabled: false, owners: [] };
+    client.admin.readSettings.mockResolvedValue({
+      ...stored,
+      model_budget_writes_available: true,
+      settings: { ...settings, model_budget },
+    });
+    client.admin.replaceSettings.mockRejectedValue(new Error('Disconnected'));
+    render(<PlatformSettings client={client} />);
+    await openSettingsEditors();
+    expect(needsNavigationConfirmation(destination)).toBe(false);
+    expect(warnsOnReload()).toBe(false);
+
+    if (caseName === 'an unconfirmed save') {
+      await user.click(screen.getByRole('button', { name: 'Save settings' }));
+      await screen.findByText(/Your draft is retained/);
+    }
+    if (caseName !== 'a saved policy') {
+      await user.click(screen.getByRole('button', { name: 'Configure default owner policy' }));
+      expect(needsNavigationConfirmation(destination)).toBe(true);
+      expect(warnsOnReload()).toBe(true);
+    }
+    if (caseName === 'another field edit') {
+      fireEvent.change(screen.getByLabelText('Agent log retention (days)', { selector: 'input' }), {
+        target: { value: '45' },
+      });
+    }
+
+    await user.click(screen.getByRole('button', { name: 'Remove default owner policy' }));
+    expect(screen.getByRole('button', { name: 'Configure default owner policy' })).toBeVisible();
+    expect(needsNavigationConfirmation(destination)).toBe(protectedAfterRemoval);
+    expect(warnsOnReload()).toBe(protectedAfterRemoval);
+    expect(client.admin.replaceSettings).toHaveBeenCalledTimes(
+      caseName === 'an unconfirmed save' ? 1 : 0,
+    );
+  },
+);
 
 it('keeps navigation protection while the same session is being verified', async () => {
   const user = userEvent.setup();
