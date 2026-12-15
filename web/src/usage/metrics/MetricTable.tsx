@@ -7,7 +7,10 @@ import { AllocationChart } from './AllocationChart';
 import { UsageInventoryRow } from './UsageInventoryRow';
 import { Table, type TableColumn } from '../../ui/Table';
 import { useUsageSandboxPage } from '../../data/usageMembers';
-import { useUsageSandboxPagination } from '../../data/usageSandboxPagination';
+import {
+  useUsageSandboxPagination,
+  type UsageInventoryScope,
+} from '../../data/usageSandboxPagination';
 import type { Metric, MetricsClient } from './model';
 import { sandboxCount } from './sandboxCount';
 import { MetricsNotice } from './MetricsNotice';
@@ -29,6 +32,7 @@ export function MetricTable({
   allocationMetric,
   onAllocationMetricChange,
   initialPage,
+  inventoryScope,
   onSort,
   onDetail,
   onFailure,
@@ -46,11 +50,12 @@ export function MetricTable({
   readonly allocationMetric: Metric;
   readonly onAllocationMetricChange: (metric: Metric) => void;
   readonly initialPage?: UsageMetricPage;
+  readonly inventoryScope?: UsageInventoryScope;
   readonly focusedMetric?: Metric;
   readonly onSort: (sort: UsageMetricSort) => void;
   readonly onDetail: (row: UsageMetricRow, trigger?: HTMLElement | null) => void;
   readonly onFailure: (failure: MetricsFailure) => void;
-  readonly actions?: (row: UsageMetricRow, identity?: string) => ReactNode;
+  readonly actions?: (row: UsageMetricRow, identity?: string, disabled?: boolean) => ReactNode;
 }) {
   const inventoryRef = useRef<HTMLElement>(null);
   const sortPickerId = useId();
@@ -99,6 +104,7 @@ export function MetricTable({
     reportId,
     { sort, order },
     reopened ? undefined : initialPage,
+    inventoryScope,
   );
   const query = useUsageSandboxPage(
     api,
@@ -107,7 +113,7 @@ export function MetricTable({
     active && !pagination.useInitialPage,
   );
   const records = pagination.resolvePage(query);
-  const page = records.data;
+  const page = records.displayPage;
   const loading = records.loading;
   useLayoutEffect(() => {
     const picker = restoredSortPicker.current;
@@ -121,7 +127,7 @@ export function MetricTable({
     if (!loading) restoredSortPicker.current = null;
   }, [headerClipped, loading]);
   const disambiguators = page ? sandboxRowDisambiguators(page.items) : undefined;
-  const rowStale = reportStale || records.revalidating;
+  const rowStale = reportStale || records.revalidating || records.retaining;
   useEffect(() => {
     if (records.error && invalidatesUsageReport(records.error)) onFailure(records.error);
   }, [records.error, onFailure]);
@@ -167,9 +173,9 @@ export function MetricTable({
         page={page}
         admin={admin}
         api={api}
-        reportId={reportId}
+        reportId={records.retaining && page ? page.report_id : reportId}
         reportCoverage={reportCoverage}
-        active={active}
+        active={active && !records.retaining}
         metric={allocationMetric}
         onMetricChange={onAllocationMetricChange}
         onFailure={onFailure}
@@ -202,8 +208,8 @@ export function MetricTable({
         label={measured ? 'Sandboxes and measured usage' : 'Sandboxes and allocated usage'}
         columns={columns}
         placement="usage-inventory-table"
-        loading={loading}
-        loadingLabel="Loading usage page"
+        loading={loading || records.revalidating}
+        loadingLabel={page ? 'Refreshing records' : 'Loading usage page'}
         empty={page ? 'No Sandboxes match this selection.' : undefined}
       >
         {page?.items.map((row) => {
@@ -217,6 +223,7 @@ export function MetricTable({
               admin={admin}
               measured={measured}
               reportStale={rowStale}
+              detailDisabled={records.retaining || records.revalidating}
               onDetail={onDetail}
               actions={actions}
             />
@@ -227,10 +234,22 @@ export function MetricTable({
         <span>
           {page ? `${sandboxCount(page.total_count)} · ` : ''}50 per page · page {records.page}
         </span>
-        <Button size="sm" variant="outline" disabled={!records.previous} onClick={records.previous}>
+        <Button
+          size="sm"
+          variant="outline"
+          aria-disabled={!records.previous || undefined}
+          tabIndex={records.previous ? undefined : -1}
+          onClick={records.previous}
+        >
           Previous usage page
         </Button>
-        <Button size="sm" variant="outline" disabled={!records.next} onClick={records.next}>
+        <Button
+          size="sm"
+          variant="outline"
+          aria-disabled={!records.next || undefined}
+          tabIndex={records.next ? undefined : -1}
+          onClick={records.next}
+        >
           Next usage page
         </Button>
       </div>
