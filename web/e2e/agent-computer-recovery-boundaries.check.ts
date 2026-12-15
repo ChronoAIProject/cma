@@ -18,11 +18,12 @@ test('LOCAL environment reads coalesce, honor Retry-After and stop while hidden 
     await fixture.foreground(page);
     expect(fixture.count('environment')).toBe(before + 1);
     release();
-    await expect(fixture.computer(page)).toContainText('Live screen is not supported');
+    await fixture.recovered(page);
+    await fixture.computer(page).getByRole('tab', { name: 'Files', exact: true }).click();
 
     fixture.faults.set('environment', 429);
     await fixture.advance(page, 30_000);
-    await expect(fixture.computer(page)).toContainText('We couldn’t check screen availability.');
+    await expect(fixture.computer(page)).toContainText('We couldn’t check file availability.');
     const limited = fixture.count('environment');
     fixture.faults.delete('environment');
     await fixture.foreground(page);

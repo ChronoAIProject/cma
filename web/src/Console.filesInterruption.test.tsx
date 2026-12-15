@@ -69,8 +69,8 @@ it('keeps one dismissible Console notice for a Reader download interrupted by re
       </AuthContextProvider>
     </ReadRuntimeProvider>,
   );
-  await actor.click(await screen.findByRole('button', { name: 'Show Agent computer' }));
-  await actor.click(await screen.findByRole('tab', { name: 'Files' }));
+  await actor.click(await screen.findByRole('button', { name: 'Show Agent files' }));
+  expect(await screen.findByRole('tab', { name: 'Files', selected: true })).toBeVisible();
   await actor.click(await screen.findByRole('button', { name: filename }));
   expect(await screen.findByRole('textbox', { name: `Contents of ${filename}` })).toHaveValue(
     'hello',

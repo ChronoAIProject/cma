@@ -19,12 +19,10 @@ export function ComputerToolsHelp() {
         About Computer tools
       </Button>
       <Modal open={open} title="About Computer tools" onClose={() => setOpen(false)}>
-        <h3>Screen</h3>
+        <h3>Desktop Sandbox</h3>
         <p>
-          A live screen is available only when the environment supports it and your account has
-          access. If Enable browser is offered, you can choose it to start the live screen.
-          Reconnect can recover a lost connection, but cannot enable a tool that this service does
-          not allow.
+          Live screen and browser controls require a Desktop Sandbox. Start or switch to a Desktop
+          Sandbox.
         </p>
         <h3>Files</h3>
         <p>

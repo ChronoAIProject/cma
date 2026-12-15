@@ -13,7 +13,7 @@ export const DeliverablePreviewContext = createContext<
   | {
       readonly selected?: DeliverableSelection;
       readonly open: (selection: DeliverableSelection) => void;
-      readonly invalidate: (access: AnswerDeliveryAccess) => void;
+      readonly invalidate: (access: AnswerDeliveryAccess, answerId: string) => void;
     }
   | undefined
 >(undefined);

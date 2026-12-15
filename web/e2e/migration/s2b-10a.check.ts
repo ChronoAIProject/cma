@@ -47,12 +47,15 @@ test('opens a file preview through the current directory query', async ({ page, 
       });
     });
     await page.goto('/agents/agt_contract');
-    const showComputer = page.getByRole('button', { name: 'Show Agent computer', exact: true });
-    const hideComputer = page.getByRole('button', { name: 'Hide Agent computer', exact: true });
+    const showComputer = page.getByRole('button', { name: 'Show Agent files', exact: true });
+    const hideComputer = page.getByRole('button', { name: 'Hide Agent files', exact: true });
     await expect(showComputer.or(hideComputer)).toBeVisible();
     if (await showComputer.isVisible()) await showComputer.click();
     const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
-    await computer.getByRole('tab', { name: 'Files', exact: true }).click();
+    await expect(computer.getByRole('tab', { name: 'Files', exact: true })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
     await expect(computer.getByLabel('Current directory')).toContainText('/home/example');
     await computer.getByRole('button', { name: file.name, exact: true }).click();
     await expect(computer.getByRole('textbox', { name: 'Contents of notes.txt' })).toHaveValue(
