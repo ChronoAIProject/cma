@@ -21,6 +21,14 @@ test('NATIVE Agent navigation reaches authorized public browser observations and
   expect(initial.browser.state).toBe('not_enabled');
   expect(initial.control.state).toBe('unsupported');
   const incarnation = initial.runtime_incarnation;
+  const prepared = await request.put(origins.owner + root + '/browser', {
+    data: { runtime_incarnation: incarnation, enabled: true },
+  });
+  expect(prepared.ok()).toBe(true);
+  const available = await request.get(origins.owner + root + '/environment');
+  expect(available.ok()).toBe(true);
+  expect((await available.json()).browser.state).toBe('available');
+
   const receipts: BrowserObservation[] = [];
   let reads = 0;
   let releases = 0;
@@ -32,6 +40,20 @@ test('NATIVE Agent navigation reaches authorized public browser observations and
     ...boundary.workspace,
     agents: boundary.workspace.agents.map((agent) => ({ ...agent, id: 'agt_shared_read' })),
   };
+  boundary.agent = { ...boundary.agent, desktop: true };
+  boundary.events = [
+    {
+      seq: 1,
+      appended_at: localTime,
+      kind: {
+        type: 'tool_call_started',
+        call_id: 'browser-command',
+        title: 'cma-browser navigate',
+        kind: 'execute',
+        status: 'completed',
+      },
+    },
+  ];
   await boundary.route(page, baseURL!);
   await page.route('**/auth/session', (route) =>
     route.fulfill({
@@ -73,6 +95,7 @@ test('NATIVE Agent navigation reaches authorized public browser observations and
     /\/api\/v1\/agents\/agt_shared_read\/(browser|environment)(\?|$)/,
     async (route) => {
       const outgoing = route.request();
+      expect(outgoing.method()).not.toBe('PUT');
       const url = new URL(outgoing.url());
       if (url.pathname.endsWith('/browser')) {
         if (outgoing.method() === 'GET') {
@@ -118,7 +141,7 @@ test('NATIVE Agent navigation reaches authorized public browser observations and
   const live = observation.getByRole('figure', { name: 'Live browser page' });
   if (await openComputer.isVisible()) await openComputer.click();
   await screenTab.click();
-  await page.getByRole('button', { name: 'Enable browser', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Enable browser', exact: true })).toHaveCount(0);
   await expect(live).toBeVisible({ timeout: 15000 });
   const image = observation.getByAltText('Agent browser page');
   let previous = await image.getAttribute('src');

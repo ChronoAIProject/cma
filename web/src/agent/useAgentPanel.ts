@@ -2,23 +2,34 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { focusable, isFocusAvailable, recoverFocus } from '../ui/plate';
 import type { AgentPanel } from './AgentSidePanel';
 
+export function normalizePanel(panel: AgentPanel, desktop: boolean): AgentPanel {
+  return panel === 'browser' && !desktop ? 'files' : panel;
+}
+
 export function useAgentPanel(
   viewerId: string,
   agentId: string | undefined,
   conversation?: RefObject<HTMLElement | null>,
+  desktop = false,
 ) {
   const scope = JSON.stringify([viewerId, agentId]);
   const [selection, setSelection] = useState<{
     scope: string;
+    desktop: boolean;
     panel: AgentPanel;
     expanded?: boolean;
     computerOpener?: WeakRef<HTMLButtonElement>;
   }>({
     scope,
+    desktop,
     panel: undefined,
   });
-  if (selection.scope !== scope) setSelection({ scope, panel: undefined });
-  const panel = selection.scope === scope ? selection.panel : undefined;
+  if (selection.scope !== scope) {
+    setSelection({ scope, desktop, panel: undefined });
+  } else if (selection.desktop !== desktop) {
+    setSelection({ ...selection, desktop, panel: normalizePanel(selection.panel, desktop) });
+  }
+  const panel = selection.scope === scope ? normalizePanel(selection.panel, desktop) : undefined;
   const returnComputerFocus = useRef<
     | {
         scope: string;
@@ -32,8 +43,8 @@ export function useAgentPanel(
       setSelection((current) =>
         current.scope === scope && (expected === undefined || current.panel === expected)
           ? {
-              scope,
-              panel,
+              ...current,
+              panel: normalizePanel(panel, current.desktop),
               expanded: panel !== undefined && current.expanded,
               computerOpener: panel !== undefined ? current.computerOpener : undefined,
             }
@@ -45,7 +56,9 @@ export function useAgentPanel(
     (view: 'activity' | 'files' | 'browser', opener?: HTMLButtonElement) => {
       const computerOpener = opener ? new WeakRef(opener) : undefined;
       setSelection((current) =>
-        current.scope === scope ? { ...current, panel: view, computerOpener } : current,
+        current.scope === scope && (view !== 'browser' || current.desktop)
+          ? { ...current, panel: view, computerOpener }
+          : current,
       );
     },
     [scope],
@@ -90,13 +103,17 @@ export function useAgentPanel(
     if (computerExpanded) setComputerExpanded(false);
     else closePanel();
   };
+  const setScreenOpen = useCallback(
+    (open: boolean, opener: HTMLButtonElement) =>
+      open ? openComputerView('browser', opener) : setPanel(undefined, 'browser'),
+    [openComputerView, setPanel],
+  );
   return {
     panel,
     setPanel,
     openOperations,
     openFiles: (opener: HTMLButtonElement) => openComputerView('files', opener),
-    setScreenOpen: (open: boolean, opener: HTMLButtonElement) =>
-      open ? openComputerView('browser', opener) : setPanel(undefined),
+    setScreenOpen: desktop ? setScreenOpen : undefined,
     computerExpanded,
     setComputerExpanded,
     closePanel,
