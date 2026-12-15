@@ -1,4 +1,5 @@
 use super::*;
+use crate::runtime_request_audit::tests::LogCapture;
 use crate::store::agent_log_telemetry::{snapshot, snapshot_all, ScanCaller};
 use mongodb::event::{command::CommandEvent, EventHandler};
 use mongodb::options::ClientOptions;
@@ -57,6 +58,21 @@ async fn working(
     AdmittedAgentCommand,
     Arc<crate::commands::ResourceCommandExecution>,
 ) {
+    dispatched_fixture(client, name, count, bounded, false).await
+}
+
+async fn dispatched_fixture(
+    client: &Client,
+    name: &str,
+    count: u64,
+    bounded: bool,
+    metered: bool,
+) -> (
+    Arc<MongoSandboxStore>,
+    Agent,
+    AdmittedAgentCommand,
+    Arc<crate::commands::ResourceCommandExecution>,
+) {
     let (store, agent, parent, execution, _, _) = composed_with_history(
         client,
         name,
@@ -68,6 +84,12 @@ async fn working(
         Some((count - 6, bounded)),
     )
     .await;
+    let agent = if metered {
+        budget_tests::configure_metered(&store, &agent.owner).await;
+        store.get_agent(&agent.id).await.unwrap().unwrap()
+    } else {
+        agent
+    };
     let command = record(
         store
             .reserve_command(live_request(&agent, &parent, "reconcile-pacing"))
@@ -274,6 +296,43 @@ async fn unchanged_ten_thousand_row_log_has_one_scan_with_pacing() {
     let after = measure(10_000, true).await;
     assert!(after.0 * 5 <= before.0);
     assert!(after.1 * 5 <= before.1);
+}
+
+const RECHECK_DELAY: Duration = Duration::from_secs(7);
+
+async fn assert_scheduled(
+    worker: Arc<AgentCommandWorker>,
+    expected: Option<(&AgentCommandId, Duration)>,
+    log: &LogCapture,
+) {
+    let _subscriber = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(log.clone())
+            .finish(),
+    );
+    let mut scheduler = crate::commands::CommandScheduler::new(worker)
+        .with_reconcile_pacing(true)
+        .driven();
+    let mut completions = Vec::new();
+    scheduler
+        .poll_ready(|item, delay| {
+            assert!(item.dispatched);
+            completions.push((item.id.clone(), delay));
+        })
+        .await;
+    assert_eq!(
+        completions,
+        expected.map(|(id, delay)| (id.clone(), delay)).as_slice()
+    );
+}
+
+fn reconcile_worker(
+    store: Arc<MongoSandboxStore>,
+    execution: Arc<crate::commands::ResourceCommandExecution>,
+    holder: &str,
+) -> Arc<AgentCommandWorker> {
+    AgentCommandWorker::with_recheck_delay(store, execution, holder.into(), RECHECK_DELAY).unwrap()
 }
 
 #[path = "reconcile_pacing_fallback_tests.rs"]
