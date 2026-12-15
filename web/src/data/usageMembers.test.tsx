@@ -10,6 +10,7 @@ import {
   useUsageFilterOptions,
   useUsageSandboxPage,
 } from './usageMembers';
+import { useUsageSandboxPagination } from './usageSandboxPagination';
 import { QueryIdentity } from './queryIdentity';
 
 it.each(['cursor', 'report scope', 'Sandbox'] as const)(
@@ -173,3 +174,41 @@ it.each(['source', 'authorization'] as const)(
     expect(hook.result.current.loading).toBe(true);
   },
 );
+
+it('drops the authorized page at expiry while its replacement is pending', async () => {
+  vi.useFakeTimers();
+  try {
+    const api = metricsClient();
+    api.sandboxes
+      .mockResolvedValueOnce({
+        report_id: 'report-one',
+        as_of: asOf,
+        items: [metricRow],
+        next: null,
+        total_count: 1,
+      })
+      .mockImplementationOnce(() => new Promise(() => {}));
+    const expiresAt = Date.now() + 5000;
+    const options = { sort: 'name', order: 'asc' } as const;
+    const view = renderHook(
+      ({ reportId, expiresAt }) => {
+        const paging = useUsageSandboxPagination(api, reportId, options, undefined, {
+          key: 'selection',
+          expiresAt,
+        });
+        return paging.resolvePage(useUsageSandboxPage(api, reportId, options, true));
+      },
+      { initialProps: { reportId: 'report-one', expiresAt } },
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(10));
+    expect(view.result.current.data?.items).toEqual([metricRow]);
+
+    view.rerender({ reportId: 'replacement', expiresAt: expiresAt + 60_000 });
+    expect(view.result.current.data).toBeUndefined();
+    expect(view.result.current.displayPage?.items).toEqual([metricRow]);
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(view.result.current.displayPage).toBeUndefined();
+  } finally {
+    vi.useRealTimers();
+  }
+});
