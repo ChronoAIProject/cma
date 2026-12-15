@@ -6,7 +6,11 @@ import type { ResourceViewsClient } from './client';
 import type { AppRoute } from '../routing/routes';
 import { Button } from '../ui/Button';
 import { useSandboxList } from '../data/resourceLists';
-import { IconChevronDownOutline14, IconChevronRightOutline14 } from '../ui/icons';
+import {
+  IconChevronDownOutline14,
+  IconChevronRightOutline14,
+  IconRefreshOutline16,
+} from '../ui/icons';
 import { scopeValue } from './scope';
 import { accessibleSandboxObservation, SandboxBranch, type TreeExpansion } from './HierarchyTree';
 import { Tree } from '../ui/Tree';
@@ -74,9 +78,17 @@ function SandboxTreePage({
   );
   return (
     <div className="scoped-navigation__tree resource-tree" {...focus}>
-      <Button size="sm" onClick={current.reload}>
-        {shared === true ? 'Refresh shared Sandboxes' : 'Refresh organization'}
-      </Button>
+      <div className="scoped-navigation__header">
+        <Button
+          variant="outline"
+          size="sm"
+          icon={<IconRefreshOutline16 />}
+          aria-label={shared === true ? 'Refresh shared Sandboxes' : 'Refresh organization'}
+          onClick={current.reload}
+        >
+          Refresh
+        </Button>
+      </div>
       {current.state.status === 'loading' ? (
         <AsyncStatus as="p" live="polite">
           {shared === true ? 'Loading shared Sandboxes' : 'Loading organization Sandboxes'}
@@ -123,14 +135,18 @@ function SandboxTreePage({
           )}
           <div className="scoped-navigation__pages">
             <Button
+              variant="outline"
               size="sm"
+              aria-label="Previous Sandboxes"
               disabled={cursors.length === 1}
               onClick={() => setCursors((values) => values.slice(0, -1))}
             >
-              Previous Sandboxes
+              Previous
             </Button>
             <Button
+              variant="outline"
               size="sm"
+              aria-label="Next Sandboxes"
               disabled={current.state.value.next === undefined}
               onClick={() => {
                 if (current.state.status === 'ready') {
@@ -139,7 +155,7 @@ function SandboxTreePage({
                 }
               }}
             >
-              Next Sandboxes
+              Next
             </Button>
           </div>
         </>

@@ -65,6 +65,9 @@
   padding-top: 24px;
   border-top: 1px solid var(--dsw-alias-border-l2);
 }
+.sandbox-page__band > .alert {
+  margin-bottom: 12px;
+}
 .sandbox-page dl {
   display: grid;
   gap: 12px;
@@ -250,4 +253,18 @@
 }
 .sandbox-overview__summary .sandbox-page__toolbar {
   margin: 0;
+}
+.sandbox-page__pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+.sandbox-page__disclosure-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 12px;
 }

@@ -70,8 +70,9 @@ export function SandboxActivityHistory({
               history
             />
           ) : null}
-          <div className="sandbox-page__toolbar">
+          <div className="sandbox-page__pagination">
             <Button
+              variant="outline"
               size="sm"
               aria-disabled={cursors.length === 1 || undefined}
               onClick={() => {
@@ -81,6 +82,7 @@ export function SandboxActivityHistory({
               Earlier page
             </Button>
             <Button
+              variant="outline"
               size="sm"
               aria-disabled={next === undefined || undefined}
               onClick={() => {
@@ -90,7 +92,7 @@ export function SandboxActivityHistory({
               Later page
             </Button>
             {state.status === 'error' && !denied ? (
-              <Button size="sm" onClick={reload}>
+              <Button variant="outline" size="sm" onClick={reload}>
                 Retry history
               </Button>
             ) : null}

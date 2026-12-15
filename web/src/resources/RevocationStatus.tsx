@@ -4,6 +4,7 @@ import type { ResourceViewsClient } from './client';
 import type { RevocationIntent } from './revocationIntent';
 import type { RetainedShareChange } from './retainedShareChange';
 import { usePendingRevocationQuery } from '../data/revocations';
+import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 
 export function RevocationStatus({
@@ -64,10 +65,20 @@ export function RevocationStatus({
         <p>Previously submitted external requests may still complete.</p>
       ) : null}
       {error ? (
-        <p role="alert">
-          {error}{' '}
-          <Button onClick={() => void retry({ cancelRefetch: false })}>Check revocation</Button>
-        </p>
+        <Alert
+          tone="error"
+          actions={
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void retry({ cancelRefetch: false })}
+            >
+              Check revocation
+            </Button>
+          }
+        >
+          {error}
+        </Alert>
       ) : null}
     </div>
   );
