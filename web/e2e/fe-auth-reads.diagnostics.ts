@@ -27,6 +27,7 @@ const knownRoutes = new Set([
   liveStream,
   `${agentV2Path}/events/snapshot`,
   `${agentV2Path}/queued-inputs`,
+  '/api/v1/account/sandbox-standing',
   '/api/v1/sandboxes',
   '/api/v1/sandboxes/:sandbox',
   '/api/v1/organizations',
