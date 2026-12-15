@@ -43,6 +43,9 @@ test('Public Trigger preview retry', async ({ page, baseURL, capture }) => {
   await page.keyboard.press('Tab');
   const retry = page.getByRole('button', { name: 'Try again', exact: true });
   await expect(retry).toBeFocused();
+  if (page.viewportSize()?.width === 390) {
+    await expect(retry).toHaveCSS('height', '44px');
+  }
   await capture('public-trigger-preview-error');
   await retry.press('Enter');
   await expect(page.getByRole('heading', { name: preview.title, exact: true })).toBeVisible();
