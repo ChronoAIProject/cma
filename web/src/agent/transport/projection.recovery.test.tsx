@@ -93,6 +93,19 @@ it('clears a failed turn refresh and never appends another on later idle gaps', 
   expect(view.queryByText('Thinking')).not.toBeInTheDocument();
 });
 
+it('waits for a live update when only an earlier turn retained partial output', () => {
+  const earlier = event(partial(start()), 2, terminal('turn_cancelled'));
+  expect(earlier.messages).toEqual([
+    expect.objectContaining({ runId: '1', liveOnly: true, content: 'Visible partial reply' }),
+  ]);
+
+  const later = event(earlier, 3, { type: 'turn_started', turn_sequence: 3 });
+  const interrupted = gap(later, 3);
+  expect(interrupted.recovery.filter((notice) => notice.clearsOn !== undefined)).toEqual([
+    expect.objectContaining({ runId: '3', clearsOn: 'live-update' }),
+  ]);
+});
+
 it.each(terminals)('retains partial output and finite diagnostics after %s', (type) => {
   let state = gap(gap(partial(start()), 1), 1, 'reconnected');
   state = event(state, 2, { type: 'history_gap', frames: 1 });

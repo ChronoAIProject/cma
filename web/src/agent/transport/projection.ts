@@ -166,7 +166,9 @@ function gap(
           : 'Incomplete conversation history',
         detail,
         clearsOn: live
-          ? state.messages.some((message) => message.liveOnly) ||
+          ? state.messages.some(
+              (message) => message.liveOnly && message.runId === state.activeRunId,
+            ) ||
             state.recovery.some(
               (notice) => notice.clearsOn === 'recorded-turn' && notice.runId === state.activeRunId,
             )
