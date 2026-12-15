@@ -3,6 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import { ReplicaFixture } from './replica-recovery.fixture';
 import { binding } from './agent-v2.fixture';
 import { LocalStartup } from './agent-startup-fixtures';
+import { emulateHidden } from './fe-auth-reads.fixture';
 
 const enabled = process.env.CMA_RECOVERY_ENABLED === 'true';
 for (const resource of ['sandbox', 'workspace'] as const) {
@@ -49,8 +50,9 @@ for (const resource of ['sandbox', 'workspace'] as const) {
     });
     await page.goto(routePath);
     await expect(page.locator('main h1')).toHaveText(fixture[resource].name);
+    await emulateHidden(page, true);
     unavailable = true;
-    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await emulateHidden(page, false);
     await expect.poll(() => refusals, { timeout: 10_000 }).toBeGreaterThan(0);
     expect(fixture.writes).toEqual([]);
     const recheck = page.getByRole('button', {
