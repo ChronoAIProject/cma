@@ -252,6 +252,7 @@ export class AgentV2Session {
     onAccepted: (receipt: V2ResponseReceipt) => void,
     signal?: AbortSignal,
     retryAborted = false,
+    canRetryAborted?: () => boolean,
   ) {
     return this.withRecovery(signal, async (recovery) => {
       await recovery.retry(() => this.checkIdentity(this.inputUser, recovery.signal));
@@ -267,6 +268,7 @@ export class AgentV2Session {
           signal: recovery.signal,
           recovery,
           authorize: () => this.checkIdentity(this.inputUser, recovery.signal),
+          canRetryAborted,
         },
         retryAborted,
       );

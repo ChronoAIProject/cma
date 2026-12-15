@@ -80,7 +80,7 @@ export function createPausedSendObservation<Scope extends object>(scope: Scope) 
 
 export function pausedSendRefused(error: unknown) {
   return (
-    isV2InputRefusal(error, false) ||
+    isV2InputRefusal(error, 'send') ||
     (error instanceof ApiError && [401, 403, 404, 410, 422].includes(error.status))
   );
 }

@@ -10,6 +10,8 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { SandboxFundingNotice } from '../usage/SandboxFundingNotice';
+import { SandboxFundingContext } from '../data/sandboxStanding';
 import type { CmaWebClient } from '../api/client';
 import { detailReadSource } from '../api/detailReads';
 import { sandboxLifecycleRead } from '../data/resourceAccess';
@@ -44,7 +46,6 @@ import { ConnectionWizard } from '../connections/ConnectionWizard';
 import { SharingDialog, useSharingAllowed } from '../resources/SharingDialog';
 import type { ResourceViewsClient } from '../resources/client';
 import { useOwnerViews } from '../resources/retainedOwnerViews';
-
 type State =
   | { status: 'loading' }
   | { status: 'error' }
@@ -75,6 +76,7 @@ export function SandboxPage({
   readonly accessUncertain?: boolean;
   readonly accessRetry?: ReactNode;
 }) {
+  const funding = useContext(SandboxFundingContext);
   const busy = submitting || lifecycleBusy;
   const runtimeAccess = useContext(SandboxRuntimeAccess);
   const views = useOwnerViews();
@@ -124,6 +126,7 @@ export function SandboxPage({
           ? previous.state
           : { status: 'loading' };
   const pollError = previous?.pollError ?? false;
+  const owner = state.status === 'ready' ? state.sandbox.owner : undefined;
   const revalidating = stored?.request !== request || accessUncertain;
   const observedRevision = runtimeAccess?.revision;
   const awaitingRevision =
@@ -140,6 +143,7 @@ export function SandboxPage({
       state.sandbox.owner !== viewerId);
   const canResume =
     !stale &&
+    !(owner === viewerId && funding?.blocked) &&
     permissions.pauseSandbox &&
     state.status === 'ready' &&
     state.sandbox.status === 'paused' &&
@@ -281,11 +285,14 @@ export function SandboxPage({
       </section>
     );
   const { sandbox } = state;
-  const needsConnections =
-    viewerId !== undefined && sandbox.owner === viewerId && connectedFor !== pollScope;
+  const ownsSandbox = viewerId !== undefined && sandbox.owner === viewerId;
+  const ownerFunding = ownsSandbox ? funding : undefined;
+  const needsConnections = ownsSandbox && connectedFor !== pollScope;
   const lifecycleAction = sandboxLifecycleAction(sandbox, pollError);
   const lifecycleAllowed =
-    lifecycleAction.kind === 'revive_sandbox' ? canResume : lifecycleAction.allowed;
+    lifecycleAction.kind === 'revive_sandbox'
+      ? canResume && !ownerFunding?.blocked
+      : lifecycleAction.allowed;
   // An explicit attempt keeps the connection UI while the Paused page observes its outcome.
   const resumeOwnsConnections =
     canResume || (resumeCheck?.request === request && (sandbox.status === 'paused' || busy));
@@ -294,7 +301,7 @@ export function SandboxPage({
   const actionContext = { busy: submitting, lifecycleBusy, stale, needsConnections };
   const childReason = sandboxCreateReason(sandbox, actionContext);
   const runtime =
-    sandbox.runtimeUpdate !== undefined && viewerId !== undefined && sandbox.owner === viewerId ? (
+    sandbox.runtimeUpdate !== undefined && ownsSandbox ? (
       <div ref={runtimePanel} tabIndex={-1}>
         <SandboxRuntimeUpdate
           client={client}
@@ -420,6 +427,7 @@ export function SandboxPage({
           onCancel={() => onNavigate({ kind: 'home' })}
         />
       ) : null}
+      <SandboxFundingNotice funding={ownerFunding} paused={!stale && sandbox.status === 'paused'} />
       <SandboxAlerts
         sandbox={sandbox}
         pollError={pollError}
@@ -427,7 +435,7 @@ export function SandboxPage({
         heading={heading}
         onViewProgress={viewProgress}
       />
-      {viewerId !== undefined && sandbox.owner === viewerId && client.inspectSandboxRecovery ? (
+      {ownsSandbox && client.inspectSandboxRecovery && (
         <SandboxRetainedRecovery
           key={`${sandbox.id}:${viewerId}`}
           client={client}
@@ -440,12 +448,12 @@ export function SandboxPage({
           disabled={busy || needsConnections}
           onAccepted={() => setRetry((value) => value + 1)}
         />
-      ) : null}
+      )}
       <SandboxSections
         key={`${sandbox.id}:${sandbox.owner ?? ''}:${JSON.stringify(sandbox.profile)}`}
         client={client}
         sandbox={sandbox}
-        owner={viewerId !== undefined && sandbox.owner === viewerId ? viewerId : undefined}
+        owner={ownsSandbox ? viewerId : undefined}
         observedAt={state.observedAt}
         permissions={permissions}
         busy={busy || stale}
@@ -460,7 +468,7 @@ export function SandboxPage({
         onAction={onAction}
         onNavigate={onNavigate}
         onAlwaysOnChange={
-          viewerId !== undefined && sandbox.owner === viewerId
+          ownsSandbox
             ? async (alwaysOn) => {
                 if (state.status !== 'ready') return;
                 const updated = await client.setSandboxAlwaysOn(

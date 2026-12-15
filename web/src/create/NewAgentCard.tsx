@@ -12,7 +12,7 @@ import { ProfilePicker } from './ProfilePicker';
 import { WherePicker, type LocationChoice } from './WherePicker';
 import { useCreationCommand } from './transaction';
 import { useConnectionGate } from '../connections/useConnectionGate';
-import '../profiles/Profiles.css';
+import '../profiles/ProfileControls.css';
 import './Create.css';
 
 export function NewAgentCard({

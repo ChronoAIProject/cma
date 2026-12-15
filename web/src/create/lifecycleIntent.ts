@@ -1,7 +1,10 @@
+import { fundingActionMessage, type FundingActionMessage } from '../data/fundingActionMessage';
+import { useFundingDispatchGuard } from '../data/useFundingDispatchGuard';
 import { useRetryCooldown } from '../ui/useRetryCooldown';
 import { refreshSandboxCapacity } from '../sandbox/useSandboxCapacity';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ProtocolError } from '@cma/client';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ProtocolError, SandboxFundingError } from '@cma/client';
+import { SandboxFundingContext } from '../data/sandboxStanding';
 import { readGate, retryLifecycleRead } from '../api/readRetry';
 import { BusinessReadError } from '../api/rest/businessReadProblem';
 import { AgentLifecycleCreateError } from '../api/client';
@@ -32,6 +35,8 @@ export function useLifecycleIntent(
   enabled = true,
   authorizedReadStartedAt?: number,
 ) {
+  const funding = useContext(SandboxFundingContext);
+  const canSpend = useFundingDispatchGuard();
   const boundAgentId = binding?.agentId;
   const storageScope = { owner, workspaceId, sandboxId };
   const scope = JSON.stringify([owner ?? null, workspaceId ?? null, sandboxId ?? null, binding]);
@@ -42,7 +47,7 @@ export function useLifecycleIntent(
   const submitVersion = useRef(0);
   const observedWait = useRef<AgentLifecycleOperationView | undefined>(undefined);
   const [pending, setPending] = useState(false);
-  const [failure, setFailure] = useState<LifecycleFailure>();
+  const [failure, setFailure] = useState<LifecycleFailure | FundingActionMessage>();
   const retryAt = failure?.kind === 'limit' ? failure.retryAt : undefined;
   const coolingDown = useRetryCooldown(retryAt);
   const [operation, setOperation] = useState<AgentLifecycleOperationView>();
@@ -244,6 +249,7 @@ export function useLifecycleIntent(
       saved.error
     )
       return;
+    if ((body || current.current?.admission === 'unadmitted') && !canSpend()) return;
     // A delayed connection action may only continue the request it was opened for.
     if (body ? current.current : saved.intent?.key !== current.current?.key) return;
     const intent =
@@ -251,7 +257,10 @@ export function useLifecycleIntent(
       (body
         ? { key: crypto.randomUUID(), body, ...(draftRevision ? { draftRevision } : {}) }
         : undefined);
-    if (!intent || !retain(current.current, intent)) return;
+    if (!intent) return;
+    const attempted: Intent =
+      intent.admission === undefined ? intent : { ...intent, admission: undefined };
+    if (!retain(current.current, attempted)) return;
     const abort = new AbortController();
     active.current = abort;
     submitVersion.current += 1;
@@ -259,21 +268,32 @@ export function useLifecycleIntent(
     setPending(true);
     setFailure(undefined);
     try {
-      const result = await client.createAgentLifecycle(intent.body, {
-        idempotencyKey: intent.key,
+      const result = await client.createAgentLifecycle(attempted.body, {
+        idempotencyKey: attempted.key,
         signal: abort.signal,
       });
       if (!abort.signal.aborted) {
         if (intent.receipt && result.id !== intent.receipt.id)
           throw new Error('Agent setup identity changed. Your original request has been saved.');
         setOperation(undefined);
-        retain(intent, { ...intent, receipt: result });
+        retain(attempted, { ...attempted, receipt: result });
       }
     } catch (error: unknown) {
       if (abort.signal.aborted) return;
-      if (error instanceof AgentLifecycleCreateError && error.connection)
-        setConnection(error.connection);
-      else {
+      if (error instanceof SandboxFundingError) {
+        funding?.reportRefusal(error);
+        setFailure({
+          kind: 'sandbox-funding-refusal',
+          status: error.status,
+          action: 'start',
+          scope: funding?.scope,
+        });
+        if (body && !intent.receipt) retain(attempted);
+        else if (intent.admission === 'unadmitted') retain(attempted, intent);
+      } else if (error instanceof AgentLifecycleCreateError && error.connection) {
+        if (attempted.receipt || retain(attempted, { ...attempted, admission: 'unadmitted' }))
+          setConnection(error.connection);
+      } else {
         setFailure(lifecycleFailure(error, 'submit', intent.body.initial_message !== undefined));
         if (
           error instanceof AgentLifecycleCreateError &&
@@ -281,7 +301,7 @@ export function useLifecycleIntent(
             (error.status === 429 && error.failure !== undefined)) &&
           !intent.receipt
         )
-          retain(intent);
+          retain(attempted);
         if (
           owner &&
           error instanceof AgentLifecycleCreateError &&
@@ -307,11 +327,22 @@ export function useLifecycleIntent(
     operation.connection?.target.type === 'sandbox_profile'
       ? saved.intent
       : undefined;
+  const visibleFailure: LifecycleFailure | undefined =
+    failure?.kind === 'sandbox-funding-refusal'
+      ? {
+          kind: 'message',
+          message:
+            fundingActionMessage(failure, funding?.enabled ? funding.scope : undefined) ??
+            'The task could not be started. Your draft is saved.',
+        }
+      : failure;
   return {
     intent: saved.intent,
     pending,
     failure:
-      saved.error === undefined ? failure : { kind: 'message' as const, message: saved.error },
+      saved.error === undefined
+        ? visibleFailure
+        : { kind: 'message' as const, message: saved.error },
     operation,
     connection,
     setConnection: (value: AgentLifecycleOperationView['connection']) => {

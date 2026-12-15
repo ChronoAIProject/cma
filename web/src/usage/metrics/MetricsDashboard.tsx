@@ -250,10 +250,9 @@ function MetricsDashboardContent({
         (focusLostToDocument() || document.activeElement === refreshButton)
       ) {
         focusTarget(retryButton, { preventScroll: true });
-      } else if (refreshButton && !refreshButton.disabled && focusLostToDocument()) {
-        focusTarget(refreshButton, { preventScroll: true });
+        return;
       }
-      return;
+      if (!refreshButton || refreshButton.disabled) return;
     }
     if (focusLostToDocument()) {
       focusTarget(refreshButtonRef.current, { preventScroll: true });

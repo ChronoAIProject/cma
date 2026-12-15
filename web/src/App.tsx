@@ -1,3 +1,5 @@
+import type { SandboxStanding } from '@cma/client';
+import { PersonalSandboxHandoff } from './shell/personalSandboxHandoff';
 import { focusTarget } from './ui/focus';
 import { Console } from './Console';
 import { Operations } from './ConsolePages';
@@ -42,6 +44,7 @@ const PublicJourney = lazyRoute(() =>
 import type { AppRouter, AppRoute } from './routing/routes';
 import { ServiceBody } from './services/ServiceBody';
 import { GatewayPortalRoute } from './services/GatewayPortalRoute';
+import { SandboxFundingContext, useSandboxStanding } from './data/sandboxStanding';
 import { useReportOwner } from './usage/metrics/reportOwner';
 import { AccountDeletionPage } from './profile/AccountDeletionPage';
 import { QueryIdentityProvider } from './data/QueryIdentityProvider';
@@ -97,7 +100,52 @@ function AppContent({
   );
   const { navigate } = browserRouter;
   const client = useCmaClient();
-  const usageOpen = browserRouter.route.kind === 'usage';
+  const route = browserRouter.route.kind;
+  const usageOpen = route === 'usage';
+  const funding = useSandboxStanding(
+    client.usageViews?.sandboxStanding,
+    identity.status === 'authenticated' &&
+      (usageOpen ||
+        route === 'agent' ||
+        route === 'sandbox' ||
+        route === 'workspace' ||
+        route === 'agent_manager' ||
+        (browserRouter.route.kind === 'inventory' &&
+          !browserRouter.route.shared &&
+          !browserRouter.route.organization)),
+  );
+  const pendingSandboxList = useRef<{
+    readonly owner: string;
+    readonly epoch: number;
+    readonly standing: SandboxStanding;
+  }>(undefined);
+  const openPersonalSandboxes = (standing: SandboxStanding) => {
+    if (
+      identity.status !== 'authenticated' ||
+      identity.user.visitor ||
+      !funding.canFollowReturn(standing)
+    )
+      return;
+    const request = { owner: identity.user.id, epoch: authEpoch, standing };
+    navigate(AUTHENTICATED_HOME_ROUTE, {
+      onCommit: () => {
+        pendingSandboxList.current = request;
+      },
+    });
+  };
+  const takePersonalSandboxHandoff = (viewerId: string, epoch: number) => {
+    if (route !== 'agent_manager') return false;
+    const pending = pendingSandboxList.current;
+    pendingSandboxList.current = undefined;
+    return (
+      pending?.owner === viewerId &&
+      pending.epoch === epoch &&
+      funding.canFollowReturn(pending.standing)
+    );
+  };
+  const consumeBillingReturn = useCallback(() => {
+    navigate({ kind: 'usage' }, { replace: true });
+  }, [navigate]);
   const [visitedUsage, setVisitedUsage] = useState(usageOpen);
   if (usageOpen && !visitedUsage) setVisitedUsage(true);
   const usageDialog =
@@ -109,6 +157,9 @@ function AppContent({
           principal={usageOwner}
           open={usageOpen}
           appearanceNotice={browserRouter.usageAppearanceNotice}
+          billingReturn={browserRouter.billingReturn}
+          consumeBillingReturn={consumeBillingReturn}
+          openPersonalSandboxes={openPersonalSandboxes}
           onClose={() => browserRouter.closeUsage?.()}
         />
       </RouteBoundary>
@@ -289,7 +340,13 @@ function AppContent({
       ) : null}
     </div>
   );
-  return <ConsentDocuments value={consentDocuments}>{shell}</ConsentDocuments>;
+  return (
+    <SandboxFundingContext value={funding}>
+      <PersonalSandboxHandoff value={takePersonalSandboxHandoff}>
+        <ConsentDocuments value={consentDocuments}>{shell}</ConsentDocuments>
+      </PersonalSandboxHandoff>
+    </SandboxFundingContext>
+  );
 }
 function HomeLanding() {
   const { state, signIn } = useAuth();

@@ -1,5 +1,6 @@
 import {
   ApiError,
+  SandboxFundingError,
   ProtocolError,
   RequestAborted,
   type Cma,
@@ -21,6 +22,7 @@ interface SubmissionOptions {
   readonly answerContext?: AnswerContext;
   readonly signal?: AbortSignal;
   readonly authorize?: () => Promise<void>;
+  readonly canRetryAborted?: () => boolean;
   readonly recovery?: RequestRecovery;
   readonly onAccepted: (receipt: V2ResponseReceipt) => void;
   readonly onRetained?: (key: string) => void;
@@ -128,6 +130,7 @@ async function reconcileInput(
 
   await options.authorize?.();
   options.signal?.throwIfAborted();
+  if (canRetry && options.canRetryAborted?.() === false) return false;
   if (canRetry && journal.inputRefusal.consumeAborted(input)) {
     const result = await submit(sdk, journal, input, options);
     return result === 'refused' ? result : journal.read()?.state === 'accepted';
@@ -261,7 +264,8 @@ async function submit(
         (['invalid_response_input', 'invalid_answer_context'].includes(error.code ?? '') ||
           (input.answerContext !== undefined && error.code === 'responses_field_unsupported'))) ||
         (error.status === 409 && error.code === 'agent_command_not_admissible') ||
-        isModelBudgetRefusal(error))
+        isModelBudgetRefusal(error) ||
+        error instanceof SandboxFundingError)
     )
       journal.refused(input.key);
     throw error;

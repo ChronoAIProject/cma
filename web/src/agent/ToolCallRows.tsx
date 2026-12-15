@@ -22,13 +22,9 @@ export function RunningCommandRows({
   readonly tools: readonly ToolCall[];
   readonly activeRunId?: string;
 }) {
-  return tools.map(
-    (tool) =>
-      tool.kind === 'execute' &&
-      toolOutcome(tool, activeRunId) === 'running' && (
-        <ToolCallLine key={tool.id} tool={tool} activeRunId={activeRunId} />
-      ),
-  );
+  return tools
+    .filter((tool) => tool.kind === 'execute' && toolOutcome(tool, activeRunId) === 'running')
+    .map((tool) => <ToolCallLine key={tool.id} tool={tool} activeRunId={activeRunId} />);
 }
 
 export function ToolCallLine({

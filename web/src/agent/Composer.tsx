@@ -1,15 +1,11 @@
 import { focusTarget } from '../ui/focus';
 import { Presence } from '../ui/Presence';
 import { useConversationFocus } from './environment/useConversationFocus';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import type { AgentStatus } from '../api/types';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ConnectionReport } from '../connections/client';
 import { Button } from '../ui/Button';
 import { IconSendOutline16 } from '../ui/icons';
-import type { SandboxInputAvailability } from './sandboxInput';
-import type { TriggerQuickMessage } from '@cma/client';
 import { QuickMessages } from './QuickMessages';
-import type { AgentDraft } from './draft';
 import { ComposerDraftNotice } from './ComposerDraftNotice';
 import {
   canMessage,
@@ -17,69 +13,20 @@ import {
   FirstTextSendNotice,
   ComposerStatusNotice,
 } from './composerPresentation';
-import type { FirstTextSend } from './useFirstTextSend';
-import {
-  attachmentMessage,
-  transferredFiles,
-  type DraftAttachment,
-  type UploadAttachment,
-} from './attachments';
-import type { MessageMediaAccess } from './mediaSources';
+import { attachmentMessage, transferredFiles, type DraftAttachment } from './attachments';
 import { useComposerAttachments } from './useComposerAttachments';
 import { ComposerAttachmentPicker, ComposerAttachments } from './ComposerAttachments';
 import { useComposerCommands } from './ComposerCommands';
-import { commandRefusal, type SessionCommand } from './slashCommands';
-import { SteeringModePicker, type SteeringMode } from './SteeringMode';
+import { commandRefusal } from './slashCommands';
+import { SteeringModePicker } from './SteeringMode';
 import './Composer.css';
 import timeline from './TurnLayout.module.css';
-import type { ResponseControlAvailability } from './controlReadiness';
-import { ResponseStop, useResponseStop, type ResponseStopState } from './ResponseStop';
-import {
-  ComposerSuggestionEditor,
-  type ComposerSuggestionEditorHandle,
-} from './ComposerSuggestionEditor';
-interface ComposerProps {
-  readonly editorRef?: React.RefObject<ComposerSuggestionEditorHandle | null>;
-  readonly suggestionScope?: string;
-  readonly draft?: AgentDraft;
-  readonly availableCommands?: readonly SessionCommand[];
-  readonly settings?: (statusSlot: HTMLDivElement | null) => ReactNode;
-  /** Shared conversations retain the draft here until their direct input can run. */
-  readonly beforeSend?: (() => Promise<boolean>) | null;
-  readonly steeringMode?: SteeringMode | 'send';
-  readonly onSteeringModeChange?: (mode: SteeringMode) => void;
-  readonly status: AgentStatus;
-  readonly onRestart?: () => Promise<void>;
-  readonly pausedNotice?: string;
-  readonly running: boolean;
-  readonly queueWhileRunning?: boolean;
-  readonly queueWhileStarting?: boolean;
-  readonly starting?: boolean;
-  readonly controlsUnavailable?: boolean;
-  readonly responseControls?: ResponseControlAvailability;
-  readonly responseStopState?: ResponseStopState;
-  readonly requestPending?: boolean;
-  readonly inputCoolingDown?: boolean;
-  readonly acceptedMessage?: string;
-  readonly acceptedSteeringMessage?: string;
-  readonly acceptedInterruptionMessage?: string;
-  readonly inputAvailability: SandboxInputAvailability;
-  readonly busy: boolean;
-  readonly quickMessages?: readonly TriggerQuickMessage[];
-  readonly uploadAttachment?: UploadAttachment;
-  readonly attachmentMedia?: MessageMediaAccess;
-  readonly firstTextSend?: FirstTextSend;
-  readonly onSend: (
-    content: string,
-    onAccepted: () => void,
-    verified?: ConnectionReport,
-  ) => Promise<void> | void;
-  readonly onStop: () => Promise<void> | void;
-  /** The interrupt request is pending; the active turn remains server-authoritative. */
-  readonly stopping?: boolean;
-}
+import { ResponseStop, useResponseStop } from './ResponseStop';
+import { ComposerSuggestionEditor } from './ComposerSuggestionEditor';
+import type { ComposerProps } from './ComposerProps';
 export function Composer({
   editorRef,
+  fundingBlocked = false,
   suggestionScope,
   draft,
   availableCommands,
@@ -149,7 +96,7 @@ export function Composer({
     },
   });
   const noticeId = useId();
-  const sendBlocked = busy || requestPending || inputCoolingDown;
+  const sendBlocked = fundingBlocked || busy || requestPending || inputCoolingDown;
   const inputBlocked = !inputAvailability.allowed || draft?.recoveryBlocked === true;
   const preparing = status === 'starting' && queueWhileStarting;
   const notice = inputAvailability.notice ?? pausedNotice;

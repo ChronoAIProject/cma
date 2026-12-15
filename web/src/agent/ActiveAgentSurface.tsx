@@ -4,21 +4,21 @@ import { useAgentSuggestions } from './useAgentSuggestions';
 import { useState, type ReactNode } from 'react';
 import { useConnectionGate } from '../connections/useConnectionGate';
 import { subscriptionService } from '../connections/client';
-import type { AgentResourceState } from './controller';
 import type { AgentSurfaceProps } from './AgentSurfaceProps';
+import { SandboxFundingNotice } from '../usage/SandboxFundingNotice';
+import { useSandboxFunding } from '../data/sandboxStanding';
 import { Composer } from './Composer';
 import { SessionSettings, useSettingsBeforeSend } from './SessionSettings';
 import { composerUsage } from './usage';
 import { settingsApplyBlock } from './settingsApplyBlock';
 import { modelCatalogReady } from './modelReadiness';
-import { feedbackRevision, useMessageFeedback } from './useMessageFeedback';
 import { OwnerMessageStream } from './OwnerMessageStream';
 import timeline from './TurnLayout.module.css';
 import { RunningCommandRows } from './ToolCallRows';
 import './Agent.css';
 import { OwnerAgentHeader } from './OwnerAgentHeader';
-import { useDocumentTitle } from '../ui/useDocumentTitle';
-import { agentHeaderMenu, agentHeaderActionHandler } from './headerActions';
+import { agentHeaderActionHandler } from './headerActions';
+import { ownerAgentEnvironment } from './ownerAgentEnvironment';
 import { AgentStatusPanel, agentPreparation } from './AgentStatusPanel';
 import { ownerTurnAvailability, turnShowsStop, turnStatus } from './turnPresentation';
 import type { SteeringMode } from './SteeringMode';
@@ -31,15 +31,14 @@ import {
   AgentConnectionSetup,
 } from './AgentSurfaceStates';
 import { AgentSandboxStatus } from './AgentSandboxStatus';
-import { setupEnvironmentRoute } from './setupEnvironment';
-import { agentOriginEntries, useAgentSource } from './source';
-import { useAgentProvenance, useOwnerCreationLabel } from './provenance';
+import { agentOriginEntries } from './source';
+import { useOwnerAgentAccess } from './useOwnerAgentAccess';
 import { AgentInputQueue } from './AgentInputQueue';
 import { visibleDraftJournal } from './visibleDraftJournal';
 import { agentAttachmentUploader } from './attachmentUpload';
 import { conversationMedia } from './mediaSources';
 import { AgentAccessRequests } from './AccessRequestDialog';
-import { reconnectAgentSubscription, useAgentConnectionReadiness } from './connectionReadiness';
+import { reconnectAgentSubscription } from './connectionReadiness';
 import { useOptimisticMessages } from './optimisticMessages';
 import { queuePresentation } from './queuePresentation';
 import { agentDisplayTitle } from './presentation';
@@ -48,60 +47,47 @@ import { messageSubmission } from './messageSubmission';
 import { useFirstTextSend } from './useFirstTextSend';
 import { composerInputAvailability } from './composerPresentation';
 import { turnRetryAvailable } from './turnRetryAvailability';
-import { agentHistoryIssue, agentReadyIssue } from './controllerError';
+import { ownerAgentIssue } from './controllerError';
 import { openSandboxTab, sandboxTabPath } from '../sandbox/sandboxTabRoute';
 import { useComposerViewport } from './useComposerViewport';
-import { currentSandboxLifecycle } from './retiredPresentation';
 import styles from './AgentSurfaceStates.module.css';
 const SIGN_IN_AGAIN = 'subscription-sign-in';
 const SIGN_IN_AGAIN_LABEL = 'Sign in to your ChatGPT subscription again';
-export function ActiveAgentSurface({
-  lifecycleFeedback,
-  computerObservation,
-  onViewDeletionStatus,
-  suggestedReplies,
-  lifecycleClient,
-  draft,
-  agentId,
-  controller,
-  viewPosition,
-  filesOpen,
-  onFilesOpenChange,
-  onOpenFiles,
-  onNavigate,
-  viewerId,
-  user,
-  accessUncertain = false,
-  accessAuthorized = false,
-  keepSettings = false,
-  firstSendContext,
-  permissions,
-  actionsBusy = false,
-  onAgentAction,
-}: AgentSurfaceProps & { readonly lifecycleFeedback?: ReactNode }) {
+export function ActiveAgentSurface(
+  props: AgentSurfaceProps & { readonly lifecycleFeedback?: ReactNode },
+) {
+  const {
+    lifecycleFeedback,
+    computerObservation,
+    onViewDeletionStatus,
+    suggestedReplies,
+    lifecycleClient,
+    draft,
+    agentId,
+    controller,
+    viewPosition,
+    filesOpen,
+    onFilesOpenChange,
+    onOpenFiles,
+    onNavigate,
+    viewerId,
+    user,
+    accessUncertain = false,
+    accessAuthorized = false,
+    keepSettings = false,
+    firstSendContext,
+    permissions,
+    actionsBusy = false,
+    onAgentAction,
+  } = props;
   const [selectedMode, setSteeringMode] = useState<SteeringMode>('queue');
   const { beforeSend, registerBeforeSend } = useSettingsBeforeSend();
   const surfaceRef = useComposerViewport();
-  const state: AgentResourceState =
-    controller.state.status === 'ready' && controller.state.detail.id !== agentId
-      ? { status: 'loading' }
-      : controller.state;
-  useDocumentTitle(state.status === 'ready' ? agentDisplayTitle(state.detail) : undefined, 'task');
-  const source = useAgentSource(agentId, state.status === 'ready' && !accessUncertain);
-  const provenance = useAgentProvenance(agentId, state.status === 'ready' && !accessUncertain);
-  const owner = controller.progressObservation?.sandbox.owner;
-  const originLabel = useOwnerCreationLabel(provenance, owner, state.status === 'ready');
-  const ownerMismatch = viewerId !== undefined && owner !== undefined && viewerId !== owner;
-  const readOnly = accessUncertain || ownerMismatch;
-  const cursor = state.status === 'ready' ? feedbackRevision(state.conversation) : undefined;
-  const feedbackReady = !readOnly && cursor !== undefined;
-  const feedback = useMessageFeedback(agentId, viewerId, !ownerMismatch, cursor, feedbackReady);
-  const connection = useAgentConnectionReadiness(
-    agentId,
-    viewerId,
-    lifecycleClient,
-    !readOnly && (state.status === 'ready' || (accessAuthorized && state.status !== 'error')),
-  );
+  const { state, source, provenance, originLabel, owner, readOnly, connection, feedback } =
+    useOwnerAgentAccess(props);
+  const funding = useSandboxFunding();
+  const ownerFunding =
+    viewerId !== undefined && viewerId === owner && !readOnly ? funding : undefined;
   const { verified, error: connectionError, discardPrepared } = connection;
   const canUseConnection = !readOnly && verified !== undefined;
   const draftJournal = visibleDraftJournal({
@@ -208,27 +194,23 @@ export function ActiveAgentSurface({
     !controlReady ||
     !controller.inputAvailability.allowed ||
     controller.controlsUnavailable === true;
-  const historyIssue = agentHistoryIssue(state);
-  const streamIssue = status === 'failed' ? undefined : controller.streamError;
-  const recoveryNotice =
-    historyIncomplete || state.workspaceUnavailable || streamIssue !== undefined;
-  const issue = agentReadyIssue(state, controller, [
-    streamIssue,
-    historyIssue,
+  const { issue, recoveryNotice, historyRetry, historyIssue } = ownerAgentIssue(
+    state,
+    controller,
+    historyIncomplete,
     connectionError,
     connections.error,
-  ]);
-  const observed = controller.progressObservation;
-  const historyRetry = !state.historyLoading && issue === historyIssue ? historyIssue : undefined;
-  const setupRoute = setupEnvironmentRoute(
-    status,
-    detail.sandbox.id,
-    viewerId,
-    !readOnly && permissions?.deleteSandbox === true,
-    observed,
   );
-  const reviewEnvironment = setupRoute ? () => onNavigate(setupRoute) : undefined;
-  const currentSandbox = currentSandboxLifecycle(observed, detail.sandbox.id, viewerId);
+  const observed = controller.progressObservation;
+  const { reviewEnvironment, currentSandbox, headerMenu } = ownerAgentEnvironment(
+    detail,
+    viewerId,
+    readOnly,
+    observed,
+    permissions,
+    actionsBusy,
+    onNavigate,
+  );
   const preparation = agentPreparation(detail, state.sandboxEvents);
   const turnAvailability = ownerTurnAvailability(
     currentSandbox ?? detail.sandbox,
@@ -239,12 +221,6 @@ export function ActiveAgentSurface({
   const stopRetry = readOnly ? undefined : controller.stopRetry;
   const stopDisplay = readOnly ? undefined : (stopRetry ?? controller.stopPresentation);
   const conversationTurn = turnStatus(conversation, turnAvailability, stopping || !!stopDisplay);
-  const headerMenu = agentHeaderMenu(status, readOnly ? undefined : permissions, {
-    sandbox: currentSandbox,
-    viewerId,
-    stale: observed?.stale,
-    busy: actionsBusy,
-  });
   const signInAgain =
     !readOnly && verified?.services.some((service) => service.service === subscriptionService);
   const canReadFiles = accessAuthorized && !readOnly;
@@ -392,6 +368,7 @@ export function ActiveAgentSurface({
                 suggestions={suggestions}
                 controller={controller}
                 disabled={
+                  ownerFunding?.blocked ||
                   !editing.admissionAllowed ||
                   connections.pending ||
                   !controller.inputAvailability.allowed ||
@@ -404,13 +381,17 @@ export function ActiveAgentSurface({
               />
             )}
             <AgentSandboxStatus
-              observation={controller.progressObservation}
+              observation={observed}
               onNavigate={onNavigate}
               onReviewEnvironment={reviewEnvironment}
             />
           </OwnerMessageStream>
         </div>
         <div className="agent-surface__input">
+          <SandboxFundingNotice
+            funding={ownerFunding}
+            paused={observed?.stale === false && currentSandbox?.status === 'paused'}
+          />
           <AgentInputQueue
             controller={controller}
             queue={messageQueue}
@@ -425,11 +406,16 @@ export function ActiveAgentSurface({
             user={user}
           />
           <Composer
-            onRestart={readOnly || !detail.restartAvailable ? undefined : controller.restart}
+            fundingBlocked={ownerFunding?.blocked}
+            onRestart={
+              readOnly || ownerFunding?.blocked || !detail.restartAvailable
+                ? undefined
+                : controller.restart
+            }
             editorRef={editing.editorRef}
             suggestionScope={suggestions?.id}
             settings={
-              ownerMismatch || (readOnly && !keepSettings)
+              connection.ownerMismatch || (readOnly && !keepSettings)
                 ? undefined
                 : (statusSlot) => (
                     <SessionSettings

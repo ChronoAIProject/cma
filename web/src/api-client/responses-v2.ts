@@ -25,7 +25,7 @@ import {
   type V2ControlReceiptRequest,
   type V2ResponseControlRequest,
 } from './responses-v2/controls-types.js';
-import type { CommandOptions } from './resources.js';
+import type { CommandOptions, DispatchOptions } from './resources.js';
 import {
   v2Capabilities,
   v2Conversation,
@@ -85,7 +85,7 @@ export class ResponsesV2 {
     agentId: string,
     responseId: string,
     body: V2ResponseControlRequest,
-    options: CommandOptions,
+    options: DispatchOptions,
   ) {
     return controls.submitControl(this.config, agentId, responseId, body, options);
   }
@@ -103,7 +103,7 @@ export class ResponsesV2 {
     agentId: string,
     responseId: string,
     body: V2ResponseInterruptionRequest,
-    options: CommandOptions,
+    options: DispatchOptions,
   ) {
     return interruption.interruptWithInput(this.config, agentId, responseId, body, options);
   }

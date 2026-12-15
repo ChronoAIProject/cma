@@ -7,6 +7,7 @@ export interface Intent {
   readonly key: string;
   readonly body: AgentLifecycleCreateInput;
   readonly receipt?: AgentLifecycleCreateReceipt;
+  readonly admission?: 'unadmitted';
   readonly agentId?: string;
 }
 export interface AgentBinding {
@@ -58,6 +59,8 @@ function parse(raw: string, { workspaceId, sandboxId }: IntentScope): Intent {
     intent.body.workspace_id !== workspaceId ||
     intent.body.sandbox_id !== sandboxId ||
     (intent.agentId !== undefined && (typeof intent.agentId !== 'string' || !intent.agentId)) ||
+    (intent.admission !== undefined &&
+      (intent.admission !== 'unadmitted' || intent.receipt !== undefined)) ||
     (intent.receipt !== undefined && (typeof intent.receipt.id !== 'string' || !intent.receipt.id))
   )
     throw new Error();
@@ -158,7 +161,10 @@ export function retainLifecycleIntent(
     if (
       expected &&
       (next.key !== expected.key ||
-        !same({ ...expected, receipt: next.receipt, agentId: next.agentId }, next) ||
+        !same(
+          { ...expected, receipt: next.receipt, agentId: next.agentId, admission: next.admission },
+          next,
+        ) ||
         (expected.receipt && expected.receipt.id !== next.receipt?.id) ||
         (expected.agentId && expected.agentId !== next.agentId))
     )
