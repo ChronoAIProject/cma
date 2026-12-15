@@ -3,7 +3,7 @@ use super::{
     *,
 };
 use layer2_core::operation_keys::DeterministicKeyTree;
-use layer2_core::sandbox_usage_evidence::MinuteFact;
+use layer2_core::{sandbox_usage::UsageEvent, sandbox_usage_evidence::MinuteFact};
 use serde_json::{json, Value};
 
 pub(super) fn billing_id(
@@ -62,6 +62,11 @@ impl Ids {
     }
 }
 
+pub(super) fn source_ref(source: &UsageEvent, part: u64) -> Value {
+    json!({"kind":"lifecycle","id":source.transaction_id(),
+        "revision":source.revision.to_string(),"part":part.to_string()})
+}
+
 fn header(
     stream: &Stream,
     capture: &Captured,
@@ -86,8 +91,7 @@ fn header(
         "owner_ref":{"issuer":stream.owner_issuer,"subject":stream.owner,"kind":"unresolved"},
         "sandbox_id":stream.sandbox_id,"source_epoch":stream.source_epoch,"basis":"allocated",
         "metric_definition_version":"allocated-v1","algorithm_version":"lifecycle-minute-split-v1",
-        "source_refs":[{"kind":"lifecycle","id":source.transaction_id(),
-            "revision":source.revision.to_string(),"part":part.to_string()}],
+        "source_refs":[source_ref(source, part)],
         "source_digest":records::hash(&serde_json::to_vec(capture).map_err(|_| corrupt())?),
         "observed_at_ms":ms(cutoff)?,"source_cutoff_ms":ms(cutoff)?,"produced_at_ms":ms(now)?,
     }))

@@ -13,6 +13,7 @@ pub(crate) use outbox::FrozenUsageEvent;
 mod payload;
 mod payload_v2;
 mod project;
+mod projected_sources;
 mod records;
 mod records_v2;
 pub(in crate::store) mod schema;

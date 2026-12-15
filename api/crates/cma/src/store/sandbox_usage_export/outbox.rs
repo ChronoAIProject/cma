@@ -1,5 +1,7 @@
 use super::{records::hash, *};
 
+pub(super) const MAX_EVENT_BYTES: usize = 512 * 1024;
+
 /// The retained producer bytes are the transport input, including on retry.
 #[derive(Clone, Debug)]
 pub(crate) struct FrozenUsageEvent {
@@ -17,7 +19,7 @@ impl FrozenUsageEvent {
         let payload = document
             .get_binary_generic("payload")
             .map_err(|_| corrupt())?;
-        if payload.is_empty() || payload.len() > 512 * 1024 {
+        if payload.is_empty() || payload.len() > MAX_EVENT_BYTES {
             return Err(corrupt());
         }
         let value: serde_json::Value = serde_json::from_slice(payload).map_err(|_| corrupt())?;

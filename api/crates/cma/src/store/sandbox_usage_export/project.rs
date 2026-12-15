@@ -4,6 +4,7 @@ use super::super::sandbox_mongo::{
     TRANSACTION_ATTEMPTS,
 };
 use super::{
+    outbox::MAX_EVENT_BYTES,
     payload,
     records::{encode, hash, number, Captured, Stream},
     records_v2::Version,
@@ -135,12 +136,18 @@ impl CaptureStore {
                 .await
                 .map_err(Driver)?;
         }
-        // Empty v2 source transitions advance the projection without a usage
-        // event. Only the opening carries lineage when no interval elapsed.
+        // Carry empty v2 transitions on the next usage whose interval has facts.
         if version == Version::V1 || !batch.facts.is_empty() {
-            let event =
+            let mut event =
                 payload_v2::usage(&stream, &capture, &batch.facts, &ids, part, now, version)
                     .map_err(Domain)?;
+            if part == 0 {
+                let mut refs = self.skipped_source_refs(session, &stream, &capture).await?;
+                if !refs.is_empty() {
+                    refs.push(payload::source_ref(&capture.source, part));
+                    event["source_refs"] = refs.into();
+                }
+            }
             self.append(
                 session,
                 &mut stream,
@@ -182,7 +189,7 @@ impl CaptureStore {
     ) -> Result<(), TransactionEventError> {
         use TransactionEventError::{Domain, Driver};
         let bytes = serde_json_canonicalizer::to_vec(event).map_err(|_| Domain(corrupt()))?;
-        if bytes.len() > 512 * 1024 {
+        if bytes.len() > MAX_EVENT_BYTES {
             return Err(Domain(corrupt()));
         }
         let digest = hash(&bytes);
@@ -217,7 +224,9 @@ pub(super) fn read_capture(document: &Document) -> Result<Captured, SandboxStore
     read_versioned_capture(document).map(|(capture, _)| capture)
 }
 
-fn read_versioned_capture(document: &Document) -> Result<(Captured, Version), SandboxStoreError> {
+pub(super) fn read_versioned_capture(
+    document: &Document,
+) -> Result<(Captured, Version), SandboxStoreError> {
     let (capture, version) = Version::read(document)?;
     let event = &capture.source;
     if document.get_str("_id").ok() != Some(event.transaction_id().as_str())

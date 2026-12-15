@@ -220,7 +220,7 @@ impl CaptureStore {
                         resource,
                         interval: interval.clone(),
                         kind: ContributionKind::Lifecycle,
-                        binding_revisions: vec![],
+                        binding_revisions: vec![Number(source.revision)],
                         facts: vec![reference.fact_id.clone()],
                         coverage: coverage(fact, dimension, Basis::Allocated).map_err(Domain)?,
                     });
