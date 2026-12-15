@@ -16,6 +16,7 @@ export function UsageInventoryRow({
   admin,
   measured,
   reportStale = false,
+  detailDisabled = false,
   onDetail,
   actions,
 }: {
@@ -25,8 +26,9 @@ export function UsageInventoryRow({
   readonly admin: boolean;
   readonly measured: boolean;
   readonly reportStale?: boolean;
+  readonly detailDisabled?: boolean;
   readonly onDetail: (row: UsageMetricRow, trigger?: HTMLElement | null) => void;
-  readonly actions?: (row: UsageMetricRow, identity?: string) => ReactNode;
+  readonly actions?: (row: UsageMetricRow, identity?: string, disabled?: boolean) => ReactNode;
 }) {
   const [metadataOpen, setMetadataOpen] = useState(false);
   const statusPresentation = usageRowStatusPresentation(row, { reportStale });
@@ -43,7 +45,9 @@ export function UsageInventoryRow({
             title={displayName}
             aria-label={disambiguated || !row.name.trim() ? rowIdentity : undefined}
             data-usage-sandbox-trigger={row.sandbox_id}
-            onClick={(event) => onDetail(row, event.currentTarget)}
+            aria-disabled={detailDisabled || undefined}
+            tabIndex={detailDisabled ? -1 : undefined}
+            onClick={detailDisabled ? undefined : (event) => onDetail(row, event.currentTarget)}
           >
             {displayName}
           </Button>
@@ -93,7 +97,9 @@ export function UsageInventoryRow({
           scope="sandbox"
           context={rowIdentity}
         />
-        {actions && <div className="usage-metric-actions">{actions(row, rowIdentity)}</div>}
+        {actions && (
+          <div className="usage-metric-actions">{actions(row, rowIdentity, reportStale)}</div>
+        )}
       </TableCell>
       {(['cpu', 'memory', 'disk'] as const).map((metric) => (
         <TableCell key={metric} align="end">
