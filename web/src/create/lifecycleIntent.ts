@@ -9,7 +9,7 @@ import { readGate, retryLifecycleRead } from '../api/readRetry';
 import { BusinessReadError } from '../api/rest/businessReadProblem';
 import { AgentLifecycleCreateError } from '../api/client';
 import { recordPreparationObservation } from '../preparation/preparationObservation';
-import { discardSubmittedTaskDraft } from './taskDraft';
+import { discardSubmittedTaskDraft, renewSubmittedTaskDraft } from './taskDraft';
 import { lifecycleFailure, type LifecycleFailure } from './lifecycleFailure';
 import { taskDraftStorageKey } from './taskDraftStorage';
 import { holdTaskCreateRecord, releaseTaskCreateRecord } from '../state/persisted';
@@ -262,7 +262,11 @@ export function useLifecycleIntent(
     const intent =
       previous ??
       (body
-        ? { key: crypto.randomUUID(), body, ...(draftRevision ? { draftRevision } : {}) }
+        ? {
+            key: draftRevision ?? crypto.randomUUID(),
+            body,
+            ...(draftRevision ? { draftRevision } : {}),
+          }
         : undefined);
     if (!intent) return;
     const attempted: Intent =
@@ -415,10 +419,14 @@ export function useLifecycleIntent(
     },
     clear: () => {
       const intent = saved.intent;
-      if (!intent || !retain(intent)) return false;
+      if (!intent) return false;
+      const renewDraft =
+        owner && operation?.status === 'failed' && operation.id === intent.receipt?.id
+          ? () => renewSubmittedTaskDraft(owner, intent.body, intent.draftRevision)
+          : undefined;
+      if (!retain(intent, undefined, renewDraft)) return false;
       if (
         owner &&
-        intent &&
         !hasPendingLifecycleIntent(storageScope) &&
         operation?.status === 'succeeded' &&
         operation.id === intent.receipt?.id &&
