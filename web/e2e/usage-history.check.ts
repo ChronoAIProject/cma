@@ -298,3 +298,72 @@ for (const width of [390, 1600]) {
     });
   }
 }
+
+for (const action of ['Sandbox row', 'Next page', 'Runtime details', 'Close details'] as const) {
+  test(`LOCAL Usage refresh focus stays on the logical control for ${action}`, async ({
+    page,
+    baseURL,
+  }) => {
+    const { boundary, metrics } = await setupUsageRedesign(page, baseURL!);
+    const admin = action === 'Runtime details';
+    if (admin) await metrics.session(page, ['use_own_sandboxes', 'read_all_sandboxes']);
+    if (action === 'Next page') metrics.presentationRows = undefined;
+    await page.clock.install();
+
+    let releasePage!: () => void;
+    const replacementPage = new Promise<void>((resolve) => {
+      releasePage = resolve;
+    });
+    let replacementRequested = false;
+    await page.route('**/api/v1/**usage/metrics/reports/*/sandboxes?*', async (route) => {
+      if (metrics.creates.length > 1) {
+        replacementRequested = true;
+        await replacementPage;
+      }
+      return route.fallback();
+    });
+    await page.goto(admin ? '/operations?tab=sandboxes' : '/usage');
+    const inventory = page.getByRole('region', { name: 'Usage inventory' });
+    const control = inventory.getByRole('button', {
+      name:
+        action === 'Next page'
+          ? 'Next usage page'
+          : admin
+            ? 'Runtime details for Example environment'
+            : 'Example environment',
+      exact: true,
+    });
+    const usageDetail = page.getByRole('region', { name: 'Sandbox usage details' });
+    const runtimeDetail = page.getByRole('dialog', { name: 'Sandbox details' });
+    await expect(control).toBeEnabled();
+    await control.focus();
+    await expect(control).toBeFocused();
+    if (action === 'Close details') {
+      await page.keyboard.press('Enter');
+      await expect(usageDetail).toBeVisible();
+    }
+    try {
+      await page.clock.fastForward(60_001);
+      await expect.poll(() => replacementRequested).toBe(true);
+      await expect(control).toBeDisabled();
+      if (action === 'Close details') {
+        const close = usageDetail.getByRole('button', { name: 'Close usage details' });
+        await close.focus();
+        await page.keyboard.press('Enter');
+      }
+      await expect(control).toBeFocused();
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('Space');
+      await control.dispatchEvent('click');
+      await expect(usageDetail).toHaveCount(0);
+      await expect(runtimeDetail).toHaveCount(0);
+      await expect(inventory.getByText(/50 per page · page 1$/)).toBeVisible();
+      expect(metrics.reads.some((url) => url.searchParams.has('cursor'))).toBe(false);
+      expect(boundary.writes).toEqual([]);
+    } finally {
+      releasePage();
+    }
+    await expect(control).toBeEnabled();
+    await expect(control).toBeFocused();
+  });
+}

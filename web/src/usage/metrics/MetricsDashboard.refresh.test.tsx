@@ -202,7 +202,7 @@ it.each(['selection', 'session'] as const)(
     await act(async () => vi.advanceTimersByTimeAsync(10));
     expect(finish).toBeTypeOf('function');
     expect(prior).toBeInTheDocument();
-    expect(prior).toBeDisabled();
+    expect(prior).toHaveAttribute('aria-disabled', 'true');
     if (boundary === 'selection') view.rerender(dashboard({ ...selection, search: 'new scope' }));
     else await act(async () => controller.abort());
     expect(prior).not.toBeInTheDocument();

@@ -234,10 +234,22 @@ export function MetricTable({
         <span>
           {page ? `${sandboxCount(page.total_count)} · ` : ''}50 per page · page {records.page}
         </span>
-        <Button size="sm" variant="outline" disabled={!records.previous} onClick={records.previous}>
+        <Button
+          size="sm"
+          variant="outline"
+          aria-disabled={!records.previous || undefined}
+          tabIndex={records.previous ? undefined : -1}
+          onClick={records.previous}
+        >
           Previous usage page
         </Button>
-        <Button size="sm" variant="outline" disabled={!records.next} onClick={records.next}>
+        <Button
+          size="sm"
+          variant="outline"
+          aria-disabled={!records.next || undefined}
+          tabIndex={records.next ? undefined : -1}
+          onClick={records.next}
+        >
           Next usage page
         </Button>
       </div>

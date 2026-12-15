@@ -45,8 +45,9 @@ export function UsageInventoryRow({
             title={displayName}
             aria-label={disambiguated || !row.name.trim() ? rowIdentity : undefined}
             data-usage-sandbox-trigger={row.sandbox_id}
-            disabled={detailDisabled}
-            onClick={(event) => onDetail(row, event.currentTarget)}
+            aria-disabled={detailDisabled || undefined}
+            tabIndex={detailDisabled ? -1 : undefined}
+            onClick={detailDisabled ? undefined : (event) => onDetail(row, event.currentTarget)}
           >
             {displayName}
           </Button>

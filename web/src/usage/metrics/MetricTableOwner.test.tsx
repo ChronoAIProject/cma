@@ -173,7 +173,10 @@ it.each([
       expect.objectContaining({ sort, order: 'desc', cursor: undefined }),
     ),
   );
-  expect(screen.getByRole('button', { name: 'Previous usage page' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Previous usage page' })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
   expect(api.create).not.toHaveBeenCalled();
 });
 
@@ -227,7 +230,7 @@ it.each([403, 410])(
     view.rerender(<MetricTable {...props} reportId="replacement" />);
 
     expect(row).toBeInTheDocument();
-    expect(row).toBeDisabled();
+    expect(row).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByRole('button', { name: 'Run row action' })).toBeDisabled();
     await actor.click(row);
     expect(onDetail).not.toHaveBeenCalled();
@@ -238,8 +241,14 @@ it.each([403, 410])(
       ),
     );
     expect(screen.queryByRole('button', { name: 'New first page' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Previous usage page' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Next usage page' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Previous usage page' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    expect(screen.getByRole('button', { name: 'Next usage page' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
 
     await act(async () => rejectReplacement(new ApiError(status, 'Report unavailable')));
     await waitFor(() => expect(onFailure).toHaveBeenCalledOnce());
