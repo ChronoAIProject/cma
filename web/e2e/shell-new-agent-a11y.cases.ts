@@ -278,6 +278,25 @@ export function registerNewAgentAccessibilityCases() {
             expect(helperBounds.y).toBe(createBounds.y + createBounds.height);
             expect(searchBounds.y).toBe(helperBounds.y + helperBounds.height);
             expect(helperBounds.height).toBe(16);
+            const focusRing = await create.evaluate((button) => {
+              const { boxShadow, outlineStyle, outlineWidth, outlineOffset } =
+                getComputedStyle(button);
+              return {
+                shadow: boxShadow,
+                style: outlineStyle,
+                width: Number.parseFloat(outlineWidth),
+                offset: Number.parseFloat(outlineOffset),
+              };
+            });
+            if (input === 'keyboard') {
+              expect(focusRing.shadow, 'Focus ring does not extend past the button').toBe('none');
+              expect(focusRing.style).toBe('solid');
+              expect(focusRing.width).toBeGreaterThan(0);
+              expect(
+                focusRing.width + focusRing.offset,
+                'Focus ring stays inside New agent',
+              ).toBeLessThanOrEqual(0);
+            }
             const exposedElements =
               viewport.width === 390
                 ? await visibleBounds(surface.locator(interactiveControls))
@@ -303,6 +322,7 @@ export function registerNewAgentAccessibilityCases() {
                 create: createBounds,
                 helper: helperBounds,
                 search: searchBounds,
+                focusRing,
                 helperColor: await helper.evaluate((element) => getComputedStyle(element).color),
                 secondaryColor: await helper.evaluate((element) =>
                   getComputedStyle(element).getPropertyValue('--dsw-alias-label-secondary').trim(),

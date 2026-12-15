@@ -8,6 +8,9 @@
 
 .create[aria-disabled='true'][data-focus-visible] {
   opacity: 0.75;
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: -2px;
+  box-shadow: none;
 }
 
 .helperSlot {

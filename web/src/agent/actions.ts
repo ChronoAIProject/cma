@@ -62,7 +62,10 @@ export function useAgentActions({
     inputAvailability.allowed,
     commandsBlocked,
   );
-  const ownsAction = useCallback(() => currentContext.current === context, [context, currentContext]);
+  const ownsAction = useCallback(
+    () => currentContext.current === context,
+    [context, currentContext],
+  );
   const reportFailure = useActionFailureReporter({
     v2,
     onIdentityChange,
