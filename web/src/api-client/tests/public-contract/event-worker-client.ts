@@ -1,8 +1,8 @@
-import type { ResolvedConfig } from './config.js';
-import type { OperationOptions } from './http.js';
-import { command, input, query, read, segment, type CommandOptions } from './resources.js';
-import { array, nullable, object, positiveInteger, text, type Output } from './schema.js';
-import { EventWorkerProfileSchema } from './cmaeg/types/profile.js';
+import type { ResolvedConfig } from '../../config.js';
+import type { OperationOptions } from '../../http.js';
+import { command, input, query, read, segment, type CommandOptions } from '../../resources.js';
+import { array, nullable, object, positiveInteger, text, type Output } from '../../schema.js';
+import { EventWorkerProfileSchema } from '../../cmaeg/types/profile.js';
 
 const reference = object({ id: text, revision: positiveInteger });
 const source = object({
@@ -23,9 +23,8 @@ const profile = object({
   updated_at: text,
   retired_at: nullable(text),
 });
-export type EventWorkerProfileRecord = Output<typeof profile>;
 export type EventWorkerProfileInput = Output<typeof source>;
-export interface EventWorkerProfileListOptions extends OperationOptions {
+interface EventWorkerProfileListOptions extends OperationOptions {
   readonly after?: string;
   readonly limit?: number;
 }

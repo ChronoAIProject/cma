@@ -57,8 +57,8 @@ const formOwners = [
   'src/services/{studio/session.ts,channelForm/**/*.{ts,tsx}}',
   'src/connections/{ConnectionWizard*,RepositoryConnectionRepair*,GithubScopeAssessment*}.{ts,tsx}',
   'src/bots/{BotCreate*,BotPolicy*}.{ts,tsx}',
-  'src/profiles/{AgentProfileEditor*,EditorActions*,Field*,ChoiceGroup*,validation*,pickers/**/*,event-workers/Editor*}.{ts,tsx}',
-  'src/operator/{PlatformSettings*,SettingsFields*,settingsDraft*,settingsEditors*,settingsInventory*,SettingCard*,OwnerPolicyFields*,ValidatedNumberInput*,SpendControls*,SpendField*,SpendPolicyLists*,SpendStatus*,spendAvailability*,spendBudget*,spendValidation*,DefaultProfilePicker*}.{ts,tsx}',
+  'src/profiles/{ChoiceGroup*,validation*,pickers/**/*}.{ts,tsx}',
+  'src/operator/{PlatformSettings*,SettingsFields*,settingsDraft*,settingsEditors*,settingsInventory*,SettingCard*,OwnerPolicyFields*,ValidatedNumberInput*,SpendControls*,SpendField*,SpendPolicyLists*,SpendStatus*,spendAvailability*,spendBudget*,spendValidation*}.{ts,tsx}',
 ];
 const queryProviderWiring = ['src/App.tsx', 'src/test/query.tsx'];
 
@@ -329,7 +329,6 @@ export default tseslint.config(
       'src/agent/StreamEntry.tsx',
       'src/operator/SandboxDetail.tsx',
       'src/operator/AutoPauseControls.tsx',
-      'src/profiles/AgentProfileEditor.tsx',
       'src/profiles/marketplace/RevisionContents.tsx',
       'src/trigger-publisher/InlineTarget*.tsx',
       'src/usage/metrics/MetricSummary.tsx',

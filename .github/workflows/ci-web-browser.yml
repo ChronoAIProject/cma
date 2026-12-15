@@ -41,7 +41,6 @@ jobs:
           BROWSER: "${{ inputs.browser }}"
         run: node scripts/ci-pinned-browser.mjs "$BROWSER"
       - name: "Download matching compiled preview"
-        if: "inputs.profile != 'source'"
         id: download-preview
         timeout-minutes: 2
         continue-on-error: true
@@ -50,7 +49,7 @@ jobs:
           name: web-preview-${{ inputs.profile }}
           path: web/dist
       - name: "Retry download of matching compiled preview"
-        if: "inputs.profile != 'source' && steps.download-preview.outcome == 'failure'"
+        if: "steps.download-preview.outcome == 'failure'"
         id: retry-preview
         timeout-minutes: 2
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -66,7 +65,6 @@ jobs:
         env:
           HOME: /root
           WEB_SHARD: "${{ inputs.shard }}"
-          WEB_PREVIEW_PROFILE: "${{ inputs.profile }}"
           WEB_CONFIG: "${{ inputs.config }}"
           WEB_PROJECT: "${{ inputs.project }}"
           WEB_SERVER: "${{ inputs.server }}"

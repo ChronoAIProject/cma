@@ -75,41 +75,6 @@
     "lint": true
   },
   {
-    "path": "profiles/AgentProfileEditor.tsx",
-    "metric": "focus",
-    "anchor": "focusElement ( heading . current )",
-    "owner": "navigation",
-    "reason": "The loaded Agent profile editor selects its heading."
-  },
-  {
-    "path": "profiles/ProfileEditor.tsx",
-    "metric": "focus",
-    "anchor": "focusElement ( heading . current )",
-    "owner": "navigation",
-    "reason": "The loaded profile editor selects its heading."
-  },
-  {
-    "path": "profiles/ProfilesHome.tsx",
-    "metric": "focus",
-    "anchor": "focusWhenUnclaimed ( heading . current )",
-    "owner": "navigation",
-    "reason": "The profiles home chooses its heading when focus is unclaimed."
-  },
-  {
-    "path": "profiles/marketplace/Marketplace.tsx",
-    "metric": "focus",
-    "anchor": "focusWhenUnclaimed ( heading . current )",
-    "owner": "navigation",
-    "reason": "Marketplace entry selects its heading when focus is unclaimed."
-  },
-  {
-    "path": "profiles/marketplace/ProfileDetail.tsx",
-    "metric": "focus",
-    "anchor": "focusWhenUnclaimed ( heading . current )",
-    "owner": "navigation",
-    "reason": "Opening a resolved Marketplace profile selects its heading when focus is unclaimed."
-  },
-  {
     "path": "public/Landing.tsx",
     "metric": "focus",
     "anchor": "focusWhenUnclaimed ( register && ! register . disabled ? register : signupMessage . current )",
