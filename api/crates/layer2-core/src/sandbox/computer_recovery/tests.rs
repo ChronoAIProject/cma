@@ -16,7 +16,7 @@ fn facts() -> Facts<'static> {
 
 fn actions(facts: Facts<'_>) -> Vec<Action> {
     facts
-        .actions(true)
+        .actions()
         .3
         .into_iter()
         .map(|action| action.kind)
@@ -108,47 +108,4 @@ fn desktop_and_expired_runtime_do_not_inherit_browser_actions() {
         }),
         [Action::ManualReview]
     );
-}
-
-#[test]
-fn standard_advisory_has_no_screen_actions_even_with_browser_authority() {
-    for browser in [
-        None,
-        Some(Availability::NotEnabled),
-        Some(Availability::TemporarilyUnavailable),
-        Some(Availability::Available),
-        Some(Availability::Forbidden),
-    ] {
-        for policy in [false, true] {
-            for owner in [false, true] {
-                let (screen, control, enable, actions) = Facts {
-                    browser,
-                    control_writable: true,
-                    owner,
-                    enable_policy: policy,
-                    takeover_policy: policy,
-                    ..facts()
-                }
-                .actions(false);
-                assert_eq!(screen, Screen::None);
-                assert_eq!(control, State::Unavailable);
-                assert_eq!(enable, State::Unavailable);
-                let kinds: Vec<_> = actions.into_iter().map(|action| action.kind).collect();
-                assert_eq!(
-                    kinds,
-                    if owner {
-                        vec![Action::ManualReview]
-                    } else {
-                        vec![]
-                    }
-                );
-            }
-        }
-    }
-    let (_, _, _, actions) = Facts {
-        manual: false,
-        ..facts()
-    }
-    .actions(false);
-    assert!(actions.is_empty());
 }
