@@ -122,8 +122,9 @@ it('asks for approval again when a service was revoked after the first reach rea
     await within(dialog).findByText('Access changed. Review the services and approve again.'),
   ).toBeVisible();
 
-  await waitFor(() => expect(approve).toBeEnabled());
-  await userEvent.click(approve);
+  const approveAgain = await within(dialog).findByRole('button', { name: 'Approve' });
+  await waitFor(() => expect(approveAgain).toBeEnabled());
+  await userEvent.click(approveAgain);
   await waitFor(() => expect(decide).toHaveBeenCalledOnce());
   expect(decide.mock.calls[0]?.[4]).toEqual(['chrono-llm-public', 'ornn-api', 'paper-review']);
   expect(detailClient.readAgent).toHaveBeenCalledTimes(3);
