@@ -11,29 +11,16 @@ import {
 } from './queuedCommandOutcomes';
 import { rateLimitDelay, readRetryDelay } from './readRetry';
 import { pendingRemovals, type PendingRemoval } from './queuedRemoval';
+import { applyConfirmedQueueEdits, mergeQueueRow, type KnownCommand } from './queuedCommandText';
 import {
   mergeQueueOutcome,
   queueAttention,
   queueObservation,
   quietOutcome,
+  type ConfirmedQueuedEdit,
   type ManagedQueuedCommand,
 } from './queuedInputJournal';
 
-interface KnownCommand {
-  commandId: string;
-  responseId?: string;
-  input?: string;
-  row?: QueuedInputRow;
-  present: boolean;
-  outcome: Pick<QueuedInputOutcome, 'kind' | 'terminal'>;
-  revision: number;
-  mutating: boolean;
-  due: number;
-  failures: number;
-  delivered?: true;
-  reading?: boolean;
-  retryingRemoval?: boolean;
-}
 const queueError = 'The message queue could not be refreshed. Your messages are retained.';
 
 export class QueuedCommandTracker {
@@ -98,6 +85,7 @@ export class QueuedCommandTracker {
         return this.retain(commandId, responseId, input);
     };
     let removals: PendingRemoval[] = [];
+    let edits: Iterable<ConfirmedQueuedEdit> = [];
     try {
       for (const proof of this.session.journal.queuedInputs.observations().values()) {
         const entry = retain(proof.commandId, proof.responseId);
@@ -116,12 +104,16 @@ export class QueuedCommandTracker {
       for (const intent of intents) retain(intent.commandId, intent.responseId, intent.original);
       removals = pendingRemovals(this.session, intents);
       for (const intent of removals) retain(intent.commandId, intent.responseId, intent.input);
-      if (!transcriptOnly) this.storageError = undefined;
+      if (!transcriptOnly) {
+        edits = this.session.journal.queuedInputs.confirmedEdits().values();
+        this.storageError = undefined;
+      }
     } catch {
       this.storageError = 'Queued message recovery is unavailable. Your messages are retained.';
     }
     for (const { receipt, input } of this.session.knownInputs())
       retain(receipt.commandId, receipt.responseId, input);
+    applyConfirmedQueueEdits(this.known, edits);
     return removals;
   }
 
@@ -162,20 +154,17 @@ export class QueuedCommandTracker {
     }
     const outcome = commandOutcome(status);
     entry.outcome = mergeQueueOutcome(entry.outcome, outcome, entry.delivered);
-    entry.present =
-      row !== undefined &&
-      !entry.delivered &&
-      !entry.outcome.terminal &&
-      !queueAttention(entry.outcome.kind);
-    entry.row = entry.present ? row : undefined;
-    if (entry.present) entry.input = row?.input;
+    mergeQueueRow(entry, row);
     return outcome;
   }
 
   private remember({
     entries = [...this.known.values()],
     retirements,
-  }: { entries?: readonly KnownCommand[]; retirements?: readonly ManagedQueuedCommand[] } = {}) {
+  }: {
+    entries?: readonly KnownCommand[];
+    retirements?: readonly ManagedQueuedCommand[];
+  } = {}) {
     try {
       const retired = this.session.journal.queuedInputs.remember(
         entries.map(queueObservation),
@@ -264,7 +253,10 @@ export class QueuedCommandTracker {
     },
   ) {
     if (Date.now() < this.throttleUntil)
-      return { next: Math.max(2000, this.throttleUntil - Date.now()), cooldown: 2000 };
+      return {
+        next: Math.max(2000, this.throttleUntil - Date.now()),
+        cooldown: 2000,
+      };
     const discoveryAfter = () => Math.max(this.discoveryRetryAt, this.discoveryPollAt);
     if (Date.now() >= discoveryAfter()) discovery?.onAuthorize();
     await this.session.authorize(signal);
@@ -484,7 +476,10 @@ export class QueuedCommandTracker {
       if (this.needsRead(entry, removals)) nextAt = Math.min(nextAt, entry.due);
     nextAt = Math.max(nextAt, this.throttleUntil);
     const next = Number.isFinite(nextAt) ? Math.max(2000, nextAt - Date.now()) : undefined;
-    return { next, cooldown: Math.max(2000, this.discoveryPollAt - Date.now()) };
+    return {
+      next,
+      cooldown: Math.max(2000, this.discoveryPollAt - Date.now()),
+    };
   }
 
   private needsRead(entry: KnownCommand, removals: readonly PendingRemoval[]) {

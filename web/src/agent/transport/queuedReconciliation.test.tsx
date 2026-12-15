@@ -1,4 +1,4 @@
-import { act, render, renderHook, screen } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createClient, RequestAborted } from '@cma/client';
 import { createAgentTransport } from './client';
@@ -8,6 +8,7 @@ import { useQueuedInputs } from './queuedInputsStatus';
 import { json } from './controller.fixture';
 import {
   deferred,
+  expiryAfterEdit,
   reconciliationHarness,
   status,
   unavailable,
@@ -37,6 +38,39 @@ const empty: ConversationState = {
   recovery: [],
   cursor: 0,
 };
+
+it.each(['send', 'interrupt'] as const)(
+  'restores the saved edit from the original expired card after %s and rebuilding the tracker',
+  async (admission) => {
+    const h = expiryAfterEdit(admission);
+    h.admit(1, 'Message 1');
+    const hook = renderHook(({ session }) => useQueuedInputs(session, true, false, '0', identity), {
+      initialProps: { session: h.session },
+    });
+    await advance();
+    await act(() => hook.result.current.edit(hook.result.current.items[0]!, 'Saved edit'));
+    await advance(2000);
+    const restore = vi.fn<(text: string) => void>();
+    const card = () => {
+      const { outcomes, refresh } = hook.result.current;
+      return <QueuedInputOutcomes items={outcomes} onRefresh={refresh} onRestore={restore} />;
+    };
+    const view = render(card());
+    const writes = () => h.fetch.mock.calls.filter(([, init]) => init?.method === 'POST');
+    fireEvent.click(screen.getByRole('button', { name: 'Restore to draft' }));
+    expect(restore).toHaveBeenLastCalledWith('Saved edit');
+    h.admit(2, 'Saved edit');
+    for (const session of [h.session.forSnapshotRefresh(), h.reload()]) {
+      hook.rerender({ session });
+      await advance();
+      view.rerender(card());
+      expect(screen.getByText('Saved edit')).toBeVisible();
+      fireEvent.click(screen.getByRole('button', { name: 'Restore to draft' }));
+      expect(restore).toHaveBeenLastCalledWith('Saved edit');
+      expect(writes()).toHaveLength(1);
+    }
+  },
+);
 
 it('reconciles nine admitted messages across three discovery pages into six deliveries and three expiries', async () => {
   const h = reconciliationHarness();
