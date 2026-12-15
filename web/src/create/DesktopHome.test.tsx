@@ -44,7 +44,10 @@ it('drops a legacy desktop draft choice without changing its task or blocking su
   };
   vi.stubGlobal('fetch', transport);
   const client = {
-    ...createRestWebClient(createClient({ fetch: transport })),
+    ...createRestWebClient(createClient({ fetch: transport }), {
+      storage: sessionStorage,
+      currentUser: async () => 'owner',
+    }),
     readSandboxCapacity: async () => AVAILABLE_CAPACITY,
     taskExperience: taskExperience('owner'),
   };
@@ -142,7 +145,10 @@ it('recovers a lost desktop creation receipt after reload into the same task Age
   };
   vi.stubGlobal('fetch', transport);
   const client = {
-    ...createRestWebClient(createClient({ fetch: transport })),
+    ...createRestWebClient(createClient({ fetch: transport }), {
+      storage: sessionStorage,
+      currentUser: async () => 'owner',
+    }),
     readSandboxCapacity: async () => AVAILABLE_CAPACITY,
     taskExperience: taskExperience('owner'),
   };

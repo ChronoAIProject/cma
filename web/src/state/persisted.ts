@@ -37,7 +37,24 @@ const cleanupPriority: Record<Cleanup, number> = {
 let cleanupPending: Cleanup | undefined;
 let recoveryGeneration = 0;
 const cleanupMarker = 'cma.auth.tab-cleanup';
+const taskCreateHoldPrefix = 'cma:task-create-hold:';
 const authKeys = new Set(['cma.auth.silent-attempt', 'cma.auth.confirmed-sign-out', cleanupMarker]);
+
+export function holdTaskCreateRecord(key: string) {
+  if (sessionStorage.getItem(key) !== null) sessionStorage.setItem(taskCreateHoldPrefix + key, '1');
+}
+
+export function releaseTaskCreateRecord(key: string) {
+  try {
+    sessionStorage.removeItem(taskCreateHoldPrefix + key);
+  } catch {
+    // A failed cleanup does not change the outcome of the create.
+  }
+}
+
+export function isHeldTaskCreateRecord(key: string) {
+  return sessionStorage.getItem(taskCreateHoldPrefix + key) === '1';
+}
 
 export function tabRecoveryGeneration() {
   return recoveryGeneration;
@@ -95,6 +112,13 @@ function clearSessionRecords(reason: Cleanup) {
       // These handoffs have their own verified claim/invalidation lifecycle.
       const handoff = isVerifiedHandoffKey(key);
       if (reason !== 'sign-out' && handoff) continue;
+      if (
+        reason !== 'sign-out' &&
+        (isHeldTaskCreateRecord(key) ||
+          (key.startsWith(taskCreateHoldPrefix) &&
+            storage.getItem(key.slice(taskCreateHoldPrefix.length)) !== null))
+      )
+        continue;
       // Submitted public requests are already owner-bound and can have an
       // uncertain outcome. Their existing recovery contract prevents another
       // account from submitting a replacement before the original settles.
