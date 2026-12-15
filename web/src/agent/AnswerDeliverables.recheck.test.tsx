@@ -201,21 +201,38 @@ it('cancels the first read without fabricating metadata or a retry', async () =>
   const first = deferred<AnswerDeliverables>();
   const second = deferred<AnswerDeliverables>();
   answerDeliverables.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
-  const view = render(draw());
-  await waitFor(() => expect(answerDeliverables).toHaveBeenCalledOnce());
-  const signal = answerDeliverables.mock.calls[0]?.[2]?.signal;
-  view.rerender(draw(paused));
-  expect(signal?.aborted).toBe(true);
-  expect(screen.queryByRole('list', listName)).toBeNull();
-  expect(screen.queryByText('Deliveries unavailable.')).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Retry deliveries' })).toBeNull();
-  expect(answerDeliverables).toHaveBeenCalledOnce();
-  view.rerender(draw());
-  await waitFor(() => expect(answerDeliverables).toHaveBeenCalledTimes(2));
-  await act(async () => first.resolve(result));
-  expect(screen.queryByRole('list', listName)).toBeNull();
-  await act(async () => second.resolve(result));
-  expect(screen.getByRole('button', downloadName)).toBeEnabled();
+  const observations: ((entries: { isIntersecting: boolean }[]) => void)[] = [];
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      constructor(observe: (typeof observations)[number]) {
+        observations.push(observe);
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  try {
+    const view = render(draw());
+    act(() => observations.at(-1)?.([{ isIntersecting: true }]));
+    await waitFor(() => expect(answerDeliverables).toHaveBeenCalledOnce());
+    const signal = answerDeliverables.mock.calls[0]?.[2]?.signal;
+    view.rerender(draw(paused));
+    expect(signal?.aborted).toBe(true);
+    expect(screen.queryByRole('list', listName)).toBeNull();
+    expect(screen.queryByText('Deliveries unavailable.')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Retry deliveries' })).toBeNull();
+    view.rerender(draw());
+    await act(async () => first.resolve(result));
+    expect(screen.queryByRole('list', listName)).toBeNull();
+    expect(answerDeliverables).toHaveBeenCalledOnce();
+    act(() => observations.at(-1)?.([{ isIntersecting: true }]));
+    await waitFor(() => expect(answerDeliverables).toHaveBeenCalledTimes(2));
+    await act(async () => second.resolve(result));
+    expect(screen.getByRole('button', downloadName)).toBeEnabled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it('leaves the paused controls inert and enables confirmation only for the renewed turn and output', async () => {

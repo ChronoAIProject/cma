@@ -113,10 +113,9 @@ function DeliveryRow({
   const item = rowState?.item ?? initial;
   const error = rowState?.error;
   const access = current?.session?.aborted ? undefined : current?.access;
+  const canDownload = ['ready', 'unchecked', 'version_changed'].includes(item.status);
   const canConfirm = Boolean(
-    taskId &&
-    access?.client.confirmTaskDelivery &&
-    ['ready', 'unchecked', 'version_changed', 'unavailable'].includes(item.status),
+    taskId && access?.client.confirmTaskDelivery && (canDownload || item.status === 'unavailable'),
   );
   const [hadConfirmation, setHadConfirmation] = useState(false);
   if (current && hadConfirmation !== canConfirm) setHadConfirmation(canConfirm);
@@ -177,7 +176,6 @@ function DeliveryRow({
     },
   });
   const acting = command.isPending && command.input?.lifetime === lifetime;
-  const canDownload = ['ready', 'unchecked', 'version_changed'].includes(item.status);
   const canRetry = item.status !== 'ready' || error !== undefined;
   const actionAdmission = () => {
     const authority = committed.current;
@@ -356,7 +354,6 @@ function ScopedDeliverables({
   access,
   session,
   answerId,
-  references,
   taskAcceptance,
   onTaskDeliveryConfirmed,
 }: AnswerDeliverablesProps & {
@@ -366,9 +363,12 @@ function ScopedDeliverables({
 }) {
   const read = useTransientRead();
   const invalidate = useContext(DeliverablePreviewContext)?.invalidate;
-  const container = useRef<HTMLDivElement>(null);
+  const [container, setContainer] = useState<HTMLDivElement | null>(null);
+  const [visibleContainer, setVisibleContainer] = useState<HTMLDivElement | null>(null);
+  const visible =
+    container !== null &&
+    (typeof IntersectionObserver === 'undefined' || visibleContainer === container);
   const restorePosition = useRef<(() => void) | undefined>(undefined);
-  const [visible, setVisible] = useState(() => typeof IntersectionObserver === 'undefined');
   const [settled, setSettled] = useState<ListRead>();
   const [retry, setRetry] = useState(0);
   const attempt = useMemo(
@@ -386,19 +386,18 @@ function ScopedDeliverables({
 
   const loaded = settled?.kind === 'loaded' ? settled : undefined;
   const metadata = loaded?.metadata;
-  const showContainer = Boolean(access || metadata?.items.length);
   useLayoutEffect(() => {
     restorePosition.current?.();
     restorePosition.current = undefined;
   }, [settled]);
   useEffect(() => {
-    if (!showContainer || typeof IntersectionObserver === 'undefined') return;
+    if (!container || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver((entries) => {
-      setVisible(entries.some((entry) => entry.isIntersecting));
+      setVisibleContainer(entries.some((entry) => entry.isIntersecting) ? container : null);
     });
-    if (container.current) observer.observe(container.current);
+    observer.observe(container);
     return () => observer.disconnect();
-  }, [showContainer, references]);
+  }, [container]);
   useEffect(() => {
     if (!visible || !attempt || attempt.session?.aborted || settled?.attempt === attempt) return;
     const live = attempt.access;
@@ -410,7 +409,7 @@ function ScopedDeliverables({
     void request.result.then(
       (metadata) => {
         if (!isCurrent()) return;
-        restorePosition.current = preserveFollowingMessage(container.current);
+        restorePosition.current = preserveFollowingMessage(container);
         setSettled({
           kind: 'loaded',
           attempt,
@@ -419,15 +418,15 @@ function ScopedDeliverables({
       },
       (cause: unknown) => {
         if (isCurrent() && !isTransientReadCancellation(cause, attempt.session)) {
-          restorePosition.current = preserveFollowingMessage(container.current);
+          restorePosition.current = preserveFollowingMessage(container);
           setSettled({ kind: 'failed', attempt });
         }
       },
     );
     return request.cancel;
-  }, [visible, attempt, agentId, answerId, settled, read]);
+  }, [visible, attempt, agentId, answerId, container, settled, read]);
 
-  if (!showContainer) return null;
+  if (!access && !metadata?.items.length) return null;
   const current = metadata && settled?.attempt === attempt ? attempt : undefined;
   const failed = attempt !== undefined && settled?.kind === 'failed' && settled.attempt === attempt;
   const task =
@@ -437,7 +436,7 @@ function ScopedDeliverables({
       ? taskAcceptance
       : undefined;
   return (
-    <div ref={container} className="answer-deliveries">
+    <div ref={setContainer} className="answer-deliveries">
       {metadata?.items.length ? (
         <h3 className="answer-deliveries__heading">Files from this task</h3>
       ) : null}

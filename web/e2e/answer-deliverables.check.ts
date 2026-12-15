@@ -1,7 +1,13 @@
 import { mkdir, readFile } from 'node:fs/promises';
 import { test, expect, type Page } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
-import { emulateHidden, heldResponse } from './fe-auth-reads.fixture';
+import {
+  emulateHidden,
+  heldResponse,
+  layoutResult,
+  recordLayout,
+  watchLandmarks,
+} from './fe-auth-reads.fixture';
 
 const hash = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
 const first = {
@@ -267,9 +273,10 @@ for (const viewport of [
 ]) {
   test(
     'LOCAL tab return keeps mounted answer deliveries at ' + viewport.width + 'px',
-    async ({ page, baseURL }) => {
+    async ({ page, baseURL }, testInfo) => {
       await page.setViewportSize(viewport);
       await tabReturnConversation().route(page, baseURL!);
+      await recordLayout(page);
       const account = holdNextRead();
       const proof = holdNextRead();
       const metadata = holdNextRead();
@@ -302,6 +309,16 @@ for (const viewport of [
       const list = answer.getByRole('list', { name: 'Answer deliverables' });
       const download = list.getByRole('button', { name: 'Download ' + second.reference.name });
       await expect(download).toBeEnabled();
+      await page.evaluate(async () => void (await document.fonts.ready));
+      if (viewport.width === 390) {
+        const name = list.getByRole('button', { name: 'Preview ' + second.reference.name });
+        const lines = await name.evaluate((button) => {
+          const text = document.createRange();
+          text.selectNodeContents(button);
+          return new Set(Array.from(text.getClientRects(), (rect) => rect.top)).size;
+        });
+        expect(lines).toBeGreaterThan(1);
+      }
       const audit = await list.evaluateHandle((original) => {
         const row = original.firstElementChild;
         const group = original.parentElement;
@@ -363,6 +380,7 @@ for (const viewport of [
         };
       });
       try {
+        await watchLandmarks(page, []);
         await hideAndReturn(page, () => {
           returning = true;
         });
@@ -377,12 +395,18 @@ for (const viewport of [
         }
         await expect(download).toBeEnabled();
         const result = await audit.evaluate((value) => value.finish());
+        const { cls } = await layoutResult(page);
+        await testInfo.attach('tab-return-layout.json', {
+          body: JSON.stringify({ ...result, cls }),
+          contentType: 'application/json',
+        });
         expect(result, 'original list and row survive the entire tab return').toMatchObject({
           removed: false,
           checking: false,
           sameRow: true,
         });
         expect(result.deviation).toBeLessThanOrEqual(1);
+        expect(cls).toBeLessThanOrEqual(0.01);
       } finally {
         for (const checkpoint of [account, proof, metadata]) checkpoint.hold.release();
         await audit.dispose();
