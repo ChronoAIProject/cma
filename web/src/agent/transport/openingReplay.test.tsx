@@ -127,6 +127,7 @@ it.each([
         ),
       );
     const entry = deferred<string>();
+    const live = deferred<string>();
     const final = deferred<string>();
     h.eligibility.mockClear().mockReturnValue(eligibility.promise);
     h.snapshot.mockReturnValue(snapshot.promise);
@@ -150,7 +151,10 @@ it.each([
     await waitFor(() => expect(h.snapshot).toHaveBeenCalledOnce());
     expect(h.currentUser).toHaveBeenCalledTimes(3);
 
-    h.currentUser.mockReturnValueOnce(entry.promise).mockReturnValueOnce(final.promise);
+    h.currentUser
+      .mockReturnValueOnce(entry.promise)
+      .mockReturnValueOnce(live.promise)
+      .mockReturnValueOnce(final.promise);
     const proofCounts: number[] = [];
     const preview = vi.fn(() => proofCounts.push(h.currentUser.mock.calls.length));
     const completed = vi.fn();
@@ -205,8 +209,21 @@ it.each([
       expect(proofCounts).toEqual([4]);
       expect(completed).not.toHaveBeenCalled();
 
-      snapshot.resolve(snapshotResponse());
       await waitFor(() => expect(h.currentUser).toHaveBeenCalledTimes(5));
+      expect(preview).toHaveBeenCalledOnce();
+      live.resolve('alice');
+      await waitFor(() =>
+        expect(preview).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            historyLoading: true,
+            conversation: expect.objectContaining({ agentCursor: cursor(4) }),
+          }),
+        ),
+      );
+      expect(proofCounts).toEqual([4, 5]);
+
+      snapshot.resolve(snapshotResponse());
+      await waitFor(() => expect(h.currentUser).toHaveBeenCalledTimes(6));
       expect(completed).not.toHaveBeenCalled();
       final.resolve(finalOwner);
       if (finalOwner === 'bob') {
@@ -216,12 +233,13 @@ it.each([
         expect(await loading).toMatchObject({ value: { historyLoading: false } });
         expect(completed).toHaveBeenCalledOnce();
       }
-      expect(preview).toHaveBeenCalledOnce();
+      expect(preview).toHaveBeenCalledTimes(2);
       expect(h.snapshot).toHaveBeenCalledOnce();
       expect(h.post).not.toHaveBeenCalled();
     } finally {
       request.abort();
       entry.resolve('alice');
+      live.resolve('alice');
       final.resolve(finalOwner);
       snapshot.resolve(snapshotResponse());
       await loading;

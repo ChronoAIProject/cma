@@ -178,17 +178,11 @@ export async function loadV2Agent(
           conversation.externalApprovalProjection,
           completedFirstPage.externalApprovalProjection,
         ));
-    const idleHeadCoveredByPreview =
-      earlyPreview &&
-      head.active_turn === null &&
-      !head.externalApprovalProjection?.supported &&
-      conversation.cursor <= earlyPreview.conversation.cursor;
     if (
-      !idleHeadCoveredByPreview &&
-      (completedFirstPage === undefined ||
-        completedFirstPage.next_page_cursor !== null ||
-        conversation.cursor > Number(completedFirstPage.through_cursor.split('.').at(-1)) ||
-        waitingAtHead)
+      completedFirstPage === undefined ||
+      completedFirstPage.next_page_cursor !== null ||
+      conversation.cursor > Number(completedFirstPage.through_cursor.split('.').at(-1)) ||
+      waitingAtHead
     )
       await publishPreview(conversation, false);
     return conversation;

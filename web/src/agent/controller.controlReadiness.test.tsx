@@ -1,6 +1,9 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { deferred } from '../data/testing/deferred.test-support';
+import { AGENT_DETAIL, AGENT_TRANSCRIPT } from '../test/agent';
 import { useAgentController } from './controller';
+import { prepareOpeningReads } from './transport/openingReads';
 import {
   binding,
   cursor,
@@ -51,6 +54,102 @@ function opening(active = true) {
   return Object.assign(h, { finish: () => finish(json(page([oldApproval], 2))) });
 }
 beforeEach(() => sessionStorage.clear());
+
+it('starts live updates and enables controls after a matching idle head while the second history page is held', async () => {
+  const h = harness();
+  const head = deferred<Response>();
+  const first = deferred<Response>();
+  const second = deferred<Response>();
+  h.head.mockReturnValue(head.promise);
+  h.snapshot.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+  vi.mocked(h.client.readAgentTranscript).mockResolvedValue(AGENT_TRANSCRIPT);
+  const lineage = {
+    agentId: AGENT_DETAIL.id,
+    workspaceId: AGENT_DETAIL.workspace.id,
+    sandboxId: AGENT_DETAIL.sandbox.id,
+  };
+  const preparation = h.client.agentTransport!.prepareOpening(lineage.agentId, 'alice');
+  preparation.handoff();
+  const reads = prepareOpeningReads(h.client, lineage.agentId, preparation, lineage);
+  await waitFor(() => expect(h.snapshot).toHaveBeenCalledOnce());
+  const view = renderHook(() =>
+    useAgentController(h.client, lineage.agentId, {
+      viewerId: 'alice',
+      authorizedLineage: lineage,
+    }),
+  );
+
+  try {
+    await waitFor(() =>
+      expect(view.result.current.state).toMatchObject({
+        historyLoading: true,
+        conversation: {
+          cursor: 4,
+          messages: expect.arrayContaining([
+            expect.objectContaining({ content: 'The repository is ready.' }),
+          ]),
+        },
+      }),
+    );
+    expect(view.result.current.controlBaselineReady).toBe(false);
+    expect(h.streaming).toBe(false);
+    await act(async () => {
+      first.resolve(
+        json(
+          page(
+            [
+              start,
+              item(2, { type: 'message', role: 'user', content: 'Inspect this repository.' }),
+            ],
+            4,
+            2,
+          ),
+        ),
+      );
+      head.resolve(
+        json({
+          object: 'cma.agent.event_head',
+          schema_version: 1,
+          agent_id: lineage.agentId,
+          incarnation,
+          through_cursor: cursor(4),
+          active_turn: null,
+        }),
+      );
+    });
+    await waitFor(() => expect(h.snapshot).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(h.streaming).toBe(true));
+    expect(view.result.current.state).toMatchObject({
+      historyLoading: true,
+      conversation: {
+        agentCursor: cursor(4),
+        messages: expect.arrayContaining([
+          expect.objectContaining({ content: 'The repository is ready.' }),
+        ]),
+      },
+    });
+    expect(view.result.current.controlBaselineReady).toBe(true);
+
+    await act(async () => {
+      second.resolve(
+        json(
+          page(
+            [
+              item(3, { type: 'message', role: 'assistant', content: 'The repository is ready.' }),
+              item(4, { type: 'turn_completed', turn_sequence: 1 }),
+            ],
+            4,
+          ),
+        ),
+      );
+    });
+    await waitFor(() => expect(view.result.current.state).toMatchObject({ historyLoading: false }));
+  } finally {
+    view.unmount();
+    reads.release();
+    preparation.release();
+  }
+});
 
 it('uses the live target for Stop while later history is held, without replaying it on merge', async () => {
   const h = opening();
