@@ -54,6 +54,37 @@ it('restores the reader position for a revisited Agent instead of jumping to its
   expect(second.container.querySelector('.agent-surface__conversation')!.scrollTop).toBe(300);
 });
 
+it('preserves the saved reading position through a programmatic preview scroll', () => {
+  const persist = vi.fn();
+  const position = { top: 700, pinned: false, persist };
+  const draw = (historyLoading: boolean) => (
+    <MessageStream
+      conversation={conversation()}
+      onApproval={vi.fn()}
+      viewPosition={position}
+      historyLoading={historyLoading}
+    />
+  );
+  const { container, rerender } = render(draw(true));
+  const scroller = container.querySelector('.agent-surface__conversation');
+  if (!(scroller instanceof HTMLElement)) throw new Error('Missing conversation scroller');
+  Object.defineProperties(scroller, {
+    scrollHeight: { value: 1600 },
+    clientHeight: { value: 400 },
+  });
+  fireEvent.scroll(scroller);
+  expect(position.top).toBe(700);
+  expect(persist).not.toHaveBeenCalled();
+
+  scroller.scrollTop = 140;
+  fireEvent.scroll(scroller);
+  expect(position.top).toBe(700);
+  expect(persist).not.toHaveBeenCalled();
+  rerender(draw(false));
+  expect(scroller.scrollTop).toBe(700);
+  expect(position).toMatchObject({ top: 700, pinned: false });
+});
+
 it('renders messages and Agent activity in their original stream order', () => {
   render(<MessageStream conversation={conversation()} onApproval={vi.fn()} />);
   for (const toggle of screen.getAllByRole('button', { name: 'Read package Duration unavailable' }))
@@ -103,6 +134,8 @@ it('follows new content only while the reader stays at the end', () => {
     act(() => resize?.());
     expect(scroller.scrollTop).toBe(1200);
     scroller.scrollTop = 0;
+    act(() => resize?.());
+    expect(scroller.scrollTop).toBe(0);
     fireEvent.scroll(scroller);
     rerender(draw());
     act(() => resize?.());

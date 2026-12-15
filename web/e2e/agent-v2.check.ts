@@ -126,7 +126,12 @@ for (const theme of ['light', 'dark']) {
       await page.reload();
       await expect(toggle).toBeVisible();
       await expect(page.locator('.thinking__reasoning')).toHaveCount(0);
-      await page.locator('.tool-calls__toggle[aria-expanded="false"]').click();
+      const replayedTools = page.getByRole('button', {
+        name: /^Ran 1 command · Read 1 file.*· 1 failed$/,
+      });
+      await expect(replayedTools).toHaveAttribute('aria-expanded', 'false');
+      await replayedTools.press('Enter');
+      await expect(replayedTools).toHaveAttribute('aria-expanded', 'true');
       await expect(page.locator('.tool-call__literal')).toHaveText(['Read package', 'Run tests']);
       await expect.poll(() => fixture.streams.size).toBe(1);
       fixture.append({ type: 'turn_completed', turn_sequence: 1 });
