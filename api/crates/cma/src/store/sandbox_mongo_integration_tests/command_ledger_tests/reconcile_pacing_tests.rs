@@ -300,17 +300,21 @@ async fn unchanged_ten_thousand_row_log_has_one_scan_with_pacing() {
 
 const RECHECK_DELAY: Duration = Duration::from_secs(7);
 
-async fn assert_scheduled(
-    worker: Arc<AgentCommandWorker>,
-    expected: Option<(&AgentCommandId, Duration)>,
-    log: &LogCapture,
-) {
-    let _subscriber = tracing::subscriber::set_default(
+fn capture_reconciliation_log() -> (LogCapture, tracing::subscriber::DefaultGuard) {
+    let log = LogCapture::default();
+    let subscriber = tracing::subscriber::set_default(
         tracing_subscriber::fmt()
             .with_ansi(false)
             .with_writer(log.clone())
             .finish(),
     );
+    (log, subscriber)
+}
+
+async fn assert_scheduled(
+    worker: Arc<AgentCommandWorker>,
+    expected: Option<(&AgentCommandId, Duration)>,
+) {
     let mut scheduler = crate::commands::CommandScheduler::new(worker)
         .with_reconcile_pacing(true)
         .driven();

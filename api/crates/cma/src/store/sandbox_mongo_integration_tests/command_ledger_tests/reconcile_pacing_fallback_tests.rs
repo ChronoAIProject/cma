@@ -251,8 +251,8 @@ async fn absent_agent_defers_dispatched_work_across_polls_and_restart() {
         1
     );
 
-    let log = LogCapture::default();
-    assert_scheduled(worker.clone(), Some((id, RECHECK_DELAY)), &log).await;
+    let (log, _subscriber) = capture_reconciliation_log();
+    assert_scheduled(worker.clone(), Some((id, RECHECK_DELAY))).await;
     let filter = doc! {"_id": id.as_str()};
     let row = store
         .agent_commands
@@ -272,12 +272,12 @@ async fn absent_agent_defers_dispatched_work_across_polls_and_restart() {
         60_000
     );
     for _ in 0..3 {
-        assert_scheduled(worker.clone(), None, &log).await;
+        assert_scheduled(worker.clone(), None).await;
     }
     drop(worker);
     let reopened = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
     let worker = reconcile_worker(reopened.clone(), execution, "after-restart");
-    assert_scheduled(worker.clone(), None, &log).await;
+    assert_scheduled(worker.clone(), None).await;
     assert_eq!(worker.run_scheduled(id).await, Ok(RECHECK_DELAY));
     assert_eq!(
         reopened.agent_commands.find_one(filter).await.unwrap(),
@@ -357,8 +357,8 @@ async fn vanished_command_drops_only_the_stale_candidate() {
     let discovered = worker.discover(&page).await.unwrap();
     assert_eq!(discovered.items.as_slice(), std::slice::from_ref(&command));
     let id = &discovered.items[0].receipt.envelope.command_id;
-    let log = LogCapture::default();
-    assert_scheduled(worker.clone(), Some((id, Duration::ZERO)), &log).await;
+    let (log, _subscriber) = capture_reconciliation_log();
+    assert_scheduled(worker.clone(), Some((id, Duration::ZERO))).await;
 
     assert_eq!(
         store.reconcile_command(id).await,
@@ -374,7 +374,7 @@ async fn vanished_command_drops_only_the_stale_candidate() {
             .unwrap(),
         Some(lane)
     );
-    assert_scheduled(worker, None, &log).await;
+    assert_scheduled(worker, None).await;
     client.database(&name).drop().await.unwrap();
 
     assert_no_reconciliation_retry(&log);
@@ -432,8 +432,8 @@ async fn restored_deleted_agent_settles_without_losing_dispatch_evidence() {
             .deleted_count,
         1
     );
-    let log = LogCapture::default();
-    assert_scheduled(worker.clone(), Some((id, RECHECK_DELAY)), &log).await;
+    let (log, _subscriber) = capture_reconciliation_log();
+    assert_scheduled(worker.clone(), Some((id, RECHECK_DELAY))).await;
     assert_eq!(store.get_command(id).await.unwrap(), Some(command.clone()));
     assert_eq!(
         store
@@ -468,7 +468,7 @@ async fn restored_deleted_agent_settles_without_losing_dispatch_evidence() {
         worker.discover(&page).await.unwrap().items,
         vec![command.clone()]
     );
-    assert_scheduled(worker.clone(), Some((id, Duration::ZERO)), &log).await;
+    assert_scheduled(worker.clone(), Some((id, Duration::ZERO))).await;
 
     let settled = store.get_command(id).await.unwrap().unwrap();
     assert_eq!(settled.revision, command.revision + 1);
@@ -486,7 +486,7 @@ async fn restored_deleted_agent_settles_without_losing_dispatch_evidence() {
     );
     assert_eq!(observation.event_cursor, deletion.seq);
     assert_eq!(budget_rows(&store).await, budget);
-    assert_scheduled(worker.clone(), None, &log).await;
+    assert_scheduled(worker.clone(), None).await;
     assert_eq!(worker.run_scheduled(id).await, Ok(Duration::ZERO));
     assert_eq!(store.get_command(id).await.unwrap(), Some(settled));
     assert_no_reconciliation_retry(&log);
