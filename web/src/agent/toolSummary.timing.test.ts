@@ -26,7 +26,7 @@ it('adds a same-second command to a group with a recorded interval', () => {
   const fast = call({ startedAt: at, finishedAt: at });
   const timed = call({ id: 'timed', startedAt: at, finishedAt: '2026-11-05T14:33:02Z' });
   expect(summarizeTools([fast]).duration).toBe('<1s');
-  expect(summarizeTools([fast, timed]).duration).toBe('2s');
+  expect(summarizeTools([fast, timed]).duration).toBe('<4s');
 });
 
 it.each([
@@ -57,7 +57,7 @@ it('keeps the sum of parallel tool intervals, including mixed tool kinds', () =>
 it('does not imply fractional precision for whole-second timestamps, including mixed precision groups', () => {
   const seconds = call({ startedAt: '2026-11-05T14:33:00Z', finishedAt: '2026-11-05T14:33:02Z' });
   expect(summarizeTools([seconds]).duration).toBe('2s');
-  expect(summarizeTools([seconds, call()]).duration).toBe('3s');
+  expect(summarizeTools([seconds, call()]).duration).toBe('<4s');
 });
 
 it.each(['running', 'in_progress', 'future-status'])(

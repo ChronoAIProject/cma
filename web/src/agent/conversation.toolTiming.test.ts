@@ -1,12 +1,15 @@
 import { expect, it, vi } from 'vitest';
+import { v2AgentEventItem } from '../api-client/agent-events-v2/types';
 import type { AgentEvent, AgentLiveEvent } from '../api/types';
+import { mergeTranscriptSnapshot } from './chronology';
 import {
   conversationFromTranscript,
   foldAgentEvent,
   foldLiveEvent as foldLive,
 } from './conversation';
-import { mergeTranscriptSnapshot } from './chronology';
 import { summarizeTools } from './toolSummary';
+import { toolTimingLabel } from './toolTiming';
+import { foldV2Item } from './transport/projection';
 
 const foldLiveEvent = (
   state: ReturnType<typeof conversationFromTranscript>,
@@ -44,6 +47,79 @@ const live = (type: string, timestamp?: string): AgentLiveEvent => ({
   toolCallName: 'Check fixture',
   'cma:toolKind': 'execute',
   timestamp,
+});
+
+function replayTools(intervals: readonly { start: string; finish: string; title?: string }[]) {
+  let state = empty();
+  let sequence = 0;
+  const append = (at: string, kind: unknown) => {
+    sequence += 1;
+    state = foldV2Item(
+      state,
+      v2AgentEventItem({
+        sequence,
+        cursor: `ag1.${'a'.repeat(64)}.${sequence}`,
+        appended_at: at,
+        kind,
+        response_binding: null,
+      }),
+    );
+  };
+  append(start, { type: 'turn_started', turn_sequence: 1 });
+  for (const [index, interval] of intervals.entries()) {
+    const callId = `tool-${index}`;
+    append(interval.start, {
+      type: 'tool_started',
+      call_id: callId,
+      title: interval.title ?? 'Check fixture',
+      kind: 'execute',
+      status: 'running',
+    });
+    append(interval.finish, {
+      type: 'tool_updated',
+      call_id: callId,
+      title: null,
+      status: 'completed',
+    });
+  }
+  append(end, { type: 'turn_completed', turn_sequence: 1 });
+  return state.toolCalls;
+}
+
+it.each([
+  '2026-11-05',
+  '2026-02-29T14:33:00Z',
+  '2026-04-31T14:33:00Z',
+  '2026-11-05T14:33Z',
+  '2026-11-05T14:33:00',
+  '2026-11-05T24:00:00Z',
+  '2026-11-05T14:33:00+01:60',
+])('excludes unusable recorded timestamps from screen timing (%s)', (invalid) => {
+  const title = 'xdotool click 1';
+  const tools = replayTools([
+    { start: invalid, finish: invalid, title },
+    { start, finish: end, title },
+  ]);
+  expect(tools.map(toolTimingLabel)).toEqual([undefined, '0.6s']);
+  expect(summarizeTools(tools).duration).toBe('0.6s');
+});
+
+it.each([
+  ['2026-11-05T14:33:00.0009Z', '2026-11-05T14:33:00.0001Z', undefined],
+  ['2026-11-05T14:33:00.0009Z', '2026-11-05T14:33:00.1001Z', '<0.1s'],
+  ['2028-02-29T23:59:59.950+02:00', '2028-02-29T22:00:00.050Z', '0.1s'],
+  ['2026-11-05T14:33:00.0000000000000000001Z', '2026-11-05T14:33:00.100Z', '<0.1s'],
+])('compares the supplied fractional precision (%s to %s)', (from, to, duration) => {
+  const tools = replayTools([{ start: from, finish: to }]);
+  expect(tools.map(toolTimingLabel)).toEqual([duration]);
+  expect(summarizeTools(tools).duration).toBe(duration);
+});
+
+it('bounds the sum of coarse command timings without claiming the group finished in one second', () => {
+  const interval = { start: '2026-11-05T14:33:00Z', finish: '2026-11-05T14:33:00Z' };
+  const tools = replayTools([interval, interval]);
+  expect(tools.map(toolTimingLabel)).toEqual(['<1s', '<1s']);
+  expect(summarizeTools(tools).duration).toBe('<2s');
 });
 
 it.each([

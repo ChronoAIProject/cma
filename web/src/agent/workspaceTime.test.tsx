@@ -70,8 +70,9 @@ it.each([
 
 it('accepts equal whole-second timestamps and renders the recorded precision', () => {
   const at = '2026-11-05T14:33:00Z';
-  expect(toolDuration(at, at)).toBe(0);
-  expect(durationLabel(0, true)).toBe('<1s');
+  const duration = toolDuration(at, at);
+  expect(duration?.ticks).toBe(0n);
+  expect(duration && durationLabel(duration)).toBe('<1s');
 });
 
 it.each([
@@ -81,5 +82,5 @@ it.each([
   [100, '0.1s'],
   [550, '0.6s'],
 ])('preserves recorded time without rounding %i ms to zero', (value, label) => {
-  expect(durationLabel(value)).toBe(label);
+  expect(durationLabel({ ticks: BigInt(value), ticksPerSecond: 1000n })).toBe(label);
 });
