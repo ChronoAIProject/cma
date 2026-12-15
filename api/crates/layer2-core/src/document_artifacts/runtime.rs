@@ -154,6 +154,7 @@ fn authority_error(error: AgentAccessError) -> DocumentError {
         AgentAccessError::Conflict
         | AgentAccessError::StaleGithubApproval
         | AgentAccessError::CatalogChanged
+        | AgentAccessError::CatalogSlugCollision
         | AgentAccessError::CatalogUnlisted => DocumentError::Conflict,
     }
 }

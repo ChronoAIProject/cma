@@ -78,6 +78,11 @@ pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> R
                         "The owner must authorize the requested service and backing resources"
                     }
                     AgentAccessError::CatalogChanged => "The service listing changed. Verify the listing before requesting access.",
+                    AgentAccessError::CatalogSlugCollision => {
+                        return result(id, super::catalog::reply(json!({
+                            "status":"unavailable","retryable":false,"reason":error.to_string()
+                        })));
+                    }
                     AgentAccessError::CatalogUnlisted => {
                         return result(id, super::catalog::reply(json!({"status":"unlisted"})));
                     }

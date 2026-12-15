@@ -50,6 +50,16 @@ const PROVIDER_MALFORMED: &str = "NyxID response was not usable";
 const CREDENTIAL_UNAVAILABLE: &str = "visitor credential lookup failed";
 const PROVIDER_HTTP_TIMEOUT: Duration = Duration::from_secs(15);
 
+fn bounded_user_services(
+    listing: UserServiceListing,
+) -> Result<Vec<UserServiceRow>, ServiceConnectionError> {
+    let rows = listing.into_rows();
+    if rows.len() > USER_SERVICES_MAX_ROWS {
+        return Err(malformed());
+    }
+    Ok(rows)
+}
+
 #[async_trait]
 pub(crate) trait VisitorCredentialSource: Send + Sync {
     async fn credential_for(&self, owner: &SubjectId) -> Result<Option<SecretValue>, StoreError>;
@@ -122,20 +132,24 @@ impl NyxidServiceConnectionBroker {
         deadline: Option<Instant>,
     ) -> Result<Vec<UserServiceRow>, ServiceConnectionError> {
         let response = self
-            .send(
-                self.http
-                    .get(self.endpoint(USER_SERVICES_PATH))
-                    .bearer_auth(credential.expose()),
-                false,
-                deadline,
-            )
+            .user_services_response(credential.expose(), deadline)
             .await?;
-        let listing = decode(response).await?;
-        let rows = UserServiceListing::into_rows(listing);
-        if rows.len() > USER_SERVICES_MAX_ROWS {
-            return Err(malformed());
-        }
-        Ok(rows)
+        bounded_user_services(decode(response).await?)
+    }
+
+    async fn user_services_response(
+        &self,
+        credential: &str,
+        deadline: Option<Instant>,
+    ) -> Result<Response, ServiceConnectionError> {
+        self.send(
+            self.http
+                .get(self.endpoint(USER_SERVICES_PATH))
+                .bearer_auth(credential),
+            false,
+            deadline,
+        )
+        .await
     }
 
     async fn send(

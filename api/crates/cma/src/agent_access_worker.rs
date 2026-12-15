@@ -4,7 +4,7 @@ use std::{sync::Arc, time::Duration};
 
 use futures_util::future::BoxFuture;
 use layer2_core::resource_access::CallerContext;
-use layer2_core::sandbox::agent_access::AgentAccessError;
+use layer2_core::sandbox::agent_access::{AgentAccessError, CATALOG_SLUG_COLLISION_CODE};
 use layer2_core::sandbox::agent_access_catalog::RequestableCatalogSource;
 use layer2_core::sandbox::agent_io::{
     AgentCommandService, CommandAuthorizationError, PersonalCommandAdmissionAuthority,
@@ -197,6 +197,7 @@ impl AgentAccessWorker {
                         AgentAccessError::CatalogUnlisted | AgentAccessError::CatalogChanged => {
                             "requested_service_listing_changed"
                         }
+                        AgentAccessError::CatalogSlugCollision => CATALOG_SLUG_COLLISION_CODE,
                         AgentAccessError::NotFound => "agent_identity_changed",
                         _ => "access_update_cannot_continue",
                     };

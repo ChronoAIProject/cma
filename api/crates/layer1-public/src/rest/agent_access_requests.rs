@@ -11,7 +11,7 @@ use axum::{
 use layer2_core::{
     sandbox::agent_access::{
         validate_access_services, AgentAccessError, AgentAccessRequest, AgentAccessRequests,
-        AgentAccessStatus, GithubConnectionApproval,
+        AgentAccessStatus, GithubConnectionApproval, CATALOG_SLUG_COLLISION_CODE,
     },
     AgentId, SandboxId,
 };
@@ -99,7 +99,10 @@ impl From<AgentAccessRequest> for AgentAccessRequestView {
             conversation_sequence: value.conversation_sequence,
             retry_of: value.retry_of,
             connection,
-            error: value.error,
+            error: value.error.map(|code| match code.as_str() {
+                CATALOG_SLUG_COLLISION_CODE => AgentAccessError::CatalogSlugCollision.to_string(),
+                _ => code,
+            }),
             github_approval: value
                 .github_approval
                 .map(|approval| GithubApprovalContextView {
@@ -319,6 +322,9 @@ fn problem(error: AgentAccessError) -> Response {
             (StatusCode::CONFLICT, "agent_access_stale_github_approval")
         }
         AgentAccessError::CatalogChanged => (StatusCode::CONFLICT, "agent_access_catalog_changed"),
+        AgentAccessError::CatalogSlugCollision => {
+            (StatusCode::CONFLICT, CATALOG_SLUG_COLLISION_CODE)
+        }
         AgentAccessError::CatalogUnlisted => {
             (StatusCode::CONFLICT, "agent_access_service_unlisted")
         }

@@ -5,6 +5,7 @@ use layer2_core::sandbox::agent_access_catalog::{
     RequestableCatalog, RequestableService, MAX_CATALOG_ROWS,
 };
 
+use super::super::bounded_user_services;
 use super::*;
 
 const OWNER_CATALOG_PATH: &str = "/api/v1/catalog";
@@ -73,7 +74,7 @@ impl NyxidServiceConnectionBroker {
                 retained.expose()
             }
         };
-        let (catalog, metadata) = tokio::try_join!(
+        let (catalog, metadata, user_services) = tokio::try_join!(
             async {
                 let response = self
                     .send(
@@ -99,8 +100,30 @@ impl NyxidServiceConnectionBroker {
                     .await?;
                 decode_complete::<ServiceMetadata>(response).await
             },
+            async {
+                let response = self.user_services_response(credential, None).await?;
+                bounded_user_services(decode_complete(response).await?)
+            },
         )?;
-        join_catalog(catalog, metadata)
+        let catalog = join_catalog(catalog, metadata)?;
+        let collisions: BTreeSet<_> = catalog
+            .entries()
+            .iter()
+            .filter(|entry| {
+                user_services.iter().any(|row| {
+                    (row.slug == entry.slug || row.id == entry.slug)
+                        && row.catalog_service_id.as_deref() != Some(entry.catalog_id.as_str())
+                })
+            })
+            .map(|entry| entry.slug.clone())
+            .collect();
+        if !collisions.is_empty() {
+            tracing::debug!(
+                blocked_slugs = collisions.len(),
+                "Catalog services have conflicting owner service bindings"
+            );
+        }
+        Ok(catalog.with_slug_collisions(collisions))
     }
 }
 
