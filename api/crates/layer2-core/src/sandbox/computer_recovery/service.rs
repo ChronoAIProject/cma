@@ -2,7 +2,9 @@ use super::*;
 use crate::resource_access::{ResourceAccessSnapshot, ResourceOwner};
 use crate::sandbox::{
     agent_access_tool::{AgentAccessRequester, AgentAccessToolAuthenticator},
-    agent_environment::computer_recovery::{digest, ComputerRecoveryPlan, Facts, OwnerPermission},
+    agent_environment::computer_recovery::{
+        digest, ComputerRecoveryPlan, Facts, OwnerPermission, DESKTOP_REQUIREMENT,
+    },
     agent_environment::{AgentEnvironment, EnvironmentAvailability as Availability},
     task_experience::TaskExperienceCapability::{BrowserTakeover, DesktopEnable},
 };
@@ -160,11 +162,12 @@ impl AgentFileService {
             && sandbox.in_flight_operation().is_none()
             && agent.status.is_live()
             && agent.requested_stop_reason.is_none();
+        let desktop_sandbox = crate::sandbox::desktop::has_desktop(agent, sandbox);
         let desktop = self.recovery_desktop_admitted
             && live
             && authority.owner
             && sandbox.runtime.is_some()
-            && crate::sandbox::desktop::has_desktop(agent, sandbox);
+            && desktop_sandbox;
         let incarnation = AgentEnvironment::incarnation(id, sandbox);
         let end = authority
             .access_expiry
@@ -233,7 +236,7 @@ impl AgentFileService {
             manual,
             incarnation: incarnation.as_deref(),
         }
-        .actions();
+        .actions(desktop_sandbox);
         let observed_at = crate::rfc3339_at(SystemTime::now());
         let binding = digest(
             serde_json::to_vec(&(
@@ -272,6 +275,7 @@ impl AgentFileService {
             screen,
             control,
             enable,
+            desktop_requirement: (!desktop_sandbox).then_some(DESKTOP_REQUIREMENT),
             actions,
         })
     }

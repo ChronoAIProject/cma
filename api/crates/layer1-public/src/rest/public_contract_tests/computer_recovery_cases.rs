@@ -8,6 +8,58 @@ use layer3_adapter::{BrowserObservation, BrowserState};
 use serde_json::Value;
 use tower::ServiceExt;
 
+const DESKTOP_REQUIREMENT: &str =
+    "Live screen and browser controls require a Desktop Sandbox. Start or switch to a Desktop Sandbox.";
+
+async fn mark_desktop(store: &layer2_core::sandbox::store::InMemorySandboxStore) {
+    let id = layer2_core::SandboxId("sbx_route".into());
+    let mut sandbox = store.get_sandbox(&id).await.unwrap().unwrap();
+    sandbox.profile.content.environment_variables.push(
+        layer2_core::profiles::EnvironmentVariable {
+            name: "CMA_MACHINE_INCLUDED".into(),
+            value: "1".into(),
+        },
+    );
+    let revision = sandbox.revision;
+    sandbox.revision += 1;
+    store.save_sandbox(revision, sandbox).await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn computer_recovery_desktop_retains_screen_actions_without_advisory() {
+    let runtime = Arc::new(runtime::Files::new("browser_control"));
+    let mut ready = BrowserObservation::idle(BrowserState::Ready);
+    ready.context_id = Some("e9ed9ab9-02a9-4c1e-91f5-7e13ca191b24".into());
+    *runtime.browser_reply.lock().unwrap() = ready;
+    let (fixture, store) =
+        scenario_with_runtime_store("filesystem_recovery_owner", runtime, &"b".repeat(32))
+            .await
+            .unwrap();
+    mark_desktop(&store).await;
+    let response = fixture
+        .router
+        .oneshot(request(
+            Method::GET,
+            "/api/v1/agents/agt_shared_read/environment?computer_recovery=true",
+            fixture.subject.unwrap(),
+            None,
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap();
+    let plan = &body["recovery"];
+    assert_eq!(plan["screen"], "agent_browser");
+    assert!(plan.get("desktop_requirement").is_none());
+    assert!(plan["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|action| action["kind"] == "open_screen"));
+}
+
 #[tokio::test(start_paused = true)]
 async fn computer_recovery_cold_cache_keeps_pending_observation_and_refresh_hint() {
     let runtime = Arc::new(runtime::Files::new("browser_control"));
@@ -39,8 +91,8 @@ async fn computer_recovery_cold_cache_keeps_pending_observation_and_refresh_hint
     assert!(!cold["control"]["writable"].as_bool().unwrap());
     assert!(cold["revalidate_at"].is_string());
     assert!(cold["access_revalidate_at"].is_null());
-    assert_eq!(cold["recovery"]["screen"], "agent_browser");
-    assert_eq!(cold["recovery"]["control"], "available");
+    assert_eq!(cold["recovery"]["screen"], "none");
+    assert_eq!(cold["recovery"]["control"], "unavailable");
     assert_eq!(
         cold["recovery"]["permission_revision"],
         cold["policy_revision"]
@@ -54,7 +106,8 @@ async fn computer_recovery_cold_cache_keeps_pending_observation_and_refresh_hint
     let warm = read().await;
     assert_eq!(warm["browser"]["state"], "available");
     assert_eq!(warm["control"]["writable"], true);
-    assert_eq!(warm["recovery"]["screen"], "agent_browser");
+    assert_eq!(warm["recovery"]["screen"], "none");
+    assert_eq!(warm["recovery"]["desktop_requirement"], DESKTOP_REQUIREMENT);
     assert!(warm["revalidate_at"].is_null());
 }
 
@@ -90,7 +143,10 @@ async fn computer_recovery_rest_reports_only_the_current_owner_actions() {
         }
         let plan = &body["recovery"];
         assert_eq!(plan["schema_revision"], 1, "{body}");
-        assert_eq!(plan["screen"], "unknown");
+        assert_eq!(plan["screen"], "none");
+        assert_eq!(plan["enable"], "unavailable");
+        assert_eq!(plan["control"], "unavailable");
+        assert_eq!(plan["desktop_requirement"], DESKTOP_REQUIREMENT);
         let actions: Vec<_> = plan["actions"]
             .as_array()
             .unwrap()
@@ -100,9 +156,9 @@ async fn computer_recovery_rest_reports_only_the_current_owner_actions() {
         assert_eq!(
             actions,
             if owner {
-                vec!["recheck", "manual_review"]
+                vec!["manual_review"]
             } else {
-                vec!["recheck"]
+                Vec::<&str>::new()
             }
         );
         assert!(!plan.to_string().contains("private-native-id"));
@@ -241,7 +297,7 @@ async fn computer_recovery_tool_is_discovered_and_binds_the_confirmed_runtime_an
     .unwrap();
     let service = AgentFileService::new(
         Arc::new(ResourceAccessService::new(
-            store,
+            store.clone(),
             Arc::new(Authority(std::sync::Mutex::new(Reply::Member))),
         )),
         runtime,
@@ -293,6 +349,7 @@ async fn computer_recovery_tool_is_discovered_and_binds_the_confirmed_runtime_an
     let plan = &response["result"]["structuredContent"];
     let observed = rest
         .router
+        .clone()
         .oneshot(request(
             Method::GET,
             "/api/v1/agents/agt_shared_read/environment?computer_recovery=true",
@@ -305,6 +362,24 @@ async fn computer_recovery_tool_is_discovered_and_binds_the_confirmed_runtime_an
     let observed: Value =
         serde_json::from_slice(&to_bytes(observed.into_body(), 65536).await.unwrap()).unwrap();
     assert_eq!(plan["actions"], observed["recovery"]["actions"]);
+    assert_eq!(plan["desktop_requirement"], DESKTOP_REQUIREMENT);
+    assert_eq!(
+        plan["desktop_requirement"],
+        observed["recovery"]["desktop_requirement"]
+    );
+    let text = response["result"]["content"][0]["text"].as_str().unwrap();
+    assert_eq!(text.matches(DESKTOP_REQUIREMENT).count(), 1);
+    assert!(!text.contains("Enable browser"));
+    assert!(!plan.to_string().contains("Enable browser"));
+    mark_desktop(&store).await;
+    let (_, desktop) = tool(&app, &bearer, "tools/call", params(json!({}))).await;
+    assert_eq!(desktop["result"]["isError"], false);
+    assert!(desktop["result"]["structuredContent"]
+        .get("desktop_requirement")
+        .is_none());
+    let desktop_text = desktop["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(!desktop_text.contains(DESKTOP_REQUIREMENT));
+    assert!(desktop_text.contains("Original conversation"));
     let (_, forged) = tool(
         &app,
         &bearer,
