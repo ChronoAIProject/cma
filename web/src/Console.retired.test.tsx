@@ -213,7 +213,7 @@ it.each(['ready', 'error'] as const)(
     await waitFor(() => expect(replay).toHaveBeenCalled());
     const liveSignal = replay.mock.lastCall![1].signal;
     fireEvent.click(screen.getByRole('button', { name: 'Show Agent files' }));
-    if (outcome === 'ready') fireEvent.click(screen.getByRole('tab', { name: 'Files' }));
+    expect(screen.getByRole('tab', { name: 'Files', selected: true })).toBeVisible();
     expect(screen.getByRole('complementary', { name: 'Agent computer' })).toBeVisible();
     const storedDraft = readAgentDraft('owner', 'agt_1');
     expect(storedDraft.content).toBe('Keep this unsent draft');

@@ -12,7 +12,7 @@ async function narrowHeader(page: Page, title: string, owner: boolean) {
   const more = header.getByRole('button', { name: 'More Agent actions' });
   const actions = [header.getByRole('button', { name: 'Show Agent files' }), more];
   const share = header.getByRole('button', { name: 'Share', exact: true });
-  if (owner) actions.splice(2, 0, share);
+  if (owner) actions.splice(1, 0, share);
   else await expect(share).toHaveCount(0);
   const widths = [479, 480, 481, 500, 520, 390, 320].map((width) => ({
     width,
