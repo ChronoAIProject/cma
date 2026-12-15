@@ -6,6 +6,7 @@ import { ResourceLink } from '../resources/ResourceLink';
 import { Alert } from '../ui/Alert';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
+import { IconRefreshOutline16 } from '../ui/icons';
 import { Table, TableCell } from '../ui/Table';
 import { stateLabels, stateTones, type BotClient } from './model';
 import { useBots } from '../data/bots';
@@ -42,7 +43,14 @@ export function BotsList({
           description="Choose an Event Gateway connection and configure the Agent that handles its messages."
           actions={
             <>
-              <Button onClick={current.reload}>Refresh consumers</Button>
+              <Button
+                variant="outline"
+                icon={<IconRefreshOutline16 />}
+                aria-label="Refresh consumers"
+                onClick={current.reload}
+              >
+                Refresh
+              </Button>
               <Button variant="primary" onClick={() => onNavigate({ kind: 'bot_new' })}>
                 New consumer
               </Button>
@@ -91,19 +99,25 @@ export function BotsList({
         {page === undefined ? null : (
           <nav className="bots__actions" aria-label="Consumer pages">
             <Button
+              variant="outline"
+              size="sm"
+              aria-label="Previous page"
               disabled={cursors.length === 1}
               onClick={() => setCursors((values) => values.slice(0, -1))}
             >
-              Previous page
+              Previous
             </Button>
             <span>Page {cursors.length}</span>
             <Button
+              variant="outline"
+              size="sm"
+              aria-label="Next page"
               disabled={
                 !current.fresh || page.next_after === null || cursors.includes(page.next_after)
               }
               onClick={() => setCursors((values) => [...values, page.next_after ?? undefined])}
             >
-              Next page
+              Next
             </Button>
           </nav>
         )}

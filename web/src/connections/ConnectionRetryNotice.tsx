@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Alert } from '../ui/Alert';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import type { useConnectionRetry } from './connectionRetry';
 
@@ -18,11 +19,13 @@ export function ConnectionRetryNotice({
   }, [retryFloor, seconds]);
   if (seconds === 0) return null;
   return (
-    <AsyncStatus as="p" live="polite">
-      Connection verification is temporarily unavailable.{' '}
-      <span aria-live="off">
-        Retrying in {seconds} {seconds === 1 ? 'second' : 'seconds'}…
-      </span>
-    </AsyncStatus>
+    <Alert tone="info" live={false}>
+      <AsyncStatus as="p" live="polite">
+        Connection verification is temporarily unavailable.{' '}
+        <span aria-live="off">
+          Retrying in {seconds} {seconds === 1 ? 'second' : 'seconds'}…
+        </span>
+      </AsyncStatus>
+    </Alert>
   );
 }

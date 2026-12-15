@@ -453,7 +453,7 @@ export function SharedAgent({
         )}
       </div>
       {ready === undefined ? null : can('interact') ? (
-        <div className="agent-surface__input">
+        <div className={`agent-surface__input ${timeline.inputStack}`}>
           <Composer
             beforeSend={beforeSend}
             settings={
@@ -495,8 +495,8 @@ export function SharedAgent({
           />
         </div>
       ) : (
-        <div className="agent-surface__input">
-          <div className="agent-composer">
+        <div className={`agent-surface__input ${timeline.inputStack}`}>
+          <div className={`agent-composer ${timeline.composer}`}>
             <p className="agent-composer__notice">
               You can view this Agent. Your current access does not allow interaction.
             </p>

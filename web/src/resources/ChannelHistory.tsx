@@ -4,6 +4,7 @@ import type { ChannelBinding, ChannelUsageEvent } from '@cma/client';
 import type { ResourceViewsClient } from './client';
 import { useChannelHistory } from '../data/resourceDetails';
 import { Button } from '../ui/Button';
+import { IconRefreshOutline16 } from '../ui/icons';
 import './ChannelHistory.css';
 
 const reasons: Record<ChannelUsageEvent['reason'], string> = {
@@ -126,13 +127,22 @@ export function ChannelHistory({
   const current = useChannelHistory(client, id, cursor, enabled);
   return (
     <section className="channel-history" aria-label="Channel binding history">
-      <p>
-        Recorded attachments, changes and accepted channel messages. Creation origin stays with the
-        Agent.
-      </p>
-      <Button size="sm" disabled={!enabled} onClick={current.reload}>
-        Refresh channel history
-      </Button>
+      <div className="channel-history__header">
+        <p>
+          Recorded attachments, changes and accepted channel messages. Creation origin stays with
+          the Agent.
+        </p>
+        <Button
+          variant="outline"
+          size="sm"
+          icon={<IconRefreshOutline16 />}
+          aria-label="Refresh channel history"
+          disabled={!enabled}
+          onClick={current.reload}
+        >
+          Refresh
+        </Button>
+      </div>
       {current.state.status === 'loading' ? (
         <AsyncStatus as="p" live="polite">
           Loading channel history
@@ -167,14 +177,18 @@ export function ChannelHistory({
           )}
           <div className="channel-history__pages">
             <Button
+              variant="outline"
               size="sm"
+              aria-label="Previous channel events"
               disabled={cursors.length === 1}
               onClick={() => setCursors((values) => values.slice(0, -1))}
             >
-              Previous channel events
+              Previous
             </Button>
             <Button
+              variant="outline"
               size="sm"
+              aria-label="Next channel events"
               disabled={current.state.value.next === undefined}
               onClick={() => {
                 if (current.state.status !== 'ready') return;
@@ -182,7 +196,7 @@ export function ChannelHistory({
                 if (next !== undefined) setCursors((values) => [...values, next]);
               }}
             >
-              Next channel events
+              Next
             </Button>
           </div>
         </>

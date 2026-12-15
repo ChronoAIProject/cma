@@ -7,7 +7,9 @@ import { GitHubConnectionCard } from '../connections/GithubConnectionCard';
 import type { ConnectionTarget } from '../connections/client';
 import { ScopeSettings } from '../agent/ScopeSettings';
 import { loadScopeUpdate } from '../agent/scopeUpdateStorage';
+import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
+import { IconChevronDownOutline14, IconChevronRightOutline14 } from '../ui/icons';
 import { ReferenceLink } from '../profiles/ReferenceLink';
 import { isCodexConnection } from '../profiles/modelProvider';
 import type { SandboxContents } from '../resources/retainedOwnerViews';
@@ -175,19 +177,26 @@ export function SandboxAccess({
             />
           </details>
         ) : owner && contents?.failed ? (
-          <p>
-            Service access could not be loaded.{' '}
-            <Button size="sm" onClick={onRetry}>
-              Try again
-            </Button>
-          </p>
+          <Alert
+            tone="warning"
+            live={false}
+            actions={
+              <Button variant="outline" size="sm" onClick={onRetry}>
+                Try again
+              </Button>
+            }
+          >
+            Service access could not be loaded.
+          </Alert>
         ) : owner && contents && !hasAgents ? (
           <p>Tool access can be changed once this environment has a task.</p>
         ) : null}
         {canInspectGitHub ? (
-          <>
+          <div className="sandbox-page__disclosure-row">
             <Button
+              variant="outline"
               size="sm"
+              icon={showGitHub ? <IconChevronDownOutline14 /> : <IconChevronRightOutline14 />}
               aria-expanded={showGitHub}
               onClick={() => setShowGitHub((open) => !open)}
             >
@@ -196,7 +205,7 @@ export function SandboxAccess({
             {showGitHub && active ? (
               <GitHubConnectionCard owner={owner} target={githubTarget} currentId={null} />
             ) : null}
-          </>
+          </div>
         ) : null}
       </section>
       <section className="sandbox-page__band" aria-label="Skills by workspace">
