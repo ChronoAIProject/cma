@@ -573,3 +573,22 @@ it('lights only satisfied progress segments even while a handoff is active', asy
   expect(bar).toHaveAttribute('aria-valuenow', '1');
   expect(bar.querySelectorAll('[data-verified="true"]')).toHaveLength(1);
 });
+
+it('keeps Cancel available in inline mode after all connections are verified when onCancel is provided', async () => {
+  const { client, connected } = fixture();
+  connected.add('api-github');
+  connected.add('api-ornn');
+  connected.add('codex-oauth');
+  const onReady = vi.fn();
+  const onCancel = vi.fn();
+  render(
+    <ConnectionWizard target={target} client={client} onReady={onReady} onCancel={onCancel} />,
+  );
+  await flush();
+  expect(onReady).toHaveBeenCalledTimes(1);
+  expect(screen.getByText('All connections verified.')).toBeVisible();
+  const cancelButton = screen.getByRole('button', { name: 'Cancel' });
+  expect(cancelButton).toBeEnabled();
+  fireEvent.click(cancelButton);
+  expect(onCancel).toHaveBeenCalledTimes(1);
+});

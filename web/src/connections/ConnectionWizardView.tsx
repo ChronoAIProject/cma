@@ -152,7 +152,14 @@ export function ConnectionWizardView({
   };
 
   const renderActions = () => {
-    if (done) return null;
+    if (done) {
+      if (!running && onCancel === undefined) return null;
+      return (
+        <Button variant="outline" onClick={cancel}>
+          Cancel
+        </Button>
+      );
+    }
     if (terminalError) {
       if (onCancel === undefined && presentation === 'inline') return null;
       return (
