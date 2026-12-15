@@ -72,10 +72,10 @@ fn managed_identity_guidance_is_once_in_each_new_admission_revision() {
     for ((base, entry), revision) in selectors
         .into_iter()
         .zip(managed_guidance().iter().rev())
-        .zip(19..=25)
+        .zip(26..=32)
     {
         let retained = entry.public_source.as_str();
-        assert_eq!(prepared_revision(retained), Some(revision - 7));
+        assert_eq!(prepared_revision(retained), Some(revision - 14));
         assert!(is_prepared_prompt(retained));
         let owner = "  Keep the original owner text.\n";
         let retained_prompt = compose_managed(Some(retained), owner);
@@ -110,6 +110,24 @@ fn managed_identity_guidance_is_once_in_each_new_admission_revision() {
                 (Some(fresh), owner)
             );
         }
+    }
+}
+
+#[test]
+fn admitted_managed_identity_guidance_retains_its_original_revisions() {
+    let original_instruction = "In a managed Sandbox, use the connected service's own identity operation through the CMA proxy when identity is required. Scoped Agent keys cannot verify a human session with `nyxid whoami`. Never run it, run or recommend `nyxid login`, or override the managed connection. For missing service access use CMA's native access request, wait for confirmation and recheck the service. If identity remains unverified, stop the protected operation and preserve the draft.";
+    let anchor = "Use managed gh for private or authenticated access";
+    let owner = "  Keep the original owner text.\n";
+
+    for (entry, revision) in managed_guidance().iter().rev().zip(19..=25) {
+        let admitted = entry.public_source.replacen(
+            anchor,
+            &format!("\n{original_instruction}\n\n{anchor}"),
+            1,
+        );
+        let prompt = format!("{admitted}\n\n{owner}");
+        assert_eq!(split_managed(&prompt), (Some(admitted.as_str()), owner));
+        assert_eq!(prepared_revision(&admitted), Some(revision));
     }
 }
 
