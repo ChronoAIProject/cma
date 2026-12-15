@@ -387,7 +387,7 @@ export function ActiveAgentSurface(
             />
           </OwnerMessageStream>
         </div>
-        <div className="agent-surface__input">
+        <div className={`agent-surface__input ${timeline.inputStack}`}>
           <SandboxFundingNotice
             funding={ownerFunding}
             paused={observed?.stale === false && currentSandbox?.status === 'paused'}

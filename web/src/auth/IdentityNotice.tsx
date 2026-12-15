@@ -10,7 +10,11 @@ export function IdentityNotice() {
     <Alert
       tone="warning"
       title="Your sign-in could not be checked"
-      actions={<Button onClick={retry}>Retry now</Button>}
+      actions={
+        <Button variant="outline" size="sm" onClick={retry}>
+          Retry now
+        </Button>
+      }
     >
       Your drafts are still here. You can keep editing.
     </Alert>

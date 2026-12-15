@@ -22,7 +22,7 @@ export function RepeatChoice({
       dismissible={!busy}
       footer={
         <>
-          <Button disabled={busy} onClick={() => onChoose('new')}>
+          <Button variant="outline" disabled={busy} onClick={() => onChoose('new')}>
             {publicCopy.fresh}
           </Button>
           <Button variant="primary" disabled={busy} onClick={() => onChoose('resume')}>

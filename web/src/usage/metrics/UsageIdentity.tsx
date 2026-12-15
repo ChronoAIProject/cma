@@ -31,6 +31,7 @@ export function UsageIdentity({
         <code aria-hidden="true">{compactIdentity(value)}</code>
       </span>
       <Button
+        variant="ghost"
         size="sm"
         icon={<IconCopyOutline16 />}
         aria-label={copyLabel}

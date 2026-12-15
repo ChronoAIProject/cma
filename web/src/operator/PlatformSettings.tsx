@@ -90,6 +90,8 @@ export function PlatformSettingsView({
       <FailureNotice failure={failure} />
       {failure === undefined ? null : (
         <Button
+          variant="outline"
+          size="sm"
           icon={<IconRefreshOutline16 />}
           ref={itemRef('retry')}
           onClick={() => void read.refetch()}
@@ -382,6 +384,8 @@ function SettingsEditor({
             </p>
             <div className="operator-actions">
               <Button
+                variant="outline"
+                size="sm"
                 disabled={busy || current === undefined}
                 onClick={() => {
                   if (current !== undefined) acceptCurrent(current, false);
@@ -390,6 +394,8 @@ function SettingsEditor({
                 Load current values
               </Button>
               <Button
+                variant="outline"
+                size="sm"
                 disabled={busy || current === undefined || reviewIssues.length > 0}
                 onClick={() => {
                   if (current !== undefined) acceptCurrent(current, true);
@@ -399,6 +405,8 @@ function SettingsEditor({
               </Button>
               {current === undefined && !reconnectReview ? (
                 <Button
+                  variant="outline"
+                  size="sm"
                   disabled={busy}
                   icon={<IconRefreshOutline16 />}
                   onClick={() => void reread()}
@@ -437,7 +445,12 @@ function SettingsEditor({
       </div>
       {!panel && partialAvailability ? (
         <div className="operator-actions">
-          <Button disabled={busy || reconnectReview} onClick={() => void refresh()}>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={busy || reconnectReview}
+            onClick={() => void refresh()}
+          >
             Refresh settings availability
           </Button>
           {spendSaveBlocked ? (

@@ -232,7 +232,7 @@ it('opens the same focused dialog before explicit Connect readiness resolves', a
       onReady={vi.fn()}
     />,
   );
-  const dialog = screen.getByRole('dialog', { name: 'Connect required services' });
+  const dialog = await screen.findByRole('dialog', { name: 'Connect required services' });
   const close = screen.getByRole('button', { name: 'Close' });
   expect(close).toHaveFocus();
   await act(async () =>

@@ -12,7 +12,11 @@ import { useWorkspaceHierarchy } from '../data/resourceAccess';
 import { ResourceLink } from './ResourceLink';
 import { statusLabel } from '../vocabulary/status';
 import { resourceCount } from '../vocabulary/count';
-import { IconChevronDownOutline14, IconChevronRightOutline14 } from '../ui/icons';
+import {
+  IconChevronDownOutline14,
+  IconChevronRightOutline14,
+  IconRefreshOutline16,
+} from '../ui/icons';
 import '../sandbox/SandboxPage.css';
 import './SharedHierarchy.css';
 import { Button } from '../ui/Button';
@@ -45,6 +49,7 @@ export function WorkspaceBranch({
           </ResourceLink>
         </h3>
         <Button
+          variant="outline"
           size="sm"
           icon={open ? <IconChevronDownOutline14 /> : <IconChevronRightOutline14 />}
           aria-label={`${open ? 'Hide' : 'Show'} Agents in ${name}`}
@@ -200,7 +205,17 @@ export function WorkspaceContents({
         title={workspace.name}
         badge={<StatusBadge status={workspace.status} live />}
         description={<ResourceAccessDetails client={client} access={current.state.value.access} />}
-        actions={<Button onClick={current.reload}>Refresh Workspace access</Button>}
+        actions={
+          <Button
+            variant="outline"
+            size="sm"
+            icon={<IconRefreshOutline16 />}
+            aria-label="Refresh Workspace access"
+            onClick={current.reload}
+          >
+            Refresh
+          </Button>
+        }
       />
       <section className="sandbox-page__band">
         <h2>Agents</h2>
