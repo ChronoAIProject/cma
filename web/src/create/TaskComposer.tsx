@@ -1,11 +1,15 @@
-import { useEffect, useId, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, type ReactNode, type RefCallback, type RefObject } from 'react';
 import { Button } from '../ui/Button';
 import { IconArrowUpOutline16 } from '../ui/icons';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Skeleton } from '../ui/Skeleton';
 import styles from './TaskComposer.module.css';
 
-export function TaskComposerLoading() {
+export function TaskComposerLoading({
+  statusRef,
+}: {
+  readonly statusRef: RefCallback<HTMLParagraphElement>;
+}) {
   return (
     <AsyncStatus
       as="section"
@@ -14,7 +18,9 @@ export function TaskComposerLoading() {
       data-task-home
       data-overview
     >
-      <p>Loading Home</p>
+      <p ref={statusRef} tabIndex={0}>
+        Loading Home
+      </p>
       <Skeleton height={146} radius={18} />
     </AsyncStatus>
   );

@@ -1,5 +1,7 @@
-import { useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { useSandboxCapacity } from '../sandbox/useSandboxCapacity';
+import { focusLostToDocument } from '../ui/focus';
+import { focusable, recoverFocus } from '../ui/plate';
 import { resourceScopeId } from '../data/sourceIdentity';
 import { useTaskCreationSupport } from './useTaskCreationSupport';
 import { useTaskExperience } from '../taskExperience';
@@ -22,8 +24,24 @@ function TaskHomeScope(props: TaskHomeProps) {
     props.initialReadsPending !== undefined &&
     (props.initialReadsPending || (!contextual && !capacity.value && !capacity.error));
   const [visible, setVisible] = useState(!pending);
+  const loadingFocusScope = useRef<HTMLElement | null>(null);
+  const loadingStatus = useCallback((message: HTMLParagraphElement | null) => {
+    if (!message) return;
+    return () => {
+      if (message.ownerDocument.activeElement === message) {
+        loadingFocusScope.current = message.closest('main');
+      }
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const main = loadingFocusScope.current;
+    loadingFocusScope.current = null;
+    if (visible && main && focusLostToDocument()) {
+      recoverFocus(focusable(main)[0] ?? main, { preventScroll: true });
+    }
+  }, [visible]);
   if (!visible && !pending) setVisible(true);
-  if (!visible) return <TaskComposerLoading />;
+  if (!visible) return <TaskComposerLoading statusRef={loadingStatus} />;
   return props.checks ? (
     <TaskHomeContent {...props} checks={props.checks} capacity={capacity} />
   ) : (

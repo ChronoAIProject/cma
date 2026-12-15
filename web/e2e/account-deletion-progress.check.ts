@@ -123,13 +123,34 @@ for (const { theme, width } of [
     await page.reload();
     await expect(status.getByText(/no account deletion request on record/)).toBeVisible();
 
-    await page.keyboard.press('Tab');
-    await expect(page.getByRole('button', { name: 'Back to CMA' })).toBeFocused();
-    await page.keyboard.press('Enter');
-    await expect(page).toHaveURL(/\/agent-manager$/);
+    let releaseCapacity!: () => void;
+    const capacityGate = new Promise<void>((resolve) => {
+      releaseCapacity = resolve;
+    });
+    await page.route(
+      '**/api/v1/sandboxes/capacity',
+      async (route) => {
+        await capacityGate;
+        await route.fallback();
+      },
+      { times: 1 },
+    );
+
     const main = page.getByRole('main');
-    await expect(main).toBeFocused();
-    await page.keyboard.press('Tab');
+    const loading = main.getByText('Loading Home', { exact: true });
+    try {
+      await page.keyboard.press('Tab');
+      await expect(page.getByRole('button', { name: 'Back to CMA' })).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(page).toHaveURL(/\/agent-manager$/);
+      await expect(main).toBeFocused();
+      await expect(loading).toBeVisible();
+      await page.keyboard.press('Tab');
+      await expect(loading).toBeFocused();
+    } finally {
+      releaseCapacity();
+    }
+    await expect(loading).toBeHidden();
     await expect(main.locator(':focus')).toBeVisible();
     expect(reads).toBeGreaterThanOrEqual(5);
     expect(failedMethods).toEqual([]);

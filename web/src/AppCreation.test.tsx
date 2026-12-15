@@ -105,6 +105,46 @@ it.each(['focus', 'interaction', 'navigation', 'replacement'] as const)(
   },
 );
 
+it.each(['ready', 'unavailable', 'focus moved'] as const)(
+  'keeps a forward Tab inside Home after returning from account deletion (%s)',
+  async (outcome) => {
+    window.history.replaceState({}, '', '/account/deletion');
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const app = renderCreationApp(
+      agentClient({
+        readSandboxCapacity: async () => {
+          await held;
+          if (outcome === 'unavailable') throw new Error('Capacity unavailable');
+          return AVAILABLE_CAPACITY;
+        },
+      }),
+    );
+    const user = userEvent.setup();
+    const back = await screen.findByRole('button', { name: 'Back to CMA' });
+    back.focus();
+    await user.keyboard('{Enter}');
+    const loading = await screen.findByText('Loading Home');
+    const main = screen.getByRole('main');
+    expect(main).toHaveFocus();
+
+    await user.tab();
+    expect(loading).toHaveFocus();
+
+    if (outcome === 'focus moved') app.search().focus();
+    await act(async () => release());
+    await screen.findByRole('textbox', { name: 'Your task' });
+    if (outcome === 'focus moved') {
+      expect(app.search()).toHaveFocus();
+    } else {
+      expect(main.contains(document.activeElement)).toBe(true);
+      expect(main).not.toHaveFocus();
+    }
+  },
+);
+
 it('focuses a mounted Home input on activation and leaves it alone on refresh', async () => {
   window.history.replaceState({}, '', '/agent-manager');
   const app = renderCreationApp(agentClient());
