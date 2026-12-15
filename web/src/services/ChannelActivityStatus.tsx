@@ -71,7 +71,7 @@ export function ActivityConnection({
       {refresh || connection === 'disconnected' ? (
         <Button
           size="sm"
-          variant={refresh ? 'primary' : 'ghost'}
+          variant={refresh ? 'primary' : 'outline'}
           icon={<IconRefreshOutline16 />}
           aria-disabled={pending}
           onClick={() => {

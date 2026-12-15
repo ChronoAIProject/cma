@@ -56,6 +56,8 @@ export function IssueSummary({
       </p>
       {canEdit ? (
         <Button
+          variant="outline"
+          size="sm"
           onClick={() => {
             const field = root.current && errorField(root.current, path);
             if (field) {

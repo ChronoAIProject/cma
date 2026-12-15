@@ -27,7 +27,9 @@ export function ExistingChannel({
           <Input name="channel_id" required autoComplete="off" />
         </label>
         <p>Use the channel ID returned when this channel was created to manage it here.</p>
-        <Button type="submit">Open existing channel</Button>
+        <Button type="submit" variant="primary">
+          Open existing channel
+        </Button>
       </form>
       <details className="gateway-detail__section">
         <summary>Channel configuration</summary>

@@ -103,13 +103,17 @@ export function ChannelStudio({ renderEditor, onCancel, createHeader, ...props }
           <div className="service-actions">
             <Button
               type="submit"
-              variant={scope === 'channel' ? 'primary' : 'ghost'}
+              variant={scope === 'channel' ? 'primary' : 'outline'}
               disabled={locked || invalid}
             >
               {label}
             </Button>
             {channelForm.isDirty && (
-              <Button disabled={locked} onClick={() => channelForm.discardScope(scope, section)}>
+              <Button
+                variant="outline"
+                disabled={locked}
+                onClick={() => channelForm.discardScope(scope, section)}
+              >
                 {scope === 'channel' ? 'Discard configuration changes' : 'Discard routing changes'}
               </Button>
             )}

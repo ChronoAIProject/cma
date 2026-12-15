@@ -231,6 +231,9 @@
   padding: 12px 0;
   overflow-wrap: anywhere;
 }
+.channel-partition-recovery > .button {
+  justify-self: start;
+}
 .channel-activity__consumer .button {
   margin-top: 8px;
 }

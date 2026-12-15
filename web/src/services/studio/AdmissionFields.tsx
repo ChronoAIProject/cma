@@ -300,7 +300,12 @@ export function AdmissionSummary({
               <p className="channel-field-hint">
                 Saved IDs are retained. Display names are unverified.
               </p>
-              <Button aria-controls={details} onClick={() => setReveal(!reveal)}>
+              <Button
+                variant="outline"
+                size="sm"
+                aria-controls={details}
+                onClick={() => setReveal(!reveal)}
+              >
                 {reveal ? 'Hide full IDs' : 'Show full IDs'}
               </Button>
             </>

@@ -82,6 +82,8 @@ export function MediaFields({
             onChange={(caption) => update(item.id, { caption })}
           />
           <Button
+            variant="danger"
+            size="sm"
             aria-label={`Remove attachment ${index + 1}`}
             onClick={() => onChange(items.filter((row) => row.id !== item.id))}
           >
@@ -90,6 +92,8 @@ export function MediaFields({
         </Section>
       ))}
       <Button
+        variant="outline"
+        size="sm"
         ref={addButton}
         disabled={items.length >= maxOutboundMedia}
         onClick={() =>

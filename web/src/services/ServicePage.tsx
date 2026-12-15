@@ -87,6 +87,8 @@ export function ServicePage({
       tone="error"
       actions={
         <Button
+          variant="outline"
+          size="sm"
           onClick={() => {
             setState((current) => ({ ...current, error: undefined }));
             setRevision((value) => value + 1);
@@ -117,6 +119,8 @@ export function ServicePage({
             title={`Your account doesn't have ${name} permissions.`}
             actions={
               <Button
+                variant="outline"
+                size="sm"
                 onClick={() => {
                   setState({ scope });
                   setRevision((value) => value + 1);

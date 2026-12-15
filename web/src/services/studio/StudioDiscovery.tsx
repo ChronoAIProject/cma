@@ -82,7 +82,12 @@ export function DiscoveryStatus({
   if (status === 'idle' || status === 'ready' || status === 'legacy') return null;
   return (
     <AsyncStatus as="p" live="polite">
-      {messages[status]} {status === 'failed' && <Button onClick={retry}>Retry</Button>}
+      {messages[status]}{' '}
+      {status === 'failed' && (
+        <Button variant="outline" size="sm" placement="studio-discovery-retry" onClick={retry}>
+          Retry
+        </Button>
+      )}
     </AsyncStatus>
   );
 }
