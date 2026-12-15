@@ -261,10 +261,14 @@ for (const [theme, width] of [
       await expect(preview.getByText('This file exceeds the 1 MiB preview limit.')).toBeVisible();
       await expect(iframe).toHaveCount(0);
       if (width === 1440) {
-        await page.getByRole('button', { name: 'Show Agent details', exact: true }).click();
-        await page.getByRole('button', { name: 'Browse files' }).click();
-        const files = page.getByRole('dialog', { name: 'Files', exact: true });
-        await files.getByRole('button', { name: entry.name, exact: true }).click();
+        await computer.getByRole('button', { name: 'Close computer', exact: true }).click();
+        await expect(computer).toBeHidden();
+        await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+        await computer.getByRole('tab', { name: 'Files', exact: true }).click();
+        const files = computer.getByRole('tabpanel', { name: 'Files', exact: true });
+        const file = files.getByRole('button', { name: entry.name, exact: true });
+        const nestedPreview = files.getByRole('region', { name: 'File preview' });
+        if (!(await nestedPreview.isVisible())) await file.click();
         const nestedExpand = files.getByRole('button', { name: 'Expand preview' });
         await nestedExpand.click();
         await dialog.getByRole('button', { name: 'Exit expanded view' }).press('Escape');
