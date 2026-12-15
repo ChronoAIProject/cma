@@ -11,9 +11,11 @@ const catalog = vi.hoisted(() => ({
   listServices: vi.fn(),
   listRequestableServices: vi.fn(),
 }));
+const detailClient = vi.hoisted(() => ({ readAgent: vi.fn() }));
 vi.mock('../api/context', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api/context')>()),
   useProfileViewsClient: () => ({ authoring: catalog }),
+  useCmaClient: () => detailClient,
 }));
 
 const request: AgentAccessRequest = {
@@ -41,6 +43,10 @@ beforeEach(() => {
     services: [],
   });
   catalog.listRequestableServices.mockResolvedValue({ kind: 'complete', items: entries });
+  detailClient.readAgent.mockReset().mockResolvedValue({
+    id: request.agent_id,
+    reach: ['ornn-api', 'optional-service'],
+  });
 });
 
 afterEach(() => {
@@ -67,12 +73,12 @@ it('shows every new service by name and keeps unchanged grants behind the disclo
     .mockResolvedValue({ ...request, status: 'succeeded' });
   show();
   const dialog = await screen.findByRole('dialog', { name: 'Allow service access?' });
+  const disclosure = await within(dialog).findByText('Already granted (2)');
   const additions = within(dialog).getByRole('list', { name: 'Services to approve' });
   await within(additions).findByText('Paper Review');
   expect(within(additions).getByText('CMA model access')).toBeVisible();
   expect(within(additions).getAllByRole('listitem')).toHaveLength(2);
   expect(within(additions).getByText('Required')).toBeVisible();
-  const disclosure = screen.getByText('Already granted (2)');
   expect(disclosure.closest('details')).not.toHaveAttribute('open');
   expect(screen.getByText('Ornn', { exact: true })).not.toBeVisible();
   expect(screen.getByText('Optional service', { exact: true })).not.toBeVisible();
@@ -99,13 +105,18 @@ it('keeps initial and reopened focus off the grants disclosure and allows later 
   try {
     show();
     const dialog = await screen.findByRole('dialog', { name: 'Allow service access?' });
-    const disclosure = within(dialog).getByText('Already granted (2)');
+    const disclosure = await within(dialog).findByText('Already granted (2)');
     await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement));
     expect(focusTargets).not.toContain(disclosure);
     await user.keyboard('{Escape}');
     const review = await screen.findByRole('button', { name: 'Review access request' });
     await waitFor(() => expect(review).toHaveFocus());
+    let confirmReach!: (detail: { id: string; reach: string[] }) => void;
+    detailClient.readAgent.mockReturnValueOnce(new Promise((resolve) => (confirmReach = resolve)));
     await user.keyboard('{Enter}');
+    await screen.findByRole('dialog', { name: 'Allow service access?' });
+    expect(screen.queryByText(/Already granted/)).toBeNull();
+    confirmReach({ id: request.agent_id, reach: ['ornn-api', 'optional-service'] });
     const reopened = await screen.findByText('Already granted (2)');
     expect(focusTargets).not.toContain(reopened);
     for (let step = 0; step < 6 && document.activeElement !== reopened; step += 1) {
@@ -122,6 +133,8 @@ it('keeps initial and reopened focus off the grants disclosure and allows later 
 });
 
 it('moves a service into the visible approval when Agent reach drops it during review', async () => {
+  detailClient.readAgent.mockResolvedValueOnce({ id: request.agent_id, reach: ['paper-review'] });
+  detailClient.readAgent.mockResolvedValue({ id: request.agent_id, reach: [] });
   const dialogHost = (granted: readonly string[]) => (
     <AgentAccessRequests agentId="agent-one" owner="owner" granted={granted} enabled />
   );
@@ -135,6 +148,29 @@ it('moves a service into the visible approval when Agent reach drops it during r
   expect(screen.queryByText(/Already granted/)).toBeNull();
   const additions = screen.getByRole('list', { name: 'Services to approve' });
   expect(within(additions).getByText('Paper Review')).toBeVisible();
+});
+
+it('keeps proposed services visible after a successful request poll while Agent detail is stale', async () => {
+  const services = ['paper-review', 'unnamed-service'];
+  vi.mocked(accessRequests.list).mockResolvedValue([{ ...request, services }]);
+  const decide = vi.spyOn(accessRequests, 'decide');
+  let confirmReach!: (detail: { id: string; reach: string[] }) => void;
+  detailClient.readAgent.mockReturnValueOnce(new Promise((resolve) => (confirmReach = resolve)));
+  render(
+    <AgentAccessRequests agentId={request.agent_id} owner="owner" granted={services} enabled />,
+  );
+
+  const dialog = await screen.findByRole('dialog', { name: 'Allow service access?' });
+  const proposed = within(dialog).getByRole('list', { name: 'Services to approve' });
+  expect(await within(proposed).findByText('Paper Review')).toBeVisible();
+  expect(within(dialog).queryByText(/Already granted/)).toBeNull();
+  expect(within(dialog).queryByRole('button', { name: 'Approve' })).toBeNull();
+  expect(decide).not.toHaveBeenCalled();
+
+  confirmReach({ id: request.agent_id, reach: ['ornn-api'] });
+  expect(await within(dialog).findByText('Already granted (1)')).toBeVisible();
+  expect(within(proposed).getByText('Paper Review')).toBeVisible();
+  expect(within(dialog).queryByRole('button', { name: 'Approve' })).toBeNull();
 });
 
 it.each([

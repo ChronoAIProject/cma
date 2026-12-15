@@ -15,9 +15,11 @@ import { useAccessRequests } from './useAccessRequests';
 import { connectionClient } from '../connections/client';
 
 const catalog = vi.hoisted(() => ({ listServices: vi.fn() }));
+const detailClient = vi.hoisted(() => ({ readAgent: vi.fn() }));
 vi.mock('../api/context', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api/context')>()),
   useProfileViewsClient: () => ({ authoring: catalog }),
+  useCmaClient: () => detailClient,
 }));
 const request: AgentAccessRequest = {
   id: 'access-one',
@@ -39,6 +41,10 @@ beforeEach(() => {
     { id: 'storage', name: 'Storage' },
   ]);
   vi.spyOn(accessRequests, 'list').mockResolvedValue([request]);
+  detailClient.readAgent.mockResolvedValue({
+    id: request.agent_id,
+    reach: ['chrono-llm-public', 'ornn-api'],
+  });
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -150,7 +156,7 @@ it('opens only a durable request, keeps required scopes fixed, and submits only 
     ),
   ).toBeVisible();
   expect(decide).not.toHaveBeenCalled();
-  await userEvent.click(screen.getByText('Already granted (2)'));
+  await userEvent.click(await screen.findByText('Already granted (2)'));
   const granted = within(screen.getByRole('list', { name: 'Already granted services' }));
   expect(granted.getByText('CMA model access')).toBeVisible();
   expect(granted.getByText('Ornn')).toBeVisible();

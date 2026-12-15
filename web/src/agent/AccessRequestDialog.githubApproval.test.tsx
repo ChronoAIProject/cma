@@ -6,9 +6,11 @@ import { AgentAccessRequests } from './AgentAccessRequests';
 import { connectionClient } from '../connections/client';
 
 const catalog = vi.hoisted(() => ({ listServices: vi.fn() }));
+const detailClient = vi.hoisted(() => ({ readAgent: vi.fn() }));
 vi.mock('../api/context', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api/context')>()),
   useProfileViewsClient: () => ({ authoring: catalog }),
+  useCmaClient: () => detailClient,
 }));
 const request: AgentAccessRequest = {
   id: 'access-one',
@@ -37,6 +39,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 function show(granted = ['chrono-llm-public', 'ornn-api']) {
+  detailClient.readAgent.mockResolvedValue({ id: request.agent_id, reach: granted });
   return render(
     <AgentAccessRequests agentId="agent-one" owner="owner" granted={granted} enabled />,
   );
@@ -106,7 +109,7 @@ it('requires the owner to choose a repo-capable connection and replays the exact
   expect(await screen.findByText(/Shared workspace/)).toBeVisible();
   const additions = await screen.findByRole('list', { name: 'Services to approve' });
   expect(await within(additions).findByText('GitHub', { exact: true })).toBeVisible();
-  const disclosure = screen.getByText('Already granted (2)');
+  const disclosure = await screen.findByText('Already granted (2)');
   expect(disclosure.closest('details')).not.toHaveAttribute('open');
   await userEvent.click(disclosure);
   const granted = within(screen.getByRole('list', { name: 'Already granted services' }));

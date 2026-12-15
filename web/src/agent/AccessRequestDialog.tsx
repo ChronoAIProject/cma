@@ -32,7 +32,7 @@ export function AccessRequestDialog({
   request,
   owner,
   granted,
-  grantsConfirmed = true,
+  confirmedGrants = [],
   sandboxStatus,
   onUpdate,
   onRefresh,
@@ -43,7 +43,7 @@ export function AccessRequestDialog({
   readonly request: AgentAccessRequest;
   readonly owner?: string;
   readonly granted: readonly string[];
-  readonly grantsConfirmed?: boolean;
+  readonly confirmedGrants?: readonly string[];
   readonly sandboxStatus?: SandboxStatus;
   readonly onUpdate: (request: AgentAccessRequest) => void;
   readonly onRefresh: () => void;
@@ -78,11 +78,11 @@ export function AccessRequestDialog({
     request.agent_id,
   );
   const listing = source?.listRequestableServices
-    ? catalogDecision(catalog.catalog, request, granted)
+    ? catalogDecision(catalog.catalog, request, confirmedGrants)
     : 'unsupported';
   const scope = accessServiceScope({
     proposed: services,
-    confirmedGrants: grantsConfirmed ? granted : [],
+    confirmedGrants,
     catalog: catalog.data,
     reviewGithubConnection: approval !== undefined,
   });
