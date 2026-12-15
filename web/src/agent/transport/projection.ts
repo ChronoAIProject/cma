@@ -2,7 +2,7 @@ import type { V2AgentEventItem, V2AgentEventKind, V2AgentStreamFrame } from '@cm
 import { foldAgentEvent, foldLiveEvent } from '../conversation';
 import type { ConversationState } from '../model';
 import { foldExternalApproval } from './externalApprovalProjection';
-import { settleLiveRecovery } from '../liveRecovery';
+import { settleLiveRecovery, waitingForRecordedOutput } from '../liveRecovery';
 
 /** Adapt the safe common vocabulary to the existing durable conversation reducer. */
 function normalized(kind: V2AgentEventKind) {
@@ -162,7 +162,7 @@ function gap(
         title: live
           ? state.activeRunId === undefined
             ? 'Live updates interrupted'
-            : 'Live reply may be incomplete. Waiting for recorded output.'
+            : waitingForRecordedOutput
           : 'Incomplete conversation history',
         detail,
         clearsOn: live
