@@ -40,7 +40,7 @@ export function useConversationScroll(
     let previousTop = scroller.scrollTop;
     let readerScroll: { top: number; direction: number; expires: number } | undefined;
     let scrollbarDrag: { pointerId: number; top: number } | undefined;
-    const restoreInputs = new AbortController();
+    let removeRestoreInputs: (() => void) | undefined;
     const readerTop = () => scroller.scrollTop - (scrollCorrections.get(scroller) ?? 0);
 
     const isNearEnd = (top: number) =>
@@ -65,129 +65,117 @@ export function useConversationScroll(
 
     const finishRestore = () => {
       restore = false;
-      restoreInputs.abort();
+      removeRestoreInputs?.();
+      removeRestoreInputs = undefined;
     };
 
     if (restore) {
-      const inputOptions = { passive: true, signal: restoreInputs.signal };
-      const focusOptions = { ...inputOptions, capture: true };
+      const passive = { passive: true };
+      const capture = { passive: true, capture: true };
       let pendingTab: { event: KeyboardEvent; expires: number } | undefined;
-      window.addEventListener(
-        'keydown',
-        (event) => {
-          pendingTab = undefined;
-          if (
-            event.isTrusted &&
-            event.key === 'Tab' &&
-            !event.altKey &&
-            !event.ctrlKey &&
-            !event.metaKey
-          )
-            pendingTab = {
-              event,
-              expires: performance.now() + scrollInputWindow,
-            };
-        },
-        focusOptions,
-      );
-      window.addEventListener(
-        'focusin',
-        (event) => {
-          const tab = pendingTab;
-          pendingTab = undefined;
-          if (
-            !tab ||
-            tab.event.defaultPrevented ||
-            performance.now() > tab.expires ||
-            !event.isTrusted ||
-            !(event.target instanceof Node) ||
-            !scroller.contains(event.target)
-          )
-            return;
-          finishRestore();
-          track();
-        },
-        focusOptions,
-      );
       let touchY: number | undefined;
-      scroller.addEventListener(
-        'wheel',
-        (event) => {
-          if (!event.ctrlKey && event.deltaY !== 0)
-            noteReaderScroll(event, Math.sign(event.deltaY));
-        },
-        { signal: restoreInputs.signal },
-      );
-      scroller.addEventListener(
-        'touchstart',
-        (event) => {
-          touchY = event.touches.length === 1 ? event.touches[0]?.clientY : undefined;
-        },
-        inputOptions,
-      );
-      scroller.addEventListener(
-        'touchmove',
-        (event) => {
-          const y = event.touches.length === 1 ? event.touches[0]?.clientY : undefined;
-          if (touchY !== undefined && y !== undefined && touchY !== y)
-            noteReaderScroll(event, Math.sign(touchY - y));
-          touchY = y;
-        },
-        { signal: restoreInputs.signal },
-      );
-      scroller.addEventListener(
-        'keydown',
-        (event) => {
-          if (event.altKey || event.ctrlKey || event.metaKey) return;
-          const target = event.target;
-          if (target instanceof HTMLElement) {
-            if (target.isContentEditable || target.closest('input, textarea, select')) return;
-            if (event.key === ' ' && target.closest('button, [role="button"]')) return;
-          }
-          if (upKeys.has(event.key)) noteReaderScroll(event, -1);
-          else if (downKeys.has(event.key)) noteReaderScroll(event, 1);
-          else if (event.key === ' ') noteReaderScroll(event, event.shiftKey ? -1 : 1);
-        },
-        inputOptions,
-      );
-      scroller.addEventListener(
-        'pointerdown',
-        (event) => {
-          if (event.button !== 0 || event.pointerType === 'touch' || event.target !== scroller)
-            return;
-          const bounds = scroller.getBoundingClientRect();
-          const contentLeft = bounds.left + scroller.clientLeft;
-          if (
-            event.isTrusted &&
-            (event.clientX < contentLeft || event.clientX >= contentLeft + scroller.clientWidth)
-          )
-            scrollbarDrag = { pointerId: event.pointerId, top: readerTop() };
-        },
-        inputOptions,
-      );
+
+      const noteTab = (event: KeyboardEvent) => {
+        pendingTab = undefined;
+        if (
+          event.isTrusted &&
+          event.key === 'Tab' &&
+          !event.altKey &&
+          !event.ctrlKey &&
+          !event.metaKey
+        )
+          pendingTab = {
+            event,
+            expires: performance.now() + scrollInputWindow,
+          };
+      };
+      const acceptTabFocus = (event: FocusEvent) => {
+        const tab = pendingTab;
+        pendingTab = undefined;
+        if (
+          !tab ||
+          tab.event.defaultPrevented ||
+          performance.now() > tab.expires ||
+          !event.isTrusted ||
+          !(event.target instanceof Node) ||
+          !scroller.contains(event.target)
+        )
+          return;
+        finishRestore();
+        track();
+      };
+      const onWheel = (event: WheelEvent) => {
+        if (!event.ctrlKey && event.deltaY !== 0) noteReaderScroll(event, Math.sign(event.deltaY));
+      };
+      const onTouchStart = (event: TouchEvent) => {
+        touchY = event.touches.length === 1 ? event.touches[0]?.clientY : undefined;
+      };
+      const onTouchMove = (event: TouchEvent) => {
+        const y = event.touches.length === 1 ? event.touches[0]?.clientY : undefined;
+        if (touchY !== undefined && y !== undefined && touchY !== y)
+          noteReaderScroll(event, Math.sign(touchY - y));
+        touchY = y;
+      };
+      const onScrollKey = (event: KeyboardEvent) => {
+        if (event.altKey || event.ctrlKey || event.metaKey) return;
+        const target = event.target;
+        if (target instanceof HTMLElement) {
+          if (target.isContentEditable || target.closest('input, textarea, select')) return;
+          if (event.key === ' ' && target.closest('button, [role="button"]')) return;
+        }
+        if (upKeys.has(event.key)) noteReaderScroll(event, -1);
+        else if (downKeys.has(event.key)) noteReaderScroll(event, 1);
+        else if (event.key === ' ') noteReaderScroll(event, event.shiftKey ? -1 : 1);
+      };
+      const onPointerDown = (event: PointerEvent) => {
+        if (event.button !== 0 || event.pointerType === 'touch' || event.target !== scroller)
+          return;
+        const bounds = scroller.getBoundingClientRect();
+        const contentLeft = bounds.left + scroller.clientLeft;
+        if (
+          event.isTrusted &&
+          (event.clientX < contentLeft || event.clientX >= contentLeft + scroller.clientWidth)
+        )
+          scrollbarDrag = { pointerId: event.pointerId, top: readerTop() };
+      };
       const endScrollbarDrag = (event: PointerEvent) => {
         if (event.pointerId === scrollbarDrag?.pointerId) {
           track();
           scrollbarDrag = undefined;
         }
       };
-      window.addEventListener('pointerup', endScrollbarDrag, inputOptions);
-      window.addEventListener('pointercancel', endScrollbarDrag, inputOptions);
-      window.addEventListener(
-        'blur',
-        () => {
-          scrollbarDrag = undefined;
-        },
-        inputOptions,
-      );
-      scroller.addEventListener(
-        'pointermove',
-        (event) => {
-          if (event.pointerType !== 'touch' && event.buttons & 1 && event.movementY !== 0)
-            noteReaderScroll(event, 0);
-        },
-        inputOptions,
-      );
+      const clearScrollbarDrag = () => {
+        scrollbarDrag = undefined;
+      };
+      const onPointerMove = (event: PointerEvent) => {
+        if (event.pointerType !== 'touch' && event.buttons & 1 && event.movementY !== 0)
+          noteReaderScroll(event, 0);
+      };
+
+      window.addEventListener('keydown', noteTab, capture);
+      window.addEventListener('focusin', acceptTabFocus, capture);
+      scroller.addEventListener('wheel', onWheel);
+      scroller.addEventListener('touchstart', onTouchStart, passive);
+      scroller.addEventListener('touchmove', onTouchMove);
+      scroller.addEventListener('keydown', onScrollKey, passive);
+      scroller.addEventListener('pointerdown', onPointerDown, passive);
+      window.addEventListener('pointerup', endScrollbarDrag, passive);
+      window.addEventListener('pointercancel', endScrollbarDrag, passive);
+      window.addEventListener('blur', clearScrollbarDrag, passive);
+      scroller.addEventListener('pointermove', onPointerMove, passive);
+      removeRestoreInputs = () => {
+        window.removeEventListener('keydown', noteTab, capture);
+        window.removeEventListener('focusin', acceptTabFocus, capture);
+        scroller.removeEventListener('wheel', onWheel);
+        scroller.removeEventListener('touchstart', onTouchStart);
+        scroller.removeEventListener('touchmove', onTouchMove);
+        scroller.removeEventListener('keydown', onScrollKey);
+        scroller.removeEventListener('pointerdown', onPointerDown);
+        window.removeEventListener('pointerup', endScrollbarDrag);
+        window.removeEventListener('pointercancel', endScrollbarDrag);
+        window.removeEventListener('blur', clearScrollbarDrag);
+        scroller.removeEventListener('pointermove', onPointerMove);
+      };
     }
 
     const track = () => {
@@ -253,7 +241,7 @@ export function useConversationScroll(
     for (const child of scroller.children) observer?.observe(child);
     return () => {
       track();
-      restoreInputs.abort();
+      finishRestore();
       scroller.removeEventListener('scroll', track);
       window.removeEventListener('pagehide', track);
       observer?.disconnect();
