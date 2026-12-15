@@ -26,6 +26,7 @@ import {
   AgentOpening,
   AgentUnavailable,
   AgentCommandNotices,
+  AgentHistoryRetry,
   AgentSurfaceIssue,
   AgentConnectionSetup,
 } from './AgentSurfaceStates';
@@ -49,6 +50,7 @@ import { turnRetryAvailable } from './turnRetryAvailability';
 import { ownerAgentIssue } from './controllerError';
 import { openSandboxTab, sandboxTabPath } from '../sandbox/sandboxTabRoute';
 import { useComposerViewport } from './useComposerViewport';
+import styles from './AgentSurfaceStates.module.css';
 const SIGN_IN_AGAIN = 'subscription-sign-in';
 const SIGN_IN_AGAIN_LABEL = 'Sign in to your ChatGPT subscription again';
 export function ActiveAgentSurface(
@@ -72,17 +74,18 @@ export function ActiveAgentSurface(
     user,
     accessUncertain = false,
     accessAuthorized = false,
+    keepSettings = false,
     firstSendContext,
     permissions,
     actionsBusy = false,
     onAgentAction,
   } = props;
-  const funding = useSandboxFunding();
   const [selectedMode, setSteeringMode] = useState<SteeringMode>('queue');
   const { beforeSend, registerBeforeSend } = useSettingsBeforeSend();
   const surfaceRef = useComposerViewport();
   const { state, source, provenance, originLabel, owner, readOnly, connection, feedback } =
     useOwnerAgentAccess(props);
+  const funding = useSandboxFunding();
   const ownerFunding =
     viewerId !== undefined && viewerId === owner && !readOnly ? funding : undefined;
   const { verified, error: connectionError, discardPrepared } = connection;
@@ -142,19 +145,23 @@ export function ActiveAgentSurface(
       />
     );
   const { detail, conversation } = state;
-  const inputAvailability = composerInputAvailability(
+  let inputAvailability = composerInputAvailability(
     controller.inputAvailability,
     readOnly,
     accessUncertain,
     verified !== undefined,
   );
+  if (canUseConnection) inputAvailability = editing.inputAvailability(inputAvailability);
+  const pausedNotice =
+    conversation.livePausedNotice === undefined
+      ? detail.pausedNotice
+      : (conversation.livePausedNotice ?? undefined);
   const messageQueue = queuePresentation(
     conversation,
     optimistic.messages,
     controller.queuedInputs,
   );
   const status = detail.status;
-  const title = agentDisplayTitle(detail);
   const { activeRunId, activeRunStartedAt, latestTurnId } = conversation;
   const running = activeRunId !== undefined;
   // A plain Stop receipt already owns cancellation for this turn. Its terminal
@@ -187,7 +194,7 @@ export function ActiveAgentSurface(
     !controlReady ||
     !controller.inputAvailability.allowed ||
     controller.controlsUnavailable === true;
-  const { issue, recoveryNotice } = ownerAgentIssue(
+  const { issue, recoveryNotice, historyRetry, historyIssue } = ownerAgentIssue(
     state,
     controller,
     historyIncomplete,
@@ -195,7 +202,7 @@ export function ActiveAgentSurface(
     connections.error,
   );
   const observed = controller.progressObservation;
-  const { reviewEnvironment, currentSandbox, parentSandbox, headerMenu } = ownerAgentEnvironment(
+  const { reviewEnvironment, currentSandbox, headerMenu } = ownerAgentEnvironment(
     detail,
     viewerId,
     readOnly,
@@ -206,10 +213,10 @@ export function ActiveAgentSurface(
   );
   const preparation = agentPreparation(detail, state.sandboxEvents);
   const turnAvailability = ownerTurnAvailability(
-    parentSandbox,
+    currentSandbox ?? detail.sandbox,
     status,
     preparation !== undefined || (recoveryNotice && issue !== undefined && !controller.stopRetry),
-    recoveryNotice || accessUncertain || observed?.stale === true,
+    recoveryNotice || accessUncertain || currentSandbox === undefined,
   );
   const stopRetry = readOnly ? undefined : controller.stopRetry;
   const stopDisplay = readOnly ? undefined : (stopRetry ?? controller.stopPresentation);
@@ -239,7 +246,7 @@ export function ActiveAgentSurface(
           onViewDeletionStatus={onViewDeletionStatus}
           onTitleUpdated={controller.applyAgentTitle}
           detail={detail}
-          parentSandbox={parentSandbox}
+          parentSandbox={currentSandbox}
           environmentHref={readOnly ? undefined : sandboxTabPath(sandboxId, 'overview')}
           onOpenEnvironment={readOnly ? undefined : openEnvironment}
           onOpenProgress={
@@ -253,7 +260,7 @@ export function ActiveAgentSurface(
           onFilesOpenChange={accessUncertain ? undefined : onFilesOpenChange}
           onOpenFiles={canReadFiles ? onOpenFiles : undefined}
           onOpenTerminal={showTerminal ? computerObservation?.openOperations : undefined}
-          title={title}
+          title={agentDisplayTitle(detail)}
           status={
             !readOnly &&
             running &&
@@ -285,7 +292,7 @@ export function ActiveAgentSurface(
             currentSandbox?.id,
           )}
         />
-        <div className="agent-surface__alerts">
+        <div className={`agent-surface__alerts ${styles.alerts}`}>
           <AgentAccessRequests
             key={`access:${agentId}`}
             agentId={agentId}
@@ -297,10 +304,11 @@ export function ActiveAgentSurface(
             enabled={!readOnly && viewerId !== undefined}
           />
           <AgentSurfaceIssue
-            issue={issue}
+            issue={historyRetry ? undefined : issue}
             restoreFocus={issue !== undefined && issue === controller.actionError}
             unconfirmed={inputPending}
             historyIncomplete={recoveryNotice}
+            historyLoading={state.historyLoading && issue === historyIssue}
             onRetry={connectionError && !readOnly ? connection.retry : undefined}
             retryScheduled={connection.retryScheduled}
             onDismiss={() => {
@@ -311,7 +319,11 @@ export function ActiveAgentSurface(
           />
           {lifecycleFeedback}
         </div>
-        <div className={timeline.viewport}>
+        <AgentHistoryRetry issue={historyRetry} />
+        <div
+          className={`${timeline.viewport} ${styles.conversationViewport}`}
+          data-response-bound={conversation.responseBinding ? '' : undefined}
+        >
           <OwnerMessageStream
             taskAcceptance={accessUncertain ? undefined : detail.taskAcceptance}
             onTaskDeliveryConfirmed={controller.refreshDetail}
@@ -403,7 +415,7 @@ export function ActiveAgentSurface(
             editorRef={editing.editorRef}
             suggestionScope={suggestions?.id}
             settings={
-              readOnly
+              connection.ownerMismatch || (readOnly && !keepSettings)
                 ? undefined
                 : (statusSlot) => (
                     <SessionSettings
@@ -430,11 +442,7 @@ export function ActiveAgentSurface(
                 : undefined
             }
             status={status}
-            pausedNotice={
-              conversation.livePausedNotice === undefined
-                ? detail.pausedNotice
-                : (conversation.livePausedNotice ?? undefined)
-            }
+            pausedNotice={pausedNotice}
             running={running}
             queueWhileRunning={state.v2 !== undefined}
             queueWhileStarting={state.v2 !== undefined}
@@ -463,9 +471,7 @@ export function ActiveAgentSurface(
             uploadAttachment={uploadAttachment}
             attachmentMedia={conversationMedia(agentId, lifecycleClient?.files, canReadFiles)}
             firstTextSend={firstTextSend}
-            inputAvailability={
-              canUseConnection ? editing.inputAvailability(inputAvailability) : inputAvailability
-            }
+            inputAvailability={inputAvailability}
             busy={
               connections.pending ||
               (controller.pending !== undefined && controller.pending !== 'send')

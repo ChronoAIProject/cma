@@ -26,6 +26,7 @@ it.each([
       useAttachmentPreview(files, 'agent', 'file', 'image/png', size),
     );
     expect(hook.result.current).toBeUndefined();
+    await waitFor(() => expect(download).toHaveBeenCalledOnce());
     await act(async () => respond(file));
     await waitFor(() => expect(hook.result.current).not.toBeUndefined());
     if (mime) expect(hook.result.current?.type).toBe(mime);
@@ -67,6 +68,7 @@ it('aborts an unmounted attachment read before a late result can publish', async
   const hook = renderHookWithQueryClient(() =>
     useAttachmentPreview(files, 'agent', 'file', 'image/png', 5),
   );
+  await waitFor(() => expect(download).toHaveBeenCalledOnce());
   const signal = download.mock.calls[0]?.[2]?.signal;
   expect(signal?.aborted).toBe(false);
   hook.unmount();

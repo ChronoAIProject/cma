@@ -17,6 +17,7 @@ import { lifecycleFailureMessage } from './lifecycleFailure';
 import { useLifecycleAgent } from './lifecycleAgent';
 import { useLifecycleTransport } from './lifecycleTransport';
 import { TaskCreationFailure, TaskCreationStatus, TaskQuotaNotice } from './TaskCreationStatus';
+import { useTaskHomeAdmission } from './taskHomeAdmission';
 import { TaskHomeLayout } from './TaskHomeLayout';
 import { TaskTemplatePanel } from './TaskTemplatePanel';
 import { TaskComposer, TaskComposerLoading } from './TaskComposer';
@@ -64,7 +65,7 @@ function TaskHomeScope(props: TaskHomeProps) {
 }
 
 function StandaloneTaskHome(props: TaskHomeWithCapacity) {
-  const policy = useTaskExperience(props.client, props.viewerId);
+  const policy = useTaskExperience(props.client, props.viewerId, { requireFreshAdmission: true });
   const support = useTaskCreationSupport(props.client);
   return <TaskHomeContent {...props} checks={{ policy, support }} />;
 }
@@ -115,8 +116,6 @@ function TaskHomeContent({
     2: templateV2Availability,
     3: websiteAvailability,
   }[template?.version ?? 1];
-  const templateSupported =
-    templateAvailability === 'checking' ? undefined : templateAvailability === 'supported';
   const form = useRef<HTMLFormElement>(null);
   const templateDraft = useTaskTemplateDraftSwitch(draft, form, input, () =>
     setValidation(undefined),
@@ -155,7 +154,6 @@ function TaskHomeContent({
     operation?.status === 'failed' && operation.failure?.code === 'sandbox_limit_reached'
       ? operation.failure
       : undefined;
-  const quotaFailed = quotaFailure !== undefined;
   const failure = lifecycleFailureMessage(
     lifecycle.failure,
     intent?.receipt ? retryTaskStatus : lifecycle.connection ? continueTask : recoverTask,
@@ -199,20 +197,22 @@ function TaskHomeContent({
     {
       machine: machineIncludedAvailable,
       repository: repositorySupported,
-      template: templateSupported,
+      template:
+        templateAvailability === 'checking' ? undefined : templateAvailability === 'supported',
     },
   );
-  const submissionDisabled =
+  const admissionBlocked =
     funding?.blocked ||
     !policy.task_home_admission ||
     capacityUnavailable ||
-    checkingCapacity ||
     lifecycle.pending ||
     lifecycle.blocked ||
     Boolean(intent) ||
     !canCreate ||
     titleModeSupported === undefined ||
     supported !== true;
+  const canSubmit = useTaskHomeAdmission(!admissionBlocked);
+  const submissionDisabled = admissionBlocked || checkingCapacity;
   const presentation = selectTaskHomePresentation({
     navigation: home?.navigation,
     scope: home?.scope,
@@ -272,7 +272,7 @@ function TaskHomeContent({
           onKeyDown={submitTaskOnShortcut}
           onSubmit={async (event) => {
             event.preventDefault();
-            if (submissionDisabled) return;
+            if (checkingCapacity || titleModeSupported === undefined || !canSubmit()) return;
             setValidation(submission.issue);
             if (submission.issue) {
               const target = submission.issue.field
@@ -292,6 +292,7 @@ function TaskHomeContent({
               setCheckingCapacity(false);
               if (!current || current.available === 0) return;
             }
+            if (!canSubmit()) return;
             void lifecycle.submit(
               taskCreateRequest(
                 { ...draft, template, text: submission.text },
@@ -443,7 +444,7 @@ function TaskHomeContent({
           onRecheck={() => void lifecycle.submit()}
         />
       ) : null}
-      {quotaFailed ? <TaskQuotaNotice quotaUsage={quotaFailure?.quota_usage} /> : null}
+      {quotaFailure && <TaskQuotaNotice quotaUsage={quotaFailure.quota_usage} />}
       <RepositoryPreparationHelp
         client={client}
         viewerId={viewerId}
@@ -453,7 +454,7 @@ function TaskHomeContent({
       {intent?.receipt && operation?.status === 'failed' ? (
         <Button
           disabled={
-            (quotaFailed && capacityUnavailable) ||
+            (!!quotaFailure && capacityUnavailable) ||
             Boolean(preparationDraft.text || preparationDraft.error)
           }
           variant="outline"

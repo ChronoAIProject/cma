@@ -7,13 +7,14 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { consoleCreationAccess } from './ConsoleCreationAccess';
+import type { AccessObservation } from './auth/accessGate';
 import { useTaskCreationSupport } from './create/useTaskCreationSupport';
 import { useTaskExperience } from './taskExperience';
 import type { TaskHomeChecks, TaskHomeProps } from './create/TaskHome.types';
 import type { CmaWebClient } from './api/client';
 import { resourceScopeId } from './data/sourceIdentity';
 import type { User } from './auth/types';
+import { accountCan, managerAccess } from './auth/accessPolicy';
 import type { AppRoute } from './routing/routes';
 import { RouteNavigationContext } from './routing/RouteNavigation';
 import { recoverFocus } from './ui/plate';
@@ -124,7 +125,7 @@ export function useHomeAgentEntry({
   user,
   authEpoch,
   navigationScope,
-  scopeReady,
+  scopeAccess,
   accessUncertain,
   isHome = true,
   onCreate,
@@ -133,20 +134,20 @@ export function useHomeAgentEntry({
   readonly user: User;
   readonly authEpoch: number;
   readonly navigationScope: string;
-  readonly scopeReady: boolean;
+  readonly scopeAccess: AccessObservation;
   readonly accessUncertain: boolean;
   readonly isHome?: boolean;
   readonly onCreate?: () => void;
 }) {
-  const access = consoleCreationAccess(
+  const access = managerAccess(
     user,
-    navigationScope,
-    scopeReady,
-    accessUncertain,
-    Boolean(onCreate),
+    { epoch: authEpoch, navigationScope, scopeAccess, accessUncertain },
+    onCreate !== undefined,
   );
-  const checkLanding = isHome && access.canCreateInScope && !accessUncertain;
-  const policy = useTaskExperience(client, checkLanding ? user.id : undefined);
+  const checkLanding = isHome && access.canCreateInScope;
+  const policy = useTaskExperience(client, checkLanding ? user.id : undefined, {
+    requireFreshAdmission: true,
+  });
   // Remount only the reader on authority changes and keep the entry's focus.
   const source = useMemo(
     () => (checkLanding ? { client, authEpoch, viewer: user.id } : undefined),
@@ -172,13 +173,12 @@ export function useHomeAgentEntry({
     authEpoch: number;
     viewer: string;
   }>();
-  const canCreateSandbox = user.capabilities.includes('create_sandbox');
+  const canCreateSandbox = accountCan(user, 'create_sandbox');
   // When there is no landing capability reader, the existing entry opens Home.
   // The landing composer still owns submission permission in that case.
   const navigationOnly = !isHome || (!client.taskExperience && !client.readTaskCreationSupport);
   const checking =
-    !scopeReady ||
-    accessUncertain ||
+    access.checkingCreationAccess ||
     (checkLanding &&
       !navigationOnly &&
       (!policy.settled || (policy.task_home_admission && support.supported === undefined)));
@@ -219,9 +219,12 @@ export function useHomeAgentEntry({
     newAgent: access.canStartNewAgent
       ? {
           checking,
+          inlineGuidance: access.newAgentInlineGuidance,
           unavailableReason:
             checking || ready
-              ? undefined
+              ? access.checkingCreationAccess
+                ? access.newAgentUnavailable
+                : undefined
               : (access.newAgentUnavailable ??
                 (client.taskExperience && !policy.confirmed && !manualAllowed
                   ? 'CMA could not verify your access.'
@@ -275,7 +278,7 @@ export function ConsoleLanding({
         initialReadsPending={pending}
         client={client}
         viewerId={user.id}
-        canCreateSandbox={user.capabilities.includes('create_sandbox')}
+        canCreateSandbox={accountCan(user, 'create_sandbox')}
         onCreated={onCreated}
         home={home}
         checks={checks}

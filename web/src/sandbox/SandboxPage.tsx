@@ -1,20 +1,37 @@
-import { SkeletonRows } from '../ui/Skeleton';
-import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { SandboxFundingNotice } from '../usage/SandboxFundingNotice';
 import { SandboxFundingContext } from '../data/sandboxStanding';
-import { ApiError } from '@cma/client';
 import type { CmaWebClient } from '../api/client';
 import { detailReadSource } from '../api/detailReads';
-import { createPagePollDelay, sandboxPollKey } from './pollDelay';
+import { sandboxLifecycleRead } from '../data/resourceAccess';
+import { useResourceAuthority } from '../data/resourceQuery';
+import {
+  useReadRuntime,
+  watchRead,
+  type PendingReadActivity,
+  type ReadObservation,
+  type ReadSubscription,
+} from '../data/readScheduler';
 import type { SandboxDetail } from '../api/types';
-import { routePath, type AppRoute } from '../routing/routes';
-import { PageHeader } from '../ui/PageHeader';
+import type { AppRoute } from '../routing/routes';
+import { SandboxPageHeader, SandboxPlaceholderBody } from '../resources/SandboxAccessPage';
 import type { TreeAction, TreePermissions } from '../shell/Tree';
 import { Button } from '../ui/Button';
 import { IconPauseOutline16, IconPlayOutline16 } from '../ui/icons';
 import { MoreActions } from '../ui/MoreActions';
 import { sandboxCreateReason, sandboxHeaderMenu } from './sandboxHeaderActions';
-import { sandboxLifecycleAction, sandboxRefreshDelay, sandboxTone } from './lifecycle';
+import { sandboxLifecycleAction, sandboxTone } from './lifecycle';
 import { environmentActivityLabel } from '../vocabulary/sandboxProgress';
 import { Badge } from '../ui/Badge';
 import { SandboxRuntimeUpdate } from './SandboxRuntimeUpdate';
@@ -23,6 +40,7 @@ import { SandboxRetainedRecovery } from './SandboxRetainedRecovery';
 import { SandboxAlerts } from './SandboxAlerts';
 import { SandboxSections } from './SandboxSections';
 import { useSandboxPageNavigation } from './useSandboxPageNavigation';
+import { SandboxRuntimeAccess } from './SandboxRuntimeDisclosure';
 import './SandboxPage.css';
 import { ConnectionWizard } from '../connections/ConnectionWizard';
 import { SharingDialog, useSharingAllowed } from '../resources/SharingDialog';
@@ -30,9 +48,8 @@ import type { ResourceViewsClient } from '../resources/client';
 import { useOwnerViews } from '../resources/retainedOwnerViews';
 type State =
   | { status: 'loading' }
-  | { status: 'error'; message: string }
+  | { status: 'error' }
   | { status: 'ready'; sandbox: SandboxDetail; observedAt: string };
-const POLL_ERROR_DELAY = 5000;
 
 export function SandboxPage({
   client,
@@ -45,6 +62,7 @@ export function SandboxPage({
   onNavigate,
   viewerId,
   accessUncertain = false,
+  accessRetry,
 }: {
   readonly client: CmaWebClient;
   readonly sandboxId: string;
@@ -56,18 +74,39 @@ export function SandboxPage({
   readonly onNavigate: (route: AppRoute) => void;
   readonly viewerId?: string;
   readonly accessUncertain?: boolean;
+  readonly accessRetry?: ReactNode;
 }) {
   const funding = useContext(SandboxFundingContext);
   const busy = submitting || lifecycleBusy;
+  const runtimeAccess = useContext(SandboxRuntimeAccess);
   const views = useOwnerViews();
+  const runtimeReads = useReadRuntime();
+  const authority = useResourceAuthority();
   const [retry, setRetry] = useState(0);
-  const pollScope = useMemo(() => ({ client, sandboxId, viewerId }), [client, sandboxId, viewerId]);
+  const pollScope = useMemo(
+    () => ({ client, sandboxId, viewerId, epoch: authority.epoch, subject: authority.subject }),
+    [client, sandboxId, viewerId, authority.epoch, authority.subject],
+  );
   const request = useMemo(
     () => ({ pollScope, revision, retry, views }),
     [pollScope, revision, retry, views],
   );
-  const retryFloor = useRef<{ scope: typeof pollScope; at: number }>(undefined);
-  const pollNow = useRef<() => void>(undefined);
+  const poll = useRef<ReadSubscription<SandboxDetail>>(undefined);
+  const interest = useRef<{ scope: typeof pollScope; attempt: PendingReadActivity }>(undefined);
+  const observePending = useCallback(
+    (attempt: PendingReadActivity) => {
+      const current = { scope: pollScope, attempt };
+      interest.current = current;
+      poll.current?.resume();
+      return () => {
+        if (interest.current !== current) return;
+        interest.current = undefined;
+        poll.current?.resume();
+      };
+    },
+    [pollScope],
+  );
+  const accepted = useRef<{ scope: typeof pollScope; revision: number }>(undefined);
   const [stored, setStored] = useState<{
     request: typeof request;
     state: State;
@@ -88,8 +127,20 @@ export function SandboxPage({
           : { status: 'loading' };
   const pollError = previous?.pollError ?? false;
   const owner = state.status === 'ready' ? state.sandbox.owner : undefined;
-  const ownerMismatch = viewerId !== undefined && owner !== undefined && owner !== viewerId;
-  const stale = pollError || stored?.request !== request || accessUncertain || ownerMismatch;
+  const revalidating = stored?.request !== request || accessUncertain;
+  const observedRevision = runtimeAccess?.revision;
+  const awaitingRevision =
+    state.status === 'ready' &&
+    observedRevision !== undefined &&
+    observedRevision > state.sandbox.revision;
+  const stale =
+    pollError ||
+    revalidating ||
+    awaitingRevision ||
+    (state.status === 'ready' &&
+      viewerId !== undefined &&
+      state.sandbox.owner !== undefined &&
+      state.sandbox.owner !== viewerId);
   const canResume =
     !stale &&
     !(owner === viewerId && funding?.blocked) &&
@@ -110,161 +161,133 @@ export function SandboxPage({
   const sharingAllowed = useSharingAllowed(sharingClient, { kind: 'sandbox', id: sandboxId });
   // Opened for one client, so a changed or withdrawn client closes the dialog.
   const [sharingFor, setSharingFor] = useState<ResourceViewsClient>();
-  const [connectionScope, setConnectionScope] = useState<{
-    client: CmaWebClient;
-    sandboxId: string;
-    viewerId?: string;
-  }>();
-  const connectionsReady =
-    connectionScope?.client === client &&
-    connectionScope?.sandboxId === sandboxId &&
-    connectionScope?.viewerId === viewerId;
+  const [connectedFor, setConnectedFor] = useState<typeof pollScope>();
   const lifecycleReasonId = useId();
-  const createReasonId = useId();
+  const disclosure = runtimeAccess?.disclosure;
   const { heading, progress, workspaces, tab, selectTab, viewProgress } = useSandboxPageNavigation(
     sandboxId,
     state.status,
     state.status === 'ready' ? state.sandbox : undefined,
+    disclosure,
+    !stale && state.status === 'ready' && state.sandbox.owner === viewerId,
   );
-  useEffect(() => {
-    const abort = new AbortController();
-    // A revision refresh restarts the effect while the same Sandbox still owes the wait.
-    const floor =
-      retryFloor.current?.scope === pollScope ? retryFloor.current : { scope: pollScope, at: 0 };
-    retryFloor.current = floor;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let inFlight = false;
-    const delay = createPagePollDelay();
-    const poll = () => {
-      if (abort.signal.aborted || inFlight || document.hidden) return;
-      clearTimeout(timer);
-      const remaining = floor.at - performance.now();
-      if (remaining > 0) {
-        timer = setTimeout(poll, Math.ceil(remaining));
-        return;
-      }
-      inFlight = true;
-      void client
-        .readSandbox(sandboxId, { signal: abort.signal })
-        .then((sandbox) => {
-          if (abort.signal.aborted) return;
-          if (sandbox.id !== sandboxId)
-            throw new Error('Sandbox projection referred to another resource.');
-          floor.at = 0;
-          const value = { sandbox, observedAt: new Date().toISOString() };
-          if (
-            views?.client === detailReadSource(client) &&
-            sandbox.owner === views.viewerId &&
-            !['retiring', 'retired'].includes(sandbox.status)
-          ) {
-            const cached = views.sandboxes.get(sandboxId);
-            if (cached === undefined || cached.sandbox.revision <= sandbox.revision)
-              views.sandboxes.put(sandboxId, value);
-          } else views?.forgetSandbox(sandboxId);
-          setStored((previous) =>
-            previous?.request.pollScope === pollScope &&
-            previous.state.status === 'ready' &&
-            previous.state.sandbox.owner === sandbox.owner &&
-            previous.state.sandbox.revision > sandbox.revision
-              ? {
-                  ...previous,
-                  request,
-                  pollError: previous.pollError || previous.request !== request,
-                }
-              : { request, state: { status: 'ready', ...value }, pollError: false },
-          );
-          timer = setTimeout(
-            poll,
-            delay.next(
-              JSON.stringify([
-                sandboxPollKey(sandbox),
-                sandbox.workspaces.map((row) => row.status),
-              ]),
-              sandboxRefreshDelay(
-                sandbox,
-                sandbox.workspaces.some(
-                  (workspace) =>
-                    workspace.status === 'preparing' || workspace.status === 'removing',
-                ),
-              ),
-            ),
-          );
-        })
-        .catch((error: unknown) => {
-          if (abort.signal.aborted) return;
-          const denied = error instanceof ApiError && [401, 403, 404, 410].includes(error.status);
-          if (denied) views?.forgetSandbox(sandboxId);
-          setStored((previous) => {
-            const current = previous?.request.pollScope === pollScope ? previous.state : undefined;
-            const cached =
-              views?.client === detailReadSource(client) && views.viewerId === viewerId
-                ? views.sandboxes.get(sandboxId)
-                : undefined;
-            return {
-              request,
-              pollError: true,
-              state:
-                !denied && current?.status === 'ready'
-                  ? current
-                  : !denied && cached !== undefined
-                    ? { status: 'ready', ...cached }
-                    : {
-                        status: 'error',
-                        message: error instanceof Error ? error.message : 'Sandbox unavailable.',
-                      },
-            };
-          });
-          const retryAfter =
-            error instanceof ApiError && [429, 503].includes(error.status)
-              ? error.retryAfterMs
-              : undefined;
-          const wait = Math.max(POLL_ERROR_DELAY, retryAfter ?? 0);
-          if (retryAfter !== undefined) floor.at = performance.now() + wait;
-          if (!document.hidden) timer = setTimeout(poll, wait);
-        })
-        .finally(() => {
-          inFlight = false;
-        });
+  const publish = useEffectEvent((observation: ReadObservation<SandboxDetail>) => {
+    if (observation.kind === 'pending') return;
+    if (observation.kind === 'error') {
+      if (!observation.transient && !observation.superseded) views?.forgetSandbox(sandboxId);
+      setStored((previous) => {
+        const current = previous?.request.pollScope === pollScope ? previous.state : undefined;
+        return {
+          request,
+          pollError: true,
+          state:
+            (observation.transient || observation.superseded) && current?.status === 'ready'
+              ? current
+              : observation.transient && retained !== undefined
+                ? { status: 'ready', ...retained }
+                : { status: 'error' },
+        };
+      });
+      return;
+    }
+    if (observation.refreshing || observation.result.observedAt === undefined) return;
+    const sandbox = observation.result.value;
+    if (viewerId !== undefined && sandbox.owner !== undefined && sandbox.owner !== viewerId) {
+      views?.forgetSandbox(sandboxId);
+      setStored({ request, state: { status: 'error' }, pollError: true });
+      return;
+    }
+    if (accessUncertain && sandbox.owner !== viewerId) return;
+    const value = {
+      sandbox,
+      observedAt: new Date(observation.result.observedAt).toISOString(),
     };
-    const visible = () => {
-      clearTimeout(timer);
-      if (document.hidden) return;
-      delay.reset();
-      poll();
-    };
-    document.addEventListener('visibilitychange', visible);
-    pollNow.current = visible;
-    poll();
-    return () => {
-      abort.abort();
-      pollNow.current = undefined;
-      clearTimeout(timer);
-      document.removeEventListener('visibilitychange', visible);
-    };
-  }, [client, sandboxId, request, views, viewerId, pollScope]);
-  if (state.status === 'loading')
-    return (
-      <section className="sandbox-page" aria-busy="true">
-        <h1 ref={heading} tabIndex={-1}>
-          Sandbox
-        </h1>
-        <SkeletonRows rows={4} label="Loading Sandbox" />
-      </section>
+    if (
+      views?.client === detailReadSource(client) &&
+      sandbox.owner === views.viewerId &&
+      !['retiring', 'retired'].includes(sandbox.status)
+    ) {
+      const cached = views.sandboxes.get(sandboxId);
+      if (cached === undefined || cached.sandbox.revision <= sandbox.revision)
+        views.sandboxes.put(sandboxId, value);
+    } else views?.forgetSandbox(sandboxId);
+    setStored((previous) =>
+      previous?.request.pollScope === pollScope &&
+      previous.state.status === 'ready' &&
+      previous.state.sandbox.owner === sandbox.owner &&
+      previous.state.sandbox.revision > sandbox.revision
+        ? { ...previous, request, pollError: previous.pollError || previous.request !== request }
+        : { request, state: { status: 'ready', ...value }, pollError: false },
     );
-  if (state.status === 'error')
+  });
+  const canObserve = authority.enabled && (!accessUncertain || retained !== undefined);
+  useEffect(() => {
+    if (!canObserve) return;
+    const read = watchRead(
+      runtimeReads,
+      {
+        ...sandboxLifecycleRead({
+          client: pollScope.client,
+          sandboxId: pollScope.sandboxId,
+          viewer: pollScope.subject ?? pollScope.viewerId ?? null,
+          epoch: pollScope.epoch,
+          enabled: true,
+          receiptRevision: () =>
+            accepted.current?.scope === pollScope ? accepted.current.revision : undefined,
+        }),
+        forgetOnDispose: true,
+        pendingActivity: () =>
+          interest.current?.scope === pollScope && !document.hidden
+            ? interest.current.attempt
+            : undefined,
+      },
+      publish,
+    );
+    poll.current = read;
+    return () => {
+      poll.current = undefined;
+      read.dispose();
+    };
+  }, [runtimeReads, pollScope, canObserve, authority.session]);
+  const recheckRuntime = useEffectEvent(() => {
+    if (awaitingRevision) poll.current?.refresh('event');
+  });
+  useEffect(() => {
+    if (tab === 'machine' && canObserve) recheckRuntime();
+  }, [observedRevision, tab, canObserve]);
+  const latest = useRef(request);
+  useEffect(() => {
+    if (latest.current !== request && latest.current.pollScope === request.pollScope)
+      poll.current?.refresh('mutation');
+    latest.current = request;
+  }, [request]);
+  if (state.status !== 'ready')
     return (
-      <section className="sandbox-page" role="alert">
-        <h1 ref={heading} tabIndex={-1}>
-          Sandbox unavailable
-        </h1>
-        <p>{state.message}</p>
-        <Button onClick={() => pollNow.current?.()}>Try again</Button>
+      <section className="sandbox-page" aria-busy={state.status === 'loading' || undefined}>
+        <SandboxPageHeader
+          heading={state.status === 'loading' ? 'Sandbox' : 'Sandbox unavailable'}
+          headingRef={heading}
+          onNavigate={onNavigate}
+          actions={
+            <Button
+              disabled={state.status === 'loading'}
+              onClick={() => poll.current?.refresh('user')}
+            >
+              Try again
+            </Button>
+          }
+        />
+        <SandboxPlaceholderBody
+          pending={state.status === 'loading'}
+          label="Loading Sandbox"
+          message="The current environment status could not be checked."
+        />
       </section>
     );
   const { sandbox } = state;
   const ownsSandbox = viewerId !== undefined && sandbox.owner === viewerId;
   const ownerFunding = ownsSandbox ? funding : undefined;
-  const needsConnections = ownsSandbox && !connectionsReady;
+  const needsConnections = ownsSandbox && connectedFor !== pollScope;
   const lifecycleAction = sandboxLifecycleAction(sandbox, pollError);
   const lifecycleAllowed =
     lifecycleAction.kind === 'revive_sandbox'
@@ -277,7 +300,6 @@ export function SandboxPage({
   const lifecycleReason = permissions.pauseSandbox ? lifecycleAction.reason : undefined;
   const actionContext = { busy: submitting, lifecycleBusy, stale, needsConnections };
   const childReason = sandboxCreateReason(sandbox, actionContext);
-  const createReason = permissions.createAgent ? childReason : undefined;
   const runtime =
     sandbox.runtimeUpdate !== undefined && ownsSandbox ? (
       <div ref={runtimePanel} tabIndex={-1}>
@@ -285,14 +307,19 @@ export function SandboxPage({
           client={client}
           sandboxId={sandboxId}
           ownerId={viewerId}
+          epoch={pollScope.epoch}
+          visible={tab === 'machine' && authority.enabled}
+          observePending={observePending}
           observation={{ revision: sandbox.revision, observedAt: state.observedAt }}
           update={sandbox.runtimeUpdate}
           sandboxStatus={sandbox.status}
           sandboxLifecycle={sandbox.lifecycle}
           technicalDetails="disclosure"
+          summaryRef={disclosure?.bind}
           stale={stale}
           busy={busy}
           onAccepted={(receipt) => {
+            accepted.current = { scope: pollScope, revision: receipt.revision };
             const cached = views?.sandboxes.get(sandboxId);
             if (cached !== undefined && cached.sandbox.revision <= receipt.revision)
               views?.sandboxes.put(sandboxId, {
@@ -312,22 +339,16 @@ export function SandboxPage({
                 state: { ...previous.state, sandbox: { ...previous.state.sandbox, ...receipt } },
               };
             });
+            poll.current?.refresh('mutation');
           }}
         />
       </div>
     ) : undefined;
   return (
     <section className="sandbox-page">
-      <PageHeader
-        breadcrumb={[
-          {
-            label: 'Agent Manager',
-            href: routePath({ kind: 'agent_manager' }),
-            onSelect: () => onNavigate({ kind: 'agent_manager' }),
-          },
-          { label: sandbox.name },
-        ]}
-        title={sandbox.name}
+      <SandboxPageHeader
+        heading={sandbox.name}
+        onNavigate={onNavigate}
         headingRef={heading}
         badge={
           <Badge tone={sandboxTone(sandbox)} live>
@@ -337,6 +358,7 @@ export function SandboxPage({
         meta={<span>Shared environment for your Agents</span>}
         actions={
           <>
+            {accessRetry}
             {runtime !== undefined && sandboxHasParkedRuntimeUpdate(sandbox) ? (
               <Button
                 size="sm"
@@ -360,6 +382,7 @@ export function SandboxPage({
                   )
                 }
                 disabled={busy || stale || !lifecycleAllowed}
+                title={lifecycleReason}
                 aria-describedby={
                   lifecycleAction.reason === undefined ? undefined : lifecycleReasonId
                 }
@@ -389,20 +412,18 @@ export function SandboxPage({
           </>
         }
       />
-      {lifecycleReason === undefined && createReason === undefined ? null : (
-        <div className="sandbox-page__reasons">
-          {lifecycleReason === undefined ? null : <p id={lifecycleReasonId}>{lifecycleReason}</p>}
-          {createReason === undefined || createReason === lifecycleReason ? null : (
-            <p id={createReasonId}>{createReason}</p>
-          )}
-        </div>
+      {lifecycleReason === undefined ? null : (
+        <span id={lifecycleReasonId} hidden>
+          {lifecycleReason}
+        </span>
       )}
       {verifyConnectionsOnOpen ? (
         <ConnectionWizard
           target={{ type: 'sandbox', id: sandboxId }}
           presentation="dialog"
+          passive
           expectedOwner={viewerId}
-          onReady={() => setConnectionScope({ client, sandboxId, viewerId })}
+          onReady={() => setConnectedFor(pollScope)}
           onCancel={() => onNavigate({ kind: 'home' })}
         />
       ) : null}

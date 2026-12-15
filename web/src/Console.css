@@ -20,12 +20,6 @@
   padding: 16px;
   overflow-wrap: anywhere;
 }
-.console__action-error {
-  margin: 0;
-  padding: 8px 16px;
-  color: var(--dsw-alias-state-error-primary);
-}
-
 .console__empty h1 {
   margin: 6px 0 0;
   color: var(--dsw-alias-label-primary);

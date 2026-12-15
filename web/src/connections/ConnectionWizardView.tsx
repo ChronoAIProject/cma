@@ -5,7 +5,6 @@ import { connectionCopy } from '../vocabulary/connect';
 import { StateDot } from '../ui/StateDot';
 import { Button } from '../ui/Button';
 import { Form } from '../ui/Form';
-import { Modal } from '../ui/Modal';
 import {
   subscriptionService,
   type ConnectionReport,
@@ -16,6 +15,7 @@ import { needsManualGitHubRepair } from './RepositoryConnectionRepair';
 import { GitHubConnectionCard } from './GithubConnectionCard';
 import { ConnectionRetryNotice } from './ConnectionRetryNotice';
 import type { useConnectionRetry } from './connectionRetry';
+import styles from './ConnectionWizard.module.css';
 
 type ConnectionAction = 'connect' | 'authorize';
 
@@ -33,7 +33,6 @@ interface ViewProps {
   forceSubscription: boolean;
   description: string;
   presentation: 'inline' | 'dialog';
-  dialogTitle: string;
   onCancel: (() => void) | undefined;
   onRetry: () => void;
   connect: () => void;
@@ -62,7 +61,6 @@ export function ConnectionWizardView({
   forceSubscription,
   description,
   presentation,
-  dialogTitle,
   onCancel,
   onRetry,
   connect,
@@ -115,91 +113,94 @@ export function ConnectionWizardView({
       aria-label="Required connections"
       aria-busy={busy || report === undefined}
     >
-      <p>{description}</p>
-      {waiting ? (
-        <ConnectionRetryNotice key={retryFloor.notBefore} retryFloor={retryFloor} />
-      ) : null}
-      {report === undefined ? (
-        waiting ? null : (
-          <AsyncStatus as="p" live="polite">
-            Checking your connections…
-          </AsyncStatus>
-        )
-      ) : (
-        <>
-          <AsyncStatus as="p" live="polite" className="connection-wizard__count">
-            {connected} of {report.services.length} connections verified
-          </AsyncStatus>
-          {(['nyxid', 'codex'] as const).map((kind) => (
-            <div className="connection-wizard__group" key={kind}>
-              <h3>{kind === 'nyxid' ? 'NyxID services' : 'Model subscription'}</h3>
-              {report.services
-                .filter((row) => row.kind === kind)
-                .map((row) => (
-                  <div className="connection-wizard__row" key={row.service}>
-                    <StateDot
-                      size={10}
-                      state={
-                        row.state === 'satisfied'
-                          ? 'done'
+      <div className={styles.details}>
+        <p>{description}</p>
+        {waiting ? (
+          <ConnectionRetryNotice key={retryFloor.notBefore} retryFloor={retryFloor} />
+        ) : null}
+        {report === undefined ? (
+          waiting ? null : (
+            <AsyncStatus as="p" live="polite">
+              Checking your connections…
+            </AsyncStatus>
+          )
+        ) : (
+          <>
+            <AsyncStatus as="p" live="polite" className="connection-wizard__count">
+              {connected} of {report.services.length} connections verified
+            </AsyncStatus>
+            {(['nyxid', 'codex'] as const).map((kind) => (
+              <div className="connection-wizard__group" key={kind}>
+                <h3>{kind === 'nyxid' ? 'Connected services' : 'Model subscription'}</h3>
+                {report.services
+                  .filter((row) => row.kind === kind)
+                  .map((row) => (
+                    <div className="connection-wizard__row" key={row.service}>
+                      <StateDot
+                        size={10}
+                        state={
+                          row.state === 'satisfied'
+                            ? 'done'
+                            : row.service === handoff?.service_id
+                              ? 'ongoing'
+                              : 'warning'
+                        }
+                      />
+                      <span>{connectionName(row)}</span>
+                      <small>
+                        {row.state === 'satisfied'
+                          ? 'Connected'
                           : row.service === handoff?.service_id
-                            ? 'ongoing'
-                            : 'warning'
-                      }
-                    />
-                    <span>{connectionName(row)}</span>
-                    <small>
-                      {row.state === 'satisfied'
-                        ? 'Connected'
-                        : row.service === handoff?.service_id
-                          ? 'Waiting for sign-in'
-                          : repositoryRepair && row.service === 'api-github'
-                            ? row.state === 'inactive'
-                              ? 'Inactive in NyxID'
-                              : 'Check GitHub access'
-                            : 'Connection needed'}
-                    </small>
-                  </div>
-                ))}
-              {kind === 'nyxid' && !report.services.some((row) => row.kind === kind) ? (
-                <p>No additional services required.</p>
-              ) : null}
-            </div>
-          ))}
-        </>
-      )}
-      {repositoryRepair ? (
-        <GitHubConnectionCard owner={report.owner} target={repositoryTarget} repositoryRecovery />
-      ) : handoff === undefined ? null : (
-        <div className="connection-wizard__handoff">
-          {handoff.user_code === undefined ? null : (
-            <>
-              <p>Sign in to your ChatGPT subscription using this one-time code:</p>
-              <strong className="connection-wizard__code">{handoff.user_code}</strong>
-              <p>
-                Enter it on the OpenAI page. Your subscription stays connected to your CMA account.
-              </p>
-            </>
-          )}
+                            ? 'Waiting for sign-in'
+                            : repositoryRepair && row.service === 'api-github'
+                              ? row.state === 'inactive'
+                                ? 'Reconnect GitHub'
+                                : 'Check GitHub access'
+                              : 'Connection needed'}
+                      </small>
+                    </div>
+                  ))}
+                {kind === 'nyxid' && !report.services.some((row) => row.kind === kind) ? (
+                  <p>No additional services required.</p>
+                ) : null}
+              </div>
+            ))}
+          </>
+        )}
+        {repositoryRepair ? (
+          <GitHubConnectionCard owner={report.owner} target={repositoryTarget} repositoryRecovery />
+        ) : handoff === undefined ? null : (
+          <div className="connection-wizard__handoff">
+            {handoff.user_code === undefined ? null : (
+              <>
+                <p>Sign in to your ChatGPT subscription using this one-time code:</p>
+                <strong className="connection-wizard__code">{handoff.user_code}</strong>
+                <p>
+                  Enter it on the OpenAI page. Your subscription stays connected to your CMA
+                  account.
+                </p>
+              </>
+            )}
+            <AsyncStatus as="p" live="polite">
+              {sameTabUrl !== undefined
+                ? connectionCopy.blocked
+                : blocked
+                  ? 'Open the sign-in window to continue. CMA will keep checking here.'
+                  : 'Finish sign-in in the other window. CMA is checking automatically…'}
+            </AsyncStatus>
+          </div>
+        )}
+        {resumeRequired ? (
           <AsyncStatus as="p" live="polite">
-            {sameTabUrl !== undefined
-              ? connectionCopy.blocked
-              : blocked
-                ? 'Open the sign-in window to continue. CMA will keep checking here.'
-                : 'Finish sign-in in the other window. CMA is checking automatically…'}
+            Sign-in was interrupted. Your original action is waiting for your confirmation.
           </AsyncStatus>
-        </div>
-      )}
-      {resumeRequired ? (
-        <AsyncStatus as="p" live="polite">
-          Sign-in was interrupted. Your original action is waiting for your confirmation.
-        </AsyncStatus>
-      ) : null}
-      {actionError === undefined ? null : (
-        <p role="alert" className="connection-wizard__error">
-          {actionError}
-        </p>
-      )}
+        ) : null}
+        {actionError === undefined ? null : (
+          <p role="alert" className="connection-wizard__error">
+            {actionError}
+          </p>
+        )}
+      </div>
       <div className="connection-wizard__actions">
         {sameTabUrl === undefined || repositoryRepair ? null : (
           <a
@@ -248,29 +249,16 @@ export function ConnectionWizardView({
     </section>
   );
   if (presentation === 'inline') return content;
-  // Check connected sessions without moving focus. Open recovery only when
-  // the server reports work to do, or verification needs a retry.
   return (
-    <Modal
-      open={
-        !done &&
-        (resumeRequired ||
-          waiting ||
-          error !== undefined ||
-          (report !== undefined && (!report.ready || forceSubscription || handoff !== undefined)))
-      }
-      title={dialogTitle}
-      onClose={cancel}
+    <Form
+      className={styles.dialogForm}
+      onSubmit={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        submit('connect');
+      }}
     >
-      <Form
-        onSubmit={(event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          submit('connect');
-        }}
-      >
-        {content}
-      </Form>
-    </Modal>
+      {content}
+    </Form>
   );
 }

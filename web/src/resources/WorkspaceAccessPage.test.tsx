@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createClient } from '@cma/client';
 import { expect, it, vi } from 'vitest';
 import type { TreePermissions } from '../shell/Tree';
@@ -112,6 +112,85 @@ it('shows neither page when the access check is refused', async () => {
   ).not.toBeInTheDocument();
   expect(readWorkspace).not.toHaveBeenCalled();
 });
+
+it.each([undefined, '3'])(
+  'rechecks protected Workspace reads from Retry independently of polling (Retry-After: %s)',
+  async (retryAfter) => {
+    vi.useFakeTimers();
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0);
+    try {
+      const reads: string[] = [];
+      let unavailable = true;
+      const client = createClient({
+        baseUrl: 'https://fixture.invalid',
+        fetch: async (input, init) => {
+          expect(init?.method ?? 'GET').toBe('GET');
+          const path = new URL(String(input)).pathname;
+          reads.push(path);
+          if (path === '/api/v1/resource-access/workspace/wsp_1')
+            return Response.json({
+              capabilities: ['view_details'],
+              owner: { kind: 'person', is_current_person: true },
+              revalidate_at: null,
+              policy_revision: 1,
+            });
+          expect(path).toBe('/api/v1/workspaces/wsp_1');
+          if (unavailable)
+            return Response.json(
+              {
+                status: 503,
+                title: 'Identity service temporarily unavailable',
+                code: 'identity_unavailable',
+                retryable: true,
+              },
+              { status: 503, headers: retryAfter ? { 'Retry-After': retryAfter } : {} },
+            );
+          return Response.json({
+            ...WIRE_WORKSPACE_DETAIL,
+            id: 'wsp_1',
+            worktrees: [],
+            worktree_count: 0,
+            agents: [],
+            agent_count: 0,
+          });
+        },
+      });
+      const readWorkspace = show(client);
+      await act(async () => {});
+      expect(screen.getByRole('heading', { name: 'Workspace unavailable' })).toBeVisible();
+      const retry = screen.getByRole('button', { name: 'Check Workspace access' });
+      const before = reads.length;
+      expect(before).toBe(2);
+      expect(readWorkspace).not.toHaveBeenCalled();
+      unavailable = false;
+      if (retryAfter) {
+        expect(retry).toHaveAttribute('aria-disabled', 'true');
+        await act(async () => {
+          fireEvent.click(retry);
+          fireEvent.click(retry);
+          fireEvent.focus(window);
+          fireEvent(window, new Event('online'));
+        });
+        await act(() => vi.advanceTimersByTimeAsync(2999));
+        expect(reads).toHaveLength(before);
+        await act(() => vi.advanceTimersByTimeAsync(1));
+      }
+      expect(retry).not.toHaveAttribute('aria-disabled', 'true');
+      expect(reads).toHaveLength(before);
+      await act(async () => fireEvent.click(retry));
+      expect(reads.slice(before, before + 3)).toEqual([
+        '/api/v1/resource-access/workspace/wsp_1',
+        '/api/v1/workspaces/wsp_1',
+        '/api/v1/resource-access/workspace/wsp_1',
+      ]);
+      expect(readWorkspace).toHaveBeenCalledOnce();
+      expect(screen.getByRole('heading', { name: 'Agents and Worktrees' })).toBeVisible();
+    } finally {
+      random.mockRestore();
+      vi.useRealTimers();
+    }
+  },
+);
 
 it('keeps shared Workspace Agent access pending until enrichment resolves', async () => {
   const pending: ((response: Response) => void)[] = [];

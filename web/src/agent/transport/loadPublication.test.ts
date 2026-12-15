@@ -4,6 +4,8 @@ import { harness } from './controller.fixture';
 import { loadV2Agent } from './load';
 import { clearAgentTransport, agentTransportJournal } from './journal';
 import { loadAgent } from '../loadAgent';
+import { AGENT_DETAIL, AGENT_TRANSCRIPT, agentClient } from '../../test/agent';
+import { TransportError } from '@cma/client';
 
 function deferred<Value>() {
   let resolve!: (value: Value) => void;
@@ -17,6 +19,46 @@ function deferred<Value>() {
 
 beforeEach(() => sessionStorage.clear());
 afterEach(() => vi.restoreAllMocks());
+
+it('publishes validated legacy input metadata before its transcript arrives', async () => {
+  const transcript = deferred<typeof AGENT_TRANSCRIPT>();
+  const client = agentClient({ readAgentTranscript: () => transcript.promise });
+  const publish = vi.fn();
+  const loading = loadAgent(
+    client,
+    AGENT_DETAIL.id,
+    new AbortController().signal,
+    false,
+    undefined,
+    undefined,
+    publish,
+  );
+  try {
+    await waitFor(() => expect(publish).toHaveBeenCalledOnce());
+    expect(publish).toHaveBeenCalledWith(
+      expect.objectContaining({
+        detail: AGENT_DETAIL,
+        conversation: expect.objectContaining({ messages: [], cursor: 0 }),
+        historyLoading: true,
+      }),
+    );
+  } finally {
+    transcript.resolve(AGENT_TRANSCRIPT);
+    await loading;
+  }
+});
+
+it('rejects a transient snapshot failure during strict v2 repair', async () => {
+  const h = harness();
+  const transport = (await h.client.agentTransport!.open('agt_1'))!;
+  const failure = new TransportError('History temporarily unavailable');
+  h.snapshot.mockRejectedValueOnce(failure);
+  const publish = vi.fn();
+  await expect(
+    loadV2Agent(h.client, 'agt_1', new AbortController().signal, transport, false, publish),
+  ).rejects.toBe(failure);
+  expect(publish).not.toHaveBeenCalled();
+});
 
 it.each(['usage', 'snapshot'] as const)(
   'settles a failed %s load while publication authorization remains pending',

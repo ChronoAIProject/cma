@@ -1,9 +1,5 @@
-import { ApiError, ProtocolError, retryAfterMilliseconds } from '@cma/client';
-import {
-  agentUpdateHeaders,
-  agentUpdateProblem,
-  type AgentUpdateReason,
-} from './agentUpdateProblem';
+import { ApiError, ProtocolError, type Cma } from '@cma/client';
+import { isAgentUpdateReason, type AgentUpdateReason } from './agentUpdateProblem';
 import type { AgentPreferencesView, CmaWebClient } from '../client';
 
 export class AgentPreferencesError extends ApiError {
@@ -13,54 +9,47 @@ export class AgentPreferencesError extends ApiError {
     retryAfterMs?: number,
     code?: string,
     reason?: AgentUpdateReason,
+    requestId?: string,
   ) {
-    super(status, message, code, undefined, retryAfterMs, { settings_update_reason: reason });
+    super(status, message, code, requestId, retryAfterMs, { settings_update_reason: reason });
   }
 }
 
-async function request(id: string, init: RequestInit): Promise<AgentPreferencesView> {
-  const response = await fetch(`/api/v1/agents/${encodeURIComponent(id)}/preferences`, {
-    credentials: 'same-origin',
-    cache: 'no-store',
-    ...init,
-  });
-  if (!response.ok) {
-    const problem = await agentUpdateProblem(response);
-    throw new AgentPreferencesError(
-      'Agent preferences could not be loaded or updated.',
-      response.status,
-      retryAfterMilliseconds(response),
-      problem.code,
-      problem.reason,
-    );
-  }
-  const value = (await response.json()) as AgentPreferencesView;
-  if (
-    !value ||
-    (value.title !== undefined && typeof value.title !== 'string') ||
-    typeof value.system_prompt !== 'string' ||
-    new TextEncoder().encode(value.system_prompt).length > 32768 ||
-    typeof value.prompt_pending !== 'boolean' ||
-    typeof value.prompt_supported !== 'boolean' ||
-    !Number.isSafeInteger(value.revision) ||
-    value.revision < 0
-  )
-    throw new ProtocolError('Agent Manager returned invalid Agent preferences.');
-  return value;
+function settingsError(message: string, problem: ApiError) {
+  const { status, code, requestId, retryAfterMs } = problem;
+  const reason = problem.extensions.settings_update_reason;
+  return new AgentPreferencesError(
+    message,
+    status,
+    retryAfterMs,
+    code && /^[a-z][a-z0-9_]{0,127}$/.test(code) ? code : undefined,
+    isAgentUpdateReason(reason) ? reason : undefined,
+    requestId,
+  );
 }
 
-export function agentPreferencesClient(): Pick<
-  CmaWebClient,
-  'readAgentPreferences' | 'updateAgentPreferences'
-> {
+async function preferences(
+  read: () => Promise<AgentPreferencesView>,
+): Promise<AgentPreferencesView> {
+  try {
+    return await read();
+  } catch (cause) {
+    if (cause instanceof ApiError)
+      throw settingsError('Agent preferences could not be loaded or updated.', cause);
+    if (cause instanceof ProtocolError)
+      throw new ProtocolError('Agent Manager returned invalid Agent preferences.', { cause });
+    throw cause;
+  }
+}
+
+export function agentPreferencesClient(
+  sdk: Pick<Cma['agents'], 'preferences' | 'updatePreferences'>,
+): Pick<CmaWebClient, 'readAgentPreferences' | 'updateAgentPreferences'> {
+  const compatibility = { settingsReasons: true };
   return {
-    readAgentPreferences: (id, options) => request(id, { signal: options?.signal }),
-    updateAgentPreferences: (id, preferences, options) =>
-      request(id, {
-        method: 'PATCH',
-        signal: options.signal,
-        headers: agentUpdateHeaders(options.idempotencyKey),
-        body: JSON.stringify(preferences),
-      }),
+    readAgentPreferences: (id, options) =>
+      preferences(() => sdk.preferences(id, { ...compatibility, ...options })),
+    updateAgentPreferences: (id, input, options) =>
+      preferences(() => sdk.updatePreferences(id, input, { ...compatibility, ...options })),
   };
 }

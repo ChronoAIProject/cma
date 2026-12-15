@@ -26,6 +26,7 @@ export interface NewAgentAction {
   readonly onCreate: () => void;
   readonly checking?: boolean;
   readonly unavailableReason?: string;
+  readonly inlineGuidance?: string;
 }
 
 const checkingMessage = 'Checking access.';
@@ -34,6 +35,7 @@ export function NewAgentEntry({
   onCreate,
   checking,
   unavailableReason,
+  inlineGuidance,
   collapsed = false,
   sidebar = false,
   active = false,
@@ -49,8 +51,9 @@ export function NewAgentEntry({
     setSettlement({ checking, readyAfterCheck: settlement.checking === true && !checking });
   }
   const reason = checking ? undefined : unavailableReason;
+  const guidance = checking ? unavailableReason : reason ? (inlineGuidance ?? reason) : undefined;
   const message = checking
-    ? checkingMessage
+    ? (unavailableReason ?? checkingMessage)
     : (reason ?? (settlement.readyAfterCheck ? 'You can now create an agent.' : ''));
   const unavailable = checking || reason !== undefined;
   const icon = checking ? (
@@ -82,16 +85,18 @@ export function NewAgentEntry({
       <AsyncStatus id={statusId} className="sr-only" live="polite">
         {message}
       </AsyncStatus>
-      {collapsed ? (
+      {collapsed || (reason && guidance !== reason) ? (
         <span id={reasonId} hidden>
           {reason}
         </span>
-      ) : (
+      ) : null}
+      {collapsed ? null : (
         <p
-          id={reasonId}
+          id={guidance === reason ? reasonId : undefined}
+          aria-hidden={guidance !== reason || undefined}
           className={sidebar ? sidebarStyles.sidebarEntryReason : styles.mastheadReason}
         >
-          {reason}
+          {guidance}
         </p>
       )}
     </div>

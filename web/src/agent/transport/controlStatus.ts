@@ -1,18 +1,28 @@
+import { isIdentityChanged } from './identity';
 import { rateLimitDelay } from './readRetry';
 import { useEffect, useState } from 'react';
 import { commandIsTerminal, type V2CommandStatus } from '@cma/client';
 import type { AgentV2Session } from './client';
 import { transientReadFailure } from '../loadAgent';
-import { observeRead } from './readObserver';
+import { watchRecovery, useReadRuntime } from '../../data/readScheduler';
+import { useResourceAuthority, resourceScopeId } from '../../data/resourceQuery';
 import type { ConversationState } from '../model';
 import { readWithIdentity } from './privateRead';
 import { backgrounded, type StopObservation, type StopReceipt } from './stopObservation';
 import { stopPresentation, useStopDeadline, type StopDelivery } from './stopPresentation';
 
+type ControlEvidence =
+  | { kind: 'identity-changed'; error: unknown }
+  | { kind: 'command'; key: string; command: V2CommandStatus }
+  | { kind: 'unavailable'; key?: string; transient?: boolean };
+
 export type StopRequestState = 'stopping' | 'checking-request';
 
+const failedDelivery = ({ status }: V2CommandStatus) =>
+  status === 'failed' || status === 'cancelled';
+
 function notice(command: V2CommandStatus, interruption: boolean): string | undefined {
-  if (command.status !== 'failed' && command.status !== 'cancelled') return undefined;
+  if (!failedDelivery(command)) return undefined;
   return interruption
     ? 'The current task could not be stopped. Your new message is saved.'
     : 'The Agent couldn’t complete this action. Please try again.';
@@ -133,29 +143,55 @@ export function useControlStatus(
   } catch {
     // Mutation and observation paths clear views whose local epoch has expired.
   }
+  const readRuntime = useReadRuntime();
+  const authorityContext = useResourceAuthority();
   const overdue = useStopDeadline(observationKey);
   useEffect(() => {
-    if (session === undefined || commandId === undefined) return;
+    if (session === undefined || commandId === undefined || actionKey === undefined) return;
     let retry = 1000;
     let failures = 0;
-    let terminalStop = false;
+    let recheckTerminalStop = false;
     let previous: string | undefined;
     let fastUntil: number | undefined;
     let earlyRead: { ordinaryAt: number; expiresAt: number } | undefined;
-    const observer = observeRead(
-      async (signal) => {
+    const observer: ReturnType<typeof watchRecovery> = watchRecovery<ControlEvidence>(
+      readRuntime,
+      {
+        identity: [
+          session.owner,
+          authorityContext.epoch,
+          'responses',
+          'agent',
+          session.journal.agentId,
+          'control-status',
+          commandId,
+          actionKey,
+          resourceScopeId(session.responses),
+        ],
+        onHidden: () => {
+          fastUntil = undefined;
+          if (earlyRead) earlyRead = { ...earlyRead, expiresAt: 0 };
+          if (recheckTerminalStop) observer.refresh('foreground');
+        },
+      },
+      async (signal, publish, evidence) => {
         let key: string | undefined;
         try {
           const intent = retainedAction(session);
-          if (intent?.commandId !== commandId) return;
+          if (intent?.commandId !== commandId || intent.key !== actionKey) return;
           key = intent.key;
           const target = intent.cancel ? { ...intent, journal: session.journal } : undefined;
           const active = target !== undefined && stop?.isCurrent(target);
           // A terminal Stop may still be visible until the turn ends. On focus
           // check the account without polling the command or the queue again.
-          if (terminalStop) {
-            if (!active) return;
-            await session.authorize(signal);
+          const terminalEvidence =
+            intent.cancel &&
+            evidence?.kind === 'command' &&
+            evidence.key === key &&
+            commandIsTerminal(evidence.command);
+          if (recheckTerminalStop || terminalEvidence) {
+            if (stop && !active) return;
+            await session.authorizeForeground(readRuntime, authorityContext.epoch, signal);
             return { cooldown: 0 };
           }
           if (target && stop?.admitted(target) && !intent.interruption)
@@ -194,27 +230,10 @@ export function useControlStatus(
             (command.turn_sequence !== null && command.turn_sequence !== intent.turnSequence)
           )
             throw new Error('The action receipt changed its conversation target.');
-          setResult({
-            session,
-            id: commandId,
-            key: intent.key,
-            text: notice(command, intent.interruption),
-            failed: command.status === 'failed' || command.status === 'cancelled',
-            delivered:
-              command.status === 'completed' &&
-              command.turn_sequence === intent.turnSequence &&
-              (command.delivery === 'write_confirmed' || command.delivery === 'execution_observed'),
-          });
-          if (
-            command.status === 'completed' &&
-            target &&
-            command.turn_sequence === target.turnSequence
-          )
-            stop?.completed(target);
+          publish({ kind: 'command', key: intent.key, command });
           if (commandIsTerminal(command)) {
-            if (!active) return;
-            terminalStop = true;
-            return { cooldown: 0 };
+            recheckTerminalStop = Boolean(active || (intent.cancel && failedDelivery(command)));
+            return recheckTerminalStop ? { cooldown: 0 } : undefined;
           }
           failures = 0;
           // An extra probe leaves the ordinary deadline and progress baseline intact.
@@ -244,17 +263,13 @@ export function useControlStatus(
           return { next: retry, cooldown: retry };
         } catch (error) {
           fastUntil = undefined;
-          if (signal.aborted || onIdentityChange(error)) return;
+          signal.throwIfAborted();
+          if (isIdentityChanged(error)) {
+            publish({ kind: 'identity-changed', error });
+            return;
+          }
           const transient = transientReadFailure(error);
-          setResult({
-            session,
-            id: commandId,
-            key,
-            unavailable: true,
-            text: transient
-              ? undefined
-              : 'We couldn’t check this action. Reload the conversation to try again.',
-          });
+          publish({ kind: 'unavailable', key, transient });
           if (!transient) return;
           previous = undefined;
           retry = Math.min(retry * 2, 10000);
@@ -262,14 +277,59 @@ export function useControlStatus(
           return { next, cooldown: next, failed: true };
         }
       },
-      {
-        onHidden: () => {
-          fastUntil = undefined;
-        },
+      (evidence) => {
+        if (evidence.kind === 'identity-changed') {
+          setResult(undefined);
+          onIdentityChange(evidence.error);
+          return;
+        }
+        const intent = retainedAction(session);
+        if (
+          intent?.commandId !== commandId ||
+          intent.key !== actionKey ||
+          evidence.key !== actionKey
+        )
+          return;
+        if (evidence.kind === 'unavailable') {
+          setResult({
+            session,
+            id: commandId,
+            key: actionKey,
+            unavailable: true,
+            text: evidence.transient
+              ? undefined
+              : 'We couldn’t check this action. Reload the conversation to try again.',
+          });
+          return;
+        }
+        const { command } = evidence;
+        if (command.turn_sequence !== null && command.turn_sequence !== intent.turnSequence) return;
+        recheckTerminalStop =
+          intent.cancel &&
+          commandIsTerminal(command) &&
+          (failedDelivery(command) ||
+            stop?.isCurrent({ ...intent, journal: session.journal }) === true);
+        setResult({
+          session,
+          id: commandId,
+          key: actionKey,
+          text: notice(command, intent.interruption),
+          failed: failedDelivery(command),
+          delivered:
+            command.status === 'completed' &&
+            command.turn_sequence === intent.turnSequence &&
+            (command.delivery === 'write_confirmed' || command.delivery === 'execution_observed'),
+        });
+        if (
+          intent.cancel &&
+          command.status === 'completed' &&
+          command.turn_sequence === intent.turnSequence
+        )
+          stop?.completed({ ...intent, journal: session.journal });
       },
     );
-    return () => observer.dispose();
-  }, [session, commandId, onIdentityChange, stop]);
+    return observer.dispose;
+  }, [session, commandId, actionKey, onIdentityChange, stop, readRuntime, authorityContext.epoch]);
   return {
     notice:
       noticeMatchesView &&

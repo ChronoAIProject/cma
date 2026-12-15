@@ -1,5 +1,5 @@
 import { useTransientRead } from '../data/transientRead';
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { CmaWebClient } from '../api/client';
 import type { AgentOpeningPreparation } from './transport/preparation';
 import type { AgentLoadLineage } from './loadAgent';
@@ -14,11 +14,17 @@ export function useOpeningPreparation(
   authorized: boolean,
   refused: boolean,
   lineage?: AgentLoadLineage,
+  epoch = 0,
 ) {
   const transport = client.agentTransport;
   const active = useRef<AgentOpeningPreparation | undefined>(undefined);
+  const scope = useMemo(
+    () => ({ client, owner, agentId, epoch, lineage }),
+    [client, owner, agentId, epoch, lineage],
+  );
+  const handedOff = useRef<typeof scope>(undefined);
   useEffect(() => {
-    if (!transport || !agentId || refused) return;
+    if (!transport || !agentId || refused || handedOff.current === scope) return;
     // A remounted route must not bypass the controller's retained server floor.
     // Its existing retry owner starts the normal load once that deadline expires.
     if (readCooldown(client, owner, agentId) > Date.now()) return;
@@ -28,15 +34,16 @@ export function useOpeningPreparation(
       preparation.release();
       if (active.current === preparation) active.current = undefined;
     };
-  }, [client, transport, agentId, owner, refused]);
+  }, [client, transport, agentId, owner, refused, scope]);
   // Register before the controller's load effect so only a classified personal
   // view consumes this selection. authorizeLoad still makes a fresh request.
   useEffect(() => {
     if (!authorized || refused || !agentId || !active.current) return;
     active.current.handoff();
+    handedOff.current = scope;
     const reads = prepareOpeningReads(client, agentId, active.current, lineage);
     return () => reads.release();
-  }, [client, transport, agentId, owner, authorized, refused, lineage]);
+  }, [client, transport, agentId, owner, authorized, refused, lineage, scope]);
 }
 
 interface NavigationPreparation {
@@ -70,12 +77,9 @@ export function useNavigationOpeningPreparation(
   }, []);
   const prepare = useCallback(
     (agentId: string) => {
-      if (!enabled) return () => undefined;
       const transport = client.agentTransport;
       const resources = client.resourceViews;
-      if (transport === undefined || resources === undefined) return () => undefined;
-      const previous = active.current.get(agentId);
-      if (previous !== undefined) return () => release(agentId, previous);
+      if (!enabled || !transport || !resources || active.current.has(agentId)) return;
       const request = read(owner, (signal) => resources.agents.readAccessible(agentId, { signal }));
       const entry: NavigationPreparation = { cancel: request.cancel, released: false };
       active.current.set(agentId, entry);
@@ -104,25 +108,15 @@ export function useNavigationOpeningPreparation(
               reason: error instanceof Error ? error.name : 'unknown',
             });
         });
-      return () => release(agentId, entry);
     },
-    [client, enabled, owner, read, release],
+    [client, enabled, owner, read],
   );
-  useEffect(() => {
-    const entries = active.current;
-    if (!enabled) {
-      for (const [agentId, entry] of entries) release(agentId, entry);
-    }
-    return () => {
-      for (const [agentId, entry] of entries) release(agentId, entry);
-    };
-  }, [enabled, read, release]);
   const onIntent = useCallback(
     (agentId: string, activeIntent: boolean) => {
+      clearTimeout(releaseTimers.current.get(agentId));
       if (activeIntent) {
-        const timer = releaseTimers.current.get(agentId);
-        if (timer !== undefined) clearTimeout(timer);
-        if (!active.current.has(agentId)) prepare(agentId);
+        releaseTimers.current.delete(agentId);
+        prepare(agentId);
         return;
       }
       const timer = setTimeout(() => {
@@ -130,18 +124,18 @@ export function useNavigationOpeningPreparation(
         const entry = active.current.get(agentId);
         if (entry !== undefined) release(agentId, entry);
       }, 250);
-      const previous = releaseTimers.current.get(agentId);
-      if (previous !== undefined) clearTimeout(previous);
       releaseTimers.current.set(agentId, timer);
     },
     [prepare, release],
   );
-  useEffect(
-    () => () => {
-      for (const timer of releaseTimers.current.values()) clearTimeout(timer);
-      releaseTimers.current.clear();
-    },
-    [],
-  );
+  useEffect(() => {
+    const entries = active.current;
+    const timers = releaseTimers.current;
+    return () => {
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+      for (const [agentId, entry] of entries) release(agentId, entry);
+    };
+  }, [enabled, read, release]);
   return onIntent;
 }

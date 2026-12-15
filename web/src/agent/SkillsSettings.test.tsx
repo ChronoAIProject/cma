@@ -1,3 +1,4 @@
+import { createClient } from '@cma/client';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -91,10 +92,8 @@ it('retries the identical install intent after a lost response', async () => {
   expect(install.mock.calls[1]?.[2].idempotencyKey).toBe(install.mock.calls[0]?.[2].idempotencyKey);
 });
 it('uses authenticated Agent skill routes and rejects contradictory status responses', async () => {
-  const fetch = vi
-    .spyOn(globalThis, 'fetch')
-    .mockResolvedValue(new Response(JSON.stringify(pending), { status: 202 }));
-  const client = agentSkillsClient();
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json(pending, { status: 202 }));
+  const client = agentSkillsClient(createClient({ fetch: fetcher }).agents);
   await expect(
     client.installAgentSkill!(
       'agent/one',
@@ -102,23 +101,21 @@ it('uses authenticated Agent skill routes and rejects contradictory status respo
       { idempotencyKey: 'same' },
     ),
   ).resolves.toEqual(pending);
-  expect(fetch).toHaveBeenCalledWith(
+  expect(fetcher).toHaveBeenCalledWith(
     '/api/v1/agents/agent%2Fone/skills',
     expect.objectContaining({
       method: 'POST',
-      credentials: 'same-origin',
+      credentials: 'include',
       cache: 'no-store',
-      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'same' },
+      redirect: 'error',
+      headers: expect.objectContaining({ 'content-type': 'application/json' }),
       body: JSON.stringify({ id: 'typescript', version: '1.2' }),
     }),
   );
-  fetch.mockResolvedValue(
-    new Response(JSON.stringify({ ...pending, pending: false }), { status: 200 }),
-  );
+  expect(new Headers(fetcher.mock.calls[0]?.[1]?.headers).get('Idempotency-Key')).toBe('same');
+  fetcher.mockResolvedValue(Response.json({ ...pending, pending: false }));
   await expect(client.readAgentSkills!('agent-one')).rejects.toThrow('invalid skill status');
-  fetch.mockResolvedValue(
-    new Response(JSON.stringify({ items: [], pending: false }), { status: 200 }),
-  );
+  fetcher.mockResolvedValue(Response.json({ items: [], pending: false }));
   await expect(client.readAgentSkills!('agent-one')).rejects.toThrow('invalid skill status');
 });
 

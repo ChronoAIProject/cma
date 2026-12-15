@@ -84,6 +84,7 @@ it('keeps policy-dependent effects stable across unrelated renders and pending s
   rerender();
   expect(result.current).toBe(initial);
   expect(changed).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(read).toHaveBeenCalledOnce());
   const capabilities = {
     task_home_admission: true,
     suggested_followup_admission: true,
@@ -105,7 +106,7 @@ it('keeps policy-dependent effects stable across unrelated renders and pending s
   expect(changed).toHaveBeenCalledTimes(2);
   fireEvent(window, new Event('focus'));
   rerender();
-  expect(read).toHaveBeenCalledTimes(2);
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
   expect(result.current).toBe(settled);
   expect(changed).toHaveBeenCalledTimes(2);
   await act(async () =>

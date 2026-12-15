@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest';
 import { botClient } from '../bots/fixtures.test-support';
 import { useBots } from './bots';
 import { createQueryClient } from './queryClient';
+import { scheduledReadKey } from './readIdentity';
 import { useDomainQuery } from './readScope';
 import { resourceScopeId, useResourceQuery } from './resourceQuery';
 import { useGatewayConsumers } from './services/topology';
@@ -31,8 +32,20 @@ it('uses the same source identity across query families and keeps it stable thro
     const queries = cache.getQueryCache().findAll({ type: 'active' });
     const key = (family: string) =>
       queries.find(({ queryKey }) => queryKey[1] === family)?.queryKey;
+    const sourcePosition = 7;
+    const authorized = queries.find(({ queryKey }) => {
+      const prefix = scheduledReadKey([
+        'standalone',
+        0,
+        'manager',
+        'resource',
+        'resources',
+        'read',
+      ]);
+      return prefix.every((part, index) => queryKey[index] === part);
+    });
     return [
-      key('authorized')?.[4],
+      authorized?.queryKey[sourcePosition],
       key('usage')?.[4],
       key('bots')?.[3],
       key('gateway-consumers')?.[4],

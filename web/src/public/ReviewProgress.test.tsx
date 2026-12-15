@@ -8,32 +8,47 @@ import { Progress } from './Progress';
 import { readIntent } from './intent';
 import { connectionClient } from '../connections/client';
 
+const fetchMock = vi.fn(async (input) => {
+  if (input !== '/auth/session') throw new Error('Unexpected external fetch');
+  return Response.json({
+    authenticated: true,
+    subject: 'owner',
+    visitor: true,
+    capabilities: ['launch_triggers'],
+  });
+});
+
 beforeEach(() => {
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input) => {
-      if (input !== '/auth/session') throw new Error('Unexpected external fetch');
-      return new Response(
-        JSON.stringify({
-          authenticated: true,
-          subject: 'owner',
-          visitor: true,
-          capabilities: ['launch_triggers'],
-        }),
-        { headers: { 'Content-Type': 'application/json' } },
-      );
-    }),
-  );
+  fetchMock.mockClear();
+  vi.stubGlobal('fetch', fetchMock);
 });
 
 afterEach(() => {
-  expect(vi.mocked(fetch).mock.calls.every(([input]) => input === '/auth/session')).toBe(true);
+  expect(fetchMock.mock.calls.every(([input]) => input === '/auth/session')).toBe(true);
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   vi.useRealTimers();
   vi.restoreAllMocks();
   sessionStorage.clear();
 });
+
+function showReview(
+  client: ReturnType<typeof publicClient>,
+  record: Launch,
+  onChanged = vi.fn(),
+  preview?: typeof PUBLIC_PREVIEW,
+) {
+  render(
+    <ReviewCard
+      expectedSubject="owner"
+      client={client}
+      record={record}
+      preview={preview}
+      onChanged={onChanged}
+      onClose={vi.fn()}
+    />,
+  );
+}
 
 describe('minimal review', () => {
   it.each(['local deadline', 'expired', 'cancelled', 'failed'] as const)(
@@ -75,15 +90,7 @@ describe('minimal review', () => {
           Date.now() + (ending === 'local deadline' ? 1000 : 600000),
         ).toISOString(),
       }));
-      render(
-        <ReviewCard
-          expectedSubject="owner"
-          client={client}
-          record={record}
-          onChanged={changed}
-          onClose={vi.fn()}
-        />,
-      );
+      showReview(client, record, changed);
       await act(async () => vi.dynamicImportSettled());
       fireEvent.click(screen.getByRole('button', { name: 'Connect all' }));
       await act(async () => undefined);
@@ -152,15 +159,7 @@ describe('minimal review', () => {
       hosted_url: 'https://identity.example.test/connect',
       expires_at: new Date(Date.now() + 600000).toISOString(),
     }));
-    render(
-      <ReviewCard
-        expectedSubject="owner"
-        client={client}
-        record={record}
-        onChanged={changed}
-        onClose={vi.fn()}
-      />,
-    );
+    showReview(client, record, changed);
     await act(async () => vi.dynamicImportSettled());
     fireEvent.click(screen.getByRole('button', { name: 'Connect all' }));
     await act(async () => undefined);
@@ -185,16 +184,7 @@ describe('minimal review', () => {
     const client = publicClient();
     const changed = vi.fn();
     const actor = userEvent.setup();
-    render(
-      <ReviewCard
-        expectedSubject="owner"
-        client={client}
-        record={PUBLIC_TRUST}
-        preview={PUBLIC_PREVIEW}
-        onChanged={changed}
-        onClose={vi.fn()}
-      />,
-    );
+    showReview(client, PUBLIC_TRUST, changed, PUBLIC_PREVIEW);
     expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
     expect(
       screen.queryByRole('heading', { name: 'Review before continuing' }),
@@ -224,15 +214,7 @@ describe('minimal review', () => {
         )
         .mockResolvedValue(PUBLIC_RECORD);
       const actor = userEvent.setup();
-      render(
-        <ReviewCard
-          expectedSubject="owner"
-          client={client}
-          record={PUBLIC_TRUST}
-          onChanged={vi.fn()}
-          onClose={vi.fn()}
-        />,
-      );
+      showReview(client, PUBLIC_TRUST);
       await actor.click(screen.getByRole('checkbox'));
       await actor.click(screen.getByRole('button', { name: 'Continue' }));
       expect(await screen.findByRole('button', { name: 'Try again' })).toBeEnabled();
@@ -275,17 +257,8 @@ describe('minimal review', () => {
     vi.mocked(client.requests.read).mockResolvedValue(record);
     const changed = vi.fn();
     const actor = userEvent.setup();
-    render(
-      <ReviewCard
-        expectedSubject="owner"
-        client={client}
-        record={record}
-        preview={PUBLIC_PREVIEW}
-        onChanged={changed}
-        onClose={vi.fn()}
-      />,
-    );
-    await screen.findByRole('heading', { name: 'NyxID services' });
+    showReview(client, record, changed, PUBLIC_PREVIEW);
+    await screen.findByRole('heading', { name: 'Connected services' });
     const headings = screen.getAllByRole('heading', { level: 3 }).map((node) => node.textContent);
     expect(headings).toContain('Install software');
     expect(headings).toContain('Model subscription');
@@ -298,10 +271,28 @@ describe('minimal review', () => {
   });
 });
 
+function holdLaunchStream(client: ReturnType<typeof publicClient>) {
+  let stream: LaunchStreamOptions | undefined;
+  vi.mocked(client.requests.stream).mockImplementation(async (_id, options) => {
+    stream = options;
+    await new Promise(() => undefined);
+  });
+  return () => stream;
+}
+
 describe('durable progress', () => {
+  function show(
+    client: ReturnType<typeof publicClient>,
+    onNavigate = vi.fn(),
+    id = PUBLIC_RECORD.id,
+  ) {
+    render(<Progress client={client} id={id} onNavigate={onNavigate} />);
+    return onNavigate;
+  }
+
   it('keeps missing accounts blocked until a durable completion is observed', async () => {
     const client = publicClient();
-    let stream: LaunchStreamOptions | undefined;
+    const stream = holdLaunchStream(client);
     const waiting: Launch = {
       ...PUBLIC_RECORD,
       steps: PUBLIC_RECORD.steps.map((step) =>
@@ -316,13 +307,9 @@ describe('durable progress', () => {
       ),
     };
     vi.mocked(client.requests.read).mockResolvedValue(waiting);
-    vi.mocked(client.requests.stream).mockImplementation(async (_id, options) => {
-      stream = options;
-      await new Promise(() => undefined);
-    });
-    render(<Progress client={client} id={waiting.id} onNavigate={vi.fn()} />);
+    show(client, undefined, waiting.id);
     await screen.findByText('Connect required accounts to continue');
-    await waitFor(() => expect(stream).toBeDefined());
+    await waitFor(() => expect(stream()).toBeDefined());
     const row = screen.getByRole('region', { name: 'NyxID Service Connection Verification' });
     expect(row).toHaveTextContent('Needs you');
     expect(row).not.toHaveTextContent('Done');
@@ -343,7 +330,7 @@ describe('durable progress', () => {
     };
     vi.mocked(client.requests.read).mockResolvedValue(checked);
     await act(async () => {
-      await stream?.onEvent({
+      await stream()?.onEvent({
         launch_id: waiting.id,
         seq: 2,
         appended_at: waiting.updated_at,
@@ -361,16 +348,12 @@ describe('durable progress', () => {
 
   it('does not acknowledge an event before its refreshed durable record is visible', async () => {
     const client = publicClient();
-    let stream: LaunchStreamOptions | undefined;
-    vi.mocked(client.requests.stream).mockImplementation(async (_id, options) => {
-      stream = options;
-      await new Promise(() => undefined);
-    });
-    render(<Progress client={client} id={PUBLIC_RECORD.id} onNavigate={vi.fn()} />);
+    const stream = holdLaunchStream(client);
+    show(client);
     await screen.findByText('Preparing software');
-    await waitFor(() => expect(stream).toBeDefined());
+    await waitFor(() => expect(stream()).toBeDefined());
     await expect(
-      stream?.onEvent({
+      stream()?.onEvent({
         launch_id: PUBLIC_RECORD.id,
         seq: 2,
         appended_at: PUBLIC_RECORD.updated_at,
@@ -381,16 +364,10 @@ describe('durable progress', () => {
   });
   it('follows the acknowledged cursor and replaces the route when the server records ready', async () => {
     const client = publicClient();
-    let stream: LaunchStreamOptions | undefined;
-    vi.mocked(client.requests.stream).mockImplementation(async (_id, options) => {
-      stream = options;
-      await new Promise(() => undefined);
-    });
-    const navigate = vi.fn();
-    render(<Progress client={client} id={PUBLIC_RECORD.id} onNavigate={navigate} />);
+    const stream = holdLaunchStream(client);
+    const navigate = show(client);
     await screen.findByText('Preparing software');
-    await waitFor(() => expect(stream).toBeDefined());
-    expect(stream?.after).toBe(PUBLIC_RECORD.event_head);
+    await waitFor(() => expect(stream()?.after).toBe(PUBLIC_RECORD.event_head));
     const ready: Launch = {
       ...PUBLIC_RECORD,
       state: 'ready',
@@ -399,7 +376,7 @@ describe('durable progress', () => {
     };
     vi.mocked(client.requests.read).mockResolvedValue(ready);
     await act(async () => {
-      await stream?.onEvent({
+      await stream()?.onEvent({
         launch_id: PUBLIC_RECORD.id,
         seq: 2,
         appended_at: ready.updated_at,
@@ -420,7 +397,7 @@ describe('durable progress', () => {
     vi.useFakeTimers();
     const client = publicClient();
     vi.mocked(client.requests.stream).mockRejectedValue(new Error('offline'));
-    render(<Progress client={client} id={PUBLIC_RECORD.id} onNavigate={vi.fn()} />);
+    show(client);
     await act(async () => undefined);
     expect(screen.getByText('Preparing software')).toBeInTheDocument();
     vi.mocked(client.requests.read).mockRejectedValue(new Error('offline'));
@@ -458,8 +435,7 @@ describe('durable progress', () => {
         occurred_at: PUBLIC_RECORD.updated_at,
       },
     });
-    const navigate = vi.fn();
-    render(<Progress client={client} id={PUBLIC_RECORD.id} onNavigate={navigate} />);
+    const navigate = show(client);
     await screen.findByRole('button', { name: 'Continue' });
     const phases = within(
       screen.getByRole('list', { name: 'Agent provisioning progress' }),
@@ -487,13 +463,12 @@ describe('durable progress', () => {
         occurred_at: PUBLIC_RECORD.updated_at,
       },
     });
-    const navigate = vi.fn();
     const copy = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
       value: { writeText: copy },
     });
-    render(<Progress client={client} id={PUBLIC_RECORD.id} onNavigate={navigate} />);
+    const navigate = show(client);
     await screen.findByRole('button', { name: 'Start over' });
     expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
     expect(screen.queryByText('Internal Launch checkpoint')).not.toBeInTheDocument();

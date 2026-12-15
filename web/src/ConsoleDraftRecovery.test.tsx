@@ -29,6 +29,8 @@ it('preserves multiple owned drafts through a valid shared Agent visit, return a
   for (const [id, text] of drafts) {
     view.rerender(test.show('owner', id));
     await act(() => vi.advanceTimersByTimeAsync(0));
+    await act(async () => vi.dynamicImportSettled());
+    await act(() => vi.advanceTimersByTimeAsync(0));
     fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), {
       target: { value: text },
     });
@@ -99,6 +101,7 @@ it.each([
     for (const id of ['agt_1', 'agt_2'])
       expect(sessionStorage.getItem(agentDraftKey('owner', id))).toBeNull();
     test.readAccessible.mockRestore();
+    test.clearShare();
     view.unmount();
     const restored = render(test.show());
     await act(async () => vi.dynamicImportSettled());
@@ -178,9 +181,9 @@ it.each(['unavailable', 'network', 'timeout'])(
     const messages = [...document.querySelectorAll('article.message')].map((el) => el.textContent);
     expect(messages).toHaveLength(2);
     expect(test.streams.length).toBeGreaterThan(0);
-    if (failure === 'timeout') test.readAccessible.mockImplementation(() => new Promise(() => {}));
+    if (failure === 'timeout') test.readProof.mockImplementation(() => new Promise(() => {}));
     else
-      test.readAccessible.mockRejectedValue(
+      test.readProof.mockRejectedValue(
         failure === 'network'
           ? new TypeError('Failed to fetch')
           : new ApiError(503, 'Temporarily unavailable', 'unavailable'),
@@ -198,7 +201,7 @@ it.each(['unavailable', 'network', 'timeout'])(
     fireEvent.submit(screen.getByRole('form', { name: 'Message Agent' }));
     expect(test.runAgent).not.toHaveBeenCalled();
     expect(test.streams.every((signal) => signal.aborted)).toBe(true);
-    test.readAccessible.mockRestore();
+    test.restoreProof();
     await act(() => vi.advanceTimersByTimeAsync(30_000));
     expect(screen.getByRole('textbox', { name: 'Message' })).toBe(composer);
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue(draft);
@@ -230,7 +233,7 @@ it('keeps New agent available while returning to an Agent whose access is being 
   rerender(view('agt_2'));
   await act(() => vi.advanceTimersByTimeAsync(0));
   // Returning to a known Agent rechecks its access; that check never settles here.
-  test.readAccessible.mockImplementation(() => new Promise(() => {}));
+  test.readProof.mockImplementation(() => new Promise(() => {}));
   rerender(view('agt_1'));
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(screen.getByText(/Checking Agent access/)).toBeInTheDocument();
@@ -249,10 +252,10 @@ it.each([401, 403, 404, 'identity'] as const)(
     fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), {
       target: { value: 'Private draft' },
     });
-    test.readAccessible.mockRejectedValue(new ApiError(503, 'Temporary outage'));
+    test.readProof.mockRejectedValue(new ApiError(503, 'Temporary outage'));
     await act(() => vi.advanceTimersByTimeAsync(30_000));
     expect(screen.getByText('The repository is ready.')).toBeInTheDocument();
-    test.readAccessible.mockRejectedValue(
+    test.readProof.mockRejectedValue(
       refusal === 'identity' ? new IdentityChangedError() : new ApiError(refusal, 'Access removed'),
     );
     await act(() => vi.advanceTimersByTimeAsync(30_000));
@@ -260,13 +263,13 @@ it.each([401, 403, 404, 'identity'] as const)(
     expect(screen.queryByText('The repository is ready.')).not.toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: 'Message' })).not.toBeInTheDocument();
     expect(sessionStorage.getItem(agentDraftKey('owner', 'agt_1'))).toBeNull();
-    test.readAccessible.mockImplementation(() => new Promise(() => {}));
+    test.readProof.mockImplementation(() => new Promise(() => {}));
     act(() => window.dispatchEvent(new Event('focus')));
     expect(screen.queryByText('The repository is ready.')).not.toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: 'Message' })).not.toBeInTheDocument();
     expect(test.runAgent).not.toHaveBeenCalled();
     unmount();
-    test.readAccessible.mockRestore();
+    test.restoreProof();
     const restored = render(test.show('owner', 'agt_1', { ...test.client }));
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('');
@@ -287,10 +290,10 @@ it.each(['viewer', 'agent', 'client'])(
     fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), {
       target: { value: 'Private original draft' },
     });
-    test.readAccessible.mockRejectedValue(new ApiError(503, 'Temporary outage'));
+    test.readProof.mockRejectedValue(new ApiError(503, 'Temporary outage'));
     await act(() => vi.advanceTimersByTimeAsync(30_000));
     expect(screen.getByText('The repository is ready.')).toBeInTheDocument();
-    test.readAccessible.mockImplementation(() => new Promise(() => {}));
+    test.readProof.mockImplementation(() => new Promise(() => {}));
     rerender(
       test.show(
         scope === 'viewer' ? 'other-owner' : 'owner',

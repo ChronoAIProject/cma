@@ -71,7 +71,7 @@ export async function taskFixture(page: Page, baseURL: string, loseResponse = fa
       if (loseResponse && bodies.length === 1) return route.abort('connectionfailed');
       return route.fulfill({
         status: 202,
-        json: { id: operation.id, status: 'succeeded', agent_id: boundary.agent.id },
+        json: { id: operation.id, status: 'provisioning' },
       });
     }
     if (path.endsWith('/transcript') || path === '/api/v1/agent-lifecycle/inline-operation')

@@ -58,7 +58,8 @@ describe('independent CMA service navigation', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save configuration' }));
     await waitFor(() => expect(writes).toHaveLength(1));
     fireEvent.focus(window);
-    await screen.findByText('Session refresh interrupted');
+    await screen.findByText('Event Gateway could not be checked. Try again.');
+    expect(screen.queryByText('Session refresh interrupted')).not.toBeInTheDocument();
     expect(screen.getByLabelText('Channel name')).toBe(input);
     expect(input).toHaveValue('Retained channel');
     expect(screen.getByRole('button', { name: 'Submitting…' })).toBeDisabled();

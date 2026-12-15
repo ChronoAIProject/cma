@@ -1,0 +1,90 @@
+.sandboxStatus {
+  inline-size: 12rem;
+}
+
+.activityStatus {
+  /* Keep the Sandbox link anchored when Status unavailable uses Larger text. */
+  min-inline-size: 9.875rem;
+}
+
+.alerts:has(> .historyLoading:only-child) {
+  padding: 0;
+}
+
+.historyFeedback,
+.conversationViewport {
+  --history-feedback-height: 1.5rem;
+}
+
+.historyFeedback {
+  grid-area: 3 / 1;
+  align-self: start;
+  min-block-size: var(--history-feedback-height);
+  padding-inline: max(24px, calc((100% - 768px) / 2));
+}
+
+.conversationViewport {
+  grid-column: 1;
+  margin-block-start: var(--history-feedback-height);
+}
+
+.historyFeedback:empty:has(+ .conversationViewport .emptyStage),
+.historyFeedback:empty + .conversationViewport:has(.emptyStage) {
+  --history-feedback-height: 0px;
+}
+
+@container agent-conversation (max-width: 30rem) {
+  .historyFeedback {
+    padding-inline: var(--space-4);
+  }
+}
+
+@container agent-conversation (max-width: 19rem) {
+  .historyFeedback,
+  .conversationViewport {
+    --history-feedback-height: 3rem;
+  }
+}
+
+@media (max-height: 480px) {
+  .conversationViewport .conversationMessages:has(> .emptyStage) {
+    padding-block: var(--space-1);
+  }
+
+  .conversationViewport .emptyStage {
+    padding-block-start: 0;
+  }
+}
+
+@media (min-width: 281px) and (max-height: 480px) {
+  .conversationViewport .conversationMessages:has(> .emptyStage) {
+    padding-block-end: 0;
+  }
+
+  .conversationViewport .emptyStage {
+    gap: var(--space-1);
+  }
+
+  /* The poster sets the panel's minimum when the prompt wraps in a short viewport. */
+  .conversationViewport .emptyStage > :first-child {
+    min-block-size: 0;
+  }
+}
+
+@media (max-width: 280px) and (max-height: 480px) {
+  /* Leave room for the full composer while the empty poster can still scroll into view. */
+  :has(> .historyFeedback:empty + .conversationViewport .emptyStage) {
+    grid-template-rows:
+      auto auto minmax(calc(var(--space-16) + var(--space-12) + var(--space-2)), 1fr)
+      minmax(0, max-content) auto;
+  }
+
+  .conversationViewport .conversationMessages:has(> .emptyStage) {
+    padding-block-end: 0;
+    padding-inline: var(--space-1);
+  }
+
+  .conversationViewport .emptyStage > p {
+    line-height: 1.2;
+  }
+}

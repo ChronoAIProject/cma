@@ -24,6 +24,24 @@ export function isAgentAccessIssue(message: string | undefined) {
   return message === expiredSignIn || message === deniedAccess;
 }
 
+export function agentReadyIssue(
+  state: Extract<AgentResourceState, { status: 'ready' }>,
+  control: {
+    readonly pendingInterruption?: boolean;
+    readonly stopRetry?: unknown;
+    readonly actionError?: string;
+  },
+  issues: readonly (string | undefined)[],
+) {
+  if (state.workspaceUnavailable) return WORKSPACE_READ_RECONNECTING;
+  const showActionError =
+    !control.pendingInterruption && (!control.stopRetry || isAgentAccessIssue(control.actionError));
+  return (
+    issues.find((issue) => issue !== undefined) ??
+    (showActionError ? control.actionError : undefined)
+  );
+}
+
 function agentDetailReadMessage(error: unknown): string {
   const access = accessIssue(error);
   if (access) return access;
@@ -173,15 +191,7 @@ export function ownerAgentIssue(
   const streamIssue = state.detail.status === 'failed' ? undefined : controller.streamError;
   const recoveryNotice =
     historyIncomplete || state.workspaceUnavailable || streamIssue !== undefined;
-  const issue = state.workspaceUnavailable
-    ? WORKSPACE_READ_RECONNECTING
-    : (streamIssue ??
-      historyIssue ??
-      connectionError ??
-      gateError ??
-      (controller.pendingInterruption ||
-      (controller.stopRetry && !isAgentAccessIssue(controller.actionError))
-        ? undefined
-        : controller.actionError));
-  return { issue, recoveryNotice };
+  const issue = agentReadyIssue(state, controller, [streamIssue, historyIssue, connectionError, gateError]);
+  const historyRetry = !state.historyLoading && issue === historyIssue ? historyIssue : undefined;
+  return { issue, recoveryNotice, historyRetry, historyIssue };
 }

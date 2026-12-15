@@ -19,7 +19,6 @@ export function useAttachmentPreview(
   const { state } = useResourceQuery(files, {
     key: ['attachment-image', agentId ?? null, path ?? null, mediaType ?? null, size ?? null],
     read,
-    observerOwned: true,
   });
   if (state.status === 'ready') return state.value;
   if (state.status === 'error') return null;

@@ -19,7 +19,9 @@ async function openInventory(page: Page, baseURL: string, width: number, theme: 
   };
   let readOutcome: 'success' | 'error' = 'success';
   let pause: Promise<void> | undefined;
+  let reads = 0;
   await page.route('**/api/v1/agents/provenance?*', async (route) => {
+    reads += 1;
     const status = new URL(route.request().url()).searchParams.get('status');
     await pause;
     if (readOutcome === 'error' || status === 'failed') return route.abort('failed');
@@ -34,6 +36,7 @@ async function openInventory(page: Page, baseURL: string, width: number, theme: 
     boundary,
     inventory,
     result,
+    readCount: () => reads,
     holdRead(outcome: 'success' | 'error') {
       readOutcome = outcome;
       let release!: () => void;
@@ -56,7 +59,7 @@ for (const width of [390, 1600]) {
       page,
       baseURL,
     }) => {
-      const { boundary, inventory, result, holdRead } = await openInventory(
+      const { boundary, inventory, result, readCount, holdRead } = await openInventory(
         page,
         baseURL!,
         width,
@@ -66,18 +69,30 @@ for (const width of [390, 1600]) {
       const loading = inventory.getByRole('status', { name: 'Loading Agents' });
       const alert = inventory.getByRole('alert');
       const retry = alert.getByRole('button', { name: 'Try again' });
+      const initialReads = readCount();
+      const resultBounds = await result.boundingBox();
       const firstFailure = holdRead('error');
       await refresh.press('Enter');
+      await expect.poll(readCount).toBe(initialReads + 1);
       await expect(loading).toBeVisible();
+      await expect(loading).toHaveText('Loading Agents');
+      await expect(result).toBeVisible();
+      expect(await result.boundingBox()).toEqual(resultBounds);
       firstFailure();
       await expect(alert).toBeVisible();
 
+      const alertBounds = await alert.boundingBox();
       const secondFailure = holdRead('error');
       await retry.press('Enter');
+      await expect.poll(readCount).toBe(initialReads + 2);
       await expect(loading).toBeVisible();
+      await expect(retry).toBeDisabled();
+      expect(await alert.boundingBox()).toEqual(alertBounds);
       await expectVisibleFocus(refresh);
       secondFailure();
       await expect(alert).toBeVisible();
+      await expect(loading).toHaveCount(0);
+      await expect(retry).toBeEnabled();
       await expectVisibleFocus(refresh);
       for (const name of [
         'Resource scope',
@@ -113,7 +128,9 @@ for (const width of [390, 1600]) {
       await expectVisibleFocus(scope);
       recoverAfterTab();
       await expect(result).toBeVisible();
+      await expect(loading).toHaveCount(0);
       await expectVisibleFocus(scope);
+      expect(readCount()).toBe(initialReads + 5);
       expect(boundary.unexpected).toEqual([]);
     });
 

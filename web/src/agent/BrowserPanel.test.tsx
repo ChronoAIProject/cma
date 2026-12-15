@@ -8,6 +8,11 @@ import { AgentSidePanel } from './AgentSidePanel';
 import { AgentComputerObservation } from './environment/observation';
 import { taskExperience } from '../test/taskExperience';
 
+async function publishInitialFrame() {
+  await act(() => vi.advanceTimersByTimeAsync(2));
+  await act(() => vi.advanceTimersByTimeAsync(2));
+}
+
 const browserObservation = () =>
   within(screen.getByRole('region', { name: 'Browser observation' }));
 
@@ -56,7 +61,7 @@ it('releases hidden and closed observation, reconnects without enablement, and w
     </CmaClientProvider>
   );
   const { rerender } = render(view(true));
-  await act(() => vi.advanceTimersByTimeAsync(1));
+  await publishInitialFrame();
   fireEvent.load(screen.getByAltText('Agent browser page'));
   expect(screen.getByRole('figure', { name: 'Live browser page' })).toBeInTheDocument();
   expect(screen.getByLabelText('Browser location')).toHaveTextContent('Local page');
@@ -133,7 +138,7 @@ it('keeps the live Browser observer across pending environment reads and clears 
       />
     </CmaClientProvider>,
   );
-  await act(() => vi.advanceTimersByTimeAsync(1));
+  await publishInitialFrame();
   fireEvent.load(screen.getByAltText('Agent browser page'));
   expect(screen.getByRole('figure', { name: 'Live browser page' })).toBeInTheDocument();
   await act(() => vi.advanceTimersByTimeAsync(4000));
@@ -208,9 +213,7 @@ it('shows ordered frames, rejects delayed A, loses Live on disconnect, and resum
       />
     </CmaClientProvider>,
   );
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(1);
-  });
+  await publishInitialFrame();
   const first = screen.getByAltText('Agent browser page');
   const initial = first.getAttribute('src');
   expect(screen.getByLabelText('Browser location')).toHaveTextContent('localhost:5173');

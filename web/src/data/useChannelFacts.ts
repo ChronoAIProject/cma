@@ -8,7 +8,7 @@ const empty: ChannelFacts = new Map();
 const batchBudgetMs = 12_000;
 const requestBudgetMs = 3_000;
 
-/** Optional visible-row facts; four concurrent reads share one bounded, expiring view. */
+/** Optional visible-row facts; four concurrent reads share one bounded batch. */
 export function useChannelFacts(
   client: ResourceViewsClient | undefined,
   ids: readonly string[],
@@ -52,6 +52,10 @@ export function useChannelFacts(
           },
     [client, identity, enabled],
   );
-  const current = useResourceQuery(client, { key: ['channel-facts', identity], read });
+  const current = useResourceQuery(client, {
+    resourceClass: 'facts',
+    key: ['channel-facts', identity],
+    read,
+  });
   return current.state.status === 'ready' ? current.state.value : empty;
 }

@@ -9,7 +9,7 @@ export function IdentityNotice() {
   return (
     <Alert
       tone="warning"
-      title={outage.message}
+      title="Your sign-in could not be checked"
       actions={<Button onClick={retry}>Retry now</Button>}
     >
       Your drafts are still here. You can keep editing.
@@ -28,7 +28,7 @@ export function IdentityError({
     return (
       <main className="app-error" role="alert">
         <h1 className="app-error__title">Sign-out did not complete</h1>
-        <p className="app-error__next">{state.message}</p>
+        <p className="app-error__next">Your sign-in may still be active. Try signing out again.</p>
         <Button variant="primary" onClick={() => void signOut(state.canContinueSignOut)}>
           {state.canContinueSignOut ? 'Continue sign-out' : 'Retry sign-out'}
         </Button>
@@ -50,7 +50,6 @@ export function IdentityError({
       <Button variant="primary" onClick={retry}>
         Retry now
       </Button>
-      {identityUnavailable ? null : <p className="app-error__what">{state.message}</p>}
     </main>
   );
 }

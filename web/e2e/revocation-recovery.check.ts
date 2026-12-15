@@ -85,7 +85,9 @@ test('LOCAL Sandbox revision refusal allows an explicit fresh revoke after reloa
   await page.getByRole('button', { name: 'Access for Research team', exact: true }).click();
   await page.getByRole('option', { name: 'View only', exact: true }).click();
   await page.getByRole('button', { name: 'Save access', exact: true }).click();
-  await expect(page.getByRole('alert')).toContainText('share change was rejected');
+  await expect(page.getByRole('dialog').getByRole('alert')).toContainText(
+    'share change was rejected',
+  );
   await expect(page.getByRole('button', { name: 'Revoke', exact: true })).toBeEnabled();
   expect(grantReads).toBeGreaterThan(previousReads);
   expect(writes).toHaveLength(1);

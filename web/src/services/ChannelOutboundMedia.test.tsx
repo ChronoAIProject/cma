@@ -184,7 +184,8 @@ it('describes simultaneous media URL and caption errors on their own fields', ()
 });
 
 it('removes an attachment without changing the other typed records', async () => {
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json(receipt(), 201)));
+  const fetchMock = vi.fn().mockResolvedValue(json(receipt(), 201));
+  vi.stubGlobal('fetch', fetchMock);
   render(content(true));
   add('https://media.example/first');
   add('https://media.example/second');
@@ -195,7 +196,7 @@ it('removes an attachment without changing the other typed records', async () =>
   fireEvent.click(screen.getByRole('button', { name: 'Review message' }));
   await screen.findByRole('button', { name: 'Send message' });
   expect(
-    JSON.parse(vi.mocked(fetch).mock.calls[0]![1]!.body as string).message.native_attachments,
+    JSON.parse(fetchMock.mock.calls[0]![1]!.body as string).message.native_attachments,
   ).toHaveLength(1);
 });
 

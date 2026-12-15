@@ -3,12 +3,15 @@ import { routePath, type AppRoute } from '../routing/routes';
 import type { ResourceViewsClient } from './client';
 import { scopeValue } from './scope';
 import { useEffectiveResourceAccess } from '../data/resourceAccess';
+import { readAccessObservation } from '../auth/accessPolicy';
+import type { AccessObservation } from '../auth/accessGate';
 
 /** Reloads derive resource scope from current authority, never from browser storage. */
 export function useConsoleScope(
   client: ResourceViewsClient | undefined,
   viewer: string,
   route: AppRoute,
+  visible = true,
 ) {
   const context = useMemo(() => ({ client, viewer }), [client, viewer]);
   const path = routePath(route);
@@ -40,7 +43,12 @@ export function useConsoleScope(
       explicit: false,
     });
   }
-  const current = useEffectiveResourceAccess(client, targetKind, targetId, !selection.explicit);
+  const current = useEffectiveResourceAccess(
+    client,
+    targetKind,
+    targetId,
+    visible && (targetKind === 'agent' || !selection.explicit),
+  );
   const access = current.state.status === 'ready' ? current.state.value : undefined;
   const owner = access?.capabilities.includes('view_details') ? access.owner : undefined;
   const resolved =
@@ -63,13 +71,23 @@ export function useConsoleScope(
     (value: string) => setSelection({ context, path, value, explicit: true }),
     [context, path],
   );
+  let scopeAccess: AccessObservation = readAccessObservation(current.state, current.refreshing);
+  if (client === undefined || targetKind === undefined || selection.explicit)
+    scopeAccess = { kind: 'granted' };
+  else if (scopeAccess.kind === 'granted') {
+    if (access?.capabilities.includes('view_details') !== true)
+      scopeAccess = { kind: 'refused', status: 403 };
+    else if (
+      resolved === undefined ||
+      (current.state.status === 'ready' && current.state.refreshError !== undefined)
+    )
+      scopeAccess = { kind: 'failed' };
+  }
   return {
     value: !selection.explicit && resolved !== undefined ? resolved : selection.value,
     select,
-    ready:
-      client === undefined ||
-      targetKind === undefined ||
-      selection.explicit ||
-      (current.state.status === 'ready' && resolved !== undefined),
+    scopeAccess,
+    ready: scopeAccess.kind === 'granted' && scopeAccess.canAct !== false,
+    agentAuthority: client && targetKind === 'agent' ? current : undefined,
   };
 }

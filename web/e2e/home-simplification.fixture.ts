@@ -1,6 +1,24 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { redesignHomeFixture, redesignTime, type HomeState } from './redesign-home.fixture';
 import { starterTitle } from '../src/create/taskTemplateLabels.test-support';
+
+export async function expectActivityFocusRing(activity: Locator) {
+  await expect(activity).toBeFocused();
+  await expect(activity).not.toHaveCSS('box-shadow', 'none');
+  const ringFits = await activity.evaluate((element) => {
+    const bounds = element.getBoundingClientRect();
+    const clip = element.closest('.active-thinking')?.getBoundingClientRect();
+    const ring = 4; // Outer spread in the shared focus-ring token.
+    return (
+      clip !== undefined &&
+      bounds.top - ring >= clip.top &&
+      bounds.bottom + ring <= clip.bottom &&
+      bounds.left - ring >= clip.left &&
+      bounds.right + ring <= clip.right
+    );
+  });
+  expect(ringFits).toBe(true);
+}
 
 export async function selectHomeTemplate(page: Page, name: string) {
   const button = page.getByRole('button', { name: starterTitle(name), exact: true });

@@ -1,6 +1,8 @@
+import { focusManager } from '@tanstack/react-query';
 import { act, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { AuthorizedValue } from './authorizedTypes';
+import { useAuthorizedQuery } from './useAuthorizedQuery';
 import { useAuthorizedQueryScenario } from '../test/authorizedQueryScenario';
 import { renderHookWithQueryClient } from '../test/query';
 
@@ -69,6 +71,41 @@ it('refreshes ahead of a distinct authority deadline and withdraws the value at 
   expect(hook.result.current.state.status).toBe('loading');
 });
 
+it('withdraws the read-only projection at its original deadline during an explicit retry', async () => {
+  vi.useFakeTimers();
+  const deadline = Date.now() + 5000;
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce({
+      value: 'last authorized view',
+      revalidateAt: new Date(deadline).toISOString(),
+    })
+    .mockRejectedValueOnce(new TypeError('temporary transport failure'))
+    .mockImplementation(() => new Promise(() => {}));
+  const hook = renderHookWithQueryClient(() =>
+    useAuthorizedQuery({
+      identity: { userId: 'fixture', authEpoch: 0 },
+      key: ['held-retained-view'],
+      read,
+      retainStale: true,
+    }),
+  );
+  await act(async () => {});
+  await act(async () => hook.result.current.refresh('event'));
+  await act(async () => hook.result.current.reload());
+  expect(read).toHaveBeenCalledTimes(3);
+  await act(() => vi.advanceTimersByTimeAsync(4999));
+  expect(hook.result.current.state).toMatchObject({
+    status: 'ready',
+    stale: true,
+    retainedUntil: deadline,
+  });
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(hook.result.current.state.status).not.toBe('ready');
+  expect(hook.result.current.leaseUntil).toBeUndefined();
+  expect(hook.result.current.leaseExpired).toBe(true);
+});
+
 it('removes old rows on a failed refresh and aborts a request when disabled', async () => {
   vi.useFakeTimers();
   const signals: AbortSignal[] = [];
@@ -104,7 +141,7 @@ it('keeps a current value on foreground and coalesces focus and visibility into 
   const hook = renderHookWithQueryClient(() => useAuthorizedQueryScenario(read));
   await waitFor(() => expect(hook.result.current.state.status).toBe('ready'));
   expect(hook.result.current.refreshing).toBe(false);
-  act(() => {
+  await act(async () => {
     document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
     window.dispatchEvent(new Event('focus'));
   });
@@ -130,7 +167,7 @@ it('clears retained data and refresh status when a foreground check refuses acce
     );
   const hook = renderHookWithQueryClient(() => useAuthorizedQueryScenario(read));
   await waitFor(() => expect(hook.result.current.state.status).toBe('ready'));
-  act(() => window.dispatchEvent(new Event('focus')));
+  await act(async () => window.dispatchEvent(new Event('focus')));
   expect(hook.result.current.refreshing).toBe(true);
   await act(async () => refuse?.(new Error('Access removed')));
   expect(hook.result.current.state).toEqual({ status: 'error', message: 'Access removed' });
@@ -152,7 +189,7 @@ it('withdraws a value on foreground when its deadline passed while timers were t
   // Move the wall clock past the deadline without running the expiration timer,
   // as a throttled background tab would.
   vi.setSystemTime(Date.now() + 11_000);
-  act(() => window.dispatchEvent(new Event('focus')));
+  await act(async () => window.dispatchEvent(new Event('focus')));
   expect(hook.result.current.state.status).toBe('loading');
   expect(JSON.stringify(hook.result.current.state)).not.toContain('shared secret');
 });
@@ -166,7 +203,9 @@ it('does not refresh or clear when the tab becomes hidden', async () => {
   act(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
   expect(hook.result.current.state).toEqual({ status: 'ready', value: 'fact' });
   expect(read).toHaveBeenCalledTimes(1);
+  hook.unmount();
   visibility.mockRestore();
+  focusManager.setFocused(undefined);
 });
 
 it.each(['invalid timestamp', new Date(0).toISOString()])(

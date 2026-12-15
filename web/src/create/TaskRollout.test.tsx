@@ -49,7 +49,7 @@ it('offers ordinary manual Agent creation when task policy is disabled', async (
       user,
       authEpoch: 0,
       navigationScope: '',
-      scopeReady: true,
+      scopeAccess: { kind: 'granted' },
       accessUncertain: false,
       onCreate: () => {},
     });
@@ -116,7 +116,7 @@ function CreationEntry({
     user: authorizedUser,
     authEpoch: 0,
     navigationScope: '',
-    scopeReady: true,
+    scopeAccess: { kind: 'granted' },
     accessUncertain: false,
     onCreate,
   });

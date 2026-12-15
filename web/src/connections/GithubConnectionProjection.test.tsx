@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useGithubConnectionReport } from '../data/connections/githubReport';
 import { renderHookWithQueryClient } from '../test/query';
@@ -283,6 +283,7 @@ it('checks an explicitly chosen grant and ignores a late assessment for another 
   );
   fireEvent.click(await screen.findByRole('button', { name: /Check permissions · First grant/ }));
   expect(screen.getByText('Checking GitHub permissions…')).toBeVisible();
+  await waitFor(() => expect(requestBody).toHaveBeenCalledTimes(2));
   fireEvent.click(screen.getByRole('button', { name: /Check permissions · Second grant/ }));
   expect(await screen.findByText('Required GitHub scopes verified.')).toBeVisible();
   expect(screen.getByText('Accepted scopes · public_repo or repo')).toBeVisible();
@@ -316,23 +317,22 @@ it('checks an explicitly chosen grant and ignores a late assessment for another 
 it('discards an in-flight report when the owner or target changes', async () => {
   const pending = deferredResponse();
   const otherTarget: ConnectionTarget = { ...target, id: 'agent-two' };
-  vi.stubGlobal(
-    'fetch',
-    vi
-      .fn<typeof fetch>()
-      .mockImplementationOnce(() => pending.promise)
-      .mockResolvedValueOnce(
-        Response.json({
-          owner: 'other-owner',
-          ux_v1: {
-            ...facts,
-            target: otherTarget,
-            inventory: { status: 'complete', connections: [] },
-          },
-        }),
-      ),
-  );
+  const fetchMock = vi
+    .fn<typeof globalThis.fetch>()
+    .mockImplementationOnce(() => pending.promise)
+    .mockResolvedValueOnce(
+      Response.json({
+        owner: 'other-owner',
+        ux_v1: {
+          ...facts,
+          target: otherTarget,
+          inventory: { status: 'complete', connections: [] },
+        },
+      }),
+    );
+  vi.stubGlobal('fetch', fetchMock);
   const view = render(<GitHubConnectionCard owner={owner} target={target} />);
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
   view.rerender(<GitHubConnectionCard owner="other-owner" target={otherTarget} />);
   expect(await screen.findByText(/No GitHub connections were found/)).toBeVisible();
   await act(async () => pending.resolve(Response.json(wire())));

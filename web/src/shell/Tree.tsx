@@ -57,6 +57,7 @@ export function Tree({
   onShowAll,
   showAllRef,
   focusFallbackRef,
+  restoreRowFocus = true,
   attention,
   showDeletionProgress = true,
   active = true,
@@ -113,7 +114,7 @@ export function Tree({
   );
   const creation = useTreeCreation(viewerId, visibleItems, active && !refreshError);
   const groupId = useId();
-  const focus = useTreeFocus(active, focusFallbackRef);
+  const focus = useTreeFocus(active && restoreRowFocus, focusFallbackRef);
   const { isExpanded, toggle } = useTreeCollapse(viewerId);
   const actionLabels =
     view === 'sandbox' ? sandboxTreeActionLabels(groups, refreshError, currentTask) : undefined;

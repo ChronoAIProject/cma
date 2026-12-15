@@ -1,6 +1,7 @@
-import { useId, useState } from 'react';
+import { useId, useLayoutEffect, useState, type Ref } from 'react';
 import type { CmaWebClient } from '../api/client';
 import type { SandboxDetail, SandboxRuntimeUpdate as RuntimeUpdate } from '../api/types';
+import type { PendingReadActivity } from '../data/readScheduler';
 import { StateDot } from '../ui/StateDot';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
@@ -49,6 +50,9 @@ export function SandboxRuntimeUpdate({
   client,
   sandboxId,
   ownerId,
+  epoch = 0,
+  visible = false,
+  observePending,
   observation,
   update,
   stale,
@@ -57,13 +61,18 @@ export function SandboxRuntimeUpdate({
   sandboxStatus,
   sandboxLifecycle,
   technicalDetails = 'inline',
+  summaryRef,
 }: {
   readonly sandboxStatus?: SandboxDetail['status'];
   readonly sandboxLifecycle?: SandboxDetail['lifecycle'];
   readonly technicalDetails?: 'inline' | 'disclosure';
+  readonly summaryRef?: Ref<HTMLElement>;
   readonly client: CmaWebClient;
   readonly sandboxId: string;
   readonly ownerId: string;
+  readonly epoch?: number;
+  readonly visible?: boolean;
+  readonly observePending?: (attempt: PendingReadActivity) => () => void;
   readonly observation: RuntimeUpdateObservation;
   readonly update: RuntimeUpdate;
   readonly stale: boolean;
@@ -78,13 +87,15 @@ export function SandboxRuntimeUpdate({
     client: CmaWebClient;
     sandboxId: string;
     ownerId: string;
+    epoch: number;
     target: string;
   }>();
   if (
     confirmation &&
     (confirmation.client !== client ||
       confirmation.sandboxId !== sandboxId ||
-      confirmation.ownerId !== ownerId)
+      confirmation.ownerId !== ownerId ||
+      confirmation.epoch !== epoch)
   )
     setConfirmation(undefined);
   const command = useRuntimeUpdate(
@@ -94,7 +105,13 @@ export function SandboxRuntimeUpdate({
     observation,
     !stale && !busy,
     onAccepted,
+    epoch,
   );
+  const pending = command.pendingActivity;
+  useLayoutEffect(() => {
+    if (visible && pending && performance.now() < pending.expiresAt)
+      return observePending?.(pending);
+  }, [visible, observePending, pending]);
   const current = command.intent?.receipt?.runtimeUpdate ?? update;
   const unresolved =
     command.intent !== undefined && !command.intent.receipt && !command.intent.refused;
@@ -225,7 +242,7 @@ export function SandboxRuntimeUpdate({
       {blockedReason && !reasonInStage ? <p id={reasonId}>{blockedReason}</p> : null}
       {technicalDetails === 'disclosure' ? (
         <details className="sandbox-runtime-details">
-          <summary>Technical details</summary>
+          <summary ref={summaryRef}>Technical details</summary>
           <SandboxRuntimeFacts
             sandboxId={sandboxId}
             update={current}
@@ -250,7 +267,8 @@ export function SandboxRuntimeUpdate({
           disabled={!canRetry}
           aria-describedby={blockedReason ? reasonId : undefined}
           onClick={() => {
-            if (retryTarget) setConfirmation({ client, sandboxId, ownerId, target: retryTarget });
+            if (retryTarget)
+              setConfirmation({ client, sandboxId, ownerId, epoch, target: retryTarget });
           }}
         >
           Retry runtime update

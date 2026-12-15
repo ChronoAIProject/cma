@@ -25,6 +25,86 @@
   padding: 4px max(24px, calc((100% - 768px) / 2));
 }
 
+/* Budget for a wrapped tool control and a two-line activity row at short heights. */
+@media (max-height: 440px) {
+  .viewport:has(> .activity) {
+    --compact-history-height: 80px;
+    min-height: calc(var(--compact-history-height) + 56px);
+  }
+
+  .activity {
+    max-height: min(50%, calc(100% - var(--compact-history-height)));
+    padding-block: 0;
+  }
+
+  @container agent-conversation (max-width: 19rem) {
+    .composer.composer {
+      padding-block: 2px calc(4px + env(safe-area-inset-bottom));
+    }
+  }
+}
+
+@media (max-width: 280px) and (max-height: 440px) {
+  .viewport:has(> .activity) {
+    --compact-history-height: var(--space-3);
+    min-block-size: calc(var(--space-16) + var(--space-2));
+  }
+
+  /* A bound reply can expose command controls in the transcript. Leave room to tab through them. */
+  .viewport[data-response-bound]:has(> .history [data-outcome='running']):has(> .activity) {
+    --compact-history-height: calc(var(--space-16) + var(--space-4));
+    min-block-size: calc(var(--compact-history-height) + var(--space-16));
+  }
+
+  /* The active summary needs this space while the preceding feedback slot is empty. */
+  :empty + .viewport:has(> .activity) {
+    margin-block-start: 0;
+  }
+
+  .viewport > .activity {
+    max-block-size: calc(100% - var(--compact-history-height));
+    padding: var(--space-1) var(--space-2);
+  }
+
+  /* Keep the collapsed summary and its focus ring above the composer as it loads. */
+  .viewport > .activity:not(:has(.details)) {
+    min-block-size: min-content;
+  }
+
+  .activity .turn > :has(> .phase) {
+    column-gap: var(--space-1);
+    line-height: 1.2;
+  }
+
+  .activity :is(.phase, .elapsed) {
+    min-inline-size: 0;
+  }
+
+  .activity .elapsed {
+    white-space: nowrap;
+  }
+
+  .activity .turn > :has(> .phase) > [aria-hidden='true']:has(+ button[aria-expanded]) {
+    display: none;
+  }
+
+  .composer.composer textarea {
+    /* The compact field can show both wrapped placeholder lines at Larger text. */
+    block-size: calc(2lh + var(--space-2));
+    padding-block: var(--space-1);
+    line-height: 1.2;
+  }
+
+  .viewport:has(> .activity) + div .composer textarea {
+    block-size: calc(3lh + var(--space-2));
+    padding-inline: var(--space-1);
+  }
+
+  .viewport:has(> .activity) + div .composer form > div:first-of-type > span[role='status'] {
+    line-height: 1.25;
+  }
+}
+
 @container agent-conversation (max-width: 30rem) {
   .activity {
     padding-inline: 16px;

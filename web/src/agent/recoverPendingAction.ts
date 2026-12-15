@@ -1,5 +1,5 @@
-import type { AgentActionOptions } from './actionOptions';
-import { recoverPendingV2Action } from './transport/recoverPending';
+import { requireInputAvailability, type AgentActionOptions } from './actionOptions';
+import { pendingRecoveryKind, recoverPendingV2Action } from './transport/recoverPending';
 
 type RecoveryOptions = Pick<
   AgentActionOptions,
@@ -12,6 +12,7 @@ type RecoveryOptions = Pick<
   | 'actionKindRef'
   | 'historyIncomplete'
   | 'inputAvailability'
+  | 'verifyInput'
   | 'setPending'
   | 'setActionError'
   | 'setRequestRevision'
@@ -31,6 +32,7 @@ export async function recoverPendingAgentAction({
   actionKindRef,
   historyIncomplete,
   inputAvailability,
+  verifyInput,
   setPending,
   setActionError,
   setRequestRevision,
@@ -60,6 +62,8 @@ export async function recoverPendingAgentAction({
   setPending('send');
   setActionError(undefined);
   try {
+    if (current.status === 'ready' && current.detail.status === 'starting')
+      await requireInputAvailability(verifyInput, controller.signal, v2, legacy, 'required');
     if (v2 === undefined) {
       if (
         legacy?.journal.legacySuggestion.read()?.state === 'pending' &&
@@ -69,13 +73,7 @@ export async function recoverPendingAgentAction({
       }
       return;
     }
-    const control = v2.journal.readControl();
-    if (
-      control?.commandId === null &&
-      control.body.command.type === 'cancel' &&
-      v2.journal.read()?.state !== 'pending'
-    )
-      actionKindRef.current = 'interrupt';
+    actionKindRef.current = pendingRecoveryKind(v2);
     if ((await recoverPendingV2Action(v2, controller.signal, canSpend)) === false) {
       setActionError(
         'The original message is still awaiting confirmation. Check the pending request again.',

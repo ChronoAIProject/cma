@@ -2,6 +2,7 @@ import '../../test/connectedAccounts';
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
+import { sandboxFixture } from '../../test/hierarchy';
 import { AgentSurface } from '../AgentSurface';
 import { useAgentDraft } from '../draft';
 import { connectionClient } from '../../connections/client';
@@ -181,17 +182,21 @@ it('offers a read-only check after delivery failure and drops it when the sign-i
   );
   const check = view.result.current.stopPresentation!.onCheckStatus;
   const snapshots = h.snapshot.mock.calls.length;
-  const commands = h.command.mock.calls.length;
+  const commandReads = h.command.mock.calls.length;
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  await act(async () => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
+  expect(view.result.current.stopPresentation?.phase).toBe('delivery-failed');
   h.currentUser.mockResolvedValue('someone-else');
-  await act(async () => {
-    window.dispatchEvent(new Event('focus'));
-  });
+  hidden.mockReturnValue(false);
+  visibility.mockReturnValue('visible');
+  await act(async () => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
   await waitFor(() => expect(view.result.current.state.status).toBe('error'));
   expect(view.result.current.stopPresentation).toBeUndefined();
   act(check);
   expect(h.snapshot).toHaveBeenCalledTimes(snapshots);
+  expect(h.command).toHaveBeenCalledTimes(commandReads);
   expect(h.control).toHaveBeenCalledOnce();
-  expect(h.command).toHaveBeenCalledTimes(commands);
   view.unmount();
 });
 
@@ -281,6 +286,7 @@ it('honors Retry-After when an explicit Stop history check is throttled', async 
 it.each(['live replay', 'Check status'] as const)(
   'keeps Stop pending and the next draft sendable without auto-sending through %s',
   async (path) => {
+    vi.useFakeTimers();
     sessionStorage.clear();
     vi.mocked(connectionClient.check).mockResolvedValue({
       owner: 'alice',
@@ -289,6 +295,7 @@ it.each(['live replay', 'Check status'] as const)(
       services: [],
     });
     const h = harness();
+    h.client.readSandbox = async () => ({ ...sandboxFixture(), owner: 'alice' });
     function View() {
       const controller = useAgentController(h.client, 'agt_1', { viewerId: 'alice' });
       const draft = useAgentDraft(h.client, 'alice', 'agt_1');
@@ -307,9 +314,9 @@ it.each(['live replay', 'Check status'] as const)(
       );
     }
     const view = render(<View />);
-    await waitFor(() => expect(h.streaming).toBe(true));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(h.streaming).toBe(true);
     const field = screen.getByRole('textbox', { name: 'Message' });
-    vi.useFakeTimers();
     const started = item(1, { type: 'turn_started', turn_sequence: 1 }, binding);
     h.snapshot.mockImplementation(async () => json(page([started], 1)));
     h.control.mockImplementation(async (responseId, init) =>

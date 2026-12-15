@@ -1,0 +1,109 @@
+import { ApiError } from '@cma/client';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { expect, it, vi } from 'vitest';
+import { fileBase64, type AgentFilesClient } from './api/agentFiles';
+import { AuthContextProvider } from './auth/context';
+import type { AuthProvider, AuthState } from './auth/types';
+import { QueryIdentityProvider, ReadRuntimeProvider } from './data/QueryIdentityProvider';
+import { bindAuthRuntime, createReadRuntime } from './data/readRuntime';
+import { deferred } from './data/testing/deferred.test-support';
+import { consoleDraftFixture } from './test/consoleDraft.fixture';
+import { returnToVisiblePage } from './test/foreground';
+import { ToastRegion } from './ui/ToastRegion';
+
+it('keeps one dismissible Console notice for a Reader download interrupted by renewed access', async () => {
+  const actor = userEvent.setup();
+  const id = 'agt_shared';
+  const filename = 'reader.txt';
+  const request = deferred<Blob>();
+  const aborted = vi.fn();
+  const download = vi.fn<AgentFilesClient['download']>(async (_agent, _path, options) => {
+    options?.signal?.addEventListener('abort', aborted, { once: true });
+    return request.promise;
+  });
+  const write = vi.fn<AgentFilesClient['write']>();
+  const remove = vi.fn<AgentFilesClient['remove']>();
+  const f = consoleDraftFixture({
+    files: {
+      list: async () => [
+        { path: filename, name: filename, kind: 'file', size_bytes: 5, hidden: false },
+      ],
+      read: async () => ({
+        path: filename,
+        size_bytes: 5,
+        sha256: 'a'.repeat(64),
+        content_base64: fileBase64(new TextEncoder().encode('hello')),
+      }),
+      download,
+      write,
+      remove,
+    },
+  });
+  await f.share(id);
+  let unavailable = false;
+  const originalProof = f.readProof.getMockImplementation();
+  if (!originalProof) throw new Error('Missing access fixture');
+  f.readProof.mockImplementation(async (...args) => {
+    if (unavailable && args[1] === id) throw new ApiError(503, 'Private upstream message');
+    const proof = await originalProof(...args);
+    return { ...proof, capabilities: [...proof.capabilities, 'view_files'] };
+  });
+  const identity: AuthState = {
+    status: 'authenticated',
+    user: { id: 'reader', handle: 'Reader', visitor: false, capabilities: [] },
+  };
+  const renewal = deferred<AuthState>();
+  const current = vi.fn<AuthProvider['current']>().mockResolvedValueOnce(identity);
+  current.mockReturnValueOnce(renewal.promise).mockResolvedValue(identity);
+  const provider = { current, signIn: vi.fn(), signOut: vi.fn() };
+  const runtime = createReadRuntime();
+  bindAuthRuntime(provider, runtime);
+  render(
+    <ReadRuntimeProvider runtime={runtime}>
+      <AuthContextProvider provider={provider}>
+        <QueryIdentityProvider epoch={0}>
+          {f.show('reader', id)}
+          <ToastRegion />
+        </QueryIdentityProvider>
+      </AuthContextProvider>
+    </ReadRuntimeProvider>,
+  );
+  await actor.click(await screen.findByRole('button', { name: 'Show Agent computer' }));
+  await actor.click(await screen.findByRole('tab', { name: 'Files' }));
+  await actor.click(await screen.findByRole('button', { name: filename }));
+  expect(await screen.findByRole('textbox', { name: `Contents of ${filename}` })).toHaveValue(
+    'hello',
+  );
+  await actor.click(screen.getByRole('button', { name: 'Download file' }));
+  expect(download).toHaveBeenCalledOnce();
+
+  unavailable = true;
+  await returnToVisiblePage();
+  await waitFor(() => expect(current).toHaveBeenCalledTimes(2));
+  expect(aborted).toHaveBeenCalledOnce();
+  const message = 'Download was interrupted. Try downloading the file again.';
+  expect(screen.queryByText(message)).not.toBeInTheDocument();
+  expect(screen.queryByRole('complementary', { name: 'Agent computer' })).not.toBeInTheDocument();
+  await act(async () => renewal.resolve(identity));
+  await screen.findByRole('heading', { name: 'Agent unavailable' });
+  const main = within(screen.getByRole('main'));
+  expect(await main.findByText(message)).toBeVisible();
+  expect(main.getAllByText(message)).toHaveLength(1);
+  expect(screen.queryByText('Private upstream message')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Download file' })).not.toBeInTheDocument();
+  unavailable = false;
+  await actor.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(await screen.findByRole('tab', { name: 'Files', selected: true })).toBeVisible();
+  const dismiss = main.getByRole('button', { name: 'Dismiss' });
+  expect(dismiss).toBeEnabled();
+  dismiss.focus();
+  await actor.keyboard('{Enter}');
+  await returnToVisiblePage();
+  await waitFor(() => expect(current).toHaveBeenCalledTimes(3));
+  await act(async () => request.resolve(new Blob(['hello'])));
+  expect(main.queryByText(message)).not.toBeInTheDocument();
+  expect(download).toHaveBeenCalledOnce();
+  expect(write).not.toHaveBeenCalled();
+  expect(remove).not.toHaveBeenCalled();
+});

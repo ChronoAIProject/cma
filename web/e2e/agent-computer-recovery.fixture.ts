@@ -141,7 +141,7 @@ export class ComputerRecovery {
   async foreground(page: Page) {
     await page.evaluate(() => {
       window.dispatchEvent(new Event('focus'));
-      document.dispatchEvent(new Event('visibilitychange'));
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
     });
   }
 

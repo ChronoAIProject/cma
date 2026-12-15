@@ -1,34 +1,23 @@
 import { previewDeadline } from './previewDeadline';
-import { readBusinessProblem } from './businessReadProblem';
+import { BusinessReadError, readBusinessProblem } from './businessReadProblem';
 import { readGate } from '../readRetry';
-import { ProtocolError, readBytes } from '@cma/client';
-import { AgentFileError, MAX_FILE_BYTES, PREVIEW_BYTES } from '../agentFiles';
-import type {
-  AgentFileContent,
-  AgentFileEntry,
-  AgentFileMutation,
-  AgentFilesClient,
-} from '../agentFiles';
+import { ApiError, ProtocolError, TimeoutError, type Cma } from '@cma/client';
+import { AgentFileError, PREVIEW_BYTES } from '../agentFiles';
+import type { AgentFileContent, AgentFilesClient } from '../agentFiles';
 
-function route(agent: string, suffix: string, path?: string): string {
-  return `/api/v1/agents/${encodeURIComponent(agent)}/files${suffix}${path === undefined ? '' : `?${new URLSearchParams({ path })}`}`;
-}
-async function request(
-  url: string,
-  init: RequestInit,
+async function fileRequest<T>(
+  request: () => Promise<T>,
   fallback = 'Files could not be accessed. Try again.',
-): Promise<Response> {
-  const response = await fetch(url, { credentials: 'same-origin', cache: 'no-store', ...init });
-  if (!response.ok) {
-    const body = (await response.json().catch(() => ({}))) as { detail?: unknown; code?: unknown };
-    throw new AgentFileError(
-      typeof body?.detail === 'string' && body.detail.trim() !== '' ? body.detail : fallback,
-      response.status,
-      typeof body?.code === 'string' ? body.code : undefined,
-    );
+): Promise<T> {
+  try {
+    return await request();
+  } catch (cause) {
+    if (cause instanceof ApiError)
+      throw new AgentFileError(cause.problemDetail ?? fallback, cause.status, cause.code);
+    throw cause;
   }
-  return response;
 }
+
 function validPath(path: unknown): path is string {
   return (
     typeof path === 'string' &&
@@ -47,25 +36,22 @@ function decodedSize(value: string): number {
   if (value.indexOf('=') !== (padding === 0 ? -1 : value.length - padding)) return -1;
   return (value.length / 4) * 3 - padding;
 }
-export function agentFilesClient(): AgentFilesClient {
+export function agentFilesClient(sdk: Cma['agentFiles']): AgentFilesClient {
+  const browserRequest = { browserRequest: true };
   const client: AgentFilesClient = {
     async list(agent, path, options) {
-      const response = await request(route(agent, '/tree', path), { signal: options?.signal });
-      const value = (await response.json()) as { path: string; entries: AgentFileEntry[] };
+      const value = await fileRequest(() =>
+        sdk.list(agent, path, { ...options, ...browserRequest }),
+      );
       if (
         value.path !== path ||
-        !Array.isArray(value.entries) ||
         value.entries.length > 10_000 ||
         value.entries.some(
           (entry) =>
             !validPath(entry.path) ||
             !entry.name ||
             entry.path !== (path ? `${path}/` : '') + entry.name ||
-            entry.name.includes('/') ||
-            !['file', 'directory', 'symlink'].includes(entry.kind) ||
-            typeof entry.hidden !== 'boolean' ||
-            !Number.isSafeInteger(entry.size_bytes) ||
-            entry.size_bytes < 0,
+            entry.name.includes('/'),
         ) ||
         new Set(value.entries.map((entry) => entry.path)).size !== value.entries.length
       )
@@ -76,34 +62,35 @@ export function agentFilesClient(): AgentFilesClient {
       return previewDeadline(
         (signal) =>
           readGate(client, agent).run(signal, async (signal) => {
-            const response = await fetch(
-              `${route(agent, '/content', path)}&max_bytes=${PREVIEW_BYTES}`,
-              { signal, credentials: 'same-origin', cache: 'no-store' },
-            );
-            signal.throwIfAborted();
-            if (!response.ok) {
-              const problem = await readBusinessProblem(response, signal);
-              throw new AgentFileError(
-                'Files could not be accessed. Try again.',
-                response.status,
-                problem.code,
-                problem,
-              );
+            let value: AgentFileContent;
+            try {
+              value = await sdk.read(agent, path, {
+                ...browserRequest,
+                signal,
+                maxBytes: PREVIEW_BYTES,
+                decodeFailure: async (response) =>
+                  new BusinessReadError(await readBusinessProblem(response, signal)),
+              });
+            } catch (cause) {
+              signal.throwIfAborted();
+              if (cause instanceof BusinessReadError)
+                throw new AgentFileError(
+                  'Files could not be accessed. Try again.',
+                  cause.status,
+                  cause.code,
+                  cause.problem,
+                );
+              if (cause instanceof ProtocolError)
+                throw new ProtocolError('Agent Manager returned an invalid file preview.', {
+                  cause,
+                });
+              throw cause;
             }
-            const value = (await response.json().catch((error: unknown) => {
-              if (error instanceof SyntaxError)
-                throw new ProtocolError('Agent Manager returned an invalid file preview.');
-              throw error;
-            })) as AgentFileContent;
+            signal.throwIfAborted();
             if (
-              !value ||
-              typeof value !== 'object' ||
               value.path !== path ||
               !validDigest(value.sha256) ||
-              !Number.isSafeInteger(value.size_bytes) ||
-              value.size_bytes < 0 ||
               value.size_bytes > PREVIEW_BYTES ||
-              typeof value.content_base64 !== 'string' ||
               value.content_base64.length > Math.ceil(PREVIEW_BYTES / 3) * 4 ||
               decodedSize(value.content_base64) !== value.size_bytes
             )
@@ -114,27 +101,23 @@ export function agentFilesClient(): AgentFilesClient {
       );
     },
     async download(agent, path, options) {
-      const deadline = AbortSignal.timeout(65_000);
-      const parent = options?.signal;
-      const signal = parent ? AbortSignal.any([parent, deadline]) : deadline;
       const retry = 'Download failed. Try downloading the file again.';
       try {
-        const response = await request(
-          route(agent, '/download', path),
-          { signal, redirect: 'error', headers: { Accept: 'application/octet-stream' } },
+        const bytes = await fileRequest(
+          () =>
+            sdk.download(agent, path, {
+              ...options,
+              ...browserRequest,
+              timeoutMs: 65_000,
+              requireOctetStream: true,
+            }),
           retry,
         );
-        const mime = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase();
-        if (response.status !== 200 || mime !== 'application/octet-stream') {
-          void response.body?.cancel().catch(() => undefined);
-          throw new AgentFileError(retry, response.status, 'invalid_file_download');
-        }
-        const bytes = await readBytes(response, signal, MAX_FILE_BYTES);
-        signal.throwIfAborted();
-        return new Blob([bytes.slice()], { type: mime });
+        options?.signal?.throwIfAborted();
+        return new Blob([bytes.slice()], { type: 'application/octet-stream' });
       } catch (cause) {
-        parent?.throwIfAborted();
-        if (deadline.aborted)
+        options?.signal?.throwIfAborted();
+        if (cause instanceof TimeoutError)
           throw new AgentFileError(
             'The file download timed out. Try downloading the file again.',
             408,
@@ -156,13 +139,9 @@ export function agentFilesClient(): AgentFilesClient {
       }
     },
     async write(agent, input, options) {
-      const response = await request(route(agent, ''), {
-        method: 'POST',
-        signal: options?.signal,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(input),
-      });
-      const value = (await response.json()) as AgentFileMutation;
+      const value = await fileRequest(() =>
+        sdk.write(agent, input, { ...options, ...browserRequest }),
+      );
       if (
         value.path !== input.path ||
         !validDigest(value.sha256) ||
@@ -173,22 +152,12 @@ export function agentFilesClient(): AgentFilesClient {
       return value;
     },
     async rename(agent, input, options) {
-      const response = await request(route(agent, '/rename'), {
-        method: 'POST',
-        signal: options?.signal,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(input),
-      });
-      const value = (await response.json()) as { path?: unknown; new_path?: unknown };
-      if (!value || value.path !== input.path || value.new_path !== input.new_path)
-        throw new ProtocolError('Agent Manager did not confirm this file rename.');
+      await fileRequest(() => sdk.rename(agent, input, { ...options, ...browserRequest }));
     },
     async remove(agent, path, recursive, options) {
-      const response = await request(`${route(agent, '', path)}&recursive=${String(recursive)}`, {
-        method: 'DELETE',
-        signal: options?.signal,
-      });
-      const value = (await response.json()) as AgentFileMutation;
+      const value = await fileRequest(() =>
+        sdk.remove(agent, path, recursive, { ...options, ...browserRequest }),
+      );
       if (value.path !== path || value.deleted !== true)
         throw new ProtocolError('Agent Manager did not confirm this file deletion.');
     },

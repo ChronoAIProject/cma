@@ -41,7 +41,7 @@ const props = {
   onViewDeletion: vi.fn(),
   onNavigate: vi.fn(),
   onAction: vi.fn(),
-  navigation: { status: 'ready' as const, items, refresh: vi.fn() },
+  navigation: { status: 'ready' as const, items, refresh: vi.fn(), refreshFromEvent: vi.fn() },
 };
 async function environments(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole('button', { name: 'Environments' }));

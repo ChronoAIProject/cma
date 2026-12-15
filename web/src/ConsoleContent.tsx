@@ -1,15 +1,12 @@
 import { AgentAccessPending } from './agent/AgentAccessPending';
 import { ComputerContext } from './agent/environment/context';
-import { AgentSurface, Documents, SharedAgent, TriggerPublisherPage } from './ConsolePages';
+import { AgentSurface, Documents, SharedAgent } from './ConsolePages';
 import { BotManagement } from './BotManagement';
-import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { useContext, useMemo, useState } from 'react';
 import { useCmaClient, useOperatorClient, usePublisherClient } from './api/context';
 import { canOpenOperations } from './operator/capabilities';
 import { AgentViewPositions } from './agent/viewPosition';
 import { useAgentDraft } from './agent/draft';
-import { useDraftAccess } from './agent/useDraftAccess';
-import { clearOwnerDrafts } from './agent/draftStorage';
-import { useIdentityUncertain } from './auth/context';
 import { AgentSidePanel } from './agent/AgentSidePanel';
 import { useAgentPanel } from './agent/useAgentPanel';
 import { useConsoleComputerObservation, prepareComputerReview } from './ConsoleComputer';
@@ -25,17 +22,26 @@ import { useViewArrival } from './ui/arrivalMotion';
 import { DeliverablePreviewFrame as AppFrame } from './agent/DeliverablePreviewFrame';
 import { Sidebar } from './shell/Sidebar';
 import { ManagerNavigation, useEnvironmentNavigation } from './shell/ManagerNavigation';
-import { navigationAgent, useNavigation } from './shell/navigation';
+import { navigationAgent } from './shell/navigation';
+import { useConsoleNavigation } from './data/navigation';
 import { SandboxPage } from './sandbox/SandboxPage';
 import { useResourceActions } from './ResourceActions';
 import { consoleLinks } from './ConsoleLinks';
 import { ShellCommandMenu } from './shell/ShellCommandMenu';
-import { ConsoleNotices, NotFoundView, UnavailableView, useConsoleTitle } from './ConsoleViews';
+import {
+  consoleManagesTitle,
+  ConsoleDownloadInterruption,
+  ConsolePublisherView,
+  NotFoundView,
+  useConsoleDraftAccess,
+  useConsoleFeedback,
+  useConsoleTitle,
+} from './ConsoleViews';
 import { ConsoleLanding, useHomeAgentEntry } from './ConsoleLanding';
 import { useTaskPreparationHandoff } from './preparation/TaskPreparationHandoff';
 import { openingPreparationFallback } from './preparation/OpeningPreparation';
 import './Console.css';
-import { useConsoleAgentAccess } from './resources/consoleAgentAccess';
+import { leaveDeletedAgent, useConsoleAgentAccess } from './resources/consoleAgentAccess';
 import { useNavigationOpeningPreparation } from './agent/useOpeningPreparation';
 import { AgentSharePage } from './resources/AgentSharePage';
 import { ConsoleInventory } from './ConsoleInventory';
@@ -52,6 +58,7 @@ import { OperationsRoute } from './operator/OperationsRoute';
 export function ConsoleContent({
   settlements,
   selectedRetired: observedRetired,
+  retirementPending = false,
   user,
   authEpoch = 0,
   visible = true,
@@ -63,85 +70,77 @@ export function ConsoleContent({
   sidebarCollapsed: sharedCollapsed,
   onSidebarCollapsedChange,
   onServiceNavigate,
-}: ConsoleProps &
-  Pick<ReturnType<typeof useDeletionNoticeReconciliation>, 'settlements' | 'selectedRetired'>) {
+}: ConsoleProps & { readonly retirementPending?: boolean } & Pick<
+    ReturnType<typeof useDeletionNoticeReconciliation>,
+    'settlements' | 'selectedRetired'
+  >) {
   const surfaceRef = useViewArrival(routePath(route), true, false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const selectedAgent = route.kind === 'agent' ? route.agentId : undefined;
-  const panels = useAgentPanel(user.id, selectedAgent, surfaceRef);
-  const { panel, setPanel } = panels;
+  const { panel, setPanel, ...panels } = useAgentPanel(user.id, selectedAgent, surfaceRef);
   const positions = useMemo(() => new AgentViewPositions(user.id), [user.id]);
   const viewPosition = useMemo(() => positions.forAgent(selectedAgent), [positions, selectedAgent]);
   const [artifactPublicationScope] = useState(() => new ArtifactPublicationScope());
-  const [revision, setRevision] = useState(0);
   const client = useCmaClient();
-  const computerScope = { client, subject: user.id, agentId: selectedAgent, authEpoch };
   const computerObservation = useConsoleComputerObservation(
-    computerScope,
+    { client, subject: user.id, agentId: selectedAgent, authEpoch },
     setPanel,
     panels.openOperations,
   );
   const scopeClient = user.visitor ? undefined : client.resourceViews;
-  const {
-    value: navigationScope,
-    select: setNavigationScope,
-    ready: scopeReady,
-  } = useConsoleScope(scopeClient, user.id, route);
+  const scope = useConsoleScope(scopeClient, user.id, route, visible);
+  const { value: navigationScope, select: setNavigationScope, scopeAccess } = scope;
   const scopeChoices = useNavigationScope(scopeClient, navigationScope);
-  const draft = useAgentDraft(client, user.id, route.kind === 'agent' ? route.agentId : undefined);
+  const draft = useAgentDraft(client, user.id, selectedAgent);
   const sandboxCommandScope = useMemo(() => ({ client, viewerId: user.id }), [client, user.id]);
-  const {
-    agentAccess,
-    accessUncertain: agentAccessUncertain,
-    shared,
-    personalAgentId,
-    fileDownload,
-  } = useConsoleAgentAccess(client, selectedAgent, user.id, authEpoch, onNavigate, visible);
-  const accessUncertain = useIdentityUncertain() || agentAccessUncertain;
+  const access = useConsoleAgentAccess(
+    client,
+    selectedAgent,
+    user.id,
+    authEpoch,
+    onNavigate,
+    visible,
+    scope.agentAuthority,
+  );
+  const { agentAccess, accessUncertain, shared, personalAgentId, fileDownload } = access;
   const selectedRetired = personalAgentId && !accessUncertain ? observedRetired : undefined;
-  const onAgentIntent = useNavigationOpeningPreparation(client, user.id, navigationScope === '');
+  const onAgentIntent = useNavigationOpeningPreparation(
+    client,
+    user.id,
+    visible && navigationScope === '',
+  );
   const operator = useOperatorClient();
   const publisher = usePublisherClient();
   const usagePrincipal = useReportOwner(user.id, user.capabilities, authEpoch);
-  const navigation = useNavigation(client);
-  const refreshNavigation = navigation.refresh;
-  useEffect(refreshNavigation, [hierarchyRevision, refreshNavigation, settlements]);
-  const refresh = useCallback(() => {
-    refreshNavigation();
-    setRevision((value) => value + 1);
-  }, [refreshNavigation]);
-  const located = navigationAgent(navigation, route.kind === 'agent' ? route.agentId : undefined);
+  const { navigation, revision, refresh, revise } = useConsoleNavigation(
+    client,
+    hierarchyRevision,
+    visible,
+    settlements,
+    route.kind === 'sandbox' ? route.sandboxId : agentAccess.personalLineage?.sandboxId,
+  );
+  const routeNavigation = useContext(RouteNavigationContext);
+  const usageOverlay = routeNavigation?.path === '/usage' && access.canKeepPersonalView;
   const agent = useAgentController(client, personalAgentId, {
     viewerId: user.id,
     authEpoch,
     selectedRetired,
-    suspended: accessUncertain,
+    suspended: accessUncertain || retirementPending,
     authorizedLineage: agentAccess.personalLineage,
-    summary: located?.agent,
+    summary: navigationAgent(navigation, selectedAgent)?.agent,
     onHierarchyChange: refresh,
-    onDeleted: () => {
-      try {
-        clearOwnerDrafts(user.id);
-      } finally {
-        onNavigate({ kind: 'home' });
-      }
-    },
+    onDeleted: () => leaveDeletedAgent(user.id, onNavigate),
   });
   const ready = agent.state.status === 'ready' ? agent.state : undefined;
   const historyIncomplete = ready?.historyLoading || Boolean(ready?.historyUnavailable);
-  const deleted = ready?.detail.id === selectedAgent && ready?.detail.status === 'deleted';
-  useDraftAccess(user.id, selectedAgent, agentAccess.state, deleted);
-  useEffect(() => {
-    if (!accessUncertain && agent.state.status === 'ready')
-      agent.state.v2?.journal.reconcileDraft();
-  }, [accessUncertain, agent.state, draft.recoveryBlocked]);
+  useConsoleDraftAccess(user.id, access, agent.state, draft.recoveryBlocked);
   const isHome = route.kind === 'home' || route.kind === 'agent_manager';
   const { newAgent, permissions, ...landingCreation } = useHomeAgentEntry({
     client,
     user,
     authEpoch,
     navigationScope,
-    scopeReady,
+    scopeAccess,
     accessUncertain,
     isHome,
     onCreate: onCreate && (() => onCreate({ kind: 'new_agent' })),
@@ -150,7 +149,7 @@ export function ConsoleContent({
     client,
     (target) => {
       if (affectsCurrentDetail(target, route)) refresh();
-      else refreshNavigation();
+      else navigation.refreshFromEvent();
       if (affectsCurrentAgent(target, agent.state)) agent.refreshDetail();
     },
     onCreate,
@@ -162,6 +161,10 @@ export function ConsoleContent({
     { view: routePath(route), environment: route.kind === 'sandbox', agentId: personalAgentId },
     authEpoch,
     navigation,
+  );
+  useConsoleFeedback(
+    { viewerId: user.id, authEpoch, route },
+    visible && !accessUncertain ? actions.error : undefined,
   );
   const environments = useEnvironmentNavigation(
     navigation,
@@ -177,7 +180,6 @@ export function ConsoleContent({
     { accessUncertain, access: agentAccess.state, agent },
   );
   const pendingAccess = client.resourceViews && !personalAgentId && !taskPreparation.operation;
-  const routeNavigation = useContext(RouteNavigationContext);
   const content =
     route.kind === 'artifacts' || route.kind === 'document' ? (
       <Documents route={route} user={user} onNavigate={onNavigate} />
@@ -191,7 +193,7 @@ export function ConsoleContent({
         shareId={route.shareId}
         owner={user.id}
         onScope={setNavigationScope}
-        onRefresh={refreshNavigation}
+        onRefresh={navigation.refreshFromEvent}
         onNavigate={onNavigate}
       />
     ) : route.kind === 'inventory' ? (
@@ -236,8 +238,9 @@ export function ConsoleContent({
         viewerId={user.id}
         controller={agent}
         viewPosition={viewPosition}
-        accessUncertain={accessUncertain}
+        accessUncertain={accessUncertain || retirementPending}
         accessAuthorized={agentAccess.personalReady && !accessUncertain}
+        keepSettings={usageOverlay && !retirementPending}
         firstSendContext={{ authEpoch, visible: visible && !user.visitor }}
         filesOpen={panel === 'browser'}
         onFilesOpenChange={panels.setScreenOpen}
@@ -259,12 +262,13 @@ export function ConsoleContent({
         id={route.sandboxId}
         commandScope={sandboxCommandScope}
         onNavigate={onNavigate}
-        personal={(accessUncertain) => (
+        personal={(accessUncertain, accessRetry) => (
           <SandboxPage
             client={client}
             sandboxId={route.sandboxId}
             viewerId={user.id}
             accessUncertain={accessUncertain}
+            accessRetry={accessRetry}
             revision={revision}
             permissions={permissions}
             busy={actions.pending || actions.deletingSandboxIds.has(route.sandboxId)}
@@ -297,20 +301,12 @@ export function ConsoleContent({
         bindingDiagnostics={user.bindingDiagnostics === true}
       />
     ) : route.kind === 'triggers' || route.kind === 'trigger' || route.kind === 'trigger_embed' ? (
-      publisher !== undefined && !user.visitor && user.capabilities.includes('publish_triggers') ? (
-        <TriggerPublisherPage
-          client={publisher}
-          owner={user.id}
-          triggerId={route.kind === 'triggers' ? undefined : route.triggerId}
-          view={route.kind === 'trigger_embed' ? 'embed' : 'wizard'}
-          onNavigate={onNavigate}
-        />
-      ) : (
-        <UnavailableView
-          title="Publishing unavailable"
-          reason="Your account cannot publish Trigger links. Ask your CMA administrator for publishing access."
-        />
-      )
+      <ConsolePublisherView
+        publisher={publisher}
+        user={user}
+        route={route}
+        onNavigate={onNavigate}
+      />
     ) : route.kind === 'not_found' ? (
       <NotFoundView />
     ) : (
@@ -323,14 +319,14 @@ export function ConsoleContent({
           ...environments.home,
           authEpoch,
           visible,
-          navigation: scopeReady && navigationScope === '' ? navigation : undefined,
+          navigation: scope.ready && navigationScope === '' ? navigation : undefined,
           scope: navigationScope,
-          onRetry: refreshNavigation,
+          onRetry: navigation.refresh,
           onNavigate,
           onSetupHandoff: taskPreparation.retain,
         }}
         onCreated={(target) => {
-          setRevision((value) => value + 1);
+          revise();
           onNavigate(target);
         }}
       />
@@ -396,6 +392,7 @@ export function ConsoleContent({
               (onServiceNavigate ?? onNavigate)(next);
             }}
             newAgent={newAgent && { ...newAgent, active: isHome && landingCreation.canCreate }}
+            reserveTwoLineRefusal={!isHome}
             onNewAgentNavigate={onSidebarNavigate}
             onSearch={user.visitor ? undefined : () => setCommandsOpen(true)}
             links={consoleLinks(route, {
@@ -432,7 +429,6 @@ export function ConsoleContent({
                 deletingSandboxIds={actions.deletingSandboxIds}
                 onViewDeletion={actions.viewDeletion}
                 onViewAllDeletions={actions.viewAllDeletionReceipts}
-                deletionNotice={actions.environmentNotice}
                 onNavigate={(next) => {
                   if (next.kind !== 'usage') onSidebarNavigate();
                   onNavigate(next);
@@ -459,7 +455,13 @@ export function ConsoleContent({
           />
         )}
         center={
-          <main id="agent-manager-main" className="console__surface" ref={surfaceRef} tabIndex={-1}>
+          <main
+            id="agent-manager-main"
+            className="console__surface"
+            data-agent-route={route.kind === 'agent' || undefined}
+            ref={surfaceRef}
+            tabIndex={-1}
+          >
             <ShellCommandMenu
               open={commandsOpen}
               onOpenChange={setCommandsOpen}
@@ -474,15 +476,10 @@ export function ConsoleContent({
               canOpenOperations={canOpenOperations(user.capabilities)}
             />
             {actions.notice}
-            {route.kind !== 'agent' ? actions.deletionStatusButton : null}
-            <ConsoleNotices error={actions.error} fileDownload={fileDownload} />
+            <ConsoleDownloadInterruption notice={fileDownload.notice} />
             <RouteBoundary
               route={route}
-              managesTitle={
-                route.kind === 'document'
-                  ? 'initial'
-                  : route.kind !== 'agent' && route.kind !== 'sandbox'
-              }
+              managesTitle={consoleManagesTitle(route)}
               fallback={openingPreparationFallback(taskPreparation.operation, {
                 client,
                 viewerId: user.id,

@@ -30,16 +30,18 @@ it('adopts a title generated after the completed first turn without reloading or
       };
     },
   });
-  const { unmount } = render(
+  const show = (hierarchyRevision: number) => (
     <CmaClientProvider client={client}>
       <Console
         user={{ id: 'owner', handle: 'Owner', visitor: false, capabilities: ['use_own_sandboxes'] }}
+        hierarchyRevision={hierarchyRevision}
         route={{ kind: 'agent', agentId: 'agt_1' }}
         onNavigate={vi.fn()}
         onSignOut={vi.fn()}
       />
-    </CmaClientProvider>,
+    </CmaClientProvider>
   );
+  const { rerender, unmount } = render(show(0));
   await act(async () => vi.dynamicImportSettled());
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(screen.getByRole('heading', { name: 'Untitled task' })).toBeInTheDocument();
@@ -51,7 +53,8 @@ it('adopts a title generated after the completed first turn without reloading or
   const history = messages.map((message) => message.textContent);
 
   generated = true;
-  await act(() => vi.advanceTimersByTimeAsync(15000));
+  rerender(show(1));
+  await act(() => vi.advanceTimersByTimeAsync(0));
   expect(screen.getByRole('heading', { name: 'Repository introduction' })).toBeInTheDocument();
   expect(document.title).toBe('Repository introduction · CMA');
   expect(screen.getByRole('link', { name: /Repository introduction/ })).toBeInTheDocument();

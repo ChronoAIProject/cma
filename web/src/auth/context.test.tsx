@@ -256,9 +256,15 @@ it.each(['focus', 'online', 'visibilitychange'])(
     expect(screen.getByText('error')).toBeInTheDocument();
     silent.mockReturnValue(true);
     await act(async () => {
-      (event === 'visibilitychange' ? document : window).dispatchEvent(
-        new Event(event, { bubbles: event === 'visibilitychange' }),
-      );
+      if (event === 'visibilitychange') {
+        const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+        document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+        visibility.mockReturnValue('visible');
+        document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+        visibility.mockRestore();
+      } else {
+        window.dispatchEvent(new Event(event));
+      }
     });
     expect(screen.getByText('anonymous')).toBeInTheDocument();
     expect(silent).toHaveBeenCalledTimes(1);

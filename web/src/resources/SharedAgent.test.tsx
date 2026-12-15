@@ -294,5 +294,23 @@ it('refuses a send after shared access is revoked while history is still pending
   expect(historySignal?.aborted).toBe(true);
 });
 
+it('preserves the draft and withholds upstream details when a shared Agent command fails', async () => {
+  const test = fixture(['view_details', 'view_history', 'interact']);
+  const upstreamDetail = 'agent-1234567890abcdef1234567890abcdef: invalid authority';
+  vi.spyOn(test.sdk.agents, 'input').mockRejectedValueOnce(new Error(upstreamDetail));
+  test.show();
+  const user = userEvent.setup();
+  const composer = await screen.findByRole('textbox', { name: 'Message' });
+  await user.type(composer, 'Keep my draft');
+  await user.click(screen.getByRole('button', { name: 'Send message' }));
+  expect(
+    await screen.findByText(
+      'The action didn’t complete. Refresh the conversation to check its status.',
+    ),
+  ).toBeVisible();
+  expect(screen.queryByText(upstreamDetail)).not.toBeInTheDocument();
+  expect(composer).toHaveValue('Keep my draft');
+});
+
 registerSharedAgentReplayCases();
 registerSharedAgentAccessCases();

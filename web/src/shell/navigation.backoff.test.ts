@@ -1,3 +1,4 @@
+import { TransportError } from '@cma/client';
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { testClient } from '../test/client';
@@ -20,46 +21,58 @@ function setup() {
   return { client, sandbox, workspace };
 }
 
-it('caps unchanged hierarchy polling at sixty seconds and resets after changes and explicit refresh', async () => {
+it('keeps settled hierarchy idle and refreshes on a revision or explicit request', async () => {
   vi.useFakeTimers();
   const { client, workspace } = setup();
-  const { result } = renderHook(() => useNavigation(client));
+  const { result, rerender } = renderHook((revision) => useNavigation(client, revision), {
+    initialProps: 0,
+  });
   await act(async () => {});
-  for (const [index, delay] of [15000, 30000, 60000, 60000].entries()) {
-    await act(() => vi.advanceTimersByTimeAsync(delay - 1));
-    expect(client.listSandboxes).toHaveBeenCalledTimes(index + 1);
-    await act(() => vi.advanceTimersByTimeAsync(1));
-    expect(client.listSandboxes).toHaveBeenCalledTimes(index + 2);
+  for (const delay of [15000, 30000, 60000, 60000]) {
+    await act(() => vi.advanceTimersByTimeAsync(delay));
+    expect(client.listSandboxes).toHaveBeenCalledOnce();
   }
   vi.mocked(client.readWorkspace).mockResolvedValue({
     ...workspace,
     agents: workspace.agents.map((agent) => ({ ...agent, title: 'Changed elsewhere' })),
   });
-  await act(() => vi.advanceTimersByTimeAsync(60000));
-  expect(client.listSandboxes).toHaveBeenCalledTimes(6);
-  await act(() => vi.advanceTimersByTimeAsync(15000));
-  expect(client.listSandboxes).toHaveBeenCalledTimes(7);
-  await act(async () => result.current.refresh());
-  expect(client.listSandboxes).toHaveBeenCalledTimes(8);
-  await act(() => vi.advanceTimersByTimeAsync(15000));
-  expect(client.listSandboxes).toHaveBeenCalledTimes(9);
-});
-
-it('retains the hierarchy on transient failures and restores the base retry interval', async () => {
-  vi.useFakeTimers();
-  const { client } = setup();
-  const { result } = renderHook(() => useNavigation(client));
+  rerender(1);
   await act(async () => {});
-  await act(() => vi.advanceTimersByTimeAsync(45000));
-  vi.mocked(client.listSandboxes).mockRejectedValueOnce(new Error('unavailable'));
-  await act(() => vi.advanceTimersByTimeAsync(60000));
+  expect(client.listSandboxes).toHaveBeenCalledTimes(2);
   expect(result.current).toMatchObject({
     status: 'ready',
-    refreshError: expect.stringContaining('Reconnecting'),
+    items: [{ workspaces: [{ agents: [{ title: 'Changed elsewhere' }] }] }],
   });
-  await act(() => vi.advanceTimersByTimeAsync(15000));
-  expect(client.listSandboxes).toHaveBeenCalledTimes(5);
+  await act(async () => result.current.refresh());
+  expect(client.listSandboxes).toHaveBeenCalledTimes(3);
+  await act(() => vi.advanceTimersByTimeAsync(60000));
+  expect(client.listSandboxes).toHaveBeenCalledTimes(3);
+});
+
+it('retains the hierarchy on a transient failure and recovers at the automatic deadline', async () => {
+  vi.useFakeTimers();
+  const { client, sandbox, workspace } = setup();
+  const { result } = renderHook(() => useNavigation(client));
+  await act(async () => {});
+  vi.mocked(client.listSandboxes).mockRejectedValueOnce(new TransportError('Unavailable'));
+  await act(async () => result.current.refresh());
+  expect(client.listSandboxes).toHaveBeenCalledTimes(2);
+  expect(result.current).toMatchObject({
+    status: 'ready',
+    items: [{ sandbox, workspaces: [workspace] }],
+    refreshError: 'Sandbox status could not be refreshed. Try again.',
+  });
+  await act(() => vi.advanceTimersByTimeAsync(29_999));
+  expect(client.listSandboxes).toHaveBeenCalledTimes(2);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(client.listSandboxes).toHaveBeenCalledTimes(3);
+  expect(result.current).toMatchObject({
+    status: 'ready',
+    items: [{ sandbox, workspaces: [workspace] }],
+  });
   expect(result.current).not.toHaveProperty('refreshError');
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(client.listSandboxes).toHaveBeenCalledTimes(3);
 });
 
 it('resets after visibility changes while an aborted read is still settling', async () => {
@@ -74,6 +87,9 @@ it('resets after visibility changes while an aborted read is still settling', as
   );
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
   renderHook(() => useNavigation(client));
+  await act(async () => {});
+  const signal = vi.mocked(client.listSandboxes).mock.calls[0]?.[0]?.signal;
+  expect(signal?.aborted).toBe(false);
   await act(async () => {
     hidden.mockReturnValue(true);
     document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
@@ -81,6 +97,7 @@ it('resets after visibility changes while an aborted read is still settling', as
     document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
     finish({ items: [sandbox] });
   });
+  expect(signal?.aborted).toBe(true);
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(client.listSandboxes).toHaveBeenCalledTimes(2);
   expect(client.readSandbox).toHaveBeenCalledOnce();

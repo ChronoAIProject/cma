@@ -16,7 +16,7 @@ import {
   type SandboxStanding,
 } from '@cma/client';
 import { useAuthenticatedSubject } from '../auth/context';
-import { subscribeForeground } from './foreground';
+import { subscribeToPageFocus } from './pageFocus';
 import { useDomainQuery, useReadScope, useReadVisible } from './readScope';
 
 type Reader = Pick<Cma['sandboxStanding'], 'read'>;
@@ -232,7 +232,8 @@ export function useSandboxStanding(api: Reader | undefined, active: boolean) {
   );
   useEffect(() => {
     if (!visible) return;
-    return subscribeForeground(() => {
+    return subscribeToPageFocus((focused) => {
+      if (!focused || document.hidden) return;
       void recheck();
     });
   }, [recheck, visible]);

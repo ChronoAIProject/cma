@@ -115,15 +115,12 @@ for (const [name, response] of Object.entries(faults)) {
         await expect(page.getByRole('button', { name: 'Get Started', exact: true })).toBeVisible();
         await expect(composer(page)).toHaveCount(0);
       } else {
-        const detail =
-          name === 'rate limited'
-            ? 'CMA could not verify your sign-in (HTTP 429).'
-            : name === 'malformed'
-              ? 'identity response was not readable'
-              : name === 'timeout'
-                ? 'CMA did not respond. Retrying shortly.'
-                : 'The identity service is temporarily unavailable. Retrying shortly.';
-        await expect(page.getByText(detail, { exact: true })).toBeVisible({ timeout: 12_000 });
+        const title =
+          name === 'rate limited' || name === 'malformed'
+            ? 'CMA could not verify your sign-in'
+            : 'Your sign-in could not be checked';
+        await expect(page.getByText(title, { exact: true })).toBeVisible({ timeout: 12_000 });
+        await expect(page.getByRole('button', { name: 'Retry now', exact: true })).toBeVisible();
       }
       expect(await savedDraft(page)).toBe(stored);
       fixture.endTails();
