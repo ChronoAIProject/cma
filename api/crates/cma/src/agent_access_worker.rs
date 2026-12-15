@@ -4,7 +4,7 @@ use std::{sync::Arc, time::Duration};
 
 use futures_util::future::BoxFuture;
 use layer2_core::resource_access::CallerContext;
-use layer2_core::sandbox::agent_access::AgentAccessError;
+use layer2_core::sandbox::agent_access::{AgentAccessError, CATALOG_SLUG_COLLISION_CODE};
 use layer2_core::sandbox::agent_access_catalog::RequestableCatalogSource;
 use layer2_core::sandbox::agent_io::{
     AgentCommandService, CommandAuthorizationError, PersonalCommandAdmissionAuthority,
@@ -197,6 +197,7 @@ impl AgentAccessWorker {
                         AgentAccessError::CatalogUnlisted | AgentAccessError::CatalogChanged => {
                             "requested_service_listing_changed"
                         }
+                        AgentAccessError::CatalogSlugCollision => CATALOG_SLUG_COLLISION_CODE,
                         AgentAccessError::NotFound => "agent_identity_changed",
                         _ => "access_update_cannot_continue",
                     };
@@ -259,20 +260,20 @@ impl AgentAccessWorker {
         &self,
         record: &AgentAccessRecord,
     ) -> Result<bool, AgentAccessError> {
-        if let Some(bindings) = record
-            .catalog_bindings
-            .as_ref()
-            .filter(|bindings| !bindings.is_empty())
-        {
+        let bindings = record.catalog_bindings.as_deref().unwrap_or_default();
+        let catalog = if bindings.is_empty() {
+            None
+        } else {
             let broker = self
                 .connection_broker
                 .as_ref()
                 .ok_or(AgentAccessError::Unavailable)?;
-            broker
+            let catalog = broker
                 .requestable_catalog(&record.requester.owner, None)
-                .await?
-                .verify_bindings(bindings)?;
-        }
+                .await?;
+            catalog.verify_bindings(bindings)?;
+            Some(catalog)
+        };
         let services = record.approved_services()?;
         let unselected_services;
         let services = if let Some(connection) = record.approved_connection() {
@@ -290,13 +291,23 @@ impl AgentAccessWorker {
                 .filter(|service| *service != &connection.service)
                 .cloned()
                 .collect::<Vec<_>>();
-            if unselected_services.is_empty() {
-                return Ok(true);
-            }
             unselected_services.as_slice()
         } else {
             services
         };
+        let connection_checks;
+        let services = if let Some(catalog) = catalog {
+            let Some(checks) = catalog.connection_checks(bindings, services) else {
+                return Ok(false);
+            };
+            connection_checks = checks;
+            connection_checks.as_slice()
+        } else {
+            services
+        };
+        if services.is_empty() {
+            return Ok(true);
+        }
         if matches!(&record.decision, Some(AgentAccessDecision::Approved { authorization, .. }) if authorization.authority_id.starts_with("owner-api:"))
         {
             let (context, credential) = self.authority(record).await?;

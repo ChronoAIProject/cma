@@ -2,6 +2,8 @@
 use crate::{resource_access::CallerContext, AgentId, Caller, SandboxId};
 use serde::{Deserialize, Serialize};
 
+pub const CATALOG_SLUG_COLLISION_CODE: &str = "agent_access_catalog_slug_collision";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentAccessStatus {
@@ -70,6 +72,10 @@ pub enum AgentAccessError {
     CatalogUnlisted,
     #[error("the service listing changed before access was approved")]
     CatalogChanged,
+    #[error(
+        "Remove the conflicting personal service before granting access to the official service."
+    )]
+    CatalogSlugCollision,
     #[error("the requestable service catalog is temporarily unavailable")]
     CatalogUnavailable,
     #[error("service access is temporarily unavailable")]

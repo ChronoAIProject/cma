@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -29,7 +29,11 @@ pub struct CatalogBinding {
 }
 
 #[derive(Clone, Debug)]
-pub struct RequestableCatalog(Vec<RequestableService>);
+pub struct RequestableCatalog {
+    entries: Vec<RequestableService>,
+    slug_collisions: BTreeSet<String>,
+    owner_connections: Option<BTreeMap<String, ServiceId>>,
+}
 
 #[async_trait::async_trait]
 pub trait RequestableCatalogSource: Send + Sync {
@@ -98,15 +102,37 @@ impl RequestableCatalog {
             }
         }
         entries.sort_by(|left, right| left.name.cmp(&right.name).then(left.slug.cmp(&right.slug)));
-        Ok(Self(entries))
+        Ok(Self {
+            entries,
+            slug_collisions: BTreeSet::new(),
+            owner_connections: None,
+        })
+    }
+
+    pub fn with_owner_connections(
+        mut self,
+        collisions: BTreeSet<String>,
+        connections: BTreeMap<String, ServiceId>,
+    ) -> Self {
+        self.slug_collisions = collisions;
+        self.owner_connections = Some(connections);
+        self
     }
 
     pub fn entries(&self) -> &[RequestableService] {
-        &self.0
+        &self.entries
     }
 
     pub fn find_slug(&self, slug: &str) -> Option<&RequestableService> {
-        self.0.iter().find(|entry| entry.slug == slug)
+        self.entries.iter().find(|entry| entry.slug == slug)
+    }
+
+    fn entry_for_binding(&self, slug: &str) -> Result<&RequestableService, AgentAccessError> {
+        if self.slug_collisions.contains(slug) {
+            return Err(AgentAccessError::CatalogSlugCollision);
+        }
+        self.find_slug(slug)
+            .ok_or(AgentAccessError::CatalogUnlisted)
     }
 
     pub fn bind_missing(
@@ -118,9 +144,7 @@ impl RequestableCatalog {
             .iter()
             .filter(|service| !effective.contains(service))
             .map(|service| {
-                let entry = self
-                    .find_slug(service.as_str())
-                    .ok_or(AgentAccessError::CatalogUnlisted)?;
+                let entry = self.entry_for_binding(service.as_str())?;
                 Ok(CatalogBinding {
                     slug: service.clone(),
                     catalog_id: entry.catalog_id.clone(),
@@ -132,9 +156,7 @@ impl RequestableCatalog {
 
     pub fn verify_bindings(&self, bindings: &[CatalogBinding]) -> Result<(), AgentAccessError> {
         for binding in bindings {
-            let entry = self
-                .find_slug(binding.slug.as_str())
-                .ok_or(AgentAccessError::CatalogUnlisted)?;
+            let entry = self.entry_for_binding(binding.slug.as_str())?;
             if entry.catalog_id != binding.catalog_id
                 || entry.approval_fingerprint != binding.approval_fingerprint
             {
@@ -144,18 +166,44 @@ impl RequestableCatalog {
         Ok(())
     }
 
+    pub fn connection_checks(
+        &self,
+        bindings: &[CatalogBinding],
+        services: &[ServiceId],
+    ) -> Option<Vec<ServiceId>> {
+        let connections = self.owner_connections.as_ref()?;
+        let mut checks = BTreeSet::new();
+        for service in services {
+            let check = match bindings.iter().find(|binding| &binding.slug == service) {
+                Some(binding) => connections.get(&binding.catalog_id)?,
+                None => service,
+            };
+            checks.insert(check.clone());
+        }
+        Some(checks.into_iter().collect())
+    }
+
+    fn connection_present(&self, catalog_id: &str) -> bool {
+        self.owner_connections
+            .as_ref()
+            .is_none_or(|connections| connections.contains_key(catalog_id))
+    }
+
     pub fn lookup(
         &self,
         selector: &CatalogLookup,
         effective: &[ServiceId],
     ) -> Result<CatalogSearch, AgentAccessError> {
         selector.validate()?;
-        let item =
-            |service: &RequestableService| effective.iter().any(|id| id.as_str() == service.slug);
-        let to_item = |service: &RequestableService| SearchItem {
-            service: service.clone(),
-            requestable: true,
-            granted: item(service),
+        let to_item = |service: &RequestableService| {
+            let requestable = !self.slug_collisions.contains(&service.slug);
+            SearchItem {
+                service: service.clone(),
+                requestable,
+                granted: requestable
+                    && self.connection_present(&service.catalog_id)
+                    && effective.iter().any(|id| id.as_str() == service.slug),
+            }
         };
         match selector {
             CatalogLookup::Search { query, limit } => {

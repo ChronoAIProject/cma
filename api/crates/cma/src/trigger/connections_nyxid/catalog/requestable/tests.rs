@@ -65,25 +65,7 @@ async fn catalog(RawQuery(query): RawQuery) -> Result<Json<Value>, StatusCode> {
 #[tokio::test]
 async fn no_auth_service_is_listed_and_requestable() {
     let catalog_id = uuid::Uuid::new_v4().to_string();
-    let metadata = service_rows(&catalog_id);
-    let app = Router::new().route("/api/v1/catalog", get(catalog)).route(
-        "/api/v1/services",
-        get(move || async move { Json(metadata) }),
-    );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let broker = NyxidServiceConnectionBroker::new(
-        reqwest::Client::new(),
-        format!("http://{}", listener.local_addr().unwrap()),
-        "https://identity.example.test",
-        Arc::new(FixtureCredential),
-    )
-    .unwrap();
-    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let result = broker
-        .read_requestable_catalog(&SubjectId::new("fixture-owner"), None)
-        .await;
-    server.abort();
-    let catalog = result.unwrap();
+    let (catalog, _) = listed_catalog(&catalog_id, json!([])).await;
     assert_eq!(catalog.entries().len(), 2);
     let expected = json!({"status":"found","items":[{
         "slug":"lean4human","catalog_id":catalog_id,"name":"Lean4Human",
@@ -127,6 +109,136 @@ async fn no_auth_service_is_listed_and_requestable() {
         ));
     }
 }
+
+fn colliding_user_services(catalog_id: &str) -> Value {
+    json!([
+        {"id":"fixture-personal","slug":"lean4human","catalog_service_id":null,"is_active":true},
+        {"id":"fixture-official","slug":"lean4human-2","catalog_service_id":catalog_id,
+            "catalog_service_slug":"lean4human","source":"catalog","auto_connected":true,"is_active":true}
+    ])
+}
+
+async fn listed_catalog(
+    catalog_id: &str,
+    user_services: Value,
+) -> (
+    RequestableCatalog,
+    layer2_core::trigger_domain::ServiceRequirementState,
+) {
+    use axum::extract::Path;
+    use layer2_core::trigger_domain::ServiceConnectionBroker;
+
+    let metadata = service_rows(catalog_id);
+    let details = user_services.clone();
+    let app = Router::new()
+        .route("/api/v1/catalog", get(catalog))
+        .route(
+            "/api/v1/services",
+            get(move || async move { Json(metadata) }),
+        )
+        .route(
+            "/api/v1/user-services",
+            get(move || async move { Json(user_services) }),
+        )
+        .route(
+            "/api/v1/keys/{id}",
+            get(move |Path(id): Path<String>| async move {
+                let row = details
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|row| row["id"] == id)
+                    .ok_or(StatusCode::NOT_FOUND)?;
+                Ok::<_, StatusCode>(Json(json!({"id":id,"slug":row["slug"],"is_active":true,
+                    "status":"active","connected":true,"credential_missing":false})))
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let broker = NyxidServiceConnectionBroker::new(
+        reqwest::Client::new(),
+        format!("http://{}", listener.local_addr().unwrap()),
+        "https://identity.example.test",
+        Arc::new(FixtureCredential),
+    )
+    .unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let owner = SubjectId::new("fixture-owner");
+    let result = broker.read_requestable_catalog(&owner, None).await;
+    let requirements = broker
+        .requirements(&owner, &[ServiceId::new("lean4human")])
+        .await;
+    server.abort();
+    (result.unwrap(), requirements.unwrap().remove(0).state)
+}
+
+#[tokio::test]
+async fn catalog_collision_is_neither_granted_nor_requestable() {
+    let catalog_id = "fixture-catalog-id";
+    let (catalog, _) = listed_catalog(catalog_id, colliding_user_services(catalog_id)).await;
+    let effective = [ServiceId::new("lean4human")];
+    for input in [
+        json!({"slug":"lean4human"}),
+        json!({"catalog_id":catalog_id}),
+        json!({"query":"Lean4Human"}),
+    ] {
+        let lookup = serde_json::from_value::<CatalogLookup>(input).unwrap();
+        let result = serde_json::to_value(catalog.lookup(&lookup, &effective).unwrap()).unwrap();
+        assert_eq!(
+            result["items"][0],
+            json!({"slug":"lean4human","catalog_id":catalog_id,"name":"Lean4Human",
+                "granted":false,"requestable":false})
+        );
+    }
+}
+
+#[tokio::test]
+async fn catalog_collision_refuses_a_new_binding_with_owner_guidance() {
+    let catalog_id = "fixture-catalog-id";
+    let (catalog, _) = listed_catalog(catalog_id, colliding_user_services(catalog_id)).await;
+    assert_eq!(
+        catalog
+            .bind_missing(&[ServiceId::new("lean4human")], &[])
+            .expect_err("a catalog binding cannot authorize the personal service")
+            .to_string(),
+        "Remove the conflicting personal service before granting access to the official service."
+    );
+}
+
+#[tokio::test]
+async fn catalog_collision_refuses_a_previously_admitted_binding() {
+    let catalog_id = "fixture-catalog-id";
+    let (official, _) = listed_catalog(catalog_id, json!([
+        {"id":"fixture-official","slug":"lean4human","catalog_service_id":catalog_id,"is_active":true}
+    ])).await;
+    let service = ServiceId::new("lean4human");
+    let bindings = official
+        .bind_missing(std::slice::from_ref(&service), &[])
+        .unwrap();
+    assert_eq!(official.verify_bindings(&bindings), Ok(()));
+    let lookup = CatalogLookup::Slug {
+        slug: service.to_string(),
+    };
+    let result = serde_json::to_value(official.lookup(&lookup, &[service]).unwrap()).unwrap();
+    assert_eq!(result["items"][0]["granted"], true);
+    assert_eq!(result["items"][0]["requestable"], true);
+
+    let (colliding, custom_requirement) =
+        listed_catalog(catalog_id, colliding_user_services(catalog_id)).await;
+    assert_eq!(
+        custom_requirement,
+        layer2_core::trigger_domain::ServiceRequirementState::Satisfied
+    );
+    assert_eq!(colliding.verify_bindings(&[]), Ok(()));
+    assert_eq!(
+        colliding
+            .verify_bindings(&bindings)
+            .expect_err("approval and the worker must refuse the admitted binding")
+            .to_string(),
+        "Remove the conflicting personal service before granting access to the official service."
+    );
+}
+
+mod recovery;
 
 fn join(entries: Value, metadata: Value) -> Result<RequestableCatalog, ServiceConnectionError> {
     join_catalog(

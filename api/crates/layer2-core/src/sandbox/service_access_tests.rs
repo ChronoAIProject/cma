@@ -8,6 +8,40 @@ use super::store::{
 };
 use super::*;
 
+#[test]
+fn recovered_catalog_connection_grants_the_canonical_service() {
+    use super::agent_access_catalog::{RequestableCatalog, RequestableService};
+
+    let mut sandbox = paused();
+    let scope = [ServiceId::new("formalization")];
+    let catalog = RequestableCatalog::new(vec![RequestableService {
+        catalog_id: "fixture-catalog".into(),
+        slug: scope[0].to_string(),
+        name: "Formalization".into(),
+        approval_fingerprint: "a".repeat(64),
+    }])
+    .unwrap()
+    .with_owner_connections(
+        Default::default(),
+        [(
+            "fixture-catalog".to_owned(),
+            ServiceId::new("fixture-official"),
+        )]
+        .into(),
+    );
+    let bindings = catalog.bind_missing(&scope, &[]).unwrap();
+    catalog.verify_bindings(&bindings).unwrap();
+    assert_eq!(
+        catalog.connection_checks(&bindings, &scope),
+        Some(vec![ServiceId::new("fixture-official")])
+    );
+    let grant = sandbox
+        .grant_service_access(&sandbox.owner.clone(), &scope, NOW.into())
+        .unwrap()
+        .unwrap();
+    assert_eq!(grant.services, scope);
+}
+
 fn paused() -> Sandbox {
     let mut value = sandbox();
     value.status = SandboxStatus::Paused;
