@@ -160,12 +160,7 @@ for (const viewport of ['layout', 'visual'] as const) {
       await expect.poll(() => fixture.streams.size).toBe(1);
       await page.evaluate(() => document.fonts.ready.then(() => undefined));
       await field.focus();
-      const width = await field.evaluate((editor) => {
-        // Keep the width fixed while the surrounding input stack reflows.
-        const width = editor.getBoundingClientRect().width;
-        editor.style.inlineSize = `${width}px`;
-        return width;
-      });
+      const { width } = await bounds(field);
       const setHeight = async (height: number) => {
         if (viewport === 'layout') {
           await page.setViewportSize({ width: 390, height });
@@ -190,6 +185,7 @@ for (const viewport of ['layout', 'visual'] as const) {
             requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
           ),
       );
+      await expect.soft(field).toHaveCSS('--composer-draft-height', '114px');
       for (const [viewportHeight, editorHeight] of [
         [844, '114px'],
         [440, '44px'],
