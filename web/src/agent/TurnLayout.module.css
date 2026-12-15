@@ -160,20 +160,23 @@
 
   .composer.composer .composerDraft {
     /* The compact field can show both wrapped placeholder lines at Larger text. */
-    block-size: calc(2lh + var(--space-1) / 2);
-    padding-block: calc(var(--space-1) / 2) 0;
+    block-size: calc(2lh + var(--space-2));
+    padding-block: var(--space-1);
     line-height: 1.2;
   }
 
-  .viewport:has(> .activity) + div .composer .composerDraft {
-    block-size: calc(3lh + var(--space-1) / 2);
-    padding-inline: var(--space-1);
+  .viewport:has(> .activity) + .inputStack .composer {
+    margin-inline: calc(var(--space-2) - var(--agent-reading-gutter));
+
+    .composerDraft {
+      block-size: calc(3lh + var(--space-2));
+      padding-inline: var(--space-1);
+    }
   }
 
   .viewport[data-response-bound]:has(> .history [data-outcome='running']):has(> .activity)
     + .inputStack
     .composer {
-    margin-inline: calc(var(--space-2) - var(--agent-reading-gutter));
     padding-block: var(--space-1) env(safe-area-inset-bottom);
 
     .composerDraft {
