@@ -15,13 +15,19 @@ const call = (extra: Partial<ToolCall> = {}): ToolCall => ({
 });
 
 it.each(['execute', 'read', 'search', 'edit', 'other'])(
-  'marks same-instant %s timing unavailable',
+  'retains same-instant %s timing at fractional precision',
   (kind) => {
-    expect(summarizeTools([call({ kind, finishedAt: start })]).duration).toBe(
-      'Duration unavailable',
-    );
+    expect(summarizeTools([call({ kind, finishedAt: start })]).duration).toBe('<0.1s');
   },
 );
+
+it('adds a same-second command to a group with a recorded interval', () => {
+  const at = '2026-11-05T14:33:00Z';
+  const fast = call({ startedAt: at, finishedAt: at });
+  const timed = call({ id: 'timed', startedAt: at, finishedAt: '2026-11-05T14:33:02Z' });
+  expect(summarizeTools([fast]).duration).toBe('<1s');
+  expect(summarizeTools([fast, timed]).duration).toBe('2s');
+});
 
 it.each([
   { startedAt: undefined },
@@ -29,10 +35,10 @@ it.each([
   { startedAt: 'invalid' },
   { finishedAt: 'invalid' },
   { startedAt: finish, finishedAt: start },
-])('does not add a missing or invalid interval as zero: %j', (extra) => {
-  expect(summarizeTools([call(), call({ id: 'second', ...extra })]).duration).toBe(
-    'Duration unavailable',
-  );
+])('keeps recorded time alongside an unusable interval: %j', (extra) => {
+  const unknown = call({ id: 'second', ...extra });
+  expect(summarizeTools([call(), unknown]).duration).toBe('0.6s');
+  expect(summarizeTools([unknown]).duration).toBeUndefined();
 });
 
 it('keeps the sum of parallel tool intervals, including mixed tool kinds', () => {
@@ -62,7 +68,7 @@ it.each(['running', 'in_progress', 'future-status'])(
 );
 
 it.each(['cma-browser navigate https://example.test', 'xdotool click 1'])(
-  'keeps screen interval semantics and validates every step: %s',
+  'spans the recorded screen steps: %s',
   (title) => {
     const first = call({ title });
     const last = call({
@@ -72,14 +78,14 @@ it.each(['cma-browser navigate https://example.test', 'xdotool click 1'])(
       finishedAt: '2026-11-05T14:33:03.000Z',
     });
     expect(summarizeTools([first, last]).duration).toBe('3s');
-    for (const extra of [
-      { startedAt: undefined },
-      { finishedAt: undefined },
-      { finishedAt: start },
-    ])
-      expect(summarizeTools([first, call({ title, id: 'middle', ...extra }), last]).duration).toBe(
-        'Duration unavailable',
-      );
+    const unrecorded = call({ title, id: 'unrecorded', startedAt: undefined });
+    const instant = call({ title, id: 'instant', finishedAt: start });
+    expect(summarizeTools([unrecorded, first, last]).duration).toBe('3s');
+    expect(summarizeTools([first, unrecorded, last]).duration).toBe('3s');
+    expect(summarizeTools([first, last, unrecorded]).duration).toBe('3s');
+    expect(summarizeTools([first, last, instant]).duration).toBe('3s');
+    expect(summarizeTools([unrecorded]).duration).toBeUndefined();
+    expect(summarizeTools([instant]).duration).toBe('<0.1s');
     expect(summarizeTools([first, { ...last, status: 'running' }]).duration).toBeUndefined();
   },
 );

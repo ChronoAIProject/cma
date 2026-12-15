@@ -63,17 +63,23 @@ it.each([
   ['2026-11-05T14:33:00Z', undefined],
   ['invalid', '2026-11-05T14:33:00Z'],
   ['2026-11-05T14:33:00Z', 'invalid'],
-  ['2026-11-05T14:33:00Z', '2026-11-05T14:33:00Z'],
   ['2026-11-05T14:33:01Z', '2026-11-05T14:33:00Z'],
 ])('does not infer tool time from unusable endpoints %s -> %s', (start, end) => {
   expect(toolDuration(start, end)).toBeUndefined();
 });
 
+it('accepts equal whole-second timestamps and renders the recorded precision', () => {
+  const at = '2026-11-05T14:33:00Z';
+  expect(toolDuration(at, at)).toBe(0);
+  expect(durationLabel(0, true)).toBe('<1s');
+});
+
 it.each([
+  [0, '<0.1s'],
   [20, '<0.1s'],
   [99, '<0.1s'],
   [100, '0.1s'],
   [550, '0.6s'],
-])('preserves positive recorded time without rounding %i ms to zero', (value, label) => {
+])('preserves recorded time without rounding %i ms to zero', (value, label) => {
   expect(durationLabel(value)).toBe(label);
 });

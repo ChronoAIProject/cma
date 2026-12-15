@@ -47,7 +47,7 @@ const live = (type: string, timestamp?: string): AgentLiveEvent => ({
 });
 
 it.each([
-  [start, 'Duration unavailable'],
+  [start, '<0.1s'],
   [end, '0.6s'],
 ])('keeps %s timing through pagination, duplicates, live takeover and reload', (finish, label) => {
   const history = events(finish);
@@ -91,7 +91,7 @@ it('does not replace absent event timestamps with browser receipt time or comman
       startedAt: undefined,
       finishedAt: undefined,
     });
-    expect(summarizeTools(state.toolCalls).duration).toBe('Duration unavailable');
+    expect(summarizeTools(state.toolCalls).duration).toBeUndefined();
   } finally {
     vi.useRealTimers();
   }

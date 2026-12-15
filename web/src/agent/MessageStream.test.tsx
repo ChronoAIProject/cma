@@ -56,7 +56,7 @@ it('restores the reader position for a revisited Agent instead of jumping to its
 
 it('renders messages and Agent activity in their original stream order', () => {
   render(<MessageStream conversation={conversation()} onApproval={vi.fn()} />);
-  for (const toggle of screen.getAllByRole('button', { name: 'Read package Duration unavailable' }))
+  for (const toggle of screen.getAllByRole('button', { name: 'Read package' }))
     fireEvent.click(toggle);
   expect(screen.queryByRole('button', { name: 'View activity' })).not.toBeInTheDocument();
   const ordered = ['Find the issue', 'Write package', 'The issue is fixed', 'Read package'].map(
