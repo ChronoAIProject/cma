@@ -356,21 +356,22 @@ pub(super) fn turn_outcome_with_policy(
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or(""),
             bounded_error_json,
+            frame.get("result").is_none(),
         );
     }
     let Some(result) = frame.get("result") else {
         return unknown();
     };
     if let Some(failure) = result.pointer("/_meta/jetbrains/air/sessionFailure") {
-        if !failure.is_null()
-            && failure.get("severity").and_then(serde_json::Value::as_str) != Some("warning")
-        {
+        let severity = failure.get("severity").and_then(serde_json::Value::as_str);
+        if !failure.is_null() && severity != Some("warning") {
             return normalize(
                 failure
                     .get("title")
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or(""),
                 bounded_error_json,
+                severity == Some("error"),
             );
         }
     }
@@ -397,7 +398,7 @@ mod tests {
             }}}}
         }});
         assert!(matches!(turn_outcome(frame), Outcome::Failed {message, ..}
-            if message.starts_with("The Agent run failed.")));
+            if message.starts_with("The provider reported an error")));
     }
 
     #[test]

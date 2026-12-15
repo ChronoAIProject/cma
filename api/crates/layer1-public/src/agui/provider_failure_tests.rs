@@ -6,13 +6,18 @@ use layer2_core::sandbox::{
 #[tokio::test]
 async fn provider_failure_follow_queue_preserves_cursor_and_retained_output() {
     for authorized in [false, true] {
-        for available in [false, true] {
+        for (class, code) in [
+            ("agent_log_capacity_exceeded", "agent_log_capacity_exceeded"),
+            ("PRIVATE_CLASS_SENTINEL", "agent_turn_failed"),
+            ("provider_turn_failed", "provider_turn_failed"),
+        ] {
+            let available = class == "agent_log_capacity_exceeded";
             let (mut open, agent) = following().await;
             let failure = if available {
                 TypedFailure { class: "agent_log_capacity_exceeded".into(), detail: "This Agent cannot continue because its conversation history is full. Some partial output could not be saved in the conversation history. It is retained privately; contact support to recover it through an operator export.".into() }
             } else {
                 TypedFailure {
-                    class: "PRIVATE_CLASS_SENTINEL".into(),
+                    class: class.into(),
                     detail: "unexpected status 503: PRIVATE_BODY_SENTINEL".into(),
                 }
             };
@@ -46,6 +51,7 @@ async fn provider_failure_follow_queue_preserves_cursor_and_retained_output() {
                 .filter(|e| e.kind == "RUN_ERROR")
                 .collect::<Vec<_>>();
             assert_eq!(errors.len(), 1);
+            assert_eq!(errors[0].body["code"], code);
             assert_eq!(errors[0].seq, Some(6));
             assert_eq!(errors[0].timestamp.as_deref(), Some("2026-11-19T00:00:00Z"));
             assert_eq!(errors[0].run_id, "3");

@@ -29,6 +29,7 @@ const bodies: readonly [string, unknown][] = [
 ];
 const categories = [
   'provider_failure',
+  'provider_turn_failed',
   `unknown-${sentinel}`,
   undefined,
   { class: 'upstream_unavailable', status: 503 },
@@ -258,6 +259,7 @@ it.each([
   ['upstream_unavailable', 'temporarily unavailable (503)', 503],
   ['upstream_timeout', 'timed out (524)', 524],
   ['insufficient_credits', 'insufficient credits (402)', 402],
+  ['provider_turn_failed', 'The underlying cause is unknown.', undefined],
   ['permission_denied', 'permission was denied', undefined],
   ['agent_log_capacity_exceeded', 'retained partial output', undefined],
 ] as const)(
