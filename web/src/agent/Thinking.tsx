@@ -1,8 +1,10 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
+import { usePresenceExiting } from '../ui/Presence';
 import { useEffect, useId, useRef, useState } from 'react';
 import { elapsedTime, toolDuration } from './workspaceTime';
 import { THINKING_NO_PROGRESS_THRESHOLD_MS, type recordedTurnActivity } from './ThinkingProgress';
 import { relativeMessageTime } from './relativeTime';
+import { StopHintTarget } from './ResponseStop';
 import type { TurnStatus } from './turnPresentation';
 import { stopStatusText, type StopDisplay } from './transport/stopPresentation';
 import './Thinking.css';
@@ -64,6 +66,7 @@ export function Thinking({
   stopPresentation,
 }: ThinkingProps) {
   const [open, setOpen] = useState(false);
+  const exiting = usePresenceExiting();
   const bodyRef = useRef<HTMLDivElement>(null);
   const bodyId = useId();
   const stalled = status === 'activity' && observationAge >= THINKING_NO_PROGRESS_THRESHOLD_MS;
@@ -107,6 +110,14 @@ export function Thinking({
         <span className={timeline.phase}>
           <AsyncStatus as="span" live="polite">
             {stopStatusText(stopPresentation, status === 'stopping') ?? label}
+            {toolPhase &&
+            activities.length > 0 &&
+            status === 'activity' &&
+            !stalled &&
+            !exiting &&
+            !stopPresentation ? (
+              <StopHintTarget />
+            ) : null}
           </AsyncStatus>
           {stalled ? (
             <span aria-live="off"> for {Math.floor(observationAge / 60_000)}m</span>
