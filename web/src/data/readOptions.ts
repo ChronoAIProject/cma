@@ -1,7 +1,7 @@
 import type { QueryState } from '@tanstack/react-query';
 import { ApiError, raceWithAbortSignal } from '@cma/client';
 import { classifyReadFailure, ReadRevisionBehind } from './readFailure';
-import { scheduledReadKey } from './readIdentity';
+import { scheduledReadKey, type ReadIdentity } from './readIdentity';
 import {
   hierarchyFailureDelay,
   readDelayUntil,
@@ -49,6 +49,28 @@ function describeError<T>(
         : undefined,
     retained: (transient || superseded) && previous && !expired(previous) ? previous : undefined,
   };
+}
+
+export function updateReadResult<T>(
+  runtime: ReadRuntime,
+  identity: ReadIdentity,
+  update: (current: ReadResult<T>) => ReadResult<T>,
+) {
+  if (!readAuthority(runtime, identity).canRead()) return;
+  const query = runtime.queryClient.getQueryCache().find<Sample<T>, Error>({
+    queryKey: scheduledReadKey(identity),
+  });
+  if (!query) return;
+  const state = query.state;
+  if (!state.data || (state.error && !describeError(state)?.retained)) return;
+  const sample = state.data;
+  if (expired(sample.result)) return;
+  const result = update(sample.result);
+  if (result === sample.result) return;
+
+  // Cancel the pre-mutation read and keep the observation's freshness and retry deadline.
+  void query.cancel({ revert: true });
+  query.setState({ data: { ...sample, result }, dataUpdateCount: query.state.dataUpdateCount + 1 });
 }
 
 export function readOptions<T>(

@@ -2,11 +2,91 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { prepareHistoryDocument } from './historyDocument';
 import { saveHistoryHandoff } from '../state/historyHandoff';
 import { clearPersistedOnSignOut } from '../state/persisted';
+import { discardTaskPrefill, taskPrefillSignInTarget } from './taskPrefill';
 
 afterEach(() => {
+  discardTaskPrefill();
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   sessionStorage.clear();
+});
+
+it('scrubs a prefill before mounting while preserving the indexed history entry', () => {
+  vi.stubEnv('VITE_TASK_HOME_PREFILL_ENABLED', 'true');
+  vi.stubGlobal('navigation', { currentEntry: { index: 2 } });
+  const state = { retained: true };
+  history.replaceState(state, '', '/agent-manager?prefill=Read%20this');
+  const length = history.length;
+  const write = vi.spyOn(Storage.prototype, 'setItem');
+
+  expect(prepareHistoryDocument()).toBe(true);
+  expect(location.href).toBe(location.origin + '/agent-manager');
+  expect(history.state).toEqual(state);
+  expect(history.length).toBe(length);
+  expect(taskPrefillSignInTarget()).toBe('/agent-manager?prefill=Read%20this');
+  expect(write).not.toHaveBeenCalled();
+
+  window.dispatchEvent(new PopStateEvent('popstate'));
+  expect(taskPrefillSignInTarget()).toBeUndefined();
+});
+
+it('keeps prefill off by default', () => {
+  vi.stubEnv('VITE_TASK_HOME_PREFILL_ENABLED', '');
+  vi.stubGlobal('navigation', { currentEntry: { index: 2 } });
+  history.replaceState({}, '', '/agent-manager?prefill=Read%20this');
+  expect(prepareHistoryDocument()).toBe(true);
+  expect(location.search).toBe('?prefill=Read%20this');
+  expect(taskPrefillSignInTarget()).toBeUndefined();
+});
+
+it.each([
+  ['/agent-manager?prefill=one&prefill=two', ''],
+  ['/agent-manager?%70refill=alias', ''],
+  ['/agent-manager?prefill=bad%FF&other=kept', '?other=kept'],
+])('scrubs rejected prefill on Home only from %s', (target, retained) => {
+  vi.stubEnv('VITE_TASK_HOME_PREFILL_ENABLED', 'true');
+  vi.stubGlobal('navigation', { currentEntry: { index: 2 } });
+  history.replaceState({}, '', target);
+  expect(prepareHistoryDocument()).toBe(true);
+  expect(location.search).toBe(retained);
+  expect(taskPrefillSignInTarget()).toBeUndefined();
+});
+
+it('passes prefill through a verified legacy handoff without saving it in the snapshot', () => {
+  vi.stubEnv('VITE_TASK_HOME_PREFILL_ENABLED', 'true');
+  vi.stubGlobal('navigation', undefined);
+  history.replaceState({ retained: true }, '', '/agent-manager?prefill=Read+this');
+  const write = vi.spyOn(Storage.prototype, 'setItem');
+  const replace = vi.fn<(url: string) => void>();
+  expect(prepareHistoryDocument(replace)).toBe(false);
+  expect(location.search).toBe('');
+  expect(taskPrefillSignInTarget()).toBeUndefined();
+  expect(write).toHaveBeenCalledOnce();
+  expect(write.mock.calls[0]?.[1]).toContain(location.origin + '/agent-manager');
+  expect(write.mock.calls[0]?.[1]).not.toContain('prefill');
+  const replacement = replace.mock.calls[0]?.[0];
+  expect(replacement).toContain('?prefill=Read%20this&cmaHistoryDocument=');
+  history.replaceState(null, '', replacement);
+
+  expect(prepareHistoryDocument(replace)).toBe(true);
+  expect(location.search).toBe('');
+  expect(history.state).toMatchObject({
+    retained: true,
+    cmaNavigation: { documentBoundary: true },
+  });
+  expect(taskPrefillSignInTarget()).toBe('/agent-manager?prefill=Read%20this');
+  expect(sessionStorage.length).toBe(0);
+});
+
+it('discards prefill carried by an unknown handoff', () => {
+  vi.stubEnv('VITE_TASK_HOME_PREFILL_ENABLED', 'true');
+  vi.stubGlobal('navigation', { currentEntry: { index: 2 } });
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  history.replaceState({}, '', '/agent-manager?prefill=discard&cmaHistoryDocument=unknown');
+  expect(prepareHistoryDocument()).toBe(true);
+  expect(location.search).toBe('');
+  expect(taskPrefillSignInTarget()).toBeUndefined();
 });
 
 it('hands off the exact URL and existing state before mounting in a browser without an index', () => {

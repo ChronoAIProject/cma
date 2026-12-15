@@ -145,12 +145,16 @@ impl KeyIssuer {
         let mut resolved = Vec::new();
         if !others.is_empty() {
             let rows = self.service_rows(USER_SERVICES_PATH, owner_token).await?;
-            for row in Self::resolve_service_rows(&rows, &others)? {
+            for selection in self
+                .resolve_service_rows(owner_token, &rows, &others)
+                .await?
+            {
+                let row = selection.row;
                 resolved.push(ResolvedMintService {
                     id: row.id.clone(),
-                    slug: row
-                        .slug
-                        .clone()
+                    slug: selection
+                        .route_slug
+                        .map(ToOwned::to_owned)
                         .ok_or(KeyIssuerError::UnexpectedAuthority)?,
                     catalog_id: row.catalog_service_id.clone(),
                 });

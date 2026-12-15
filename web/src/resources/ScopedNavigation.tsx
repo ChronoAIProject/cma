@@ -42,6 +42,7 @@ export function ScopedNavigation({
             <p>Organization choices are unavailable. Personal navigation remains available.</p>
           ) : null}
           <Button
+            variant="outline"
             size="sm"
             onClick={() => {
               setAccessReviewed(true);

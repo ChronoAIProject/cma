@@ -101,6 +101,8 @@ export function Landing({
                 <>
                   <p role="alert">Account options could not be checked. {throttle.message}</p>
                   <Button
+                    variant="outline"
+                    size="sm"
                     ref={recheckButton}
                     aria-disabled={recheckDisabled || undefined}
                     onClick={() => {
@@ -122,7 +124,13 @@ export function Landing({
               )}
               {signup !== 'unavailable' && signup.registerAvailable ? (
                 <>
-                  <Button ref={registerButton} onClick={onRegister} disabled={busy}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    ref={registerButton}
+                    onClick={onRegister}
+                    disabled={busy}
+                  >
                     {publicCopy.createAccount}
                   </Button>
                   {preview.signup_hint === undefined ? null : <p>{preview.signup_hint}</p>}

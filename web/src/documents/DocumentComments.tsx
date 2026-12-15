@@ -197,15 +197,17 @@ export function DocumentComments({
           </article>
         ))}
         {next ? (
-          <Button size="sm" onClick={() => setCursor(next)}>
-            More comments
-          </Button>
+          <div className="document-comments__more">
+            <Button variant="outline" size="sm" onClick={() => setCursor(next)}>
+              More comments
+            </Button>
+          </div>
         ) : null}
         {readError ? (
           <Alert
             tone="error"
             actions={
-              <Button size="sm" onClick={() => setReload((value) => value + 1)}>
+              <Button variant="outline" size="sm" onClick={() => setReload((value) => value + 1)}>
                 Retry loading
               </Button>
             }

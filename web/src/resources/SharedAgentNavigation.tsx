@@ -16,7 +16,7 @@ import { Tree } from '../ui/Tree';
 import { useTreeFocus } from '../shell/useTreeFocus';
 import { taskStateMeta, taskStatus, taskWords } from '../shell/taskStatus';
 import { taskTitle } from '../shell/taskTitle';
-import { IconAgentPresetOutline16 } from '../ui/icons';
+import { IconAgentPresetOutline16, IconRefreshOutline16 } from '../ui/icons';
 import { channelLabel } from './channelLabels';
 
 /** Narrow grants are listed as Agents, without fetching unauthorized parents. */
@@ -60,12 +60,21 @@ export function SharedAgentNavigation({
       (current.refreshing || current.state.refreshError === undefined));
   return (
     <div className="scoped-navigation__tree resource-tree" {...focus}>
-      <ResourceLink route={{ kind: 'inventory', shared, organization }} onNavigate={onNavigate}>
-        All authorized Agents
-      </ResourceLink>
-      <Button ref={refreshButton} size="sm" onClick={refresh}>
-        Refresh Agents
-      </Button>
+      <div className="scoped-navigation__header">
+        <ResourceLink route={{ kind: 'inventory', shared, organization }} onNavigate={onNavigate}>
+          All authorized Agents
+        </ResourceLink>
+        <Button
+          ref={refreshButton}
+          variant="outline"
+          size="sm"
+          icon={<IconRefreshOutline16 />}
+          aria-label="Refresh Agents"
+          onClick={refresh}
+        >
+          Refresh
+        </Button>
+      </div>
       {current.state.status === 'loading' ? (
         <AsyncStatus as="p" live="polite">
           Loading Agents
@@ -144,14 +153,18 @@ export function SharedAgentNavigation({
           )}
           <div className="scoped-navigation__pages">
             <Button
+              variant="outline"
               size="sm"
+              aria-label="Previous Agents"
               disabled={current.state.stale || cursors.length === 1}
               onClick={() => setCursors((values) => values.slice(0, -1))}
             >
-              Previous Agents
+              Previous
             </Button>
             <Button
+              variant="outline"
               size="sm"
+              aria-label="Next Agents"
               disabled={current.state.stale || current.state.value.next === undefined}
               onClick={() => {
                 if (current.state.status === 'ready') {
@@ -160,7 +173,7 @@ export function SharedAgentNavigation({
                 }
               }}
             >
-              Next Agents
+              Next
             </Button>
           </div>
         </>

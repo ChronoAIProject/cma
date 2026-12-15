@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
-import { connectionClient, type StartedConnection } from './client';
+import { ConnectionFailure, connectionClient, type StartedConnection } from './client';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -46,3 +46,23 @@ it.each(['{}', 'not-json'])(
     expect(fetch).toHaveBeenCalledOnce();
   },
 );
+
+it('reports connection_target_not_found without the retired session term', async () => {
+  const fetch = vi.fn().mockResolvedValue(
+    new Response(JSON.stringify({ code: 'connection_target_not_found' }), {
+      status: 404,
+      headers: { 'Content-Type': 'application/problem+json' },
+    }),
+  );
+  vi.stubGlobal('fetch', fetch);
+  const error = await connectionClient
+    .check({ type: 'sandbox', id: 'sbx_gone' })
+    .catch((value: unknown) => value);
+  expect(error).toBeInstanceOf(ConnectionFailure);
+  expect(error).toMatchObject({
+    status: 404,
+    code: 'connection_target_not_found',
+    message: 'This Sandbox is no longer available.',
+  });
+  expect((error as Error).message).not.toMatch(/session/i);
+});

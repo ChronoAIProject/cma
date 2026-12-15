@@ -104,7 +104,7 @@ export function WarmPools({ client }: { readonly client: OperatorClient }) {
             runtime.
           </p>
         </div>
-        <ActionButton action={refresh} icon={<IconRefreshOutline16 />}>
+        <ActionButton variant="outline" size="sm" action={refresh} icon={<IconRefreshOutline16 />}>
           Refresh pools
         </ActionButton>
         {initialLoading && (

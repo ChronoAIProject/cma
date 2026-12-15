@@ -149,3 +149,59 @@ test('LOCAL explicit recovery preserves failed pages and install keys across ret
   expect(boundary.installs).toHaveLength(2);
   boundary.assertReadBoundary();
 });
+
+test('LOCAL explicit Ornn authorization returns to the same Agent with a fresh catalog', async ({
+  page,
+  baseURL,
+}) => {
+  const fixture = new SkillCatalogFixture();
+  const agent = '/agents/agt_contract';
+  const hosted = 'https://ornn.example.test/consent';
+  let starts = 0;
+  let signedIn = false;
+  fixture.catalog = (route) =>
+    signedIn
+      ? route.fulfill({ json: { items: [skill] } })
+      : problem(route, 403, 'skill_catalog_authorization_required');
+  await fixture.route(page, baseURL!);
+  await page.route('**/auth/service-authorization/start', (route) => {
+    starts++;
+    expect(route.request().method()).toBe('POST');
+    expect(route.request().postDataJSON()).toEqual({
+      target: { type: 'agent', id: 'agt_contract' },
+      return_to: agent,
+      purpose: 'skill_catalog',
+    });
+    return route.fulfill({ json: { owner: 'local-owner', hosted_url: hosted } });
+  });
+  await page.route(hosted, (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: `<a href="${baseURL}/auth/login?return_to=%2Fagents%2Fagt_contract">Sign in again</a>`,
+    }),
+  );
+  await page.route('**/auth/login?**', (route) => {
+    expect(new URL(route.request().url()).searchParams.get('return_to')).toBe(agent);
+    signedIn = true;
+    return route.fulfill({ status: 303, headers: { location: agent } });
+  });
+
+  await page.goto(agent);
+  const details = await openSkills(page);
+  await expect(details.getByText('Saved skill', { exact: true })).toBeVisible();
+  const authorize = details.getByRole('button', { name: 'Authorize Ornn access', exact: true });
+  await expect(authorize).toBeEnabled();
+  await expect(details.getByText('No matching Ornn skills.')).toHaveCount(0);
+  expect(starts).toBe(0);
+
+  await authorize.click();
+  await expect(page).toHaveURL(hosted);
+  await page.getByRole('link', { name: 'Sign in again', exact: true }).click();
+  await expect(page).toHaveURL(baseURL + agent);
+  await openSkills(page);
+  await expect(details.getByRole('button', { name: 'Install Review', exact: true })).toBeEnabled();
+  await expect(details.getByText('Saved skill', { exact: true })).toBeVisible();
+  expect(starts).toBe(1);
+  expect(fixture.installs).toEqual([]);
+  fixture.assertReadBoundary();
+});

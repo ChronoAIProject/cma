@@ -8,7 +8,7 @@ from pathlib import Path
 BUNDLE = Path(".github/scripts/image-secret-scanner")
 # Exact candidate source binding, including detector policy and cache tests.
 # Adoption of changed bytes requires independent review before merge.
-MANIFEST_SHA256 = "4ad252394ac8d144da7b316f138c71f90ebf9578bce9f3d118b77bee7b8da11c"
+MANIFEST_SHA256 = "1c0e7fd8b3cc61e69ea8c0e192c94748471475bed944fc711328b6d40caf996a"
 CLASSIFICATION_DIR = Path(".github/image-secret-classifications")
 # Archive SHA256 -> (packet SHA256, SA-01 review SHA256). Add an entry only
 # from an exact SA-01 verdict; a packet's self-declared reviewer is not approval.
@@ -24,12 +24,12 @@ OMARCHY_PACKAGE_EVIDENCE = Path(".github/scripts/image-omarchy-package-evidence.
 # Independently reviewed evidence and verdict digests. Evidence gathered from
 # the candidate image cannot supply either pin.
 APPROVED_PACKAGE_EVIDENCE = (
-    "7efb48d967851fe4d0525798efef724287313edfa3e9aa5e7f8acfc956bbd930",
-    "8c06704fa355a083dfd125d02d807db3349e0479dd03dc4c6671fe7066b920a2",
+    "3e080c6d940ec561f23c8cfaac0d0df7022b784c5256d3b501ba463c2ddbd0ca",
+    "a163a187a0a93bafd06ff860efaf913293ab7c02803168aae664a88d536b474a",
 )
 APPROVED_OMARCHY_PACKAGE_EVIDENCE = (
-    "85c35f6b7c33869460b69a59e2e26c5ddd20fc57d5a1551a207bb3987837861e",
-    "8c06704fa355a083dfd125d02d807db3349e0479dd03dc4c6671fe7066b920a2",
+    "df802673705f5e4abae296fec50ed2f9b7e534a0dd4167f7a2fa64ef2ed9f8dd",
+    "a163a187a0a93bafd06ff860efaf913293ab7c02803168aae664a88d536b474a",
 )
 # Runtime scope requires a new exact-manifest review before activation.
 CONTENT_FILES = frozenset({"image_content_policy.py", "image_content_identity.py", "image-content-policy.json",

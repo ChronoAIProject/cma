@@ -4,7 +4,9 @@ import { useEffect, useRef, useState } from 'react';
 import type { ShareReceipt, ResourceShare } from '@cma/client';
 import type { ResourceViewsClient } from './client';
 import type { CommandKeys } from '../api/client';
+import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
+import { IconRefreshOutline16 } from '../ui/icons';
 import { Picker } from '../ui/Picker';
 import { useResourceOrganizations, useResourceShares } from '../data/resourceAccess';
 import {
@@ -136,18 +138,23 @@ export function ShareScopeEditor({
   const existing = shares?.some((share) => share.target_org_id === organization);
   return (
     <div className="resource-sharing">
-      <h3>Whole Sandbox · {target.name}</h3>
+      <div className="resource-sharing__header">
+        <h3>Whole Sandbox · {target.name}</h3>
+        <Button
+          variant="outline"
+          size="sm"
+          icon={<IconRefreshOutline16 />}
+          aria-label="Refresh sharing"
+          disabled={changing}
+          onClick={() => {
+            sharing.reload();
+            organizations.reload();
+          }}
+        >
+          Refresh
+        </Button>
+      </div>
       <p>This scope includes every current and future Workspace and Agent in the Sandbox.</p>
-      <Button
-        size="sm"
-        disabled={changing}
-        onClick={() => {
-          sharing.reload();
-          organizations.reload();
-        }}
-      >
-        Refresh sharing
-      </Button>
       {failure === undefined ? null : <p role="alert">{failure}</p>}
       {notice === undefined ? null : (
         <AsyncStatus as="p" live="polite">
@@ -188,12 +195,22 @@ export function ShareScopeEditor({
                   onEffective={recovery.complete}
                 />
               ) : (
-                <>
-                  <p>The result is unconfirmed. Retry the saved request to recover its outcome.</p>
-                  <Button disabled={changing} onClick={() => void recovery.send(change)}>
-                    Retry saved share change
-                  </Button>
-                </>
+                <Alert
+                  tone="warning"
+                  live={false}
+                  actions={
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={changing}
+                      onClick={() => void recovery.send(change)}
+                    >
+                      Retry saved share change
+                    </Button>
+                  }
+                >
+                  The result is unconfirmed. Retry the saved request to recover its outcome.
+                </Alert>
               )}
             </div>
           ))

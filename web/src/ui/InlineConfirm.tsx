@@ -35,6 +35,7 @@ export function InlineConfirm({
         {question}
       </span>
       <Button
+        variant="outline"
         size="sm"
         aria-describedby={questionId}
         disabled={cancelDisabled}

@@ -28,6 +28,7 @@ export function DeletionReference({ request }: { readonly request: DeletionReque
   return (
     <div className="deletion-reference">
       <Button
+        variant="outline"
         size="sm"
         icon={<IconCopyOutline16 />}
         onClick={() => {
@@ -75,7 +76,7 @@ export function DeletionStatusActions({
 }) {
   return (
     <>
-      <Button disabled={sending} onClick={onClose}>
+      <Button variant="outline" disabled={sending} onClick={onClose}>
         {complete ? 'Done' : 'Close'}
       </Button>
       {!request.accepted && !complete ? (
@@ -90,9 +91,15 @@ export function DeletionStatusActions({
         </Button>
       ) : null}
       {request.stop?.phase === 'blocked' && !request.accepted && !complete ? (
-        <Button onClick={onAbandon}>End this request</Button>
+        <Button variant="danger" onClick={onAbandon}>
+          End this request
+        </Button>
       ) : null}
-      {canRefresh && !complete ? <Button onClick={onRefresh}>Refresh status</Button> : null}
+      {canRefresh && !complete ? (
+        <Button variant="outline" onClick={onRefresh}>
+          Refresh status
+        </Button>
+      ) : null}
     </>
   );
 }

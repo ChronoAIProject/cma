@@ -39,6 +39,7 @@ pub(super) struct ToolServices {
     pub public_origin: String,
     pub task_experience: Arc<layer2_core::sandbox::task_experience::TaskExperiencePolicy>,
     pub github_connection_approval: bool,
+    pub requestable_service_catalog: bool,
     pub runtime_adapter: Arc<dyn SandboxAdapter>,
     pub computer_recovery_enabled: bool,
     pub recovery_desktop_admitted: bool,
@@ -115,6 +116,8 @@ pub(super) fn compose(
     } else {
         service
     };
+    let service =
+        service.with_requestable_catalog(broker.clone(), tools.requestable_service_catalog);
     let worker = AgentAccessWorker::new(
         stores.sandbox_model.clone(),
         auth,

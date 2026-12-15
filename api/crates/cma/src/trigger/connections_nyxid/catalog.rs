@@ -3,9 +3,11 @@ use std::collections::BTreeMap;
 use layer2_core::trigger_domain::{ServiceConnectionMetadata, ServiceConnectionMode};
 
 use super::{
-    decode, malformed, selected_service, Deserialize, NyxidServiceConnectionBroker,
+    decode, malformed, selected_service, Deserialize, NyxidServiceConnectionBroker, SecretValue,
     ServiceConnectionError, ServiceId, SubjectId,
 };
+
+pub(super) mod requestable;
 
 const CATALOG_PATH: &str = "/api/v1/services";
 const MAX_CATALOG_ROWS: usize = 1_000;
@@ -25,7 +27,51 @@ struct CatalogService {
     is_active: Option<bool>,
 }
 
+#[derive(Deserialize)]
+struct RouteCatalog {
+    services: Vec<RouteIdentity>,
+}
+
+#[derive(Deserialize)]
+struct RouteIdentity {
+    id: Option<String>,
+    slug: String,
+    is_active: Option<bool>,
+}
+
 impl NyxidServiceConnectionBroker {
+    pub(super) async fn catalog_route_ids(
+        &self,
+        credential: &SecretValue,
+        deadline: tokio::time::Instant,
+    ) -> Result<BTreeMap<String, String>, ServiceConnectionError> {
+        let response = self
+            .send(
+                self.http
+                    .get(self.endpoint(CATALOG_PATH))
+                    .bearer_auth(credential.expose()),
+                false,
+                Some(deadline),
+            )
+            .await?;
+        let catalog = decode::<RouteCatalog>(response).await?;
+        if catalog.services.len() > MAX_CATALOG_ROWS {
+            return Err(malformed());
+        }
+        let mut route_ids = BTreeMap::new();
+        for row in catalog.services {
+            if let Some(id) = row
+                .id
+                .filter(|id| !id.is_empty() && row.is_active == Some(true))
+            {
+                if route_ids.insert(row.slug, id).is_some() {
+                    return Err(malformed());
+                }
+            }
+        }
+        Ok(route_ids)
+    }
+
     pub(super) async fn catalog_metadata(
         &self,
         owner: &SubjectId,
