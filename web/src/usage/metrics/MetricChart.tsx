@@ -197,7 +197,7 @@ function ChartTable({
     Math.max(0, Math.ceil(points.length / 50) - 1),
   );
   return (
-    <>
+    <div className="usage-chart-table-body">
       <Picker
         label="Chart data series"
         value={lineId}
@@ -245,6 +245,7 @@ function ChartTable({
       </Table>
       <div className="usage-metric-actions">
         <Button
+          variant="outline"
           size="sm"
           disabled={page === 0}
           onClick={() => setPosition({ lineId, page: page - 1 })}
@@ -253,6 +254,7 @@ function ChartTable({
         </Button>
         <span>Chart data page {page + 1}</span>
         <Button
+          variant="outline"
           size="sm"
           disabled={(page + 1) * 50 >= points.length}
           onClick={() => setPosition({ lineId, page: page + 1 })}
@@ -260,6 +262,6 @@ function ChartTable({
           Next chart data
         </Button>
       </div>
-    </>
+    </div>
   );
 }

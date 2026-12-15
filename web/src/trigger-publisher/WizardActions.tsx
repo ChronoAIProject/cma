@@ -40,34 +40,37 @@ export function WizardActions({
     <>
       <footer className="trigger-actions">
         <Button
+          variant="outline"
           icon={<IconChevronLeftOutline14 />}
           disabled={locked || step === 0}
           onClick={onBack}
         >
           Back
         </Button>
-        <Button disabled={locked || unavailable || conflict} onClick={onSave}>
-          Save draft
-        </Button>
-        {step < 4 ? (
-          <Button
-            type="submit"
-            variant="primary"
-            icon={<IconChevronRightOutline14 />}
-            disabled={locked || unavailable}
-          >
-            Next
+        <div className="trigger-actions__end">
+          <Button variant="outline" disabled={locked || unavailable || conflict} onClick={onSave}>
+            Save draft
           </Button>
-        ) : (
-          <Button
-            type="submit"
-            variant="primary"
-            icon={<IconCheckOutline16 />}
-            disabled={locked || unavailable || !confirmed || conflict}
-          >
-            Publish revision {revision}
-          </Button>
-        )}
+          {step < 4 ? (
+            <Button
+              type="submit"
+              variant="primary"
+              icon={<IconChevronRightOutline14 />}
+              disabled={locked || unavailable}
+            >
+              Next
+            </Button>
+          ) : (
+            <Button
+              type="submit"
+              variant="primary"
+              icon={<IconCheckOutline16 />}
+              disabled={locked || unavailable || !confirmed || conflict}
+            >
+              Publish revision {revision}
+            </Button>
+          )}
+        </div>
       </footer>
       {document?.availability === 'published' ? (
         <div className="trigger-retire">
@@ -81,7 +84,7 @@ export function WizardActions({
               onConfirm={onRetire}
             />
           ) : (
-            <Button disabled={locked} onClick={() => onRetiring(true)}>
+            <Button variant="danger" size="sm" disabled={locked} onClick={() => onRetiring(true)}>
               Retire Trigger
             </Button>
           )}

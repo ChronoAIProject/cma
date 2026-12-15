@@ -205,14 +205,16 @@ export function OwnerAllocationChart({
         </div>
       )}
       {count === 'all' && data.next && (
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={data.pending || !!data.error || !active}
-          onClick={data.loadMore}
-        >
-          {data.pending ? 'Loading more owners…' : 'Load more owners'}
-        </Button>
+        <div className="usage-metric-actions">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={data.pending || !!data.error || !active}
+            onClick={data.loadMore}
+          >
+            {data.pending ? 'Loading more owners…' : 'Load more owners'}
+          </Button>
+        </div>
       )}
       {size > 0 && (
         <OwnerAllocationTable
