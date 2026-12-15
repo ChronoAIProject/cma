@@ -72,9 +72,7 @@
 }
 .task-home__input {
   display: block;
-  min-height: 96px;
   width: 100%;
-  resize: none;
   border: 0;
   padding: var(--space-4) 0 0;
   color: var(--dsw-specific-task-primary);
@@ -352,9 +350,6 @@
   }
   .task-home__intro {
     font-size: 15px;
-  }
-  .task-home__input {
-    min-height: 84px;
   }
   .task-home[data-overview] .task-home__composer {
     padding: 0 8px 6px;

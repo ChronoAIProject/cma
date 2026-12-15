@@ -1,6 +1,8 @@
 import { useId, type ReactNode, type RefObject } from 'react';
 import { Button } from '../ui/Button';
 import { IconArrowUpOutline16 } from '../ui/icons';
+import { useAutosizeTextarea } from '../ui/useAutosizeTextarea';
+import sizing from '../ui/AutosizeTextarea.module.css';
 
 export function TaskComposer({
   text,
@@ -31,6 +33,7 @@ export function TaskComposer({
   const shortcut = modifier === '⌘' ? 'Meta+Enter' : 'Control+Enter';
   const previewId = useId();
   const canSubmit = !disabled && !invalid && Boolean(text.trim());
+  useAutosizeTextarea(input, template ? undefined : text);
   return (
     <div className="task-home__composer">
       <div className="task-home__panel">
@@ -50,7 +53,7 @@ export function TaskComposer({
           </div>
         ) : (
           <textarea
-            className="task-home__input"
+            className={`task-home__input ${sizing.field}`}
             aria-label="Your task"
             aria-keyshortcuts={shortcut}
             placeholder="Describe the job. It gets its own cloud computer to do it."

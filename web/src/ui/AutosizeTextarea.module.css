@@ -1,0 +1,16 @@
+.field {
+  --textarea-min-height: 96px;
+  --textarea-max-height: min(240px, 32vh);
+
+  box-sizing: border-box;
+  min-height: min(var(--textarea-min-height), var(--textarea-max-height));
+  max-height: var(--textarea-max-height);
+  overflow-y: auto;
+  resize: none;
+}
+
+@media (max-width: 600px) {
+  .field {
+    --textarea-min-height: 84px;
+  }
+}

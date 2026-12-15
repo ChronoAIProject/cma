@@ -3,6 +3,54 @@ import { acceptedAt, preparationFixture, progressAt } from './preparation-simpli
 
 const original = '  Original request 中文\n' + 'Keep this exact line and its spacing.\n'.repeat(8);
 const followup = '  Separate follow-up 草稿\nNever send automatically  ';
+
+for (const [width, theme] of [
+  [1440, 'light'],
+  [390, 'dark'],
+] as const) {
+  test(`LOCAL task and preparation textareas grow and shrink at ${width}px in ${theme}`, async ({
+    page,
+    baseURL,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+    const local = await preparationFixture(page, baseURL!);
+    await page.goto('/agent-manager');
+    const task = page.getByRole('textbox', { name: 'Your task' });
+    const draft = page.getByRole('textbox', { name: 'Follow-up message' });
+    const height = (field: typeof task) =>
+      field.evaluate((node) => node.getBoundingClientRect().height);
+    const minHeight = width === 390 ? 84 : 96;
+    const longText = 'One line of a synthetic draft.\n'.repeat(30);
+
+    await expect.poll(() => height(task)).toBe(minHeight);
+    await task.fill(longText);
+    await expect.poll(() => height(task)).toBe(240);
+    await task.fill('Start a sample task.');
+    await expect.poll(() => height(task)).toBe(minHeight);
+    await page.getByRole('button', { name: 'Start task', exact: true }).click();
+    await expect.poll(() => height(draft)).toBe(minHeight);
+    await draft.fill(longText);
+    await expect.poll(() => height(draft)).toBe(240);
+    await expect
+      .poll(() => draft.evaluate((node) => node.scrollHeight - node.clientHeight))
+      .toBeGreaterThan(0);
+    await page.clock.runFor(250);
+    await page.reload();
+    await expect(draft).toHaveValue(longText);
+    await expect.poll(() => height(draft)).toBe(240);
+    await page.setViewportSize({ width, height: 250 });
+    await expect.poll(() => height(draft)).toBe(80);
+    await draft.fill('');
+    await expect.poll(() => height(draft)).toBe(80);
+    await page.setViewportSize({ width, height: 900 });
+    await expect.poll(() => height(draft)).toBe(minHeight);
+    await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
+    expect(local.creates).toHaveLength(1);
+    expect(local.boundary.writes).toEqual([]);
+  });
+}
+
 for (const theme of ['dark', 'light']) {
   for (const width of [1440, 390, 320]) {
     test(`LOCAL preparation ${theme} ${width} keeps original bytes and reloadable unsent follow-up across binding`, async ({
