@@ -3,7 +3,6 @@ import { createHash } from 'node:crypto';
 import { test, expect, type Page } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
 import { binding, cursor, LocalAgentV2 } from './agent-v2.fixture';
-import { captureSingleBrowserFrame } from './screen-preview';
 
 const steps = [
   'Find tools that suit a team of 8',
@@ -295,14 +294,14 @@ export function registerDesignCorrectionTaskCases() {
                 await expect(plan.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '2');
                 await expect(plan.getByText(/^Current step 3:/)).toBeVisible();
                 await page.screenshot({ path: info.outputPath(`working-${width}.png`) });
-                await page
-                  .getByRole('button', { name: 'Show Agent computer', exact: true })
-                  .click();
-                await expect(page.getByAltText('Agent browser page')).toBeVisible();
+                await page.getByRole('button', { name: 'Show Agent files', exact: true }).click();
                 await expect(page.getByRole('tab', { name: 'Operations' })).toHaveCount(0);
-                await page.getByRole('tab', { name: 'Files' }).click();
-                await page.getByRole('tab', { name: 'Screen', exact: true }).click();
-                await captureSingleBrowserFrame(page, info.outputPath(`computer-${width}.png`));
+                await expect(
+                  page.getByRole('tab', { name: 'Files', selected: true }),
+                ).toBeVisible();
+                await expect(page.getByRole('tab', { name: 'Screen', exact: true })).toHaveCount(0);
+                await expect(page.getByAltText('Agent browser page')).toHaveCount(0);
+                await page.screenshot({ path: info.outputPath(`computer-${width}.png`) });
                 await page.getByRole('button', { name: 'Close computer' }).click();
               } else {
                 await expect(

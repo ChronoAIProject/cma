@@ -19,7 +19,6 @@ vi.mock('./BrowserPanel', () => ({
       {controlClient && controlAdmission && <button type="button">Take control</button>}
     </div>
   ),
-  EnableBrowser: () => <button type="button">Enable browser</button>,
 }));
 
 afterEach(() => {

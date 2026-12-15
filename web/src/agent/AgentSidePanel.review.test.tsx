@@ -14,7 +14,6 @@ vi.mock('./DesktopPanel', () => ({
 }));
 vi.mock('./environment/BrowserPanel', () => ({
   BrowserPanel: () => <div>Agent browser view</div>,
-  EnableBrowser: () => null,
 }));
 afterEach(() => {
   vi.restoreAllMocks();
