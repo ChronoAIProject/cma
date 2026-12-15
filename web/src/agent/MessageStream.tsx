@@ -1,6 +1,6 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { useRetainedOutput, type RetainedOutputAccess } from './useRetainedOutput';
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useContext, useMemo, useState } from 'react';
 import type { ReactNode, Ref } from 'react';
 import type { TaskAcceptance } from '@cma/client';
 import type { ApprovalDecision } from './controller';
@@ -31,6 +31,8 @@ import { currentExternalApproval } from './externalApproval';
 import { TurnRetryAction } from './TurnRetryAction';
 import { turnStatus, type TurnAvailability } from './turnPresentation';
 import type { StopDisplay } from './transport/stopPresentation';
+import { AccessNotifications, DisplayedAccessNotices } from './AgentAccessRequests';
+import { accessNotificationRows, type AccessNotice } from './externalEventMessage';
 
 interface MessageStreamProps {
   readonly retained?: boolean;
@@ -120,6 +122,16 @@ export function MessageStream({
   const [projectTimeline] = useState(createStreamTimeline);
   const retained = useRetainedOutput(retainedOutput, conversation);
   const { items, continued } = projectTimeline(retained.conversation);
+  const accessRequests = useContext(AccessNotifications);
+  const accessRows = useMemo(
+    () =>
+      accessNotificationRows(
+        conversation.messages,
+        historyOnly ? undefined : accessRequests,
+        historyLoading,
+      ),
+    [conversation.messages, historyLoading, historyOnly, accessRequests],
+  );
   const waitingForApproval = currentExternalApproval(conversation) !== undefined;
   const liveNotices = conversation.recovery.filter((notice) => notice.clearsOn !== undefined);
   const verdictOnPlan =
@@ -140,7 +152,7 @@ export function MessageStream({
   const endRef = useConversationScroll(viewPosition, historyLoading);
 
   return (
-    <MessageResources media={mediaAccess} deliverables={deliveryAccess}>
+    <MessageResources media={mediaAccess} deliverables={deliveryAccess} accessNotices={accessRows}>
       <Transcript historyOnly={historyOnly} streamRef={streamRef}>
         {!historyLoading &&
         items.length === 0 &&
@@ -149,7 +161,17 @@ export function MessageStream({
           <ConversationEmpty message={emptyMessage} status={agentStatus} />
         ) : null}
         {items.map((entry) =>
-          entry.kind === 'tools' || entry.kind === 'tool' ? (
+          entry.kind === 'message' && accessRows.has(entry.item.id) ? (
+            <AsyncStatus
+              key={messageStreamKey(entry)}
+              as="p"
+              live="polite"
+              className="message__delivery"
+              style={{ textAlign: 'center', overflowWrap: 'anywhere' }}
+            >
+              Access active · {accessRows.get(entry.item.id)?.label}
+            </AsyncStatus>
+          ) : entry.kind === 'tools' || entry.kind === 'tool' ? (
             <ToolCallGroup
               key={entry.kind === 'tools' ? entry.id : `tools:${entry.item.id}`}
               group={
@@ -328,14 +350,18 @@ function MessageResources({
   children,
   media,
   deliverables,
+  accessNotices,
 }: {
   readonly children: ReactNode;
   readonly media?: MessageMediaAccess;
   readonly deliverables?: AnswerDeliveryAccess;
+  readonly accessNotices: ReadonlyMap<string, AccessNotice>;
 }) {
   return (
     <AnswerDeliveryContext.Provider value={deliverables}>
-      <MessageMediaContext.Provider value={media}>{children}</MessageMediaContext.Provider>
+      <MessageMediaContext.Provider value={media}>
+        <DisplayedAccessNotices value={accessNotices}>{children}</DisplayedAccessNotices>
+      </MessageMediaContext.Provider>
     </AnswerDeliveryContext.Provider>
   );
 }

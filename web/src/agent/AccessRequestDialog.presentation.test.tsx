@@ -145,6 +145,60 @@ it.each([
   expect(screen.getAllByText(notice.textContent ?? '')).toHaveLength(1);
 });
 
+it('replaces the success notice only after the matching notification can be shown', async () => {
+  const id = `aar_${'a'.repeat(64)}`;
+  const receipt = `The owner approved service access request ${id}. The updated agent key has been delivered to this Sandbox with access to: chrono-llm-public, optional-service, ornn-api, paper-review. Continue the original task in this conversation and retry the service operation that needed access. Do not print or reveal credentials.`;
+  const pending = { ...request, id };
+  const appendedAt = '2026-10-15T00:00:01Z';
+  vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+    Response.json({ items: [{ ...pending, conversation_sequence: 2 }] }),
+  );
+  const [parsed] = await readAccessRequests(request.agent_id, new AbortController().signal);
+  if (!parsed) throw new Error('Expected the admitted request');
+  vi.mocked(accessRequests.list).mockResolvedValue([parsed]);
+  vi.spyOn(accessRequests, 'decide').mockResolvedValue({ ...parsed, status: 'succeeded' });
+  catalog.listServices.mockResolvedValue(entries);
+  const draw = (historyLoading: boolean, granted = ['paper-review', 'optional-service']) => (
+    <OwnerMessageStream
+      agentId={request.agent_id}
+      viewerId="owner"
+      authorized
+      historyLoading={historyLoading}
+      onApproval={vi.fn()}
+      accessRequests={{ granted, enabled: true }}
+      conversation={conversationFromTranscript({
+        agentId: request.agent_id,
+        throughSeq: 5,
+        turns: [
+          {
+            turnSequence: 1,
+            startedAt: appendedAt,
+            ownerMessage: '',
+            agentMessages: [],
+            outcome: { type: 'completed' },
+            messages: [{ sequence: 4, role: 'user', content: receipt, appendedAt }],
+          },
+        ],
+      })}
+    />
+  );
+  const notice = 'Access ready. Your Agent was notified.';
+  const view = render(draw(true));
+  await userEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+  expect(await screen.findByText(notice)).toBeVisible();
+  expect(screen.getByRole('article')).toHaveTextContent(receipt);
+  expect(screen.queryByText('Access active · Paper Review')).toBeNull();
+
+  view.rerender(draw(false));
+  expect(await screen.findByText('Access active · Paper Review')).toBeVisible();
+  expect(screen.queryByText(notice)).toBeNull();
+  expect(screen.queryByRole('article')).toBeNull();
+
+  view.rerender(draw(false, ['optional-service']));
+  expect(await screen.findByRole('article')).toHaveTextContent(receipt);
+  expect(screen.queryByText('Access active · Paper Review')).toBeNull();
+});
+
 it('returns focus to the pending review after dismissal and reopens from the keyboard', async () => {
   const decide = vi.spyOn(accessRequests, 'decide');
   const user = userEvent.setup();
