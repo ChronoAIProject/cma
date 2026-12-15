@@ -9,6 +9,7 @@ import { Console } from './Console';
 import type { AppRoute } from './routing/routes';
 import { SIDEBAR_DEFAULT } from './shell/columns';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, AGENT_USAGE, agentClient } from './test/agent';
+import { consoleDraftFixture } from './test/consoleDraft.fixture';
 import { prepareAgentRoute, renderAgentRoute } from './test/renderAgentRoute';
 
 const OWNER: User = {
@@ -180,24 +181,14 @@ it.each([
   ['Screen', 'Close computer', 'Show Agent computer', true],
   ['Files', 'Close files', 'Show Agent files', false],
 ])(
-  'returns keyboard focus to the Computer button when closing %s',
+  'returns keyboard focus to the opener when closing %s',
   async (tab, closeLabel, openerName, desktop) => {
     const actor = userEvent.setup();
-    render(
-      <CmaClientProvider
-        client={agentClient({
-          readAgent: async () => ({ ...AGENT_DETAIL, desktop }),
-          files: files(async () => ({ ...environment, files: available })),
-        })}
-      >
-        <Console
-          user={OWNER}
-          route={{ kind: 'agent', agentId: 'agt_1' }}
-          onNavigate={vi.fn()}
-          onSignOut={vi.fn()}
-        />
-      </CmaClientProvider>,
-    );
+    const fixture = consoleDraftFixture({
+      readAgent: async () => ({ ...AGENT_DETAIL, desktop }),
+      files: files(async () => ({ ...environment, files: available })),
+    });
+    await renderAgentRoute(() => render(fixture.show()));
     const opener = await screen.findByRole('button', { name: openerName });
     opener.focus();
     await actor.keyboard('{Enter}');
@@ -209,6 +200,8 @@ it.each([
     await actor.keyboard('{Enter}');
     expect(opener).toHaveAccessibleName(openerName);
     expect(opener).toHaveFocus();
+    await actor.tab();
+    expect(screen.getByRole('button', { name: 'Share', exact: true })).toHaveFocus();
     await actor.tab();
     expect(screen.getByRole('button', { name: 'More Agent actions' })).toHaveFocus();
   },

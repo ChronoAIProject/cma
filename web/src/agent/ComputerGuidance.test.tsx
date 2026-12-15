@@ -9,6 +9,7 @@ import type {
 } from '@cma/client';
 import { CmaClientProvider } from '../api/context';
 import { agentClient, AGENT_DETAIL } from '../test/agent';
+import { fixture as sharedAgentFixture } from '../test/sharedAgentFixture';
 import { taskExperience } from '../test/taskExperience';
 import { TASK_GUIDES } from '../services/taskHelpContent';
 import { AgentSidePanel, type AgentPanel } from './AgentSidePanel';
@@ -65,6 +66,7 @@ function fixture(
   const readBrowser = vi.fn();
   const send = vi.fn();
   const client = agentClient({
+    resourceViews: options.shared ? sharedAgentFixture().sdk : undefined,
     files: {
       environment,
       list: vi.fn(async () => []),
