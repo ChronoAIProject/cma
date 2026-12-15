@@ -1,4 +1,5 @@
 import { useLayoutEffect, type RefObject } from 'react';
+import { useSystemTextSize } from '../theme/textSize';
 import timeline from './TurnLayout.module.css';
 
 const draftHeight = '--composer-draft-height';
@@ -23,10 +24,11 @@ function fitDraft(field: HTMLTextAreaElement) {
 }
 
 export function useComposerResize(inputRef: RefObject<HTMLTextAreaElement | null>, text: string) {
+  const textSize = useSystemTextSize();
   useLayoutEffect(() => {
     const field = inputRef.current;
     if (field) fitDraft(field);
-  }, [inputRef, text]);
+  }, [inputRef, text, textSize]);
 
   useLayoutEffect(() => {
     const field = inputRef.current;

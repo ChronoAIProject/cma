@@ -346,7 +346,7 @@ export function Composer({
           enabled={attachmentEnabled && uploadAttachment !== undefined}
           locked={submitting || requestPending}
         />
-        <div className="agent-composer__box">
+        <div className={`agent-composer__box ${timeline.composerBox}`}>
           <textarea
             ref={inputRef}
             className={timeline.composerDraft}

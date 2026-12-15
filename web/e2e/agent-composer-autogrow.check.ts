@@ -1,6 +1,24 @@
 import { expect, test, type Locator } from '@playwright/test';
 import { LocalAgentV2 } from './agent-v2.fixture';
 
+const fourLineDraft = 'Line one\nLine two\nLine three\nLine four';
+
+function startTool(fixture: LocalAgentV2, bound = false) {
+  fixture.append(
+    { type: 'turn_started', turn_sequence: 1 },
+    bound ? { response_id: 'resp_active', command_id: 'cmd_active', turn_sequence: 1 } : null,
+  );
+  fixture.append({ type: 'message', role: 'user', content: 'Prepare the project.' });
+  fixture.append({ type: 'message', role: 'assistant', content: 'The project is ready.' });
+  fixture.append({
+    type: 'tool_started',
+    call_id: 'draft_tool',
+    title: 'Check the project',
+    kind: 'execute',
+    status: 'in_progress',
+  });
+}
+
 const viewports = [
   { width: 1440, height: 900 },
   { width: 390, height: 844 },
@@ -262,3 +280,97 @@ for (const viewport of ['layout', 'visual'] as const) {
     }
   });
 }
+
+test('LOCAL Composer keeps Queue message fully visible while an active short viewport fills', async ({
+  page,
+  baseURL,
+}) => {
+  if (!baseURL) throw new Error('Composer check requires a loopback preview');
+  const fixture = new LocalAgentV2();
+  fixture.queued.enabled = true;
+  startTool(fixture);
+  try {
+    await page.setViewportSize({ width: 390, height: 480 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.addInitScript(() => localStorage.setItem('cma:system-text-size', 'large'));
+    await fixture.route(page, baseURL);
+    await page.goto('/agents/agt_contract');
+    await expect(page.getByRole('button', { name: 'View activity' })).toBeVisible();
+    const field = page.getByRole('textbox', { name: 'Message', exact: true });
+    const queue = page.getByRole('button', { name: 'Queue message', exact: true });
+    await field.fill('Short draft');
+    await expect(queue).toBeEnabled();
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    const initial = await bounds(queue);
+    await expect(queue).toBeInViewport({ ratio: 1 });
+    await field.fill(Array(8).fill('Check the export.').join('\n'));
+    const final = await bounds(queue);
+    expect.soft(final.y).toBeCloseTo(initial.y, 0);
+    await expect(queue).toBeInViewport({ ratio: 1 });
+    expect(await field.evaluate((editor) => editor.scrollHeight > editor.clientHeight)).toBe(true);
+    expect(fixture.writes).toEqual([]);
+    expect(fixture.errors).toEqual([]);
+  } finally {
+    await fixture.close(page);
+  }
+});
+
+test('LOCAL Composer leaves no action-bar gap in the ultra-narrow compact viewport', async ({
+  page,
+  baseURL,
+}) => {
+  if (!baseURL) throw new Error('Composer check requires a loopback preview');
+  const fixture = new LocalAgentV2();
+  startTool(fixture, true);
+  try {
+    await page.setViewportSize({ width: 195, height: 422 });
+    await fixture.route(page, baseURL);
+    await page.goto('/agents/agt_contract');
+    await expect(page.getByRole('button', { name: 'View activity' })).toBeVisible();
+    const editor = await bounds(page.getByRole('textbox', { name: 'Message', exact: true }));
+    const actions = await bounds(page.locator('.agent-composer__controls'));
+    expect(actions.y - editor.y - editor.height).toBe(0);
+  } finally {
+    await fixture.close(page);
+  }
+});
+
+test('LOCAL Composer remeasures a four-line draft when the text-size preference changes', async ({
+  page,
+  baseURL,
+}) => {
+  if (!baseURL) throw new Error('Composer check requires a loopback preview');
+  const fixture = new LocalAgentV2();
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await fixture.route(page, baseURL);
+    await page.goto('/agents/agt_contract');
+    const editor = page.getByRole('textbox', { name: 'Message', exact: true });
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    await editor.fill(fourLineDraft);
+    await expect(editor).toHaveCSS('height', '114px');
+    const { width } = await bounds(editor);
+    for (const [preference, height] of [
+      ['large', '128px'],
+      ['medium', '114px'],
+    ] as const) {
+      await page.evaluate((value) => {
+        const key = 'cma:system-text-size';
+        localStorage.setItem(key, value);
+        window.dispatchEvent(
+          new StorageEvent('storage', { key, newValue: value, storageArea: localStorage }),
+        );
+      }, preference);
+      await expect(page.locator('html')).toHaveAttribute('data-system-text-size', preference);
+      await expect(editor).toHaveCSS('height', height);
+      expect((await bounds(editor)).width).toBe(width);
+      await expect(editor).toBeFocused();
+      await expect(editor).toHaveValue(fourLineDraft);
+    }
+    expect(fixture.writes).toEqual([]);
+    expect(fixture.errors).toEqual([]);
+  } finally {
+    await fixture.close(page);
+  }
+});
