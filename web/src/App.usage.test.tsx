@@ -8,7 +8,7 @@ import { createMockAuthProvider } from './test/mock';
 import { agentClient } from './test/agent';
 import { renderAgentRoute } from './test/renderAgentRoute';
 import { metricsClient, reportFixture } from './usage/metrics/testFixtures';
-import './test/connectedAccounts';
+import { mockConnectedAccount } from './test/connectedAccounts';
 // These assertions exercise navigation and retention, with the real Usage view loaded.
 import './usage/UsageDialog';
 
@@ -17,6 +17,7 @@ afterEach(() => window.history.replaceState(null, '', '/'));
 it.each([false, true])(
   'keeps the Agent editor and resumes the stream with measured visibility=%s across Usage',
   async (measured) => {
+    mockConnectedAccount('mock-subject');
     window.history.replaceState(null, '', '/agents/agt_1');
     const actor = userEvent.setup();
     const metrics = metricsClient(false);
