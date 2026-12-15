@@ -43,7 +43,18 @@ test('LOCAL slow composer refresh and visibility preserve valid input', async ({
     await expect(send).toBeEnabled();
     expect(started).toBe(1);
     holdRead();
-    await page.clock.fastForward(60_100);
+    // Let the normal access refresh finish before its old proof expires and the Sandbox poll is due.
+    const accessRefresh = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'GET' &&
+        new URL(response.url()).pathname === '/api/v1/resource-access/agent/agt_contract',
+    );
+    await page.clock.fastForward(30_100);
+    const refreshedAccess = await accessRefresh;
+    expect(refreshedAccess.ok()).toBe(true);
+    expect(await refreshedAccess.finished()).toBeNull();
+    await page.clock.runFor(50);
+    await page.clock.fastForward(29_950);
     await expect.poll(() => started).toBe(2);
     await page.clock.runFor(5500);
     expect(completed).toBe(1);
