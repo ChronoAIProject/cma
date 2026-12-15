@@ -3,6 +3,7 @@ import type { AgentStatus } from '../api/types';
 import { Button } from '../ui/Button';
 import { Presence } from '../ui/Presence';
 import { sandboxCheckingNotice, type SandboxInputAvailability } from './sandboxInput';
+import type { ComposerProps } from './ComposerProps';
 import { RESTART_AVAILABLE_MESSAGE, STOPPED_AGENT_MESSAGE } from './stopAgentCopy';
 
 export function composerInputAvailability(
@@ -22,11 +23,11 @@ export function composerInputAvailability(
   return connected ? availability : { ...availability, allowed: false };
 }
 
-export function canMessage(status: AgentStatus): boolean {
+function canMessage(status: AgentStatus): boolean {
   return status === 'ready' || status === 'working' || status === 'paused';
 }
 
-export function placeholder(
+function placeholder(
   status: AgentStatus,
   restartAvailable: boolean,
   queueAvailable?: boolean,
@@ -40,6 +41,110 @@ export function placeholder(
   if (status === 'deleted') return 'This Agent was deleted.';
   if (status === 'failed') return 'This Agent is unavailable.';
   return 'Reply to Chrono Agent…';
+}
+
+type MessageGates = Pick<
+  ComposerProps,
+  | 'status'
+  | 'running'
+  | 'queueWhileRunning'
+  | 'queueWhileStarting'
+  | 'steeringMode'
+  | 'controlsUnavailable'
+  | 'starting'
+  | 'busy'
+  | 'requestPending'
+  | 'inputCoolingDown'
+  | 'fundingBlocked'
+  | 'inputAvailability'
+  | 'draft'
+  | 'firstTextSend'
+  | 'onRestart'
+>;
+
+type DraftDispatch =
+  | { readonly kind: 'blocked' | 'direct' }
+  | {
+      readonly kind: 'verify-first-text';
+      readonly start: NonNullable<ComposerProps['firstTextSend']>['start'];
+    };
+
+export function messageCapability(gates: MessageGates, submitting: boolean) {
+  const { status, running, queueWhileRunning, starting, busy, requestPending, firstTextSend } =
+    gates;
+  const recoveryBlocked = gates.draft?.recoveryBlocked === true;
+  const inputBlocked = !gates.inputAvailability.allowed || recoveryBlocked;
+  const preparing = status === 'starting' && gates.queueWhileStarting;
+  const usable = canMessage(status) || preparing === true;
+  const steering =
+    running && queueWhileRunning && gates.steeringMode !== 'send'
+      ? (gates.steeringMode ?? 'queue')
+      : undefined;
+  const controlsBlocked =
+    (running && !queueWhileRunning) || (steering === 'interrupt' && gates.controlsUnavailable);
+  const locked = submitting || requestPending === true;
+  const canDispatch =
+    usable &&
+    !controlsBlocked &&
+    !locked &&
+    !starting &&
+    !busy &&
+    !gates.fundingBlocked &&
+    !gates.inputCoolingDown;
+  const canQuickSend = canDispatch && !inputBlocked;
+  const mode = canQuickSend ? (steering ?? 'send') : 'draft-only';
+  const canEditCommands = usable && !inputBlocked && !busy && !locked;
+
+  function dispatchFor({
+    message,
+    hasAttachments,
+    attachmentsBlocked,
+  }: {
+    readonly message: string;
+    readonly hasAttachments: boolean;
+    readonly attachmentsBlocked: boolean;
+  }): DraftDispatch {
+    if (!canDispatch || message === '' || attachmentsBlocked) return { kind: 'blocked' };
+    if (firstTextSend?.available && !hasAttachments && !recoveryBlocked && !message.startsWith('/'))
+      return { kind: 'verify-first-text', start: firstTextSend.start };
+    return { kind: canQuickSend ? 'direct' : 'blocked' };
+  }
+
+  return {
+    mode,
+    usable,
+    steering,
+    canQuickSend,
+    canEditCommands,
+    canFocus: canEditCommands && !controlsBlocked && !starting,
+    restoreDisabled: !usable || inputBlocked || locked,
+    attachmentsLocked: locked,
+    attachmentEnabled:
+      (status === 'ready' || status === 'working') && !inputBlocked && !starting && !busy,
+    forMessage(facts: Parameters<typeof dispatchFor>[0]) {
+      const dispatch = dispatchFor(facts);
+      const draftOnly = usable && mode === 'draft-only' && dispatch.kind === 'blocked';
+      const inputPlaceholder =
+        !draftOnly && !preparing && steering === 'interrupt'
+          ? 'Interrupt with a new message'
+          : placeholder(
+              status,
+              gates.onRestart !== undefined,
+              draftOnly ? false : !preparing && steering === 'queue' ? true : undefined,
+            );
+      return {
+        dispatch,
+        inputPlaceholder,
+        showSubmit: !running || (facts.message !== '' && queueWhileRunning === true),
+        sendLabel:
+          steering === 'queue'
+            ? 'Queue message'
+            : steering === 'interrupt'
+              ? 'Interrupt with message'
+              : 'Send message',
+      };
+    },
+  };
 }
 
 export function FirstTextSendNotice({ onCancel }: { readonly onCancel: () => void }) {

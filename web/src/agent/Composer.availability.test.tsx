@@ -1,0 +1,135 @@
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { it, expect, vi } from 'vitest';
+import { Composer } from './Composer';
+import type { ComposerProps } from './ComposerProps';
+
+function readyComposer(props: Partial<ComposerProps> = {}) {
+  return (
+    <Composer
+      status="ready"
+      running={false}
+      inputAvailability={{ allowed: true }}
+      busy={false}
+      quickMessages={[
+        { name: 'Review the export', description: 'Check the result', text: 'Review the export.' },
+      ]}
+      onSend={vi.fn()}
+      onStop={vi.fn()}
+      {...props}
+    />
+  );
+}
+
+const held = { allowed: false, notice: 'Sandbox work is in progress.' };
+const messageField = () => screen.getByRole('textbox', { name: 'Message' });
+const sendButton = () => screen.getByRole('button', { name: 'Send message' });
+const quickSend = () => screen.getByRole('button', { name: 'Review the export' });
+
+it('keeps a draft editable while every submission path respects the input hold', async () => {
+  const user = userEvent.setup();
+  const onSend = vi.fn();
+  render(readyComposer({ inputAvailability: held, onSend }));
+  const field = messageField();
+  await user.type(field, 'Keep this draft');
+  expect(field).toHaveAttribute('placeholder', 'Keep a draft until sending is available');
+  expect(sendButton()).toBeDisabled();
+  expect(quickSend()).toBeDisabled();
+  await user.click(sendButton());
+  await user.click(quickSend());
+  await user.click(field);
+  await user.keyboard('{Enter}');
+  fireEvent.submit(screen.getByRole('form', { name: 'Message Agent' }));
+  expect(onSend).not.toHaveBeenCalled();
+  expect(field).toHaveValue('Keep this draft');
+});
+
+it('keeps focus and the held draft on release and clears it only on acceptance', async () => {
+  const user = userEvent.setup();
+  const onSend = vi.fn<(text: string, accepted: () => void) => void>();
+  const view = render(readyComposer({ onSend, inputAvailability: held }));
+  const field = messageField();
+  await user.type(field, 'Keep this draft');
+  view.rerender(readyComposer({ onSend }));
+  expect(field).toHaveFocus();
+  expect(field).toHaveValue('Keep this draft');
+  expect(sendButton()).toBeEnabled();
+  await user.keyboard('{Enter}');
+  expect(onSend).toHaveBeenCalledExactlyOnceWith('Keep this draft', expect.any(Function));
+  expect(field).toHaveValue('Keep this draft');
+  const submission = onSend.mock.calls[0];
+  if (!submission) throw new Error('Expected a submitted draft');
+  act(submission[1]);
+  expect(field).toHaveValue('');
+  expect(field).toHaveAttribute('placeholder', 'Reply to Chrono Agent…');
+  expect(sendButton()).toBeDisabled();
+});
+
+it('holds a V2 Queue draft until input is available and keeps legacy Stop available', async () => {
+  const user = userEvent.setup();
+  const onStop = vi.fn();
+  const onSend = vi.fn((text: string, accepted: () => void) => accepted());
+  const running = {
+    status: 'working',
+    running: true,
+    onSend,
+    onStop,
+  } satisfies Partial<ComposerProps>;
+  const view = render(
+    readyComposer({ ...running, queueWhileRunning: true, inputAvailability: held }),
+  );
+  const field = messageField();
+  await user.type(field, 'Queue this draft');
+  const queue = screen.getByRole('button', { name: 'Queue message' });
+  expect(queue).toBeDisabled();
+  await user.keyboard('{Enter}');
+  expect(field).toHaveValue('Queue this draft');
+  expect(onSend).not.toHaveBeenCalled();
+  view.rerender(readyComposer({ ...running, queueWhileRunning: true }));
+  expect(queue).toBeEnabled();
+  await user.click(queue);
+  expect(onSend).toHaveBeenCalledExactlyOnceWith('Queue this draft', expect.any(Function));
+  view.rerender(readyComposer(running));
+  await user.type(field, 'Keep this follow-up');
+  await user.keyboard('{Enter}');
+  expect(onSend).toHaveBeenCalledOnce();
+  await user.click(screen.getByRole('button', { name: 'Stop response' }));
+  expect(onStop).toHaveBeenCalledOnce();
+  expect(field).toHaveValue('Keep this follow-up');
+});
+
+it('holds unavailable Interrupt paths and reserves first-text verification for the ordinary draft', async () => {
+  const user = userEvent.setup();
+  const onSend = vi.fn();
+  const start = vi.fn();
+  const firstTextSend = { available: true, pending: false, cancel: vi.fn(), start };
+  const view = render(
+    readyComposer({
+      onSend,
+      firstTextSend,
+      status: 'working',
+      running: true,
+      queueWhileRunning: true,
+      steeringMode: 'interrupt',
+      controlsUnavailable: true,
+    }),
+  );
+  const field = messageField();
+  await user.type(field, 'Write a follow-up');
+  expect(screen.getByRole('button', { name: 'Interrupt with message' })).toBeDisabled();
+  expect(quickSend()).toBeDisabled();
+  await user.keyboard('{Enter}');
+  await user.click(quickSend());
+  expect(start).not.toHaveBeenCalled();
+  expect(onSend).not.toHaveBeenCalled();
+
+  view.rerender(readyComposer({ onSend, inputAvailability: held, firstTextSend }));
+  expect(sendButton()).toBeEnabled();
+  expect(quickSend()).toBeDisabled();
+  await user.click(quickSend());
+  expect(start).not.toHaveBeenCalled();
+  await user.click(sendButton());
+  expect(start).toHaveBeenCalledOnce();
+  expect(onSend).not.toHaveBeenCalled();
+  expect(field).toHaveValue('Write a follow-up');
+});
