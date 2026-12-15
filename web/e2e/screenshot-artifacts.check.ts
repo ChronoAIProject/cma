@@ -16,8 +16,11 @@ test.describe('Artifacts', () => {
     await page.getByRole('searchbox', { name: 'Search artifacts' }).fill('missing');
     await expect(page.getByText('No matching documents', { exact: true })).toBeVisible();
     const reset = page.getByRole('button', { name: 'Clear search', exact: true });
-    await page.locator('.documents-page__empty').scrollIntoViewIfNeeded();
+    await reset.evaluate((button) => button.scrollIntoView({ block: 'nearest' }));
     await expect(reset).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole('heading', { name: 'Artifacts', exact: true })).toBeInViewport({
+      ratio: 1,
+    });
     await capture('artifacts-search-empty');
   });
 
