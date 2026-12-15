@@ -47,10 +47,12 @@ it('reconciles nine admitted messages across three discovery pages into six deli
   expect(hook.result.current.items).toHaveLength(9);
   h.setRows([]);
   h.command.mockImplementation(async (id) => json(status(id, id <= 6 ? 'completed' : 'expired')));
-  await advance(4000);
+  await advance(2000);
+  expect(hook.result.current.outcomes.filter((row) => row.kind === 'completed')).toHaveLength(6);
+  await advance(2000);
   const view = hook.result.current;
   expect(view.items).toEqual([]);
-  expect(view.outcomes.filter((row) => row.kind === 'completed')).toHaveLength(6);
+  expect(view.outcomes.filter((row) => row.kind === 'completed')).toEqual([]);
   expect(view.outcomes.filter((row) => row.kind === 'expired')).toHaveLength(3);
   const presented = queuePresentation(
     {
@@ -390,6 +392,7 @@ it.each(['expired', 'invalidated'] as const)(
         now.mockReturnValue(1251);
         h.currentUser.mockResolvedValue('bob');
       } else h.journal.invalidate();
+      return new Set<string>();
     });
     const tracker = new QueuedCommandTracker(h.session, 0);
     await expect(

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { expect, it, vi } from 'vitest';
-import { createClient, ProtocolError } from '../index.js';
+import { ApiError, createClient, ProtocolError } from '../index.js';
 
 const observation = {
   agent_id: 'agent-a',
@@ -24,6 +24,27 @@ const observation = {
     data: '/9j/',
   },
 };
+
+it('sends a runtime-bound configuration change on each explicit caller attempt', async () => {
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ title: 'Unavailable', status: 503 }, { status: 503 }))
+    .mockResolvedValueOnce(Response.json(observation));
+  const client = createClient({ baseUrl: 'https://cma.example', fetch });
+  const configure = () => client.agentBrowser.configure('agent-a', 'incarnation', true);
+  await expect(configure()).rejects.toBeInstanceOf(ApiError);
+  expect(fetch).toHaveBeenCalledOnce();
+  await expect(configure()).resolves.toEqual(observation);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  for (const [url, request] of fetch.mock.calls) {
+    expect(String(url)).toBe('https://cma.example/api/v1/agents/agent-a/browser');
+    expect(request?.method).toBe('PUT');
+    expect(JSON.parse(String(request?.body))).toEqual({
+      runtime_incarnation: 'incarnation',
+      enabled: true,
+    });
+  }
+});
 
 it('reads bounded frames from the authorized Agent and rejects another runtime or oversized frame', async () => {
   const fetch = vi

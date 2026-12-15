@@ -103,13 +103,14 @@ export async function previewBoundary(
   let file = Buffer.from('Original notes');
   await page.route('**/api/v1/agents/agt_contract/files**', async (route) => {
     const url = new URL(route.request().url());
+    const path = url.searchParams.get('path') ?? '';
     if (url.pathname.endsWith('/tree'))
       return route.fulfill({
         json: {
-          path: '',
+          path,
           entries: [
             {
-              path: 'notes.txt',
+              path: path ? `${path}/notes.txt` : 'notes.txt',
               name: 'notes.txt',
               kind: 'file',
               size_bytes: file.length,
@@ -121,7 +122,7 @@ export async function previewBoundary(
     if (url.pathname.endsWith('/content'))
       return route.fulfill({
         json: {
-          path: 'notes.txt',
+          path,
           content_base64: file.toString('base64'),
           size_bytes: file.length,
           sha256: digest(file),
@@ -129,13 +130,13 @@ export async function previewBoundary(
       });
     if (route.request().method() === 'POST') {
       control.saveStarted = true;
-      const body = route.request().postDataJSON() as { content_base64: string };
+      const body = route.request().postDataJSON() as { path: string; content_base64: string };
       await new Promise<void>((resolve) => {
         control.releaseSave = resolve;
       });
       file = Buffer.from(body.content_base64, 'base64');
       await route.fulfill({
-        json: { path: 'notes.txt', size_bytes: file.length, sha256: digest(file) },
+        json: { path: body.path, size_bytes: file.length, sha256: digest(file) },
       });
       control.saved = true;
       return;
