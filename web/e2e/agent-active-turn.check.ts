@@ -192,6 +192,12 @@ test('LOCAL a recorded partial answer survives Stop and reload', async ({ page, 
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
     await fixture.route(page, baseURL);
+    await page.route(/\/api\/v1\/(sandboxes|agents)(\?.*)?$/, (route) => {
+      if (route.request().method() === 'GET' && creations.length === 0) {
+        return route.fulfill({ json: { items: [] } });
+      }
+      return route.fallback();
+    });
     await page.route('**/api/v2/ui/task-experience', (route) =>
       route.fulfill({
         json: {
@@ -210,6 +216,7 @@ test('LOCAL a recorded partial answer survives Stop and reload', async ({ page, 
     );
     await page.route('**/api/agent-manager/v1/agents', (route) => {
       if (route.request().method() !== 'POST') return route.fallback();
+      expect(fixture.snapshots).toBe(0);
       creations.push(route.request().postDataJSON());
       fixture.boundary.agent = {
         ...fixture.boundary.agent,
