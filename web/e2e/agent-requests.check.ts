@@ -11,6 +11,13 @@ test('LOCAL slow composer refresh and visibility preserve valid input', async ({
   const fixture = new LocalAgentV2();
   let started = 0;
   let completed = 0;
+  let releaseRead = () => {};
+  let heldRead: Promise<void> | undefined;
+  const holdRead = () => {
+    heldRead = new Promise<void>((resolve) => {
+      releaseRead = resolve;
+    });
+  };
   const visibility = (hidden: boolean) =>
     page.evaluate((value) => {
       Object.defineProperty(document, 'hidden', { configurable: true, get: () => value });
@@ -18,47 +25,73 @@ test('LOCAL slow composer refresh and visibility preserve valid input', async ({
         configurable: true,
         get: () => (value ? 'hidden' : 'visible'),
       });
-      document.dispatchEvent(new Event('visibilitychange'));
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
     }, hidden);
   try {
     await fixture.route(page, baseURL!);
     await page.route('**/api/v1/sandboxes/sbx_route', async (route) => {
       started += 1;
-      if (started > 1) await new Promise((resolve) => setTimeout(resolve, 7000));
+      await heldRead;
       await route.fulfill({ json: fixture.boundary.sandbox });
       completed += 1;
     });
+    await page.clock.install();
     await page.goto('/agents/agt_contract');
     const input = page.getByRole('textbox', { name: 'Message', exact: true });
     const send = page.getByRole('button', { name: 'Send message', exact: true });
     await input.fill('Retained slow-read draft');
     await expect(send).toBeEnabled();
-    await expect.poll(() => started, { timeout: 10_000 }).toBeGreaterThanOrEqual(2);
-    await page.waitForTimeout(5500);
+    expect(started).toBe(1);
+    holdRead();
+    // Let the normal access refresh finish before its old proof expires and the Sandbox poll is due.
+    const accessRefresh = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'GET' &&
+        new URL(response.url()).pathname === '/api/v1/resource-access/agent/agt_contract',
+    );
+    await page.clock.fastForward(30_100);
+    const refreshedAccess = await accessRefresh;
+    expect(refreshedAccess.ok()).toBe(true);
+    expect(await refreshedAccess.finished()).toBeNull();
+    await page.clock.runFor(50);
+    await page.clock.fastForward(29_950);
+    await expect.poll(() => started).toBe(2);
+    await page.clock.runFor(5500);
     expect(completed).toBe(1);
     await expect(send).toBeEnabled();
     await expect(
       page.getByText('Sandbox status is unavailable. Reconnecting.', { exact: true }),
     ).toHaveCount(0);
-    await expect.poll(() => completed).toBeGreaterThanOrEqual(2);
+    releaseRead();
+    await expect.poll(() => completed).toBe(2);
+    await page.clock.runFor(50);
     await visibility(true);
-    await page.waitForTimeout(3000);
+    await page.clock.fastForward(3000);
     await visibility(false);
     await expect(send).toBeEnabled();
-    await expect.poll(() => completed, { timeout: 10_000 }).toBeGreaterThanOrEqual(3);
+    await expect.poll(() => completed).toBe(3);
+    expect(started).toBe(3);
+    await expect(input).toHaveValue('Retained slow-read draft');
     await visibility(true);
-    await page.waitForTimeout(30_000);
+    holdRead();
+    await page.clock.runFor(70_100);
+    expect(started).toBe(3);
+    expect(completed).toBe(3);
     await visibility(false);
+    await expect.poll(() => started).toBe(4);
     await expect(page.getByText('Checking Sandbox status.', { exact: true })).toBeVisible();
     await expect(send).toBeDisabled();
     await input.press('Enter');
     expect(fixture.writes).toHaveLength(0);
+    releaseRead();
+    await expect.poll(() => completed).toBe(4);
     await expect(send).toBeEnabled({ timeout: 10_000 });
     await expect(input).toHaveValue('Retained slow-read draft');
     expect(fixture.writes).toHaveLength(0);
     expect(fixture.errors).toEqual([]);
     expect(fixture.boundary.unexpected).toEqual([]);
   } finally {
+    releaseRead();
     await fixture.close(page);
   }
 });
@@ -102,7 +135,7 @@ test('LOCAL readiness, idle and visibility request counts', async ({ page, baseU
         configurable: true,
         get: () => 'hidden',
       });
-      document.dispatchEvent(new Event('visibilitychange'));
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
     });
     await page.waitForTimeout(1000);
     observed.begin('hidden');
@@ -117,7 +150,7 @@ test('LOCAL readiness, idle and visibility request counts', async ({ page, baseU
         configurable: true,
         get: () => 'visible',
       });
-      document.dispatchEvent(new Event('visibilitychange'));
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
       for (let i = 0; i < 20; i++) window.dispatchEvent(new Event('focus'));
     });
     await expect(input).toHaveValue('Retained draft');
@@ -313,7 +346,7 @@ for (const managed of [false, true]) {
           configurable: true,
           get: () => 'hidden',
         });
-        document.dispatchEvent(new Event('visibilitychange'));
+        document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
       });
       await page.waitForTimeout(1000);
       observed.begin('hiddenTree');

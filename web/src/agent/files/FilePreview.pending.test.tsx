@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { createClient } from '@cma/client';
 import { agentFilesClient } from '../../api/rest/agentFiles';
 afterEach(() => {
   vi.useRealTimers();
@@ -112,9 +113,8 @@ it('keeps explicit preview pacing through selection changes, hiding and remount'
       ),
     )
     .mockImplementation(async () => new Response(JSON.stringify(content)));
-  vi.stubGlobal('fetch', fetcher);
   const client = {
-    ...agentFilesClient(),
+    ...agentFilesClient(createClient({ fetch: fetcher }).agentFiles),
     list: vi.fn(async () => [file, other]),
     write: vi.fn(),
     remove: vi.fn(),
@@ -156,9 +156,11 @@ it('clears preview access on a malformed HTTP 403 without displaying the body', 
     .fn()
     .mockResolvedValueOnce(new Response(JSON.stringify(content)))
     .mockResolvedValueOnce(new Response('<html>private upstream content</html>', { status: 403 }));
-  vi.stubGlobal('fetch', fetcher);
   const accessChanged = vi.fn();
-  const client = { ...agentFilesClient(), list: vi.fn(async () => [file]) };
+  const client = {
+    ...agentFilesClient(createClient({ fetch: fetcher }).agentFiles),
+    list: vi.fn(async () => [file]),
+  };
   const view = render(
     <FileExplorer
       client={client}

@@ -1,8 +1,12 @@
+import { useLayoutEffect, useMemo, useRef } from 'react';
+import type { AnswerContext } from '@cma/client';
+import type { ConversationState } from './model';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import type { CmaWebClient, CommandKeys } from '../api/client';
 import type { AgentLiveEvent } from '../api/types';
 import type { AgentCommand, AgentResourceState } from './controllerTypes';
 import type { AgentV2Session } from './transport/client';
+import type { SandboxInputAvailability } from './sandboxInput';
 import type { SetActionError } from './actionError';
 
 export interface AgentActionOptions {
@@ -12,6 +16,7 @@ export interface AgentActionOptions {
   readonly commandsBlocked: boolean;
   readonly activeTurn: boolean;
   readonly inputAvailability: { readonly allowed: boolean };
+  readonly verifyInput?: (signal: AbortSignal) => Promise<SandboxInputAvailability>;
   readonly actionAbortRef: RefObject<AbortController | undefined>;
   readonly actionKindRef: RefObject<AgentCommand | undefined>;
   readonly replayAbortRef: RefObject<AbortController | undefined>;
@@ -29,7 +34,64 @@ export interface AgentActionOptions {
   readonly onIdentityChange: (error: unknown) => boolean;
   readonly options: {
     readonly viewerId?: string;
+    readonly authEpoch?: number;
     readonly onHierarchyChange?: () => void;
     readonly onDeleted?: () => void;
   };
+}
+
+export async function requireInputAvailability(
+  verify: AgentActionOptions['verifyInput'],
+  signal: AbortSignal,
+  session: AgentV2Session | undefined,
+  legacy: ReturnType<NonNullable<CmaWebClient['agentTransport']>['legacySession']>,
+  proofPolicy: 'new-input' | 'required' = 'new-input',
+) {
+  const retained =
+    proofPolicy === 'new-input' &&
+    (session?.journal.read()?.state === 'pending' ||
+      legacy?.journal.legacySuggestion.read()?.state === 'pending');
+  const proof = retained ? undefined : await verify?.(signal);
+  signal.throwIfAborted();
+  if (proof && !proof.allowed) throw new Error(proof.notice ?? 'Sandbox status is unavailable.');
+  return proof?.onPausedDispatch;
+}
+
+export function matchesCurrentAnswer(conversation: ConversationState, context: AnswerContext) {
+  const answer = conversation.messages.at(-1);
+  return (
+    !conversation.activeRunId &&
+    answer?.finalAnswer === true &&
+    answer.sequence === context.answer_sequence &&
+    answer.runId === String(context.turn_sequence) &&
+    conversation.latestTurnId === answer.runId
+  );
+}
+
+export function useAgentActionContext(
+  agentId: string | undefined,
+  client: CmaWebClient,
+  viewerId: string | undefined,
+  authEpoch: number | undefined,
+  allowed: boolean,
+  commandsBlocked: boolean,
+) {
+  const scope = useMemo(
+    () => ({ agentId, client, viewerId, authEpoch }),
+    [agentId, client, viewerId, authEpoch],
+  );
+  const context = useMemo(() => ({ scope, allowed }), [scope, allowed]);
+  // Revoking controls must not invalidate an ordinary send's in-flight receipt.
+  const currentCommandsBlocked = useRef(commandsBlocked);
+  useLayoutEffect(() => {
+    currentCommandsBlocked.current = commandsBlocked;
+  }, [commandsBlocked]);
+  const currentContext = useRef<typeof context | undefined>(undefined);
+  useLayoutEffect(() => {
+    currentContext.current = context;
+    return () => {
+      currentContext.current = undefined;
+    };
+  }, [context]);
+  return { context, currentContext, currentCommandsBlocked };
 }

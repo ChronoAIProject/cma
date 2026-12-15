@@ -338,7 +338,7 @@ describe('navigation option button disambiguation', () => {
         onViewDeletion={vi.fn()}
         onNavigate={vi.fn()}
         onAction={vi.fn()}
-        navigation={{ status: 'ready', items, refresh: vi.fn() }}
+        navigation={{ status: 'ready', items, refresh: vi.fn(), refreshFromEvent: vi.fn() }}
       />,
     );
 

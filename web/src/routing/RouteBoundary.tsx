@@ -114,17 +114,26 @@ function RouteArrival({
 }) {
   const marker = useRef<HTMLTemplateElement>(null);
   const navigation = useContext(RouteNavigationContext);
+  const committed = useRef<typeof navigation>(undefined);
   const completed = useRef<{ sequence: number; attempt: number }>(null);
+  useLayoutEffect(() => {
+    committed.current = active ? navigation : undefined;
+    return () => {
+      committed.current = undefined;
+    };
+  }, [active, navigation]);
   useEffect(() => {
     const root = marker.current?.parentElement;
     if (
       !active ||
       !root ||
       !navigation ||
+      navigation.withdrawn ||
       (completed.current?.sequence === navigation.sequence && completed.current.attempt === attempt)
     )
       return;
-    const { announce, sequence, restoreFocus } = navigation;
+    const { announce, sequence, restoreFocus, capturePublication } = navigation;
+    const publication = capturePublication();
     const initialFocus = document.activeElement;
     let focusMoved = false;
     const recordFocus = (event: FocusEvent) => {
@@ -132,6 +141,7 @@ function RouteArrival({
     };
 
     const arrive = () => {
+      if (committed.current !== navigation || (publication && !publication.allowed())) return true;
       const error = root.querySelector('[data-route-error]');
       if ((!ready.current || ready.current.style.display === 'none') && !error) return false;
       const heading = focus
@@ -146,7 +156,7 @@ function RouteArrival({
       completed.current = { sequence, attempt };
       if (managesTitle && !error) document.title = `${name} · CMA`;
       if (sequence > 0 || attempt > 0) {
-        if (!error) announce(sequence, name);
+        if (!error) announce(sequence, name, publication);
         if (
           heading &&
           focus &&
@@ -244,10 +254,12 @@ export function RouteBoundary({
   const routeKey = routePath(route);
   const committed = navigation?.path === routeKey;
   const active = observeArrival && committed;
+  const withdrawn = active && navigation?.withdrawn;
   useLayoutEffect(() => {
-    if (active && managesTitle)
+    if (withdrawn) document.title = `${routeLabels[route.kind]} unavailable · CMA`;
+    else if (active && managesTitle)
       document.title = route.kind === 'home' ? CMA_DOCUMENT_TITLE : `${title} · CMA`;
-  }, [active, managesTitle, route.kind, routeKey, title]);
+  }, [active, managesTitle, route.kind, routeKey, title, withdrawn]);
 
   return (
     <>
@@ -256,7 +268,9 @@ export function RouteBoundary({
         fallback={fallback ?? <RouteLoading label={routeLoadingLabel(route)} />}
         onRetry={() => setAttempt((count) => count + 1)}
       >
-        <DocumentTitleScope visible={!navigation || (managesTitle !== true && committed)}>
+        <DocumentTitleScope
+          visible={!navigation || (!withdrawn && managesTitle !== true && committed)}
+        >
           {children}
         </DocumentTitleScope>
         <template ref={ready} />

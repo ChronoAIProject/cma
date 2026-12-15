@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type TestInfo } from '@playwright/test';
 import axe from 'axe-core';
 import { LocalStartup } from './agent-startup-fixtures';
+import { emulateHidden } from './fe-auth-reads.fixture';
 
 async function focusedRow(tree: Locator) {
   return tree.evaluate((root) => {
@@ -133,14 +134,20 @@ for (const width of [390, 1600]) {
         (await focusedRow(environments)) === workspaceKey;
       const environmentAgent = environments.getByRole('treeitem', { name: /Zulu example Agent/ });
       await environmentAgent.focus();
+      await expect(environmentAgent).toBeFocused();
+      await emulateHidden(page, true);
       boundary.workspace = {
         ...boundary.workspace,
         agents: boundary.workspace.agents.filter(({ id }) => id !== second.id),
         agent_count: 1,
       };
-      await page.evaluate(() =>
-        document.dispatchEvent(new Event('visibilitychange', { bubbles: true })),
+      await page.clock.setFixedTime(Date.now() + 61_000);
+      const refreshed = boundary.waitForReadBody(
+        page,
+        new URL(`/api/v1/workspaces/${boundary.workspace.id}`, baseURL),
       );
+      await emulateHidden(page, false);
+      expect(await refreshed).toMatchObject({ agent_count: 1, agents: [{ id: first.id }] });
       await expect(environmentAgent).toHaveCount(0);
       await expect(workspace).toBeFocused();
 

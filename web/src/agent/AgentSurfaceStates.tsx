@@ -6,13 +6,14 @@ import { Button } from '../ui/Button';
 import { PageHeader } from '../ui/PageHeader';
 import { Alert } from '../ui/Alert';
 import { focusWhenUnclaimed } from '../ui/focusWhenUnclaimed';
-import { Presence } from '../ui/Presence';
+import { Presence, presenceAttributes, usePresence } from '../ui/Presence';
 import { IconCloseOutline16 } from '../ui/icons';
 import { ConnectionWizard } from '../connections/ConnectionWizard';
 import { isConnectionReport, type ConnectionReport } from '../connections/client';
 import type { useConnectionGate } from '../connections/useConnectionGate';
 import type { AgentController } from './controller';
 import type { AgentResourceState } from './controllerTypes';
+import styles from './AgentSurfaceStates.module.css';
 import './AgentSurfaceStates.css';
 
 export function AgentConnectionSetup({
@@ -30,8 +31,8 @@ export function AgentConnectionSetup({
   readonly onReady: (report: ConnectionReport) => void;
   readonly onCancel: () => void;
 }) {
-  if (gate.pending) return null;
   const target = { type: 'agent', id: agentId } as const;
+  if (!explicit && gate.pending) return null;
   if (!explicit)
     return (
       <ConnectionWizard
@@ -46,6 +47,7 @@ export function AgentConnectionSetup({
     <Button
       size="sm"
       variant="outline"
+      disabled={gate.pending}
       onClick={() =>
         gate.run(
           target,
@@ -63,9 +65,23 @@ export function AgentConnectionSetup({
   );
 }
 
+export function AgentHistoryRetry({ issue }: { readonly issue?: string }) {
+  const { present, exiting } = usePresence(issue !== undefined);
+  return (
+    <div className={styles.historyFeedback}>
+      {present ? (
+        <p className="agent-surface__history-notice" {...presenceAttributes(exiting)}>
+          {issue !== undefined ? <AsyncStatus as="span" kind="refresh" message={issue} /> : null}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 export function AgentSurfaceIssue({
   issue,
   historyIncomplete,
+  historyLoading = false,
   unconfirmed = false,
   onRetry,
   retryScheduled = false,
@@ -74,6 +90,7 @@ export function AgentSurfaceIssue({
 }: {
   readonly issue?: string;
   readonly historyIncomplete: boolean;
+  readonly historyLoading?: boolean;
   readonly unconfirmed?: boolean;
   readonly onRetry?: () => void;
   readonly retryScheduled?: boolean;
@@ -83,7 +100,11 @@ export function AgentSurfaceIssue({
   if (unconfirmed && issue === 'The Agent operation did not complete.') return null;
   if (historyIncomplete && issue !== undefined)
     return (
-      <p className="agent-surface__history-notice">
+      <p
+        className={
+          historyLoading ? `sr-only ${styles.historyLoading}` : 'agent-surface__history-notice'
+        }
+      >
         <AsyncStatus as="span" kind="refresh" message={issue} />
       </p>
     );

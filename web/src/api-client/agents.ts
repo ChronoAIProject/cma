@@ -11,6 +11,7 @@ import {
 import {
   readAgentPreferences,
   changeAgentPreferences,
+  type AgentPreferencesOptions,
   type UpdateAgentPreferencesRequest,
 } from './agents/preferences.js';
 import {
@@ -26,9 +27,10 @@ import {
 import {
   readAgentSettings,
   changeAgentSettings,
+  type AgentSettingsOptions,
   type UpdateAgentSettingsRequest,
 } from './agents/settings.js';
-import { listAgentModels } from './agents/models.js';
+import { listAgentModels, type AgentModelsOptions } from './agents/models.js';
 import {
   readAgentSkills,
   installAgentSkill,
@@ -45,7 +47,7 @@ import {
 import { readSuggestions } from './agents/suggestions.js';
 import { requestVoid, type OperationOptions } from './http.js';
 import { ProtocolError } from './errors.js';
-import { boolean, object, text, type Parser } from './schema.js';
+import { boolean, object, text } from './schema.js';
 import {
   command,
   identity,
@@ -85,7 +87,9 @@ import {
   createAgentLifecycle,
   readAgentLifecycle,
   recoverAgentWorktree,
+  type AgentLifecycleCreateReceipt,
   type AgentLifecycleCreateRequest,
+  type AgentLifecycleOptions,
 } from './agents/lifecycle.js';
 import { accessibleAgent, accessibleAgentSource, accessibleAgentSummary } from './agents/shared.js';
 import { requireRefusal } from './unsupported.js';
@@ -175,15 +179,11 @@ export class Agents extends AgentDeliverables {
   }
   /** Discover the owner-authenticated desktop stream. The host opens its WebSocket. */
   desktop(id: string, options: OperationOptions = {}) {
-    return read(
-      this.config,
-      `/api/v1/agents/${segment(id)}/desktop`,
-      object({ websocket_url: text }),
-      options,
-    );
+    const path = `/api/v1/agents/${segment(id)}/desktop`;
+    return read(this.config, path, object({ websocket_url: text }), options);
   }
   /** Discover admitted models and their current runtime availability. */
-  models(id: string, options: OperationOptions = {}) {
+  models(id: string, options: AgentModelsOptions = {}) {
     return listAgentModels(this.config, id, options);
   }
   /** Read skill installation status and current runtime installation support. */
@@ -195,19 +195,27 @@ export class Agents extends AgentDeliverables {
     return installAgentSkill(this.config, id, body, options);
   }
   /** Read editable owner preferences and current native instruction support. */
-  preferences(id: string, options: OperationOptions = {}) {
+  preferences(id: string, options: AgentPreferencesOptions = {}) {
     return readAgentPreferences(this.config, id, options);
   }
   /** Rename or update instructions using the last observed revision. */
-  updatePreferences(id: string, body: UpdateAgentPreferencesRequest, options: CommandOptions) {
+  updatePreferences(
+    id: string,
+    body: UpdateAgentPreferencesRequest,
+    options: CommandOptions & AgentPreferencesOptions,
+  ) {
     return changeAgentPreferences(this.config, id, body, options);
   }
   /** Read desired runtime settings and their confirmation state. */
-  settings(id: string, options: OperationOptions = {}) {
+  settings(id: string, options: AgentSettingsOptions = {}) {
     return readAgentSettings(this.config, id, options);
   }
   /** Update an idle Agent; preserve body and key when retrying uncertain replies. */
-  updateSettings(id: string, body: UpdateAgentSettingsRequest, options: CommandOptions) {
+  updateSettings(
+    id: string,
+    body: UpdateAgentSettingsRequest,
+    options: CommandOptions & AgentSettingsOptions,
+  ) {
     return changeAgentSettings(this.config, id, body, options);
   }
   /** Read durable owner-visible service requests without granting access. */
@@ -232,7 +240,18 @@ export class Agents extends AgentDeliverables {
     return denyAgentAccess(this.config, id, requestId, options);
   }
   /** Admit or resume the exact same inline request with its original idempotency key. */
-  createLifecycle(body: AgentLifecycleCreateRequest, options: CommandOptions) {
+  createLifecycle(
+    body: AgentLifecycleCreateRequest,
+    options: CommandOptions & AgentLifecycleOptions & { readonly agentManager?: false },
+  ): Promise<AgentLifecycleCreateReceipt>;
+  createLifecycle(
+    body: AgentLifecycleCreateRequest,
+    options: CommandOptions & AgentLifecycleOptions,
+  ): ReturnType<typeof createAgentLifecycle>;
+  createLifecycle(
+    body: AgentLifecycleCreateRequest,
+    options: CommandOptions & AgentLifecycleOptions,
+  ) {
     return createAgentLifecycle(this.config, body, options);
   }
   desktopCapability(scope: DesktopScope = {}, options: OperationOptions = {}) {
@@ -247,7 +266,7 @@ export class Agents extends AgentDeliverables {
   }
 
   /** Read owner-visible provisioning progress; succeeded means the Agent is ready. */
-  readLifecycle(id: string, options: OperationOptions = {}) {
+  readLifecycle(id: string, options: AgentLifecycleOptions = {}) {
     return readAgentLifecycle(this.config, id, options);
   }
 
@@ -433,15 +452,15 @@ export class Agents extends AgentDeliverables {
     return readTranscriptPage(this.config, id, options);
   }
   usage(id: string, options: OperationOptions = {}) {
-    return this.readProjection(id, 'usage', agentUsage, options);
+    return readAgentProjection(this.config, id, 'usage', agentUsage, options);
   }
   resources(id: string, options: OperationOptions = {}) {
-    return this.readProjection(id, 'resources', agentResources, options);
+    return readAgentProjection(this.config, id, 'resources', agentResources, options);
   }
 
   /** Immutable creation facts; source details require current resource management. */
   provenance(id: string, options: OperationOptions = {}) {
-    return this.readProjection(id, 'provenance', agentProvenance, options);
+    return readAgentProjection(this.config, id, 'provenance', agentProvenance, options);
   }
 
   async source(id: string, options: OperationOptions = {}) {
@@ -453,21 +472,12 @@ export class Agents extends AgentDeliverables {
 
   /** Personal provenance or a shared creation category, under current access. */
   sourceAccessible(id: string, options: OperationOptions = {}) {
-    return this.readProjection(id, 'source', accessibleAgentSource, options);
+    return readAgentProjection(this.config, id, 'source', accessibleAgentSource, options);
   }
 
   /** Preserve the named terminal capability refusal; no attachment is available. */
   terminal(id: string, options: OperationOptions = {}): Promise<never> {
     return requireRefusal(this.config, `/api/v1/agents/${segment(id)}/terminal`, 'GET', options);
-  }
-
-  private readProjection<Value extends { readonly agent_id: string }>(
-    id: string,
-    name: string,
-    parse: Parser<Value>,
-    options: OperationOptions,
-  ) {
-    return readAgentProjection(this.config, id, name, parse, options);
   }
 
   private operate(

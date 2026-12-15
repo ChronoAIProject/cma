@@ -70,13 +70,31 @@ export function Button({
   );
 }
 
-export function PressButton({
-  variant = 'ghost',
-  size = 'md',
-  placement,
-  ...props
-}: Omit<AriaButtonProps, 'className'> & Pick<ButtonProps, 'variant' | 'size' | 'placement'>) {
-  return <AriaButton {...props} className={buttonClassName(variant, size, false, placement)} />;
+interface PressButtonProps extends Omit<AriaButtonProps, 'render' | 'className'> {
+  readonly placement?: string;
+  readonly variant?: ButtonVariant;
+  readonly size?: ButtonSize;
+  readonly title?: string;
+  readonly busy?: boolean;
+}
+
+export function PressButton({ placement, variant, size, title, busy, ...props }: PressButtonProps) {
+  return (
+    <AriaButton
+      {...props}
+      className={placement}
+      render={({ className, ...buttonProps }) => (
+        <Button
+          {...buttonProps}
+          variant={variant}
+          size={size}
+          placement={className}
+          title={title}
+          aria-busy={busy}
+        />
+      )}
+    />
+  );
 }
 
 /** Shares the Button treatment with a link or a library-owned control. */

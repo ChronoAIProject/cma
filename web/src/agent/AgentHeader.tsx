@@ -3,10 +3,12 @@ import { useContext, useEffect, useState, type Ref } from 'react';
 import type { AgentStatus } from '../api/types';
 import { AgentMascot } from '../brand/AgentMascot';
 import { agentVisual } from '../brand/agentVisual';
+import styles from './AgentSurfaceStates.module.css';
 import { sandboxStatusPresentation, type SandboxStatusObservation } from '../sandbox/presentation';
 import type { ActivityStatus } from './activityStatus';
 import { Button } from '../ui/Button';
 import { Badge, toneDot } from '../ui/Badge';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import type { TaskAcceptance } from '@cma/client';
 import { acceptanceForTurn, taskAcceptanceStatus } from './taskAcceptance';
 import { Menu, type MenuEntry } from '../ui/Menu';
@@ -21,9 +23,11 @@ import {
   IconShareOutline16,
 } from '../ui/icons';
 import './AgentHeader.css';
-import styles from './AgentHeader.module.css';
+import headerStyles from './AgentHeader.module.css';
 import { SETUP_ENVIRONMENT_NOTICE } from './setupEnvironment';
 import { OPEN_RUNTIME_UPDATE, OPEN_SANDBOX_TO_RESUME } from '../shell/treeActions';
+import { taskWords } from '../shell/taskStatus';
+import { statusLabel } from '../vocabulary/status';
 
 /** The conversation's compact, always-visible toolbar. Panels never own the stream. */
 export function AgentHeader({
@@ -104,6 +108,7 @@ export function AgentHeader({
           : 'neutral';
   const sandbox =
     parentSandbox && !accessUncertain ? sandboxStatusPresentation(parentSandbox) : undefined;
+  const sandboxTone = sandbox?.tone === 'active' ? 'neutral' : (sandbox?.tone ?? 'neutral');
   const SandboxPill = environmentHref ? 'a' : 'span';
   const startedAt = tone === 'active' ? Date.parse(activeRunStartedAt ?? '') : NaN;
   const [now, setNow] = useState(Date.now);
@@ -182,7 +187,7 @@ export function AgentHeader({
         ) : null}
         <AgentMascot visual={visual} size={32} decorative />
         <h1 ref={headingRef} tabIndex={-1} className="agent-toolbar__heading" aria-label={title}>
-          <span className={styles.titlePlacement}>
+          <span className={headerStyles.titlePlacement}>
             <span className="agent-toolbar__title" title={title}>
               {title}
             </span>
@@ -202,16 +207,20 @@ export function AgentHeader({
         </h1>
       </div>
       <div className="agent-toolbar__status" title={visual.detail}>
-        <span className="agent-toolbar__pill" data-tone={tone}>
+        <span className={`agent-toolbar__pill ${styles.activityStatus}`} data-tone={tone}>
           {toneDot(tone)}
-          <span>{visual.label}</span>
+          {visual.label === taskWords.loading || visual.label === statusLabel('ready') ? (
+            <AsyncStatus as="span" kind="refresh" message={visual.label} />
+          ) : (
+            <span>{visual.label}</span>
+          )}
           {now >= startedAt ? (
             <time dateTime={`PT${Math.floor((now - startedAt) / 1000)}S`}>
               {elapsedTime(now - startedAt)}
             </time>
           ) : null}
         </span>
-        {sandbox && parentSandbox ? (
+        {sandbox || (environmentHref && !accessUncertain) ? (
           <SandboxPill
             href={environmentHref}
             onClick={
@@ -229,12 +238,12 @@ export function AgentHeader({
                 onOpenEnvironment();
               })
             }
-            className="agent-toolbar__pill"
-            data-sandbox-status={sandbox.status}
-            data-tone={sandbox.tone === 'active' ? 'neutral' : sandbox.tone}
+            className={`agent-toolbar__pill ${styles.sandboxStatus}`}
+            data-sandbox-status={sandbox?.status ?? 'unknown'}
+            data-tone={sandboxTone}
           >
-            {toneDot(sandbox.tone === 'active' ? 'neutral' : sandbox.tone)}
-            Sandbox · {sandbox.label}
+            {toneDot(sandboxTone)}
+            {sandbox ? `Sandbox · ${sandbox.label}` : 'Sandbox'}
           </SandboxPill>
         ) : null}
         {readOnly ? <Badge tone="neutral">Read only</Badge> : null}

@@ -41,7 +41,10 @@ export class QueuedCommandTracker {
   private discoveryError?: string;
   private storageError?: string;
 
-  constructor(private readonly session: AgentV2Session) {}
+  constructor(
+    private readonly session: AgentV2Session,
+    readonly epoch: number,
+  ) {}
 
   private retain(commandId: string, responseId?: string, input?: string) {
     let entry = this.known.get(commandId);
@@ -139,10 +142,18 @@ export class QueuedCommandTracker {
     };
   }
 
-  refresh(allowCompatibilityRetry = true) {
+  refresh(allowCompatibilityRetry = false) {
     this.refreshRevision += 1;
     this.discoveryPollAt = 0;
     if (allowCompatibilityRetry && this.discoveryFailures === 0) this.discoveryRetryAt = 0;
+  }
+
+  get retryAt() {
+    return Math.max(this.discoveryRetryAt, this.throttleUntil);
+  }
+
+  private get discoveryAfter() {
+    return Math.max(this.discoveryRetryAt, this.discoveryPollAt);
   }
 
   beginMutation(item: QueuedInputRow) {
@@ -177,14 +188,20 @@ export class QueuedCommandTracker {
 
   async observe(
     signal: AbortSignal,
-    active: boolean,
+    isActive: () => boolean,
     identityChanged: (error: unknown) => boolean,
     hasDelivered?: (commandId: string, responseId: string) => boolean,
     resolved?: (responseId: string) => void,
     isCurrent = () => !signal.aborted,
+    discovery?: {
+      readonly onAuthorize: () => void;
+      readonly onDispatch: () => () => void;
+      readonly onPublish: () => void;
+    },
   ) {
     if (Date.now() < this.throttleUntil)
       return { next: Math.max(2000, this.throttleUntil - Date.now()), cooldown: 2000 };
+    if (Date.now() >= this.discoveryAfter) discovery?.onAuthorize();
     await this.session.authorize(signal);
     if (!isCurrent()) return;
     const removals = this.seed();
@@ -201,19 +218,21 @@ export class QueuedCommandTracker {
         entry.row = undefined;
       }
     }
-    const discoveryAfter = Math.max(this.discoveryRetryAt, this.discoveryPollAt);
+    const discoveryAfter = this.discoveryAfter;
     let discoveryProof: (() => boolean) | undefined;
     if (Date.now() >= discoveryAfter) {
       const generation = this.generation;
       const refreshRevision = this.refreshRevision;
       try {
+        const acknowledge = discovery?.onDispatch();
         const page = await this.session.responses.listQueuedInputs(this.session.journal.agentId, {
           signal,
         });
         await this.session.authorize(signal);
         discoveryProof = createIdentityHandoff();
         signal.throwIfAborted();
-        if (generation === this.generation) {
+        if (!isCurrent()) return;
+        if (generation === this.generation && refreshRevision === this.refreshRevision) {
           // Validate all identities before changing any queue membership.
           for (const item of page.data)
             this.validate(this.retain(item.response.receipt.command_id), item.response);
@@ -246,6 +265,8 @@ export class QueuedCommandTracker {
           this.discoveryFailures = 0;
           this.discoveryRetryAt = 0;
           this.discoveryRetry = 2000;
+          acknowledge?.();
+          discovery?.onPublish();
         }
         const revision = JSON.stringify(
           page.data.map(({ response, command_revision, editable }) => [
@@ -259,7 +280,7 @@ export class QueuedCommandTracker {
         );
         const unchanged = this.queueRevision === revision;
         this.queueRevision = revision;
-        const idle = page.data.length === 0 && !active;
+        const idle = page.data.length === 0 && !isActive();
         const delay = page.data.length > 0 && !unchanged ? 2000 : 10000;
         this.discoveryNext = idle ? Infinity : Date.now() + delay;
         // An observer wake for another command must preserve discovery's cadence.

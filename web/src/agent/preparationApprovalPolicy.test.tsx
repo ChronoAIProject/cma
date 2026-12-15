@@ -9,7 +9,6 @@ import type { AgentResourceState } from './controllerTypes';
 import type { ConversationState } from './model';
 import { MessageStream } from './MessageStream';
 import { usePreparationProgress } from './preparationProgress';
-import { ReadinessWake } from './readinessWait';
 import { harness, cursor } from './transport/controller.fixture';
 import { deferred } from './transport/load.test.fixture';
 import { foldV2Item, foldV2Frame } from './transport/projection';
@@ -65,7 +64,6 @@ async function setup(initiallySupported = true) {
   h.snapshot.mockReset().mockReturnValueOnce(pending.promise);
   const errors = vi.fn();
   const liveCursor = { current: conversation.cursor };
-  const wake = new ReadinessWake();
   const hook = renderHook(() =>
     usePreparationProgress({
       agentId: 'agt_1',
@@ -77,7 +75,6 @@ async function setup(initiallySupported = true) {
       liveCursor,
       hierarchyChanged: { current: undefined },
       onIdentityChange: () => false,
-      wake,
     }),
   );
   await waitFor(() => expect(h.snapshot).toHaveBeenCalledOnce());

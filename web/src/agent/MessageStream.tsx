@@ -17,6 +17,7 @@ import { messageAuthor, type MessageUser } from './MessageIdentity';
 import { useMessageArrival } from './messageArrival';
 import { ActiveThinking } from './ActiveThinking';
 import timeline from './TurnLayout.module.css';
+import styles from './AgentSurfaceStates.module.css';
 import { MessageFooter } from './MessageFooter';
 import type { MessageFeedbackControls } from './useMessageFeedback';
 import { Button } from '../ui/Button';
@@ -141,7 +142,10 @@ export function MessageStream({
   return (
     <MessageResources media={mediaAccess} deliverables={deliveryAccess}>
       <Transcript historyOnly={historyOnly} streamRef={streamRef}>
-        {items.length === 0 && !optimisticMessages?.length && activeRunId === undefined ? (
+        {!historyLoading &&
+        items.length === 0 &&
+        !optimisticMessages?.length &&
+        activeRunId === undefined ? (
           <ConversationEmpty message={emptyMessage} status={agentStatus} />
         ) : null}
         {items.map((entry) =>
@@ -304,7 +308,11 @@ function Transcript({
   readonly children: ReactNode;
 }) {
   const messages = (
-    <div className="message-stream" aria-live="polite" ref={streamRef}>
+    <div
+      className={`message-stream ${styles.conversationMessages}`}
+      aria-live="polite"
+      ref={streamRef}
+    >
       {children}
     </div>
   );

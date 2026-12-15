@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ApiError } from '@cma/client';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ApiError, raceWithAbortSignal } from '@cma/client';
 import { CommandKeys, type CmaWebClient } from '../api/client';
 import type { SandboxRuntimeUpdate } from '../api/types';
+import type { PendingReadActivity } from '../data/readScheduler';
 
 type Receipt = { readonly runtimeUpdate: SandboxRuntimeUpdate; readonly revision: number };
 export type RuntimeUpdateObservation = { readonly revision: number; readonly observedAt: string };
@@ -14,6 +15,7 @@ interface Intent {
   readonly targetChangedAt?: number;
   readonly parkedConversation?: boolean;
   readonly recoveryConflict?: { readonly requestId?: string };
+  readonly attempt?: PendingReadActivity;
 }
 
 // Keep exact unresolved requests through navigation within this authenticated client.
@@ -27,10 +29,11 @@ export function useRuntimeUpdate(
   observation: RuntimeUpdateObservation,
   permitted: boolean,
   onAccepted: (receipt: Receipt) => void,
+  epoch: number,
 ) {
   const scope = useMemo(
-    () => ({ client, sandboxId, ownerId, key: JSON.stringify([ownerId, sandboxId]) }),
-    [client, sandboxId, ownerId],
+    () => ({ client, key: JSON.stringify([ownerId, epoch, sandboxId]) }),
+    [client, sandboxId, ownerId, epoch],
   );
   const [stored, setStored] = useState(() => ({
     scope,
@@ -58,7 +61,7 @@ export function useRuntimeUpdate(
     },
     [client, scope],
   );
-  useEffect(() => {
+  useLayoutEffect(() => {
     return () => {
       work.current?.abort();
       work.current = undefined;
@@ -72,21 +75,24 @@ export function useRuntimeUpdate(
   const submit = async (next: Intent) => {
     if (!permitted || !client.updateSandboxRuntime || work.current) return;
     const request = new AbortController();
+    const attempt = { expiresAt: performance.now() + 30_000 };
+    const active = { ...next, attempt };
     work.current = request;
     setRunning(request);
     publish({
-      ...next,
+      ...active,
       refused: false,
       message: 'The update request is not yet confirmed. Retry to check this same request.',
     });
     const timeout = setTimeout(() => request.abort(), 15_000);
     try {
-      const receipt = await client.updateSandboxRuntime(sandboxId, next.target, {
+      const pending = client.updateSandboxRuntime(sandboxId, next.target, {
         idempotencyKey: next.key,
         signal: request.signal,
       });
+      const receipt = await raceWithAbortSignal(request.signal, () => pending);
       request.signal.throwIfAborted();
-      publish({ ...next, receipt });
+      publish({ ...active, receipt });
       onAccepted(receipt);
     } catch (error) {
       if (!request.signal.aborted) {
@@ -98,7 +104,7 @@ export function useRuntimeUpdate(
             ? { requestId: error.requestId }
             : undefined;
         publish({
-          ...next,
+          ...active,
           refused,
           targetChangedAt: targetChanged ? Date.now() : undefined,
           recoveryConflict,
@@ -122,6 +128,7 @@ export function useRuntimeUpdate(
 
   return {
     intent,
+    pendingActivity: intent && !intent.refused && !intent.receipt ? intent.attempt : undefined,
     busy: running !== undefined && !running.signal.aborted,
     start: (target: string, parkedConversation: boolean) => {
       if (intent && !intent.refused) return;

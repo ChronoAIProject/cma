@@ -6,6 +6,8 @@ import {
   type AnswerContext,
 } from '@cma/client';
 import type { ReadOptions } from '../../api/client';
+import { currentTransportUser } from '../../auth/retryMetadata';
+import { foregroundAccount, readAuthority, type ReadRuntime } from '../../data/readRuntime';
 import {
   agentTransportJournal,
   guardAgentTransportIdentity,
@@ -32,6 +34,7 @@ export interface AgentTransportOptions {
 }
 
 export class AgentV2Session {
+  private static readonly usedFirstReplyControls = new WeakSet<V2ResponseControls>();
   private approvalProjectionInvalidated = false;
 
   invalidateApprovalProjection() {
@@ -46,6 +49,7 @@ export class AgentV2Session {
   readonly stopRetry = new StopRetryObservation();
   private firstReplyControls?: V2ResponseControls;
   private entryHandoff?: () => boolean;
+  private lastReplay?: { epoch: number; at: number };
   private readonly admittedInputs = new Map<
     string,
     { receipt: V2ResponseReceipt; input: string }
@@ -87,6 +91,7 @@ export class AgentV2Session {
 
   /** Only the current view may offer a single-use first-reply revision. */
   offerFirstReplyControls(observed: V2ResponseControls) {
+    if (AgentV2Session.usedFirstReplyControls.has(observed)) return;
     this.firstReplyControls = observed;
     return () => {
       if (this.firstReplyControls === observed) this.firstReplyControls = undefined;
@@ -96,6 +101,7 @@ export class AgentV2Session {
   takeFirstReplyControls() {
     const observed = this.firstReplyControls;
     this.firstReplyControls = undefined;
+    if (observed) AgentV2Session.usedFirstReplyControls.add(observed);
     return observed;
   }
 
@@ -115,6 +121,30 @@ export class AgentV2Session {
 
   async authorize(signal?: AbortSignal): Promise<void> {
     return this.checkIdentity(this.options.currentUser, signal);
+  }
+
+  async authorizeReplay(runtime: ReadRuntime, epoch: number, signal: AbortSignal) {
+    const previous = this.lastReplay;
+    this.lastReplay = { epoch, at: Date.now() };
+    return previous?.epoch === epoch && previous.at < foregroundAccount(runtime).after
+      ? this.authorizeForeground(runtime, epoch, signal)
+      : this.authorize(signal);
+  }
+
+  async authorizeForeground(runtime: ReadRuntime, epoch: number, signal: AbortSignal) {
+    const { provider, after } = foregroundAccount(runtime);
+    if (!provider) return this.authorize(signal);
+    const authority = readAuthority(runtime, [
+      this.owner,
+      epoch,
+      'responses',
+      'agent',
+      this.journal.agentId,
+      'replay',
+    ]);
+    if (!authority.canRead()) throw new DOMException('Read unavailable', 'AbortError');
+    await this.checkIdentity(currentTransportUser(provider, after), signal);
+    if (!authority.canRead()) throw new DOMException('Read unavailable', 'AbortError');
   }
 
   /** Cancel must not wait for an unrelated projection's identity request. */
@@ -197,6 +227,7 @@ export class AgentV2Session {
     answerContext?: AnswerContext,
     onRetained?: (key: string) => void,
     beforeSubmit?: () => void,
+    onDispatch?: () => void,
   ) {
     return this.withRecovery(signal, async (recovery) => {
       await recovery.retry(() => this.checkIdentity(this.inputUser, recovery.signal));
@@ -208,6 +239,7 @@ export class AgentV2Session {
         },
         onReceiptObserved,
         onRetained,
+        onDispatch,
         answerContext,
         signal: recovery.signal,
         recovery,

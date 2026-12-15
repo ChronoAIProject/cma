@@ -57,7 +57,7 @@ it('distinguishes an unstarted ready task from a successfully completed ready ta
   render(
     <ManagerNavigation
       {...taskNavigationProps}
-      navigation={{ status: 'ready', items, refresh: vi.fn() }}
+      navigation={{ status: 'ready', items, refresh: vi.fn(), refreshFromEvent: vi.fn() }}
     />,
   );
   expect(
@@ -81,6 +81,7 @@ it('opens Sandbox management through Tasks filters and returns to the selected f
           status: 'ready',
           items: navigationFixture('active', 'working'),
           refresh: vi.fn(),
+          refreshFromEvent: vi.fn(),
         }}
       />
     );
@@ -126,7 +127,7 @@ it('announces zero, one and multiple filtered Tasks while returning focus to the
   render(
     <ManagerNavigation
       {...taskNavigationProps}
-      navigation={{ status: 'ready', items, refresh: vi.fn() }}
+      navigation={{ status: 'ready', items, refresh: vi.fn(), refreshFromEvent: vi.fn() }}
     />,
   );
   const announcement = screen.getByRole('status');
@@ -170,7 +171,7 @@ it('uses human task titles and keeps an owner title ahead of runtime and configu
   render(
     <ManagerNavigation
       {...taskNavigationProps}
-      navigation={{ status: 'ready', items, refresh: vi.fn() }}
+      navigation={{ status: 'ready', items, refresh: vi.fn(), refreshFromEvent: vi.fn() }}
     />,
   );
   expect(screen.getAllByRole('treeitem', { name: /^Untitled task/ })).toHaveLength(2);
@@ -214,7 +215,12 @@ it('restores shared task scope, focus and scroll after browsing a different envi
           route={route}
           onNavigate={onNavigate}
           client={client}
-          navigation={{ status: 'ready', items: navigationFixture(), refresh: vi.fn() }}
+          navigation={{
+            status: 'ready',
+            items: navigationFixture(),
+            refresh: vi.fn(),
+            refreshFromEvent: vi.fn(),
+          }}
         />
       </div>
     );
@@ -270,7 +276,7 @@ it('filters by completed task outcome without confusing ready or failed turns', 
   render(
     <ManagerNavigation
       {...taskNavigationProps}
-      navigation={{ status: 'ready', items, refresh: vi.fn() }}
+      navigation={{ status: 'ready', items, refresh: vi.fn(), refreshFromEvent: vi.fn() }}
     />,
   );
   await expandNavigationFilters(user);
@@ -306,7 +312,7 @@ it('preserves a failed turn under a paused parent while holding successful tasks
   render(
     <ManagerNavigation
       {...taskNavigationProps}
-      navigation={{ status: 'ready', items, refresh: vi.fn() }}
+      navigation={{ status: 'ready', items, refresh: vi.fn(), refreshFromEvent: vi.fn() }}
     />,
   );
   expect(

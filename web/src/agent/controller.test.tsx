@@ -414,7 +414,7 @@ describe('Agent controller loading', () => {
         'agt_1',
         new AbortController().signal,
       ),
-    ).rejects.toThrow(/different resources/i);
+    ).rejects.toThrow('Agent projections changed identity.');
   });
 
   it('rejects the first event page when its cursor does not advance', async () => {

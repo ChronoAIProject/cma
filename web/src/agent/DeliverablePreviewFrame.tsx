@@ -22,10 +22,13 @@ export function DeliverablePreviewFrame({
 }) {
   const [selected, setSelected] = useState<DeliverableSelection>();
   const [opening, setOpening] = useState(0);
+  const activeOpening = useRef<{ selected: DeliverableSelection; opening: number }>(undefined);
   const returnFocus = useRef<HTMLElement | undefined>(undefined);
   const returnScroll = useRef<{ element: HTMLElement; top: number } | undefined>(undefined);
   useLayoutEffect(() => {
-    if (selected || !returnFocus.current) return;
+    if (selected) return;
+    activeOpening.current = undefined;
+    if (!returnFocus.current) return;
     if (returnScroll.current?.element.isConnected)
       returnScroll.current.element.scrollTop = returnScroll.current.top;
     returnScroll.current = undefined;
@@ -49,6 +52,12 @@ export function DeliverablePreviewFrame({
     setSelected(undefined);
     onDetailsClose?.();
   }, [selected, onDetailsClose]);
+  const dismissDenied = useCallback(() => {
+    if (activeOpening.current?.selected !== selected || activeOpening.current?.opening !== opening)
+      return;
+    activeOpening.current = undefined;
+    close();
+  }, [close, opening, selected]);
   useEffect(() => {
     if (!selected) return;
     const escape = (event: KeyboardEvent) => {
@@ -71,7 +80,9 @@ export function DeliverablePreviewFrame({
               element instanceof HTMLElement ? { element, top: element.scrollTop } : undefined;
           }
           onPreviewOpen();
-          setOpening((value) => value + 1);
+          const next = (activeOpening.current?.opening ?? opening) + 1;
+          activeOpening.current = { selected: value, opening: next };
+          setOpening(next);
           setSelected(value);
         },
       }}
@@ -92,7 +103,12 @@ export function DeliverablePreviewFrame({
               {props.details}
             </div>
             {selected ? (
-              <DeliverablePreview key={opening} selected={selected} onClose={close} />
+              <DeliverablePreview
+                key={opening}
+                selected={selected}
+                onClose={close}
+                onDenied={dismissDenied}
+              />
             ) : null}
           </>
         }

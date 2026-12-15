@@ -172,6 +172,7 @@ it.each([
     const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
     fireEvent(document, new Event('visibilitychange', { bubbles: true }));
     hidden.mockRestore();
+    fireEvent(document, new Event('visibilitychange', { bubbles: true }));
   }
   if (change === 'running')
     view.rerender(
@@ -203,7 +204,7 @@ it('lets the owner cancel required account setup without sending or losing the d
   const wizard = await screen.findByRole('dialog', { name: 'Connect your accounts' });
   await act(async () => completePassive(missing));
   expect(send).not.toHaveBeenCalled();
-  fireEvent.click(within(wizard).getByRole('button', { name: 'Cancel' }));
+  fireEvent.click(await within(wizard).findByRole('button', { name: 'Cancel' }));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(field).toHaveValue(draft);
   expect(send).not.toHaveBeenCalled();
@@ -218,7 +219,7 @@ it('lets a slash-command draft open and cancel account setup after passive refus
   expect(sendButton()).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: 'Connect accounts' }));
   const wizard = await screen.findByRole('dialog', { name: 'Connect your accounts' });
-  fireEvent.click(within(wizard).getByRole('button', { name: 'Cancel' }));
+  fireEvent.click(await within(wizard).findByRole('button', { name: 'Cancel' }));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Connect accounts' })).toBeEnabled();
   expect(field).toHaveValue('/status');

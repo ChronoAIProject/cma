@@ -231,12 +231,16 @@ it('shows a saved generated result after a pending read, reopens it, and recover
     .mockResolvedValue(saved);
   const initial = await setup(read);
   await waitFor(() => expect(read).toHaveBeenCalledOnce());
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] });
   await act(async () => pending({ status: 'pending', set: null }));
   expect(screen.queryByText('Suggested follow-ups')).not.toBeInTheDocument();
-  await act(() => vi.advanceTimersByTimeAsync(1500));
-  const button = screen.getByRole('button', { name: saved.set.items[0]!.text });
-  vi.useRealTimers();
+  const button = await screen.findByRole(
+    'button',
+    { name: saved.set.items[0]!.text },
+    {
+      timeout: 3500,
+    },
+  );
+  expect(read).toHaveBeenCalledTimes(2);
   expect(button).toBeEnabled();
   expect(read.mock.calls[0]?.slice(0, 2)).toEqual(['agt_1', saved.set.scope]);
   initial.view.unmount();

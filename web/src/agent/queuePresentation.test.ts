@@ -85,6 +85,27 @@ it('preserves recovered queue entries and bridges their own start before the dur
   });
 });
 
+it('suppresses the delivered identity while keeping a distinct queue row with the same text', () => {
+  const delivered = row('delivered');
+  const waiting = { ...row('waiting'), input: delivered.input };
+  const state: ConversationState = {
+    ...conversation,
+    messages: [
+      {
+        id: 'event:2',
+        role: 'user',
+        content: delivered.input,
+        status: 'complete',
+        commandId: delivered.commandId,
+        responseId: delivered.responseId,
+      },
+    ],
+  };
+  expect(queuePresentation(state, [], { ...queue([]), items: [delivered, waiting] }).items).toEqual(
+    [waiting],
+  );
+});
+
 it('retains admitted input when discovery omits it without outcome evidence', () => {
   const control = queue(['b']);
   expect(

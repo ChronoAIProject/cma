@@ -40,7 +40,12 @@ async function files(page: Page) {
       contents.set(body.path, value);
       writes.push(body.path);
       return route.fulfill({
-        json: { path: body.path, size_bytes: Buffer.byteLength(value), sha256: digest(value) },
+        json: {
+          path: body.path,
+          size_bytes: Buffer.byteLength(value),
+          sha256: digest(value),
+          deleted: null,
+        },
       });
     }
     expect(request.method()).toBe('GET');

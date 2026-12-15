@@ -1,10 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
-import { observeRead } from '../../agent/transport/readObserver';
-import { retrySchedule } from '../../agent/transport/readRetry';
+import { ApiError } from '@cma/client';
 import type { ReadOptions } from '../../api/client';
 import { useCmaClient } from '../../api/context';
-import { useAgentDetailRequest } from '../agentDetails/request';
-import { useResourceAuthority } from '../resourceQuery';
+import { useResourceQuery } from '../resourceQuery';
 
 export type AgentFactState<Value> =
   | { readonly status: 'loading' | 'unavailable'; readonly agentId: string }
@@ -14,42 +11,22 @@ export type AgentFactState<Value> =
 export function useAgentFact<Value extends { readonly agent_id: string }>(
   agentId: string,
   enabled: boolean,
+  kind: 'source' | 'provenance',
   read: (id: string, options?: ReadOptions) => Promise<Value>,
 ): AgentFactState<Value> {
   const client = useCmaClient();
-  const run = useAgentDetailRequest(agentId);
-  const { enabled: authorized } = useResourceAuthority();
-  const request = useMemo(
-    () => ({ agentId, enabled: enabled && authorized, client, read, run }),
-    [agentId, enabled, authorized, client, read, run],
-  );
-  const [state, setState] = useState<{
-    readonly request: typeof request;
-    readonly result: AgentFactState<Value>;
-  }>();
-  useEffect(() => {
-    if (!request.enabled) return;
-    let failures = 0;
-    const observer = observeRead(
-      async (signal) => {
-        try {
-          const value = await request.run('agent-fact', signal, (active) =>
-            request.read.call(request.client, request.agentId, { signal: active }),
-          );
-          if (value.agent_id !== request.agentId) throw new Error('Agent fact identity mismatch');
-          if (!signal.aborted)
-            setState({ request, result: { status: 'ready', agentId: request.agentId, value } });
-          failures = 0;
-          return { next: 60_000, cooldown: 1000 };
-        } catch (error) {
-          if (!signal.aborted)
-            setState({ request, result: { status: 'unavailable', agentId: request.agentId } });
-          if (!signal.aborted) return retrySchedule(error, ++failures);
+  const { state } = useResourceQuery(client, {
+    key: ['agent-fact', agentId, kind],
+    resourceClass: 'facts',
+    retryWhen: (error: ApiError) => error.isRetryable && error.retryAfterMs !== undefined,
+    read: enabled
+      ? async (signal) => {
+          const value = await read.call(client, agentId, { signal });
+          if (value.agent_id !== agentId) throw new Error('Agent fact identity mismatch');
+          return { value };
         }
-      },
-      { immediateForeground: true },
-    );
-    return () => observer.dispose();
-  }, [request]);
-  return state?.request === request && enabled ? state.result : { status: 'loading', agentId };
+      : undefined,
+  });
+  if (state.status === 'ready') return { status: 'ready', agentId, value: state.value };
+  return { status: state.status === 'error' ? 'unavailable' : 'loading', agentId };
 }

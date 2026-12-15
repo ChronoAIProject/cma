@@ -6,6 +6,7 @@ import { Console } from './Console';
 import { CmaClientProvider } from './api/context';
 import { AGENT_DETAIL } from './test/agent';
 import { sandboxFixture } from './test/hierarchy';
+import { personalDraftAccess } from './test/consoleDraft.fixture';
 import { WIRE_AGENT } from './test/rest';
 import { taskExperience } from './test/taskExperience';
 import { connectionClient, type ConnectionReport } from './connections/client';
@@ -46,6 +47,7 @@ async function setup(paused = false) {
         sandbox: { ...WIRE_AGENT.sandbox, id: AGENT_DETAIL.sandbox.id },
       }),
   });
+  vi.spyOn(resourceViews.resourceAccess, 'effective').mockResolvedValue(personalDraftAccess);
   const upload = vi.fn(async () => ({
     id: `att_${'a'.repeat(64)}`,
     agentId: agent,
@@ -73,6 +75,7 @@ async function setup(paused = false) {
   );
   const journal = agentTransportJournal(sessionStorage, owner, agent);
   const view = render(show());
+  await flush();
   await act(async () => vi.dynamicImportSettled());
   await flush();
   expect(h.streaming).toBe(true);

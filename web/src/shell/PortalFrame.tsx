@@ -1,5 +1,6 @@
 import { useId, type ReactNode } from 'react';
 import { useAuth } from '../auth/context';
+import { useAccessGate } from '../auth/useAccessGate';
 import { consoleLinks } from '../ConsoleLinks';
 import { canOpenOperations } from '../operator/capabilities';
 import { ProfileMenu } from '../profile/ProfileMenu';
@@ -29,6 +30,8 @@ export function PortalFrame({
   readonly onSidebarCollapsedChange: (collapsed: boolean) => void;
 }) {
   const { state, signOut, signIn } = useAuth();
+  const gate = useAccessGate();
+  const user = gate.canRead && state.status === 'authenticated' ? state.user : undefined;
   const navigationLocked = route.kind === 'home';
   const gateway = route.kind === 'event_gateway' || isBotRoute(route);
   const mainId = useId();
@@ -52,8 +55,7 @@ export function PortalFrame({
           collapsed={collapsed}
           onToggleCollapsed={navigationLocked ? undefined : onToggle}
           links={consoleLinks(route, {
-            operations:
-              state.status === 'authenticated' && canOpenOperations(state.user.capabilities),
+            operations: user !== undefined && canOpenOperations(user.capabilities),
           })}
           onNavigate={(next) => {
             closeNavigation();
@@ -61,11 +63,11 @@ export function PortalFrame({
           }}
           navigation={navigation}
           newAgent={createAction}
-          showTheme={state.status === 'authenticated'}
+          showTheme={user !== undefined}
           account={
-            state.status === 'authenticated' ? (
+            user !== undefined ? (
               <ProfileMenu
-                user={state.user}
+                user={user}
                 collapsed={collapsed}
                 onNavigate={(next) => {
                   if (next.kind !== 'usage') closeNavigation();
@@ -73,7 +75,7 @@ export function PortalFrame({
                 }}
                 onSignOut={() => void signOut()}
               />
-            ) : (
+            ) : gate.state === 'sign_in_required' ? (
               <button
                 type="button"
                 className="sidebar__sign-in"
@@ -83,7 +85,7 @@ export function PortalFrame({
               >
                 {collapsed ? '→' : 'Sign in'}
               </button>
-            )
+            ) : undefined
           }
         />
       )}

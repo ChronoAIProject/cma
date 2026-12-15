@@ -1,5 +1,50 @@
-import type { AgentDetail } from '../api/types';
+import type { CmaWebClient } from '../api/client';
+import type { AgentDetail, SandboxDetail } from '../api/types';
+import { useResourceQuery } from '../data/resourceQuery';
 import type { SelectedRetiredAgent } from '../useDeletionNoticeReconciliation';
+
+export function useConfirmedRetirement(
+  client: CmaWebClient,
+  candidate: SelectedRetiredAgent | undefined,
+) {
+  const sandboxId = candidate?.detail.sandbox.id;
+  const viewerId = candidate?.viewerId;
+  const observation = useResourceQuery(client, {
+    retainStale: true,
+    key: [
+      'retirement-confirmation',
+      viewerId ?? null,
+      candidate?.authEpoch ?? null,
+      sandboxId ?? null,
+    ],
+    read:
+      sandboxId === undefined
+        ? undefined
+        : async (signal) => {
+            const sandbox = await client.readSandbox(sandboxId, { signal });
+            if (sandbox.id !== sandboxId || sandbox.owner !== viewerId)
+              throw new Error('The parent Sandbox could not be confirmed.');
+            return { value: sandbox.status === 'retired' };
+          },
+  });
+  return {
+    retirementPending: candidate !== undefined && observation.state.status !== 'ready',
+    selectedRetired:
+      observation.state.status === 'ready' && observation.state.value ? candidate : undefined,
+  };
+}
+
+export function currentSandboxLifecycle(
+  observation: { readonly sandbox: SandboxDetail; readonly stale: boolean } | undefined,
+  sandboxId: string,
+  viewerId?: string,
+): SandboxDetail | undefined {
+  if (observation === undefined || observation.stale) return undefined;
+  const { sandbox } = observation;
+  if (sandbox.id !== sandboxId || (viewerId !== undefined && sandbox.owner !== viewerId))
+    return undefined;
+  return sandbox;
+}
 
 export interface RetiredAgentIdentity {
   readonly viewerId: string;

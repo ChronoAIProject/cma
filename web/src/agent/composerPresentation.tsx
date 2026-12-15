@@ -2,7 +2,7 @@ import { AsyncStatus } from '../ui/AsyncStatus';
 import type { AgentStatus } from '../api/types';
 import { Button } from '../ui/Button';
 import { Presence } from '../ui/Presence';
-import type { SandboxInputAvailability } from './sandboxInput';
+import { sandboxCheckingNotice, type SandboxInputAvailability } from './sandboxInput';
 import { RESTART_AVAILABLE_MESSAGE, STOPPED_AGENT_MESSAGE } from './stopAgentCopy';
 
 export function composerInputAvailability(
@@ -65,7 +65,12 @@ export function ComposerStatusNotice({
   return (
     <Presence>
       {notice === undefined ? null : (
-        <AsyncStatus as="p" id={id} className="agent-composer__notice" live="polite">
+        <AsyncStatus
+          as="p"
+          id={id}
+          className={notice === sandboxCheckingNotice ? 'sr-only' : 'agent-composer__notice'}
+          live="polite"
+        >
           {notice}
         </AsyncStatus>
       )}

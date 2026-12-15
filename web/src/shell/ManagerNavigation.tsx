@@ -8,7 +8,6 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type ReactNode,
   type Ref,
 } from 'react';
 import { RetiredAgentRow } from './PersonalAgentTree';
@@ -31,11 +30,12 @@ import { Button } from '../ui/Button';
 import { sameAgent } from '../agent/status';
 import type { ActivityStatus } from '../agent/activityStatus';
 import { Tree, type TreeAction, type TreePermissions } from './Tree';
-import type { NavigationState } from './navigation';
+import type { NavigationState, useNavigation } from './navigation';
 import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { NavigationFilters, type NavigationView } from './NavigationFilters';
 import { TreeCreationScope } from './treeCreationScope';
 import { useNavigationFilterState } from './navigationFilterState';
+import { useTreeFocus } from './useTreeFocus';
 
 export interface EnvironmentNavigationHandle {
   openEnvironments(options?: {
@@ -110,7 +110,6 @@ function ViewerNavigation({
   onScope,
   onViewDeletion,
   onViewAllDeletions,
-  deletionNotice,
   onNavigate,
   onRestoreTaskRoute = onNavigate,
   onAgentIntent,
@@ -130,7 +129,7 @@ function ViewerNavigation({
   readonly choices?: NavigationScopeChoices;
   readonly route: AppRoute;
   readonly viewerId: string;
-  readonly navigation: NavigationState & { refresh: () => void };
+  readonly navigation: ReturnType<typeof useNavigation>;
   readonly currentAgent?: AgentDetail;
   readonly currentActivity?: ActivityStatus;
   readonly currentTurnId?: string;
@@ -142,7 +141,6 @@ function ViewerNavigation({
   readonly onScope: (scope: string) => void;
   readonly onViewDeletion: (id: string) => void;
   readonly onViewAllDeletions?: () => void;
-  readonly deletionNotice?: ReactNode;
   readonly onNavigate: (route: AppRoute) => void;
   readonly onRestoreTaskRoute?: (route: AppRoute) => void;
   readonly onAgentIntent?: (agentId: string, active: boolean) => void;
@@ -252,7 +250,7 @@ function ViewerNavigation({
     const request = `${currentAgent.id}:${currentAgent.updatedAt}`;
     if (refreshRequestedFor.current === request) return;
     refreshRequestedFor.current = request;
-    navigation.refresh();
+    navigation.refreshFromEvent();
   }, [currentAgent, navigation]);
   useLayoutEffect(() => {
     if (!modeChanged.current || sidebar?.collapsed) return;
@@ -317,6 +315,12 @@ function ViewerNavigation({
           deletions.delete(sandbox.id);
       }
   }
+  // The tree can unmount during account renewal while its focused row still has a parent.
+  const environmentFocus = useTreeFocus(
+    view === 'sandbox' && environmentScope === '',
+    filtersOpen ? statusButtonRef : filterButtonRef,
+    navigation.status === 'loading',
+  );
   const navigationPanel = (panelView: NavigationView) => (
     <ScopedNavigation
       route={panelView === 'agent' && view === 'sandbox' ? taskReturn.route : route}
@@ -344,6 +348,7 @@ function ViewerNavigation({
                 onShowAll={() => filters.select('agent', 'all')}
                 showAllRef={panelView === 'agent' ? itemRef('show-all') : undefined}
                 focusFallbackRef={filtersOpen ? statusButtonRef : filterButtonRef}
+                restoreRowFocus={panelView !== 'sandbox'}
                 attention={observedAttention}
                 showDeletionProgress={false}
                 currentTask={
@@ -455,7 +460,6 @@ function ViewerNavigation({
           Filters apply now but cannot be remembered after refresh.
         </AsyncStatus>
       ) : null}
-      {view === 'sandbox' && !sidebar?.collapsed ? deletionNotice : null}
       <div
         ref={scrollport}
         className="manager-navigation__list"
@@ -476,7 +480,9 @@ function ViewerNavigation({
             {navigationPanel('agent')}
           </div>
           {environmentsOpened ? (
-            <div hidden={view !== 'sandbox'}>{navigationPanel('sandbox')}</div>
+            <div hidden={view !== 'sandbox'} {...environmentFocus}>
+              {navigationPanel('sandbox')}
+            </div>
           ) : null}
         </TreeCreationScope>
       </div>

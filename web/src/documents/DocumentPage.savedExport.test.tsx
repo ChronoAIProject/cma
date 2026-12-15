@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createHash, webcrypto } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
+import { createClient } from '@cma/client';
 import { DocumentError, type DocumentSource } from '../api/documents';
 import { documentsClient } from '../api/rest/documents';
 import { DocumentPage } from './DocumentPage';
@@ -328,11 +329,15 @@ it.each([
   if (recheck) {
     fetcher
       .mockResolvedValueOnce(Response.json(view))
-      .mockResolvedValueOnce(Response.json({ code: 'document_not_found' }, { status: 404 }));
+      .mockResolvedValueOnce(
+        Response.json(
+          { code: 'document_not_found', detail: 'Document not found.' },
+          { status: 404 },
+        ),
+      );
   }
   fetcher.mockResolvedValueOnce(Response.json({ ...view, ...authority }));
-  vi.stubGlobal('fetch', fetcher);
-  page(documentsClient({ shareRecipients: vi.fn(), quota: vi.fn() }));
+  page(documentsClient(createClient({ fetch: fetcher }).documents));
 
   const editor = await screen.findByRole('textbox', { name: 'Document content' });
   fireEvent.change(editor, { target: { value: '# Recoverable draft' } });

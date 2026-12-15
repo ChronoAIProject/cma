@@ -128,6 +128,7 @@ for (const width of [390, 1600]) {
               },
             }),
           );
+          await page.clock.install();
           await page.goto('/agents/agt_contract');
           await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
           const field = page.getByRole('textbox', { name: 'Message', exact: true });
@@ -136,6 +137,14 @@ for (const width of [390, 1600]) {
           await field.fill('Draft during pause');
           await expect(queue).toBeEnabled();
           updateSandbox('pausing');
+          const nextSandbox = page.waitForResponse(
+            (response) =>
+              new URL(response.url()).pathname === '/api/v1/sandboxes/sbx_route' &&
+              response.request().method() === 'GET' &&
+              response.ok(),
+          );
+          await page.clock.runFor(61_000);
+          expect(await (await nextSandbox).json()).toMatchObject({ status: 'pausing' });
           await expect(queue).toBeDisabled({ timeout: 15_000 });
           await expect(field).toHaveAccessibleDescription(
             /Messages cannot be sent while the Sandbox is changing state/,

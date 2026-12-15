@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { fireEvent } from '@testing-library/react';
+import * as pageFocus from '../data/pageFocus';
 import { connectionClient, type ConnectionReport } from './client';
 import {
   clearConnectionPreparations,
@@ -55,11 +56,20 @@ it.each(['blur', 'visibilitychange'] as const)(
 it('stops watching an abandoned transferred result after its freshness window', async () => {
   vi.useFakeTimers();
   const removeWindow = vi.spyOn(window, 'removeEventListener');
+  const subscribe = pageFocus.subscribeToPageFocus;
+  const release = vi.fn();
+  vi.spyOn(pageFocus, 'subscribeToPageFocus').mockImplementation((listener) => {
+    const unsubscribe = subscribe(listener);
+    return () => {
+      unsubscribe();
+      release();
+    };
+  });
   const context = {};
   prepareAgentConnections(context, 'agt_1', 'alice').handoff();
   await vi.advanceTimersByTimeAsync(1001);
   expect(removeWindow).toHaveBeenCalledWith('blur', expect.any(Function));
-  expect(removeWindow).toHaveBeenCalledWith('visibilitychange', expect.any(Function));
+  expect(release).toHaveBeenCalledOnce();
   expect(
     await readAgentConnections(context, 'agt_1', 'alice', new AbortController().signal),
   ).toMatchObject({ report: ready, prepared: false });

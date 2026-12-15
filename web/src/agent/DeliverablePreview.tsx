@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useAgentDetailRequest } from '../data/agentDetails/request';
 import { useCommand } from '../data/command';
 import { fileBase64 } from '../api/agentFiles';
@@ -23,15 +23,21 @@ import {
 export function DeliverablePreview({
   selected,
   onClose,
+  onDenied = onClose,
 }: {
   readonly selected: DeliverableSelection;
   readonly onClose: () => void;
+  readonly onDenied?: () => void;
 }) {
   const reading = usePreviewRead(selected);
   const [downloadFailure, setDownloadFailure] = useState<PreviewValue>();
   const active = useRef(false);
   const readValue =
     reading.state.status === 'ready' && !reading.refreshing ? reading.state.value : undefined;
+  const denied = readValue?.status === 'denied' || downloadFailure?.status === 'denied';
+  useLayoutEffect(() => {
+    if (denied) onDenied();
+  }, [denied, onDenied]);
   const loadFailed =
     reading.state.status === 'error' ||
     readValue?.status === 'error' ||
@@ -120,6 +126,7 @@ export function DeliverablePreview({
     reading.reload();
   };
   if (downloadInterrupted) placeholder = 'Download unavailable. Try downloading again.';
+  if (denied) return null;
   return (
     <aside
       ref={root}

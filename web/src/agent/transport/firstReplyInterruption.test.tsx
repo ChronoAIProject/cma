@@ -58,6 +58,17 @@ it('uses the bound first-reply observation once and waits for durable turn compl
   expect(h.control).not.toHaveBeenCalled();
 });
 
+it('declines to offer a consumed observation again from the read cache', async () => {
+  const { result } = await firstReply();
+  const state = result.current.state;
+  if (state.status !== 'ready' || state.v2 === undefined) throw new Error('Agent is not ready');
+  const observed = state.v2.takeFirstReplyControls();
+  expect(observed?.agent_revision).toBe(27);
+  if (observed === undefined) throw new Error('First-reply observation is unavailable');
+  state.v2.offerFirstReplyControls(observed);
+  expect(state.v2.takeFirstReplyControls()).toBeUndefined();
+});
+
 it.each([false, true])(
   'reads fresh controls after a definitive stale revision (retained=%s)',
   async (retained) => {

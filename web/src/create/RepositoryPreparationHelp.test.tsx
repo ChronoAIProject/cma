@@ -90,7 +90,7 @@ it.each(['missing', 'inactive'] as const)(
     fireEvent.click(await checkButton());
     const dialog = await screen.findByRole('dialog', { name: 'Connect your accounts' });
     expect(
-      within(dialog).getByText(/this check does not retry repository preparation/),
+      await within(dialog).findByText(/this check does not retry repository preparation/),
     ).toBeVisible();
     expect(within(dialog).queryByText(/continues opening your Sandbox/)).not.toBeInTheDocument();
     expect(start).not.toHaveBeenCalled();

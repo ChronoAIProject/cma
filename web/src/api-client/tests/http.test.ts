@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
+import { createClient } from '../index.js';
 import {
   headersFor,
   resolveConfig,
@@ -76,24 +77,22 @@ describe('transport configuration', () => {
 
   it('uses the platform fetch at call time', async () => {
     const configured = resolveConfig();
-    const original = globalThis.fetch;
     const later = vi.fn(() => Promise.resolve(response('{"ok":true}')));
+    vi.stubGlobal('fetch', later);
     try {
-      globalThis.fetch = later as unknown as typeof globalThis.fetch;
       await expect(request(configured, '/ready')).resolves.toEqual({ ok: true });
     } finally {
-      globalThis.fetch = original;
+      vi.unstubAllGlobals();
     }
   });
 
   it('reports an unavailable platform fetch', async () => {
     const configured = resolveConfig();
-    const original = globalThis.fetch;
+    vi.stubGlobal('fetch', undefined);
     try {
-      (globalThis as { fetch?: unknown }).fetch = undefined;
       await expect(request(configured, '/ready')).rejects.toBeInstanceOf(TransportError);
     } finally {
-      globalThis.fetch = original;
+      vi.unstubAllGlobals();
     }
   });
 });
@@ -198,6 +197,84 @@ describe('credentials and correlation', () => {
 });
 
 describe('request boundaries', () => {
+  it('keeps a no-referrer policy and refuses document redirects at the transport boundary', async () => {
+    const transport = recorder();
+    await request(resolveConfig({ fetch: transport.fetch }), '/api/v1/documents', {
+      referrerPolicy: 'no-referrer',
+      redirect: 'error',
+      cache: 'no-store',
+    });
+    expect(transport.calls[0]?.init).toMatchObject({
+      referrerPolicy: 'no-referrer',
+      redirect: 'error',
+      cache: 'no-store',
+    });
+  });
+
+  it('rejects code-only problem responses even with browser transport options', async () => {
+    const transport = recorder(
+      response('{"code":"store_failed","retryable":false}', {
+        status: 503,
+        headers: { 'Retry-After': '2', 'X-Request-Id': 'request-legacy' },
+      }),
+    );
+    await expect(
+      request(resolveConfig({ fetch: transport.fetch }), '/ready', { cache: 'no-store' }),
+    ).rejects.toBeInstanceOf(ProtocolError);
+  });
+
+  it('preserves the SDK document transport defaults', async () => {
+    const transport = recorder(response('{"items":[],"next":null}'));
+    const client = createClient({ fetch: transport.fetch });
+    await client.documents.list();
+    expect(transport.calls[0]?.init).toMatchObject({ credentials: 'include' });
+    expect(transport.calls[0]?.init.redirect).toBeUndefined();
+    expect(transport.calls[0]?.init.referrerPolicy).toBeUndefined();
+  });
+
+  it.each(['', ' padded '])('accepts historical settings GET model %j', async (model) => {
+    const settings = {
+      model,
+      reasoning_effort: 'high',
+      permission_mode: 'guarded',
+      pending: false,
+    };
+    const client = createClient({ fetch: recorder(response(JSON.stringify(settings))).fetch });
+    await expect(client.agents.settings('agent')).resolves.toEqual(settings);
+  });
+
+  it('requires settings confirmation on both route prefixes', async () => {
+    const settings = { model: 'model-one', reasoning_effort: 'high', permission_mode: 'guarded' };
+    for (const agentManager of [false, true]) {
+      const client = createClient({ fetch: recorder(response(JSON.stringify(settings))).fetch });
+      await expect(client.agents.settings('agent', { agentManager })).rejects.toBeInstanceOf(
+        ProtocolError,
+      );
+    }
+  });
+
+  it.each(['size_bytes', 'sha256', 'deleted'])(
+    'requires the nullable file mutation field %s',
+    async (field) => {
+      const receipt = {
+        path: 'file',
+        size_bytes: null,
+        sha256: null,
+        deleted: true,
+        [field]: undefined,
+      };
+      const client = createClient({ fetch: recorder(response(JSON.stringify(receipt))).fetch });
+      await expect(client.agentFiles.remove('agent', 'file')).rejects.toBeInstanceOf(ProtocolError);
+    },
+  );
+
+  it('allows JSON-escaped preview paths within the server byte limit', async () => {
+    const path = [...Array(4).fill('\u0001'.repeat(200)), 'file'].join('/');
+    const content = { path, size_bytes: 1, sha256: 'a'.repeat(64), content_base64: 'YQ==' };
+    const client = createClient({ fetch: recorder(response(JSON.stringify(content))).fetch });
+    await expect(client.agentFiles.read('agent', path, { maxBytes: 1 })).resolves.toEqual(content);
+  });
+
   it('encodes JSON and applies credentials, status, and headers', async () => {
     const transport = recorder(response('{"accepted":true}', { status: 202 }));
     const configured = resolveConfig({

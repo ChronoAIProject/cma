@@ -168,7 +168,7 @@ it('cancels a connection intent on Escape, then verifies and resumes the same ad
   const user = userEvent.setup();
   await screen.findByRole('dialog', { name: 'Connect required services' });
   expect(screen.queryByRole('dialog', { name: 'New agent' })).not.toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: 'Connect all' }));
+  await user.click(await screen.findByRole('button', { name: 'Connect all' }));
   await waitFor(() => expect(start).toHaveBeenCalledOnce());
   await user.keyboard('{Escape}');
   await waitFor(() => expect(cancel).toHaveBeenCalledOnce());

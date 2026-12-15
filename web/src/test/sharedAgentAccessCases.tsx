@@ -137,6 +137,12 @@ export function registerSharedAgentAccessCases() {
   });
 
   it('preserves a personal draft during foreground access refresh and clears the page on refusal', async () => {
+    const personalAccess = {
+      capabilities: ['view_details', 'view_history'],
+      owner: { kind: 'person', is_current_person: true },
+      revalidate_at: null,
+      policy_revision: 1,
+    };
     let hold = false;
     let finish: ((response: Response) => void) | undefined;
     const sdk = createClient({
@@ -154,11 +160,12 @@ export function registerSharedAgentAccessCases() {
               last_used_at: null,
             },
           });
+        if (!path.includes('/resource-access/')) return Response.json(personalDetail);
         if (hold)
           return new Promise<Response>((resolve) => {
             finish = resolve;
           });
-        return Response.json(personalDetail);
+        return Response.json(personalAccess);
       },
     });
     const web = agentClient({ resourceViews: sdk });
@@ -201,7 +208,17 @@ export function registerSharedAgentAccessCases() {
   it('discards personal classification as soon as a shared response arrives and keeps it discarded during refresh', async () => {
     const sdk = createClient({
       baseUrl: 'https://fixture.invalid',
-      fetch: async () => Response.json(personalDetail),
+      fetch: async (input) =>
+        Response.json(
+          new URL(String(input)).pathname.includes('/resource-access/')
+            ? {
+                capabilities: ['view_details', 'view_history'],
+                owner: { kind: 'person', is_current_person: true },
+                revalidate_at: null,
+                policy_revision: 1,
+              }
+            : personalDetail,
+        ),
     });
     const web = agentClient({ resourceViews: sdk });
     render(
@@ -232,22 +249,34 @@ export function registerSharedAgentAccessCases() {
           finish = resolve;
         }),
     );
-    act(() => window.dispatchEvent(new Event('focus')));
-    await waitFor(() => expect(finish).toBeDefined());
-    expect(screen.queryByRole('textbox', { name: 'Message' })).not.toBeInTheDocument();
-    effective.mockImplementation((...args) => current.sdk.resourceAccess.effective(...args));
-    await act(async () =>
-      finish?.({
-        capabilities: ['view_details', 'view_history'],
-        revalidate_at: null,
-        policy_revision: 1,
-      }),
-    );
-    await screen.findByText(/Your current access does not allow interaction/);
-    vi.spyOn(sdk.agents, 'readAccessible').mockImplementation(() => new Promise(() => {}));
-    await userEvent.setup().click(await screen.findByRole('button', { name: 'Refresh access' }));
-    expect(screen.queryByRole('textbox', { name: 'Message' })).not.toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Opening Agent' })).toBeInTheDocument();
+    // The detail cache rechecks on focus once its own freshness interval elapses.
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 121_000);
+    try {
+      act(() => window.dispatchEvent(new Event('focus')));
+      await waitFor(() => expect(finish).toBeDefined());
+      await waitFor(() =>
+        expect(screen.queryByRole('textbox', { name: 'Message' })).not.toBeInTheDocument(),
+      );
+      effective.mockImplementation((...args) => current.sdk.resourceAccess.effective(...args));
+      await act(async () =>
+        finish?.({
+          capabilities: ['view_details', 'view_history'],
+          owner: { kind: 'person', is_current_person: false },
+          shared_by: { subject: 'owner-alex', display_name: 'Alex Chen', avatar_url: null },
+          revalidate_at: null,
+          policy_revision: 2,
+        }),
+      );
+      await screen.findByText(/Your current access does not allow interaction/);
+      vi.spyOn(sdk.agents, 'readAccessible').mockImplementation(() => new Promise(() => {}));
+      effective.mockImplementation(() => new Promise(() => {}));
+      clock.mockReturnValue(Date.now() + 60_000);
+      await userEvent.setup().click(await screen.findByRole('button', { name: 'Refresh access' }));
+      expect(screen.queryByRole('textbox', { name: 'Message' })).not.toBeInTheDocument();
+      expect(await screen.findByRole('heading', { name: 'Opening Agent' })).toBeInTheDocument();
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it('exposes shared access without private reads and clears it after revocation', async () => {

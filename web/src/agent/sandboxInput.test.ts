@@ -51,7 +51,7 @@ it('keeps live resource eligibility separate from input holds and expires stale 
   await act(async () => {});
   expect(result.current.inputAvailability.allowed).toBe(false);
   expect(result.current.resourceAvailability).toEqual({ state: 'live', runtimeVersion: '1.2.3' });
-  await act(() => vi.advanceTimersByTimeAsync(11500));
+  await act(() => vi.advanceTimersByTimeAsync(12000));
   expect(result.current.resourceAvailability.state).toBe('unavailable');
   expect(readSandbox).toHaveBeenCalledTimes(2);
 });
@@ -77,17 +77,17 @@ it('holds new input until a matching read, detects reported work while Active an
   expect(result.current.allowed).toBe(false);
   await act(async () => {});
   expect(result.current.allowed).toBe(true);
-  await act(() => vi.advanceTimersByTimeAsync(5000));
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
   expect(result.current).toMatchObject({
     allowed: false,
     notice: expect.stringContaining('Sandbox work is in progress'),
   });
-  await act(() => vi.advanceTimersByTimeAsync(1500));
+  await act(() => vi.advanceTimersByTimeAsync(2000));
   expect(result.current).toMatchObject({
     allowed: false,
     notice: expect.stringContaining('Pausing'),
   });
-  await act(() => vi.advanceTimersByTimeAsync(1500));
+  await act(() => vi.advanceTimersByTimeAsync(2000));
   expect(result.current).toEqual({ allowed: true });
   expect(readSandbox).toHaveBeenCalledTimes(4);
   expect(readSandbox).toHaveBeenCalledWith(
@@ -140,12 +140,12 @@ it('retains the recorded work hold on a failed refresh but holds input until a f
   });
   const { result } = renderHook(() => useSandboxInput(client, 'agt_1', 'sbx_1').inputAvailability);
   await act(async () => {});
-  await act(() => vi.advanceTimersByTimeAsync(1500));
+  await act(() => vi.advanceTimersByTimeAsync(2000));
   expect(result.current).toEqual({
     allowed: false,
-    notice: 'Sandbox work is in progress. Messages will be available when it finishes.',
+    notice: 'Sandbox status is unavailable. Reconnecting.',
   });
-  await act(() => vi.advanceTimersByTimeAsync(1500));
+  await act(() => vi.advanceTimersByTimeAsync(5000));
   expect(result.current).toEqual({ allowed: true });
 });
 
@@ -168,7 +168,7 @@ it('aborts a stalled refresh, recovers on a fresh read and refuses the timed-out
   );
   await act(async () => {});
   expect(result.current.allowed).toBe(true);
-  await act(() => vi.advanceTimersByTimeAsync(10000));
+  await act(() => vi.advanceTimersByTimeAsync(65_000));
   // The next read keeps its full ten-second timeout before the observation expires.
   expect(result.current.allowed).toBe(true);
   expect(result.current.notice).toBeUndefined();
@@ -207,10 +207,10 @@ it('holds input after returning to a hidden tab until a new foreground read comp
     () => useSandboxInput(client, 'agt_1', 'sbx_1').inputAvailability,
   );
   await act(async () => {});
-  await act(() => vi.advanceTimersByTimeAsync(5000));
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
   act(() => {
     hidden = true;
-    document.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
   });
   expect(result.current.allowed).toBe(true);
   await act(() => vi.advanceTimersByTimeAsync(20000));
@@ -218,7 +218,7 @@ it('holds input after returning to a hidden tab until a new foreground read comp
   expect(readSandbox).toHaveBeenCalledTimes(2);
   act(() => {
     hidden = false;
-    document.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
   });
   await act(async () => {
     resolveRead(sandboxFixture());
@@ -229,7 +229,7 @@ it('holds input after returning to a hidden tab until a new foreground read comp
   unmount();
 });
 
-it('ignores late reads from another Agent and never overlaps or continues after unmount', async () => {
+it('ignores late reads from another Sandbox and never overlaps or continues after unmount', async () => {
   vi.useFakeTimers();
   let resolveRead: (sandbox: SandboxDetail) => void = () => {};
   const readSandbox = vi
@@ -240,15 +240,15 @@ it('ignores late reads from another Agent and never overlaps or continues after 
           resolveRead = resolve;
         }),
     )
-    .mockResolvedValue(busy());
+    .mockResolvedValue({ ...busy(), id: 'sbx_2' });
   const client = agentClient({ readSandbox });
   const { result, rerender, unmount } = renderHook(
-    ({ agentId }) => useSandboxInput(client, agentId, 'sbx_1').inputAvailability,
-    { initialProps: { agentId: 'agt_1' } },
+    ({ sandboxId }) => useSandboxInput(client, 'agt_1', sandboxId).inputAvailability,
+    { initialProps: { sandboxId: 'sbx_1' } },
   );
   await act(() => vi.advanceTimersByTimeAsync(5000));
   expect(readSandbox).toHaveBeenCalledTimes(1);
-  rerender({ agentId: 'agt_2' });
+  rerender({ sandboxId: 'sbx_2' });
   await act(async () => {
     resolveRead(sandboxFixture());
   });

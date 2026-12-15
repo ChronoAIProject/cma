@@ -28,7 +28,11 @@ function snapshot(rows: Map<string, HTMLElement>, key: string, element: HTMLElem
   return { element, key, ancestors, order: [...rows.keys()] };
 }
 
-export function useTreeFocus(active = true, fallbackRef?: RefObject<HTMLButtonElement | null>) {
+export function useTreeFocus(
+  active = true,
+  fallbackRef?: RefObject<HTMLButtonElement | null>,
+  waitingForRows = false,
+) {
   const ref = useRef<HTMLDivElement>(null);
   const focused = useRef<FocusedRow | undefined>(undefined);
   useLayoutEffect(() => {
@@ -37,9 +41,10 @@ export function useTreeFocus(active = true, fallbackRef?: RefObject<HTMLButtonEl
       focused.current = undefined;
       return;
     }
-    const recover = () => {
+    let fallbackFrame: number | undefined;
+    const recover = (allowEmptyFallback = false) => {
       const previous = focused.current;
-      if (!previous || !canRecoverFocusWithin(root)) return;
+      if (!previous || waitingForRows || !canRecoverFocusWithin(root)) return;
       const document = root.ownerDocument;
       const current = document.activeElement;
       if (current === previous.element && isFocusAvailable(previous.element)) {
@@ -55,6 +60,14 @@ export function useTreeFocus(active = true, fallbackRef?: RefObject<HTMLButtonEl
 
       // The collection may remount a row under a new status group during a read.
       const rows = visibleRows(root);
+      if (!rows.size && !allowEmptyFallback) {
+        // The rows commit after the surrounding navigation becomes ready.
+        fallbackFrame ??= requestAnimationFrame(() => {
+          fallbackFrame = undefined;
+          recover(true);
+        });
+        return;
+      }
       const keys = [
         previous.key,
         ...previous.ancestors,
@@ -72,7 +85,7 @@ export function useTreeFocus(active = true, fallbackRef?: RefObject<HTMLButtonEl
       }
     };
     // RAC commits its collection separately from the shell's status render.
-    const observer = new MutationObserver(recover);
+    const observer = new MutationObserver(() => recover());
     observer.observe(root, {
       subtree: true,
       childList: true,
@@ -80,11 +93,15 @@ export function useTreeFocus(active = true, fallbackRef?: RefObject<HTMLButtonEl
       attributeFilter: ['hidden', 'open', 'inert'],
     });
     recover();
-    return () => observer.disconnect();
-  }, [active, fallbackRef]);
+    return () => {
+      observer.disconnect();
+      if (fallbackFrame !== undefined) cancelAnimationFrame(fallbackFrame);
+    };
+  }, [active, fallbackRef, waitingForRows]);
   return {
     ref,
     onFocusCapture: (event: FocusEvent<HTMLDivElement>) => {
+      if (!active) return;
       const row = event.target.closest<HTMLElement>('[role="treeitem"][data-node-id]');
       const key = row?.dataset.nodeId;
       if (!key && event.target.matches('[role="tree"]')) return;
@@ -93,7 +110,11 @@ export function useTreeFocus(active = true, fallbackRef?: RefObject<HTMLButtonEl
         : undefined;
     },
     onBlurCapture: (event: FocusEvent<HTMLDivElement>) => {
-      if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget))
+      if (
+        event.relatedTarget &&
+        event.relatedTarget !== event.currentTarget.ownerDocument.body &&
+        !event.currentTarget.contains(event.relatedTarget)
+      )
         focused.current = undefined;
     },
   };

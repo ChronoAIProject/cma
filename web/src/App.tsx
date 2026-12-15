@@ -5,6 +5,7 @@ import { Console } from './Console';
 import { Operations } from './ConsolePages';
 import { ConnectionReturnPage } from './connections/ConnectionReturnPage';
 import { useAuth } from './auth/context';
+import { useAccessGate } from './auth/useAccessGate';
 import { ShellLoading } from './ui/Skeleton';
 import { SignInLanding } from './landing/SignInLanding';
 import { HomeLanding } from './landing/HomeLanding';
@@ -73,9 +74,11 @@ export function App() {
           identity.user.visitor,
           [...identity.user.capabilities].sort(),
         ])
-      : identity.status;
+      : identity.status === 'anonymous' || explicitlySignedOut
+        ? 'anonymous'
+        : undefined;
   const [scope, setScope] = useState({ identity: identityScope, epoch: 0 });
-  if (scope.identity !== identityScope)
+  if (identityScope !== undefined && scope.identity !== identityScope)
     setScope({ identity: identityScope, epoch: scope.epoch + 1 });
   return (
     <QueryIdentityProvider epoch={scope.epoch}>
@@ -343,7 +346,6 @@ function AppContent({
       ) : null}
       {visitedGateway ? (
         <GatewayPortalRoute
-          checkingIdentity={identity.status === 'checking'}
           ownerGeneration={portalOwner.generation}
           visible={service === 'event-gateway'}
           route={gatewayRoute}
@@ -379,6 +381,7 @@ function AgentApp({
   readonly onServiceNavigate?: (route: AppRoute) => void;
 }) {
   const { state, signIn, signOut } = useAuth();
+  const gate = useAccessGate();
   const client = useCmaClient();
   const creation = useCreationClient();
   const publicClient = usePublicClient();
@@ -414,7 +417,7 @@ function AgentApp({
     );
   }
 
-  if (state.status === 'checking') {
+  if (gate.state === 'checking' || state.status === 'checking') {
     return <ShellLoading label="Signing you in" />;
   }
   if (state.status === 'error') return <IdentityError state={state} />;
