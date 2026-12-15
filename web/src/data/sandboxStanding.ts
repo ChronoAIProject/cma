@@ -157,7 +157,10 @@ export function useSandboxStanding(api: Reader | undefined, active: boolean) {
       networkMode: 'always',
       refetchOnMount: 'always',
       refetchOnWindowFocus: false,
-      refetchInterval: visible ? pollingMs : false,
+      refetchInterval: (query) =>
+        !visible || (query.state.status === 'success' && query.state.data?.kind === 'disabled')
+          ? false
+          : pollingMs,
     },
   );
   const queryKey = JSON.stringify(read.queryKey);

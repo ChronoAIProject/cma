@@ -104,7 +104,31 @@ export function SandboxRetainedRecovery({
   if (!failed && !command.intent) return null;
   return (
     <section className="sandbox-page__band" aria-label="Retained recovery">
-      <h2>Recover your Sandbox</h2>
+      <div className="sandbox-page__toolbar">
+        <h2>Recover your Sandbox</h2>
+        {command.intent?.receipt ? null : (
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={unavailable}
+            onClick={
+              pending
+                ? command.retry
+                : () => {
+                    void inspect();
+                  }
+            }
+          >
+            {command.busy
+              ? 'Requesting recovery…'
+              : checking
+                ? 'Checking recovery…'
+                : pending
+                  ? 'Retry recovery request'
+                  : 'Recover on the same image'}
+          </Button>
+        )}
+      </div>
       <p>
         Reopen your original conversations on the same saved environment, keeping its image, files
         and history.
@@ -113,26 +137,7 @@ export function SandboxRetainedRecovery({
         <p role="status">
           Recovery accepted. Follow the Sandbox progress, then return to your existing Agent.
         </p>
-      ) : (
-        <Button
-          disabled={unavailable}
-          onClick={
-            pending
-              ? command.retry
-              : () => {
-                  void inspect();
-                }
-          }
-        >
-          {command.busy
-            ? 'Requesting recovery…'
-            : checking
-              ? 'Checking recovery…'
-              : pending
-                ? 'Retry recovery request'
-                : 'Recover on the same image'}
-        </Button>
-      )}
+      ) : null}
       {command.storageError || message || command.intent?.message ? (
         <p role="status">{command.storageError ?? command.intent?.message ?? message}</p>
       ) : null}
@@ -143,7 +148,9 @@ export function SandboxRetainedRecovery({
         description="Your home, files, image and original conversations will be preserved."
         footer={
           <>
-            <Button onClick={() => setConfirmation(undefined)}>Cancel</Button>
+            <Button variant="ghost" onClick={() => setConfirmation(undefined)}>
+              Cancel
+            </Button>
             <Button
               variant="primary"
               disabled={unavailable || !consentIsCurrent}

@@ -88,7 +88,11 @@ export function Progress({
         ) : (
           <Alert
             tone="error"
-            actions={<Button onClick={progress.refresh}>{publicCopy.retry}</Button>}
+            actions={
+              <Button variant="outline" size="sm" onClick={progress.refresh}>
+                {publicCopy.retry}
+              </Button>
+            }
           >
             {progress.error}
           </Alert>
@@ -125,7 +129,11 @@ export function Progress({
           <div className="public-alert">
             <Alert
               tone="warning"
-              actions={<Button onClick={progress.refresh}>{publicCopy.checkAgain}</Button>}
+              actions={
+                <Button variant="outline" size="sm" onClick={progress.refresh}>
+                  {publicCopy.checkAgain}
+                </Button>
+              }
             >
               {progress.error}
             </Alert>
@@ -147,14 +155,27 @@ export function Progress({
               tone="error"
               actions={
                 <>
-                  <Button onClick={progress.refresh}>{publicCopy.checkAgain}</Button>
+                  <Button variant="outline" size="sm" onClick={progress.refresh}>
+                    {publicCopy.checkAgain}
+                  </Button>
                   {agentId === undefined ? null : (
-                    <Button onClick={() => onNavigate({ kind: 'agent', agentId })}>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => onNavigate({ kind: 'agent', agentId })}
+                    >
                       {publicCopy.continue}
                     </Button>
                   )}
-                  <Button onClick={() => startOver(record)}>{publicCopy.startOver}</Button>
-                  <Button icon={<IconCopyOutline16 />} onClick={() => void copy()}>
+                  <Button variant="outline" size="sm" onClick={() => startOver(record)}>
+                    {publicCopy.startOver}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    icon={<IconCopyOutline16 />}
+                    onClick={() => void copy()}
+                  >
                     {publicCopy.copySupport}
                   </Button>
                 </>
@@ -175,7 +196,9 @@ export function Progress({
       {record.state === 'cancelled' ? (
         <>
           <p>{publicCopy.cancelled}</p>
-          <Button onClick={() => startOver(record)}>{publicCopy.startOver}</Button>
+          <Button variant="outline" onClick={() => startOver(record)}>
+            {publicCopy.startOver}
+          </Button>
         </>
       ) : null}
       <Presence>

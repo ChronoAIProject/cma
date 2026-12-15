@@ -2,7 +2,7 @@ import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-li
 import { afterEach, beforeEach, expect, expectTypeOf, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { accessRequests, AgentAccessError, type AgentAccessRequest } from './accessRequests';
-import { AgentAccessRequests } from './AccessRequestDialog';
+import { AgentAccessRequests } from './AgentAccessRequests';
 import { useAccessRequests } from './useAccessRequests';
 import { connectionClient } from '../connections/client';
 
@@ -135,7 +135,7 @@ it('opens only a durable request, keeps required scopes fixed, and submits only 
     .mockResolvedValue({ ...request, status: 'applying' });
   show();
   await screen.findByRole('dialog', { name: 'Agent key access' });
-  expect(screen.getByText(request.reason)).toBeVisible();
+  expect(screen.queryByText(request.reason)).not.toBeInTheDocument();
   expect(
     screen.getByText(
       'Approving GitHub service access does not change the selected connection or add GitHub permissions.',
@@ -492,4 +492,32 @@ it('requires service connection readiness before the final approval and does not
     undefined,
     expect.any(AbortSignal),
   );
+});
+
+it('skips a pending request without starting a missing connection', async () => {
+  vi.mocked(connectionClient.check).mockResolvedValue({
+    owner: 'owner',
+    ready: false,
+    checked_at: '2026-10-15T00:00:00Z',
+    services: [],
+  });
+  const start = vi.spyOn(connectionClient, 'start');
+  const decide = vi.spyOn(accessRequests, 'decide').mockResolvedValue({
+    ...request,
+    status: 'denied',
+  });
+  show();
+  await screen.findByRole('button', { name: 'Connect services' });
+  await userEvent.click(screen.getByRole('button', { name: 'Deny' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(decide).toHaveBeenCalledExactlyOnceWith(
+    request.agent_id,
+    request.id,
+    'deny',
+    expect.any(String),
+    [],
+    expect.any(AbortSignal),
+    undefined,
+  );
+  expect(start).not.toHaveBeenCalled();
 });

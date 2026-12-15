@@ -316,15 +316,26 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
             <div className="document-page__actions">
               {owner ? (
                 <div className="document-workspace__mode" role="group" aria-label="Document mode">
-                  <Button size="sm" aria-pressed={!preview} onClick={() => setPreview(false)}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-pressed={!preview}
+                    onClick={() => setPreview(false)}
+                  >
                     Edit
                   </Button>
-                  <Button size="sm" aria-pressed={preview} onClick={() => setPreview(true)}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-pressed={preview}
+                    onClick={() => setPreview(true)}
+                  >
                     Preview
                   </Button>
                 </div>
               ) : null}
               <Button
+                variant="outline"
                 size="sm"
                 ref={commentsButton}
                 aria-expanded={commentsOpen}
@@ -334,6 +345,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
               </Button>
               {owner ? (
                 <Button
+                  variant="outline"
                   size="sm"
                   icon={<IconShareOutline16 />}
                   disabled={busy || intent !== undefined}
@@ -344,6 +356,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
               ) : null}
               {canExport ? (
                 <Button
+                  variant="outline"
                   size="sm"
                   ref={exportFocus.itemRef('export')}
                   aria-describedby={exportHelp}
@@ -401,6 +414,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
           actions={
             <>
               <Button
+                variant="outline"
                 size="sm"
                 ref={reloadButton}
                 onClick={() => (loaded && dirty ? setDiscardOpen(true) : reloadLatest())}
@@ -408,7 +422,12 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
                 Reload latest
               </Button>
               {loaded ? (
-                <Button size="sm" icon={<IconDownloadOutline16 />} onClick={download}>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  icon={<IconDownloadOutline16 />}
+                  onClick={download}
+                >
                   Download draft
                 </Button>
               ) : null}
@@ -422,7 +441,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
         <Alert
           tone="warning"
           actions={
-            <Button size="sm" onClick={() => setDiscardOpen(true)}>
+            <Button variant="outline" size="sm" onClick={() => setDiscardOpen(true)}>
               Reload latest
             </Button>
           }

@@ -36,7 +36,12 @@ function ArtifactEntry({ client, id, publicationScope }: Props) {
   return (
     <>
       {allowed ? (
-        <Button disabled={checking} onClick={() => setOpenedFor(client)}>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={checking}
+          onClick={() => setOpenedFor(client)}
+        >
           Artifacts
         </Button>
       ) : null}

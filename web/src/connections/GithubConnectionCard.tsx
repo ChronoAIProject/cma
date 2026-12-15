@@ -276,6 +276,7 @@ function ConnectionRows({
             ) : null}
             {preview && row.state === 'active' ? (
               <Button
+                variant="outline"
                 size="sm"
                 placement="github-connection-card__check"
                 aria-label={`Check permissions · ${label}`}

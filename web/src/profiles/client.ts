@@ -59,7 +59,8 @@ export interface CapacityBounds {
 }
 
 /** Optional public authoring capabilities; no first-party-only transport is implied. */
-export interface ProfileAuthoringClient extends ServiceCatalogClient, SkillCatalogClient {
+export interface ProfileAuthoringClient
+  extends RequestableServiceCatalogClient, SkillCatalogClient {
   readCapacityBounds(options?: ReadOptions): Promise<CapacityBounds>;
   resolveRepository(
     input: Extract<WorkspaceLocation, { type: 'git_repository' }>,
@@ -69,6 +70,14 @@ export interface ProfileAuthoringClient extends ServiceCatalogClient, SkillCatal
 
 export interface ServiceCatalogClient {
   listServices(options?: ReadOptions): Promise<readonly ServiceCatalogEntry[]>;
+}
+
+type RequestableServiceCatalog =
+  | { readonly kind: 'complete'; readonly items: readonly ServiceCatalogEntry[] }
+  | { readonly kind: 'unsupported' };
+
+export interface RequestableServiceCatalogClient extends ServiceCatalogClient {
+  listRequestableServices?(options?: ReadOptions): Promise<RequestableServiceCatalog>;
 }
 
 export interface ServiceCatalogEntry {

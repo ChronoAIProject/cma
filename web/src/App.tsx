@@ -8,13 +8,22 @@ import { useAuth } from './auth/context';
 import { useAccessGate } from './auth/useAccessGate';
 import { ShellLoading } from './ui/Skeleton';
 import { SignInLanding } from './landing/SignInLanding';
-import { legalTermsOf, type LegalTerms } from './auth/types';
+import { HomeLanding } from './landing/HomeLanding';
+import type { LegalTerms } from './auth/types';
 import { LegalConsentDialog } from './auth/LegalConsentDialog';
 import { ConsentDocuments } from './auth/ConsentDocuments';
 import { lazyRoute } from './routing/lazyRoute';
 import { RouteBoundary, RouteLoading } from './routing/RouteBoundary';
 import { RouteNavigation } from './routing/RouteNavigation';
 import { isBotRoute, routePath, useAppRouter } from './routing/routes';
+import type { AppRouter, AppRoute } from './routing/routes';
+import {
+  observeTaskPrefillIdentity,
+  taskPrefillPending,
+  taskPrefillSignInTarget,
+  TaskPrefillReady,
+  PrefillConsentReceipt,
+} from './routing/taskPrefill';
 import './styles/tokens.css';
 import './styles/design-platform.css';
 import './styles/effects-typography.css';
@@ -30,7 +39,6 @@ import { useCmaClient, useCreationClient, usePublicClient } from './api/context'
 import type { CreationRequest } from './create/CreationFlow';
 import { ReferenceProvider } from './profiles/ReferenceLink';
 import { forgetIntent, readIntent } from './public/intent';
-
 const UsageDialog = lazyRoute(() =>
   import('./usage/UsageDialog').then((module) => ({ default: module.UsageDialog })),
 );
@@ -40,8 +48,6 @@ const CreationFlow = lazyRoute(() =>
 const PublicJourney = lazyRoute(() =>
   import('./public/PublicJourney').then((module) => ({ default: module.PublicJourney })),
 );
-
-import type { AppRouter, AppRoute } from './routing/routes';
 import { ServiceBody } from './services/ServiceBody';
 import { GatewayPortalRoute } from './services/GatewayPortalRoute';
 import { SandboxFundingContext, useSandboxStanding } from './data/sandboxStanding';
@@ -58,6 +64,9 @@ const QueryDevtools =
 export function App() {
   const browserRouter = useAppRouter();
   const { state: identity, explicitlySignedOut } = useAuth();
+  useLayoutEffect(() => {
+    observeTaskPrefillIdentity(identity, explicitlySignedOut);
+  }, [identity, explicitlySignedOut]);
   const identityScope =
     identity.status === 'authenticated'
       ? JSON.stringify([
@@ -176,6 +185,9 @@ function AppContent({
     identity.status === 'authenticated' && legalTerms && client.legalConsent
       ? JSON.stringify([identity.user.id, legalTerms.version])
       : undefined;
+  const [prefillConsent, setPrefillConsent] = useState<string>();
+  const prefillWaitingForConsent =
+    taskPrefillPending() && consentScope !== undefined && prefillConsent !== consentScope;
   const [resolvedDocuments, setResolvedDocuments] = useState<{
     scope: string | undefined;
     terms: LegalTerms | undefined;
@@ -212,6 +224,9 @@ function AppContent({
         }}
       >
         {consentContent}
+        {prefillWaitingForConsent && (
+          <PrefillConsentReceipt scope={consentScope} onReady={setPrefillConsent} />
+        )}
       </LegalConsentDialog>
     ) : (
       consentContent
@@ -343,17 +358,11 @@ function AppContent({
   return (
     <SandboxFundingContext value={funding}>
       <PersonalSandboxHandoff value={takePersonalSandboxHandoff}>
-        <ConsentDocuments value={consentDocuments}>{shell}</ConsentDocuments>
+        <ConsentDocuments value={consentDocuments}>
+          <TaskPrefillReady value={!prefillWaitingForConsent}>{shell}</TaskPrefillReady>
+        </ConsentDocuments>
       </PersonalSandboxHandoff>
     </SandboxFundingContext>
-  );
-}
-function HomeLanding() {
-  const { state, signIn } = useAuth();
-  const gate = useAccessGate();
-  if (gate.state === 'checking') return <RouteLoading label="Loading" />;
-  return (
-    <SignInLanding legalTerms={legalTermsOf(state)} onSignIn={() => signIn('/agent-manager')} />
   );
 }
 function AgentApp({
@@ -417,7 +426,7 @@ function AgentApp({
       <RouteBoundary route={router.route} observeArrival={visible}>
         <SignInLanding
           legalTerms={state.legalTerms}
-          onSignIn={() => signIn(window.location.pathname)}
+          onSignIn={() => signIn(taskPrefillSignInTarget() ?? window.location.pathname)}
         />
       </RouteBoundary>
     );

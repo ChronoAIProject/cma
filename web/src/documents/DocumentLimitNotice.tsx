@@ -49,7 +49,7 @@ export function DocumentLimitNotice({
       tone="warning"
       title={creating ? 'Document couldn’t be created' : 'Draft couldn’t be saved'}
       actions={
-        <Button size="sm" icon={<IconDownloadOutline16 />} onClick={onDownload}>
+        <Button variant="outline" size="sm" icon={<IconDownloadOutline16 />} onClick={onDownload}>
           Download draft
         </Button>
       }

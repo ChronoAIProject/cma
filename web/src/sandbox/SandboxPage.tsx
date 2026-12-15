@@ -270,6 +270,8 @@ export function SandboxPage({
           onNavigate={onNavigate}
           actions={
             <Button
+              variant="outline"
+              size="sm"
               disabled={state.status === 'loading'}
               onClick={() => poll.current?.refresh('user')}
             >
@@ -361,6 +363,7 @@ export function SandboxPage({
             {accessRetry}
             {runtime !== undefined && sandboxHasParkedRuntimeUpdate(sandbox) ? (
               <Button
+                variant="outline"
                 size="sm"
                 onClick={() => {
                   selectTab('machine');

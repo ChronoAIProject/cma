@@ -126,6 +126,8 @@ export function OpsMetricFilters({
         </Button>
       </div>
       <Button
+        variant="outline"
+        placement="usage-filter-clear"
         onClick={() => {
           const next = { ...defaultSelection, sort: selection.sort, order: selection.order };
           clearError();

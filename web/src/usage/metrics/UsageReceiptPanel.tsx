@@ -52,13 +52,21 @@ export function UsageReceiptPanel({
 
   return (
     <section aria-label="Usage receipt" className="usage-receipt">
-      <Button size="sm" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-        Usage receipt
-      </Button>
+      <div className="usage-metric-actions">
+        <Button
+          variant="outline"
+          size="sm"
+          aria-expanded={open}
+          onClick={() => setOpen((value) => !value)}
+        >
+          Usage receipt
+        </Button>
+      </div>
       {open && active && (
         <>
           {!unavailable && (
             <form
+              className="usage-receipt__lookup"
               onSubmit={(event) => {
                 event.preventDefault();
                 if (Number.isFinite(requestedTime) && requestedTime >= 0) {
@@ -79,6 +87,7 @@ export function UsageReceiptPanel({
               </label>
               <Button
                 type="submit"
+                variant="outline"
                 size="sm"
                 disabled={!Number.isFinite(requestedTime) || requestedTime < 0}
               >

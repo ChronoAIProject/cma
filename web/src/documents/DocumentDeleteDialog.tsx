@@ -60,7 +60,7 @@ export function DocumentDeleteDialog({
       getReturnFocus={getReturnFocus}
       footer={
         <>
-          <Button disabled={busy} onClick={onClose}>
+          <Button variant="outline" disabled={busy} onClick={onClose}>
             Close
           </Button>
           <Button

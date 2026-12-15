@@ -46,6 +46,7 @@ export function watchConnectionChecks({
   runtime,
   identity,
   retry,
+  terminal,
   active,
   held,
   check,
@@ -55,6 +56,7 @@ export function watchConnectionChecks({
   runtime: ReadRuntime;
   identity: ReadIdentity;
   retry: ReturnType<typeof useConnectionRetry>;
+  terminal: (cause: unknown) => boolean;
   active: () => ActiveConnection;
   held: () => boolean;
   check: Check;
@@ -83,6 +85,7 @@ export function watchConnectionChecks({
         if (cause instanceof DOMException && cause.name === 'AbortError') return wait(POLL_MS);
         retry.record(cause);
         publish({ kind: 'failure', cause });
+        if (terminal(cause)) return;
         return wait(retry.delay(++failures), true);
       }
     },

@@ -73,19 +73,22 @@ function AccountLimitsRead({
       </AsyncStatus>
       {ready && <Limits quota={quota} />}
       {(retrying || query.isError) && (
-        <Button
-          ref={retryRef}
-          size="sm"
-          aria-disabled={pending}
-          onClick={() => {
-            if (!pending) {
-              setAttempt(attempt + 1);
-              void query.refetch();
-            }
-          }}
-        >
-          Retry
-        </Button>
+        <div className="account-limits__actions">
+          <Button
+            ref={retryRef}
+            variant="outline"
+            size="sm"
+            aria-disabled={pending}
+            onClick={() => {
+              if (!pending) {
+                setAttempt(attempt + 1);
+                void query.refetch();
+              }
+            }}
+          >
+            Retry
+          </Button>
+        </div>
       )}
     </>
   );

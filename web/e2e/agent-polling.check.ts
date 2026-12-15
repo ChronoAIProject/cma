@@ -27,6 +27,8 @@ test('LOCAL queue discovery resumes after an older server returns 404', async ({
   baseURL,
 }, info) => {
   const fixture = new LocalAgentV2();
+  // Model SSE keepalives while the queue response and the quiet tail stay open.
+  fixture.streamKeepAliveMs = 250;
   const diagnostics = new StartupDiagnostics(page);
   fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
   let releaseFirstList!: () => void;

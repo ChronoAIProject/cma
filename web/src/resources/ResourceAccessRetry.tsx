@@ -16,6 +16,8 @@ export function ResourceAccessRetry({
   const coolingDown = useReadLease(retryAt ?? 0);
   return (
     <Button
+      variant="outline"
+      size="sm"
       aria-busy={pending || undefined}
       aria-disabled={pending || coolingDown || undefined}
       onClick={() => {

@@ -5,6 +5,12 @@ import { LocalUsageMetrics } from './usage-metrics.fixture';
 import { LocalUsageFilterOptions } from './usage-filter-options.fixture';
 import { PerformanceObserver } from './ui-performance-observer';
 
+declare global {
+  interface Window {
+    observedModulePreloads: string[];
+  }
+}
+
 test('Agent inventory first render and usable rows', async ({ page, baseURL }, info) => {
   const boundary = new LocalStartup();
   await boundary.route(page, baseURL!);
@@ -210,6 +216,23 @@ test('Agent open, send, active stream and cached return', async ({ page, baseURL
 
 for (const flow of ['operations', 'usage']) {
   test(`${flow} shell, content and filters`, async ({ page, baseURL }, info) => {
+    await page.addInitScript(() => {
+      const selector = 'link[rel="modulepreload"][href]';
+      const hints: string[] = [];
+      window.observedModulePreloads = hints;
+      const observer = new MutationObserver((records) => {
+        for (const record of records) {
+          for (const node of record.addedNodes) {
+            if (!(node instanceof Element)) continue;
+            if (node instanceof HTMLLinkElement && node.matches(selector)) hints.push(node.href);
+            for (const link of node.querySelectorAll<HTMLLinkElement>(selector)) {
+              hints.push(link.href);
+            }
+          }
+        }
+      });
+      observer.observe(document, { childList: true, subtree: true });
+    });
     const boundary = new LocalStartup();
     const metrics = new LocalUsageMetrics();
     await boundary.route(page, baseURL!);
@@ -231,7 +254,16 @@ for (const flow of ['operations', 'usage']) {
     await page.getByRole('listbox', { name: 'Usage time range' }).waitFor();
     observed.mark('interactive');
     await page.keyboard.press('Escape');
+    await expect(surface.locator('.usage-allocation-chart__plot .recharts-surface')).toBeVisible();
     await page.waitForTimeout(500);
+    const entry = await page
+      .locator('script[type="module"][src]')
+      .evaluate((script: HTMLScriptElement) => script.src);
+    const entryHints = await page.evaluate(
+      (entryUrl) => window.observedModulePreloads.filter((url) => url === entryUrl),
+      entry,
+    );
+    expect.soft(entryHints, 'modulepreload links for the running entry module').toEqual([]);
     expect(metrics.creates).toHaveLength(1);
     expect(boundary.errors).toEqual([]);
     expect(boundary.unexpected).toEqual([]);
