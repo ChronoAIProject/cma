@@ -16,6 +16,32 @@
   scrollbar-gutter: stable;
 }
 
+.composerDraft {
+  margin-block-end: var(--space-1);
+  scrollbar-gutter: stable;
+}
+
+@media (height > 440px) {
+  .composerDraft {
+    --composer-draft-height: 72px;
+    height: clamp(72px, var(--composer-draft-height), min(240px, 32vh));
+  }
+
+  [data-compact-composer] .composerDraft {
+    height: calc(2 * var(--dsw-font-xs-13-line-height) + var(--space-1));
+    padding-block: calc(var(--space-1) / 2);
+    line-height: var(--dsw-font-xs-13-line-height);
+  }
+}
+
+.composer .composerMeasure {
+  position: fixed;
+  height: 0;
+  overflow: hidden;
+  scrollbar-gutter: stable;
+  visibility: hidden;
+}
+
 /* Keep the live row on the reading axis, outside the scrolling transcript. */
 .activity {
   display: flex;
@@ -88,15 +114,15 @@
     display: none;
   }
 
-  .composer.composer textarea {
+  .composer.composer .composerDraft {
     /* The compact field can show both wrapped placeholder lines at Larger text. */
-    block-size: calc(2lh + var(--space-2));
-    padding-block: var(--space-1);
+    block-size: calc(2lh + var(--space-1) / 2);
+    padding-block: calc(var(--space-1) / 2) 0;
     line-height: 1.2;
   }
 
-  .viewport:has(> .activity) + div .composer textarea {
-    block-size: calc(3lh + var(--space-2));
+  .viewport:has(> .activity) + div .composer .composerDraft {
+    block-size: calc(3lh + var(--space-1) / 2);
     padding-inline: var(--space-1);
   }
 
