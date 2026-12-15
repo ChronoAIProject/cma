@@ -31,90 +31,97 @@ impl InlineAgentLifecycle {
             tracing::warn!(operation_id = %lease.id, "could not establish parent readiness budget");
             AgentLifecycleProvisioningError::Unavailable
         })?;
-        let claim_limit = Duration::from_secs(180);
-        let overdue = remaining.is_zero();
-        let deadline = if overdue {
-            tokio::time::Instant::now() + Duration::from_secs(2)
-        } else {
-            started + remaining.min(claim_limit)
+        use tokio::time::Instant;
+        use AgentLifecycleProvisioningError::{ParentReadinessTimedOut, Unavailable};
+        let deadline = started + remaining;
+        let sandbox_ready = || {
+            self.progress_pair(
+                lease,
+                ("sandbox_ready", "ready", "Agent Sandbox is ready"),
+                (
+                    "key_scope_ready",
+                    "running",
+                    "Configuring Agent key permissions",
+                ),
+            )
         };
-        let outcome = tokio::time::timeout_at(deadline, async {
-            let mut sandbox_ready = false;
-            let mut key_ready = false;
-            let fallback = tokio::sync::Notify::new();
-            let readiness = self
-                .native_prepared
-                .as_ref()
-                .map(|store| store.agent_parent_ready.as_ref())
-                .unwrap_or(&fallback);
-            loop {
-                // Register before authenticated reads; the hint supplies no state.
-                let changed = readiness.notified();
-                tokio::pin!(changed);
-                changed.as_mut().enable();
-                let observation = readiness::observe(
-                    &self.sandbox,
-                    &self.workspaces,
-                    caller,
-                    sandbox_id,
-                    expected_workspace,
-                )
-                .await?;
-                let sandbox = &observation.sandbox;
-                if !sandbox_ready
-                    && (sandbox.runtime.is_some() || sandbox.status == SandboxStatus::Active)
-                {
-                    self.progress_pair(
-                        lease,
-                        ("sandbox_ready", "ready", "Agent Sandbox is ready"),
-                        (
-                            "key_scope_ready",
-                            "running",
-                            "Configuring Agent key permissions",
-                        ),
-                    )
-                    .await?;
-                    sandbox_ready = true;
+        let key_ready = || {
+            self.progress_pair(
+                lease,
+                (
+                    "key_scope_ready",
+                    "ready",
+                    "Agent key permissions are ready",
+                ),
+                ("workspace_runtime", "running", "Preparing the workspace"),
+            )
+        };
+        let (sandboxes, workspaces) = (&self.sandbox, &self.workspaces);
+        let observe = || {
+            readiness::observe(
+                sandboxes,
+                workspaces,
+                caller,
+                sandbox_id,
+                expected_workspace,
+            )
+        };
+        if !remaining.is_zero() {
+            let claim_deadline = deadline.min(started + Duration::from_secs(180));
+            let outcome = tokio::time::timeout_at(claim_deadline, async {
+                let (mut sandbox_reported, mut key_reported) = (false, false);
+                let fallback = tokio::sync::Notify::new();
+                let readiness = self
+                    .native_prepared
+                    .as_ref()
+                    .map(|store| store.agent_parent_ready.as_ref())
+                    .unwrap_or(&fallback);
+                loop {
+                    // Register before authenticated reads; the hint supplies no state.
+                    let changed = readiness.notified();
+                    tokio::pin!(changed);
+                    changed.as_mut().enable();
+                    let observation = observe().await?;
+                    let active = observation.sandbox.status == SandboxStatus::Active;
+                    if !sandbox_reported && (observation.sandbox.runtime.is_some() || active) {
+                        sandbox_ready().await?;
+                        sandbox_reported = true;
+                    }
+                    if !key_reported && (observation.sandbox.credential.delivered || active) {
+                        key_ready().await?;
+                        key_reported = true;
+                    }
+                    if let Some(id) = observation.ready_workspace(workspaces, caller).await? {
+                        return Ok(id);
+                    }
+                    tokio::select! {
+                        _ = &mut changed => {},
+                        _ = tokio::time::sleep(worker::readiness_delay(started)) => {},
+                    }
                 }
-                // Active is also the established readiness gate for retained
-                // Sandboxes. Fresh managed Sandboxes publish delivered first.
-                if !key_ready
-                    && (sandbox.credential.delivered || sandbox.status == SandboxStatus::Active)
-                {
-                    self.progress_pair(
-                        lease,
-                        (
-                            "key_scope_ready",
-                            "ready",
-                            "Agent key permissions are ready",
-                        ),
-                        ("workspace_runtime", "running", "Preparing the workspace"),
-                    )
-                    .await?;
-                    key_ready = true;
-                }
-                if let Some(id) = observation
-                    .ready_workspace(&self.workspaces, caller)
-                    .await?
-                {
-                    return Ok(id);
-                }
-                if overdue {
-                    return Err(AgentLifecycleProvisioningError::ParentReadinessTimedOut);
-                }
-                tokio::select! {
-                    _ = &mut changed => {},
-                    _ = tokio::time::sleep(worker::readiness_delay(started)) => {},
-                }
+            })
+            .await;
+            match outcome {
+                Ok(Err(Unavailable)) | Err(_) if Instant::now() >= deadline => {}
+                Ok(result) => return result,
+                Err(_) => return Err(Unavailable),
             }
+        }
+
+        let final_read = tokio::time::timeout(Duration::from_secs(2), async {
+            observe().await?.ready_workspace(workspaces, caller).await
         })
         .await;
-        use AgentLifecycleProvisioningError::{ParentReadinessTimedOut, Unavailable};
-        match outcome {
-            Ok(Err(Unavailable)) if overdue => Err(ParentReadinessTimedOut),
-            Ok(result) => result,
-            Err(_) if remaining <= claim_limit => Err(ParentReadinessTimedOut),
-            Err(_) => Err(Unavailable),
+        match final_read {
+            Ok(Ok(Some(id))) => {
+                sandbox_ready().await?;
+                key_ready().await?;
+                Ok(id)
+            }
+            Ok(Err(error)) if !matches!(error, Unavailable) => Err(error),
+            _ => Err(ParentReadinessTimedOut {
+                operation_id: lease.id.clone(),
+            }),
         }
     }
 
@@ -479,20 +486,14 @@ pub(super) mod parent_wait_fixture {
             http::Request,
         };
         use tower::ServiceExt;
-        let response = app
-            .clone()
-            .oneshot(
-                Request::post("/api/v1/agents")
-                    .header("Content-Type", "application/json")
-                    .header("Idempotency-Key", "readiness-timeout")
-                    .body(Body::from(r#"{"name":"Recorded outcome"}"#))
-                    .unwrap(),
-            )
-            .await
+        let request = Request::post("/api/v1/agents")
+            .header("Content-Type", "application/json")
+            .header("Idempotency-Key", "readiness-timeout")
+            .body(Body::from(r#"{"name":"Recorded outcome"}"#))
             .unwrap();
-        (
-            response.status(),
-            to_bytes(response.into_body(), 64 * 1024).await.unwrap(),
-        )
+        let response = app.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+        (status, body)
     }
 }

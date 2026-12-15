@@ -236,7 +236,7 @@ fn image_error(error: AgentLifecycleProvisioningError) -> BotError {
         SignInRequired => BotError::Invalid("sign in again to authorize the selected image".into()),
         ImageSelectionUnsupported => BotError::ImageSelectionUnsupported,
         Invalid(error) | DesktopUnsupported(error) | Conflict(error) => BotError::Invalid(error),
-        ParentReadinessTimedOut => BotError::Invalid(error.to_string()),
+        ParentReadinessTimedOut { .. } => BotError::Invalid(error.to_string()),
         SandboxLimitReached { .. }
         | AdmissionPaused
         | HomeCapacity

@@ -8,12 +8,13 @@ mod image_retirement;
 mod repository_preflight;
 #[path = "agent_lifecycle_template_tests.rs"]
 mod templates;
+use crate::store::MongoProfileStore;
 use layer2_core::sandbox::store::{
     AgentProvenanceStore, AgentStore, InMemorySandboxStore, SandboxStore, WorkspaceStore,
     WorktreeStore,
 };
 use layer2_core::sandbox::AgentStatus;
-use mongodb::bson::doc;
+use mongodb::bson::{doc, Document};
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
@@ -63,7 +64,6 @@ async fn parent_readiness_timeout_replay(early: bool) {
     use crate::agent_lifecycle::progress::parent_wait_fixture::*;
     use axum::http::StatusCode;
     use layer2_core::sandbox::FixedSandboxCredentialPrerequisite::Ready;
-    use mongodb::bson::Document;
 
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
     let (client, mut samples) = client(&uri).await;
@@ -73,11 +73,7 @@ async fn parent_readiness_timeout_replay(early: bool) {
     ));
     let operations = Arc::new(MongoAgentLifecycleStore::open(&db).await.unwrap());
     let store = Arc::new(InMemorySandboxStore::default());
-    let profiles = Arc::new(
-        crate::store::MongoProfileStore::open(&client, db.name())
-            .await
-            .unwrap(),
-    );
+    let profiles = Arc::new(MongoProfileStore::open(&client, db.name()).await.unwrap());
     let service = fixture::facade_with_limit(
         store.clone(),
         profiles.clone(),
@@ -92,8 +88,8 @@ async fn parent_readiness_timeout_replay(early: bool) {
     let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let id = body["id"].as_str().unwrap();
     let rows = db.collection::<Document>("agent_lifecycle_operations");
-    assert!(!rows
-        .find_one(doc! { "_id": id })
+    let raw = || rows.find_one(doc! { "_id": id });
+    assert!(!raw()
         .await
         .unwrap()
         .unwrap()
@@ -139,7 +135,7 @@ async fn parent_readiness_timeout_replay(early: bool) {
             sample.deadline.timestamp_millis() - sample.now.timestamp_millis()
                 <= 600_000 - at * 1000
         );
-        let row = rows.find_one(doc! { "_id": id }).await.unwrap().unwrap();
+        let row = raw().await.unwrap().unwrap();
         assert_eq!(
             *row.get_datetime("parent_ready_deadline_at").unwrap(),
             sample.deadline
@@ -152,6 +148,7 @@ async fn parent_readiness_timeout_replay(early: bool) {
 
     assert_timeout_receipt(&app, &rows, id).await;
     let failed = record().await.unwrap().unwrap();
+    assert_eq!(failed.status, "failed");
     assert_eq!(failed.sandbox_id, admitted.sandbox_id);
     assert_eq!(failed.agent_id, admitted.agent_id);
     assert_eq!(list_workspaces().await.unwrap().items, workspaces);
@@ -182,21 +179,21 @@ async fn bind_pending(store: &InMemorySandboxStore, id: &SandboxId) {
 
 async fn assert_timeout_receipt(
     app: &axum::Router,
-    rows: &mongodb::Collection<mongodb::bson::Document>,
+    rows: &mongodb::Collection<Document>,
     id: &str,
 ) {
     let row = rows.find_one(doc! { "_id": id }).await.unwrap().unwrap();
-    assert_eq!(
-        row.get_str("error").unwrap(),
-        concat!(
-            "Setup timed out while waiting for the Sandbox and workspace. ",
-            "Check your existing Sandbox and Agent before starting another task. ",
-            "If setup is still incomplete, contact support with the setup operation ID."
-        )
+    let message = concat!(
+        "Setup timed out while waiting for the Sandbox and workspace. ",
+        "Check your existing Sandbox and Agent before starting another task. ",
+        "If setup is still incomplete, contact support with setup operation ID "
     );
+    assert_eq!(row.get_str("error").unwrap(), format!("{message}{id}."));
     let receipt = row.get_document("terminal_receipt").unwrap();
     assert_eq!(receipt.get_i32("status").unwrap(), 409);
     let expected = receipt.get_binary_generic("body").unwrap();
+    let error_body = std::str::from_utf8(expected).unwrap();
+    assert!(error_body.contains(&format!("setup operation ID {id}")));
     for _ in 0..2 {
         let (status, body) =
             crate::agent_lifecycle::progress::parent_wait_fixture::submit(app).await;
@@ -209,18 +206,15 @@ async fn assert_timeout_receipt(
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn contextual_facade_restarts_one_agent_without_new_parents_and_rechecks_authority() {
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
-    let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+    let (client, mut samples) =
+        crate::agent_lifecycle::progress::parent_wait_fixture::client(&uri).await;
     let db = client.database(&format!(
         "cma_workspace_lifecycle_test_{}",
         uuid::Uuid::new_v4().simple()
     ));
     let operations = Arc::new(MongoAgentLifecycleStore::open(&db).await.unwrap());
     let store = Arc::new(InMemorySandboxStore::default());
-    let profiles = Arc::new(
-        crate::store::MongoProfileStore::open(&client, db.name())
-            .await
-            .unwrap(),
-    );
+    let profiles = Arc::new(MongoProfileStore::open(&client, db.name()).await.unwrap());
     let workspace = fixture::seed(&store).await;
     let sandbox_id = &workspace.sandbox_id;
     let original_parent = store.get_sandbox(sandbox_id).await.unwrap().unwrap();
@@ -231,7 +225,7 @@ async fn contextual_facade_restarts_one_agent_without_new_parents_and_rechecks_a
     let caller = &owner.caller;
     let actor = Some(&owner);
     let subject = &caller.subject;
-    let rows = db.collection::<mongodb::bson::Document>("agent_lifecycle_operations");
+    let rows = db.collection::<Document>("agent_lifecycle_operations");
     let request = request(
         json!({"name":"Second Agent","workspace_id":workspace.id.as_str(),"profile":{"model":"model","permissions":{"services":["github"]}}}),
     );
@@ -330,11 +324,7 @@ async fn contextual_facade_restarts_one_agent_without_new_parents_and_rechecks_a
     assert_eq!(completed.events.last().unwrap().phase, "agent_startup");
     assert_eq!(completed.events.last().unwrap().status, "ready");
     let reopened_operations = Arc::new(MongoAgentLifecycleStore::open(&db).await.unwrap());
-    let reopened_profiles = Arc::new(
-        crate::store::MongoProfileStore::open(&client, db.name())
-            .await
-            .unwrap(),
-    );
+    let reopened_profiles = Arc::new(MongoProfileStore::open(&client, db.name()).await.unwrap());
     let restarted = fixture::facade(
         store.clone(),
         reopened_profiles.clone(),
@@ -362,35 +352,57 @@ async fn contextual_facade_restarts_one_agent_without_new_parents_and_rechecks_a
             .unwrap(),
         created_id
     );
-    assert_eq!(
-        restarted
-            .create(caller, actor, None, request.clone(), "original")
-            .await
-            .unwrap()
-            .id,
-        receipt.id
-    );
+    let replay = restarted
+        .create(caller, actor, None, request.clone(), "original")
+        .await
+        .unwrap();
+    assert_eq!(replay.id, receipt.id);
     let lease = recorded.lease().unwrap();
+    bind_pending(&store, sandbox_id).await;
+    let mut ready = store.get_sandbox(sandbox_id).await.unwrap().unwrap();
+    ready.status = SandboxStatus::Active;
+    ready.revision += 1;
+    rows.update_one(
+        doc! { "_id": &receipt.id },
+        vec![doc! { "$set": {
+            "parent_ready_deadline_at": { "$add": ["$$NOW", 25_000_i64] }
+        } }],
+    )
+    .await
+    .unwrap();
+    let started = tokio::time::Instant::now();
+    let wait =
+        || restarted.wait_for_agent_workspace(caller, sandbox_id, &lease, Some(&workspace.id));
+    let ready_just_before_deadline = async {
+        use tokio::time::{advance, pause, resume, Instant};
+        let receive = tokio::time::timeout(Duration::from_secs(3), samples.recv());
+        let sample = receive.await.unwrap().unwrap();
+        let millis = sample.deadline.timestamp_millis() - sample.now.timestamp_millis();
+        let deadline = started + Duration::from_millis(millis as u64);
+        pause();
+        advance(deadline - Duration::from_millis(375) - Instant::now()).await;
+        // Give the pending Mongo progress read time to finish while Tokio is paused.
+        let drive_until = std::time::Instant::now() + Duration::from_millis(100);
+        while std::time::Instant::now() < drive_until {
+            tokio::task::yield_now().await;
+        }
+        advance(Duration::from_millis(125)).await;
+        store.save_sandbox(ready.revision - 1, ready).await.unwrap();
+        advance(Duration::from_millis(260)).await;
+        resume();
+    };
+    let (result, ()) = tokio::join!(wait(), ready_just_before_deadline);
+    let resolved = result.expect("parent ready 250 ms before the deadline");
+    assert_eq!(resolved, workspace.id);
     let expired = mongodb::bson::DateTime::from_millis(0);
     let deadline = doc! { "$set": { "parent_ready_deadline_at": expired } };
     rows.update_one(doc! { "_id": &receipt.id }, deadline)
         .await
         .unwrap();
-    assert_eq!(
-        restarted
-            .wait_for_agent_workspace(caller, &workspace.sandbox_id, &lease, Some(&workspace.id))
-            .await
-            .unwrap(),
-        workspace.id
-    );
-    reopened_operations
-        .succeed(&lease, &created_id)
-        .await
-        .unwrap();
-    assert!(reopened_operations
-        .parent_ready_budget(&lease)
-        .await
-        .is_err());
+    assert_eq!(wait().await.unwrap(), workspace.id);
+    let operations = &reopened_operations;
+    operations.succeed(&lease, &created_id).await.unwrap();
+    assert!(operations.parent_ready_budget(&lease).await.is_err());
     let succeeded = AgentLifecycleOperationReader::read(restarted.as_ref(), caller, &receipt.id)
         .await
         .unwrap();
@@ -406,10 +418,7 @@ async fn contextual_facade_restarts_one_agent_without_new_parents_and_rechecks_a
     }
     let page = Default::default();
     let sandboxes = store.list_sandboxes(subject, &page).await.unwrap();
-    let workspaces = store
-        .list_workspaces(&original_parent.id, &page)
-        .await
-        .unwrap();
+    let workspaces = store.list_workspaces(sandbox_id, &page).await.unwrap();
     let agents = store.list_agents(subject, &page).await.unwrap();
     let worktrees = store.list_worktrees(&workspace.id, &page).await.unwrap();
     assert_eq!(sandboxes.items.len(), 1);
@@ -476,12 +485,10 @@ async fn assert_profile_counts(db: &mongodb::Database, expected_agents: u64) {
         ("sandbox_profiles", 0),
         ("sandbox_profile_revisions", 0),
     ] {
+        let rows = db.collection::<Document>(collection);
+        let count = rows.count_documents(doc! {}).await.unwrap();
         assert_eq!(
-            db.collection::<mongodb::bson::Document>(collection)
-                .count_documents(doc! {})
-                .await
-                .unwrap(),
-            expected,
+            count, expected,
             "unexpected profile mutation in {collection}"
         );
     }
