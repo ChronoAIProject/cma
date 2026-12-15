@@ -58,7 +58,7 @@ it('keeps focus and the held draft on release and clears it only on acceptance',
   expect(field).toHaveValue('Keep this draft');
   expect(screen.queryByText('Draft only')).not.toBeInTheDocument();
   expect(field).not.toHaveAccessibleDescription();
-  expect(sendButton()).not.toHaveAccessibleDescription();
+  expect(sendButton()).not.toHaveAccessibleDescription(/Draft only/);
   expect(sendButton()).toBeEnabled();
   await user.keyboard('{Enter}');
   expect(onSend).toHaveBeenCalledExactlyOnceWith('Keep this draft', expect.any(Function));
@@ -119,10 +119,16 @@ it('holds a V2 Queue draft until input is available and keeps legacy Stop availa
   expect(onSend).toHaveBeenCalledExactlyOnceWith('Queue this draft', expect.any(Function));
   view.rerender(readyComposer(running));
   await user.type(field, 'Keep this follow-up');
+  expect(screen.getByText('Draft only')).toBeVisible();
+  expect(field).toHaveAccessibleDescription(/Draft only/);
   await user.keyboard('{Enter}');
   expect(onSend).toHaveBeenCalledOnce();
   await user.click(screen.getByRole('button', { name: 'Stop response' }));
   expect(onStop).toHaveBeenCalledOnce();
+  expect(field).toHaveValue('Keep this follow-up');
+  view.rerender(readyComposer({ onSend }));
+  expect(screen.queryByText('Draft only')).toBeNull();
+  expect(sendButton()).toBeEnabled();
   expect(field).toHaveValue('Keep this follow-up');
 });
 

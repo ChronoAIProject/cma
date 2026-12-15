@@ -109,9 +109,8 @@ export function Composer(props: ComposerProps) {
     hasAttachments: attachments.items.length > 0,
     attachmentsBlocked: attachments.blocked,
   });
-  const showDraftStatus = action.showSubmit && action.draftOnly;
   const messageDescription =
-    [notice === undefined ? undefined : noticeId, showDraftStatus ? draftStatusId : undefined]
+    [notice === undefined ? undefined : noticeId, action.draftOnly ? draftStatusId : undefined]
       .filter(Boolean)
       .join(' ') || undefined;
   const { steering, usable } = capability;
@@ -382,13 +381,13 @@ export function Composer(props: ComposerProps) {
             {showPicker ? (
               <SteeringModePicker value={steering} onChange={onSteeringModeChange} />
             ) : null}
-            {action.showSubmit ? (
-              <div className="agent-composer__actions">
-                {showDraftStatus ? (
-                  <span className={styles.draftStatus} id={draftStatusId}>
-                    Draft only
-                  </span>
-                ) : null}
+            <div className="agent-composer__actions">
+              {action.draftOnly ? (
+                <span className={styles.draftStatus} id={draftStatusId}>
+                  Draft only
+                </span>
+              ) : null}
+              {action.showSubmit ? (
                 <Button
                   placement="agent-composer__submit"
                   variant="primary"
@@ -399,14 +398,16 @@ export function Composer(props: ComposerProps) {
                   disabled={action.dispatch.kind === 'blocked'}
                   aria-describedby={messageDescription}
                 />
-              </div>
-            ) : (
-              <ResponseStop
-                statusSlot={statusSlot}
-                control={stopControl}
-                shortcut={stopControl.enabled && inputFocused && !inputComposing && !commands.open}
-              />
-            )}
+              ) : (
+                <ResponseStop
+                  statusSlot={statusSlot}
+                  control={stopControl}
+                  shortcut={
+                    stopControl.enabled && inputFocused && !inputComposing && !commands.open
+                  }
+                />
+              )}
+            </div>
           </div>
         </div>
       </form>
