@@ -12,6 +12,7 @@ import { accessibleSandboxObservation } from './HierarchyTree';
 import { useAccessibleSandbox } from '../data/resourceAccess';
 import { WorkspaceBranch } from './WorkspaceContents';
 import { Button } from '../ui/Button';
+import { IconRefreshOutline16 } from '../ui/icons';
 import { resourceCount } from '../vocabulary/count';
 import { useSandboxControl } from './useSandboxControl';
 import { SandboxControls } from './SandboxControls';
@@ -111,7 +112,7 @@ export function SandboxAccessPage({
             again.
           </p>
         ) : null}
-        <Button onClick={current.reload}>
+        <Button variant="outline" size="sm" onClick={current.reload}>
           {transient ? 'Retry environment check' : 'Check Sandbox access'}
         </Button>
       </section>
@@ -143,7 +144,17 @@ export function SandboxAccessPage({
             </p>
           </>
         }
-        actions={<Button onClick={current.reload}>Refresh Sandbox access</Button>}
+        actions={
+          <Button
+            variant="outline"
+            size="sm"
+            icon={<IconRefreshOutline16 />}
+            aria-label="Refresh Sandbox access"
+            onClick={current.reload}
+          >
+            Refresh
+          </Button>
+        }
       />
       <SandboxControls
         control={control}

@@ -5,8 +5,13 @@ import type { AppRoute } from '../routing/routes';
 import { ResourceLink } from '../resources/ResourceLink';
 import type { SandboxContents } from '../resources/retainedOwnerViews';
 import { ReferenceLink } from '../profiles/ReferenceLink';
+import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
-import { IconPlusOutline16 } from '../ui/icons';
+import {
+  IconChevronDownOutline14,
+  IconChevronRightOutline14,
+  IconPlusOutline16,
+} from '../ui/icons';
 import type { TreeAction, TreePermissions } from '../shell/Tree';
 import { SkeletonRows } from '../ui/Skeleton';
 import { sandboxChildrenReadable } from './lifecycle';
@@ -53,6 +58,7 @@ export function SandboxOverview({
           <h2>Tasks</h2>
           {permissions.createAgent ? (
             <Button
+              variant="outline"
               size="sm"
               icon={<IconPlusOutline16 />}
               disabled={createReason !== undefined}
@@ -71,12 +77,17 @@ export function SandboxOverview({
         ) : (
           <>
             {contents?.failed ? (
-              <p>
-                Some tasks could not be loaded.{' '}
-                <Button size="sm" onClick={onRetry}>
-                  Try again
-                </Button>
-              </p>
+              <Alert
+                tone="warning"
+                live={false}
+                actions={
+                  <Button variant="outline" size="sm" onClick={onRetry}>
+                    Try again
+                  </Button>
+                }
+              >
+                Some tasks could not be loaded.
+              </Alert>
             ) : tasks.length === 0 ? (
               <p>No tasks yet</p>
             ) : null}
@@ -99,15 +110,28 @@ export function SandboxOverview({
               ))}
             </ul>
             {tasks.length > taskPreviewLimit ? (
-              <Button size="sm" onClick={() => setShowAll((current) => !current)}>
-                {showAll ? 'Show fewer tasks' : 'View all tasks'}
-              </Button>
+              <div className="sandbox-page__disclosure-row">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  icon={showAll ? <IconChevronDownOutline14 /> : <IconChevronRightOutline14 />}
+                  aria-expanded={showAll}
+                  onClick={() => setShowAll((current) => !current)}
+                >
+                  {showAll ? 'Show fewer tasks' : 'View all tasks'}
+                </Button>
+              </div>
             ) : null}
           </>
         )}
       </section>
       <section className="sandbox-page__band" aria-label="Tools and skills summary">
-        <h2>Tools &amp; Skills</h2>
+        <div className="sandbox-page__toolbar">
+          <h2>Tools &amp; Skills</h2>
+          <Button variant="outline" size="sm" onClick={() => onSelect('tools')}>
+            Manage tools and skills
+          </Button>
+        </div>
         <div className="sandbox-overview__summary">
           <div>
             <h3>Authorized tools</h3>
@@ -125,18 +149,15 @@ export function SandboxOverview({
               <p>No optional tools</p>
             )}
           </div>
-          <div className="sandbox-page__toolbar">
+          <div>
             <h3>Skills</h3>
-            <Button size="sm" onClick={() => onSelect('tools')}>
-              Manage tools and skills
-            </Button>
           </div>
         </div>
       </section>
       <section className="sandbox-page__band" aria-label="Machine summary">
         <div className="sandbox-page__toolbar">
           <h2>Machine</h2>
-          <Button size="sm" onClick={() => onSelect('machine')}>
+          <Button variant="outline" size="sm" onClick={() => onSelect('machine')}>
             Machine details
           </Button>
         </div>

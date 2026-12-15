@@ -51,6 +51,12 @@
   flex: none;
   white-space: nowrap;
 }
+.agent-share__link-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
 .agent-share__revoke {
   display: flex;
   flex-wrap: wrap;

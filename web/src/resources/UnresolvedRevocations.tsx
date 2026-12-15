@@ -96,7 +96,12 @@ function EvidenceRow({
           The latest external request status could not be checked. The previous warning is retained.
         </p>
       ) : null}
-      <Button disabled={isPending} onClick={() => setRetry((value) => value + 1)}>
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={isPending}
+        onClick={() => setRetry((value) => value + 1)}
+      >
         Check external requests
       </Button>
     </div>

@@ -39,6 +39,7 @@ export function SandboxWorkspaces({
         </h2>
         {permissions.createWorkspace ? (
           <Button
+            variant="outline"
             size="sm"
             icon={<IconPlusOutline16 />}
             disabled={createReason !== undefined}
@@ -63,7 +64,7 @@ export function SandboxWorkspaces({
             <Alert
               tone="warning"
               actions={
-                <Button size="sm" onClick={onRetry}>
+                <Button variant="outline" size="sm" onClick={onRetry}>
                   Try again
                 </Button>
               }
@@ -156,6 +157,7 @@ export function SandboxWorkspaces({
                         <td className="sandbox-table__actions">
                           {permissions.createAgent ? (
                             <Button
+                              variant="outline"
                               size="sm"
                               icon={<IconPlusOutline16 />}
                               disabled={reason !== undefined}
