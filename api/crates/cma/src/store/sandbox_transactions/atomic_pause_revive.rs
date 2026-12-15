@@ -18,6 +18,8 @@ mod agents;
 mod command;
 #[path = "atomic_pause_revive/dispatch.rs"]
 mod dispatch;
+#[path = "atomic_pause_revive/financial.rs"]
+mod financial;
 #[path = "atomic_pause_revive/pause.rs"]
 mod pause;
 #[path = "atomic_pause_revive/permits.rs"]
@@ -71,6 +73,7 @@ pub(in crate::store) struct RetainedPause<'a> {
 pub(in crate::store) enum RetainedPauseCause<'a> {
     Manual,
     PrepaidFunding,
+    Financial,
     Inactivity { eligible_at: &'a str },
     SpendStop,
 }

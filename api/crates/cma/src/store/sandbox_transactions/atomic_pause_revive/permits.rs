@@ -253,6 +253,9 @@ impl MongoSandboxStore {
             let Some(permit) = proposed else {
                 return Ok(Confirmed::Replayed(None));
             };
+            if !super::financial::forward_permit_allowed(expected, &row, action) {
+                return Ok(Confirmed::Superseded);
+            }
             validate(permit)?;
             let encoded =
                 bson::serialize_to_bson(permit).map_err(|error| corrupt(error.to_string()))?;

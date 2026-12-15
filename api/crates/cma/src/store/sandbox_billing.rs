@@ -1,7 +1,8 @@
 //! Majority-persisted, version-fenced funding state independent of runtime writes.
 use super::sandbox_mongo::MongoSandboxStore;
 pub(crate) use crate::sandbox::funding::SandboxBillingState;
-use layer2_core::{sandbox::store::SandboxStoreError, SandboxId};
+use futures_util::TryStreamExt;
+use layer2_core::{sandbox::store::SandboxStoreError, SandboxId, SubjectId};
 use mongodb::bson::{doc, Document};
 use mongodb::{options::IndexOptions, IndexModel};
 
@@ -10,14 +11,35 @@ pub(crate) async fn ensure_indexes(
 ) -> Result<(), layer2_core::StoreError> {
     crate::store::schema::startup_indexes(
         collection,
-        [IndexModel::builder()
-            .keys(doc! {"retry_at":1,"_id":1})
-            .options(
-                IndexOptions::builder()
-                    .name(Some("sandbox_billing_due".into()))
-                    .build(),
-            )
-            .build()],
+        [
+            IndexModel::builder()
+                .keys(doc! {"retry_at":1,"_id":1})
+                .options(
+                    IndexOptions::builder()
+                        .name("sandbox_billing_due".to_owned())
+                        .build(),
+                )
+                .build(),
+            IndexModel::builder()
+                .keys(doc! {"owner_ref":1,"account_ref":1,"service_id":1})
+                .options(
+                    IndexOptions::builder()
+                        .name("sandbox_standing_identity_v2".to_owned())
+                        .unique(true)
+                        .partial_filter_expression(doc! {"standing_schema_version":2_i32})
+                        .build(),
+                )
+                .build(),
+            IndexModel::builder()
+                .keys(doc! {"refresh_after_ms":1,"_id":1})
+                .options(
+                    IndexOptions::builder()
+                        .name("sandbox_standing_due_v2".to_owned())
+                        .partial_filter_expression(doc! {"standing_schema_version":2_i32})
+                        .build(),
+                )
+                .build(),
+        ],
     )
     .await
     .map(|_| ())
@@ -40,6 +62,51 @@ fn decode(mut document: Document) -> Result<SandboxBillingState, SandboxStoreErr
 }
 
 impl MongoSandboxStore {
+    pub(crate) async fn sandbox_standing_owner_page(
+        &self,
+        after: Option<&str>,
+        limit: u32,
+        include_suspended: bool,
+    ) -> Result<Vec<(String, SubjectId)>, SandboxStoreError> {
+        let mut filter = if include_suspended {
+            doc! {"status":{"$in":["active", "pausing", "paused"]}}
+        } else {
+            doc! {"status":"active"}
+        };
+        if let Some(after) = after {
+            filter.insert("_id", doc! {"$gt":after});
+        }
+        let mut cursor = self
+            .sandboxes
+            .find(super::sandbox_quarantine::exclude(
+                super::work_schema::query(filter),
+            ))
+            .sort(doc! {"_id":1})
+            .projection(doc! {"_id":1,"owner":1})
+            .limit(i64::from(limit))
+            .await
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+        let mut owners = Vec::new();
+        while let Some(row) = cursor
+            .try_next()
+            .await
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+        {
+            let id = row.get_str("_id").map_err(|_| {
+                SandboxStoreError::Corrupt("invalid active Sandbox identity".into())
+            })?;
+            let owner = row
+                .get_str("owner")
+                .map_err(|_| SandboxStoreError::Corrupt("invalid active Sandbox owner".into()))?;
+            owners.push((id.to_owned(), SubjectId::new(owner)));
+        }
+        Ok(owners)
+    }
+
+    pub(crate) fn sandbox_standing_records(&self) -> mongodb::Collection<Document> {
+        self.sandbox_billing.clone()
+    }
+
     pub(crate) async fn sandbox_billing_state(
         &self,
         id: &SandboxId,
@@ -100,7 +167,7 @@ impl MongoSandboxStore {
             .map_err(|_| SandboxStoreError::Corrupt("funding deadline overflow".into()))?;
         let mut cursor = self
             .sandbox_billing
-            .find(doc! {"unbilled_generation":mongodb::bson::Bson::Null,"retry_at":{"$lte":before},"$or":[
+            .find(doc! {"_id":{"$type":"string"},"unbilled_generation":mongodb::bson::Bson::Null,"retry_at":{"$lte":before},"$or":[
                 {"stopped":false}, {"windows.0":{"$exists":true}},
                 {"retained_disk_gib":{"$gt":0}}, {"pending":{"$ne":mongodb::bson::Bson::Null}}
             ]})

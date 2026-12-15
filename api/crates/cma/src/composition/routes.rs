@@ -15,8 +15,10 @@ pub(super) fn accounts(
     standing: Arc<dyn layer2_core::account_deletion::AccountStanding>,
     reads: Arc<layer2_core::sandbox::AgentReadService>,
     sandboxes: Arc<layer2_core::sandbox::SandboxService>,
+    financial: Option<Arc<dyn layer1_public::rest::sandbox_standing::StandingReader>>,
 ) -> Router {
     let routes = layer1_public::rest::account_deletion_router(deletions)
+        .merge(layer1_public::rest::sandbox_standing::router(financial))
         .merge(layer1_public::rest::legal_consent::legal_consent_router(
             super::legal_consent::service(config, stores),
         ))

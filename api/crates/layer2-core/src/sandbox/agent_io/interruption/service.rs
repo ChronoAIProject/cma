@@ -1,9 +1,9 @@
 use crate::resource_access::{CallerContext, ResourceCapability, ResourceTarget};
 
 use super::super::{
-    AgentCommand, AgentCommandService, AgentInput, AgentInputOrder, CommandLedgerError,
-    CommandSubmission, CommandSubmissionSource, TargetedControlError, TargetedControlInspection,
-    TargetedControlSubmission,
+    AgentCommand, AgentCommandService, AgentInput, AgentInputOrder, CommandAdmissionError,
+    CommandLedgerError, CommandSubmission, CommandSubmissionSource, TargetedControlError,
+    TargetedControlInspection, TargetedControlSubmission,
 };
 use super::{
     InterruptingMessageReservation, InterruptingMessageStatusView, InterruptingMessageSubmission,
@@ -111,6 +111,12 @@ impl AgentCommandService {
                                 {
                                     return Err(TargetedControlError::CapabilityUnsupported);
                                 }
+                                self.require_financial_current(
+                                    &message_authority.snapshot.lineage.sandbox,
+                                    &request.message.envelope.command,
+                                )
+                                .await
+                                .map_err(CommandAdmissionError::Input)?;
                             }
                         }
                         Ok(self

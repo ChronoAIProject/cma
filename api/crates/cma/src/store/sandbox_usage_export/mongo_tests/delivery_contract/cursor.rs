@@ -57,7 +57,7 @@ async fn changed_cursor_retries_retained_custody_and_wrong_validated_head_still_
             "event_id":event.event_id,"stream_id":event.stream_id,"sequence":event.sequence.to_string(),
             "payload_digest":event.digest,"accepted_at_ms":event.produced_at_ms.to_string(),"custody":"persisted"});
         (event.event_id, json!({"receipt":receipt,"processing":{
-            "validation_status":"validation_conflict","validation_reason":"synthetic-conflict",
+            "validation_status":"validation_conflict","validation_reason":"hash_chain_conflict",
             "owner_status":"owner_erased","financial_status":"nonbillable_shadow"}}))
     }).collect();
     let last = original.last().unwrap();

@@ -6,8 +6,99 @@ use std::{
     time::Duration,
 };
 
+mod funding;
 mod qualification;
 mod retry_expiry;
+
+#[tokio::test]
+async fn frozen_sandbox_funding_refusal_is_terminal_and_never_reposts() {
+    let cases = funding_text_cases()
+        .into_iter()
+        .map(|(body, valid)| (body, valid, false));
+    let malformed = ["receipt", "reason", "retryable"].map(|fault| {
+        let mut body = funding_problem();
+        match fault {
+            "reason" => body["error"]["reason_code"] = "unavailable".into(),
+            "retryable" => body["error"]["retryable"] = true.into(),
+            _ => {}
+        }
+        (body, false, fault == "receipt")
+    });
+    for (body, valid, admitted) in cases.chain(malformed) {
+        let setup = setup(None).await;
+        let http = HttpServer::start().await;
+        {
+            let mut state = http.memory.lock().unwrap();
+            state.config.post_status = 402;
+            state.config.post_error_response_id = admitted;
+            state.config.post_error_body = Some(body.to_string());
+        }
+        let dispatcher = http_port(&setup, &http, None).dispatcher();
+        let result = dispatcher
+            .dispatch(&setup.plan.identity, &setup.target().id, "first")
+            .await
+            .unwrap();
+        if !valid {
+            assert!(matches!(result, DispatchOutcome::Unknown));
+        } else {
+            assert!(
+                matches!(result, DispatchOutcome::Terminal(Phase::Refused { code })
+                if code == "sandbox_funding_restricted")
+            );
+            let replay = dispatcher
+                .dispatch(&setup.plan.identity, &setup.target().id, "again")
+                .await
+                .unwrap();
+            assert!(
+                matches!(replay, DispatchOutcome::Terminal(Phase::Refused { code })
+                if code == "sandbox_funding_restricted")
+            );
+        }
+        assert_eq!(http.seen().len(), 1);
+    }
+}
+
+pub(super) fn funding_text_cases() -> Vec<(serde_json::Value, bool)> {
+    let boundary = "é".repeat(128);
+    let mut cases = vec![(funding_problem(), true)];
+    for field in ["account_ref", "message"] {
+        for (value, valid) in [
+            (boundary.clone(), true),
+            (format!("{boundary}x"), false),
+            (" padded".into(), false),
+            ("padded ".into(), false),
+            ("control\u{7}character".into(), false),
+        ] {
+            let mut body = funding_problem();
+            body["error"][field] = value.into();
+            cases.push((body, valid));
+        }
+    }
+    for checkout in [
+        "https://other.example/billing/top-up?return_to=https%3A%2F%2Fcma.example%2Fusage%3Fbilling_return%3D1",
+        "https://identity.example/billing/top-up?return_to=https%3A%2F%2Fother.example%2Fusage%3Fbilling_return%3D1",
+        "https://identity.example/billing/top-up?return_to=https%3A%2F%2Fcma.example%2Fusage%3Fbilling_return%3D2",
+    ] {
+        let mut body = funding_problem();
+        body["error"]["top_up_url"] = checkout.into();
+        cases.push((body, false));
+    }
+    cases
+}
+
+pub(super) fn funding_problem() -> serde_json::Value {
+    json!({"error":{
+        "type":"invalid_request_error",
+        "code":"sandbox_funding_restricted",
+        "message":"Sandbox spending is restricted.",
+        "param":null,
+        "reason_code":"buffer_exceeded",
+        "retryable":false,
+        "account_ref":"account-fixture",
+        "standing_revision":"42",
+        "top_up_url":"https://identity.example/billing?tab=billing&action=topup&return_to=https%3A%2F%2Fcma.example%2Fusage%3Fbilling_return%3D1"
+    }})
+}
 
 fn request() -> crate::ingress::launch::LaunchRequest {
     fixture::request(

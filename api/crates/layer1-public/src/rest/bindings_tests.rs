@@ -12,12 +12,15 @@ use layer2_core::{Authorization, Capability, CoreError, SandboxId, ServiceId, Su
 use serde_json::{json, Value};
 use std::sync::Arc;
 use tower::ServiceExt;
+
+mod funding;
 mod inspection;
 mod preparation;
 pub(super) mod preparation_contract;
 mod readiness;
 pub(super) mod reset;
 mod retry;
+use funding::app_config;
 pub(super) use readiness::create_backing_resources;
 
 struct Registry;
@@ -105,56 +108,6 @@ fn app_with_tools_alias(
     alias: Option<&str>,
 ) -> Result<(Router, Arc<InMemorySandboxStore>), String> {
     app_config(endpoint, alias, false)
-}
-fn app_config(
-    endpoint: Option<&str>,
-    alias: Option<&str>,
-    preparation_enabled: bool,
-) -> Result<(Router, Arc<InMemorySandboxStore>), String> {
-    let store = Arc::new(InMemorySandboxStore::default());
-    let profiles = Arc::new(InMemoryProfileStore::default());
-    let resources = BindingResources {
-        sandboxes: SandboxService::new(
-            store.clone(),
-            profiles.clone(),
-            SandboxPolicy::default(),
-            Arc::new(FixedSandboxCredentialPrerequisite::SetupRequired),
-        ),
-        workspaces: WorkspaceService::new(store.clone(), profiles.clone()),
-        agents: AgentService::new(
-            store.clone(),
-            profiles.clone(),
-            Arc::new(Registry),
-            layer2_core::RuntimeCapabilities::new([layer2_core::RuntimeCapability::Conversation]),
-        ),
-    };
-    Ok((
-        route_service(
-            BindingService::new(
-                store.clone(),
-                resources,
-                Arc::new(Custody {
-                    store: store.clone(),
-                    keys: Default::default(),
-                }),
-                BindingPolicy {
-                    provider: AgentProvider::default(),
-                    supported_model_api: "responses".into(),
-                    bounds: ProfileCapacityBounds {
-                        min_cpu_millis: 250,
-                        max_cpu_millis: 8000,
-                        min_memory_mib: 512,
-                        max_memory_mib: 16384,
-                    },
-                    sandbox: Arc::new(SandboxPolicy::default()),
-                },
-            ),
-            endpoint,
-            alias,
-            preparation_enabled,
-        )?,
-        store,
-    ))
 }
 fn route_service(
     service: Arc<BindingService>,

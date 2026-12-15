@@ -14,10 +14,11 @@ use mongodb::bson::{doc, Bson, Document};
 use mongodb::ClientSession;
 use serde::Serialize;
 
-use super::{append_in_transaction, ApplyError, MongoSandboxStore};
+use super::{ApplyError, MongoSandboxStore};
 use crate::sandbox::native_retire::{
     retirement_time, RetireTarget, RetirementPublication, RetirementReceipt,
 };
+use crate::store::sandbox_events::append_after_status_change;
 
 use crate::store::native_retirement_action::{
     debt_writer_error, settled_home_fields, validate_expected_debts,
@@ -307,15 +308,16 @@ pub(in crate::store) async fn publish_in_transaction(
         TransitionOutcome::StaleFence => return Ok(StaleFence),
         TransitionOutcome::Superseded => return Ok(Superseded),
     }
-    append_in_transaction(
+    append_after_status_change(
         store,
         tx,
         target.sandbox_id,
         at,
         SandboxEventKind::StatusChanged {
-            from: layer2_core::sandbox::SandboxStatus::Retiring,
-            to: layer2_core::sandbox::SandboxStatus::Retired,
+            from: SandboxStatus::Retiring,
+            to: SandboxStatus::Retired,
         },
+        parent.aggregate.revision,
     )
     .await?;
     Ok(Retired { purge_after })

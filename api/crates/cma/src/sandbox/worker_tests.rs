@@ -56,6 +56,10 @@ mod native_suspension_tests;
 pub(crate) use native_suspension_tests::exercise_native_retirement_finality;
 pub(crate) use native_suspension_tests::exercise_runtime_update_reopen_http;
 pub(crate) use native_suspension_tests::sealed_retirement_worker;
+pub(super) use native_suspension_tests::{
+    physical_count, runtime_image as native_fixture_image, suspend_and_lose_reply,
+    FencedNativeFixture,
+};
 mod owned_reopen_tests;
 mod pause_cancellation_tests;
 mod provided_credential_tests;

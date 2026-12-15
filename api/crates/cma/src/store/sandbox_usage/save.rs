@@ -142,6 +142,9 @@ async fn apply(
         // transaction. A pre-read cannot authorize delayed claim delivery.
         filter = doc! {"$and":[filter, acquisition.clone()]};
     }
+    if parent.lifecycle.financial_hold != sandbox.lifecycle.financial_hold {
+        filter = crate::store::account_erasure::sandbox_claims::without_claim(filter);
+    }
     let filter =
         crate::store::work_publication::sandbox(filter, sandbox.id.as_str()).map_err(Domain)?;
     let mut replacement =

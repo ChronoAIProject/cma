@@ -1,6 +1,6 @@
 use std::time::{Duration, SystemTime};
 
-use super::{adapter_error, store_error, ImageUpdateBoot, ImageUpdateReceipt, NativeImageUpdate};
+use super::{store_error, ImageUpdateBoot, ImageUpdateReceipt, NativeImageUpdate};
 use crate::sandbox::worker::fenced_timeout::{
     Confirmed, OperationContext, PhaseBError, QuiescenceProof, RollbackCause,
 };
@@ -251,7 +251,8 @@ impl NativeImageUpdate {
                     .ok_or(PhaseBError::Fatal)?;
                 let open =
                     AgentOpenRequest::new(key.as_str(), options, Some(conversation.to_owned()));
-                let launch = layer3_adapter::codex::render_launch(&open).map_err(adapter_error)?;
+                let launch = layer3_adapter::codex::render_launch(&open)
+                    .map_err(|error| self.adapter_error(&error))?;
                 Ok((
                     agent,
                     ReopenAgent {
@@ -291,10 +292,10 @@ impl NativeImageUpdate {
             inputs.tombstones,
             slots,
         )
-        .map_err(adapter_error)?;
+        .map_err(|error| self.adapter_error(&error))?;
         let batch_identity = batch
             .dispatch_identity(&boot.runtime)
-            .map_err(adapter_error)?;
+            .map_err(|error| self.adapter_error(&error))?;
         let dispatch = ImageUpdateBatchDispatch {
             runtime_id: batch_identity.runtime_id.clone(),
             receiver,
@@ -319,7 +320,7 @@ impl NativeImageUpdate {
         .await
         .map_err(store_error)?
         .ok_or(PhaseBError::CustodyLost)?
-        .map_err(adapter_error)?;
+        .map_err(|error| self.adapter_error(&error))?;
         Ok(ImageUpdateReceipt {
             context: boot.context,
             dispatch,

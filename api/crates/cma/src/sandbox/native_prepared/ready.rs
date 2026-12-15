@@ -137,6 +137,7 @@ fn category(error: &AdapterError) -> &'static str {
         AdapterError::NativePoolDefinitionAbsent { .. } => "native_pool_definition_absent",
         AdapterError::AccessRevoked => "access_revoked",
         AdapterError::StaleFence { .. } => "stale_fence",
+        AdapterError::RuntimePodAuthorityLost => "runtime_pod_authority_lost",
         AdapterError::SkillUpgradeRefused(_) => "skill_upgrade_refused",
         AdapterError::OperationIdentityConflict(_) => "operation_identity_conflict",
         AdapterError::RuntimeLedgerHold(_) => "runtime_ledger_hold",

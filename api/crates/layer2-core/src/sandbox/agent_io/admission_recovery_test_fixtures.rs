@@ -198,6 +198,7 @@ pub(super) struct RecoveryStore {
     snapshot_hook: Mutex<Option<(usize, SnapshotMutation)>>,
     read_admitted_hook: Mutex<Option<ReadHook>>,
     pub(super) read_calls: AtomicUsize,
+    pub(super) reserve_calls: AtomicUsize,
 }
 
 impl RecoveryStore {
@@ -208,6 +209,7 @@ impl RecoveryStore {
             snapshot_hook: Mutex::new(None),
             read_admitted_hook: Mutex::new(None),
             read_calls: AtomicUsize::new(0),
+            reserve_calls: AtomicUsize::new(0),
         })
     }
 
@@ -387,6 +389,7 @@ impl AgentCommandStore for RecoveryStore {
         &self,
         request: CommandReservation,
     ) -> Result<CommandReservationResult, CommandLedgerError> {
+        self.reserve_calls.fetch_add(1, Ordering::SeqCst);
         let mutation = self.known_aborted_on_next.lock().unwrap().take();
         if let Some(mutation) = mutation {
             match mutation {

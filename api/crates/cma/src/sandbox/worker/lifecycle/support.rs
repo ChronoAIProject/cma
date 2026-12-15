@@ -162,10 +162,10 @@ pub(crate) enum RetainedEffectError {
 }
 
 impl RetainedEffectError {
-    pub(super) fn phase_b(self) -> PhaseBError {
+    pub(super) fn phase_b(self, checks_spending: bool) -> PhaseBError {
         match self {
             Self::CustodyLost => PhaseBError::CustodyLost,
-            Self::Adapter(error) => retained_phase_b_error(error),
+            Self::Adapter(error) => retained_phase_b_error(error, checks_spending),
         }
     }
 }
@@ -195,9 +195,13 @@ pub(super) fn retained_scope_error(error: PhaseBError) -> RetainedEffectError {
     }
 }
 
-pub(super) fn retained_phase_b_error(error: AdapterError) -> PhaseBError {
+pub(in crate::sandbox) fn retained_phase_b_error(
+    error: AdapterError,
+    checks_spending: bool,
+) -> PhaseBError {
     match error {
         AdapterError::StaleFence { .. } => PhaseBError::CustodyLost,
+        AdapterError::RuntimePodAuthorityLost if checks_spending => PhaseBError::CustodyLost,
         AdapterError::Unavailable(_)
         | AdapterError::InputAuthorityUnavailable(_)
         | AdapterError::NativeClaimNotReady(_)
@@ -205,5 +209,14 @@ pub(super) fn retained_phase_b_error(error: AdapterError) -> PhaseBError {
             PhaseBError::RetryAfter(std::time::Duration::from_secs(1))
         }
         _ => PhaseBError::Fatal,
+    }
+}
+
+pub(in crate::sandbox) fn spending_phase_b_error(
+    error: crate::sandbox::funding::FundingError,
+) -> PhaseBError {
+    match error {
+        crate::sandbox::funding::FundingError::Unfunded(_) => PhaseBError::Fatal,
+        _ => PhaseBError::RetryAfter(std::time::Duration::from_secs(1)),
     }
 }

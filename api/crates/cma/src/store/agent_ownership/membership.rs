@@ -150,6 +150,8 @@ impl MongoAgentOwnership {
         let mut row = doc! {
             "_id": &member.instance_id, "document_schema_version": 1_i64,
             "protocol": i64::from(member.protocol),
+            "allocated_usage_reader": 2_i64,
+            "allocated_usage_reader_build": option_env!("CHRONO_BUILD_SHA").unwrap_or("development"),
             "relay_address": &member.relay_address,
             "draining": false, "owned_agents": 0_i64,
             "max_owned_agents": i64::from(member.max_owned_agents),

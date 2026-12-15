@@ -48,6 +48,14 @@ impl UsageExporter {
         }
     }
     pub(crate) fn new(store: CaptureStore, config: &UsageExportConfig) -> Result<Self, String> {
+        if store
+            .allocated_destination()
+            .is_some_and(|destination| destination != config.destination())
+        {
+            return Err(
+                "usage export destination differs from the promoted writer authority".into(),
+            );
+        }
         if store.namespace() != config.namespace {
             return Err("usage export namespace differs from capture".into());
         }
@@ -86,6 +94,9 @@ impl UsageExporter {
         &self,
         cursor: &mut SweepCursor,
     ) -> Result<(), layer2_core::sandbox::store::SandboxStoreError> {
+        self.store
+            .verify_writer_destination(&self.destination)
+            .await?;
         let result = self.sweep(&mut cursor.events).await;
         if self.store.completeness_enabled() {
             if let Err(error) = self.sweep_completeness_source(&mut cursor.source).await {

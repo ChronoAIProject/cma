@@ -312,6 +312,7 @@ async fn apply_once(
             policy_row: None,
             pending_startup: false,
             sandbox_fence: None,
+            financial_admission: store.financial_admission_fence_attached(),
         },
     )
     .map_err(|_| DirectError::Fallback)?;

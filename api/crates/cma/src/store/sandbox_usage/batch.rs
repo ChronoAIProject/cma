@@ -1,7 +1,7 @@
 //! Batched in-transaction usage folding for multi-event lifecycle commits.
 
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{Sandbox, SandboxEvent};
+use layer2_core::sandbox::{Sandbox, SandboxEvent, SandboxStatus};
 use layer2_core::sandbox_usage::{observe, rebaseline, SandboxUsage, UsageEvent};
 use mongodb::bson::{doc, Document};
 use mongodb::ClientSession;
@@ -23,7 +23,7 @@ pub(in crate::store) enum UsageStateWrite {
 pub(in crate::store) struct PlannedUsageWrites {
     pub state_write: UsageStateWrite,
     pub event_docs: Vec<Document>,
-    pub emitted: Vec<(SandboxUsage, UsageEvent)>,
+    pub emitted: Vec<(SandboxUsage, UsageEvent, Option<SandboxStatus>)>,
 }
 
 /// Fold lifecycle events for an already-constructed `Sandbox` aggregate into
@@ -68,11 +68,12 @@ pub(in crate::store) async fn plan_lifecycle_events_for_sandbox(
             TransactionEventError::Domain(SandboxStoreError::Corrupt(error.to_string()))
         })?;
         if let Some((next_state, usage_event)) = observation {
+            let prior = super::prior_lifecycle(state.as_ref(), &usage_event);
             state = Some(next_state.clone());
-            emitted.push((next_state, usage_event));
+            emitted.push((next_state, usage_event, prior));
         }
     }
-    let Some((final_state, _)) = emitted.last() else {
+    let Some((final_state, _, _)) = emitted.last() else {
         return Ok(None);
     };
     let state_doc = state_document(final_state).map_err(TransactionEventError::Domain)?;
@@ -92,7 +93,7 @@ pub(in crate::store) async fn plan_lifecycle_events_for_sandbox(
     };
     let event_docs = emitted
         .iter()
-        .map(|(_, event)| event_document(event))
+        .map(|(_, event, _)| event_document(event))
         .collect::<Result<Vec<_>, _>>()
         .map_err(TransactionEventError::Domain)?;
     Ok(Some(PlannedUsageWrites {
@@ -131,7 +132,7 @@ pub(in crate::store) async fn lifecycle_events_for_document_with_usage(
             .ok()
             .and_then(|value| u64::try_from(value).ok()),
     };
-    let (final_state, _) = planned.emitted.last().expect("non-empty usage plan");
+    let (final_state, _, _) = planned.emitted.last().expect("non-empty usage plan");
     persist_usage_state(
         &store.sandbox_usage,
         session,
@@ -157,8 +158,10 @@ pub(in crate::store) async fn lifecycle_events_for_document_with_usage(
             .map_err(TransactionEventError::Driver)?;
     }
     if let Some(capture) = &store.usage_capture {
-        for (state, event) in &planned.emitted {
-            capture.record(session, state, event, &sandbox).await?;
+        for (state, event, prior) in &planned.emitted {
+            capture
+                .record(session, state, event, &sandbox, *prior)
+                .await?;
         }
     }
     Ok(sandbox)

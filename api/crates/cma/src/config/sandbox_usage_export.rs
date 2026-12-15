@@ -4,6 +4,7 @@ pub(crate) struct UsageCaptureConfig {
     pub namespace: String,
     pub owner_issuer: String,
     pub completeness_enabled: bool,
+    pub live_checkpoint_seconds: u64,
 }
 
 impl UsageCaptureConfig {
@@ -32,7 +33,19 @@ impl UsageCaptureConfig {
                     );
                 }
             };
+        let live_checkpoint_seconds = lookup("CHRONO_SANDBOX_USAGE_LIVE_CHECKPOINT_SECONDS")?
+            .map(|value| {
+                value
+                    .parse::<u64>()
+                    .map_err(|_| "invalid usage checkpoint cadence")
+            })
+            .transpose()?
+            .unwrap_or(120);
+        if !(60..=120).contains(&live_checkpoint_seconds) {
+            return Err("usage checkpoint cadence must be between 60 and 120 seconds".into());
+        }
         Ok(Some(Self {
+            live_checkpoint_seconds,
             namespace: value(lookup, "CHRONO_SANDBOX_USAGE_PRODUCER_NAMESPACE")?,
             owner_issuer: value(lookup, "CHRONO_SANDBOX_USAGE_OWNER_ISSUER")?,
             completeness_enabled,
@@ -64,18 +77,54 @@ mod tests {
             Ok((key == "CHRONO_SANDBOX_USAGE_CAPTURE_ENABLED").then(|| "true".into()))
         })
         .is_err());
-        assert!(UsageCaptureConfig::from_lookup(&mut |key| Ok(Some(
-            match key {
-                "CHRONO_SANDBOX_USAGE_CAPTURE_ENABLED" => "true",
-                "CHRONO_SANDBOX_USAGE_COMPLETENESS_ENABLED" => "false",
-                "CHRONO_SANDBOX_USAGE_PRODUCER_NAMESPACE" => "fixture",
-                "CHRONO_SANDBOX_USAGE_OWNER_ISSUER" => "https://identity.example",
-                _ => panic!("unexpected configuration"),
+        assert!(UsageCaptureConfig::from_lookup(&mut |key| {
+            if key == "CHRONO_SANDBOX_USAGE_LIVE_CHECKPOINT_SECONDS" {
+                return Ok(None);
             }
-            .into()
-        )))
+            Ok(Some(
+                match key {
+                    "CHRONO_SANDBOX_USAGE_CAPTURE_ENABLED" => "true",
+                    "CHRONO_SANDBOX_USAGE_COMPLETENESS_ENABLED" => "false",
+                    "CHRONO_SANDBOX_USAGE_PRODUCER_NAMESPACE" => "fixture",
+                    "CHRONO_SANDBOX_USAGE_OWNER_ISSUER" => "https://identity.example",
+                    _ => panic!("unexpected configuration"),
+                }
+                .into(),
+            ))
+        })
         .unwrap()
         .is_some());
+    }
+
+    #[test]
+    fn capture_checkpoint_cadence_is_bounded() {
+        for (configured, expected) in [
+            (None, Some(120)),
+            (Some("60"), Some(60)),
+            (Some("120"), Some(120)),
+            (Some("59"), None),
+            (Some("121"), None),
+            (Some("invalid"), None),
+        ] {
+            let config = UsageCaptureConfig::from_lookup(&mut |key| {
+                Ok(match key {
+                    "CHRONO_SANDBOX_USAGE_CAPTURE_ENABLED" => Some("true".to_owned()),
+                    "CHRONO_SANDBOX_USAGE_PRODUCER_NAMESPACE" => Some("fixture".to_owned()),
+                    "CHRONO_SANDBOX_USAGE_OWNER_ISSUER" => {
+                        Some("https://identity.example".to_owned())
+                    }
+                    "CHRONO_SANDBOX_USAGE_LIVE_CHECKPOINT_SECONDS" => configured.map(str::to_owned),
+                    _ => None,
+                })
+            });
+            assert_eq!(
+                config
+                    .ok()
+                    .flatten()
+                    .map(|config| config.live_checkpoint_seconds),
+                expected
+            );
+        }
     }
 }
 

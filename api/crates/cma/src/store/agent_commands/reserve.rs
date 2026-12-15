@@ -237,6 +237,7 @@ async fn apply_reservation(
             policy_row: policy_row.as_ref(),
             pending_startup,
             sandbox_fence,
+            financial_admission: store.financial_admission_fence_attached(),
         },
     )?;
 

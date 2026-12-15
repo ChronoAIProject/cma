@@ -21,6 +21,7 @@ mod erasure;
 mod inventory;
 mod projection;
 mod safety;
+mod version_rollout;
 
 const NOW: &str = "2026-09-05T00:00:00Z";
 const MINUTE: &str = "2026-09-05T00:01:00Z";
@@ -155,6 +156,7 @@ pub(super) mod shadow_cases;
 fn config() -> UsageCaptureConfig {
     UsageCaptureConfig {
         completeness_enabled: false,
+        live_checkpoint_seconds: 120,
         namespace: "cma-fixture".into(),
         owner_issuer: "https://identity.example".into(),
     }

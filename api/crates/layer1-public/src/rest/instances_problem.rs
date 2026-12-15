@@ -11,6 +11,7 @@ use layer2_core::sandbox::{
 use super::{problem_document, problem_response};
 
 pub(crate) enum HierarchyProblem {
+    SandboxFunding(layer2_core::sandbox::financial_admission::FinancialAdmissionError),
     AdmissionPaused,
     ResourceAccess(layer2_core::resource_access::ResourceAccessError),
     CredentialSetupRequired,
@@ -54,6 +55,7 @@ impl HierarchyProblem {
     }
     pub(crate) fn sandbox(error: SandboxServiceError) -> Self {
         match error {
+            SandboxServiceError::Financial(error) => Self::SandboxFunding(error),
             SandboxServiceError::AccountDeletionInProgress => Self::ResourceAccess(
                 layer2_core::resource_access::ResourceAccessError::AccountDeletionInProgress,
             ),
@@ -133,6 +135,7 @@ impl HierarchyProblem {
 
     pub(crate) fn sandbox_lifecycle(error: SandboxLifecycleCommandError) -> Self {
         match error {
+            SandboxLifecycleCommandError::Financial(error) => Self::SandboxFunding(error),
             SandboxLifecycleCommandError::Forbidden => Self::Forbidden,
             SandboxLifecycleCommandError::NotFound => Self::SandboxNotFound,
             SandboxLifecycleCommandError::CredentialSetupRequired => Self::CredentialSetupRequired,
@@ -188,6 +191,9 @@ impl IntoResponse for HierarchyProblem {
     fn into_response(self) -> Response {
         let retry = matches!(self, Self::RetirementCleanupInProgress);
         let (status, slug, detail, code, fields) = match self {
+            Self::SandboxFunding(error) => {
+                return super::sandbox_funding_problem::from_admission(error)
+            }
             Self::AdmissionPaused => return super::admission_problem::paused(),
             Self::ResourceAccess(error) => {
                 return super::resource_access_problem::ResourceProblem(error).into_response()

@@ -1,5 +1,70 @@
 use super::*;
 
+#[tokio::test]
+async fn binding_conversation_checks_owner_standing_before_save_and_reuses_existing() {
+    use crate::sandbox::financial_admission::{
+        test_support::{restricted, ScriptedStanding},
+        SpendingAction,
+    };
+
+    let f = fixture();
+    let binding = f.ready().await;
+    assert_ne!(binding.owner, f.caller.subject);
+    let refusal = restricted();
+    let standing = Arc::new(ScriptedStanding::new([Err(refusal.clone()), Ok(())]));
+    f.service
+        .resources
+        .sandboxes
+        .attach_financial_admission(standing.clone())
+        .unwrap();
+    let conversation_id = "synthetic-standing-conversation";
+    let result = f
+        .service
+        .ensure_conversation_at_generation(
+            &f.caller,
+            &binding.binding_id,
+            conversation_id,
+            Some(binding.generation),
+        )
+        .await;
+    assert!(matches!(result, Err(BindingError::Financial(error)) if error == refusal));
+    assert!(f
+        .store
+        .binding_conversation(&binding.binding_id, binding.generation, conversation_id)
+        .await
+        .unwrap()
+        .is_none());
+
+    let (accepted, created) = f
+        .service
+        .ensure_conversation_at_generation(
+            &f.caller,
+            &binding.binding_id,
+            conversation_id,
+            Some(binding.generation),
+        )
+        .await
+        .unwrap();
+    assert!(created);
+    let (replayed, created) = f
+        .service
+        .ensure_conversation_at_generation(
+            &f.caller,
+            &binding.binding_id,
+            conversation_id,
+            Some(binding.generation),
+        )
+        .await
+        .unwrap();
+    assert!(!created);
+    assert_eq!(replayed.conversation_id, accepted.conversation_id);
+    assert_eq!(replayed.revision, accepted.revision);
+    standing.assert_calls(&[
+        (binding.owner.clone(), SpendingAction::NewConversation),
+        (binding.owner.clone(), SpendingAction::NewConversation),
+    ]);
+}
+
 impl Fixture {
     pub(super) async fn finish_binding_setup(&self, binding: ProviderBinding) -> ProviderBinding {
         self.service.reconcile_binding(&binding).await.unwrap();

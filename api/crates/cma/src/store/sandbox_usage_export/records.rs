@@ -78,6 +78,12 @@ pub(super) fn decode<T: DeserializeOwned>(document: &Document) -> Result<T, Sand
     if document.get_i64("document_schema_version").ok() != Some(1) {
         return Err(corrupt());
     }
+    decode_record(document)
+}
+
+pub(super) fn decode_record<T: DeserializeOwned>(
+    document: &Document,
+) -> Result<T, SandboxStoreError> {
     mongodb::bson::deserialize_from_bson(document.get("record").cloned().ok_or_else(corrupt)?)
         .map_err(|_| corrupt())
 }
@@ -116,7 +122,7 @@ impl Stream {
             || stream.projected_revision.is_some_and(|revision| {
                 revision < stream.first_revision
                     || revision > stream.last_revision
-                    || stream.sequence < 2
+                    || stream.sequence == 0
             })
         {
             return Err(corrupt());

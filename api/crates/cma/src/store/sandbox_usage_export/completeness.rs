@@ -158,6 +158,8 @@ impl CaptureStore {
         }
         let mut rows = self.collection(CAPTURES).find(doc! {"stream_id":&stream.id,
             "record.source.started_at":{"$lt":number(scope_end).map_err(Domain)?},"record.source.ended_at":{"$gt":number(scope_start).map_err(Domain)?},
+            // Same-second metadata transitions advance the source revision without owning a slice.
+            "$expr":{"$ne":["$record.source.started_at","$record.source.ended_at"]},
             "revision":{"$lte":number(revision).map_err(Domain)?}}).sort(doc! {"revision":1}).limit(MAX_ITEMS as i64+1).session(&mut *session).await.map_err(Driver)?;
         let mut timeline = Vec::new();
         let mut facts = Vec::new();

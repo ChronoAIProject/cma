@@ -31,6 +31,7 @@ async fn validate(capture: &Capture, response: reqwest::Response) -> FrozenSubmi
                 &BTreeMap::new(),
                 Instant::now(),
                 None,
+                None,
             )
             .await
         }))

@@ -8,6 +8,9 @@ use crate::sandbox::store::PageRequest;
 #[path = "admission_recovery_test_fixtures.rs"]
 mod fixtures;
 
+#[path = "admission_financial_tests.rs"]
+mod financial;
+
 use fixtures::{
     caller_context, default_authority, mutate_share, submission, Harness, ReadHook, RefreshMutation,
 };

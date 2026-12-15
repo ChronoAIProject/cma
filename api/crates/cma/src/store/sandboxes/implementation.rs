@@ -318,6 +318,7 @@ impl MongoSandboxStore {
             .ok_or(SandboxStoreError::NotFound)?;
         if current.revision != expected_revision
             || current.lifecycle.custom_runtime != sandbox.lifecycle.custom_runtime
+            || current.lifecycle.financial_hold != sandbox.lifecycle.financial_hold
             || current.lifecycle.runtime_migration_admission
                 != sandbox.lifecycle.runtime_migration_admission
         {

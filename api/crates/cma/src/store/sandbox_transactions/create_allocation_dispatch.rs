@@ -35,6 +35,20 @@ struct RecordedPost {
 }
 
 impl MongoSandboxStore {
+    pub(crate) async fn recorded_cold_claim_post(
+        &self,
+        context: &OperationContext,
+    ) -> Result<bool> {
+        let journal = MongoAllocationDispatch {
+            store: self.clone(),
+            context: context.clone(),
+        };
+        Ok(journal
+            .read_resource(AllocationResource::Claim, None)
+            .await?
+            .is_some())
+    }
+
     pub(crate) fn create_allocation_journal(
         &self,
         context: &OperationContext,

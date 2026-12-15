@@ -6,6 +6,10 @@ use layer2_core::profiles::store::WorkspaceProfileStore as _;
 use layer2_core::sandbox::store::{AgentLogStore, WorktreeStore};
 use layer2_core::sandbox::{Agent, AgentLogKind, Workspace, Worktree};
 
+#[path = "financial_idempotency.rs"]
+mod financial_idempotency;
+pub(in crate::sandbox) use financial_idempotency::suspend_and_lose_reply;
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn native_pause_resume_survives_lost_responses_and_each_control_plane_restart() {
@@ -424,7 +428,7 @@ async fn seed_child(
     )
 }
 
-fn physical_count(fixture: &FencedNativeFixture, effect: &str) -> usize {
+pub(in crate::sandbox) fn physical_count(fixture: &FencedNativeFixture, effect: &str) -> usize {
     fixture
         .provider
         .backend

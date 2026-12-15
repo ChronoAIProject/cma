@@ -50,12 +50,14 @@ pub(crate) enum ProducerTokenError {
 #[derive(Clone, Copy)]
 pub(crate) enum ProducerScope {
     Funding,
+    Standing,
     Usage,
 }
 impl ProducerScope {
     fn as_str(self) -> &'static str {
         match self {
             Self::Funding => "billing:sandbox:write",
+            Self::Standing => "billing:sandbox-standing:read",
             Self::Usage => "billing:sandbox-usage:write billing:sandbox-usage:read",
         }
     }

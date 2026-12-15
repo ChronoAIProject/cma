@@ -255,6 +255,9 @@ fn terminal_preparation_refusal(error: &ProviderError) -> Option<String> {
         {
             Some(code.clone())
         }
+        ProviderError::Rejected { status: 402, code } if code == "sandbox_funding_restricted" => {
+            Some(code.clone())
+        }
         _ => None,
     }
 }

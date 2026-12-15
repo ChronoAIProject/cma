@@ -1,6 +1,62 @@
 use super::*;
 
 #[tokio::test]
+async fn funding_preparation_outage_retries_with_original_put_before_terminal_refusal() {
+    let setup = Setup::with_request(supported(), request(ACK_WINDOW_MS, true)).await;
+    let http = HttpServer::start().await;
+    {
+        let mut memory = http.memory.lock().unwrap();
+        memory.config.conversation_status = 503;
+        memory.config.conversation_retry_after = Some("5");
+        memory.config.conversation_problem = Some(
+            json!({"error": {
+                "type": "server_error", "code": "sandbox_funding_unavailable",
+                "message": "Synthetic funding outage.", "param": null,
+                "reason_code": "funding_unavailable", "retryable": true,
+                "account_ref": null, "standing_revision": null, "top_up_url": null
+            }})
+            .to_string(),
+        );
+    }
+    let (runner, _, work) = preparation_executor(&setup, &http);
+    let runner = runner.with_preparation_acknowledgement(false);
+    let Disposition::Retry(delay) = runner.execute(&work).await else {
+        panic!("an unadmitted funding outage must retry");
+    };
+    assert_eq!(delay, Duration::from_secs(5));
+    assert_eq!(stored(&setup).await.phase, Phase::Pending);
+    assert_eq!(http.seen().len(), 1);
+
+    {
+        let mut memory = http.memory.lock().unwrap();
+        memory.config.conversation_status = 402;
+        memory.config.conversation_retry_after = None;
+        memory.config.conversation_problem = Some(json!({"error": {
+            "type": "invalid_request_error", "code": "sandbox_funding_restricted",
+            "message": "Synthetic funding restriction.", "param": null,
+            "reason_code": "buffer_exceeded", "retryable": false,
+            "account_ref": "synthetic-account", "standing_revision": "42",
+            "top_up_url": "https://identity.example/billing/top-up?return_to=https%3A%2F%2Fcma.example%2Fusage%3Fbilling_return%3D1"
+        }}).to_string());
+    }
+    setup
+        .server
+        .memory
+        .clock
+        .fetch_add(delay.as_secs() as i64, Ordering::SeqCst);
+    assert!(matches!(runner.execute(&work).await, Disposition::Settled));
+    let phase = stored(&setup).await.phase;
+    assert!(matches!(phase, Phase::Refused { ref code } if code == "sandbox_funding_restricted"));
+    assert!(matches!(runner.execute(&work).await, Disposition::Settled));
+    assert_eq!(stored(&setup).await.phase, phase);
+    let seen = http.seen();
+    assert_eq!(seen.len(), 2);
+    assert!(seen.iter().all(|request| request.method == "PUT"));
+    assert_eq!(seen[0].uri, seen[1].uri);
+    assert_eq!(seen[0].body, seen[1].body);
+}
+
+#[tokio::test]
 async fn repeated_busy_conversation_preparation_sends_one_due_acknowledgement() {
     for delay in [Duration::ZERO, Duration::from_millis(20)] {
         assert_busy_preparation(delay).await;

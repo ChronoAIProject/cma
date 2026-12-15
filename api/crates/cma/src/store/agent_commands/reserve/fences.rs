@@ -85,13 +85,21 @@ pub(super) struct ParentFenceContext<'a> {
     pub(super) policy_row: Option<&'a Document>,
     pub(super) pending_startup: bool,
     pub(super) sandbox_fence: Option<u64>,
+    pub(super) financial_admission: bool,
 }
 
 pub(super) fn prepare_parent_fence(
     request: &CommandReservation,
     ctx: ParentFenceContext<'_>,
 ) -> Result<Option<Document>, ApplyError> {
+    let paid = request.envelope.command.requires_current_funding();
+    if paid && ctx.parent.has_financial_hold() {
+        return Err(CommandLedgerError::Conflict.into());
+    }
+    // The first hold and a paid reservation must write to the same parent
+    // even when the transaction's snapshot predates the first hold.
     let need_write = ctx.pending_startup
+        || (paid && ctx.financial_admission)
         || ctx.sandbox_fence.is_some()
         || ctx.parent.status != layer2_core::sandbox::SandboxStatus::Active
         || ctx.parent.in_flight_operation().is_some()
@@ -161,7 +169,7 @@ fn ordinary_owner_read_fence_accepts_supported_versions_and_refuses_maintenance(
     let parent = active_sandbox("sbx_owner_read");
     let agent = ready_agent(&parent, "agt_owner_read");
     let request = request(&agent, &parent, "owner-read");
-    let fence = |parent_row: &Document| {
+    let fence = |parent_row: &Document, financial_admission| {
         prepare_parent_fence(
             &request,
             ParentFenceContext {
@@ -171,23 +179,28 @@ fn ordinary_owner_read_fence_accepts_supported_versions_and_refuses_maintenance(
                 policy_row: None,
                 pending_startup: false,
                 sandbox_fence: None,
+                financial_admission,
             },
         )
     };
 
     for version in [1_i64, 3, 4, 5, 6, 7] {
         let mut row = doc! {"document_schema_version": version};
-        assert!(matches!(fence(&row), Ok(None)), "version {version}");
+        assert!(matches!(fence(&row, false), Ok(None)), "version {version}");
+        assert!(
+            matches!(fence(&row, true), Ok(Some(_))),
+            "version {version}"
+        );
         row.insert(LEDGER_MAINTENANCE_FIELD, doc! {});
         assert!(matches!(
-            fence(&row),
+            fence(&row, false),
             Err(ApplyError::Domain(CommandLedgerError::Conflict))
         ));
     }
     for version in [2_i64, 8] {
         let row = doc! {"document_schema_version": version};
         assert!(matches!(
-            fence(&row),
+            fence(&row, false),
             Err(ApplyError::Domain(CommandLedgerError::Conflict))
         ));
     }

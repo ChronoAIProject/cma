@@ -21,6 +21,7 @@ use super::work_schema::{
     add_runtime_generation, hydrate_sandbox_operation, runtime_generation_matches,
 };
 
+mod financial_hold;
 mod operation_readback;
 
 pub(super) fn sandbox_indexes() -> Vec<IndexModel> {

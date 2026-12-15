@@ -4,6 +4,8 @@ use super::unavailable;
 
 #[derive(Debug, thiserror::Error)]
 pub enum BindingError {
+    #[error(transparent)]
+    Financial(#[from] crate::sandbox::financial_admission::FinancialAdmissionError),
     #[error("{0}")]
     ResetRefused(&'static str),
     #[error("new work is temporarily paused; existing work continues")]

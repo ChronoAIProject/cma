@@ -241,9 +241,9 @@ pub(super) async fn finish_merged_seal(
     batch.execute(&store.client, tx).await?;
     finish_owned_agents_budget_settlement(store, tx, &settlements, &now, planned_budgets).await?;
     if let (Some(capture), Some(planned)) = (&store.usage_capture, &planned_usage) {
-        for (state, event) in &planned.emitted {
+        for (state, event, prior) in &planned.emitted {
             capture
-                .record(tx, state, event, &deferred.retiring_sandbox)
+                .record(tx, state, event, &deferred.retiring_sandbox, *prior)
                 .await?;
         }
     }

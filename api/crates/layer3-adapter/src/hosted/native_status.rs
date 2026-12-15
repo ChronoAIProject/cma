@@ -194,9 +194,7 @@ impl ProviderHostedControlTransport {
             };
             if proof.pod() != binding {
                 self.discard_native_incarnation(&endpoint, &slot).await;
-                return Err(AdapterError::Rejected(
-                    "Sandbox Pod changed before HTTP reuse".into(),
-                ));
+                return Err(AdapterError::RuntimePodAuthorityLost);
             }
             lease.current().await?;
             #[cfg(test)]

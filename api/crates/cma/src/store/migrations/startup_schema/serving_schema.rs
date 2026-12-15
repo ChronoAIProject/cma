@@ -14,6 +14,9 @@ const MEMBER_CLAIM_INDEX: &str = "agent_lifecycle_member_claim";
 pub(super) async fn load(db: &Database) -> Result<Plan> {
     DECLARATION
         .scope(Mutex::new(Plan::default()), async {
+            crate::store::sandbox_usage::checkpoint_schema::declare(db)
+                .await
+                .map_err(|_| "declare usage checkpoint schema")?;
             ReportingStore::prepare_schema(db)
                 .await
                 .map_err(|_| "declare reporting schema")?;

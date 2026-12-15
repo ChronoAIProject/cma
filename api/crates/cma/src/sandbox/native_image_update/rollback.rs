@@ -1,8 +1,7 @@
 use std::time::Duration;
 
 use super::{
-    adapter_error, confirmed_permit, store_error, ImageUpdateBoot, ImageUpdateRollbackReceipt,
-    NativeImageUpdate,
+    confirmed_permit, store_error, ImageUpdateBoot, ImageUpdateRollbackReceipt, NativeImageUpdate,
 };
 use crate::sandbox::runtime_attachment::recovery_runtime_request;
 use crate::sandbox::worker::fenced_timeout::{
@@ -38,7 +37,7 @@ impl NativeImageUpdate {
             return Ok(None);
         }
         let original = recovery_runtime_request(sandbox, &target.original, &self.deployment)
-            .map_err(adapter_error)?;
+            .map_err(|error| self.adapter_error(&error))?;
         let source = match rollback {
             Some(leg) if leg.target_finality.suspended_generation == target.generation => {
                 image_runtime(&original, &target.target_image, target.generation)
@@ -111,7 +110,7 @@ impl NativeImageUpdate {
             .map_err(store_error)?
             .ok_or(PhaseBError::CustodyLost)?;
         let original = recovery_runtime_request(&sandbox, &target.original, &self.deployment)
-            .map_err(adapter_error)?;
+            .map_err(|error| self.adapter_error(&error))?;
         sandbox
             .require_unpublished_runtime_quiescence()
             .map_err(|_| PhaseBError::RetryAfter(Duration::from_secs(1)))?;
@@ -250,7 +249,7 @@ impl NativeImageUpdate {
                     let predecessor = policy
                         .inspect_retained_startup_policy(source)
                         .await
-                        .map_err(adapter_error)?;
+                        .map_err(|error| self.adapter_error(&error))?;
                     // Recheck the exact reservation under current custody after
                     // provider observation. The provider fences the mutation
                     // against the observed stopped UID and resource version.
@@ -278,22 +277,22 @@ impl NativeImageUpdate {
                             },
                         )
                         .await
-                        .map_err(adapter_error)?;
+                        .map_err(|error| self.adapter_error(&error))?;
                     self.adapter
                         .verify_suspended_runtime(&anchor)
                         .await
-                        .map_err(adapter_error)?;
+                        .map_err(|error| self.adapter_error(&error))?;
                     suspended_anchor(target.original, leg.generation)
                 }
                 Err(error @ layer3_adapter::AdapterError::StaleFence { .. }) => {
-                    return Err(adapter_error(error));
+                    return Err(self.adapter_error(&error));
                 }
                 Err(_) if anchor_dispatched => {
                     self.ensure_suspended(ctx, &anchor, ImageUpdateEffect::SuspendAnchor)
                         .await?;
                     suspended_anchor(target.original, leg.generation)
                 }
-                Err(error) => return Err(adapter_error(error)),
+                Err(error) => return Err(self.adapter_error(&error)),
             }
         };
         Ok(Some((
@@ -342,7 +341,7 @@ impl NativeImageUpdate {
             self.adapter
                 .fence_runtime_transition(source, &permit.transition)
                 .await
-                .map_err(adapter_error)?;
+                .map_err(|error| self.adapter_error(&error))?;
         }
         Ok(permit.map(|permit| permit.transition))
     }

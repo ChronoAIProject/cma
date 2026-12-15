@@ -2,6 +2,7 @@
 
 use crate::{now_rfc3339, Caller, Capability, SandboxId};
 
+use super::financial_admission::{FinancialAdmissionError, SpendingAction};
 use super::store::{
     SandboxLifecycleCommand, SandboxLifecycleCommandKind, SandboxLifecycleCommandResult,
     SandboxStoreError,
@@ -13,6 +14,8 @@ use super::{
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SandboxLifecycleCommandError {
+    #[error(transparent)]
+    Financial(#[from] FinancialAdmissionError),
     #[error("forbidden")]
     Forbidden,
     #[error("sandbox not found")]
@@ -43,6 +46,7 @@ pub enum SandboxLifecycleCommandError {
 impl SandboxLifecycleCommandError {
     pub const fn code(&self) -> &'static str {
         match self {
+            Self::Financial(error) => error.code(),
             Self::Forbidden => "forbidden",
             Self::NotFound => "sandbox_not_found",
             Self::CredentialSetupRequired => "sandbox_credential_setup_required",
@@ -196,6 +200,14 @@ impl SandboxService {
         self.require_platform_open(crate::admission::AdmissionCause::Fresh)
             .await
             .map_err(SandboxLifecycleCommandError::from)?;
+        self.require_financial_admission(
+            super::financial_admission::FinancialPayer::Sandbox {
+                id,
+                owner: &caller.subject,
+            },
+            SpendingAction::ResumeSandbox,
+        )
+        .await?;
         let command = SandboxLifecycleCommand::revive(
             id.clone(),
             caller.subject.clone(),

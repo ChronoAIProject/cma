@@ -63,6 +63,7 @@ pub(in crate::sandbox::agent_worker) fn adapter_failure(error: AdapterError) -> 
         | AdapterError::NativePoolDrainUnrecordedClaim
         | AdapterError::NativePoolDrainAttachedMember
         | AdapterError::NativePoolConfigurationDrift
+        | AdapterError::RuntimePodAuthorityLost
         | AdapterError::RuntimeTargetStartupExited(_)) => {
             WorkerFailure::terminal("agent_runtime_rejected", error.to_string())
         }

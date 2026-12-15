@@ -50,6 +50,8 @@ pub struct SandboxLifecycleMetadata {
     pub checkpoints: SandboxCheckpointHistory,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paused_notice: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub financial_hold: Option<Box<super::financial_admission::hold::LifecycleFinancialHold>>,
     #[serde(default)]
     pub rotation: SandboxRotationAccounting,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -112,6 +114,7 @@ impl Default for SandboxLifecycleMetadata {
             checkpoint_capture_completed_at: None,
             checkpoints: SandboxCheckpointHistory::default(),
             paused_notice: None,
+            financial_hold: None,
             rotation: SandboxRotationAccounting::default(),
             runtime_update: None,
             pending_followup_update: None,
@@ -150,6 +153,15 @@ impl SandboxLifecycleMetadata {
         sandbox.validate_runtime_image_origin()?;
         sandbox.validate_custom_runtime()?;
         sandbox.validate_suspended_runtime()?;
+        if let Some(hold) = &self.financial_hold {
+            let intent = hold.intent();
+            if intent.sandbox_id != sandbox.id
+                || intent.expected_sandbox_revision >= sandbox.revision
+                || intent.identity().is_none()
+            {
+                return Err(invalid_lifecycle());
+            }
+        }
         if let Some(failed) = &self.failed_provision {
             failed.validate_for(sandbox)?;
         }

@@ -35,6 +35,7 @@ impl MongoSandboxStore {
             }
         }
         let operation_id = match authority {
+            LifecycleAdmission::Financial(id) => id.to_owned(),
             LifecycleAdmission::DurableControl(record) => record.envelope.command_id.to_string(),
             LifecycleAdmission::LostRevive(_) => expected
                 .runtime_loss_operation_id(expected.revision.checked_add(1).ok_or_else(conflict)?),

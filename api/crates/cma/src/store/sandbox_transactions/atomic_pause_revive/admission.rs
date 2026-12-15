@@ -1,3 +1,8 @@
+use super::super::transaction::{retained_operation_fields, validate_retained_admission};
+use super::{
+    command_apply_error, conflict, corrupt, numeric_matches, RetainedAgentPublication,
+    RetainedPause, RetainedPauseCause, SameImageRevive,
+};
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::{atomic_update::receiver_epoch, ApplyError};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, AdmissionRequest, MajorOpKind};
@@ -5,12 +10,6 @@ use layer2_core::sandbox::store::{SandboxLifecycleAgentMutation, SandboxStoreErr
 use layer2_core::sandbox::{Agent, AgentLogKind, AgentStatus, Sandbox, SandboxReviveCause};
 use mongodb::bson::{self, doc, Bson, Document};
 use mongodb::ClientSession;
-
-use super::super::transaction::{retained_operation_fields, validate_retained_admission};
-use super::{
-    command_apply_error, conflict, corrupt, numeric_matches, RetainedAgentPublication,
-    RetainedPause, RetainedPauseCause, SameImageRevive,
-};
 
 impl MongoSandboxStore {
     /// Stage the parent of Op 6 in the session used to settle its children.
@@ -59,6 +58,7 @@ impl MongoSandboxStore {
         let (cause, eligible_at) = match request.cause {
             RetainedPauseCause::Manual => ("manual", Bson::Null),
             RetainedPauseCause::PrepaidFunding => ("prepaid_funding", Bson::Null),
+            RetainedPauseCause::Financial => (super::financial::CAUSE, Bson::Null),
             RetainedPauseCause::Inactivity { eligible_at } => {
                 let at = layer2_core::seconds_from_rfc3339(request.at).ok_or_else(conflict)?;
                 if layer2_core::seconds_from_rfc3339(eligible_at).is_none_or(|time| time > at)
@@ -87,6 +87,7 @@ impl MongoSandboxStore {
         next.begin_pause(request.at.into(), request.notice, lease.clone())
             .map_err(|_| conflict())?;
         let mut fields = retained_operation_fields(row, &next, request.owner_epoch)?;
+        super::financial::release_followup_on_pause(&mut next, &mut fields, request.cause);
         let observed = signed(request.owner_epoch, "owner epoch").map_err(corrupt)?;
         let epoch = receiver_epoch(row, expected, request.owner_member, observed)?;
         fields.insert("owner_epoch", epoch);
@@ -108,7 +109,6 @@ impl MongoSandboxStore {
             bson::serialize_to_bson(&original).map_err(|error| corrupt(error.to_string()))?,
         );
         fields.insert("op_revive_credential_renewal", Bson::Null);
-        next.hydrate_operation_lease(Some(lease.clone()));
         self.stage_retained_operation(session, expected, row, &next, lease, fields)
             .await?;
         Ok(next)
@@ -130,7 +130,7 @@ impl MongoSandboxStore {
             .await
             .map_err(ApplyError::Driver)?
             .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
-        validate_retained_admission(&parent, expected, AdmissionRequest::Pause)?;
+        validate_retained_admission(&parent, expected, AdmissionRequest::Pause, false)?;
         let lease = self
             .retained_successor(
                 &parent,
@@ -387,7 +387,7 @@ impl MongoSandboxStore {
         row: &Document,
         planned: &Sandbox,
     ) -> Result<(), ApplyError> {
-        validate_retained_admission(row, current, AdmissionRequest::Revive)?;
+        validate_retained_admission(row, current, AdmissionRequest::Revive, false)?;
         let lease = planned.in_flight_operation().ok_or_else(conflict)?;
         let next = self
             .stage_same_image_revive(
@@ -419,6 +419,12 @@ impl MongoSandboxStore {
         request: SameImageRevive<'_>,
         lease: &ActiveOpLease,
     ) -> Result<Sandbox, ApplyError> {
+        if !super::financial::revive_allowed(expected, row, request.cause)
+            || (request.pending_followup_update.is_some()
+                && super::financial::financial_pause(expected, row))
+        {
+            return Err(conflict());
+        }
         let image = expected
             .retained_runtime_binding()
             .map(|binding| binding.runtime_version.as_str())

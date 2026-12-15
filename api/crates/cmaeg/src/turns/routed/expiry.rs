@@ -140,6 +140,7 @@ pub(super) fn provider_refusal_problem(code: &str) -> Problem {
     let status = match code {
         "binding_resources_unavailable" => 409,
         "binding_not_found" => 404,
+        "sandbox_funding_restricted" => 402,
         _ => 502,
     };
     Problem::new(ProblemCode::ProviderRejected, status, code)

@@ -382,6 +382,16 @@ impl BindingService {
                 None => BindingConversation::new(&binding, conversation_id.into(), now_rfc3339())
                     .map_err(BindingError::InvalidRequest)?,
             };
+            self.resources
+                .sandboxes
+                .require_financial_admission(
+                    crate::sandbox::financial_admission::FinancialPayer::Sandbox {
+                        id: &binding.sandbox_id,
+                        owner: &binding.owner,
+                    },
+                    crate::sandbox::financial_admission::SpendingAction::NewConversation,
+                )
+                .await?;
             match self
                 .store
                 .save_binding_conversation(binding.revision, None, value.clone())

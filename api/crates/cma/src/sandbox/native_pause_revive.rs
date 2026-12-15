@@ -1,5 +1,6 @@
 //! Native retained-home effects for same-image Revive.
 
+use layer2_core::sandbox::financial_admission::SpendingAction;
 use layer2_core::sandbox::store::{SandboxLifecycleMutation, SandboxStoreError};
 use layer2_core::sandbox::{
     Sandbox, SandboxCredentialAuthority, SandboxCredentialState, SandboxStatus,
@@ -9,7 +10,9 @@ use layer3_adapter::{AdapterError, RuntimeHandle, RuntimeStatus};
 use std::sync::Arc;
 
 use super::reopen_owned::{ReopenAttempt, ReopenAuthority, RetainedReopenBatch};
-use super::support::{model_error, retained_phase_b_error, RetainedEffectError};
+use super::support::{
+    model_error, retained_phase_b_error, spending_phase_b_error, RetainedEffectError,
+};
 use super::SandboxWorker;
 use crate::sandbox::credential::ManagedSandboxCredentials;
 use crate::sandbox::worker::fenced_timeout::{
@@ -189,6 +192,10 @@ impl SandboxWorker {
             .ok()
             .and_then(|ms| SystemTime::UNIX_EPOCH.checked_add(Duration::from_millis(ms)))
             .ok_or(PhaseBError::Fatal)?;
+        self.funding
+            .require_spending(sandbox, SpendingAction::ResumeSandbox)
+            .await
+            .map_err(spending_phase_b_error)?;
         let (material, renewed_credential) = if let Some(generation) = inputs.credential_renewal {
             let managed = managed.ok_or(PhaseBError::Fatal)?;
             let material = managed
@@ -251,7 +258,7 @@ impl SandboxWorker {
             )
             .await
             .map_err(super::support::retained_store_error)
-            .map_err(RetainedEffectError::phase_b)?;
+            .map_err(|error| error.phase_b(self.funding.checks_current_spending()))?;
         let (handle, observed) = self
             .resume_retained_sandbox(
                 store,
@@ -262,7 +269,7 @@ impl SandboxWorker {
                 funded_until,
             )
             .await
-            .map_err(RetainedEffectError::phase_b)?;
+            .map_err(|error| error.phase_b(self.funding.checks_current_spending()))?;
         let bound = crate::sandbox::receiver_incarnation::bind_verified_receiver(
             store,
             self.dependencies.adapter.as_ref(),
@@ -273,7 +280,7 @@ impl SandboxWorker {
         )
         .await
         .map_err(super::support::retained_store_error)
-        .map_err(RetainedEffectError::phase_b)?;
+        .map_err(|error| error.phase_b(self.funding.checks_current_spending()))?;
         let ctx = &bound;
         let mut slots = Vec::with_capacity(inputs.slots.len());
         for (agent, worktree) in &inputs.slots {
@@ -285,8 +292,9 @@ impl SandboxWorker {
                 .ok_or(PhaseBError::Fatal)?;
             let key = ctx.keys().supervisor_operation_key("revive.reopen_batch");
             let open = AgentOpenRequest::new(key.as_str(), options, Some(conversation.to_owned()));
-            let launch =
-                layer3_adapter::codex::render_launch(&open).map_err(retained_phase_b_error)?;
+            let launch = layer3_adapter::codex::render_launch(&open).map_err(|error| {
+                retained_phase_b_error(error, self.funding.checks_current_spending())
+            })?;
             slots.push((
                 agent,
                 ReopenAgent {
@@ -330,11 +338,11 @@ impl SandboxWorker {
             inputs.tombstones,
             slots,
         )
-        .map_err(retained_phase_b_error)?;
+        .map_err(|error| retained_phase_b_error(error, self.funding.checks_current_spending()))?;
         let mut dispatched = self
             .dispatch_admitted_reopen(store, ctx, sandbox, &handle, &observed, batch)
             .await
-            .map_err(RetainedEffectError::phase_b)?;
+            .map_err(|error| error.phase_b(self.funding.checks_current_spending()))?;
         dispatched.renewed_credential = renewed_credential;
         dispatched.credential_custody = Some((custody.clone(), delivered_authority));
         Ok(dispatched)

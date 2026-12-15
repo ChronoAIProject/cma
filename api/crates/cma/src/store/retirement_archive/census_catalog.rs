@@ -84,6 +84,9 @@ pub(super) static OUTSIDE_MANIFEST: LazyLock<Vec<&'static str>> = LazyLock::new(
         crate::store::legacy_answer::COLLECTION,
         // Account erasure control is bound to receipts, never to a Sandbox.
         crate::store::account_deletions::PROGRESS,
+        // Checkpoint leases can be reacquired. Holds remain durable financial evidence.
+        crate::store::sandbox_usage::checkpoint_lease::COLLECTION,
+        crate::store::sandbox_usage::checkpoint_schema::AUDIT,
         crate::store::account_deletions::DRAIN_EVIDENCE,
         crate::store::account_erasure::qualification_record::QUALIFICATIONS,
     ]

@@ -3,6 +3,11 @@ use super::*;
 use crate::store;
 
 impl MongoSandboxStore {
+    pub(crate) fn with_managed_runtime_version(mut self, version: String) -> Self {
+        self.managed_runtime_version = Some(version);
+        self
+    }
+
     // Collection handles only. Kept separate so read-only audits never invoke
     // serving initialization, settings writes, index DDL or effect workers.
     pub(super) fn handles(
@@ -15,6 +20,7 @@ impl MongoSandboxStore {
         let database = client.database(name);
         Self {
             sandbox_admission_routing: Default::default(),
+            financial_admission_fence: Default::default(),
             sandbox_post_commit_wake: Default::default(),
             missing_runtime_stop_enabled: false,
             creation_writer_epoch: None,

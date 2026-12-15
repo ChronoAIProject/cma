@@ -10,6 +10,8 @@ impl SandboxWorker {
         started: Instant,
     ) -> Result<(), PhaseBError> {
         let home = parent.lifecycle.home.as_deref().ok_or(PhaseBError::Fatal)?;
+        self.require_unrecorded_home_spending(store, ctx, parent, &home.request)
+            .await?;
         require_sandbox_provider_placement(ctx)?;
         let storage = self
             .dependencies
