@@ -68,7 +68,7 @@ it('keeps focus and the held draft on release and clears it only on acceptance',
 it('holds a V2 Queue draft until input is available and keeps legacy Stop available', async () => {
   const user = userEvent.setup();
   const onStop = vi.fn();
-  const onSend = vi.fn((text: string, accepted: () => void) => accepted());
+  const onSend = vi.fn((_text: string, accepted: () => void) => accepted());
   const running = {
     status: 'working',
     running: true,
