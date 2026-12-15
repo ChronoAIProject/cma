@@ -39,6 +39,7 @@ if [ "$1" = install ]; then
         libssl3t64 \
         libunwind8 \
         ncurses-term \
+        poppler-utils \
         procps \
         python3 \
         ripgrep \

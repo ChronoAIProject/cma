@@ -180,6 +180,10 @@ pub(crate) struct AgentAccessRecord {
     pub scope_mode: AgentAccessScopeMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_scope_revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog_bindings: Option<Vec<layer2_core::sandbox::agent_access_catalog::CatalogBinding>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_sequence: Option<u64>,
     pub id: String,
     pub requester: AgentAccessRequester,
     pub proposal: AgentAccessProposal,
@@ -203,6 +207,7 @@ impl AgentAccessRecord {
             status: self.phase.status(),
             services: self.proposal.services.clone(),
             reason: self.proposal.reason.clone(),
+            conversation_sequence: self.conversation_sequence,
             retry_of: self.proposal.retry_of.clone(),
             error: self.error.clone(),
             github_approval: None,

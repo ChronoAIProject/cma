@@ -58,6 +58,8 @@ pub(crate) fn configuration(
         ("GH_HOST".into(), "github.com".into()),
         ("GH_TOKEN".into(), PLACEHOLDER.into()),
         ("GH_PROMPT_DISABLED".into(), "1".into()),
+        ("GH_NO_UPDATE_NOTIFIER".into(), "1".into()),
+        ("GH_NO_EXTENSION_UPDATE_NOTIFIER".into(), "1".into()),
     ]);
     Ok(Some(GithubProxyConfig {
         directory,
@@ -68,7 +70,13 @@ pub(crate) fn configuration(
 pub(crate) fn reserved_environment(name: &str) -> bool {
     matches!(
         name,
-        "GH_CONFIG_DIR" | "GH_HOST" | "GH_TOKEN" | "GH_PROMPT_DISABLED" | ACCESS_PATH_ENV
+        "GH_CONFIG_DIR"
+            | "GH_HOST"
+            | "GH_TOKEN"
+            | "GH_PROMPT_DISABLED"
+            | "GH_NO_UPDATE_NOTIFIER"
+            | "GH_NO_EXTENSION_UPDATE_NOTIFIER"
+            | ACCESS_PATH_ENV
     )
 }
 

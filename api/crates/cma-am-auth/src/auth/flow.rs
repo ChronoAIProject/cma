@@ -32,7 +32,8 @@ pub(in crate::auth) mod return_target;
 mod silent;
 
 use return_target::{
-    app_return_target, interactive_return_target, opaque_path_segment, MAX_LOGIN_URL_BYTES,
+    app_return_target, interactive_return_target, opaque_path_segment, task_prefill_return_target,
+    MAX_LOGIN_URL_BYTES,
 };
 use silent::LoginPrompt;
 
@@ -161,9 +162,6 @@ async fn login(
     {
         return login_failure(StatusCode::BAD_REQUEST, "login_url_too_long", None);
     }
-    if let Some(redirect) = auth.canonical_login_redirect(&headers, &uri) {
-        return redirect;
-    }
     let silent = matches!(params.prompt, Some(LoginPrompt::Silent));
     let validate_return_target = if silent {
         app_return_target
@@ -171,7 +169,9 @@ async fn login(
         interactive_return_target
     };
     let return_to = match params.return_to {
-        Some(value) => match validate_return_target(&value) {
+        Some(value) => match task_prefill_return_target(&value)
+            .map_or_else(|| validate_return_target(&value), Ok)
+        {
             Ok(value) => Some(value),
             Err(()) => {
                 return (
@@ -186,6 +186,9 @@ async fn login(
         },
         None => None,
     };
+    if let Some(redirect) = auth.canonical_login_redirect(&headers, &uri) {
+        return redirect;
+    }
     if silent {
         if let Some(refusal) = silent::refuse_entry(
             &auth,
