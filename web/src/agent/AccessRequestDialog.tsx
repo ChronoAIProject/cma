@@ -1,5 +1,5 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
-import { useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useProfileViewsClient } from '../api/context';
 import { usePickerServices } from '../data/profiles/pickers';
 import { useAgentAccessDecision } from '../data/agentAuxiliary/accessDecision';
@@ -27,12 +27,15 @@ import {
 } from './AccessRequestPresentation';
 import { accessServiceScope, catalogDecision } from './accessPresentation';
 
+const unconfirmedGrants: readonly string[] = [];
+
 export function AccessRequestDialog({
   open,
   request,
   owner,
   granted,
-  confirmedGrants = [],
+  confirmedGrants = unconfirmedGrants,
+  verifyReach,
   sandboxStatus,
   onUpdate,
   onRefresh,
@@ -44,6 +47,11 @@ export function AccessRequestDialog({
   readonly owner?: string;
   readonly granted: readonly string[];
   readonly confirmedGrants?: readonly string[];
+  readonly verifyReach: () => {
+    readonly result: Promise<boolean>;
+    readonly cancel: () => void;
+    readonly cancelled: boolean;
+  };
   readonly sandboxStatus?: SandboxStatus;
   readonly onUpdate: (request: AgentAccessRequest) => void;
   readonly onRefresh: () => void;
@@ -63,9 +71,12 @@ export function AccessRequestDialog({
     [intent, fixedServices, extras],
   );
   const [error, setError] = useState<string>();
+  const [reachNotice, setReachNotice] = useState<string>();
+  const [checkingReach, setCheckingReach] = useState(false);
+  const reachCheck = useRef<ReturnType<typeof verifyReach>>(undefined);
   const active = useRef(false);
   const decision = useAgentAccessDecision();
-  const pending = decision.isPending;
+  const pending = decision.isPending || checkingReach;
   const [connected, setConnected] = useState(false);
   const [preparingConnections, setPreparingConnections] = useState(false);
   const [showGitHubConnections, setShowGitHubConnections] = useState(false);
@@ -127,6 +138,18 @@ export function AccessRequestDialog({
     request.status === 'connecting' || request.status === 'applying'
       ? request.connection?.target.id
       : undefined;
+  useLayoutEffect(
+    () => () => reachCheck.current?.cancel(),
+    [
+      open,
+      request.status,
+      services,
+      confirmedGrants,
+      selectedGithub,
+      scopeAllowsApproval,
+      preflight.ready,
+    ],
+  );
   const decide = async (action: 'approve' | 'deny') => {
     if (
       active.current ||
@@ -150,6 +173,28 @@ export function AccessRequestDialog({
     if (selected.action === 'approve' && !validAccessServices(selected.services)) {
       setError('Choose up to 32 services. Existing Sandbox access must remain included.');
       return;
+    }
+    if (action === 'approve' && !intent) {
+      const check = verifyReach();
+      reachCheck.current = check;
+      active.current = true;
+      setCheckingReach(true);
+      setReachNotice(undefined);
+      try {
+        const unchanged = await check.result;
+        if (check.cancelled) return;
+        if (!unchanged) {
+          setReachNotice('Access changed. Review the services and approve again.');
+          return;
+        }
+      } catch {
+        if (!check.cancelled) setReachNotice('Couldn’t verify service access. Try again.');
+        return;
+      } finally {
+        reachCheck.current = undefined;
+        active.current = false;
+        setCheckingReach(false);
+      }
     }
     try {
       saveAccessDecision(owner, request.agent_id, request.id, selected);
@@ -214,6 +259,12 @@ export function AccessRequestDialog({
       active.current = false;
     }
   };
+  const reachStatus =
+    checkingReach || reachNotice ? (
+      <AsyncStatus as="p" live="polite">
+        {checkingReach ? 'Checking current access…' : reachNotice}
+      </AsyncStatus>
+    ) : null;
   if (!open) return null;
   if (preparingConnections)
     return (
@@ -252,7 +303,7 @@ export function AccessRequestDialog({
     else if (listing === 'unavailable' || preflight.error) review = { kind: 'unavailable' };
     else if (listing === 'checking' || preflight.checking) review = { kind: 'checking' };
     else if (preflight.needsConnection) review = { kind: 'connect' };
-    else review = { kind: 'approve', allowed: preflight.ready };
+    else review = { kind: 'approve', allowed: preflight.ready && !checkingReach };
     return (
       <AccessRequestPresentation
         review={review}
@@ -262,7 +313,9 @@ export function AccessRequestDialog({
         onConnect={() => setPreparingConnections(true)}
         onRetry={listing === 'unavailable' ? catalog.retry : preflight.retry}
         onDecide={(choice) => void decide(choice)}
-      />
+      >
+        {reachStatus}
+      </AccessRequestPresentation>
     );
   }
   return (
@@ -296,7 +349,11 @@ export function AccessRequestDialog({
               }
               onClick={() => void decide('approve')}
             >
-              {pending ? 'Saving decision…' : intent ? 'Retry access decision' : 'Approve'}
+              {decision.isPending
+                ? 'Saving decision…'
+                : intent
+                  ? 'Retry access decision'
+                  : 'Approve'}
             </Button>
           </>
         ) : (
@@ -383,6 +440,7 @@ export function AccessRequestDialog({
       {request.status === 'pending' ? (
         <>
           <AccessScopeReview scope={scope} />
+          {reachStatus}
           {scope.unnamedAddition && !catalog.loading ? (
             <p role="status">Service names could not be verified.</p>
           ) : null}

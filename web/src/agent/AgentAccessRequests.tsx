@@ -7,6 +7,7 @@ import { usePickerScopeKey, usePickerServices } from '../data/profiles/pickers';
 import { readStaleTime } from '../data/readPolicy';
 import { useScheduledRead } from '../data/readScheduler';
 import { resourceScopeId, useResourceAuthority } from '../data/resourceQuery';
+import { useTransientRead } from '../data/transientRead';
 import { Alert } from '../ui/Alert';
 import { AccessRequestDialog } from './AccessRequestDialog';
 import { AccessOutcome, AccessReviewEntry } from './AccessRequestPresentation';
@@ -20,11 +21,18 @@ interface AccessResult {
   readonly content: ReactNode;
 }
 
-async function readAgentReach(client: CmaWebClient, agentId: string, signal: AbortSignal) {
-  const detail = await client.readAgent(agentId, { signal });
+async function readAgentReach(
+  client: CmaWebClient,
+  agentId: string,
+  signal: AbortSignal,
+  cache?: RequestCache,
+) {
+  const detail = await client.readAgent(agentId, cache ? { signal, cache } : { signal });
   if (detail.id !== agentId) throw new Error('Agent identity changed during access review.');
   return { value: detail.reach, validUntil: Date.now() + readStaleTime('detail') };
 }
+
+type ReachSample = Awaited<ReturnType<typeof readAgentReach>>;
 
 export const AccessNotifications = createContext<
   ReadonlyMap<string, ObservedAccessNotification> | undefined
@@ -127,28 +135,56 @@ export function AgentAccessRequests({
   const reviewRequestId = canReadReach ? requestId : undefined;
   const [reachReview, setReachReview] = useState({ requestId: reviewRequestId });
   if (reachReview.requestId !== reviewRequestId) setReachReview({ requestId: reviewRequestId });
+  const reachIdentity = [
+    authority.subject ?? owner ?? null,
+    authority.epoch,
+    'manager',
+    'agent',
+    agentId,
+    'access-review-reach',
+    resourceScopeId(client),
+    resourceScopeId(reachReview),
+    request?.github_approval?.scope_revision ?? null,
+    JSON.stringify([...granted].sort()),
+  ] as const;
+  const reachScope = JSON.stringify(reachIdentity);
+  const [checkedReach, setCheckedReach] = useState<{ scope: string; sample: ReachSample }>();
+  const initial = checkedReach?.scope === reachScope ? checkedReach.sample : undefined;
   const { observation: reach } = useScheduledRead({
-    identity: [
-      authority.subject ?? owner ?? null,
-      authority.epoch,
-      'manager',
-      'agent',
-      agentId,
-      'access-review-reach',
-      resourceScopeId(client),
-      resourceScopeId(reachReview),
-      request?.github_approval?.scope_revision ?? null,
-      JSON.stringify([...granted].sort()),
-    ],
+    identity: [...reachIdentity, resourceScopeId(initial)],
     resourceClass: 'detail',
     activity: 'idle',
     enabled: canReadReach,
     forgetOnDispose: true,
+    initial,
     read: (signal) => readAgentReach(client, agentId, signal),
   });
   const reachSample = reach.kind === 'ready' && !reach.refreshing ? reach.result : undefined;
   const proofLive = useReadLease(reachSample?.validUntil);
   const confirmedGrants = proofLive ? reachSample?.value : undefined;
+  const startRead = useTransientRead();
+  const verifyReach = () => {
+    const check = startRead(owner, (signal) => {
+      if (!canReadReach) throw new Error('Agent reach cannot be verified.');
+      return readAgentReach(client, agentId, signal, 'no-store');
+    });
+    return {
+      cancel: check.cancel,
+      get cancelled() {
+        return check.cancelled;
+      },
+      result: check.result.then((sample) => {
+        const previous = new Set(confirmedGrants);
+        const current = new Set(sample.value);
+        const unchanged =
+          confirmedGrants !== undefined &&
+          previous.size === current.size &&
+          [...current].every((service) => previous.has(service));
+        if (!unchanged && !check.cancelled) setCheckedReach({ scope: reachScope, sample });
+        return unchanged;
+      }),
+    };
+  };
 
   const result =
     !active && (outcome?.status === 'succeeded' || outcome?.status === 'denied')
@@ -179,6 +215,7 @@ export function AgentAccessRequests({
           owner={owner}
           granted={confirmedGrants ?? granted}
           confirmedGrants={confirmedGrants}
+          verifyReach={verifyReach}
           sandboxStatus={sandboxStatus}
           onUpdate={update}
           onRefresh={refresh}

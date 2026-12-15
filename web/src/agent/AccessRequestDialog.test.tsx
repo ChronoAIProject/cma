@@ -41,7 +41,7 @@ beforeEach(() => {
     { id: 'storage', name: 'Storage' },
   ]);
   vi.spyOn(accessRequests, 'list').mockResolvedValue([request]);
-  detailClient.readAgent.mockResolvedValue({
+  detailClient.readAgent.mockReset().mockResolvedValue({
     id: request.agent_id,
     reach: ['chrono-llm-public', 'ornn-api'],
   });
@@ -264,12 +264,16 @@ it('retains the exact approval after a lost response and locks edits during reco
   await userEvent.click(approve);
   await screen.findByText('Lost approval response');
   first.unmount();
+  detailClient.readAgent.mockRejectedValue(new Error('Agent detail is unavailable'));
   show();
   await screen.findByRole('button', { name: 'Retry access decision' });
   expect(screen.queryByText('Add services')).toBeNull();
   await userEvent.click(screen.getByRole('button', { name: 'Retry access decision' }));
   await waitFor(() => expect(decide).toHaveBeenCalledTimes(2));
   expect(decide.mock.calls[1]?.slice(0, 5)).toEqual(decide.mock.calls[0]?.slice(0, 5));
+  expect(
+    detailClient.readAgent.mock.calls.filter(([, options]) => options.cache === 'no-store'),
+  ).toHaveLength(1);
 });
 it('does not treat successful OAuth verification as runtime access completion', async () => {
   vi.useFakeTimers();

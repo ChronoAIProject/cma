@@ -96,6 +96,39 @@ it('shows every new service by name and keeps unchanged grants behind the disclo
   );
 });
 
+it('asks for approval again when a service was revoked after the first reach read', async () => {
+  const decide = vi
+    .spyOn(accessRequests, 'decide')
+    .mockResolvedValue({ ...request, status: 'succeeded' });
+  detailClient.readAgent.mockResolvedValueOnce({
+    id: request.agent_id,
+    reach: ['ornn-api', 'paper-review', 'optional-service'],
+  });
+  detailClient.readAgent.mockResolvedValue({ id: request.agent_id, reach: ['ornn-api'] });
+  show();
+  const dialog = await screen.findByRole('dialog', { name: 'Allow service access?' });
+  await within(dialog).findByText('Already granted (3)');
+  const approve = within(dialog).getByRole('button', { name: 'Approve' });
+  await waitFor(() => expect(approve).toBeEnabled());
+  await userEvent.click(approve);
+
+  expect(decide).not.toHaveBeenCalled();
+  expect(sessionStorage.length).toBe(0);
+  const proposed = within(dialog).getByRole('list', { name: 'Services to approve' });
+  expect(await within(proposed).findByText('Paper Review')).toBeVisible();
+  expect(within(dialog).queryByText('Optional service', { exact: true })).toBeNull();
+  expect(within(dialog).getByText('Already granted (1)')).toBeVisible();
+  expect(
+    await within(dialog).findByText('Access changed. Review the services and approve again.'),
+  ).toBeVisible();
+
+  await waitFor(() => expect(approve).toBeEnabled());
+  await userEvent.click(approve);
+  await waitFor(() => expect(decide).toHaveBeenCalledOnce());
+  expect(decide.mock.calls[0]?.[4]).toEqual(['chrono-llm-public', 'ornn-api', 'paper-review']);
+  expect(detailClient.readAgent).toHaveBeenCalledTimes(3);
+});
+
 it('keeps initial and reopened focus off the grants disclosure and allows later keyboard access', async () => {
   const user = userEvent.setup();
   const focusTargets: EventTarget[] = [];
