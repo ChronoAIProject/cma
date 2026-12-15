@@ -48,9 +48,12 @@ for (const colorScheme of ['light', 'dark'] as const) {
         });
       });
       await page.goto('/agents/agt_contract');
-      await page.getByRole('button', { name: 'Show Agent computer' }).click();
+      await page.getByRole('button', { name: 'Show Agent files' }).click();
       const computer = page.getByRole('complementary', { name: 'Agent computer' });
-      await computer.getByRole('tab', { name: 'Files', exact: true }).click();
+      await expect(computer.getByRole('tab', { name: 'Files', exact: true })).toHaveAttribute(
+        'aria-selected',
+        'true',
+      );
       const preview = computer.getByRole('region', { name: 'File preview' });
       const selectedPath = preview.getByLabel('Selected file');
       const select = (name: string) => computer.getByRole('button', { name, exact: true }).click();

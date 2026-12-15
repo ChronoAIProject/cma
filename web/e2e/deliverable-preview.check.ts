@@ -28,7 +28,7 @@ for (const width of [1440, 390]) {
       await expect(
         page.getByRole('list', { name: 'Attachments' }).getByText('Ready', { exact: true }),
       ).toBeVisible();
-      const filesButton = page.getByRole('button', { name: 'Show Agent computer', exact: true });
+      const filesButton = page.getByRole('button', { name: 'Show Agent files', exact: true });
       if (!(await page.getByRole('complementary', { name: 'Agent computer' }).isVisible()))
         await filesButton.click();
       await page.getByRole('button', { name: 'notes.txt', exact: true }).click();
@@ -37,7 +37,7 @@ for (const width of [1440, 390]) {
       const editorNode = await editor.elementHandle();
       await page.getByRole('button', { name: 'Save', exact: true }).click();
       await expect.poll(() => control.saveStarted).toBe(true);
-      await page.getByRole('button', { name: 'Back to conversation', exact: true }).click();
+      await page.getByRole('button', { name: 'Close computer', exact: true }).click();
       await page.getByText('Verified deliveries.', { exact: true }).scrollIntoViewIfNeeded();
       const card = page.getByRole('button', { name: 'Preview result.txt', exact: true });
       await card.scrollIntoViewIfNeeded();
@@ -90,8 +90,8 @@ for (const width of [1440, 390]) {
       );
       await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
       await page.screenshot({ path: info.outputPath('file-save.png'), fullPage: true });
-      await page.getByRole('button', { name: 'Back to conversation', exact: true }).click();
-      await page.getByRole('button', { name: 'Show Agent computer' }).click();
+      await page.getByRole('button', { name: 'Close computer', exact: true }).click();
+      await page.getByRole('button', { name: 'Show Agent files' }).click();
       await expect(page.getByRole('complementary', { name: 'Agent computer' })).toBeVisible();
       await page.getByRole('button', { name: 'Close computer' }).click();
       await expect(composer).toHaveValue('Keep this unsent draft');

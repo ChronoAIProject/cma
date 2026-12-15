@@ -155,65 +155,65 @@ it('refreshes unavailable files when readiness changes and preserves an edited f
   expect(fileClient.read).toHaveBeenCalledOnce();
 });
 
-it('selects the available browser without starting a hidden file read', async () => {
+it('normalizes a Standard browser selection and starts one authorized Files read', async () => {
   const onSelect = vi.fn();
   const fileClient = {
     ...files(),
     environment: async () => ({ ...environment('available'), browser: feature('available') }),
   };
   render(panel(agentClient({ files: fileClient }), 'browser', onSelect));
-  await screen.findByRole('tab', { name: 'Screen' });
-  expect(onSelect).not.toHaveBeenCalled();
-  expect(fileClient.list).not.toHaveBeenCalled();
+  expect(screen.getByRole('tab', { name: 'Files' })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.queryByRole('tab', { name: 'Screen' })).toBeNull();
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith('files', 'browser');
+  await waitFor(() => expect(fileClient.list).toHaveBeenCalledOnce());
 });
 
-it('refreshes the desktop browser after Agent readiness even when files were already available', async () => {
+it('refreshes Standard Files after Agent readiness without observing the browser', async () => {
   let ready = false;
-  const sdk = createClient({
-    fetch: async (input) =>
-      Response.json(
-        String(input).endsWith('/environment')
-          ? {
-              ...environment('available'),
-              browser: feature(ready ? 'available' : 'not_enabled'),
-            }
-          : {
-              agent_id: 'agt_1',
-              runtime_incarnation: 'boot-one',
-              context_id: 'context',
-              state: 'live',
-              location: 'Local page',
-              observers: 1,
-              captures: 1,
-              bytes: 3,
-              min_interval_ms: 1000,
-              fresh_for_ms: 3000,
-              max_frame_bytes: 262144,
-              max_observers: 16,
-              frame: {
-                sequence: 1,
-                captured_at: new Date().toISOString(),
-                media_type: 'image/jpeg',
-                width: 1280,
-                height: 720,
-                data: '/9j/',
-              },
+  const fetch = vi.fn(async (input: RequestInfo | URL) =>
+    Response.json(
+      String(input).endsWith('/environment')
+        ? {
+            ...environment('available'),
+            browser: feature(ready ? 'available' : 'not_enabled'),
+          }
+        : {
+            agent_id: 'agt_1',
+            runtime_incarnation: 'boot-one',
+            context_id: 'context',
+            state: 'live',
+            location: 'Local page',
+            observers: 1,
+            captures: 1,
+            bytes: 3,
+            min_interval_ms: 1000,
+            fresh_for_ms: 3000,
+            max_frame_bytes: 262144,
+            max_observers: 16,
+            frame: {
+              sequence: 1,
+              captured_at: new Date().toISOString(),
+              media_type: 'image/jpeg',
+              width: 1280,
+              height: 720,
+              data: '/9j/',
             },
-      ),
-  });
+          },
+    ),
+  );
+  const sdk = createClient({ fetch });
   const client = agentClient({
     files: { ...files(), environment: sdk.agentFiles.environment.bind(sdk.agentFiles) },
     browser: sdk.agentBrowser,
   });
   const starting = { ...AGENT_DETAIL, status: 'starting' as const, readyAt: undefined };
   const view = render(panel(client, 'browser', vi.fn(), starting));
-  await screen.findByText('Live screen is not enabled', { selector: '.agent-computer *' });
+  await waitFor(() => expect(fetch).toHaveBeenCalled());
   ready = true;
   view.rerender(panel(client, 'browser'));
-  expect(await screen.findByAltText('Agent browser page')).toBeVisible();
-  expect(
-    screen.queryByText('Live screen is not enabled', { selector: '.agent-computer *' }),
-  ).not.toBeInTheDocument();
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+  expect(fetch.mock.calls.every(([url]) => String(url).endsWith('/environment'))).toBe(true);
+  expect(screen.queryByAltText('Agent browser page')).toBeNull();
 });
 
 it.each(['failure', 'expiry'] as const)(

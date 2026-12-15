@@ -202,9 +202,11 @@ it('removes a queued input without a notice while its separate turn keeps stream
   h.fetch.mockImplementation((url, init) =>
     String(url).endsWith('/commands/cmd_1') ? lookup() : fetch(url, init),
   );
+  const listsBeforeReopen = h.listQueued.mock.calls.length;
   renderWatchingCancellations(<Agent client={h.client} />, flashes, 'reopen');
-  await waitFor(() => expect(lookup).toHaveBeenCalled());
+  await waitFor(() => expect(h.listQueued).toHaveBeenCalledTimes(listsBeforeReopen + 1));
   await screen.findByRole('button', { name: 'Stop response' });
+  expect(lookup).not.toHaveBeenCalled();
   expect(screen.queryByText(queuedText)).toBeNull();
   expect(flashes).toEqual([]);
 });

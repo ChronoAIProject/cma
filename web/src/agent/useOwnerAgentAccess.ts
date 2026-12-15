@@ -13,6 +13,7 @@ export function useOwnerAgentAccess({
   lifecycleClient,
   accessUncertain = false,
   accessAuthorized = false,
+  recheckingDeliveries = false,
   controller,
 }: AgentSurfaceProps) {
   const state: AgentResourceState =
@@ -41,5 +42,23 @@ export function useOwnerAgentAccess({
     lifecycleClient,
     !readOnly && (ready || (accessAuthorized && state.status !== 'error')),
   );
-  return { state, source, provenance, originLabel, owner, readOnly, connection, feedback };
+  const streamAccess = {
+    client: lifecycleClient,
+    agentId,
+    viewerId,
+    authorized: !accessUncertain && accessAuthorized,
+    recheckingDeliveries,
+    deliveryOwnerMismatch: ownerMismatch || connection.ownerMismatch,
+  };
+  return {
+    state,
+    source,
+    provenance,
+    originLabel,
+    owner,
+    readOnly,
+    connection,
+    feedback,
+    streamAccess,
+  };
 }

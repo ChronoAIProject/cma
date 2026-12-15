@@ -40,7 +40,7 @@ it('retains an unsaved file draft when write access is withdrawn but read access
     },
   });
   test.show();
-  await userEvent.click(await screen.findByRole('button', { name: 'Show Agent computer' }));
+  await userEvent.click(await screen.findByRole('button', { name: 'Show Agent files' }));
   await userEvent.click(screen.getByRole('tab', { name: 'Files' }));
   await userEvent.click(await screen.findByRole('button', { name: 'notes.txt' }));
   const editor = await screen.findByRole('textbox', { name: 'Contents of notes.txt' });
@@ -194,11 +194,10 @@ it('shares the authorized conversation observation with the computer and clears 
     replayAgent,
   });
   test.show();
-  await userEvent.click(await screen.findByRole('button', { name: 'Show Agent computer' }));
-  await userEvent.click(screen.getByRole('tab', { name: 'Operations' }));
+  await userEvent.click(await screen.findByRole('button', { name: /Ran 1 command/i }));
+  await userEvent.click(await screen.findByRole('button', { name: 'View in Operations' }));
   expect(await screen.findByText('shared-proof', { exact: true })).toBeInTheDocument();
-  await userEvent.click(screen.getByRole('tab', { name: 'Screen' }));
-  await userEvent.click(screen.getByRole('tab', { name: 'Operations' }));
+  expect(screen.queryByRole('tab', { name: 'Screen' })).toBeNull();
   expect(replayAgent).toHaveBeenCalledOnce();
   test.state.capabilities = ['view_details'];
   test.state.policy += 1;
