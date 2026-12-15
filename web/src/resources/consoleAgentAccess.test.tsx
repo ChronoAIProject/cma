@@ -3,7 +3,7 @@ import { ApiError, createClient } from '@cma/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useConsoleAgentAccess } from './consoleAgentAccess';
 import { useAgentController } from '../agent/controller';
-import { harness } from '../agent/transport/controller.fixture';
+import { binding, harness } from '../agent/transport/controller.fixture';
 import { WIRE_AGENT } from '../test/rest';
 import { AGENT_DETAIL } from '../test/agent';
 
@@ -86,6 +86,78 @@ it('reopens retained personal routes without preparing another transport and res
   expect(h.head).toHaveBeenCalledTimes(2);
   expect(h.post).not.toHaveBeenCalled();
   view.unmount();
+});
+
+it('revalidates personal access without reloading usage and history for the same open Agent', async () => {
+  vi.useFakeTimers();
+  try {
+    const h = harness();
+    const sdk = createClient({
+      fetch: async () =>
+        Response.json({
+          ...WIRE_AGENT,
+          id: AGENT_DETAIL.id,
+          workspace: { ...WIRE_AGENT.workspace, id: AGENT_DETAIL.workspace.id },
+          sandbox: { ...WIRE_AGENT.sandbox, id: AGENT_DETAIL.sandbox.id },
+        }),
+    });
+    const client = { ...h.client, resourceViews: sdk };
+    const access = vi.spyOn(sdk.agents, 'readAccessible');
+    const usage = vi.spyOn(client, 'readAgentUsage');
+    const transcript = vi.spyOn(client, 'readAgentTranscript');
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const view = renderHook(() => {
+      const route = useConsoleAgentAccess(client, 'agt_1', 'alice', 0, navigate, true);
+      return useAgentController(client, route.personalAgentId, {
+        viewerId: 'alice',
+        authorizedLineage: route.agentAccess.personalLineage,
+        suspended: route.accessUncertain,
+      });
+    });
+    const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    await advance(1);
+    expect(view.result.current.state.status).toBe('ready');
+    expect(usage).toHaveBeenCalledOnce();
+    for (let interval = 0; interval < 20; interval++) await advance(30_000);
+    expect(access).toHaveBeenCalledTimes(21);
+    expect(usage).toHaveBeenCalledOnce();
+    expect(transcript).toHaveBeenCalledOnce();
+    visibility.mockReturnValue('hidden');
+    act(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
+    await advance(35_000);
+    expect(access).toHaveBeenCalledTimes(21);
+    visibility.mockReturnValue('visible');
+    act(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
+    await advance(1);
+    expect(access).toHaveBeenCalledTimes(22);
+    expect(usage).toHaveBeenCalledOnce();
+    expect(transcript).toHaveBeenCalledOnce();
+    await act(async () => {
+      h.durable(1, { type: 'turn_started', turn_sequence: 1 }, binding);
+      h.durable(2, {
+        type: 'usage_updated',
+        input_tokens: 850,
+        output_tokens: 54,
+        context_used: 620,
+        context_window: 10000,
+        turn_sequence: 1,
+        turn_input_tokens: 120,
+        turn_output_tokens: 12,
+      });
+    });
+    await advance(100);
+    expect(view.result.current.state).toMatchObject({
+      conversation: { usage: { inputTokens: 850, outputTokens: 54, contextUsed: 620 } },
+    });
+    expect(usage).toHaveBeenCalledOnce();
+    act(() => view.result.current.reload());
+    await advance(1);
+    expect(usage).toHaveBeenCalledTimes(2);
+    expect(transcript).toHaveBeenCalledTimes(2);
+    view.unmount();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it.each(['personal', 'shared', 'denied'] as const)(

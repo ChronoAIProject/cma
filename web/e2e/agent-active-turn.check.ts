@@ -94,6 +94,8 @@ for (const theme of ['light', 'dark']) {
         await expect(assistant.getByRole('button', { name: 'Copy content' })).toBeEnabled();
         await expect(status).toHaveCount(0);
         await expect(page.locator('.message-stream').getByText('Turn ended')).toHaveCount(0);
+        // Let the lazy route finish rendering on reload after the timed activity checks.
+        await page.clock.resume();
         await page.reload();
         await expect(assistant.getByRole('button', { name: 'Copy content' })).toBeEnabled();
         expect(fixture.writes).toEqual([]);
