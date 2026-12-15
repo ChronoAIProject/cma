@@ -120,37 +120,31 @@ const interactiveControls = [
   ].map((role) => `[role~="${role}"]`),
 ].join(', ');
 
-function sidebarHitTest(sidebar: Locator) {
-  return sidebar.locator(interactiveControls).evaluateAll((controls) => {
-    const hits = [];
-    for (const control of controls) {
-      if (
-        control.closest('[inert], [aria-hidden="true"]') ||
-        !control.checkVisibility({ visibilityProperty: true, opacityProperty: true })
-      )
-        continue;
-      const { x, y, width, height } = control.getBoundingClientRect();
-      const center = { x: x + width / 2, y: y + height / 2 };
-      if (
-        !width ||
-        !height ||
-        center.x < 0 ||
-        center.y < 0 ||
-        center.x >= innerWidth ||
-        center.y >= innerHeight
-      )
-        continue;
-      const target = document.elementFromPoint(center.x, center.y);
-      hits.push({
-        name: control.getAttribute('aria-label') ?? control.textContent?.trim() ?? control.tagName,
-        center,
-        intercept: control.contains(target)
-          ? null
-          : (target?.closest('[role]')?.getAttribute('role') ?? target?.tagName ?? 'no hit'),
-      });
-    }
-    return hits;
-  });
+function visibleBounds(elements: Locator) {
+  return elements.evaluateAll((nodes) =>
+    nodes.flatMap((node) => {
+      if (!node.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return [];
+      const { x, y, width, height } = node.getBoundingClientRect();
+      if (width <= 0 || height <= 0) return [];
+      const labelledBy = (node.getAttribute('aria-labelledby') ?? '')
+        .split(/\s+/)
+        .map((id) => document.getElementById(id)?.textContent?.trim())
+        .filter(Boolean)
+        .join(' ');
+      const name = node.getAttribute('aria-label') || labelledBy || node.textContent?.trim();
+      return [{ name: name || node.tagName, bounds: { x, y, width, height } }];
+    }),
+  );
+}
+
+type Bounds = NonNullable<Awaited<ReturnType<Locator['boundingBox']>>>;
+
+function intersection(first: Bounds, second: Bounds) {
+  const x = Math.max(first.x, second.x);
+  const y = Math.max(first.y, second.y);
+  const width = Math.min(first.x + first.width, second.x + second.width) - x;
+  const height = Math.min(first.y + first.height, second.y + second.height) - y;
+  return width > 0 && height > 0 ? { x, y, width, height } : null;
 }
 
 export function registerNewAgentAccessibilityCases() {
@@ -199,10 +193,15 @@ export function registerNewAgentAccessibilityCases() {
               }),
             );
             await page.goto('/organizations/org/agents');
-            const inventory = page.getByRole('list', { name: 'Agents in this scope' });
+            const inventory = page.locator('section[aria-labelledby="inventory-title"]');
             await expect(
-              inventory.getByRole('link', { name: 'Project review', exact: true }),
+              inventory
+                .getByRole('list', { name: 'Agents in this scope' })
+                .getByRole('link', { name: 'Project review', exact: true }),
             ).toBeVisible();
+            const header = inventory.locator('header');
+            const heading = header.locator('h1');
+            const description = header.getByText(/^Find an Agent by how it was created,/);
             const sidebar = page.getByRole('complementary', { name: 'Application navigation' });
             const drawer = page.getByRole('dialog', { name: 'Navigation', exact: true });
             const surface = viewport.width === 390 ? drawer : sidebar;
@@ -214,9 +213,48 @@ export function registerNewAgentAccessibilityCases() {
             await expect(create).toHaveAccessibleDescription(
               'Switch to Personal to create an Agent.',
             );
-            const closed = await sidebarHitTest(surface);
-            expect(closed.length).toBeGreaterThan(0);
-            expect(closed.filter(({ intercept }) => intercept !== null)).toEqual([]);
+            const requiredSidebarControls = [
+              sidebar.getByRole('link', { name: 'CMA home', exact: true }),
+              ...['Hide navigation', 'New agent', 'Search', 'Tasks', 'Environments', 'Filter'].map(
+                (name) => sidebar.getByRole('button', { name, exact: true }),
+              ),
+            ];
+            const requiredPageElements = [
+              heading,
+              description,
+              header.getByRole('link', { name: 'Agent Manager', exact: true, includeHidden: true }),
+              ...[
+                'Refresh',
+                'Resource scope',
+                'Creation origin',
+                'Agent status',
+                'Channel activity',
+              ].map((name) =>
+                inventory.getByRole('button', { name, exact: true, includeHidden: true }),
+              ),
+            ];
+            const protectedElements = surface
+              .locator(interactiveControls)
+              .or(inventory.locator(interactiveControls))
+              .or(heading)
+              .or(description);
+            const measure = async () => {
+              for (const control of requiredSidebarControls) {
+                await expect(control).toBeInViewport({ ratio: 1 });
+              }
+              await expect(heading).toHaveText('Agents');
+              for (const element of [...requiredSidebarControls, ...requiredPageElements]) {
+                await expect(element).toBeVisible();
+                expect(await visibleBounds(element)).toHaveLength(1);
+              }
+              return visibleBounds(protectedElements);
+            };
+            const helper = sidebar.getByText('Switch to Personal to create an Agent.', {
+              exact: true,
+            });
+            await expect(helper).toBeVisible();
+            const before = await measure();
+            const search = sidebar.getByRole('button', { name: 'Search', exact: true });
 
             if (input === 'touch') {
               const bounds = await create.boundingBox();
@@ -227,34 +265,72 @@ export function registerNewAgentAccessibilityCases() {
               await page.keyboard.press('Tab');
               await expect(create).toBeFocused();
             }
-            const tooltip = page.getByRole('tooltip');
-            await expect(tooltip).toHaveText('Switch to Personal to create an Agent.');
-            const open = await sidebarHitTest(surface);
-            const measurements = info.outputPath('sidebar-hit-test.json');
+            await expect(helper).toBeInViewport({ ratio: 1 });
+            await expect(create).toHaveAttribute('aria-disabled', 'true');
+            await expect(page).toHaveURL(/\/organizations\/org\/agents$/);
+            await expect(page.getByRole('tooltip')).toHaveCount(0);
+            const after = await measure();
+            const helperBounds = await helper.boundingBox();
+            const createBounds = await create.boundingBox();
+            const searchBounds = await search.boundingBox();
+            if (!helperBounds || !createBounds || !searchBounds)
+              throw new Error('Missing New agent, helper or Search bounds.');
+            expect(helperBounds.y).toBe(createBounds.y + createBounds.height);
+            expect(searchBounds.y).toBe(helperBounds.y + helperBounds.height);
+            expect(helperBounds.height).toBe(16);
+            const exposedElements =
+              viewport.width === 390
+                ? await visibleBounds(surface.locator(interactiveControls))
+                : after;
+            const sidebarBounds = await sidebar.boundingBox();
+            expect(sidebarBounds && intersection(sidebarBounds, helperBounds)).toEqual(
+              helperBounds,
+            );
+            const overlaps = exposedElements.flatMap(({ name, bounds }) => {
+              const overlap = intersection(helperBounds, bounds);
+              return overlap ? [{ name, bounds, overlap }] : [];
+            });
+            expect(after, 'Sidebar interaction preserves control bounds').toEqual(before);
+            expect(overlaps, 'Inline helper clears protected elements').toEqual([]);
+
+            const measurements = info.outputPath('sidebar-helper-bounds.json');
             await writeFile(
               measurements,
               JSON.stringify({
                 viewport,
                 theme,
                 input,
-                tooltip: await tooltip.boundingBox(),
-                placement: await tooltip.getAttribute('data-placement'),
-                controls: open,
+                create: createBounds,
+                helper: helperBounds,
+                search: searchBounds,
+                helperColor: await helper.evaluate((element) => getComputedStyle(element).color),
+                secondaryColor: await helper.evaluate((element) =>
+                  getComputedStyle(element).getPropertyValue('--dsw-alias-label-secondary').trim(),
+                ),
+                overlaps,
               }),
             );
-            await info.attach('sidebar hit test', {
-              path: measurements,
-              contentType: 'application/json',
-            });
-            await page.screenshot({ path: info.outputPath('sidebar-tooltip.png') });
-            expect
-              .soft(open.map(({ name, center }) => ({ name, center })))
-              .toEqual(closed.map(({ name, center }) => ({ name, center })));
-            expect.soft(open.filter(({ intercept }) => intercept !== null)).toEqual([]);
-            await expect(tooltip).toBeInViewport({ ratio: 1 });
-            expect(await tooltip.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(
-              true,
+            await page.screenshot({ path: info.outputPath('sidebar-helper.png') });
+            await search.click();
+            await expect(
+              page.getByRole('dialog', { name: 'Command menu', exact: true }),
+            ).toBeVisible();
+            await page.keyboard.press('Escape');
+            if (viewport.width === 390 && (await drawer.isVisible()))
+              await sidebar.getByRole('button', { name: 'Hide navigation', exact: true }).click();
+            await inventory.getByRole('button', { name: 'Resource scope', exact: true }).click();
+            await page.getByRole('option', { name: 'Personal', exact: true }).click();
+            await expect(page).toHaveURL(/\/agents$/);
+            if (viewport.width === 390) {
+              await page.getByRole('button', { name: 'Show navigation', exact: true }).click();
+              await expect(drawer).toBeVisible();
+            }
+            await expect(create).toBeEnabled();
+            await expect(helper).toHaveCount(0);
+            expect(await search.boundingBox(), 'Search stays fixed when the helper clears').toEqual(
+              searchBounds,
             );
+            await page.screenshot({ path: info.outputPath('sidebar-personal.png') });
           });
         });
       }

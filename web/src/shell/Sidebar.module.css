@@ -1,10 +1,23 @@
-.creationTooltip {
-  z-index: 100;
-  max-width: min(17.5rem, calc(100vw - 1.5rem));
-  padding: 8px 12px;
-  border-radius: 8px;
-  color: var(--dsw-alias-label-primary-inverted);
-  background: var(--dsw-alias-tooltip-bg);
-  box-shadow: var(--dsw-shadow-lv2);
-  font: var(--dsw-font-xs-13);
+.actions.actions {
+  gap: 0;
+}
+
+.create.create {
+  height: auto;
+}
+
+.create[aria-disabled='true'][data-focus-visible] {
+  opacity: 0.75;
+}
+
+.helperSlot {
+  min-block-size: max(var(--space-4), 1rem);
+}
+
+.helper {
+  margin: 0;
+  padding-inline: 2px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 0.75rem;
+  line-height: 1rem;
 }

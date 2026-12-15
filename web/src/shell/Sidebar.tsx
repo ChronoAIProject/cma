@@ -5,7 +5,7 @@ import { routePath } from '../routing/routes';
 import { pixelBrand } from '../assets/brand/pixel/identity';
 import { useBrandTheme } from '../brand/AgentMascot';
 import { ThemeButton } from '../theme/ThemeButton';
-import { Tooltip } from '../ui/Tooltip';
+import { PressButton } from '../ui/Button';
 import styles from './Sidebar.module.css';
 import './Sidebar.css';
 
@@ -71,7 +71,9 @@ export function Sidebar({
   const appearance = useBrandTheme();
   const brand = collapsed ? pixelBrand.mark : pixelBrand.lockup;
   const unavailableId = useId();
-  const creationDisabled = newAgent?.checking || newAgent?.unavailableReason !== undefined;
+  const unavailableReason = newAgent?.unavailableReason;
+  const creationDisabled = newAgent?.checking || unavailableReason !== undefined;
+  const reserveHelp = !collapsed && newAgent !== undefined;
   return (
     <aside
       className={`sidebar${collapsed ? ' sidebar--collapsed' : ''}`}
@@ -111,43 +113,36 @@ export function Sidebar({
         )}
       </div>
       {newAgent === undefined && onSearch === undefined ? null : (
-        <div className="sidebar__actions">
+        <div className={reserveHelp ? `sidebar__actions ${styles.actions}` : 'sidebar__actions'}>
           {newAgent === undefined ? null : (
             <>
-              <Tooltip
-                className={styles.creationTooltip!}
-                placement="end"
-                isDisabled={newAgent.unavailableReason === undefined}
-                pressToToggle
-                trigger={
-                  <button
-                    type="button"
-                    className={`sidebar__new${newAgent.active ? ' sidebar__new--active' : ''}`}
-                    aria-label={newAgent.label ?? 'New agent'}
-                    title={
-                      collapsed && newAgent.unavailableReason === undefined
-                        ? (newAgent.label ?? 'New agent')
-                        : undefined
-                    }
-                    aria-disabled={creationDisabled || undefined}
-                    aria-busy={newAgent.checking || undefined}
-                    aria-describedby={
-                      newAgent.unavailableReason === undefined ? undefined : unavailableId
-                    }
-                    onClick={() => {
-                      if (!creationDisabled) newAgent.onCreate();
-                    }}
-                  >
-                    {newAgent.icon ?? <IconPlusOutline16 />}
-                    <span>{newAgent.label ?? 'New agent'}</span>
-                  </button>
-                }
+              <PressButton
+                type="button"
+                size="sm"
+                placement={`sidebar__new ${styles.create}${newAgent.active ? ' sidebar__new--active' : ''}`}
+                aria-label={newAgent.label ?? 'New agent'}
+                aria-disabled={creationDisabled || undefined}
+                aria-describedby={unavailableReason === undefined ? undefined : unavailableId}
+                title={collapsed ? (newAgent.label ?? 'New agent') : undefined}
+                busy={newAgent.checking || undefined}
+                onPress={() => {
+                  if (!creationDisabled) newAgent.onCreate();
+                }}
               >
-                {newAgent.unavailableReason}
-              </Tooltip>
-              {newAgent.unavailableReason === undefined ? null : (
+                {newAgent.icon ?? <IconPlusOutline16 />}
+                <span>{newAgent.label ?? 'New agent'}</span>
+              </PressButton>
+              {reserveHelp ? (
+                <div className={styles.helperSlot}>
+                  {unavailableReason === undefined ? null : (
+                    <p id={unavailableId} className={styles.helper}>
+                      {unavailableReason}
+                    </p>
+                  )}
+                </div>
+              ) : unavailableReason === undefined ? null : (
                 <span id={unavailableId} hidden>
-                  {newAgent.unavailableReason}
+                  {unavailableReason}
                 </span>
               )}
             </>
