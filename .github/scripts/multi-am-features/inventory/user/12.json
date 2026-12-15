@@ -189,50 +189,43 @@
     ]
   },
   {
-    "id": "cma-user.browser.enable",
+    "id": "cma-user.browser.desktop-only",
     "role": "user",
-    "feature": "Enable the Agent browser when policy permits",
-    "entry_point": "Screen → Enable browser",
+    "feature": "Restrict live screen and browser controls to Desktop Sandboxes",
+    "entry_point": "Standard Agent > Files and Terminal",
     "steps": [
-      "Use a local supported Agent with browser disabled",
-      "Choose Enable browser",
-      "Observe browser availability and a frame"
+      "Use a Standard Agent with recorded command output and allowed browser policy",
+      "Open Files and Terminal, exercise a retained browser selection, and open Files help"
     ],
-    "expected_result": "Browser configuration applies to the current runtime incarnation; unsupported or forbidden capability stays explicit.",
-    "writes": true,
+    "expected_result": "Files replaces the retained Screen selection. The Desktop opener and Screen are absent, the page sends no browser or control requests, and help explains the Desktop Sandbox requirement.",
+    "writes": false,
     "api": [
       {
-        "method": "PUT",
-        "path": "/api/v1/agents/{id}/browser",
-        "openapi_path": "/api/v1/agents/{id}/browser",
-        "in_saved_openapi": true
-      },
-      {
         "method": "GET",
-        "path": "/api/v1/agents/{id}/browser",
-        "openapi_path": "/api/v1/agents/{id}/browser",
+        "path": "/api/v1/agents/{id}/environment",
+        "openapi_path": "/api/v1/agents/{id}/environment",
         "in_saved_openapi": true
       }
     ],
     "minimum_runs": 1,
     "source_refs": [
       {
-        "path": "web/src/agent/environment/BrowserPanel.tsx",
-        "line": 16,
-        "sha256": "c5429a40fa92f3f252c371389a4eb244884fc3065df4d2b4ea87a3927efcf3bd",
-        "commit": "e41791ba719724e9cb93b724c601ecd14ac42173"
-      },
-      {
         "path": "web/src/agent/AgentSidePanel.tsx",
-        "line": 31,
-        "sha256": "a6ed9ca7ff1204f85870e79db14ff4954b6cd7301915bad974f2499a0632cb48",
-        "commit": "e41791ba719724e9cb93b724c601ecd14ac42173"
+        "line": 42,
+        "sha256": "e5b9f78b585413a92d5c56ee9e7ba1dd369cbb0a97ed30731855e3023cd1b8fd",
+        "commit": "0931d18a00b6229b8288f85e0971deb2e8e4a138"
       },
       {
-        "path": "sdk/typescript/src/agent-browser.ts",
-        "line": 60,
-        "sha256": "61148b19cdd054f352e26aec737fdb36afc43dddfa76f87da715cce2293c260e",
-        "commit": "e41791ba719724e9cb93b724c601ecd14ac42173"
+        "path": "web/src/agent/ActiveAgentSurface.tsx",
+        "line": 260,
+        "sha256": "021736cdf5f9c038ad007a2dbc4bf52d9b3e18dbb03e4ed11f5ed23c21262f62",
+        "commit": "0931d18a00b6229b8288f85e0971deb2e8e4a138"
+      },
+      {
+        "path": "web/src/agent/environment/ComputerToolsHelp.tsx",
+        "line": 6,
+        "sha256": "e985f14c36e1be6f9c1cc64e73482df2c91fe45ce6e86c88fe8eb6ceb150d7aa",
+        "commit": "0931d18a00b6229b8288f85e0971deb2e8e4a138"
       }
     ]
   }
