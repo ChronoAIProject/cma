@@ -26,8 +26,19 @@ impl InlineAgentLifecycle {
         lease: &LifecycleLease,
         expected_workspace: Option<&layer2_core::WorkspaceId>,
     ) -> Result<layer2_core::WorkspaceId, AgentLifecycleProvisioningError> {
-        tokio::time::timeout(Duration::from_secs(180), async {
-            let started = tokio::time::Instant::now();
+        let started = tokio::time::Instant::now();
+        let remaining = self.operations.parent_ready_budget(lease).await.map_err(|_| {
+            tracing::warn!(operation_id = %lease.id, "could not establish parent readiness budget");
+            AgentLifecycleProvisioningError::Unavailable
+        })?;
+        let claim_limit = Duration::from_secs(180);
+        let overdue = remaining.is_zero();
+        let deadline = if overdue {
+            tokio::time::Instant::now() + Duration::from_secs(2)
+        } else {
+            started + remaining.min(claim_limit)
+        };
+        let outcome = tokio::time::timeout_at(deadline, async {
             let mut sandbox_ready = false;
             let mut key_ready = false;
             let fallback = tokio::sync::Notify::new();
@@ -37,7 +48,6 @@ impl InlineAgentLifecycle {
                 .map(|store| store.agent_parent_ready.as_ref())
                 .unwrap_or(&fallback);
             loop {
-                // Prepared Agents are admitted only after this exact parent wait.
                 // Register before authenticated reads; the hint supplies no state.
                 let changed = readiness.notified();
                 tokio::pin!(changed);
@@ -89,14 +99,23 @@ impl InlineAgentLifecycle {
                 {
                     return Ok(id);
                 }
+                if overdue {
+                    return Err(AgentLifecycleProvisioningError::ParentReadinessTimedOut);
+                }
                 tokio::select! {
                     _ = &mut changed => {},
                     _ = tokio::time::sleep(worker::readiness_delay(started)) => {},
                 }
             }
         })
-        .await
-        .map_err(|_| AgentLifecycleProvisioningError::Unavailable)?
+        .await;
+        use AgentLifecycleProvisioningError::{ParentReadinessTimedOut, Unavailable};
+        match outcome {
+            Ok(Err(Unavailable)) if overdue => Err(ParentReadinessTimedOut),
+            Ok(result) => result,
+            Err(_) if remaining <= claim_limit => Err(ParentReadinessTimedOut),
+            Err(_) => Err(Unavailable),
+        }
     }
 
     pub(super) async fn progress_pair(
@@ -374,5 +393,106 @@ impl TerminalReceipt {
     pub(crate) fn into_bson(self) -> Result<Bson, StoreError> {
         mongodb::bson::serialize_to_bson(&self)
             .map_err(|error| StoreError::Malformed(error.to_string()))
+    }
+}
+
+#[cfg(test)]
+pub(super) mod parent_wait_fixture {
+    use super::*;
+    use mongodb::{
+        bson::{doc, DateTime, Document},
+        event::{command::CommandEvent, EventHandler},
+        options::ClientOptions,
+        Client, Collection,
+    };
+    use tokio::{sync::mpsc, time};
+
+    pub(crate) struct BudgetSample {
+        pub now: DateTime,
+        pub deadline: DateTime,
+    }
+
+    pub(crate) async fn client(uri: &str) -> (Client, mpsc::UnboundedReceiver<BudgetSample>) {
+        let (send, receive) = mpsc::unbounded_channel();
+        let mut options = ClientOptions::parse(uri).await.unwrap();
+        options.command_event_handler = Some(EventHandler::callback(move |event| {
+            let CommandEvent::Succeeded(event) = event else {
+                return;
+            };
+            let Ok(row) = event.reply.get_document("value") else {
+                return;
+            };
+            let (Ok(now), Ok(deadline)) = (
+                row.get_datetime("authority_now"),
+                row.get_datetime("parent_ready_deadline_at"),
+            ) else {
+                return;
+            };
+            send.send(BudgetSample {
+                now: *now,
+                deadline: *deadline,
+            })
+            .unwrap();
+        }));
+        (Client::with_options(options).unwrap(), receive)
+    }
+
+    pub(crate) async fn run_claim(
+        service: &InlineAgentLifecycle,
+        id: &str,
+        receive: &mut mpsc::UnboundedReceiver<BudgetSample>,
+        slice_seconds: u64,
+    ) -> BudgetSample {
+        let worker = service.run_worker(id);
+        tokio::pin!(worker);
+        let sample = tokio::select! {
+            result = &mut worker => panic!("worker exited before measuring parent readiness: {result:?}"),
+            sample = time::timeout(Duration::from_secs(5), receive.recv()) => sample.unwrap().unwrap(),
+        };
+        // Mongo server time does not advance with Tokio's test clock.
+        time::pause();
+        time::advance(Duration::from_secs(slice_seconds - 1)).await;
+        time::resume();
+        time::timeout(Duration::from_secs(3), worker)
+            .await
+            .expect("worker did not leave its parent wait at the claim deadline")
+            .unwrap_or_else(|error| panic!("claim with a {slice_seconds}-second slice: {error}"));
+        sample
+    }
+
+    pub(crate) async fn move_claim_clock(rows: &Collection<Document>, id: &str, elapsed: i64) {
+        let result = rows
+            .update_one(
+                doc! { "_id": id, "status": "queued" },
+                vec![doc! { "$set": {
+                    "retry_at": "$$NOW",
+                    "parent_ready_deadline_at": { "$add": ["$$NOW", 600_000_i64 - elapsed * 1000] }
+                } }],
+            )
+            .await
+            .unwrap();
+        assert_eq!(result.matched_count, 1);
+    }
+    pub(crate) async fn submit(app: &axum::Router) -> (axum::http::StatusCode, axum::body::Bytes) {
+        use axum::{
+            body::{to_bytes, Body},
+            http::Request,
+        };
+        use tower::ServiceExt;
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/agents")
+                    .header("Content-Type", "application/json")
+                    .header("Idempotency-Key", "readiness-timeout")
+                    .body(Body::from(r#"{"name":"Recorded outcome"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        (
+            response.status(),
+            to_bytes(response.into_body(), 64 * 1024).await.unwrap(),
+        )
     }
 }

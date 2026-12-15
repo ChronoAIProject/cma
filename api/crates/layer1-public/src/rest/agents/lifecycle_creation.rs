@@ -316,7 +316,7 @@ impl IntoResponse for AgentLifecycleProvisioningError {
                 "repository_verification_unavailable",
                 self.to_string(),
             ),
-            Self::Conflict(_) => (
+            Self::Conflict(_) | Self::ParentReadinessTimedOut => (
                 StatusCode::CONFLICT,
                 "agent-manager-conflict",
                 "agent_busy",
