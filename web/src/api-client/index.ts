@@ -174,8 +174,6 @@ export { PartitionRuleSchema, ReplyPolicySchema } from './cmaeg/types/channels.j
 export { ResourceConnectionListSchema } from './cmaeg/types/connections.js';
 export { AppListSchema, BindingSchema, GitHubCapabilitiesSchema } from './cmaeg/types/github.js';
 
-export * from './event-worker-profiles.js';
-
 export type { AgentSettings, UpdateAgentSettingsRequest } from './agents/settings.js';
 
 export type { SuggestedReplySet, SuggestedReplyReading } from './agents/suggestions.js';

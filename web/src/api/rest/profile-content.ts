@@ -5,12 +5,12 @@ import type {
   WorkspaceProfileContent,
 } from '../../profiles/client';
 
-export interface ContentCodec<WireContent, Content> {
-  readonly decode: (value: WireContent) => Content;
-  readonly encode: (value: Content) => WireContent;
-}
+export type ContentDecoder<WireContent, Content> = (value: WireContent) => Content;
 
-export const agentContent: ContentCodec<Wire.AgentProfileContent, AgentProfileContent> = {
+export const agentContent: {
+  readonly decode: ContentDecoder<Wire.AgentProfileContent, AgentProfileContent>;
+  readonly encode: (value: AgentProfileContent) => Wire.AgentProfileContent;
+} = {
   decode: (value) => ({
     model: value.model,
     thinkingEffort: value.thinking_effort,
@@ -27,24 +27,17 @@ export const agentContent: ContentCodec<Wire.AgentProfileContent, AgentProfileCo
   }),
 };
 
-export const workspaceContent: ContentCodec<Wire.WorkspaceProfileContent, WorkspaceProfileContent> =
-  {
-    decode: (value) => ({
-      location: value.location,
-      name: value.name,
-      setupCommands: value.setup_commands,
-      agentProfiles: value.agent_profiles,
-    }),
-    encode: (value) => ({
-      location: value.location,
-      name: value.name,
-      setup_commands: value.setupCommands,
-      agent_profiles: value.agentProfiles.map(({ id, revision }) => ({ id, revision })),
-    }),
-  };
+export const workspaceContent = {
+  decode: ((value) => ({
+    location: value.location,
+    name: value.name,
+    setupCommands: value.setup_commands,
+    agentProfiles: value.agent_profiles,
+  })) satisfies ContentDecoder<Wire.WorkspaceProfileContent, WorkspaceProfileContent>,
+};
 
-export const sandboxContent: ContentCodec<Wire.SandboxProfileContent, SandboxProfileContent> = {
-  decode: (value) => ({
+export const sandboxContent = {
+  decode: ((value) => ({
     cpuMillis: value.cpu_millis,
     memoryMib: value.memory_mib,
     nyxidServices: value.nyxid_services,
@@ -55,17 +48,5 @@ export const sandboxContent: ContentCodec<Wire.SandboxProfileContent, SandboxPro
     workspaceProfiles: value.workspace_profiles,
     softwareInstallCommands: value.software_install_commands,
     environmentVariables: value.environment_variables,
-  }),
-  encode: (value) => ({
-    cpu_millis: value.cpuMillis,
-    memory_mib: value.memoryMib,
-    nyxid_services: value.nyxidServices,
-    agent_provider: value.agentProvider,
-    model_access: value.modelAccess,
-    max_workspaces: value.maxWorkspaces,
-    max_agents_per_workspace: value.maxAgentsPerWorkspace,
-    workspace_profiles: value.workspaceProfiles.map(({ id, revision }) => ({ id, revision })),
-    software_install_commands: value.softwareInstallCommands,
-    environment_variables: value.environmentVariables,
-  }),
+  })) satisfies ContentDecoder<Wire.SandboxProfileContent, SandboxProfileContent>,
 };

@@ -55,7 +55,7 @@ async function main() {
   const identifier = /^[a-z0-9][a-z0-9-]*$/;
   assert.ok([shard, config, ...names].every((name) => name && identifier.test(name)));
   assert.ok(!project || identifier.test(project));
-  assert.ok(['', 'preview', 'dev:fixtures'].includes(serverType));
+  assert.ok(['', 'preview'].includes(serverType));
   assert.ok(serverType ? Number.isInteger(port) && port >= 1024 && port <= 65535 : port === 0);
   assert.ok(Number.isInteger(minutes) && minutes >= 1 && minutes <= 30);
   const { config: requiredConfig, required } = browserShardCases(shard);
@@ -69,21 +69,18 @@ async function main() {
   assert.equal(process.env.CMA_REQUEST_BASELINE, undefined, 'Use the required polling budget');
   const folder = join(process.env.RUNNER_TEMP, 'web-browser-' + shard);
   await mkdir(folder, { recursive: true });
-  if (process.env.WEB_PREVIEW_PROFILE !== 'source') {
-    assert.match(process.env.GITHUB_SHA, /^[0-9a-f]{40}$/, 'Missing candidate revision');
-    const identity = JSON.parse(await readFile('dist/build-info.json', 'utf8'));
-    assert.equal(
-      identity.revision,
-      process.env.GITHUB_SHA,
-      'Downloaded preview must match this checkout',
-    );
-  }
+  assert.match(process.env.GITHUB_SHA, /^[0-9a-f]{40}$/, 'Missing candidate revision');
+  const downloaded = JSON.parse(await readFile('dist/build-info.json', 'utf8'));
+  assert.equal(
+    downloaded.revision,
+    process.env.GITHUB_SHA,
+    'Downloaded preview must match this checkout',
+  );
 
   const origin = 'http://127.0.0.1:' + port;
   const settings = {
     ...process.env,
     CMA_PREVIEW_URL: origin,
-    CMA_AUTHORING_PREVIEW_URL: origin,
     CMA_PROVENANCE_PREVIEW_URL: origin,
     CMA_OPEN_URL: origin,
     CMA_UI_PERF_URL: origin,
@@ -117,26 +114,13 @@ async function main() {
   try {
     if (server) {
       const deadline = Date.now() + 30_000;
-      if (serverType === 'preview') {
-        const response = await requireResponse(
-          origin + '/build-info.json',
-          /json/,
-          deadline,
-          server,
-        );
-        const identity = await response.json();
-        assert.equal(
-          identity.revision,
-          process.env.GITHUB_SHA,
-          'Preview revision must match this checkout',
-        );
-      } else {
-        const fixture = origin + '/e2e/migration/profile-authoring.fixture.';
-        await (await requireResponse(fixture + 'html', /html/, deadline, server)).body?.cancel();
-        await (
-          await requireResponse(fixture + 'tsx', /javascript/, deadline, server)
-        ).body?.cancel();
-      }
+      const response = await requireResponse(origin + '/build-info.json', /json/, deadline, server);
+      const identity = await response.json();
+      assert.equal(
+        identity.revision,
+        process.env.GITHUB_SHA,
+        'Preview revision must match this checkout',
+      );
     }
     async function report(name, extra, timeoutMs) {
       const path = join(folder, name + '.json');

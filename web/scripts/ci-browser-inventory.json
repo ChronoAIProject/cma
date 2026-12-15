@@ -114,27 +114,6 @@
     ]
   },
   {
-    "config": "e2e/event-worker-profile.config.ts",
-    "spec": "e2e/migration/s3f-06.check.ts",
-    "projects": [""],
-    "titles": [
-      "Event Worker Profile validation and submit at 1600px in dark",
-      "Event Worker Profile validation and submit at 1600px in light",
-      "Event Worker Profile validation and submit at 390px in dark",
-      "Event Worker Profile validation and submit at 390px in light"
-    ]
-  },
-  {
-    "config": "e2e/profile-authoring.config.ts",
-    "spec": "e2e/profile-authoring.check.ts",
-    "projects": [""],
-    "titles": [
-      "LOCAL authoring release and resource states fit 1440px",
-      "LOCAL authoring release and resource states fit 320px",
-      "LOCAL authoring release and resource states fit 390px"
-    ]
-  },
-  {
     "config": "e2e/answer-deliverables.config.ts",
     "spec": "e2e/answer-deliverables.check.ts",
     "projects": [""],

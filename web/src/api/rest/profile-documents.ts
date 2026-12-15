@@ -1,14 +1,15 @@
 import type * as Wire from '@cma/client';
 import type {
+  AgentProfileContent,
   ProfileContents,
   ProfileDocument,
   ProfileEditorClient,
   ProfileRevision,
   ProfileSummary,
 } from '../../profiles/client';
-import type { ContentCodec } from './profile-content';
+import { agentContent, type ContentDecoder } from './profile-content';
 
-export function profileSummary(value: Wire.ProfileDocument<unknown>): ProfileSummary {
+function profileSummary(value: Wire.ProfileDocument<unknown>): ProfileSummary {
   return {
     id: value.id,
     owner: value.owner,
@@ -32,7 +33,7 @@ export function profileSummary(value: Wire.ProfileDocument<unknown>): ProfileSum
   };
 }
 
-export function profileDocument<WireContent, Content>(
+function profileDocument<WireContent, Content>(
   value: Wire.ProfileDocument<WireContent>,
   decode: (value: WireContent) => Content,
 ): ProfileDocument<Content> {
@@ -64,57 +65,36 @@ export function profileRevision<WireContent, Content>(
   };
 }
 
-export function profileEditor<Kind extends Wire.ProfileKind>(
+export function profileReader<Kind extends Wire.ProfileKind>(
   resource: Wire.Profiles<Kind>,
-  codec: ContentCodec<Wire.ProfileContents[Kind], ProfileContents[Kind]>,
-): ProfileEditorClient<ProfileContents[Kind]> {
-  const document = (value: Wire.ProfileDocument<Wire.ProfileContents[Kind]>) =>
-    profileDocument(value, codec.decode);
-  const availability = (value: ProfileDocument<unknown>['availability']) =>
-    value === undefined
-      ? {}
-      : {
-          availability: {
-            warmup_enabled: value.warmupEnabled,
-            warmup_count: value.warmupCount,
-            always_keep_alive: value.alwaysKeepAlive,
-          },
-        };
+  decode: ContentDecoder<Wire.ProfileContents[Kind], ProfileContents[Kind]>,
+): Pick<ProfileEditorClient<ProfileContents[Kind]>, 'readProfile'> {
   return {
-    readProfile: async (id, options) => document(await resource.read(id, options)),
+    readProfile: async (id, options) => profileDocument(await resource.read(id, options), decode),
+  };
+}
+
+export function agentProfileAuthoring(
+  resource: Wire.Profiles<'agent'>,
+): ProfileEditorClient<AgentProfileContent> {
+  return {
+    ...profileReader(resource, agentContent.decode),
     createProfile: async (input, options) =>
-      document(
+      profileDocument(
         await resource.create(
           {
             name: input.name,
             description: input.description,
-            content: codec.encode(input.content),
-            ...availability(input.availability),
+            content: agentContent.encode(input.content),
           },
           options,
         ),
-      ),
-    saveProfile: async (id, input, options) =>
-      document(
-        await resource.save(
-          id,
-          {
-            name: input.name,
-            description: input.description,
-            content: codec.encode(input.content),
-            draft_version: input.draftVersion,
-            ...availability(input.availability),
-          },
-          options,
-        ),
+        agentContent.decode,
       ),
     publishProfile: async (id, input, options) =>
       profileRevision(
         await resource.publish(id, { draft_version: input.draftVersion }, options),
-        codec.decode,
+        agentContent.decode,
       ),
-    setProfileVisibility: async (id, input, options) =>
-      document(await resource.setVisibility(id, input, options)),
-    retireProfile: async (id, options) => document(await resource.retire(id, options)),
   };
 }
