@@ -9,6 +9,7 @@ import { bindAuthRuntime, createReadRuntime } from '../data/readRuntime';
 import { deferred } from '../data/testing/deferred.test-support';
 import { agentClient } from '../test/agent';
 import { AVAILABLE_CAPACITY } from '../test/capacity';
+import { returnToVisiblePage } from '../test/foreground';
 import { taskExperience } from '../test/taskExperience';
 import { TaskHome } from './TaskHome';
 
@@ -57,7 +58,7 @@ it.each(['allowed', 'disabled', 'denied', 'unavailable', 'wrong owner'])(
     await waitFor(() => expect(button).toBeEnabled());
     const authority = deferred<AuthState>();
     current.mockReturnValueOnce(authority.promise);
-    await act(async () => fireEvent.focus(window));
+    await returnToVisiblePage();
     const trySubmit = () => {
       expect(button).toBeDisabled();
       expect(input).toHaveValue('Keep the exact task draft');

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { createClient, type AgentShareLink, type CreateAgentShareLinkRequest } from '@cma/client';
@@ -10,6 +10,7 @@ import { bindAuthRuntime, createReadRuntime } from '../data/readRuntime';
 import { deferred } from '../data/testing/deferred.test-support';
 import { AgentShareLinksDialog } from './AgentShareLinksDialog';
 import { chooseOption } from '../test/select';
+import { returnToVisiblePage } from '../test/foreground';
 
 const owner = { subject: 'owner', display_name: 'Alex', avatar_url: null };
 const link = (id: string, body?: CreateAgentShareLinkRequest): AgentShareLink => ({
@@ -219,7 +220,7 @@ it.each(['keep open', 'close'])(
     const user = userEvent.setup();
     const dialog = screen.getByRole('dialog');
     await chooseOption(user, 'Share audience', 'Organization members');
-    await act(async () => fireEvent.focus(window));
+    await returnToVisiblePage();
     expect(current).toHaveBeenCalledTimes(2);
     expect(listSignals[0]?.aborted).toBe(true);
     expect(listSignals).toHaveLength(1);

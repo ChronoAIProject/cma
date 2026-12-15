@@ -1,5 +1,5 @@
 import { ApiError } from '@cma/client';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { fileBase64, type AgentFilesClient } from './api/agentFiles';
@@ -9,6 +9,7 @@ import { QueryIdentityProvider, ReadRuntimeProvider } from './data/QueryIdentity
 import { bindAuthRuntime, createReadRuntime } from './data/readRuntime';
 import { deferred } from './data/testing/deferred.test-support';
 import { consoleDraftFixture } from './test/consoleDraft.fixture';
+import { returnToVisiblePage } from './test/foreground';
 import { ToastRegion } from './ui/ToastRegion';
 
 it('keeps one dismissible Console notice for a Reader download interrupted by renewed access', async () => {
@@ -78,7 +79,7 @@ it('keeps one dismissible Console notice for a Reader download interrupted by re
   expect(download).toHaveBeenCalledOnce();
 
   unavailable = true;
-  await act(async () => fireEvent.focus(window));
+  await returnToVisiblePage();
   await waitFor(() => expect(current).toHaveBeenCalledTimes(2));
   expect(aborted).toHaveBeenCalledOnce();
   const message = 'Download was interrupted. Try downloading the file again.';
@@ -98,7 +99,7 @@ it('keeps one dismissible Console notice for a Reader download interrupted by re
   expect(dismiss).toBeEnabled();
   dismiss.focus();
   await actor.keyboard('{Enter}');
-  await act(async () => fireEvent.focus(window));
+  await returnToVisiblePage();
   await waitFor(() => expect(current).toHaveBeenCalledTimes(3));
   await act(async () => request.resolve(new Blob(['hello'])));
   expect(main.queryByText(message)).not.toBeInTheDocument();

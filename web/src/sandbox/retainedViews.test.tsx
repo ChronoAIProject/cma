@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { returnToVisiblePage } from '../test/foreground';
 import { expect, it, vi } from 'vitest';
 import { ApiError, createClient } from '@cma/client';
 import { CmaClientProvider } from '../api/context';
@@ -202,7 +203,7 @@ it.each(['restore', 'tab away', 'navigate', 'deny'] as const)(
       const updated = { ...detail, revision: detail.revision + 1 };
       f.setOwnerDetail(updated);
       if (outcome === 'deny') f.failDetail(403);
-      await act(async () => fireEvent.focus(window));
+      await returnToVisiblePage();
       await waitFor(() => expect(current).toHaveBeenCalledTimes(2));
       expect(summary.isConnected).toBe(false);
       expect(screen.queryByRole('heading', { name: 'Atlas' })).not.toBeInTheDocument();
