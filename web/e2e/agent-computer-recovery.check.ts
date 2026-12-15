@@ -21,7 +21,7 @@ test('LOCAL Computer recovers across independent control-plane outage windows an
     fixture.phase = 'environment-only';
     fixture.faults.set('environment', 503);
     await fixture.foreground(page);
-    await expect(computer).toContainText('We couldn’t check screen availability.');
+    await expect(computer).toContainText('We couldn’t check file availability.');
     for (const [name, subject] of [
       ['Files', 'file'],
       ['Operations', 'operation'],
@@ -41,7 +41,8 @@ test('LOCAL Computer recovers across independent control-plane outage windows an
     const composer = page.getByRole('textbox', { name: 'Message', exact: true });
     await composer.fill('Unsent outage draft');
     fixture.faults.set('identity', 503);
-    await fixture.foreground(page);
+    await fixture.hidden(page, true);
+    await fixture.hidden(page, false);
     const identityNotice = page.getByRole('alert').filter({
       hasText: 'Your sign-in could not be checked',
     });

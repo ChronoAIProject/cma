@@ -2,15 +2,19 @@ import { expect, test } from '@playwright/test';
 import { binding, LocalAgentV2 } from './agent-v2.fixture';
 
 const notice = 'Partial reply · The beginning may be missing.';
+const waiting = 'Live reply may be incomplete. Waiting for recorded output.';
 const prefix = '```javascript\nfunction example() {\n';
 const codeTail = '    const label = "你好 λ";\n    return label;\n}\n';
 const suffix = `${codeTail}\`\`\`\n\n9. Review the result.`;
 const code = `function example() {\n${codeTail}`;
 
-for (const width of [390, 1600]) {
+for (const viewport of [
+  { width: 1440, height: 900 },
+  { width: 390, height: 844 },
+]) {
   for (const theme of ['light', 'dark'] as const) {
     for (const recovery of ['reload', 'reconnect'] as const) {
-      test(`LOCAL partial reply after ${recovery} at ${width}px in ${theme}`, async ({
+      test(`LOCAL partial reply after ${recovery} at ${viewport.width}px in ${theme}`, async ({
         page,
         baseURL,
       }, info) => {
@@ -18,7 +22,7 @@ for (const width of [390, 1600]) {
         fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
         fixture.append({ type: 'message', role: 'user', content: 'Show a Unicode code example.' });
         try {
-          await page.setViewportSize({ width, height: 850 });
+          await page.setViewportSize(viewport);
           await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
           await page.addInitScript((mode) => localStorage.setItem('cma:appearance', mode), theme);
           await fixture.route(page, baseURL!);
@@ -41,21 +45,18 @@ for (const width of [390, 1600]) {
           fixture.live('text_delta', suffix);
 
           const reply = page.locator('.message--assistant');
+          const waitingStatus = page
+            .locator('.message-stream__live-recovery-slot')
+            .getByText(waiting, { exact: true });
           await expect(reply).toHaveCount(1);
           await expect(
             reply.getByRole('status').and(reply.getByText(notice, { exact: true })),
           ).toBeVisible();
-          const content = reply.locator('.agent-content');
-          const partial = content.locator('p');
-          await expect(partial).toHaveCount(1);
-          expect(await partial.textContent()).toBe(suffix);
-          await expect(partial).toHaveCSS('white-space', 'pre-wrap');
-          await expect(content.locator('pre, ol')).toHaveCount(0);
-          const caret = content.locator('[data-streaming-caret]');
-          await expect(caret).toBeVisible();
-          await expect(partial.locator('[data-streaming-caret]:last-child')).toHaveCount(1);
-          await expect(caret).toHaveAttribute('aria-hidden', 'true');
-          await expect(caret).toHaveCSS('animation-name', 'none');
+          await expect(waitingStatus).toBeVisible();
+          await expect(reply).not.toContainText('const label');
+          await expect(reply.locator('.agent-content')).toHaveCount(0);
+          const caret = reply.locator('[data-streaming-caret]');
+          await expect(caret).toHaveCount(0);
           await reply.evaluate((element) => element.setAttribute('data-test-original-reply', ''));
           await page.screenshot({ path: info.outputPath('partial.png'), animations: 'disabled' });
 
@@ -67,6 +68,7 @@ for (const width of [390, 1600]) {
             expect(await reply.locator('pre code').textContent()).toBe(code);
             await expect(reply.locator('ol')).toHaveAttribute('start', '9');
             await expect(reply.getByText(notice, { exact: true })).toHaveCount(0);
+            await expect(waitingStatus).toHaveCount(0);
             await expect(caret).toHaveCount(0);
           };
           await expectRecorded();

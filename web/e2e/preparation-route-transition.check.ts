@@ -42,6 +42,7 @@ test('LOCAL Shared Desktop shows Service access within two seconds while Agent d
 
   const preparation = page.getByRole('region', { name: 'Task preparation', exact: true });
   const closedDetails = preparation.locator('details:not([open])').getByText('Setup details');
+  const summary = preparation.getByText('Setup details', { exact: true });
   const steps = preparation.getByRole('list', { name: 'Agent setup steps' });
   const activeStep = steps.locator('[aria-current="step"]');
   const serviceAccessInProgress = activeStep
@@ -70,6 +71,7 @@ test('LOCAL Shared Desktop shows Service access within two seconds while Agent d
     expect(readsBeforeNavigation).toBeGreaterThan(0);
 
     await closedDetails.click({ timeout: phaseDeadlineMs });
+    await summary.focus();
     visibleDuringDetailRead = await steps.isVisible();
     await info.attach('setup visibility during Agent detail read', {
       contentType: 'application/json',
@@ -112,7 +114,7 @@ test('LOCAL Shared Desktop shows Service access within two seconds while Agent d
   }
 
   await expect(preparation.getByRole('textbox', { name: 'Follow-up message' })).toBeVisible();
-  await closedDetails.click();
+  await expect(summary).toBeFocused();
   await expect(activeStep).toContainText('Service access');
   await expect(activeStep).toContainText('In progress');
   expect(local.creates).toHaveLength(1);
