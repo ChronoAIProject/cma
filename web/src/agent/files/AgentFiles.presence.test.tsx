@@ -1,10 +1,11 @@
-import { render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../../api/context';
 import { unavailableClient } from '../../api/client';
 import { fileBase64, type AgentFilesClient } from '../../api/agentFiles';
 import { AgentSidePanel } from '../AgentSidePanel';
+import { deferred } from '../../data/testing/deferred.test-support';
 
 function fixture() {
   const files: AgentFilesClient = {
@@ -48,6 +49,58 @@ it('removes previews and cancels requests immediately when the panel becomes ina
   rerender(view(false));
   expect(screen.queryByRole('complementary', { name: 'Agent computer' })).not.toBeInTheDocument();
   expect(readSignal?.aborted).toBe(true);
+});
+
+it('finishes an admitted save when the computer closes for a deliverable preview', async () => {
+  const { files, view, rerender } = fixture();
+  const receipt = deferred<void>();
+  const commit = vi.fn();
+  const write = vi.mocked(files.write).mockImplementation(async (_agent, { path }, options) => {
+    await receipt.promise;
+    options?.signal?.throwIfAborted();
+    commit();
+    return { path, size_bytes: 10, sha256: 'b'.repeat(64) };
+  });
+  await userEvent.click(await screen.findByRole('button', { name: 'draft.txt' }));
+  const editor = await screen.findByRole('textbox', { name: 'Contents of draft.txt' });
+  fireEvent.change(editor, { target: { value: 'saved edit' } });
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+  expect(write).toHaveBeenCalledTimes(1);
+
+  rerender(view(false));
+  expect(screen.queryByRole('complementary', { name: 'Agent computer' })).not.toBeInTheDocument();
+  await act(async () => receipt.resolve());
+  expect(commit).toHaveBeenCalledTimes(1);
+  expect(editor).toBeInTheDocument();
+
+  rerender(view());
+  expect(await screen.findByText('File saved.')).toBeVisible();
+  expect(screen.getByRole('textbox', { name: 'Contents of draft.txt' })).toBe(editor);
+  expect(editor).toHaveValue('saved edit');
+  expect(write).toHaveBeenCalledTimes(1);
+});
+
+it('cancels a hidden save when the Agent changes', async () => {
+  const { files, view, rerender } = fixture();
+  const receipt = deferred<void>();
+  const write = vi.mocked(files.write).mockImplementation(async (_agent, { path }, options) => {
+    await receipt.promise;
+    options?.signal?.throwIfAborted();
+    return { path, size_bytes: 10, sha256: 'b'.repeat(64) };
+  });
+  await userEvent.click(await screen.findByRole('button', { name: 'draft.txt' }));
+  fireEvent.change(await screen.findByRole('textbox', { name: 'Contents of draft.txt' }), {
+    target: { value: 'saved edit' },
+  });
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+  const signal = write.mock.calls[0]?.[2]?.signal;
+
+  rerender(view(false));
+  expect(signal?.aborted).toBe(false);
+  rerender(view(false, 'agent-two'));
+  expect(signal?.aborted).toBe(true);
+  await act(async () => receipt.resolve());
+  expect(screen.queryByText('File saved.')).not.toBeInTheDocument();
 });
 
 it('clears old previews and cancels requests immediately when the Agent changes', async () => {

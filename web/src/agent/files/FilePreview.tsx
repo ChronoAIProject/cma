@@ -44,6 +44,7 @@ export function canPreviewFile(file: AgentFileEntry): boolean {
 }
 
 export function FilePreview({
+  active,
   file,
   content,
   draft,
@@ -63,6 +64,7 @@ export function FilePreview({
   renameForm,
   selectedNameRef,
 }: {
+  readonly active: boolean;
   readonly file?: AgentFileEntry;
   readonly content?: AgentFileContent;
   readonly draft?: string;
@@ -87,7 +89,7 @@ export function FilePreview({
   const dirty = draft !== undefined && draft !== original;
   const hiddenForDeliverable = !!useContext(DeliverablePreviewContext)?.selected;
   const exiting = usePresenceExiting();
-  const inactive = hiddenForDeliverable || exiting;
+  const inactive = !active || hiddenForDeliverable || exiting;
   const html = !!file && original !== undefined && htmlPreviewEnabled(file.name);
   const code =
     file && draft !== undefined ? (

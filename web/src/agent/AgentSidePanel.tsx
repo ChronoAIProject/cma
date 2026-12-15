@@ -237,9 +237,9 @@ export function AgentSidePanel({
       (environment.state.status === 'ready' && features?.files.state !== 'forbidden'));
   if (filesOpen && mayRead && !visited)
     setVisitedScope({ client, agentId, subject, generation: (visitedScope?.generation ?? 0) + 1 });
+  const mayOperate = !shared || authorized?.capabilities.includes('operate_agent') === true;
   const mayWrite =
-    (!shared || authorized?.capabilities.includes('operate_agent') === true) &&
-    (features?.files.writable ?? (!client.files?.environment || environmentReady));
+    mayOperate && (features?.files.writable ?? (!client.files?.environment || environmentReady));
   const fileAvailability = lifecycleNotice ?? (
     <FileAvailability
       shared={shared}
@@ -344,6 +344,7 @@ export function AgentSidePanel({
               panel
               embedded
               active={mayRead}
+              concealed={!computerOpen && !lifecycleHeld && mayOperate}
               preserveListing={preserveListing}
               client={client.files}
               agentId={agentId}

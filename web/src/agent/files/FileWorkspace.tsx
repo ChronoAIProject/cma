@@ -1,5 +1,9 @@
 import { createRequestCancellation } from '@cma/client';
-import { useAgentFileCommand } from '../../data/agentFiles/commands';
+import {
+  saveAgentFileText,
+  useAgentFileCommand,
+  useFileSaveLifetime,
+} from '../../data/agentFiles/commands';
 import { AsyncStatus } from '../../ui/AsyncStatus';
 import { restoreOpenerFocus } from '../../ui/focus';
 import { useAgentFileReadProgress, type useAgentFileReads } from '../../data/agentFiles/reads';
@@ -13,7 +17,6 @@ import { ChangedFiles } from './ChangedFiles';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   PREVIEW_BYTES,
-  fileBase64,
   type AgentFileContent,
   type AgentFileEntry,
   type AgentFileError,
@@ -48,6 +51,7 @@ export function FileWorkspace({
   panel = false,
   embedded = false,
   active,
+  concealed = false,
   preserveListing = false,
   initialDirectory: suppliedDirectory,
   navigationMemory,
@@ -92,6 +96,7 @@ export function FileWorkspace({
       )
   >();
   const lifetime = useRef<AbortController | undefined>(undefined);
+  const { cancel: cancelSave, signal: saveSignal } = useFileSaveLifetime(active || concealed);
   const previewRevision = useRef(0);
   const cancelInitialListing = useCallback(() => reads.cancel('standalone-directory'), [reads]);
   const cancelPreview = useCallback(() => {
@@ -117,6 +122,7 @@ export function FileWorkspace({
   const handleDenied = useCallback(
     (cause: AgentFileError, download: boolean) => {
       lifetime.current?.abort();
+      cancelSave();
       cancelInitialListing();
       dismissInteractive();
       setDirectories(new Map());
@@ -124,7 +130,7 @@ export function FileWorkspace({
       if (download) onAccessChanged?.(cause.message);
       else onAccessChanged?.();
     },
-    [cancelInitialListing, selectPreview, dismissInteractive, onAccessChanged],
+    [cancelInitialListing, cancelSave, selectPreview, dismissInteractive, onAccessChanged],
   );
   const {
     denied,
@@ -231,8 +237,11 @@ export function FileWorkspace({
   };
   const selectFile = (file: AgentFileEntry, opener?: HTMLButtonElement) =>
     guardDraft(() => void openFile(file, opener));
-  const run = async (action: (signal: AbortSignal) => Promise<void>, download = false) => {
-    const signal = lifetime.current?.signal;
+  const run = async (
+    action: (signal: AbortSignal) => Promise<void>,
+    download = false,
+    signal = lifetime.current?.signal,
+  ) => {
     if (!active || mutation.current || !signal || signal.aborted || denied) return;
     mutation.current = true;
     setError(undefined);
@@ -245,29 +254,25 @@ export function FileWorkspace({
     }
   };
   const save = () => {
-    if (blocked || !selected || !content || draft === undefined || !dirty) return;
-    const pending = { file: selected, original: content, draft };
-    void run(async (signal) => {
-      const encoded = fileBase64(new TextEncoder().encode(pending.draft));
-      const saved = await client.write(
-        agentId,
-        {
-          path: pending.file.path,
-          content_base64: encoded,
-          expected_sha256: pending.original.sha256,
-        },
-        { signal },
-      );
-      if (signal.aborted) return;
-      setContent({
-        ...pending.original,
-        sha256: saved.sha256!,
-        size_bytes: saved.size_bytes!,
-        content_base64: encoded,
-      });
-      setNotice('File saved.');
-      await load(pending.file.path.split('/').slice(0, -1).join('/'), signal);
-    });
+    const request = saveSignal();
+    if (blocked || !selected || !content || draft === undefined || !dirty || !request) return;
+    void run(
+      async (signal) => {
+        const saved = await saveAgentFileText(
+          client,
+          agentId,
+          { path: selected.path, original: content, text: draft },
+          signal,
+        );
+        signal.throwIfAborted();
+        setContent(saved);
+        setNotice('File saved.');
+        const listing = lifetime.current?.signal;
+        if (listing) await load(selected.path.split('/').slice(0, -1).join('/'), listing);
+      },
+      false,
+      request,
+    );
   };
   const download = useFileDownload({
     read: reads.download,
@@ -352,7 +357,7 @@ export function FileWorkspace({
         setNotice(`${files.length} file${files.length === 1 ? '' : 's'} uploaded.`);
     });
   };
-  if (!active)
+  if (!active && (!concealed || draft === undefined))
     return (
       <AsyncStatus kind="loading" message="Checking file access. Your unsaved changes are kept." />
     );
@@ -455,6 +460,7 @@ export function FileWorkspace({
           onDirectory={(path) => void navigateDirectory(path)}
         />
         <FilePreview
+          active={active}
           file={selected}
           content={content}
           draft={draft}

@@ -11,6 +11,7 @@ export interface FileExplorerProps {
   readonly panel?: boolean;
   readonly embedded?: boolean;
   readonly active?: boolean;
+  readonly concealed?: boolean;
   readonly preserveListing?: boolean;
   readonly client: AgentFilesClient;
   readonly agentId: string;
@@ -29,6 +30,7 @@ export function FileExplorer(props: FileExplorerProps) {
       key={reads.key}
       {...props}
       active={props.active !== false && reads.ready}
+      concealed={props.concealed === true && reads.ready}
       reads={reads}
     />
   );
