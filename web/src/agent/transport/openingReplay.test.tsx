@@ -88,16 +88,44 @@ it('overlaps prepared replay with load admission and consumes each read only onc
 });
 
 it.each([
-  { entryOwner: 'alice', finalOwner: 'alice' },
-  { entryOwner: 'alice', finalOwner: 'bob' },
-  { entryOwner: 'bob', finalOwner: 'bob' },
+  { scenario: 'the same owner', entryOwner: 'alice', finalOwner: 'alice', rotateEpoch: false },
+  {
+    scenario: 'an owner change after the preview',
+    entryOwner: 'alice',
+    finalOwner: 'bob',
+    rotateEpoch: false,
+  },
+  {
+    scenario: 'an owner change before the preview',
+    entryOwner: 'bob',
+    finalOwner: 'bob',
+    rotateEpoch: false,
+  },
+  {
+    scenario: 'a new sign-in during the entry check',
+    entryOwner: 'alice',
+    finalOwner: 'alice',
+    rotateEpoch: true,
+  },
 ])(
-  'publishes the cold transcript and final history only for the owner ($entryOwner, $finalOwner)',
-  async ({ entryOwner, finalOwner }) => {
+  'publishes the cold transcript and final history only for the current opening with $scenario',
+  async ({ entryOwner, finalOwner, rotateEpoch }) => {
     const h = harness();
     const eligible = await h.eligibility();
     const eligibility = deferred<Response>();
     const snapshot = deferred<Response>();
+    const snapshotResponse = () =>
+      json(
+        page(
+          [
+            item(1, { type: 'turn_started', turn_sequence: 1 }),
+            item(2, { type: 'message', role: 'user', content: 'Inspect this repository.' }),
+            item(3, { type: 'message', role: 'assistant', content: 'The repository is ready.' }),
+            item(4, { type: 'turn_completed', turn_sequence: 1 }),
+          ],
+          4,
+        ),
+      );
     const entry = deferred<string>();
     const final = deferred<string>();
     h.eligibility.mockClear().mockReturnValue(eligibility.promise);
@@ -145,13 +173,21 @@ it.each([
     try {
       await waitFor(() => expect(h.currentUser).toHaveBeenCalledTimes(4));
       expect(preview).not.toHaveBeenCalled();
+      const newJournal = rotateEpoch
+        ? (() => {
+            clearAgentTransport(sessionStorage);
+            return agentTransportJournal(sessionStorage, 'alice', 'agt_1');
+          })()
+        : undefined;
+      const retained = newJournal?.retain('New sign-in request');
       entry.resolve(entryOwner);
-      if (entryOwner === 'bob') {
+      if (entryOwner === 'bob' || rotateEpoch) {
         expect(await loading).toMatchObject({ error: { name: 'IdentityChangedError' } });
         expect(preview).not.toHaveBeenCalled();
         expect(completed).not.toHaveBeenCalled();
         expect(h.currentUser).toHaveBeenCalledTimes(4);
         expect(h.post).not.toHaveBeenCalled();
+        if (newJournal) expect(newJournal.read()).toEqual(retained);
         return;
       }
       await waitFor(() => expect(preview).toHaveBeenCalledOnce());
@@ -170,7 +206,7 @@ it.each([
       expect(proofCounts).toEqual([4]);
       expect(completed).not.toHaveBeenCalled();
 
-      snapshot.resolve(json(page([], 4)));
+      snapshot.resolve(snapshotResponse());
       await waitFor(() => expect(h.currentUser).toHaveBeenCalledTimes(5));
       expect(completed).not.toHaveBeenCalled();
       final.resolve(finalOwner);
@@ -188,7 +224,7 @@ it.each([
       request.abort();
       entry.resolve('alice');
       final.resolve(finalOwner);
-      snapshot.resolve(json(page([], 4)));
+      snapshot.resolve(snapshotResponse());
       await loading;
       opening.release();
       preparation.release();
