@@ -53,6 +53,7 @@ export function DeletionProgress({
                     : 'Your deletion request was accepted. Select View deletion status to check progress.'}
               </p>
               <Button
+                variant="outline"
                 size="sm"
                 aria-label={`View deletion status for ${deletionTarget(action)} ${index + 1}`}
                 placement={styles.control}

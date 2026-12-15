@@ -77,6 +77,7 @@ export function Sandboxes({
           return (
             <>
               <Button
+                variant="outline"
                 size="sm"
                 aria-label={`Runtime details for ${label}`}
                 aria-disabled={disabled || undefined}

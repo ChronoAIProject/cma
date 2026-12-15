@@ -1,4 +1,5 @@
 import { useId } from 'react';
+import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 
 export interface PreparationDraftValue {
@@ -36,16 +37,24 @@ export function PreparationDraft({
         }
       />
       <p id={reasonId}>{reason}</p>
-      <Button disabled aria-describedby={reasonId}>
-        Send
-      </Button>
+      <div className="preparation-draft__actions">
+        <Button variant="primary" size="sm" disabled aria-describedby={reasonId}>
+          Send
+        </Button>
+      </div>
       {draft.error ? (
-        <div role="alert">
-          <p>{draft.error}</p>
-          {draft.retryStorage ? (
-            <Button onClick={draft.retryStorage}>Retry saving draft</Button>
-          ) : null}
-        </div>
+        <Alert
+          tone="error"
+          actions={
+            draft.retryStorage ? (
+              <Button variant="outline" size="sm" onClick={draft.retryStorage}>
+                Retry saving draft
+              </Button>
+            ) : undefined
+          }
+        >
+          {draft.error}
+        </Alert>
       ) : null}
     </div>
   );

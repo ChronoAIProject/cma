@@ -80,7 +80,9 @@ export function BindingHolds({ client }: { readonly client: OperatorClient }) {
       <header className="binding-holds__header">
         <h2>Deferred runtime bindings</h2>
         <div className="operator-actions">
-          <ActionButton action={refreshAction}>Refresh binding observations</ActionButton>
+          <ActionButton variant="outline" size="sm" action={refreshAction}>
+            Refresh binding observations
+          </ActionButton>
         </div>
       </header>
       <p className="operator-notice">

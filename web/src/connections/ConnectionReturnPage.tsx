@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Button } from '../ui/Button';
 import { clearSameTabReturn, readSameTabReturn } from './sameTabReturn';
 
 export function ConnectionReturnPage() {
@@ -13,9 +14,9 @@ export function ConnectionReturnPage() {
             close when all services are ready. If nothing happens, return to the CMA window to
             continue.
           </p>
-          <button type="button" onClick={() => window.close()}>
+          <Button variant="outline" onClick={() => window.close()}>
             Close this window
-          </button>
+          </Button>
         </>
       ) : (
         <>
