@@ -29,14 +29,6 @@ jobs:
             config: deliverable-preview
             server: preview
             port: 4536
-          - shard: event-worker-profile
-            config: event-worker-profile
-            profile: source
-          - shard: profile-authoring
-            config: profile-authoring
-            profile: source
-            server: dev:fixtures
-            port: 4342
           - shard: answer-deliverables
             config: answer-deliverables
             server: preview

@@ -5,7 +5,7 @@ import type {
   ResolvedProfileRevision,
 } from '../../profiles/marketplace/client';
 import { agentContent, sandboxContent, workspaceContent } from './profile-content';
-import { profileDocument, profileRevision } from './profile-documents';
+import { profileRevision } from './profile-documents';
 
 function summary(value: Wire.MarketplaceSummary): MarketplaceSummary {
   return {
@@ -87,25 +87,6 @@ export function marketplaceClient(sdk: Wire.Cma): MarketplaceClient {
             },
           };
         }
-      }
-    },
-    forkProfile: async (kind, id, input, options) => {
-      switch (kind) {
-        case 'agent':
-          return profileDocument(
-            await sdk.marketplace.agent.fork(id, input, options),
-            agentContent.decode,
-          );
-        case 'workspace':
-          return profileDocument(
-            await sdk.marketplace.workspace.fork(id, input, options),
-            workspaceContent.decode,
-          );
-        case 'sandbox':
-          return profileDocument(
-            await sdk.marketplace.sandbox.fork(id, input, options),
-            sandboxContent.decode,
-          );
       }
     },
   };
