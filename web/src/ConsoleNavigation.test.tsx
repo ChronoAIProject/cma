@@ -178,33 +178,30 @@ it('keeps the conversation mounted through explicit panel choices and resets on 
 });
 
 it.each([
-  ['Screen', 'Close computer', 'Show Agent computer', true],
-  ['Files', 'Close files', 'Show Agent files', false],
-])(
-  'returns keyboard focus to the opener when closing %s',
-  async (tab, closeLabel, openerName, desktop) => {
-    const actor = userEvent.setup();
-    const fixture = consoleDraftFixture({
-      readAgent: async () => ({ ...AGENT_DETAIL, desktop }),
-      files: files(async () => ({ ...environment, files: available })),
-    });
-    await renderAgentRoute(() => render(fixture.show()));
-    const opener = await screen.findByRole('button', { name: openerName });
-    opener.focus();
-    await actor.keyboard('{Enter}');
-    const computer = within(screen.getByRole('complementary', { name: 'Agent computer' }));
-    const selected = computer.getByRole('tab', { name: tab });
-    selected.focus();
-    await actor.keyboard('{Enter}');
-    computer.getByRole('button', { name: closeLabel }).focus();
-    await actor.keyboard('{Enter}');
-    expect(opener).toHaveAccessibleName(openerName);
-    expect(opener).toHaveFocus();
-    await actor.tab();
-    expect(screen.getByRole('button', { name: 'Share' })).toHaveFocus();
-    await actor.tab();
-    expect(screen.getByRole('button', { name: 'More Agent actions' })).toHaveFocus();
-  },
-);
+  ['Screen', 'Show Agent computer', true],
+  ['Files', 'Show Agent files', false],
+])('returns keyboard focus to the opener when closing %s', async (tab, openerName, desktop) => {
+  const actor = userEvent.setup();
+  const fixture = consoleDraftFixture({
+    readAgent: async () => ({ ...AGENT_DETAIL, desktop }),
+    files: files(async () => ({ ...environment, files: available })),
+  });
+  await renderAgentRoute(() => render(fixture.show()));
+  const opener = await screen.findByRole('button', { name: openerName });
+  opener.focus();
+  await actor.keyboard('{Enter}');
+  const computer = within(screen.getByRole('complementary', { name: 'Agent computer' }));
+  const selected = computer.getByRole('tab', { name: tab });
+  selected.focus();
+  await actor.keyboard('{Enter}');
+  computer.getByRole('button', { name: 'Close computer' }).focus();
+  await actor.keyboard('{Enter}');
+  expect(opener).toHaveAccessibleName(openerName);
+  expect(opener).toHaveFocus();
+  await actor.tab();
+  expect(screen.getByRole('button', { name: 'Share' })).toHaveFocus();
+  await actor.tab();
+  expect(screen.getByRole('button', { name: 'More Agent actions' })).toHaveFocus();
+});
 
 import './test/connectedAccounts';

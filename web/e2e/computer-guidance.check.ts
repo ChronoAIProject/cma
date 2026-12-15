@@ -263,7 +263,9 @@ for (const width of [390, 1600]) {
         await expect(computer.getByRole('tab', { name: 'Screen' })).toHaveCount(0);
         await expect(filesTab).toHaveAttribute('aria-selected', 'true');
         await expect(computer.getByRole('tabpanel', { name: 'Files', exact: true })).toBeVisible();
-        await expect(computer.getByRole('button', { name: 'New file', exact: true })).toBeVisible();
+        await expect(computer.getByRole('button', { name: 'New file', exact: true })).toHaveCount(
+          0,
+        );
         expect(fixture.writes).toEqual([]);
         expect(fixture.boundary.writes).toEqual([]);
         expect(fixture.boundary.unexpected).toEqual([]);
