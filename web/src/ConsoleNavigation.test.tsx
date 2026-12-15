@@ -201,7 +201,7 @@ it.each([
     expect(opener).toHaveAccessibleName(openerName);
     expect(opener).toHaveFocus();
     await actor.tab();
-    expect(screen.getByRole('button', { name: 'Share', exact: true })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Share' })).toHaveFocus();
     await actor.tab();
     expect(screen.getByRole('button', { name: 'More Agent actions' })).toHaveFocus();
   },
