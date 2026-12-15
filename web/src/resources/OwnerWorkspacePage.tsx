@@ -190,7 +190,9 @@ export function OwnerWorkspacePage({
           Workspace unavailable
         </h1>
         <p>{state.message}</p>
-        <Button onClick={retry}>Try again</Button>
+        <Button variant="outline" size="sm" onClick={retry}>
+          Try again
+        </Button>
       </section>
     );
   const { workspace, sandbox, pollError } = state;

@@ -12,6 +12,7 @@ import {
   type ShareIdentity,
 } from '@cma/client';
 import type { ResourceViewsClient } from './client';
+import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { Modal } from '../ui/Modal';
@@ -422,10 +423,20 @@ function AgentShareLinksContent({ client, ownerId, agentId, open, paused, onClos
             </AsyncStatus>
           ) : null}
           {loadError ? (
-            <p role="alert">
-              {loadError}{' '}
-              <Button onClick={() => setRevision((value) => value + 1)}>Retry share links</Button>
-            </p>
+            <Alert
+              tone="error"
+              actions={
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setRevision((value) => value + 1)}
+                >
+                  Retry share links
+                </Button>
+              }
+            >
+              {loadError}
+            </Alert>
           ) : null}
           {!loading && !loadError && links.length === 0 ? <p>No active links.</p> : null}
           {links.map((link, index) => (
@@ -450,7 +461,11 @@ function AgentShareLinksContent({ client, ownerId, agentId, open, paused, onClos
                     value={urls.get(link.id)!}
                     onFocus={(event) => event.target.select()}
                   />
-                  <Button size="sm" onClick={() => void copy(link.id, urls.get(link.id)!)}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void copy(link.id, urls.get(link.id)!)}
+                  >
                     {copied === link.id ? 'Copied' : 'Copy link'}
                   </Button>
                 </div>
@@ -463,27 +478,36 @@ function AgentShareLinksContent({ client, ownerId, agentId, open, paused, onClos
                 <div className="agent-share__revoke">
                   <p>Revoke everyone’s access through this link?</p>
                   <Button
+                    variant="ghost"
                     size="sm"
                     disabled={busy !== undefined}
                     onClick={() => setConfirm(undefined)}
                   >
                     Keep link
                   </Button>
-                  <Button size="sm" disabled={busy !== undefined} onClick={() => void revoke(link)}>
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    disabled={busy !== undefined}
+                    onClick={() => void revoke(link)}
+                  >
                     {busy === link.id ? 'Revoking…' : 'Revoke access'}
                   </Button>
                 </div>
               ) : (
-                <Button
-                  size="sm"
-                  disabled={
-                    busy !== undefined ||
-                    revocations.some((row) => row.shareId === link.id && row.operation)
-                  }
-                  onClick={() => setConfirm(link.id)}
-                >
-                  Revoke link
-                </Button>
+                <div className="agent-share__link-actions">
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    disabled={
+                      busy !== undefined ||
+                      revocations.some((row) => row.shareId === link.id && row.operation)
+                    }
+                    onClick={() => setConfirm(link.id)}
+                  >
+                    Revoke link
+                  </Button>
+                </div>
               )}
             </article>
           ))}

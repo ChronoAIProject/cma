@@ -49,19 +49,88 @@ beforeEach(() => {
   subject = 'owner-a';
   focusManager.setFocused(true);
 });
-afterEach(() => focusManager.setFocused(undefined));
+afterEach(() => {
+  focusManager.setFocused(undefined);
+  vi.useRealTimers();
+});
 
-it('keeps disabled enforcement quiet and never gates spending', async () => {
-  const read = vi.fn<Read>().mockResolvedValue({ enabled: false });
+it.each(['disabled', 'missing route'] as const)(
+  'stops polling after %s and resumes when a recheck discovers enabled funding',
+  async (discovery) => {
+    vi.useFakeTimers();
+    const read = vi.fn<Read>().mockResolvedValue({ enabled: false });
+    if (discovery === 'missing route') {
+      read.mockRejectedValueOnce(new ApiError(404, 'Standing route unavailable'));
+    }
+    const source = { read };
+    const hook = renderHook(() => useSandboxStanding(source, true));
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(read).toHaveBeenCalledOnce();
+    expect(hook.result.current).toMatchObject({
+      checking: false,
+      enabled: false,
+      blocked: false,
+      unavailable: false,
+      standing: undefined,
+    });
+
+    await act(() => vi.advanceTimersByTimeAsync(600_000));
+    expect(read).toHaveBeenCalledOnce();
+
+    act(() => focusManager.setFocused(false));
+    await act(async () => focusManager.setFocused(true));
+    expect(read).toHaveBeenCalledTimes(2);
+
+    read.mockResolvedValueOnce(decision('normal'));
+    await act(async () => hook.result.current.recheck());
+    expect(read).toHaveBeenCalledTimes(3);
+
+    read.mockResolvedValueOnce(decision('restricted', '43'));
+    await act(() => vi.advanceTimersByTimeAsync(4999));
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(hook.result.current.standing?.funding_state).toBe('normal');
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(read).toHaveBeenCalledTimes(4);
+    expect(read.mock.calls[3]?.[0]?.minStandingRevision).toBe('42');
+
+    await act(() => vi.advanceTimersByTimeAsync(4999));
+    expect(read).toHaveBeenCalledTimes(4);
+    expect(hook.result.current.standing?.funding_state).toBe('restricted');
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(read).toHaveBeenCalledTimes(5);
+    expect(read.mock.calls[4]?.[0]?.minStandingRevision).toBe('43');
+
+    await act(() => vi.advanceTimersByTimeAsync(600_000));
+    expect(read).toHaveBeenCalledTimes(5);
+    expect(hook.result.current.enabled).toBe(false);
+    expect(hook.result.current.canSpend()).toBe(true);
+  },
+);
+
+it('polls for recovery after a spending refusal and a failed recheck with cached disabled data', async () => {
+  vi.useFakeTimers();
+  const read = vi
+    .fn<Read>()
+    .mockResolvedValueOnce({ enabled: false })
+    .mockRejectedValueOnce(new ApiError(503, 'Dependency unavailable'))
+    .mockImplementationOnce(async () => decision('normal', '44'));
   const source = { read };
   const hook = renderHook(() => useSandboxStanding(source, true));
-  await waitFor(() => expect(hook.result.current.checking).toBe(false));
-  expect(hook.result.current).toMatchObject({
-    enabled: false,
-    blocked: false,
-    unavailable: false,
-    standing: undefined,
-  });
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(read).toHaveBeenCalledOnce();
+
+  await act(async () => hook.result.current.reportRefusal(fundingRefusal()));
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(hook.result.current.canSpend()).toBe(false);
+  expect(hook.result.current.enabled).toBe(false);
+
+  await act(() => vi.advanceTimersByTimeAsync(4999));
+  expect(read).toHaveBeenCalledTimes(2);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(read.mock.calls[2]?.[0]?.minStandingRevision).toBe('43');
+  expect(hook.result.current.standing?.standing_revision).toBe('44');
+  expect(hook.result.current.canSpend()).toBe(true);
 });
 
 it('withholds stale denials on recheck, then unlocks on fresh higher authority', async () => {

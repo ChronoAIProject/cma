@@ -5,6 +5,7 @@ import { Presence } from '../ui/Presence';
 import { useEffect, useRef, useState } from 'react';
 import type { TriggerDocument } from '@cma/client';
 import { usePublisherRead } from '../data/publisherReads';
+import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { IconEditOutline16, IconPlusOutline16, IconRefreshOutline16 } from '../ui/icons';
 import type { TriggerPublisherClient } from './client';
@@ -15,10 +16,12 @@ export function EmbedPanel({
   client,
   document,
   onManageSources,
+  onEdit,
 }: {
   readonly client: TriggerPublisherClient;
   readonly document: TriggerDocument;
   readonly onManageSources: () => void;
+  readonly onEdit?: () => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
@@ -54,20 +57,39 @@ export function EmbedPanel({
         <h2 id="trigger-embed-title" ref={heading} tabIndex={-1}>
           Embed revision {document.revision_count}
         </h2>
-        <Button icon={<IconEditOutline16 />} onClick={onManageSources}>
-          Source URLs
-        </Button>
+        <div className="trigger-section-heading__actions">
+          <Button
+            variant="outline"
+            size="sm"
+            icon={<IconEditOutline16 />}
+            onClick={onManageSources}
+          >
+            Source URLs
+          </Button>
+          {onEdit ? (
+            <Button variant="outline" size="sm" icon={<IconEditOutline16 />} onClick={onEdit}>
+              Edit Trigger
+            </Button>
+          ) : null}
+        </div>
       </div>
       {document.availability !== 'published' ? (
         <p>This Trigger is not available for new launches.</p>
       ) : placements.length === 0 ? (
-        <div>
+        <div className="trigger-empty-sources">
           <p>
             Add the HTTPS URL of the page where this button will appear to generate its embed code.
           </p>
-          <Button icon={<IconPlusOutline16 />} onClick={onManageSources}>
-            Add source URL
-          </Button>
+          <div className="trigger-inline-actions">
+            <Button
+              variant="outline"
+              size="sm"
+              icon={<IconPlusOutline16 />}
+              onClick={onManageSources}
+            >
+              Add source URL
+            </Button>
+          </div>
         </div>
       ) : (
         <>
@@ -99,15 +121,21 @@ export function EmbedPanel({
             ) : null}
             <Presence>
               {failure === undefined ? null : (
-                <div role="alert">
-                  <p>{failure}</p>
-                  <Button
-                    icon={<IconRefreshOutline16 />}
-                    onClick={() => setReload((value) => value + 1)}
-                  >
-                    Try again
-                  </Button>
-                </div>
+                <Alert
+                  tone="error"
+                  actions={
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      icon={<IconRefreshOutline16 />}
+                      onClick={() => setReload((value) => value + 1)}
+                    >
+                      Try again
+                    </Button>
+                  }
+                >
+                  {failure}
+                </Alert>
               )}
             </Presence>
           </>
@@ -136,9 +164,16 @@ export function EmbedPanel({
         </div>
       </dl>
       {statsFailure ? (
-        <Button icon={<IconRefreshOutline16 />} onClick={() => setReload((value) => value + 1)}>
-          Retry statistics
-        </Button>
+        <div className="trigger-inline-actions">
+          <Button
+            variant="outline"
+            size="sm"
+            icon={<IconRefreshOutline16 />}
+            onClick={() => setReload((value) => value + 1)}
+          >
+            Retry statistics
+          </Button>
+        </div>
       ) : null}
     </section>
   );

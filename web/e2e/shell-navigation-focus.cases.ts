@@ -108,8 +108,14 @@ export function registerNavigationFocusCases() {
       await page.goto('/agents/agt_contract');
       await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible();
       const title = page.locator('.agent-toolbar__title');
-      expect((await title.boundingBox())!.x).toBe(88);
       const opener = page.getByRole('button', { name: 'Show navigation', exact: true });
+      const titleBounds = await title.boundingBox();
+      const openerBounds = await opener.boundingBox();
+      if (!titleBounds || !openerBounds) throw new Error('The mobile Agent header must be visible');
+      expect(titleBounds.x).toBe(88);
+      const titleCenter = titleBounds.y + titleBounds.height / 2;
+      const openerCenter = openerBounds.y + openerBounds.height / 2;
+      expect(Math.abs(titleCenter - openerCenter)).toBeLessThanOrEqual(1);
       await opener.press('Enter');
       const drawer = page.getByRole('dialog', { name: 'Navigation', exact: true });
       const row = drawer.locator('.tree-row[data-node-id="agent:agt_contract"]');

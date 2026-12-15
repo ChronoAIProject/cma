@@ -130,6 +130,8 @@ function CopyFacts({ text, rows }: { readonly text: string; readonly rows: numbe
   return (
     <div className="sandbox-runtime-facts__copy">
       <Button
+        variant="outline"
+        size="sm"
         icon={<IconCopyOutline16 />}
         onClick={() => {
           const id = ++attempt.current;

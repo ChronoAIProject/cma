@@ -49,7 +49,12 @@ export function ChannelUsage({
         </p>
       )}
       {manager && value?.has_history ? (
-        <Button size="sm" disabled={current.refreshing} onClick={() => setHistoryFor({ read })}>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={current.refreshing}
+          onClick={() => setHistoryFor({ read })}
+        >
           Channel history
         </Button>
       ) : null}

@@ -55,6 +55,9 @@ jobs:
       -
         uses: "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09"
       -
+        name: "Validate Web qualification wiring"
+        run: "ruby .github/scripts/web-ci-workflow-contract.rb check"
+      -
         name: "Validate track result"
         env:
           NEEDS: "${{ toJSON(needs) }}"
