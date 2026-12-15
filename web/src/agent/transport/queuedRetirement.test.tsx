@@ -26,6 +26,18 @@ const managedKey = () =>
   Array.from({ length: sessionStorage.length }, (_, index) => sessionStorage.key(index)).find(
     (key) => key?.endsWith(':managed'),
   )!;
+function productionManagedCommands(key: string): ReadonlySet<string> {
+  // Web 0b29ac19f3 validates the entire command ID array before allowing recovery.
+  const source = sessionStorage.getItem(key);
+  if (source === null) return new Set();
+  const value: unknown = JSON.parse(source);
+  if (
+    !Array.isArray(value) ||
+    value.some((entry) => typeof entry !== 'string' || !entry || entry.length > 256)
+  )
+    throw new Error('Your queued message status could not be recovered.');
+  return new Set(value as string[]);
+}
 const fetchCount = (h: ReturnType<typeof reconciliationHarness>, lists: number, points: number) => {
   expect(h.list).toHaveBeenCalledTimes(lists);
   expect(h.command).toHaveBeenCalledTimes(points);
@@ -39,6 +51,24 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+it('preserves delivery across a round trip through the production ID format', () => {
+  const { journal } = reconciliationHarness();
+  const queue = journal.queuedInputs;
+  queue.remember(['cmd_1']);
+  const key = managedKey();
+  sessionStorage.setItem(key, JSON.stringify(['cmd_1']));
+
+  queue.remember([{ ...receipt(1), delivered: true }]);
+  const rollbackIds = productionManagedCommands(key);
+  expect([...rollbackIds]).toEqual(['cmd_1']);
+  sessionStorage.setItem(key, JSON.stringify([...rollbackIds, 'cmd_2']));
+
+  expect([...journal.queuedInputs.observations().values()]).toEqual([
+    { ...receipt(1), delivered: true },
+    { commandId: 'cmd_2' },
+  ]);
 });
 
 it('keeps legacy IDs, Send and interruption proof scoped through access toggles and reload', async () => {

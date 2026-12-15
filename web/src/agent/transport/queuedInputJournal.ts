@@ -152,25 +152,35 @@ export class QueuedInputJournal {
 
   private readManaged() {
     this.current();
-    const source = this.storage.getItem(`${this.key}:managed`);
-    const value: unknown = source === null ? [] : JSON.parse(source);
-    if (!Array.isArray(value))
+    const managed = this.storage.getItem(`${this.key}:managed`);
+    const evidence = this.storage.getItem(`${this.key}:evidence:v1`);
+    const ids: unknown = managed === null ? [] : JSON.parse(managed);
+    const storedEvidence: unknown = evidence === null ? [] : JSON.parse(evidence);
+    if (
+      !Array.isArray(ids) ||
+      !ids.every((id): id is string => typeof id === 'string' && !!id && id.length <= 256) ||
+      !Array.isArray(storedEvidence)
+    )
       throw new Error('Your queued message status could not be recovered.');
-    const records = new Map<string, ManagedQueuedCommand>();
-    for (const item of value) {
+    const records = new Map<string, ManagedQueuedCommand>(
+      ids.map((commandId) => [commandId, { commandId }]),
+    );
+    const seen = new Set<string>();
+    for (const item of storedEvidence) {
       const record = parseManaged(item);
-      if (records.has(record.commandId) && typeof item !== 'string')
+      if (seen.has(record.commandId))
         throw new Error('Your queued message status contains duplicate commands.');
-      if (!records.has(record.commandId)) records.set(record.commandId, record);
+      seen.add(record.commandId);
+      if (records.has(record.commandId)) records.set(record.commandId, record);
     }
-    return { source, records };
+    return { managed, evidence, records };
   }
 
   remember(
     observations: readonly (string | ManagedQueuedCommand)[],
     retirements: readonly ManagedQueuedCommand[] = [],
   ): ReadonlySet<string> {
-    const { source, records } = this.readManaged();
+    const { managed, evidence, records } = this.readManaged();
     for (const value of observations) {
       const next = parseManaged(value);
       const current = records.get(next.commandId);
@@ -201,8 +211,17 @@ export class QueuedInputJournal {
         retired.add(expected.commandId);
       }
     }
-    const serialized = JSON.stringify([...records.values()]);
-    if (serialized !== (source ?? '[]')) this.storage.setItem(`${this.key}:managed`, serialized);
+    // The existing index is the source of membership for both readers, even
+    // when saving or pruning evidence fails.
+    const ids = JSON.stringify([...records.keys()]);
+    const proof = JSON.stringify(
+      [...records.values()].filter(
+        ({ responseId, delivered, outcome }) =>
+          responseId !== undefined || delivered || outcome !== undefined,
+      ),
+    );
+    if (ids !== (managed ?? '[]')) this.storage.setItem(`${this.key}:managed`, ids);
+    if (proof !== (evidence ?? '[]')) this.storage.setItem(`${this.key}:evidence:v1`, proof);
     return retired;
   }
 
