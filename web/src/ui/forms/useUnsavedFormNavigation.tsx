@@ -62,7 +62,7 @@ export function useUnsavedFormNavigation(
         onClose={() => confirmation?.stay()}
         footer={
           <>
-            <Button type="button" onClick={() => confirmation?.stay()}>
+            <Button variant="outline" type="button" onClick={() => confirmation?.stay()}>
               Stay
             </Button>
             <Button type="button" variant="primary" onClick={() => confirmation?.leave()}>

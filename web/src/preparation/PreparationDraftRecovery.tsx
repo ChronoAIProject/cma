@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { AgentDraft } from '../agent/draft';
 import type { AgentDetail } from '../api/types';
 import type { CmaWebClient } from '../api/client';
+import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { retainPreparationDraftOwner } from './preparationDraftIdentity';
 import {
@@ -99,17 +100,23 @@ export function PreparationDraftRecovery({
   return (
     <section className="preparation-draft" aria-label="Saved preparation drafts">
       {state.error ? (
-        <>
-          <p role="alert">{state.error}</p>
-          <Button
-            onClick={() => {
-              if (current.current === authority && authorized)
-                setState({ identity, ...restore(viewerId, detail.id) });
-            }}
-          >
-            Retry reading saved drafts
-          </Button>
-        </>
+        <Alert
+          tone="error"
+          actions={
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                if (current.current === authority && authorized)
+                  setState({ identity, ...restore(viewerId, detail.id) });
+              }}
+            >
+              Retry reading saved drafts
+            </Button>
+          }
+        >
+          {state.error}
+        </Alert>
       ) : null}
       {state.records.some((record) => !matchesLineage(record, detail)) ? (
         <AsyncStatus as="p" live="polite">
@@ -119,7 +126,7 @@ export function PreparationDraftRecovery({
       {state.records
         .filter((record) => matchesLineage(record, detail))
         .map((record) => (
-          <div key={record.revision}>
+          <div key={record.revision} className="preparation-draft__card">
             <label>
               Saved follow-up draft
               <textarea readOnly value={record.text} />
@@ -129,6 +136,8 @@ export function PreparationDraftRecovery({
               message.
             </p>
             <Button
+              variant="outline"
+              size="sm"
               onClick={() => transfer(record)}
               disabled={
                 !draft?.importText ||
