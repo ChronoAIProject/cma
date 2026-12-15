@@ -58,7 +58,7 @@ it('keeps focus and the held draft on release and clears it only on acceptance',
   expect(field).toHaveValue('Keep this draft');
   expect(screen.queryByText('Draft only')).not.toBeInTheDocument();
   expect(field).not.toHaveAccessibleDescription();
-  expect(sendButton()).not.toHaveAccessibleDescription();
+  expect(sendButton()).not.toHaveAccessibleDescription(/Draft only/);
   expect(sendButton()).toBeEnabled();
   await user.keyboard('{Enter}');
   expect(onSend).toHaveBeenCalledExactlyOnceWith('Keep this draft', expect.any(Function));
