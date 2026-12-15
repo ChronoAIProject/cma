@@ -8,6 +8,20 @@ use layer2_core::sandbox::agent_access_catalog::{
 use super::*;
 
 const OWNER_CATALOG_PATH: &str = "/api/v1/catalog";
+const STORED_AUTH_METHODS: &[&str] = &[
+    "bearer",
+    "bot_bearer",
+    "header",
+    "query",
+    "basic",
+    "body",
+    "token_exchange",
+    "path",
+    "aws_sigv4",
+    "ifttt_webhook",
+    "ifttt_mcp",
+    "none",
+];
 
 #[derive(Deserialize)]
 struct OwnerCatalog {
@@ -157,7 +171,9 @@ fn join_catalog(
             return Err(malformed());
         }
         let auth_method = match (identity.auth_method.as_str(), row.auth_method.as_str()) {
-            (stored, resolved) if stored == resolved => ApprovalAuthMethod::Stored(stored),
+            (stored, resolved) if stored == resolved && STORED_AUTH_METHODS.contains(&stored) => {
+                ApprovalAuthMethod::Stored(stored)
+            }
             (stored @ "none", resolved @ ("bearer" | "header" | "query" | "path")) => {
                 ApprovalAuthMethod::ProviderFallback((stored, resolved))
             }
@@ -185,7 +201,7 @@ fn join_catalog(
     if omitted_rows > 0 {
         tracing::warn!(
             omitted_rows,
-            "Omitted requestable service catalog rows with unexplained authentication method differences"
+            "Omitted requestable service catalog rows with unsupported authentication method combinations"
         );
     }
     RequestableCatalog::new(entries).map_err(|_| malformed())

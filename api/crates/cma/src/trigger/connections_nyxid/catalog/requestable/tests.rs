@@ -231,11 +231,78 @@ fn unexplained_method_conflicts_omit_only_their_rows_and_log_one_count() {
     assert_eq!(
         event["fields"],
         json!({
-            "message": "Omitted requestable service catalog rows with unexplained authentication method differences",
+            "message": "Omitted requestable service catalog rows with unsupported authentication method combinations",
             "omitted_rows": 3
         })
     );
     assert!(events.next().is_none());
+}
+
+#[test]
+fn equal_unknown_or_empty_methods_omit_only_their_rows() {
+    let mut entries = catalog_rows();
+    let mut metadata = service_rows("fixture-formalization");
+    for (index, method) in [(0, "unrecognized"), (2, "")] {
+        entries["entries"][index]["auth_method"] = json!(method);
+        metadata["services"][index]["auth_method"] = json!(method);
+        metadata["services"][index]["visibility"] = json!("public");
+    }
+
+    let catalog = join(entries, metadata).unwrap();
+    let notes = catalog
+        .bind_missing(&[ServiceId::new("notes")], &[])
+        .unwrap();
+    assert_eq!(catalog.verify_bindings(&notes), Ok(()));
+    let admitted: Vec<_> = ["lean4human", "private"]
+        .into_iter()
+        .filter(|slug| catalog.find_slug(slug).is_some())
+        .collect();
+    assert!(
+        admitted.is_empty(),
+        "admitted invalid methods: {admitted:?}"
+    );
+    for slug in ["lean4human", "private"] {
+        assert_eq!(
+            catalog.bind_missing(&[ServiceId::new(slug)], &[]),
+            Err(AgentAccessError::CatalogUnlisted)
+        );
+    }
+}
+
+#[test]
+fn equal_canonical_methods_preserve_the_legacy_fingerprint() {
+    for method in [
+        "bearer",
+        "bot_bearer",
+        "header",
+        "query",
+        "basic",
+        "body",
+        "token_exchange",
+        "path",
+        "aws_sigv4",
+        "ifttt_webhook",
+        "ifttt_mcp",
+        "none",
+    ] {
+        let mut entries = catalog_rows();
+        let mut metadata = service_rows("fixture-formalization");
+        entries["entries"][1]["auth_method"] = json!(method);
+        metadata["services"][1]["auth_method"] = json!(method);
+        let catalog = join(entries, metadata).unwrap();
+        let expected = layer2_core::profiles::content_digest(&(
+            "https://notes.example.test/",
+            "http",
+            method,
+            "jwt",
+            Some("fixture-audience"),
+            false,
+            false,
+        ))
+        .unwrap();
+        let notes = catalog.find_slug("notes").expect(method);
+        assert_eq!(notes.approval_fingerprint, expected, "{method}");
+    }
 }
 
 #[test]
