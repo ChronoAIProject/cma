@@ -33,7 +33,7 @@ it('keeps receipt admission, durable acceptance and last real progress as separa
     accepted: true,
     acceptedAt: operation.accepted_at,
     progressAt: '2026-11-23T09:03:00Z',
-    title: 'New agent',
+    title: 'Untitled task',
     notStarted: false,
   });
   expect(derivePreparationView({ receipt, operation: { ...operation } })).toEqual(result);

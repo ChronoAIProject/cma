@@ -1,5 +1,6 @@
 import type { AgentLifecycleCreateReceipt, AgentLifecycleOperationView } from '../api/client';
 import type { AgentVisualAction } from '../brand/agentVisual';
+import { UNTITLED_TASK } from '../vocabulary/taskTitle';
 import { preparationServerTiming } from './preparationObservation';
 
 export interface PreparationFacts {
@@ -77,7 +78,7 @@ export function derivePreparationView(facts: PreparationFacts) {
     stage,
     receipt: facts.receipt,
     operation,
-    title: facts.canonicalTitle?.trim() || 'New agent',
+    title: facts.canonicalTitle?.trim() || UNTITLED_TASK,
     label: labels[stage],
     visual: { action, label: labels[stage] },
     headline:

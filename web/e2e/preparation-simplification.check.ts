@@ -18,7 +18,7 @@ for (const theme of ['dark', 'light']) {
       await page.getByRole('button', { name: 'Start task', exact: true }).click();
       const preparation = page.getByRole('region', { name: 'Task preparation', exact: true });
       await expect(
-        preparation.getByRole('heading', { name: 'New agent', exact: true }),
+        preparation.getByRole('heading', { name: 'Untitled task', exact: true }),
       ).toBeVisible();
       await expect(preparation.locator(`time[datetime="${acceptedAt}"]`)).toBeVisible();
       await expect(preparation.locator(`time[datetime="${progressAt}"]`)).toBeVisible();
