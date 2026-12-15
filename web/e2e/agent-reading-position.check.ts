@@ -11,6 +11,59 @@ const distanceFromEnd = (scroller: Locator) =>
   scroller.evaluate((element) => element.scrollHeight - element.scrollTop - element.clientHeight);
 const scrollTop = (scroller: Locator) => scroller.evaluate((element) => element.scrollTop);
 
+test('LOCAL a transcript commit during a pointer click preserves the tool disclosure target', async ({
+  page,
+  baseURL,
+}) => {
+  if (!baseURL) throw new Error('The transcript check requires a local preview');
+  const fixture = new LocalAgentV2();
+  fixture.append({ type: 'turn_started', turn_sequence: 1 });
+  fixture.append({ type: 'message', role: 'user', content: 'Inspect the project.' });
+  fixture.append({
+    type: 'tool_started',
+    call_id: 'read',
+    title: 'Read package',
+    kind: 'read',
+    status: 'running',
+  });
+  fixture.append({ type: 'tool_updated', call_id: 'read', status: 'completed', title: null });
+  fixture.append({ type: 'message', role: 'assistant', content: `${paragraph}\n\n`.repeat(70) });
+
+  try {
+    await fixture.route(page, baseURL);
+    await page.goto('/agents/agt_contract');
+    await expect.poll(() => fixture.streams.size).toBe(1);
+    const scroller = page.locator('.agent-surface__conversation');
+    await expect.poll(() => distanceFromEnd(scroller)).toBeLessThanOrEqual(2);
+    const group = page.getByRole('button', { name: /^Read 1 file\b/ });
+    await expect(group).toHaveAttribute('aria-expanded', 'false');
+
+    // Suppress scroll delivery so the layout commit observes the new offset first.
+    await group.evaluate((button) => {
+      const scroller = button.closest('.agent-surface__conversation');
+      scroller?.addEventListener('scroll', (event) => event.stopImmediatePropagation(), {
+        capture: true,
+      });
+      button.scrollIntoView({ block: 'center' });
+    });
+    expect(await distanceFromEnd(scroller)).toBeGreaterThan(48);
+    const bounds = await group.boundingBox();
+    if (!bounds) throw new Error('Missing tool disclosure bounds');
+    await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+    await page.mouse.down();
+    fixture.append({ type: 'message', role: 'assistant', content: 'Transcript update' });
+    await expect(page.getByText('Transcript update', { exact: true })).toBeAttached();
+    await page.mouse.up();
+
+    await expect(group).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByRole('article', { name: 'Tool call: Read package' })).toBeInViewport();
+    expect(fixture.errors).toEqual([]);
+    expect(fixture.boundary.errors).toEqual([]);
+  } finally {
+    await fixture.close(page);
+  }
+});
+
 for (const width of [390, 1600]) {
   for (const colorScheme of ['light', 'dark'] as const) {
     test(`LOCAL conversation reload preserves reading position at ${width}px in ${colorScheme}`, async ({

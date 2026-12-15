@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef } from 'react';
 import type { AgentViewPosition } from './viewPosition';
 
 const durableMessages = '[data-message-key^="message:event:"]';
+const bottomThreshold = 48;
 
 function readingAnchor(scroller: HTMLElement) {
   const viewport = scroller.getBoundingClientRect();
@@ -25,16 +26,19 @@ export function useConversationScroll(
     if (!(scroller instanceof HTMLElement)) return;
     let pinned = position?.pinned ?? true;
     let restore = !pinned && position !== undefined;
-    let previousTop = position?.top ?? 0;
+    let previousTop = scroller.scrollTop;
+
+    const isNearEnd = (top: number) =>
+      scroller.scrollHeight - top - scroller.clientHeight <= bottomThreshold;
 
     const track = () => {
-      // Partial history can be shorter than the viewport while the anchor is pending.
-      if (restore || scroller.clientHeight === 0) return;
+      if (scroller.clientHeight === 0) return;
       const top = scroller.scrollTop;
-      const atEnd = scroller.scrollHeight - top - scroller.clientHeight <= 48;
-      if (atEnd) pinned = true;
-      else if (top < previousTop) pinned = false;
       const moved = top !== previousTop;
+      if (restore && !moved) return;
+      restore = false;
+      if (isNearEnd(top)) pinned = true;
+      else if (top < previousTop) pinned = false;
       previousTop = top;
       if (position === undefined || (!moved && position.pinned === pinned)) return;
       position.top = top;
@@ -45,11 +49,17 @@ export function useConversationScroll(
 
     const follow = () => {
       if (!pinned) return;
+      const top = scroller.scrollTop;
+      if (top < previousTop && !isNearEnd(top)) {
+        track();
+        return;
+      }
       scroller.scrollTop = scroller.scrollHeight;
       previousTop = scroller.scrollTop;
     };
 
     syncLayout.current = (loading) => {
+      if (restore) track();
       if (restore && position !== undefined && !loading) {
         const anchor = position.anchor;
         const row =
