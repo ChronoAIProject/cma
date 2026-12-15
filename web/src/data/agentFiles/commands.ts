@@ -1,7 +1,6 @@
-import { createRequestCancellation } from '@cma/client';
-import { useCallback, useLayoutEffect, useRef } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { fileBase64, type AgentFileContent, type AgentFilesClient } from '../../api/agentFiles';
-import { useCommand } from '../command';
+import { useCommand, useConcurrentCommands } from '../command';
 
 export interface FileCommand {
   readonly action: (signal: AbortSignal) => Promise<void>;
@@ -19,20 +18,27 @@ export function useAgentFileCommand() {
   });
 }
 
-export function useFileSaveLifetime(retained: boolean) {
-  const lifetime = useRef<AbortController>(undefined);
-  useLayoutEffect(() => {
-    if (!retained) return;
-    const request = createRequestCancellation();
-    lifetime.current = request;
-    return () => {
-      lifetime.current = undefined;
-      request.abort();
-    };
-  }, [retained]);
-  const cancel = useCallback(() => lifetime.current?.abort(), []);
-  const signal = useCallback(() => lifetime.current?.signal, []);
-  return { cancel, signal };
+export function useAgentFileSaveCommand() {
+  const start = useConcurrentCommands(undefined, { finishAdmittedOnReadRefresh: true });
+  const active = useRef<{ cancel: () => void }>(undefined);
+  const [isPending, setPending] = useState(false);
+  const cancel = useCallback(() => active.current?.cancel(), []);
+  const run = async (action: FileCommand['action']) => {
+    const attempt = start(action);
+    active.current = attempt;
+    setPending(true);
+    try {
+      await attempt.result;
+    } catch (cause) {
+      if (!attempt.signal.aborted) throw cause;
+    } finally {
+      if (active.current === attempt) {
+        active.current = undefined;
+        setPending(false);
+      }
+    }
+  };
+  return { isPending, cancel, run };
 }
 
 export async function saveAgentFileText(

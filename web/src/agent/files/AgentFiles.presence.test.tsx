@@ -5,10 +5,13 @@ import { CmaClientProvider } from '../../api/context';
 import { unavailableClient } from '../../api/client';
 import { fileBase64, type AgentFilesClient } from '../../api/agentFiles';
 import { AgentSidePanel } from '../AgentSidePanel';
+import { available, environment } from '../AgentSidePanel.availability.fixture';
 import { deferred } from '../../data/testing/deferred.test-support';
+import { requestNavigation } from '../../routing/navigationGuard';
 
-function fixture() {
+function fixture(fileEnvironment?: AgentFilesClient['environment']) {
   const files: AgentFilesClient = {
+    environment: fileEnvironment,
     list: vi.fn(async () => [
       { path: 'draft.txt', name: 'draft.txt', kind: 'file' as const, size_bytes: 5, hidden: false },
     ]),
@@ -78,6 +81,68 @@ it('finishes an admitted save when the computer closes for a deliverable preview
   expect(screen.getByRole('textbox', { name: 'Contents of draft.txt' })).toBe(editor);
   expect(editor).toHaveValue('saved edit');
   expect(write).toHaveBeenCalledTimes(1);
+});
+
+it('keeps a pending save alive while the reopened computer checks file access', async () => {
+  const allowed = { ...environment, agent_id: 'agent-one', files: available };
+  const recheck = deferred<typeof allowed>();
+  let reopening = false;
+  const check = vi.fn(async () => (reopening ? recheck.promise : allowed));
+  const { files, view, rerender } = fixture(check);
+  const receipt = deferred<void>();
+  const write = vi.mocked(files.write).mockImplementation(async (_agent, { path }, options) => {
+    await receipt.promise;
+    options?.signal?.throwIfAborted();
+    return { path, size_bytes: 10, sha256: 'b'.repeat(64) };
+  });
+  await userEvent.click(await screen.findByRole('button', { name: 'draft.txt' }));
+  fireEvent.change(await screen.findByRole('textbox', { name: 'Contents of draft.txt' }), {
+    target: { value: 'saved edit' },
+  });
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+  const signal = write.mock.calls[0]?.[2]?.signal;
+  rerender(view(false));
+  reopening = true;
+  check.mockClear();
+  rerender(view());
+  await vi.waitFor(() => expect(check).toHaveBeenCalled());
+  expect(screen.queryByRole('textbox', { name: 'Contents of draft.txt' })).toBeNull();
+  expect(signal?.aborted).toBe(false);
+  await act(async () => receipt.resolve());
+  await act(async () => recheck.resolve(allowed));
+  expect(await screen.findByText('File saved.')).toBeVisible();
+  expect(screen.getByRole('textbox', { name: 'Contents of draft.txt' })).toHaveValue('saved edit');
+  expect(write).toHaveBeenCalledOnce();
+});
+
+it('guards reload and navigation while a closed Files save is pending or fails', async () => {
+  const { files, view, rerender } = fixture();
+  const receipt = deferred<Awaited<ReturnType<AgentFilesClient['write']>>>();
+  vi.mocked(files.write).mockReturnValue(receipt.promise);
+  await userEvent.click(await screen.findByRole('button', { name: 'draft.txt' }));
+  fireEvent.change(await screen.findByRole('textbox', { name: 'Contents of draft.txt' }), {
+    target: { value: 'unsaved edit' },
+  });
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+  rerender(view(false));
+  const reloadBlocked = () => !fireEvent(window, new Event('beforeunload', { cancelable: true }));
+  const proceed = vi.fn();
+  const leave = () =>
+    act(() => requestNavigation({ url: '/agents/agent-two', state: null }, proceed));
+  expect(reloadBlocked()).toBe(true);
+  leave();
+  await userEvent.click(await screen.findByRole('button', { name: 'Stay' }));
+  expect(proceed).not.toHaveBeenCalled();
+
+  await act(async () => receipt.reject(new Error('Write failed')));
+  expect(reloadBlocked()).toBe(true);
+  leave();
+  await userEvent.click(await screen.findByRole('button', { name: 'Stay' }));
+  expect(proceed).not.toHaveBeenCalled();
+  rerender(view());
+  expect(await screen.findByRole('textbox', { name: 'Contents of draft.txt' })).toHaveValue(
+    'unsaved edit',
+  );
 });
 
 it('cancels a hidden save when the Agent changes', async () => {

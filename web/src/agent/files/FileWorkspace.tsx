@@ -2,7 +2,7 @@ import { createRequestCancellation } from '@cma/client';
 import {
   saveAgentFileText,
   useAgentFileCommand,
-  useFileSaveLifetime,
+  useAgentFileSaveCommand,
 } from '../../data/agentFiles/commands';
 import { AsyncStatus } from '../../ui/AsyncStatus';
 import { restoreOpenerFocus } from '../../ui/focus';
@@ -14,7 +14,7 @@ import { FileRoots } from './FilePaths';
 import { absoluteFilePath } from './filePath';
 import { homeFilePath } from '../fileChanges';
 import { ChangedFiles } from './ChangedFiles';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   PREVIEW_BYTES,
   type AgentFileContent,
@@ -33,10 +33,12 @@ import {
 import { FileRail } from './FileRail';
 import { canPreviewFile, FilePreview, imageType, textContent } from './FilePreview';
 import { useFileCreation } from './useFileCreation';
+import { useFileDeletePermission } from './useFileDeletePermission';
 import { useFileDownload } from './useFileDownload';
 import { useInitialFileListing } from './useInitialFileListing';
 import { useFileRename } from './useFileRename';
 import { useFileUpload } from './useFileUpload';
+import { useUnsavedFormNavigation } from '../../ui/forms/useUnsavedFormNavigation';
 import './AgentFiles.css';
 
 export function FileWorkspace({
@@ -83,8 +85,9 @@ export function FileWorkspace({
   const [imageView, setImageView] = useState<'inline' | 'expanded' | 'returned'>('inline');
   const [draft, setDraft] = useState<string>();
   const command = useAgentFileCommand();
-  const busy = command.isPending;
-  const downloading = busy && command.input?.download === true;
+  const saveCommand = useAgentFileSaveCommand();
+  const busy = command.isPending || saveCommand.isPending;
+  const downloading = command.isPending && command.input?.download === true;
   const { recovery, dismissRecovery, upload } = useFileUpload(client, agentId, viewerId);
   const [notice, setNotice] = useState<string>();
   const { create, name, inputRef, setName, openCreation, clearCreation } = useFileCreation();
@@ -96,7 +99,7 @@ export function FileWorkspace({
       )
   >();
   const lifetime = useRef<AbortController | undefined>(undefined);
-  const { cancel: cancelSave, signal: saveSignal } = useFileSaveLifetime(active || concealed);
+  const cancelSave = saveCommand.cancel;
   const previewRevision = useRef(0);
   const cancelInitialListing = useCallback(() => reads.cancel('standalone-directory'), [reads]);
   const cancelPreview = useCallback(() => {
@@ -150,15 +153,10 @@ export function FileWorkspace({
   });
   const canWrite = active && !blocked;
   const writeAllowed = useRef(canWrite);
-  useLayoutEffect(() => {
-    writeAllowed.current = canWrite;
-    if (!canWrite && confirm?.kind === 'delete')
-      queueMicrotask(() => {
-        setConfirm((current) => (current?.kind === 'delete' ? undefined : current));
-      });
-  }, [canWrite, confirm?.kind]);
+  useFileDeletePermission(canWrite, writeAllowed, confirm?.kind, setConfirm);
   const visibleConfirm = confirm?.kind === 'delete' && !canWrite ? undefined : confirm;
   const dirty = draft !== undefined && content !== undefined && draft !== textContent(content);
+  const { navigationPrompt } = useUnsavedFormNavigation(dirty || saveCommand.isPending);
   const imageMime = selected && imageType(selected.name);
   const imageSource =
     largeImage ??
@@ -239,44 +237,40 @@ export function FileWorkspace({
     guardDraft(() => void openFile(file, opener));
   const run = async (
     action: (signal: AbortSignal) => Promise<void>,
-    download = false,
-    signal = lifetime.current?.signal,
+    kind: 'save' | 'download' | 'interactive' = 'interactive',
   ) => {
+    const signal = lifetime.current?.signal;
     if (!active || mutation.current || !signal || signal.aborted || denied) return;
     mutation.current = true;
     setError(undefined);
     try {
-      await command.run({ action, lifetime: signal, download });
+      if (kind === 'save') await saveCommand.run(action);
+      else await command.run({ action, lifetime: signal, download: kind === 'download' });
     } catch (cause) {
-      if (!signal.aborted) failure(cause, download);
+      if (kind === 'save' || !signal.aborted) failure(cause, kind === 'download');
     } finally {
       mutation.current = false;
     }
   };
   const save = () => {
-    const request = saveSignal();
-    if (blocked || !selected || !content || draft === undefined || !dirty || !request) return;
-    void run(
-      async (signal) => {
-        const saved = await saveAgentFileText(
-          client,
-          agentId,
-          { path: selected.path, original: content, text: draft },
-          signal,
-        );
-        signal.throwIfAborted();
-        setContent(saved);
-        setNotice('File saved.');
-        const listing = lifetime.current?.signal;
-        if (listing) await load(selected.path.split('/').slice(0, -1).join('/'), listing);
-      },
-      false,
-      request,
-    );
+    if (blocked || !selected || !content || draft === undefined || !dirty) return;
+    void run(async (signal) => {
+      const saved = await saveAgentFileText(
+        client,
+        agentId,
+        { path: selected.path, original: content, text: draft },
+        signal,
+      );
+      signal.throwIfAborted();
+      setContent(saved);
+      setNotice('File saved.');
+      const listing = lifetime.current?.signal;
+      if (listing) await load(selected.path.split('/').slice(0, -1).join('/'), listing);
+    }, 'save');
   };
   const download = useFileDownload({
     read: reads.download,
-    run,
+    run: (action) => run(action, 'download'),
     markRuntimeReady,
     setNotice,
     setError,
@@ -359,7 +353,13 @@ export function FileWorkspace({
   };
   if (!active && (!concealed || draft === undefined))
     return (
-      <AsyncStatus kind="loading" message="Checking file access. Your unsaved changes are kept." />
+      <>
+        {navigationPrompt}
+        <AsyncStatus
+          kind="loading"
+          message="Checking file access. Your unsaved changes are kept."
+        />
+      </>
     );
   return (
     <FileExplorerFrame
@@ -373,6 +373,7 @@ export function FileWorkspace({
           : undefined
       }
     >
+      {navigationPrompt}
       <FileRoots directory={knownDirectory} />
       <ChangedFiles
         changes={changes}
