@@ -65,6 +65,10 @@ impl AgentOutputObservation<'_> {
     pub fn metadata(&self) -> &AgentOutputMetadata {
         self.reader.metadata()
     }
+    pub fn includes_tool_output(&self) -> bool {
+        self.personal
+    }
+
     pub async fn open_message(&mut self) -> Result<String, AgentReadError> {
         let index = self
             .metadata()
@@ -139,6 +143,38 @@ impl AgentOutputObservation<'_> {
         &mut self,
         sequences: &[u64],
     ) -> Result<Vec<AgentVisibleLogEntry>, AgentReadError> {
+        Ok(self
+            .original_points(sequences)
+            .await?
+            .into_iter()
+            .map(|row| AgentVisibleLogEntry::from_entry(row, self.personal))
+            .collect())
+    }
+
+    pub async fn tool_points(
+        &mut self,
+        tool: &AgentToolOutputState,
+    ) -> Result<Vec<AgentVisibleLogEntry>, AgentReadError> {
+        let mut sequences = vec![tool.start_sequence];
+        sequences.extend(
+            [tool.output_sequence, tool.terminal_sequence]
+                .into_iter()
+                .flatten(),
+        );
+        sequences.sort_unstable();
+        sequences.dedup();
+        let rows = self.original_points(&sequences).await?;
+        validation::tool_points(tool, &rows)?;
+        Ok(rows
+            .into_iter()
+            .map(|row| AgentVisibleLogEntry::from_entry(row, self.personal))
+            .collect())
+    }
+
+    async fn original_points(
+        &mut self,
+        sequences: &[u64],
+    ) -> Result<Vec<AgentLogEntry>, AgentReadError> {
         if sequences.is_empty()
             || sequences.len() > OUTPUT_PAGE_POINTS
             || sequences.windows(2).any(|pair| pair[0] >= pair[1])
@@ -164,10 +200,7 @@ impl AgentOutputObservation<'_> {
         for row in &rows {
             validation::point(self.metadata(), row)?;
         }
-        Ok(rows
-            .into_iter()
-            .map(|row| AgentVisibleLogEntry::from_entry(row, self.personal))
-            .collect())
+        Ok(rows)
     }
     pub async fn source_page(
         &mut self,

@@ -17,15 +17,18 @@ pub(in crate::responses) fn corrupt() -> AgentReadError {
 }
 
 /// Exact durable event cardinality, independent of payload bytes or lifetime.
-pub(in crate::responses) fn event_count(t: &AgentOutputTotals) -> Result<u64, AgentReadError> {
+pub(in crate::responses) fn event_count(
+    t: &AgentOutputTotals,
+    includes_tools: bool,
+) -> Result<u64, AgentReadError> {
     t.messages
         .checked_mul(5)
         .and_then(|n| n.checked_add(t.nonempty_messages))
         .and_then(|n| n.checked_add(t.text.deltas))
         .and_then(|n| n.checked_add(2 * u64::from(t.text.is_open())))
         .and_then(|n| n.checked_sub(t.text.finished))
-        .and_then(|n| n.checked_add(t.tool_starts.checked_mul(2)?))
-        .and_then(|n| n.checked_add(t.tool_finishes.checked_mul(2)?))
+        .and_then(|n| n.checked_add(t.tool_starts.checked_mul(2 * u64::from(includes_tools))?))
+        .and_then(|n| n.checked_add(t.tool_finishes.checked_mul(2 * u64::from(includes_tools))?))
         .filter(|n| *n <= 9_007_199_254_740_991)
         .ok_or_else(corrupt)
 }
@@ -46,14 +49,14 @@ pub(in crate::responses) async fn output_page(
     let index = source.metadata().index.as_ref().ok_or_else(corrupt)?;
     let total = index.changes;
     let incremental = index.totals.text.deltas > 0;
+    let includes_tools = source.includes_tool_output();
     // One item group shares one bounded original-point request. An index has
     // no payload byte-size summary; combining unrelated groups could multiply
     // the source-byte budget before the public item budget is checked.
     let mut changes = source.changes(from, 1).await?;
-    if let Some(change) = changes
-        .first()
-        .filter(|row| incremental && row.after.items == row.before.items)
-    {
+    if let Some(change) = changes.first().filter(|row| {
+        incremental && row.after.items == row.before.items && (includes_tools || row.tool.is_none())
+    }) {
         let from = seek_change(source, change.after.items, |row| Ok(row.after.items)).await?;
         changes = source.changes(from, 1).await?;
         if changes.is_empty() {
@@ -68,7 +71,9 @@ pub(in crate::responses) async fn output_page(
     let mut bytes = 2048;
     let mut next = from;
     for change in changes {
-        if change.after.items > change.before.items {
+        if let Some(tool) = change.tool.as_ref().filter(|_| !includes_tools) {
+            source.tool_points(tool).await?;
+        } else if change.after.items > change.before.items {
             let item = current_item(source, &change).await?;
             let size = serde_json::to_vec(&item).map_err(|_| corrupt())?.len();
             if size + 2048 > OUTPUT_PAGE_BYTES {
@@ -132,10 +137,14 @@ pub(in crate::responses) async fn seek(
     offset: u64,
 ) -> Result<u64, AgentReadError> {
     let index = source.metadata().index.as_ref().ok_or_else(corrupt)?;
-    if offset > event_count(&index.totals)? {
+    let includes_tools = source.includes_tool_output();
+    if offset > event_count(&index.totals, includes_tools)? {
         return Err(AgentReadError::InvalidPage);
     }
-    seek_change(source, offset, |row| event_count(&row.after)).await
+    seek_change(source, offset, |row| {
+        event_count(&row.after, includes_tools)
+    })
+    .await
 }
 
 pub(in crate::responses) async fn seek_message(

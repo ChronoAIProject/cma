@@ -82,7 +82,7 @@ async fn state(f: &IndexedFixture) -> (crate::responses::v2::ResponsesV2State, C
             "/api/v2/responses",
             "owner-a",
             Some("combined-http"),
-            Some(json!({"conversation":"agt_indexed","input":"Hello","stream":true})),
+            Some(json!({"conversation":"agt_indexed","input":"Hello","stream":true,"metadata":{"fixture":"fixture metadata"}})),
         ))
         .await
         .unwrap();
@@ -222,3 +222,6 @@ async fn legacy_stream_refuses_an_indexed_format_change_at_its_original_cursor()
         .iter()
         .any(|frame| frame["type"] == "response.completed"));
 }
+
+#[path = "reader_views.rs"]
+mod reader_views;
