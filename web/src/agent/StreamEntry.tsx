@@ -24,6 +24,8 @@ import type { ExternalApprovalReviewPolicy } from './externalApproval';
 import { useModelCreditsManagementUrl } from '../auth/context';
 import { failureMessage, turnFailureCategory } from './failureMessage';
 import { safeHttpUrl } from './mediaSources';
+import { isIncompleteReplyNotice } from './liveRecovery';
+import styles from './TurnLayout.module.css';
 import footerStyles from './MessageFooter.module.css';
 
 export type ReplyFooterMode = 'hidden' | 'copy' | 'final';
@@ -73,6 +75,8 @@ function StreamEntryView({
 }) {
   if (entry.kind === 'message') {
     const message = entry.item;
+    const unverifiedReply = message.role === 'assistant' && message.livePrefixUnverified === true;
+    if (unverifiedReply && (message.runId === undefined || message.runId !== activeRunId)) return null;
     const userMessage =
       message.role === 'user'
         ? presentUserMessage(
@@ -92,9 +96,11 @@ function StreamEntryView({
       !message.livePrefixUnverified;
     const intermediate = assistant && footerMode === 'copy';
     const delivery =
-      message.role === 'assistant' && !message.retainedPartial && !message.livePrefixUnverified
-        ? answerProse(message.content, message.status === 'streaming')
-        : { content: message.content, references: 0 };
+      unverifiedReply
+        ? undefined
+        : message.role === 'assistant' && !message.retainedPartial
+          ? answerProse(message.content, message.status === 'streaming')
+          : { content: message.content, references: 0 };
     const author = messageAuthor(message.role, user, unknownUserName);
     const verdict = canDeliver && verdictOnAnswer ? taskAcceptanceLabel(taskAcceptance) : undefined;
     return (
@@ -112,21 +118,19 @@ function StreamEntryView({
           {message.retainedPartial ? (
             <p className="message__delivery">Retained partial output · Failed turn</p>
           ) : null}
-          {message.livePrefixUnverified ? (
+          {delivery === undefined ? (
             <AsyncStatus as="p" live="polite" className="message__delivery">
               Partial reply · The beginning may be missing.
             </AsyncStatus>
-          ) : null}
-          {userMessage !== undefined ? (
+          ) : userMessage !== undefined ? (
             <UserMessage message={userMessage} />
           ) : (
             <MessageContent
               content={delivery.content}
               streaming={!retained && message.status === 'streaming'}
-              prefixUnverified={message.livePrefixUnverified}
             />
           )}
-          {canDeliver && delivery.references ? (
+          {canDeliver && delivery?.references ? (
             <AnswerDeliverables
               answerId={message.id}
               references={delivery.references}
@@ -152,7 +156,7 @@ function StreamEntryView({
               </Button>
             </AsyncStatus>
           ) : null}
-          {footerMode === 'hidden' ? null : (
+          {delivery === undefined || footerMode === 'hidden' ? null : (
             <MessageFooter
               id={message.id}
               canVote={canVote}
@@ -198,6 +202,13 @@ function StreamEntryView({
       );
     if (notice.id.startsWith('sign-in:') || notice.id === 'live-sign-in')
       return <SignInCard notice={notice} />;
+    if (isIncompleteReplyNotice(notice))
+      return (
+        <AsyncStatus as="p" live="polite" className={styles.incompleteReply}>
+          <IconWarningOutline16 aria-hidden="true" />
+          {notice.title}
+        </AsyncStatus>
+      );
     return <RecoveryDetails notice={notice} action={recoveryAction} />;
   }
   return (
@@ -262,6 +273,7 @@ export const StreamEntry = memo(StreamEntryView, (previous, next) => {
     return false;
   if (next.entry.kind === 'message')
     return (
+      (!next.entry.item.livePrefixUnverified || previous.activeRunId === next.activeRunId) &&
       previous.footerMode === next.footerMode &&
       previous.user === next.user &&
       previous.unknownUserName === next.unknownUserName &&

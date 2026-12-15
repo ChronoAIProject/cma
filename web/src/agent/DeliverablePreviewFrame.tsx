@@ -12,6 +12,35 @@ import { DeliverablePreviewContext, type DeliverableSelection } from './previewS
 import { DeliverablePreview } from './DeliverablePreview';
 import './DeliverablePreview.css';
 
+type ConversationScroll = { readonly element: HTMLElement; readonly top: number };
+
+function restoreConversationScroll({ element, top }: ConversationScroll) {
+  const transition = element
+    .closest('.frame')
+    ?.getAnimations?.()
+    .find(
+      (animation) =>
+        'transitionProperty' in animation &&
+        animation.transitionProperty === 'grid-template-columns',
+    );
+  if (!transition) {
+    element.scrollTop = top;
+    return;
+  }
+
+  const overflowAnchor = element.style.overflowAnchor;
+  element.style.overflowAnchor = 'none';
+  element.scrollTop = top;
+  let active = true;
+  const restoreAnchoring = () => {
+    if (!active) return;
+    active = false;
+    element.style.overflowAnchor = overflowAnchor;
+  };
+  void transition.finished.then(restoreAnchoring, restoreAnchoring);
+  return restoreAnchoring;
+}
+
 export function DeliverablePreviewFrame({
   previewScope,
   onPreviewOpen,
@@ -24,17 +53,20 @@ export function DeliverablePreviewFrame({
   const [opening, setOpening] = useState(0);
   const activeOpening = useRef<{ selected: DeliverableSelection; opening: number }>(undefined);
   const returnFocus = useRef<HTMLElement | undefined>(undefined);
-  const returnScroll = useRef<{ element: HTMLElement; top: number } | undefined>(undefined);
+  const returnScroll = useRef<ConversationScroll | undefined>(undefined);
   useLayoutEffect(() => {
     if (selected) return;
     activeOpening.current = undefined;
     if (!returnFocus.current) return;
-    if (returnScroll.current?.element.isConnected)
-      returnScroll.current.element.scrollTop = returnScroll.current.top;
+    const scroll = returnScroll.current;
     returnScroll.current = undefined;
+    const restoreAnchoring = scroll?.element.isConnected
+      ? restoreConversationScroll(scroll)
+      : undefined;
     focusTarget(returnFocus.current, { preventScroll: true });
     if (document.activeElement !== returnFocus.current) restoreOpenerFocus(returnFocus.current);
     returnFocus.current = undefined;
+    return restoreAnchoring;
   }, [selected]);
   const [scope, setScope] = useState(previewScope);
   const [detailsOpen, setDetailsOpen] = useState(props.detailsOpen);
@@ -43,8 +75,10 @@ export function DeliverablePreviewFrame({
     setDetailsOpen(props.detailsOpen);
     if (scope !== previewScope || props.detailsOpen) setSelected(undefined);
   }
-  const invalidate = useCallback((access: DeliverableSelection['access']) => {
-    setSelected((current) => (current?.access === access ? undefined : current));
+  const invalidate = useCallback((access: DeliverableSelection['access'], answerId: string) => {
+    setSelected((current) =>
+      current?.access === access && current.answerId === answerId ? undefined : current,
+    );
   }, []);
   const { onDetailsClose } = props;
   const close = useCallback(() => {

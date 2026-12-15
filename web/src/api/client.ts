@@ -246,6 +246,7 @@ export interface CmaWebClient {
   readonly readTaskTemplateV2Support?: (options?: ReadOptions) => Promise<boolean>;
   readonly readWebsiteTemplateV3Support?: (options?: ReadOptions) => Promise<boolean>;
   readonly readTaskRepositorySupport?: (options?: ReadOptions) => Promise<boolean>;
+  readonly readCreateAccount?: (signal: AbortSignal) => Promise<string | undefined>;
   readonly createAgentLifecycle?: (
     input: AgentLifecycleCreateInput,
     options: CommandOptions,

@@ -3,7 +3,7 @@ import { useFundingDispatchGuard } from '../data/useFundingDispatchGuard';
 import { useRetryCooldown } from '../ui/useRetryCooldown';
 import { refreshSandboxCapacity } from '../sandbox/useSandboxCapacity';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ProtocolError, SandboxFundingError } from '@cma/client';
+import { ProtocolError, raceWithAbortSignal, SandboxFundingError } from '@cma/client';
 import { SandboxFundingContext } from '../data/sandboxStanding';
 import { readGate, retryLifecycleRead } from '../api/readRetry';
 import { BusinessReadError } from '../api/rest/businessReadProblem';
@@ -11,6 +11,8 @@ import { AgentLifecycleCreateError } from '../api/client';
 import { recordPreparationObservation } from '../preparation/preparationObservation';
 import { discardSubmittedTaskDraft } from './taskDraft';
 import { lifecycleFailure, type LifecycleFailure } from './lifecycleFailure';
+import { taskDraftStorageKey } from './taskDraftStorage';
+import { holdTaskCreateRecord, releaseTaskCreateRecord } from '../state/persisted';
 import type {
   AgentLifecycleCreateInput,
   AgentLifecycleOperationView,
@@ -22,9 +24,13 @@ import {
   loadLifecycleIntent,
   hasPendingLifecycleIntent,
   retainLifecycleIntent,
+  isCurrentLifecycleIntent,
+  lifecycleIntentKey,
   type Intent,
   type AgentBinding,
 } from './lifecycleIntentStorage';
+
+const createAccountTimeoutMs = 3000;
 
 export function useLifecycleIntent(
   client: CmaWebClient,
@@ -252,22 +258,54 @@ export function useLifecycleIntent(
     if ((body || current.current?.admission === 'unadmitted') && !canSpend()) return;
     // A delayed connection action may only continue the request it was opened for.
     if (body ? current.current : saved.intent?.key !== current.current?.key) return;
+    const previous = current.current;
     const intent =
-      current.current ??
+      previous ??
       (body
         ? { key: crypto.randomUUID(), body, ...(draftRevision ? { draftRevision } : {}) }
         : undefined);
     if (!intent) return;
     const attempted: Intent =
       intent.admission === undefined ? intent : { ...intent, admission: undefined };
-    if (!retain(current.current, attempted)) return;
+    if (!retain(previous, attempted)) return;
     const abort = new AbortController();
     active.current = abort;
     submitVersion.current += 1;
     observedWait.current = undefined;
     setPending(true);
     setFailure(undefined);
+    const draftKey = taskDraftStorageKey(owner, workspaceId, sandboxId);
+    const requestKey = lifecycleIntentKey(storageScope, attempted);
     try {
+      const readCreateAccount = client.readCreateAccount;
+      if (readCreateAccount) {
+        let account: string | undefined;
+        let accountConfirmed = false;
+        try {
+          // Hold the owner-scoped records while the account read is in flight.
+          holdTaskCreateRecord(draftKey);
+          if (previous) holdTaskCreateRecord(requestKey);
+          const signal = AbortSignal.any([
+            abort.signal,
+            AbortSignal.timeout(createAccountTimeoutMs),
+          ]);
+          account = await raceWithAbortSignal(signal, () => readCreateAccount(signal));
+          accountConfirmed = true;
+        } catch {
+          // An unavailable account read cannot authorize a create.
+        }
+        if (abort.signal.aborted || live.current !== generation) return;
+        const currentIntent =
+          current.current === attempted && isCurrentLifecycleIntent(storageScope, attempted);
+        if (!accountConfirmed || !owner || account !== owner || !currentIntent) {
+          if (currentIntent) retain(attempted, previous);
+          setConnection(undefined);
+          setFailure({
+            kind: accountConfirmed && currentIntent ? 'account' : 'account-unconfirmed',
+          });
+          return;
+        }
+      }
       const result = await client.createAgentLifecycle(attempted.body, {
         idempotencyKey: attempted.key,
         signal: abort.signal,
@@ -276,7 +314,10 @@ export function useLifecycleIntent(
         if (intent.receipt && result.id !== intent.receipt.id)
           throw new Error('Agent setup identity changed. Your original request has been saved.');
         setOperation(undefined);
-        retain(attempted, { ...attempted, receipt: result });
+        if (retain(attempted, { ...attempted, receipt: result }) && readCreateAccount) {
+          releaseTaskCreateRecord(draftKey);
+          releaseTaskCreateRecord(requestKey);
+        }
       }
     } catch (error: unknown) {
       if (abort.signal.aborted) return;

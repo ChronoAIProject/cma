@@ -1,4 +1,4 @@
-import { ApiError, TransportError } from '@cma/client';
+import { ApiError, raceWithAbortSignal, TransportError } from '@cma/client';
 import type { AuthProvider, AuthRetryMetadata, AuthState } from './types';
 import { boundAccountRuntime, registerAccountLifecycle } from '../data/readRuntime';
 import { readOnce, watchRead, type ReadDescriptor, type ReadResult } from '../data/readScheduler';
@@ -6,6 +6,12 @@ import { readOnce, watchRead, type ReadDescriptor, type ReadResult } from '../da
 export { boundAccountRuntime };
 
 const accountAttempts = new WeakMap<Pick<AuthProvider, 'current'>, number>();
+
+type AccountReader = Pick<AuthProvider, 'current'>;
+type AccountRead = Pick<ReadResult<AuthState>, 'value' | 'refreshAt' | 'readVersion'>;
+type AccountReadObserver = (read: Promise<AuthState>) => void;
+const accountReadObservers = new WeakMap<AccountReader, Set<AccountReadObserver>>();
+const maxOverlappingAccountReads = 8;
 
 export function nextAccountAttempt(provider: Pick<AuthProvider, 'current'>) {
   return (accountAttempts.get(provider) ?? 0) + 1;
@@ -41,10 +47,20 @@ export function startSilentSignIn(provider: AuthProvider): boolean {
   }
 }
 
-async function readAccountWithRetry(
-  provider: Pick<AuthProvider, 'current'>,
+function readAccountWithRetry(provider: AccountReader, signal?: AbortSignal): Promise<AccountRead> {
+  const read = performAccountRead(provider, signal);
+  const observers = accountReadObservers.get(provider);
+  if (observers?.size) {
+    const state = read.then(({ value }) => value);
+    for (const observe of observers) observe(state);
+  }
+  return read;
+}
+
+async function performAccountRead(
+  provider: AccountReader,
   signal?: AbortSignal,
-): Promise<Pick<ReadResult<AuthState>, 'value' | 'refreshAt' | 'readVersion'>> {
+): Promise<AccountRead> {
   signal?.throwIfAborted();
   const previous = accountRetry.get(provider);
   const startedAt = performance.now();
@@ -73,6 +89,47 @@ async function readAccountWithRetry(
     latest && latest.floor > floor ? { ...latest, failures } : { floor, failures, state: value };
   accountRetry.set(provider, retry);
   return { value, readVersion, refreshAt: Date.now() + (retry.floor - now) };
+}
+
+async function readAccountForCreate(provider: AccountReader, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const reads: Promise<PromiseSettledResult<AuthState>>[] = [];
+  const observers = accountReadObservers.get(provider) ?? new Set<AccountReadObserver>();
+  const observe: AccountReadObserver = (read) => {
+    const result = read.then(
+      (value) => ({ status: 'fulfilled', value }) as const,
+      (reason: unknown) => ({ status: 'rejected', reason }) as const,
+    );
+    if (reads.length <= maxOverlappingAccountReads) reads.push(result);
+  };
+  observers.add(observe);
+  accountReadObservers.set(provider, observers);
+  try {
+    // Start a fresh read and include later reads before returning authority. A
+    // switch observed in the middle still matters if the original account returns.
+    void readAccountWithRetry(provider, signal);
+    let subject: string | undefined;
+    let changed = false;
+    for (let index = 0; index < reads.length && index < maxOverlappingAccountReads; index++) {
+      const result = await raceWithAbortSignal(signal, () => reads[index]!);
+      signal.throwIfAborted();
+      if (result.status === 'fulfilled') {
+        const state = result.value;
+        if (state.status === 'anonymous') changed = true;
+        if (state.status === 'authenticated') {
+          if (subject !== undefined && subject !== state.user.id) changed = true;
+          subject = state.user.id;
+        }
+      }
+      if (index + 1 !== reads.length) continue;
+      if (result.status === 'rejected') throw result.reason;
+      if (result.value.status === 'checking') throw new Error('Could not confirm the account.');
+      return changed && result.value.status === 'authenticated' ? undefined : result.value;
+    }
+    throw new Error('Could not confirm the account within the read limit.');
+  } finally {
+    observers.delete(observe);
+  }
 }
 
 function accountRead(provider: Pick<AuthProvider, 'current'>): ReadDescriptor<AuthState> {
@@ -120,7 +177,11 @@ export async function readCurrentAccount(
   freshAfter?: number,
 ) {
   const runtime = boundAccountRuntime(provider);
-  if (!runtime) return provider.current(signal);
+  if (!runtime) {
+    const read = provider.current(signal);
+    for (const observe of accountReadObservers.get(provider) ?? []) observe(read);
+    return read;
+  }
   return (await readOnce(runtime, accountRead(provider), signal, false, freshAfter)).value;
 }
 
@@ -153,14 +214,19 @@ export function authTransportRetry(
 
 /** Keep provider presentation errors compatible while retaining typed retry evidence. */
 export function currentTransportUser(provider: Pick<AuthProvider, 'current'>, freshAfter?: number) {
-  return async (signal?: AbortSignal): Promise<string | undefined> => {
+  return async (
+    signal?: AbortSignal,
+    { requireLatest = false }: { readonly requireLatest?: boolean } = {},
+  ): Promise<string | undefined> => {
     signal?.throwIfAborted();
     // Ordinary transport checks own their lifetime. Foreground resume can reuse a recent proof.
-    const identity =
-      freshAfter === undefined
+    const identity = requireLatest
+      ? await readAccountForCreate(provider, signal ?? AbortSignal.timeout(3000))
+      : freshAfter === undefined
         ? (await readAccountWithRetry(provider, signal)).value
         : await readCurrentAccount(provider, signal, freshAfter);
     signal?.throwIfAborted();
+    if (!identity) return undefined;
     if (identity.status === 'error') {
       if (identity.retry?.kind === 'transport') throw new TransportError(identity.message);
       if (identity.retry?.kind === 'http')

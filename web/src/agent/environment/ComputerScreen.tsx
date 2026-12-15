@@ -6,7 +6,7 @@ import { useTaskExperience } from '../../taskExperience';
 import { Button } from '../../ui/Button';
 import { DesktopPanel } from '../DesktopPanel';
 import { desktopRuntimeReady } from '../DesktopWorkspace';
-import { BrowserPanel, EnableBrowser } from './BrowserPanel';
+import { BrowserPanel } from './BrowserPanel';
 import { ComputerRecoveryActions, type PrepareComputerReview } from './ComputerRecoveryActions';
 import {
   EnvironmentAvailability,
@@ -85,9 +85,7 @@ export function ComputerScreen({
   return (
     <>
       <>
-        {!shared && detail === undefined && features?.browser.state === 'unsupported' ? (
-          <AsyncStatus kind="loading" message="Checking Agent desktop availability…" />
-        ) : showDesktop ? (
+        {showDesktop ? (
           active ? (
             <DesktopPanel
               key={agentId}
@@ -148,22 +146,6 @@ export function ComputerScreen({
           onReturn={onReturnToConversation}
         />
       )}
-      {!lifecycleHeld &&
-      !shared &&
-      !machineAvailable &&
-      policy.desktop_enable &&
-      features?.browser.state === 'not_enabled' &&
-      (!recovery || recovery.actions.some((action) => action.kind === 'enable_browser')) &&
-      features?.runtime_incarnation &&
-      client.browser ? (
-        <EnableBrowser
-          key={`${agentId}:${features.runtime_incarnation}`}
-          client={client.browser}
-          agentId={agentId}
-          incarnation={features.runtime_incarnation}
-          onEnabled={environment.reload}
-        />
-      ) : null}
       {!lifecycleHeld && showDesktop && environment.state.status === 'error' ? (
         <Button size="sm" onClick={environment.reload}>
           Check environment again

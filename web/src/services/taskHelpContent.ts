@@ -70,11 +70,10 @@ export const TASK_GUIDES: Record<HelpTopic, TaskGuide> = {
       {
         title: 'Understand Computer capabilities',
         state:
-          'Computer may show that a live screen or file browsing is not enabled, unsupported, or temporarily unavailable. Screen and Files have separate access requirements.',
-        action:
-          'Use Enable browser only when offered. Use a check or retry action for a temporary problem when available. Reconnect cannot enable a capability that the service does not allow. You can return to an available conversation without enabling Computer tools.',
+          'Live screen and browser controls require a Desktop Sandbox. Start or switch to a Desktop Sandbox.',
+        action: 'For temporary file access problems, use the available retry action.',
         completion:
-          'An available Screen or Files view confirms that capability is ready to use. A missing live screen alone does not mean that your files or conversation have been lost.',
+          'File access is independent of live screen access. You can return to your conversation.',
       },
     ],
   },

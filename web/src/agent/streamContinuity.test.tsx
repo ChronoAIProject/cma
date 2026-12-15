@@ -1,11 +1,11 @@
-import { act, render } from '@testing-library/react';
+import { act, render, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { MessageStream } from './MessageStream';
 import { conversationFromTranscript } from './conversation';
 import { mergeTranscriptSnapshot } from './chronology';
 import { foldV2Frame, foldV2Item } from './transport/projection';
 import type { ConversationState } from './model';
-import type { V2AgentStreamFrame } from '@cma/client';
+import type { AnswerDeliverable, V2AgentStreamFrame } from '@cma/client';
 
 const agent = 'agt_stream';
 const incarnation = 'a'.repeat(64);
@@ -70,26 +70,34 @@ function gap(
   };
 }
 
-it('preserves the received suffix and caret until the recorded reply restores Markdown', () => {
-  const reconnect = gap();
-  const suffix = '    9. const λ = "你好";\n```\n[plain](https://example.test)';
-  const code = '    8. const α = "start";\n    9. const λ = "你好";\n';
+const partialReply = 'Partial reply · The beginning may be missing.';
+const waiting = 'Live reply may be incomplete. Waiting for recorded output.';
+
+function reopenedReply(suffix: string, prompt?: string) {
   let current = foldV2Item(state(), durable(1, { type: 'turn_started', turn_sequence: 1 }).data);
-  current = foldV2Frame(
-    current,
-    { ...reconnect, data: { ...reconnect.data, reason: 'reconnected', frames: null } },
+  if (prompt !== undefined)
+    current = foldV2Item(
+      current,
+      durable(2, { type: 'message', role: 'user', content: prompt }).data,
+    );
+  const fragment = live(suffix);
+  return foldV2Frame(
+    foldV2Frame(current, gap('reconnected'), agent),
+    { ...fragment, data: { ...fragment.data, after_sequence: current.cursor } },
     agent,
   );
-  expect(current.recovery).toEqual([]);
-  current = foldV2Frame(current, live(suffix), agent);
+}
+
+it('withholds the received suffix until the recorded reply restores Markdown', () => {
+  const suffix = '    9. const λ = "你好";\n```\n[plain](https://example.test)';
+  const code = '    8. const α = "start";\n    9. const λ = "你好";\n';
+  let current = reopenedReply(suffix);
   const view = render(<MessageStream conversation={current} onApproval={vi.fn()} />);
   const row = view.getByRole('article', { name: 'Chrono Agent' });
-  expect(view.getByText('Partial reply · The beginning may be missing.')).toBeVisible();
-  expect(row.querySelector('.agent-content')?.textContent).toBe(suffix);
-  expect(row.querySelector('.agent-content pre, .agent-content ol, .agent-content a')).toBeNull();
-  const caret = row.querySelector('.agent-content p')?.lastElementChild;
-  expect(caret).toHaveAttribute('data-streaming-caret');
-  expect(caret).toHaveAttribute('aria-hidden', 'true');
+  expect(within(row).getByText(partialReply)).toBeVisible();
+  expect(row).not.toHaveTextContent('const λ');
+  expect(row.querySelector('[data-streaming-caret]')).toBeNull();
+  expect(view.getByText(waiting)).toBeVisible();
 
   current = foldV2Item(
     current,
@@ -106,7 +114,105 @@ it('preserves the received suffix and caret until the recorded reply restores Ma
   expect(row.querySelector('ol')).toHaveAttribute('start', '8');
   expect(row.querySelector('[data-streaming-caret]')).toBeNull();
   expect(view.queryByText(/Partial reply/)).toBeNull();
+  expect(view.queryByText(waiting)).toBeNull();
 });
+
+const recordedFile: AnswerDeliverable = {
+  id: `delivery_${'b'.repeat(64)}`,
+  reference: {
+    agent_id: agent,
+    resource: { kind: 'live_file', path: 'checklist.txt' },
+    name: 'checklist.txt',
+    media_type: 'text/plain',
+    size_bytes: 3,
+    sha256: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+  },
+  status: 'unchecked',
+};
+const encodedFile = btoa(JSON.stringify(recordedFile.reference))
+  .replaceAll('+', '-')
+  .replaceAll('/', '_')
+  .replaceAll('=', '');
+const deliveryMarker = `<!--cma-deliverable:v1:${encodedFile}-->`;
+
+it.each([
+  ['complete marker', deliveryMarker],
+  ['encoded suffix without delimiters', encodedFile.slice(12, 56)],
+])('withholds a %s until recorded replay restores the file card', async (_kind, fragment) => {
+  let current = reopenedReply(`${fragment}\nAn unverified caption`);
+  const answerDeliverables = vi.fn().mockResolvedValue({
+    agent_id: agent,
+    answer_id: 'event:2',
+    turn_sequence: 1,
+    items: [recordedFile],
+  });
+  const deliverables = {
+    agentId: agent,
+    viewerId: 'fixture-viewer',
+    client: { answerDeliverables, readAnswerDeliverable: vi.fn(), downloadAnswerDeliverable: vi.fn() },
+  };
+  const stream = () => (
+    <MessageStream conversation={current} onApproval={vi.fn()} deliverables={deliverables} />
+  );
+  const view = render(stream());
+  const row = view.getByRole('article', { name: 'Chrono Agent' });
+  expect(row).not.toHaveTextContent(fragment);
+  expect(row).not.toHaveTextContent('An unverified caption');
+  expect(within(row).getByText(partialReply)).toBeVisible();
+  expect(view.getByText(waiting)).toBeVisible();
+  expect(answerDeliverables).not.toHaveBeenCalled();
+  expect(view.queryByRole('list', { name: 'Answer deliverables' })).toBeNull();
+
+  const snapshot = foldV2Item(state(), durable(1, { type: 'turn_started', turn_sequence: 1 }).data);
+  const withAnswer = foldV2Item(
+    snapshot,
+    durable(2, {
+      type: 'message',
+      role: 'assistant',
+      content: `The checklist is ready.\n${deliveryMarker}`,
+    }).data,
+  );
+  current = mergeTranscriptSnapshot(
+    current,
+    foldV2Item(withAnswer, durable(3, { type: 'turn_completed', turn_sequence: 1 }).data),
+  );
+  view.rerender(stream());
+  expect(view.getByRole('article', { name: 'Chrono Agent' })).toBe(row);
+  expect(within(row).getByText('The checklist is ready.')).toBeVisible();
+  expect(await within(row).findByRole('button', { name: 'Download checklist.txt' })).toBeVisible();
+  expect(row).not.toHaveTextContent(encodedFile);
+  expect(view.queryByText(partialReply)).toBeNull();
+  expect(view.queryByText(waiting)).toBeNull();
+});
+
+it.each(['turn_failed', 'turn_cancelled', 'turn_completed'] as const)(
+  'keeps the suffix hidden and stops waiting after %s without recorded output',
+  (type) => {
+    const prompt = 'Make a short checklist.';
+    let current = reopenedReply(encodedFile.slice(12, 56), prompt);
+    const view = render(<MessageStream conversation={current} onApproval={vi.fn()} />);
+    expect(view.getByText(partialReply)).toBeVisible();
+    current = foldV2Frame(current, gap(), agent);
+    view.rerender(<MessageStream conversation={current} onApproval={vi.fn()} />);
+    expect(view.getByText(waiting)).toBeVisible();
+
+    const terminal =
+      type === 'turn_failed'
+        ? { type, turn_sequence: 1, failure: { class: 'runtime', detail: 'Synthetic failure' } }
+        : { type, turn_sequence: 1 };
+    current = foldV2Item(current, durable(3, terminal).data);
+    view.rerender(<MessageStream conversation={current} onApproval={vi.fn()} />);
+    expect(view.container).not.toHaveTextContent(encodedFile.slice(12, 56));
+    expect(view.queryByText(partialReply)).toBeNull();
+    expect(view.queryByText(waiting)).toBeNull();
+    const notice = view.getByText('Reply incomplete');
+    expect(notice).toBeVisible();
+    expect(view.getByText(prompt).compareDocumentPosition(notice)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(notice).toHaveTextContent(/^Reply incomplete$/);
+  },
+);
 
 it('keeps a new turn fully formatted after a previous turn was observed mid-stream', () => {
   let current = foldV2Item(state(), durable(1, { type: 'turn_started', turn_sequence: 1 }).data);
