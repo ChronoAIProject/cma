@@ -361,7 +361,7 @@ for (const theme of ['light', 'dark']) {
       fixture.append({ type: 'status_changed', from: 'working', to: 'ready' });
       fixture.gap(null, 'reconnected');
       fixture.gap(null);
-      await expect(page.getByText('Incomplete live output', { exact: true })).toHaveCount(1);
+      await expect(page.getByText('Reply incomplete', { exact: true })).toHaveCount(1);
       await expect(partialNotice).toHaveCount(0);
       await expect(unverifiedSuffix).toHaveCount(0);
       await expect(recoverySlot).toBeEmpty();

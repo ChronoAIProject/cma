@@ -121,7 +121,7 @@ it.each(terminals)('retains partial output and finite diagnostics after %s', (ty
   expect(state.liveGapRuns?.has('1')).not.toBe(true);
   expect(state.messages[0]?.content).toBe('Visible partial reply');
   expect(state.recovery.filter((notice) => notice.clearsOn)).toHaveLength(0);
-  expect(state.recovery.filter((notice) => notice.title === 'Incomplete live output')).toHaveLength(
+  expect(state.recovery.filter((notice) => notice.title === 'Reply incomplete')).toHaveLength(
     1,
   );
   expect(state.recovery).toContainEqual(
@@ -129,7 +129,7 @@ it.each(terminals)('retains partial output and finite diagnostics after %s', (ty
   );
   const view = render(<MessageStream conversation={state} onApproval={vi.fn()} />);
   expect(view.getByText('Visible partial reply')).toBeVisible();
-  expect(view.getByText('Incomplete live output')).toBeVisible();
+  expect(view.getByText('Reply incomplete')).toBeVisible();
   expect(view.container.querySelector('[data-streaming]')).toBeNull();
   expect(view.container.querySelector('[data-streaming-caret]')).toBeNull();
   expect(view.container.querySelector('.message-stream__live-recovery-slot')).toBeEmptyDOMElement();
@@ -165,12 +165,12 @@ it.each(terminals)('reconciles terminal %s snapshots without losing partial outp
   expect(state.liveGapRuns?.has('1')).not.toBe(true);
   expect(state.messages[0]?.content).toBe('Visible partial reply');
   expect(state.recovery.filter((notice) => notice.clearsOn)).toHaveLength(0);
-  expect(state.recovery.filter((notice) => notice.title === 'Incomplete live output')).toHaveLength(
+  expect(state.recovery.filter((notice) => notice.title === 'Reply incomplete')).toHaveLength(
     1,
   );
   const view = render(<MessageStream conversation={state} onApproval={vi.fn()} />);
   expect(view.getByText('Visible partial reply')).toBeVisible();
-  expect(view.getByText('Incomplete live output')).toBeVisible();
+  expect(view.getByText('Reply incomplete')).toBeVisible();
   expect(view.container.querySelector('[data-streaming], [data-streaming-caret]')).toBeNull();
   expect(view.container.querySelector('.message-stream__live-recovery-slot')).toBeEmptyDOMElement();
   const reloaded = gap(snapshot);

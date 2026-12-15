@@ -24,6 +24,8 @@ import type { ExternalApprovalReviewPolicy } from './externalApproval';
 import { useModelCreditsManagementUrl } from '../auth/context';
 import { failureMessage, turnFailureCategory } from './failureMessage';
 import { safeHttpUrl } from './mediaSources';
+import { isIncompleteReplyNotice } from './liveRecovery';
+import styles from './TurnLayout.module.css';
 
 export type ReplyFooterMode = 'hidden' | 'copy' | 'final';
 
@@ -198,6 +200,13 @@ function StreamEntryView({
       );
     if (notice.id.startsWith('sign-in:') || notice.id === 'live-sign-in')
       return <SignInCard notice={notice} />;
+    if (isIncompleteReplyNotice(notice))
+      return (
+        <AsyncStatus as="p" live="polite" className={styles.incompleteReply}>
+          <IconWarningOutline16 aria-hidden="true" />
+          {notice.title}
+        </AsyncStatus>
+      );
     return <RecoveryDetails notice={notice} action={recoveryAction} />;
   }
   return (

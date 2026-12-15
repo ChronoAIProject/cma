@@ -73,9 +73,19 @@ function gap(
 const partialReply = 'Partial reply · The beginning may be missing.';
 const waiting = 'Live reply may be incomplete. Waiting for recorded output.';
 
-function reopenedReply(suffix: string) {
-  const started = foldV2Item(state(), durable(1, { type: 'turn_started', turn_sequence: 1 }).data);
-  return foldV2Frame(foldV2Frame(started, gap('reconnected'), agent), live(suffix), agent);
+function reopenedReply(suffix: string, prompt?: string) {
+  let current = foldV2Item(state(), durable(1, { type: 'turn_started', turn_sequence: 1 }).data);
+  if (prompt !== undefined)
+    current = foldV2Item(
+      current,
+      durable(2, { type: 'message', role: 'user', content: prompt }).data,
+    );
+  const fragment = live(suffix);
+  return foldV2Frame(
+    foldV2Frame(current, gap('reconnected'), agent),
+    { ...fragment, data: { ...fragment.data, after_sequence: current.cursor } },
+    agent,
+  );
 }
 
 it('withholds the received suffix until the recorded reply restores Markdown', () => {
@@ -178,7 +188,8 @@ it.each([
 it.each(['turn_failed', 'turn_cancelled', 'turn_completed'] as const)(
   'keeps the suffix hidden and stops waiting after %s without recorded output',
   (type) => {
-    let current = reopenedReply(encodedFile.slice(12, 56));
+    const prompt = 'Make a short checklist.';
+    let current = reopenedReply(encodedFile.slice(12, 56), prompt);
     const view = render(<MessageStream conversation={current} onApproval={vi.fn()} />);
     expect(view.getByText(partialReply)).toBeVisible();
     current = foldV2Frame(current, gap(), agent);
@@ -189,13 +200,17 @@ it.each(['turn_failed', 'turn_cancelled', 'turn_completed'] as const)(
       type === 'turn_failed'
         ? { type, turn_sequence: 1, failure: { class: 'runtime', detail: 'Synthetic failure' } }
         : { type, turn_sequence: 1 };
-    current = foldV2Item(current, durable(2, terminal).data);
+    current = foldV2Item(current, durable(3, terminal).data);
     view.rerender(<MessageStream conversation={current} onApproval={vi.fn()} />);
     expect(view.container).not.toHaveTextContent(encodedFile.slice(12, 56));
     expect(view.queryByText(partialReply)).toBeNull();
     expect(view.queryByText(waiting)).toBeNull();
-    expect(view.getByText('Incomplete live output')).toBeVisible();
-    expect(view.getByText('This turn ended before the full reply was recorded.')).toBeVisible();
+    const notice = view.getByText('Reply incomplete');
+    expect(notice).toBeVisible();
+    expect(view.getByText(prompt).compareDocumentPosition(notice)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(notice).toHaveTextContent(/^Reply incomplete$/);
   },
 );
 
