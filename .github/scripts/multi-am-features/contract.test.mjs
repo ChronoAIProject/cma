@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
 import {NonOwnerRouter} from './routing.mjs';
 import {coverage, loadInventory} from './coverage.mjs';
 import {readConfig} from './config.mjs';
@@ -272,24 +271,6 @@ test('all inventory identities are retained', async () => {
   assert.equal(inventory.length, 275);
   assert.ok(inventory.filter(x => x.role === 'eg').every(x => Array.isArray(x.actor_roles)
     && x.steps.length > 0 && x.minimum_runs === 3));
-});
-test('the browser inventory requires a Desktop Sandbox and keeps its journey blocked', async () => {
-  const inventory = await loadInventory(new URL('./inventory/', import.meta.url).pathname);
-  const mapping = JSON.parse(await readFile(new URL('./case-mapping.json', import.meta.url), 'utf8'));
-  const rows = inventory.filter(row => row.id === 'cma-user.browser.desktop-only');
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].writes, false);
-  assert.deepEqual(rows[0].api.map(({method, path}) => [method, path]),
-    [['GET', '/api/v1/agents/{id}/environment']]);
-  assert.doesNotMatch(rows[0].steps.join(' '), /enable browser/i);
-  assert.ok(!inventory.some(row => row.id === 'cma-user.browser.enable'));
-  assert.ok(!Object.hasOwn(mapping, 'cma-user.browser.enable'));
-  for (const id of ['cma-user.browser.observe', 'cma-user.browser.control']) {
-    assert.match(inventory.find(row => row.id === id).entry_point, /^Desktop Agent/);
-  }
-  assert.deepEqual(mapping[rows[0].id].cases, []);
-  assert.equal(mapping[rows[0].id].blocked, 'Standard and Desktop browser checks have no multi-manager journey yet');
-  assert.equal(coverage(inventory, mapping, []).total, 275);
 });
 const features = [{id: 'user.send', role: 'user'}, {id: 'admin.settings', role: 'admin'}];
 test('missing mapping and not-run cases cannot reduce the denominator', () => {

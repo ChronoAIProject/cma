@@ -579,9 +579,9 @@
       "after_restart"
     ]
   },
-  "cma-user.browser.desktop-only": {
+  "cma-user.browser.enable": {
     "cases": [],
-    "blocked": "Standard and Desktop browser checks have no multi-manager journey yet",
+    "blocked": "browser interaction and complete feature assertions not yet ported",
     "minimum_runs": 3,
     "phases": [
       "before_restart",
