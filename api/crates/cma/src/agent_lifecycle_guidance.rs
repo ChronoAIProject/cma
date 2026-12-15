@@ -96,6 +96,7 @@ Use managed gh for private or authenticated access, selected repositories, permi
 
 const MANAGED_SERVICE_IDENTITY_V1: &str = "In a managed Sandbox, use the connected service's own identity operation through the CMA proxy when identity is required. Scoped Agent keys cannot verify a human session with `nyxid whoami`. Never run it, run or recommend `nyxid login`, or override the managed connection. For missing service access use CMA's native access request, wait for confirmation and recheck the service. If identity remains unverified, stop the protected operation and preserve the draft.";
 const SERVICE_SLUG_DISCOVERY_V1: &str = "When the service slug or grant is unknown, use `cma_access`'s `service_catalog_search` if available. Resolve the intended service's canonical slug and check whether it is already granted. For a missing grant, request that exact slug with `agent_key_scope_revision`. Never guess a slug or supply a human bearer token.";
+const MANAGED_SERVICE_PROXY_V1: &str = r#"Use the connected operation or `nyxid proxy request <granted-slug> <path>` through CMA. Omit `--via-service` and `_nyxid_via` on every managed request, including identity, writes, pagination, readback and retries. CMA selects the connection. If CMA says "service connection selection is managed by the Sandbox", remove the selector and recheck identity on the same route. Resume only authorized work. Reconcile any pending or uncertain write before retrying."#;
 const MANUAL_SERVICE_RECOVERY_V1: &str = "If there is no request to review, including during a read-only check, give the manual owner path:";
 const CATALOG_SERVICE_RECOVERY_V1: &str = "If the catalog tool confirms an exact service is unlisted, keep the draft private and explain that new access is unavailable. If the catalog read is unavailable, preserve the draft and retry verification when appropriate. If no request exists and the owner asks to manage an eligible service, give the verified manual owner path:";
 
@@ -104,10 +105,12 @@ struct ManagedGuidance {
     public_source_revision: u32,
     public_source_with_identity_revision: u32,
     public_source_with_discovery_revision: u32,
+    public_source_with_managed_proxy_revision: u32,
     existing: &'static str,
     public_source: String,
     public_source_with_identity: String,
     public_source_with_discovery: String,
+    public_source_with_managed_proxy: String,
 }
 
 fn managed_guidance() -> &'static [ManagedGuidance] {
@@ -121,13 +124,13 @@ fn managed_guidance() -> &'static [ManagedGuidance] {
         );
         let anchor = "Use managed gh for private or authenticated access";
         [
-            (11, 18, 25, 32, managed_v9()),
-            (10, 17, 24, 31, managed_v8()),
-            (9, 16, 23, 30, managed_v7()),
-            (8, 15, 22, 29, managed_v6()),
-            (7, 14, 21, 28, managed_v5()),
-            (6, 13, 20, 27, managed_v4()),
-            (5, 12, 19, 26, managed_v3()),
+            (11, 18, 25, 32, 39, managed_v9()),
+            (10, 17, 24, 31, 38, managed_v8()),
+            (9, 16, 23, 30, 37, managed_v7()),
+            (8, 15, 22, 29, 36, managed_v6()),
+            (7, 14, 21, 28, 35, managed_v5()),
+            (6, 13, 20, 27, 34, managed_v4()),
+            (5, 12, 19, 26, 33, managed_v3()),
         ]
         .map(
             |(
@@ -135,6 +138,7 @@ fn managed_guidance() -> &'static [ManagedGuidance] {
                 public_source_revision,
                 public_source_with_identity_revision,
                 public_source_with_discovery_revision,
+                public_source_with_managed_proxy_revision,
                 existing,
             )| {
                 let public_source = existing
@@ -150,15 +154,22 @@ fn managed_guidance() -> &'static [ManagedGuidance] {
                     &format!("\n{identity_with_discovery}\n\n{anchor}"),
                     1,
                 );
+                let public_source_with_managed_proxy = public_source_with_discovery.replacen(
+                    anchor,
+                    &format!("{MANAGED_SERVICE_PROXY_V1}\n\n{anchor}"),
+                    1,
+                );
                 ManagedGuidance {
                     existing_revision,
                     public_source_revision,
                     public_source_with_identity_revision,
                     public_source_with_discovery_revision,
+                    public_source_with_managed_proxy_revision,
                     existing,
                     public_source,
                     public_source_with_identity,
                     public_source_with_discovery,
+                    public_source_with_managed_proxy,
                 }
             },
         )
@@ -175,6 +186,8 @@ pub(crate) fn prepared_revision(prompt: &str) -> Option<u32> {
             Some(entry.public_source_with_identity_revision)
         } else if prompt == entry.public_source_with_discovery {
             Some(entry.public_source_with_discovery_revision)
+        } else if prompt == entry.public_source_with_managed_proxy {
+            Some(entry.public_source_with_managed_proxy_revision)
         } else {
             None
         }
@@ -209,7 +222,7 @@ pub(crate) fn configured_admission_instructions(
             .iter()
             .find(|entry| entry.existing == existing)
             .expect("every selectable guidance version has a public source variant")
-            .public_source_with_discovery
+            .public_source_with_managed_proxy
             .as_str()
     } else {
         existing
@@ -231,6 +244,7 @@ pub(super) fn admission_instructions(v4_enabled: bool, v5_enabled: bool) -> &'st
 pub(crate) fn split_managed(prompt: &str) -> (Option<&'static str>, &str) {
     let variants = managed_guidance().iter().flat_map(|entry| {
         [
+            entry.public_source_with_managed_proxy.as_str(),
             entry.public_source_with_discovery.as_str(),
             entry.public_source_with_identity.as_str(),
             entry.public_source.as_str(),

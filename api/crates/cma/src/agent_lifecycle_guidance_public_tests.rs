@@ -49,8 +49,10 @@ fn public_github_guidance_is_selected_for_fresh_and_prepared_admission() {
 }
 
 #[test]
-fn managed_identity_guidance_is_once_in_each_new_admission_revision() {
+fn managed_proxy_guidance_is_selected_without_changing_retained_revisions() {
     let instruction = "In a managed Sandbox, use the connected service's own identity operation through the CMA proxy when identity is required. Scoped Agent keys cannot verify a human session with `nyxid whoami`. Never run it, run or recommend `nyxid login`, or override the managed connection. When the service slug or grant is unknown, use `cma_access`'s `service_catalog_search` if available. Resolve the intended service's canonical slug and check whether it is already granted. For a missing grant, request that exact slug with `agent_key_scope_revision`. Never guess a slug or supply a human bearer token. For missing service access use CMA's native access request, wait for confirmation and recheck the service. If identity remains unverified, stop the protected operation and preserve the draft.";
+    let proxy_instruction = r#"Use the connected operation or `nyxid proxy request <granted-slug> <path>` through CMA. Omit `--via-service` and `_nyxid_via` on every managed request, including identity, writes, pagination, readback and retries. CMA selects the connection. If CMA says "service connection selection is managed by the Sandbox", remove the selector and recheck identity on the same route. Resume only authorized work. Reconcile any pending or uncertain write before retrying."#;
+    let anchor = "Use managed gh for private or authenticated access";
     let flags = |base: Option<&str>, public_reads: bool, alignment: bool| {
         crate::config::FeatureFlags::from_lookup(&mut |key| {
             Ok((base.is_some_and(|selector| key == selector)
@@ -80,6 +82,13 @@ fn managed_identity_guidance_is_once_in_each_new_admission_revision() {
         let owner = "  Keep the original owner text.\n";
         let retained_prompt = compose_managed(Some(retained), owner);
         assert_eq!(split_managed(&retained_prompt), (Some(retained), owner));
+        let admitted = retained.replacen(anchor, &format!("\n{instruction}\n\n{anchor}"), 1);
+        assert_eq!(prepared_revision(&admitted), Some(revision));
+        assert!(is_prepared_prompt(&admitted));
+        assert_eq!(
+            split_managed(&compose_managed(Some(&admitted), owner)),
+            (Some(admitted.as_str()), owner)
+        );
 
         for alignment in [false, true] {
             let disabled = flags(base, false, alignment);
@@ -97,13 +106,14 @@ fn managed_identity_guidance_is_once_in_each_new_admission_revision() {
             let fresh = configured_admission_instructions(&enabled);
             let prepared = prepared_admission_instructions(&enabled);
             assert_eq!(fresh, prepared);
+            assert_eq!(fresh.matches(proxy_instruction).count(), 1);
             assert_eq!(fresh.matches(instruction).count(), 1, "revision {revision}");
             assert_eq!(
-                fresh.replacen(&format!("\n{instruction}\n\n"), "", 1),
-                retained
+                fresh.replacen(&format!("{proxy_instruction}\n\n"), "", 1),
+                admitted
             );
-            assert!(fresh.contains(&format!("Avoid fetched installers, hooks, and implicit submodule setup.\n\n{instruction}\n\nUse managed gh")));
-            assert_eq!(prepared_revision(fresh), Some(revision));
+            assert!(fresh.contains(&format!("Avoid fetched installers, hooks, and implicit submodule setup.\n\n{instruction}\n\n{proxy_instruction}\n\n{anchor}")));
+            assert_eq!(prepared_revision(fresh), Some(revision + 7));
             assert!(is_prepared_prompt(fresh));
             assert_eq!(
                 split_managed(&compose_managed(Some(fresh), owner)),
