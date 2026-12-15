@@ -134,7 +134,8 @@ for (const changed of ['owner', 'intent', 'service'] as const) {
       );
       await page.getByRole('button', { name: 'Connect all', exact: true }).click();
       await rejected;
-      await expect(page.getByRole('alert')).toHaveText(
+      const wizard = page.getByRole('region', { name: journey.wizardName, exact: true });
+      await expect(wizard.getByRole('alert')).toHaveText(
         'Account changed. Reopen this connection step to continue.',
       );
       expect(fixture.starts).toBe(0);

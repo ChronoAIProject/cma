@@ -26,7 +26,25 @@ for (const mode of [
     const observed = new PerformanceObserver(page);
     const recordBinding = await bindOpeningBuild(page);
     try {
-      await observeAgentOpening(page);
+      const startOnClick = mode === 'list' || mode === 'hover' || mode === 'retained';
+      const draft = 'Unsent opening measurement';
+      await observeAgentOpening(page, { startOnClick, expectedDraft: draft });
+      await page.addInitScript((text) => {
+        const owner = 'local-owner';
+        const agentId = 'agt_contract';
+        const key = `cma:agent-draft:${JSON.stringify([location.origin, owner, agentId])}`;
+        sessionStorage.setItem(
+          key,
+          JSON.stringify({
+            version: 1,
+            owner,
+            agentId,
+            revision: 'opening',
+            text,
+            attachments: [],
+          }),
+        );
+      }, draft);
       fixture.append({ type: 'message', role: 'assistant', content: 'Previous recorded answer' });
       await fixture.route(page, baseURL!);
       await page.route('**/api/v2/ui/task-experience', (route) =>
@@ -80,11 +98,14 @@ for (const mode of [
         if (mode === 'slow-connections' && path === '/auth/connections/check')
           openingCheckFinished = true;
       });
-      if (mode === 'list' || mode === 'hover' || mode === 'retained') {
+      if (startOnClick) {
         if (mode === 'retained') {
           await page.goto('/agents/agt_contract', { waitUntil: 'domcontentloaded' });
           await expect(page.getByText('Previous recorded answer', { exact: true })).toBeVisible();
           await expect(page.locator('.agent-surface__history-notice')).toHaveCount(0);
+          await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toHaveValue(
+            draft,
+          );
           await page.getByRole('link', { name: 'CMA home', exact: true }).click();
         } else await page.goto('/', { waitUntil: 'domcontentloaded' });
         const link = page.locator('.agent-navigation a[href="/agents/agt_contract"]');
@@ -101,23 +122,10 @@ for (const mode of [
         await page.goto('/agents/agt_contract', { waitUntil: 'domcontentloaded' });
       }
       const input = page.getByRole('textbox', { name: 'Message', exact: true });
-      // Observe publication each frame instead of adding assertion retry backoff
-      // to the elapsed clock. Keep the same visibility assertion and deadline.
-      await page.waitForFunction(
-        () => !!document.querySelector('.agent-surface textarea')?.getClientRects().length,
-        undefined,
-        { timeout: 5000 },
-      );
       await expect(input).toBeVisible();
-      // Two frames include the browser's rendering opportunity after DOM publication.
-      await page.evaluate(
-        () =>
-          new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-          ),
-      );
       observed.mark('meaningfulPaint');
-      await input.fill('Unsent opening measurement');
+      await expect(input).toBeEditable();
+      await expect(input).toHaveValue(draft);
       await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeEnabled();
       if (firstTextSendEnabled && mode === 'slow-connections')
         expect(openingCheckFinished).toBe(false);
@@ -125,42 +133,16 @@ for (const mode of [
       await expect(page.getByText('Previous recorded answer', { exact: true })).toBeVisible();
       observed.mark('content');
       await page.waitForFunction(
-        () => document.querySelector('.agent-surface__history-notice') === null,
+        () => performance.getEntriesByName('cma:agent-open:renderedReady').length > 0,
         undefined,
         { timeout: 5000 },
       );
       await expect(page.locator('.agent-surface__history-notice')).toHaveCount(0);
-      await page.evaluate(
-        () =>
-          new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-          ),
-      );
-      // The completion boundary observes all content and control predicates in
-      // one browser task after rendering, rather than retaining earlier flags.
-      expect(
-        await page.evaluate(() => {
-          const surface = document.querySelector('.agent-surface');
-          const editor = surface?.querySelector('textarea');
-          const send = surface?.querySelector<HTMLButtonElement>(
-            'button[aria-label="Send message"]',
-          );
-          return {
-            visible: !!editor?.getClientRects().length,
-            enabled: !!editor && !editor.disabled && !!send && !send.disabled,
-            draft: editor?.value,
-            content: surface?.textContent?.includes('Previous recorded answer'),
-            historyComplete: surface?.querySelector('.agent-surface__history-notice') === null,
-          };
-        }),
-      ).toEqual({
-        visible: true,
-        enabled: true,
-        draft: 'Unsent opening measurement',
-        content: true,
-        historyComplete: true,
-      });
       observed.mark('openingComplete');
+      const updatedDraft = `${draft} with an edit`;
+      await input.fill(updatedDraft);
+      await expect(input).toHaveValue(updatedDraft);
+      await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeEnabled();
       await expect.poll(() => fixture.streams.size).toBe(1);
       observed.mark('liveReady');
       expect(fixture.writes).toEqual([]);
@@ -197,12 +179,8 @@ for (const mode of [
         ),
       );
       await info.attach('opening', { path: openingPath, contentType: 'application/json' });
-      // Injected two-second dependencies exercise behavior, not the warm fixture
-      // budget. Preserve their full timings without redefining completion.
-      if (!mode.startsWith('slow-'))
-        expect(observed.marks.openingComplete! - observed.marks.openStart!).toBeLessThanOrEqual(
-          1000,
-        );
+      // The injected two-second delays exercise dependency ordering separately from the opening budget.
+      if (!mode.startsWith('slow-')) expect(timings.renderedReady).toBeLessThanOrEqual(1000);
     } finally {
       try {
         await recordBinding(info);

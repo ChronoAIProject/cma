@@ -247,7 +247,8 @@ for (const theme of ['light', 'dark']) {
       await page.getByRole('button', { name: 'Start task' }).click();
       await expect(page.getByRole('button', { name: 'Recover original task' })).toBeEnabled();
       await showFeedback();
-      await expect(page.getByRole('alert')).toHaveText(
+      const taskHome = page.locator('[data-task-home]');
+      await expect(taskHome.getByRole('alert')).toHaveText(
         "We couldn't confirm your task was received. Use Recover original task to resend the same request.",
       );
       await capture('uncertain');
@@ -267,7 +268,7 @@ for (const theme of ['light', 'dark']) {
       await page
         .getByLabel('Your task')
         .evaluate((node: HTMLTextAreaElement) => node.form!.requestSubmit());
-      await expect(page.getByRole('alert')).toHaveText('Describe a task before starting.');
+      await expect(taskHome.getByRole('alert')).toHaveText('Describe a task before starting.');
       await showFeedback();
       await capture('validation');
       await page.evaluate(() => sessionStorage.clear());

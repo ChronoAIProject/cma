@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 export const currentJourneyCases = Object.freeze({
   j5: 'J5 independent image and inline publishers bind visitor embeds, revisions and exact counts',
   j6: 'J6 image and inline Workspace tasks preserve identity through retry, pause, rotation and deletion',
-  compatibility: 'COMPAT-TC025 historical public profile requires explicit trust before Sandbox allocation',
+  compatibility: 'COMPAT-TC025 historical Marketplace profile remains read-only',
 });
 const keys = (value, expected) => assert.deepEqual(Object.keys(value).sort(), [...expected].sort());
 const id = (value) => assert.match(value, /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$/);

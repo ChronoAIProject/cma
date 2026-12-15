@@ -27,7 +27,9 @@ for (const width of [390, 1600]) {
       await page.clock.pauseAt(time);
       await page.goto('/agent-manager');
 
-      const alert = page.getByRole('alert');
+      const announcements = page.getByRole('alert').filter({ hasText: /\S/ });
+      await expect(announcements).toHaveCount(1);
+      const alert = announcements.and(page.locator('main'));
       await expect(alert).toMatchAriaSnapshot(`
         - alert:
           - /children: equal
@@ -50,7 +52,7 @@ for (const width of [390, 1600]) {
         expect(attempts).toBe(1);
         await page.clock.fastForward(501);
       }
-      await expect(alert).toBeHidden();
+      await expect(announcements).toHaveCount(0);
       await expect(page.getByRole('textbox', { name: 'Your task' })).toBeVisible();
       expect(boundary.writes).toEqual([]);
       expect(boundary.unexpected).toEqual([]);

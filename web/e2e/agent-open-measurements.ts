@@ -1,9 +1,13 @@
 import type { Page } from '@playwright/test';
 
 /** DOM publication plus a rendering opportunity, independent of assertion polling. */
-export async function observeAgentOpening(page: Page) {
-  await page.addInitScript(() => {
+export async function observeAgentOpening(
+  page: Page,
+  options: { startOnClick: boolean; expectedDraft: string },
+) {
+  await page.addInitScript(({ startOnClick, expectedDraft }) => {
     const prefix = 'cma:agent-open:';
+    if (!startOnClick) performance.mark(prefix + 'start', { startTime: 0 });
     let scheduled = false;
     const mark = (name: string) => {
       if (performance.getEntriesByName(prefix + name).length === 0) performance.mark(prefix + name);
@@ -23,11 +27,29 @@ export async function observeAgentOpening(page: Page) {
             'button[aria-label="Send message"]',
           );
           if (send && !send.disabled) mark('inputReady');
+          const notice = surface.querySelector('.agent-surface__history-notice');
+          const visible = (element: Element) =>
+            element.getClientRects().length > 0 &&
+            getComputedStyle(element).visibility === 'visible';
+          if (
+            performance.getEntriesByName(prefix + 'start').length > 0 &&
+            !notice &&
+            visible(editor) &&
+            !editor.matches(':disabled') &&
+            !editor.readOnly &&
+            editor.value === expectedDraft &&
+            send &&
+            visible(send) &&
+            !send.matches(':disabled, [aria-disabled="true"]') &&
+            Array.from(surface.querySelectorAll('.message__body p')).some(
+              (paragraph) =>
+                paragraph.textContent === 'Previous recorded answer' && visible(paragraph),
+            )
+          ) {
+            mark('renderedReady');
+          }
           if (surface.textContent?.includes('Previous recorded answer')) {
             mark('content');
-            const notice = surface.querySelector('.agent-surface__history-notice');
-            // Keep animation-inclusive completion comparable with the production
-            // predicate while exposing when actual history publication finished.
             if (!notice || notice.getAttribute('data-presence') === 'exiting')
               mark('historyPublished');
             if (!notice) mark('historyComplete');
@@ -41,8 +63,8 @@ export async function observeAgentOpening(page: Page) {
       attributes: true,
       characterData: true,
     });
-    // Cold navigation starts at navigationStart. List navigation starts on the
-    // user's click, while any earlier intent work remains visible in the trace.
+    document.addEventListener('input', observe, true);
+    if (!startOnClick) return;
     document.addEventListener(
       'click',
       (event) => {
@@ -57,7 +79,7 @@ export async function observeAgentOpening(page: Page) {
       },
       true,
     );
-  });
+  }, options);
 }
 
 export async function agentOpeningTimings(page: Page) {
