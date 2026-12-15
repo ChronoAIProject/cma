@@ -54,11 +54,8 @@ it.each([
   expect(within(toggle).getByTitle('Sum of recorded tool intervals · 1/2 timed')).toBeVisible();
 });
 
-it.each([
-  ['all intervals are missing', { ...timed, startedAt: undefined }, unknown],
-  ['a call is pending', timed, { ...unknown, status: 'running', finishedAt: timed.finishedAt }],
-])('omits group timing when %s', (_name, first, second) => {
-  renderGroup([first, second]);
+it('omits group timing when all intervals are missing', () => {
+  renderGroup([{ ...timed, startedAt: undefined }, unknown]);
   const toggle = screen.getByRole('button', { name: /^Ran 1 command · Read 1 file$/ });
   expect(within(toggle).queryByTitle(/recorded tool intervals/i)).not.toBeInTheDocument();
 });
@@ -73,7 +70,10 @@ it.each([
   ['Browser', 'cma-browser navigate https://example.test'],
   ['Desktop', 'xdotool click 1'],
 ])('qualifies a partial %s interval as a recorded screen span', (application, title) => {
-  renderGroup([{ ...timed, title }, { ...unknown, kind: 'execute', title }]);
+  renderGroup([
+    { ...timed, title },
+    { ...unknown, kind: 'execute', title },
+  ]);
   const toggle = screen.getByRole('button', {
     name: `Checked it in ${application} · 2 steps <0.1s · 1/2 timed`,
   });

@@ -48,11 +48,12 @@ it.each([
     const view = render(<ToolCallRow tool={tool} />);
     fireEvent.click(screen.getByRole('button', { name: /Ran 1 command/ }));
     const row = screen.getByRole('article', { name: `Tool call: ${title}` });
-    expect(row).toHaveTextContent(text);
+    expect(row).not.toHaveTextContent(text);
     fireEvent.click(
       within(row).getByRole('button', { name: /mcp\.cma_access\.describe_deliverable/ }),
     );
-    expect(within(row).getByLabelText('Recorded output')).toHaveTextContent(text);
+    const dialog = screen.getByRole('dialog', { name: title });
+    expect(within(dialog).getByLabelText('Recorded output')).toHaveTextContent(text);
     view.unmount();
   }
 });

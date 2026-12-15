@@ -407,8 +407,10 @@ it('names the full lineage and exposes messages, approvals, tools, reasoning, us
   const tool = screen.getByRole('article', { name: 'Tool call: Typecheck' });
   expect(within(tool).getByRole('img', { name: 'Completed' })).toBeInTheDocument();
   await actor.click(within(tool).getByRole('button', { name: /Typecheck/ }));
-  expect(tool.querySelector('.tool-call__details pre')).toHaveTextContent('Typecheck');
+  const details = screen.getByRole('dialog', { name: 'Typecheck' });
+  expect(within(details).getByText('Typecheck', { selector: 'pre' })).toBeVisible();
   expect(within(tool).queryByTitle('Recorded tool interval')).not.toBeInTheDocument();
+  await actor.keyboard('{Escape}');
   expect(screen.queryByText('Check the types.')).not.toBeInTheDocument();
   expect(screen.getByText('Conversation recovery')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Turn token usage' })).toHaveAccessibleDescription(

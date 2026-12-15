@@ -52,13 +52,14 @@ test('LOCAL long tool paths preserve visible status at desktop and mobile widths
         }),
       )
       .toEqual({ rowFits: true, statusFits: true, pageFits: true });
-    await tool.getByRole('button', { expanded: false }).click();
-    await expect(tool.locator('.tool-call__details')).toHaveText(title);
+    const detailsButton = tool.getByRole('button', { name: /Read file/ });
+    await detailsButton.click();
+    const dialog = page.getByRole('dialog', { name: title, exact: true });
+    const details = dialog.locator('pre');
+    await expect(details).toHaveText(title);
     await expect
       .poll(() =>
-        tool
-          .locator('.tool-call__details pre')
-          .evaluate((details) => details.scrollWidth <= details.clientWidth + 1),
+        details.evaluate((element) => element.scrollWidth <= element.clientWidth + 1),
       )
       .toBe(true);
     await page.screenshot({
@@ -66,7 +67,9 @@ test('LOCAL long tool paths preserve visible status at desktop and mobile widths
       fullPage: true,
       animations: 'disabled',
     });
-    await tool.getByRole('button', { expanded: true }).click();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(detailsButton).toBeFocused();
   }
   expect(boundary.writes).toEqual([]);
   expect(boundary.unexpected).toEqual([]);

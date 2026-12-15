@@ -49,11 +49,16 @@ for (const width of [390, 1600]) {
           await page.getByRole('button', { name: /Ran 3 commands/ }).click();
           for (const { title, code } of commands) {
             const tool = page.getByRole('article', { name: `Tool call: ${title}`, exact: true });
-            await tool.getByRole('button', { name: new RegExp(title) }).click();
             await expect(tool.getByRole('img', { name: 'Failed', exact: true })).toBeVisible();
-            await expect(tool.getByLabel('Recorded output')).toHaveText(output);
-            if (code === undefined) await expect(tool.getByText(/Exit code/)).toHaveCount(0);
-            else await expect(tool.getByText(`Exit code ${code}`, { exact: true })).toBeVisible();
+            const details = tool.getByRole('button', { name: new RegExp(title) });
+            await details.click();
+            const dialog = page.getByRole('dialog', { name: title, exact: true });
+            await expect(dialog.getByLabel('Recorded output')).toHaveText(output);
+            if (code === undefined) await expect(dialog.getByText(/Exit code/)).toHaveCount(0);
+            else await expect(dialog.getByText(`Exit code ${code}`, { exact: true })).toBeVisible();
+            await page.keyboard.press('Escape');
+            await expect(dialog).toHaveCount(0);
+            await expect(details).toBeFocused();
           }
           await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
           const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
