@@ -5,6 +5,7 @@ import { fieldState } from '../ui/forms/fieldBinding';
 import { useState } from 'react';
 import { usePublisherPages } from '../data/publisherReads';
 import type { ProfileKind, ProfileReference } from '@cma/client';
+import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { IconRefreshOutline16 } from '../ui/icons';
 import type { PublisherProfile, PublisherProfileChoice, TriggerPublisherClient } from './client';
@@ -71,22 +72,35 @@ export function ProfilePicker({
         <>
           <Presence>
             {failure === undefined ? null : (
-              <div role="alert">
-                <p>{failure}</p>
-                <Button
-                  icon={<IconRefreshOutline16 />}
-                  disabled={disabled || loading}
-                  onClick={() => setReload((current) => current + 1)}
-                >
-                  Try again
-                </Button>
-              </div>
+              <Alert
+                tone="error"
+                actions={
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    icon={<IconRefreshOutline16 />}
+                    disabled={disabled || loading}
+                    onClick={() => setReload((current) => current + 1)}
+                  >
+                    Try again
+                  </Button>
+                }
+              >
+                {failure}
+              </Alert>
             )}
           </Presence>
           {!profilePages.hasMore ? null : (
-            <Button disabled={disabled || loading} onClick={() => void profilePages.more()}>
-              Load more
-            </Button>
+            <div className="trigger-inline-actions">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={disabled || loading}
+                onClick={() => void profilePages.more()}
+              >
+                Load more
+              </Button>
+            </div>
           )}
         </>
       }

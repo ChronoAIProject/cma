@@ -186,7 +186,41 @@ export function SandboxRuntimeUpdate({
 
   return (
     <section className="sandbox-page__band" aria-label="Runtime">
-      <h2>Runtime</h2>
+      <div className="sandbox-page__toolbar">
+        <h2>Runtime</h2>
+        {unresolved ? (
+          <Button variant="outline" size="sm" disabled={unavailable} onClick={command.retry}>
+            {submitting ? 'Requesting update…' : 'Retry update request'}
+          </Button>
+        ) : retrying ? (
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={!canRetry}
+            aria-describedby={blockedReason ? reasonId : undefined}
+            onClick={() => {
+              if (retryTarget)
+                setConfirmation({ client, sandboxId, ownerId, epoch, target: retryTarget });
+            }}
+          >
+            Retry runtime update
+          </Button>
+        ) : state !== 'up_to_date' ? (
+          <Button
+            variant={state === 'queued' || state === 'updating' ? 'outline' : 'primary'}
+            size="sm"
+            disabled={unavailable || !current.canUpdate}
+            aria-describedby={blockedReason ? reasonId : undefined}
+            onClick={() => command.start(current.latestVersion, parked)}
+          >
+            {state === 'queued'
+              ? 'Update queued'
+              : state === 'updating'
+                ? 'Updating runtime…'
+                : 'Update runtime'}
+          </Button>
+        ) : null}
+      </div>
       <div className="sandbox-recovery" data-state={requesting ? 'requesting' : state}>
         <div className="sandbox-recovery__icon" aria-hidden="true">
           <StateDot
@@ -258,34 +292,6 @@ export function SandboxRuntimeUpdate({
           recoveryRequestId={recoveryConflict?.requestId}
         />
       )}
-      {unresolved ? (
-        <Button disabled={unavailable} onClick={command.retry}>
-          {submitting ? 'Requesting update…' : 'Retry update request'}
-        </Button>
-      ) : retrying ? (
-        <Button
-          disabled={!canRetry}
-          aria-describedby={blockedReason ? reasonId : undefined}
-          onClick={() => {
-            if (retryTarget)
-              setConfirmation({ client, sandboxId, ownerId, epoch, target: retryTarget });
-          }}
-        >
-          Retry runtime update
-        </Button>
-      ) : state !== 'up_to_date' ? (
-        <Button
-          disabled={unavailable || !current.canUpdate}
-          aria-describedby={blockedReason ? reasonId : undefined}
-          onClick={() => command.start(current.latestVersion, parked)}
-        >
-          {state === 'queued'
-            ? 'Update queued'
-            : state === 'updating'
-              ? 'Updating runtime…'
-              : 'Update runtime'}
-        </Button>
-      ) : null}
       <Modal
         open={confirmation !== undefined}
         onClose={() => setConfirmation(undefined)}
@@ -293,7 +299,9 @@ export function SandboxRuntimeUpdate({
         description={confirmation ? `Runtime image: ${confirmation.target}` : undefined}
         footer={
           <>
-            <Button onClick={() => setConfirmation(undefined)}>Cancel</Button>
+            <Button variant="ghost" onClick={() => setConfirmation(undefined)}>
+              Cancel
+            </Button>
             <Button
               variant="primary"
               disabled={!canRetry || confirmation?.target !== retryTarget || unresolved}

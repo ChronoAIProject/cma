@@ -120,14 +120,17 @@ export function SandboxRecoveryNotice({
               {stale ? (
                 <p>Reconnecting to status updates. The last confirmed stage is shown.</p>
               ) : null}
-              {onDetails === undefined || completion.completed ? null : (
-                <Button size="sm" onClick={onDetails}>
+            </div>
+            {onDetails === undefined || completion.completed ? null : (
+              <div className="sandbox-recovery__actions">
+                <Button variant="outline" size="sm" onClick={onDetails}>
                   Sandbox details
                 </Button>
-              )}
-            </div>
+              </div>
+            )}
             {completion.completed ? (
               <Button
+                variant="ghost"
                 size="sm"
                 icon={<IconCloseOutline16 />}
                 aria-label="Dismiss recovery status"

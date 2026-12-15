@@ -284,6 +284,7 @@ export function DocumentRegistry({
           tone="error"
           actions={
             <Button
+              variant="outline"
               size="sm"
               ref={itemRef('retry')}
               onClick={() => {
@@ -319,6 +320,7 @@ export function DocumentRegistry({
           <p>{empty.description}</p>
           {normalizedQuery ? (
             <Button
+              variant="outline"
               size="sm"
               ref={itemRef('clear')}
               onClick={() => replaceLibraryFilters(viewer, { scope, query: '' })}
@@ -329,9 +331,11 @@ export function DocumentRegistry({
         </div>
       ) : null}
       {next ? (
-        <Button disabled={loading} onClick={() => setCursor(next)}>
-          Load more
-        </Button>
+        <div className="documents-page__more">
+          <Button variant="outline" size="sm" disabled={loading} onClick={() => setCursor(next)}>
+            Load more
+          </Button>
+        </div>
       ) : null}
       {deleting ? (
         <DocumentDeleteDialog
@@ -355,7 +359,7 @@ export function DocumentRegistry({
         onClose={() => setCreate(false)}
         footer={
           <>
-            <Button disabled={busy} onClick={() => setCreate(false)}>
+            <Button variant="outline" disabled={busy} onClick={() => setCreate(false)}>
               Cancel
             </Button>
             <Button
@@ -435,19 +439,23 @@ export function DocumentRegistry({
               )}
               <p>You can return to Artifacts in this browser tab to resume this request.</p>
               {refused && !recovery?.uncertain && !recoveryError ? (
-                <Button
-                  onClick={() => {
-                    const storageError = writeCreationRecovery(viewer);
-                    if (storageError) {
-                      setSaved({ recovery, error: storageError });
-                      return;
-                    }
-                    setSaved({});
-                    setCreateError(undefined);
-                  }}
-                >
-                  Edit as a new request
-                </Button>
+                <div className="document-creation-fields__actions">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      const storageError = writeCreationRecovery(viewer);
+                      if (storageError) {
+                        setSaved({ recovery, error: storageError });
+                        return;
+                      }
+                      setSaved({});
+                      setCreateError(undefined);
+                    }}
+                  >
+                    Edit as a new request
+                  </Button>
+                </div>
               ) : null}
               <CreationRequestHelp request={intent} status={recovery?.status} refused={refused} />
             </>

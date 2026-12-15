@@ -75,10 +75,12 @@ export function MetricDetail({
     : undefined;
   return (
     <section ref={sectionRef} className="usage-metric-detail" aria-label="Sandbox usage details">
-      <h2>{detail.data?.row.name ?? sandboxId}</h2>
-      <Button variant="outline" size="sm" data-usage-detail-close="true" onClick={onClose}>
-        Close usage details
-      </Button>
+      <div className="usage-section-heading">
+        <h2>{detail.data?.row.name ?? sandboxId}</h2>
+        <Button variant="outline" size="sm" data-usage-detail-close="true" onClick={onClose}>
+          Close usage details
+        </Button>
+      </div>
       <MetricsNotice failure={detail.error} onRetry={detail.retry} />
       {detail.loading && (
         <AsyncStatus as="p" live="polite">
@@ -105,9 +107,15 @@ export function MetricDetail({
             <p>Shared Sandbox usage: multiple Agents share these CPU, memory and disk resources.</p>
           )}
           {admin && (
-            <Button size="sm" onClick={() => onOwner?.(detail.data!.row.owner.subject)}>
-              View this owner's usage
-            </Button>
+            <div className="usage-metric-actions">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => onOwner?.(detail.data!.row.owner.subject)}
+              >
+                View this owner's usage
+              </Button>
+            </div>
           )}
           {actions?.(detail.data.row, sandboxRowIdentity(detail.data.row), detail.revalidating)}
           {measured ? (
@@ -153,14 +161,17 @@ export function MetricDetail({
               }
             />
           ))}
-          <Button
-            ref={historyToggle}
-            size="sm"
-            aria-expanded={historyExpanded}
-            onClick={() => setShowHistory((value) => !value)}
-          >
-            Lifecycle history
-          </Button>
+          <div className="usage-metric-actions">
+            <Button
+              ref={historyToggle}
+              variant="outline"
+              size="sm"
+              aria-expanded={historyExpanded}
+              onClick={() => setShowHistory((value) => !value)}
+            >
+              Lifecycle history
+            </Button>
+          </div>
           {historyExpanded && (
             <UsageHistory client={history} id={sandboxId} onClose={closeHistory} />
           )}

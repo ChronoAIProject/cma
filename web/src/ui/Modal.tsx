@@ -116,6 +116,7 @@ export function Modal({
                     {title}
                   </h2>
                   <Button
+                    variant="ghost"
                     size="sm"
                     placement="modal__close"
                     aria-label="Close"

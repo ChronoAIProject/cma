@@ -37,3 +37,10 @@
 .account-limits__facts dd {
   margin: 4px 0 0;
 }
+
+.account-limits__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}

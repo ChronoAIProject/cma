@@ -4,6 +4,7 @@ import type { ResourceViewsClient } from './client';
 import { authorizedArtifacts, useAgentArtifacts } from '../data/resourceDetails';
 import { useTransientRead } from '../data/transientRead';
 import { Button } from '../ui/Button';
+import { IconRefreshOutline16 } from '../ui/icons';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import './AgentArtifacts.css';
 
@@ -99,10 +100,19 @@ export function AgentArtifacts({
   const active = download?.read === read ? download : undefined;
   return (
     <section className="agent-artifacts" aria-label="Approved Agent artifacts">
-      <p>Files explicitly published for this Agent’s readers.</p>
-      <Button size="sm" disabled={!enabled} onClick={current.reload}>
-        Refresh artifacts
-      </Button>
+      <div className="agent-artifacts__header">
+        <p>Files explicitly published for this Agent’s readers.</p>
+        <Button
+          variant="outline"
+          size="sm"
+          icon={<IconRefreshOutline16 />}
+          aria-label="Refresh artifacts"
+          disabled={!enabled}
+          onClick={current.reload}
+        >
+          Refresh
+        </Button>
+      </div>
       {active?.message === undefined ? null : <p role="alert">{active.message}</p>}
       {current.state.status === 'loading' ? (
         <AsyncStatus kind="loading" message="Loading approved artifacts" />
@@ -121,11 +131,13 @@ export function AgentArtifacts({
                   <span>{artifact.name}</span>
                   <span>{artifact.size_bytes.toLocaleString()} bytes</span>
                   <Button
+                    variant="outline"
                     size="sm"
+                    aria-label={`Download ${artifact.name}`}
                     disabled={active !== undefined && active.message === undefined}
                     onClick={() => void run(artifact)}
                   >
-                    Download {artifact.name}
+                    Download
                   </Button>
                 </li>
               ))}
@@ -133,14 +145,18 @@ export function AgentArtifacts({
           )}
           <div className="agent-artifacts__pages">
             <Button
+              variant="outline"
               size="sm"
+              aria-label="Previous artifacts"
               disabled={cursors.length === 1}
               onClick={() => setCursors((values) => values.slice(0, -1))}
             >
-              Previous artifacts
+              Previous
             </Button>
             <Button
+              variant="outline"
               size="sm"
+              aria-label="Next artifacts"
               disabled={current.state.value.next === undefined}
               onClick={() => {
                 if (current.state.status === 'ready') {
@@ -149,7 +165,7 @@ export function AgentArtifacts({
                 }
               }}
             >
-              Next artifacts
+              Next
             </Button>
           </div>
         </>

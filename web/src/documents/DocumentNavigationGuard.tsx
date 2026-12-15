@@ -57,7 +57,9 @@ export function DocumentNavigationGuard({
       onClose={() => confirmation?.stay()}
       footer={
         <>
-          <Button onClick={() => confirmation?.stay()}>Stay</Button>
+          <Button variant="outline" onClick={() => confirmation?.stay()}>
+            Stay
+          </Button>
           <Button variant="primary" onClick={() => confirmation?.leave()}>
             Leave without saving
           </Button>

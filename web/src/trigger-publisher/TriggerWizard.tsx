@@ -332,13 +332,17 @@ export function TriggerWizard({
               onSelect={select}
             />
             {Object.keys(profileErrors).length === 0 ? null : (
-              <Button
-                icon={<IconRefreshOutline16 />}
-                disabled={locked}
-                onClick={() => setProfileReload((value) => value + 1)}
-              >
-                Retry profile revisions
-              </Button>
+              <div className="trigger-inline-actions">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  icon={<IconRefreshOutline16 />}
+                  disabled={locked}
+                  onClick={() => setProfileReload((value) => value + 1)}
+                >
+                  Retry profile revisions
+                </Button>
+              </div>
             )}
           </>
         ) : null}
@@ -416,9 +420,16 @@ export function TriggerWizard({
                   'The saved draft changed. Your changes are still here.'}
               </p>
               {command.failure?.uncertain ? (
-                <Button disabled={command.pending} onClick={command.retry}>
-                  Retry original request
-                </Button>
+                <div className="trigger-inline-actions">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={command.pending}
+                    onClick={command.retry}
+                  >
+                    Retry original request
+                  </Button>
+                </div>
               ) : null}
               {conflict ? (
                 reloadConfirm ? (
@@ -430,9 +441,16 @@ export function TriggerWizard({
                     onCancel={() => setReloadConfirm(false)}
                   />
                 ) : (
-                  <Button disabled={locked} onClick={() => setReloadConfirm(true)}>
-                    Load current draft
-                  </Button>
+                  <div className="trigger-inline-actions">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={locked}
+                      onClick={() => setReloadConfirm(true)}
+                    >
+                      Load current draft
+                    </Button>
+                  </div>
                 )
               ) : null}
             </div>

@@ -17,6 +17,13 @@
 .resource-sharing p {
   color: var(--dsw-alias-label-secondary);
 }
+.resource-sharing__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
 .resource-sharing__scope {
   margin-bottom: 16px;
 }
