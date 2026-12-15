@@ -221,7 +221,7 @@ it('folds operations by default while keeping failures and approvals discoverabl
     },
   });
   const view = render(<MessageStream conversation={conversation} onApproval={() => {}} />);
-  const operation = screen.getByRole('button', { name: 'Read instructions Duration unavailable' });
+  const operation = screen.getByRole('button', { name: 'Read instructions' });
   expect(operation).toHaveAttribute('aria-expanded', 'false');
   expect(
     screen.queryByRole('article', { name: 'Tool call: Read instructions' }),
@@ -324,7 +324,7 @@ it('keeps operation disclosures in their own turns', () => {
   });
   render(<MessageStream conversation={conversation} onApproval={() => {}} />);
   const disclosures = screen.getAllByRole('button', {
-    name: /^(First|Second) turn operation Duration unavailable$/,
+    name: /^(First|Second) turn operation$/,
   });
   expect(disclosures).toHaveLength(2);
   fireEvent.click(disclosures[0]!);

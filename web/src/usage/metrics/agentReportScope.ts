@@ -11,7 +11,7 @@ export function matchesAgentReport(report: UsageMetricReport, selection: Selecti
     (filters.runtime_version ?? '') === selection.runtime &&
     (filters.sandbox_id ?? '') === selection.sandbox &&
     (filters.agent_id ?? '') === selection.agent &&
-    filters.search.trim() === selection.search.trim() &&
+    filters.search.trim().toLowerCase() === selection.search.trim().toLowerCase() &&
     filters.statuses.join(',') === selection.status &&
     (selection.range !== 'custom' ||
       (Number(query.from) === Math.floor(Date.parse(selection.from) / 1000) &&

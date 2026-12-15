@@ -224,7 +224,7 @@ for (const theme of ['light', 'dark']) {
       fixture.append({ type: 'turn_completed', turn_sequence: 1 });
       await page.setViewportSize({ width: 195, height: 422 });
       const failedSummary = transcript.getByRole('button', {
-        name: 'Ran 1 command Duration unavailable · 1 failed',
+        name: 'Ran 1 command <0.1s · 1 failed',
         exact: true,
       });
       await failedSummary.focus();
