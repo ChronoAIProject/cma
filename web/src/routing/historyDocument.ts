@@ -5,6 +5,7 @@ import {
   saveHistoryHandoff,
 } from '../state/historyHandoff';
 import { tabRecoveryScope } from '../state/recoveryScope';
+import { retainTaskPrefill, taskPrefillLanding } from './taskPrefill';
 
 const handoffParameter = 'cmaHistoryDocument';
 
@@ -33,7 +34,21 @@ function matchingHandoff(url: URL, id: string) {
 export function prepareHistoryDocument(
   replace = (destination: string) => window.location.replace(destination),
 ): boolean {
-  const url = new URL(window.location.href);
+  const initial = new URL(window.location.href);
+  const landing =
+    import.meta.env.VITE_TASK_HOME_PREFILL_ENABLED === 'true'
+      ? taskPrefillLanding(initial, handoffParameter)
+      : undefined;
+  const url = landing?.clean ?? initial;
+  let prefill = landing?.prefill;
+  if (landing) {
+    try {
+      window.history.replaceState(window.history.state, '', url.href);
+    } catch {
+      prefill = undefined;
+    }
+  }
+  const initialPrefill = landing?.transient ? undefined : prefill;
   const handoff = url.searchParams.get(handoffParameter);
   const indexed =
     browserHistoryIndex() !== undefined ||
@@ -49,7 +64,10 @@ export function prepareHistoryDocument(
       window.history.replaceState(state, '', url.href);
       return true;
     }
-    if (indexed) return true;
+    if (indexed) {
+      if (initialPrefill) retainTaskPrefill(initialPrefill);
+      return true;
+    }
     url.searchParams.set(handoffParameter, crypto.randomUUID());
     replace(url.href);
     return false;
@@ -66,6 +84,7 @@ export function prepareHistoryDocument(
         snapshot.destination,
       );
       clearHistoryHandoff(handoff);
+      if (landing?.transient && prefill) retainTaskPrefill(prefill);
       return true;
     }
     if (!isRetainableHistoryState(window.history.state))
@@ -74,7 +93,10 @@ export function prepareHistoryDocument(
     url.searchParams.delete(handoffParameter);
     if (indexed) window.history.replaceState(window.history.state, '', url.href);
   }
-  if (indexed) return true;
+  if (indexed) {
+    if (initialPrefill) retainTaskPrefill(initialPrefill);
+    return true;
+  }
 
   // A distinct URL creates a new Document; replacing/reloading the identical URL does not.
   // Carry only existing history state across that replacement, never an editor draft.
@@ -86,6 +108,8 @@ export function prepareHistoryDocument(
   const id = crypto.randomUUID();
   saveHistoryHandoff(id, { state, destination: url.href });
   url.searchParams.set(handoffParameter, id);
+  if (initialPrefill)
+    url.search = new URL(initialPrefill.returnTo, url).search + '&' + url.search.slice(1);
   replace(url.href);
   return false;
 }
