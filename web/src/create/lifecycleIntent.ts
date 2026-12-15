@@ -280,6 +280,7 @@ export function useLifecycleIntent(
       const readCreateAccount = client.readCreateAccount;
       if (readCreateAccount) {
         let account: string | undefined;
+        let accountConfirmed = false;
         try {
           // Hold the owner-scoped records while the account read is in flight.
           holdTaskCreateRecord(draftKey);
@@ -289,16 +290,19 @@ export function useLifecycleIntent(
             AbortSignal.timeout(createAccountTimeoutMs),
           ]);
           account = await raceWithAbortSignal(signal, () => readCreateAccount(signal));
+          accountConfirmed = true;
         } catch {
           // An unavailable account read cannot authorize a create.
         }
         if (abort.signal.aborted || live.current !== generation) return;
         const currentIntent =
           current.current === attempted && isCurrentLifecycleIntent(storageScope, attempted);
-        if (!owner || account !== owner || !currentIntent) {
+        if (!accountConfirmed || !owner || account !== owner || !currentIntent) {
           if (currentIntent) retain(attempted, previous);
           setConnection(undefined);
-          setFailure({ kind: 'account' });
+          setFailure({
+            kind: accountConfirmed && currentIntent ? 'account' : 'account-unconfirmed',
+          });
           return;
         }
       }
