@@ -33,17 +33,25 @@ export function UsageHistory({
     void query.refetch();
   }
   return (
-    <section aria-label="Sandbox usage history">
-      <h3>Lifecycle history</h3>
-      <p className="usage-history-sandbox">{id}</p>
-      <Button ref={close} onClick={onClose}>
-        Close history
-      </Button>
+    <section className="usage-history" aria-label="Sandbox usage history">
+      <div className="usage-section-heading">
+        <div>
+          <h3>Lifecycle history</h3>
+          <p className="usage-history-sandbox">{id}</p>
+        </div>
+        <Button ref={close} variant="outline" size="sm" onClick={onClose}>
+          Close history
+        </Button>
+      </div>
       {failed ? (
         <Alert
           tone="error"
           title="History unavailable"
-          actions={<Button onClick={retry}>Retry history</Button>}
+          actions={
+            <Button variant="outline" size="sm" onClick={retry}>
+              Retry history
+            </Button>
+          }
         />
       ) : page?.items.length === 0 ? (
         <AsyncStatus as="p" live="polite">
@@ -76,9 +84,19 @@ export function UsageHistory({
           ))}
         </Table>
       )}
-      {cursor ? <Button onClick={() => setRequest({})}>First history page</Button> : null}
-      {next ? (
-        <Button onClick={() => setRequest({ cursor: next })}>Next history page</Button>
+      {cursor || next ? (
+        <div className="usage-metric-actions">
+          {cursor ? (
+            <Button variant="outline" size="sm" onClick={() => setRequest({})}>
+              First history page
+            </Button>
+          ) : null}
+          {next ? (
+            <Button variant="outline" size="sm" onClick={() => setRequest({ cursor: next })}>
+              Next history page
+            </Button>
+          ) : null}
+        </div>
       ) : null}
     </section>
   );

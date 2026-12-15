@@ -88,7 +88,7 @@ export function DocumentDeletion({
     <>
       <Button
         size="sm"
-        variant="ghost"
+        variant="danger"
         disabled={disabled}
         onClick={() => {
           if (!intent || !error) {
@@ -115,11 +115,12 @@ export function DocumentDeletion({
         onClose={close}
         footer={
           <>
-            <Button disabled={busy} onClick={close}>
+            <Button variant="outline" disabled={busy} onClick={close}>
               Cancel
             </Button>
             {refused ? (
               <Button
+                variant="outline"
                 disabled={busy}
                 onClick={() => {
                   close();
