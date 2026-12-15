@@ -1,8 +1,11 @@
 use std::sync::Arc;
 
 use axum::{extract::RawQuery, http::StatusCode, routing::get, Json, Router};
+use layer2_core::sandbox::agent_access::AgentAccessError;
 use layer2_core::sandbox::agent_access_catalog::CatalogLookup;
 use serde_json::{json, Value};
+
+use crate::runtime_request_audit::tests::LogCapture;
 
 use super::super::super::{SecretValue, StoreError, VisitorCredentialSource};
 use super::*;
@@ -125,15 +128,15 @@ async fn no_auth_service_is_listed_and_requestable() {
     }
 }
 
+fn join(entries: Value, metadata: Value) -> Result<RequestableCatalog, ServiceConnectionError> {
+    join_catalog(
+        serde_json::from_value(entries).unwrap(),
+        serde_json::from_value(metadata).unwrap(),
+    )
+}
+
 #[test]
 fn requestable_catalog_requires_matching_authoritative_metadata() {
-    fn join(entries: Value, metadata: Value) -> Result<RequestableCatalog, ServiceConnectionError> {
-        join_catalog(
-            serde_json::from_value(entries).unwrap(),
-            serde_json::from_value(metadata).unwrap(),
-        )
-    }
-
     let catalog_id = uuid::Uuid::new_v4().to_string();
     assert!(join(catalog_rows(), json!({"services": []})).is_err());
     let mut metadata = service_rows(&catalog_id);
@@ -141,12 +144,150 @@ fn requestable_catalog_requires_matching_authoritative_metadata() {
     assert!(join(catalog_rows(), metadata).is_err());
 
     let mut metadata = service_rows(&catalog_id);
-    metadata["services"][0]["auth_method"] = json!("bearer");
+    metadata["services"][0]["service_type"] = json!("inference");
     assert!(join(catalog_rows(), metadata).is_err());
 
     let mut metadata = service_rows(&catalog_id);
     metadata["services"][0]["id"] = metadata["services"][1]["id"].clone();
     assert!(join(catalog_rows(), metadata).is_err());
+}
+
+#[test]
+fn documented_provider_methods_keep_both_rows_requestable() {
+    let mut metadata = service_rows("fixture-formalization");
+    metadata["services"][1]["auth_method"] = json!("none");
+    let requested = [ServiceId::new("lean4human"), ServiceId::new("notes")];
+    let joined = ["bearer", "header", "query", "path"].map(|method| {
+        let mut entries = catalog_rows();
+        entries["entries"][1]["auth_method"] = json!(method);
+        (method, join(entries, metadata.clone()))
+    });
+    let rejected: Vec<_> = joined
+        .iter()
+        .filter_map(|(method, result)| result.is_err().then_some(*method))
+        .collect();
+    assert!(
+        rejected.is_empty(),
+        "rejected provider methods: {rejected:?}"
+    );
+    for (_, result) in joined {
+        let catalog = result.unwrap();
+        assert_eq!(catalog.entries().len(), 2);
+        let bindings = catalog.bind_missing(&requested, &[]).unwrap();
+        assert_eq!(bindings.len(), 2);
+        assert_eq!(
+            bindings[0].approval_fingerprint,
+            "85f9f6ac6126721c53bdb4f6703ccf6da4a7ba3a7d537313a2b5b7624d734633"
+        );
+        assert_eq!(catalog.verify_bindings(&bindings), Ok(()));
+    }
+}
+
+#[test]
+fn unexplained_method_conflicts_omit_only_their_rows_and_log_one_count() {
+    let mut entries = catalog_rows();
+    entries["entries"][2]["auth_method"] = json!("unrecognized");
+    let mut metadata = service_rows("fixture-formalization");
+    metadata["services"][0]["auth_method"] = json!("bearer");
+    metadata["services"][2]["visibility"] = json!("public");
+    let mut conflicting_entry = entries["entries"][1].clone();
+    conflicting_entry["slug"] = json!("calendar");
+    conflicting_entry["auth_method"] = json!("header");
+    entries["entries"]
+        .as_array_mut()
+        .unwrap()
+        .push(conflicting_entry);
+    let mut conflicting_identity = metadata["services"][1].clone();
+    conflicting_identity["id"] = json!("fixture-calendar");
+    conflicting_identity["slug"] = json!("calendar");
+    metadata["services"]
+        .as_array_mut()
+        .unwrap()
+        .push(conflicting_identity);
+    let logs = LogCapture::default();
+    let subscriber = tracing_subscriber::fmt()
+        .json()
+        .without_time()
+        .with_writer(logs.clone())
+        .finish();
+    let catalog = tracing::subscriber::with_default(subscriber, || join(entries, metadata))
+        .expect("an unexplained method only excludes its own row");
+    assert_eq!(catalog.entries().len(), 1);
+    for slug in ["lean4human", "private", "calendar"] {
+        assert_eq!(
+            catalog.bind_missing(&[ServiceId::new(slug)], &[]),
+            Err(AgentAccessError::CatalogUnlisted)
+        );
+    }
+    let bindings = catalog
+        .bind_missing(&[ServiceId::new("notes")], &[])
+        .unwrap();
+    assert_eq!(catalog.verify_bindings(&bindings), Ok(()));
+
+    let logs = logs.text();
+    let mut events = logs.lines();
+    let event: Value = serde_json::from_str(events.next().unwrap()).unwrap();
+    assert_eq!(event["level"], "WARN");
+    assert_eq!(
+        event["fields"],
+        json!({
+            "message": "Omitted requestable service catalog rows with unexplained authentication method differences",
+            "omitted_rows": 3
+        })
+    );
+    assert!(events.next().is_none());
+}
+
+#[test]
+fn effective_or_stored_method_drift_invalidates_the_pending_binding() {
+    let mut entries = catalog_rows();
+    let mut metadata = service_rows("fixture-formalization");
+    metadata["services"][1]["auth_method"] = json!("none");
+    let original = join(entries.clone(), metadata.clone()).expect("the initial override is valid");
+    let binding = original
+        .bind_missing(&[ServiceId::new("notes")], &[])
+        .unwrap();
+
+    entries["entries"][1]["auth_method"] = json!("header");
+    let changed_effective = join(entries, metadata).unwrap();
+    assert_eq!(
+        changed_effective.verify_bindings(&binding),
+        Err(AgentAccessError::CatalogChanged)
+    );
+
+    let changed_stored = join(catalog_rows(), service_rows("fixture-formalization")).unwrap();
+    assert_eq!(
+        changed_stored.verify_bindings(&binding),
+        Err(AgentAccessError::CatalogChanged)
+    );
+}
+
+#[tokio::test]
+async fn incomplete_feeds_are_rejected() {
+    use axum::http::header::{CONTENT_RANGE, LINK};
+
+    let app = Router::new()
+        .route(
+            "/partial",
+            get(|| async { (StatusCode::PARTIAL_CONTENT, Json(catalog_rows())) }),
+        )
+        .route(
+            "/content-range",
+            get(|| async { ([(CONTENT_RANGE, "items 0-2/8")], Json(catalog_rows())) }),
+        )
+        .route(
+            "/link",
+            get(|| async { ([(LINK, "</next>; rel=\"next\"")], Json(catalog_rows())) }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client = reqwest::Client::new();
+    for path in ["partial", "content-range", "link"] {
+        let response = client.get(format!("{base}/{path}")).send().await.unwrap();
+        assert!(decode_complete::<OwnerCatalog>(response).await.is_err());
+    }
+    server.abort();
 }
 
 #[test]

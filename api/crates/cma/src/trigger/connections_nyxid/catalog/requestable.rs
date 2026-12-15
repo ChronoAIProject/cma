@@ -108,6 +108,13 @@ fn join_catalog(
     catalog: OwnerCatalog,
     metadata: ServiceMetadata,
 ) -> Result<RequestableCatalog, ServiceConnectionError> {
+    #[derive(serde::Serialize)]
+    #[serde(untagged)]
+    enum ApprovalAuthMethod<'a> {
+        Stored(&'a str),
+        ProviderFallback((&'a str, &'a str)),
+    }
+
     if catalog.entries.len() > MAX_CATALOG_ROWS || metadata.services.len() > MAX_CATALOG_ROWS {
         return Err(malformed());
     }
@@ -124,6 +131,7 @@ fn join_catalog(
     }
     let mut seen = BTreeSet::new();
     let mut entries = Vec::new();
+    let mut omitted_rows = 0;
     for row in catalog.entries {
         if row.slug.is_empty() || !seen.insert(row.slug.clone()) {
             return Err(malformed());
@@ -144,11 +152,20 @@ fn join_catalog(
         }
         let target = https_endpoint(&identity.base_url)?;
         if identity.service_type != row.service_type
-            || identity.auth_method != row.auth_method
             || target.origin() != https_endpoint(&row.base_url)?.origin()
         {
             return Err(malformed());
         }
+        let auth_method = match (identity.auth_method.as_str(), row.auth_method.as_str()) {
+            (stored, resolved) if stored == resolved => ApprovalAuthMethod::Stored(stored),
+            (stored @ "none", resolved @ ("bearer" | "header" | "query" | "path")) => {
+                ApprovalAuthMethod::ProviderFallback((stored, resolved))
+            }
+            _ => {
+                omitted_rows += 1;
+                continue;
+            }
+        };
         entries.push(RequestableService {
             catalog_id: identity.id.clone(),
             slug: row.slug,
@@ -156,7 +173,7 @@ fn join_catalog(
             approval_fingerprint: layer2_core::profiles::content_digest(&(
                 target.as_str(),
                 &identity.service_type,
-                &identity.auth_method,
+                auth_method,
                 &identity.identity_propagation_mode,
                 &identity.identity_jwt_audience,
                 identity.forward_access_token,
@@ -164,6 +181,12 @@ fn join_catalog(
             ))
             .map_err(|_| malformed())?,
         });
+    }
+    if omitted_rows > 0 {
+        tracing::warn!(
+            omitted_rows,
+            "Omitted requestable service catalog rows with unexplained authentication method differences"
+        );
     }
     RequestableCatalog::new(entries).map_err(|_| malformed())
 }
