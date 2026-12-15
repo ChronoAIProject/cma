@@ -27,6 +27,47 @@ fn start(provider: &Provider) -> MetadataSpan {
 }
 
 #[test]
+fn command_duration_counts_each_span_once_with_or_without_details() {
+    let metric = "cma_mongo_command_duration_seconds";
+    for diagnostics in [None, Some(Diagnostics::default())] {
+        let recorder = metrics_exporter_prometheus::PrometheusBuilder::new()
+            .set_buckets(&[1., 2.])
+            .unwrap()
+            .build_recorder();
+        metrics::with_local_recorder(&recorder, || {
+            let provider = Provider(diagnostics);
+            let mut success = start(&provider);
+            success.started -= std::time::Duration::from_millis(900);
+            success.set_status(Status::Ok);
+            success.end();
+            drop(success);
+            let mut error = start(&provider);
+            error.started -= std::time::Duration::from_millis(1_100);
+            error.set_status(Status::error("private-error"));
+            error.end();
+            drop(error);
+            let mut unknown = start(&provider);
+            unknown.started -= std::time::Duration::from_millis(2_100);
+            drop(unknown);
+            drop(provider.build_with_context(
+                SpanBuilder::from_name("private-operation-name"),
+                &Context::new(),
+            ));
+        });
+        let rendered = recorder.handle().render();
+        for sample in [
+            format!("{metric}_count 3"),
+            format!(r#"{metric}_bucket{{le="1"}} 1"#),
+            format!(r#"{metric}_bucket{{le="2"}} 2"#),
+            format!(r#"{metric}_bucket{{le="+Inf"}} 3"#),
+        ] {
+            assert!(rendered.lines().any(|line| line == sample), "{rendered}");
+        }
+        assert!(!rendered.contains("private"));
+    }
+}
+
+#[test]
 fn disabled_details_still_count_real_command_attempts_without_private_attributes() {
     let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
     let handle = recorder.handle();

@@ -87,14 +87,21 @@ export function UsageReceiptDetail({
       </p>
       <p>Evidence cutoff {time(receipt.source_cutoff_ms)}</p>
       <p>Provider settlement status unavailable</p>
-      {receipt.correction_of && (
-        <Button size="sm" onClick={onPrevious}>
-          View previous revision
+      <div className="usage-metric-actions">
+        {receipt.correction_of && (
+          <Button variant="outline" size="sm" onClick={onPrevious}>
+            View previous revision
+          </Button>
+        )}
+        <Button
+          variant="outline"
+          size="sm"
+          aria-disabled={downloadRead.pending}
+          onClick={() => void download()}
+        >
+          Download usage receipt JSON
         </Button>
-      )}
-      <Button size="sm" aria-disabled={downloadRead.pending} onClick={() => void download()}>
-        Download usage receipt JSON
-      </Button>
+      </div>
       <AsyncStatus as="div" live="polite">
         {downloadRead.pending && 'Preparing usage receipt…'}
       </AsyncStatus>

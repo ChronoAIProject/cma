@@ -26,7 +26,7 @@ response bodies, or stack traces. Proposals and review evidence remain private.
 
 ## Frontend work
 
-Follow the five frontend rules in `CLAUDE.md` section 7. Reuse shared controls and
+Follow the frontend rules in `CLAUDE.md` section 7. Reuse shared controls and
 feedback in `web/src/ui/` with React Aria Components (version as in
 `web/package.json`) as the only interaction library and CSS Modules with zero
 new global CSS. Preserve the safe-display,

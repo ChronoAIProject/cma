@@ -18,12 +18,37 @@ impl MongoSandboxStore {
         // A timed-out session is dropped/aborted by the driver. An ambiguous
         // metadata-only commit can be verified safely on the next startup.
         prepare_cohort(self, ids, Instant::now, async |store, id| {
-            prepare(store, id).await?;
-            store.bounded_admission_agents.insert(id.clone());
-            Ok(())
+            let result = prepare(store, id).await;
+            admit_prepared_agent(&mut store.bounded_admission_agents, id, result)
         })
         .await
     }
+}
+
+fn admit_prepared_agent(
+    admitted: &mut std::collections::BTreeSet<AgentId>,
+    id: &AgentId,
+    result: Result<(), PreparationError>,
+) -> Result<(), String> {
+    match result {
+        Ok(()) => {
+            admitted.insert(id.clone());
+        }
+        Err(PreparationError::AgentMissing) => {
+            admitted.remove(id);
+            tracing::warn!(
+                target: "cma_startup",
+                parent: None,
+                phase = "agent_log_admission",
+                outcome = "skipped",
+                reason = "agent_missing",
+                agent_hash = %format_args!("{:x}", Sha256::digest(id.as_str())),
+                "Skipped a missing Agent during log admission preparation"
+            );
+        }
+        Err(PreparationError::Failed(message)) => return Err(message.into()),
+    }
+    Ok(())
 }
 
 async fn prepare_cohort<T>(
@@ -47,7 +72,22 @@ async fn prepare_cohort<T>(
     .map_err(|_| "Agent log cohort preparation exceeded 60 seconds")?
 }
 
-pub(super) async fn prepare(store: &MongoSandboxStore, id: &AgentId) -> Result<(), String> {
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum PreparationError {
+    AgentMissing,
+    Failed(&'static str),
+}
+
+impl From<&'static str> for PreparationError {
+    fn from(message: &'static str) -> Self {
+        Self::Failed(message)
+    }
+}
+
+pub(super) async fn prepare(
+    store: &MongoSandboxStore,
+    id: &AgentId,
+) -> Result<(), PreparationError> {
     let mut session = store
         .client
         .start_session()
@@ -56,13 +96,19 @@ pub(super) async fn prepare(store: &MongoSandboxStore, id: &AgentId) -> Result<(
     start_transaction(&mut session)
         .await
         .map_err(|_| "preparation transaction unavailable")?;
-    let row = store
+    let Some(row) = store
         .agents
         .find_one(doc! { "_id": id.as_str() })
         .session(&mut session)
         .await
         .map_err(|_| "preparation lookup unavailable")?
-        .ok_or("preparation Agent missing")?;
+    else {
+        session
+            .abort_guarded()
+            .await
+            .map_err(|_| "preparation abort unavailable")?;
+        return Err(PreparationError::AgentMissing);
+    };
     let agent = crate::store::agents::read_agent(&row).map_err(|_| "preparation Agent invalid")?;
     let mut entries = Vec::new();
     let result = scan_complete_log_with_session(

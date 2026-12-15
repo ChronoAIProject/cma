@@ -100,6 +100,7 @@ export function QuickMessageFields({
               </FormField>
             ))}
             <Button
+              variant="ghost"
               size="sm"
               icon={<IconTrashOutline16 />}
               aria-label={`Remove quick message ${index + 1}`}
@@ -116,15 +117,18 @@ export function QuickMessageFields({
           </p>
         )}
       </Presence>
-      <Button
-        ref={addButton}
-        variant="outline"
-        icon={<IconPlusOutline16 />}
-        disabled={disabled || value.length >= 8}
-        onClick={() => list.add({ name: '', description: '', text: '' })}
-      >
-        Add quick message
-      </Button>
+      <div className="trigger-inline-actions">
+        <Button
+          ref={addButton}
+          variant="outline"
+          size="sm"
+          icon={<IconPlusOutline16 />}
+          disabled={disabled || value.length >= 8}
+          onClick={() => list.add({ name: '', description: '', text: '' })}
+        >
+          Add quick message
+        </Button>
+      </div>
     </section>
   );
 }

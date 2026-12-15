@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { connectionIntentStorageKey } from '../state/connections';
 import { ConnectionWizard } from './ConnectionWizard';
 import {
+  ConnectionFailure,
   subscriptionService,
   type ConnectionClient,
   type ConnectionReport,
@@ -478,4 +479,116 @@ it('names the subscription row and group without the agent provider', async () =
   // Other services keep the name their record gives them.
   expect(screen.getByText('GitHub')).toBeInTheDocument();
   expect(document.body.textContent).not.toMatch(/codex/i);
+});
+
+it('stops polling and hides dead actions on terminal connection_target_not_found', async () => {
+  const { client } = fixture();
+  vi.mocked(client.check).mockRejectedValue(
+    new ConnectionFailure(404, 'connection_target_not_found'),
+  );
+  const ready = vi.fn();
+  const cancel = vi.fn();
+  render(
+    <ConnectionWizard
+      target={target}
+      client={client}
+      presentation="dialog"
+      onReady={ready}
+      onCancel={cancel}
+    />,
+  );
+  await flush();
+  const dialog = screen.getByRole('dialog', { name: 'Connect required services' });
+  expect(dialog).toBeVisible();
+  expect(screen.getByText(/Connect the accounts this Sandbox needs\./)).toBeVisible();
+  expect(screen.queryByText(/Checking your connections/)).not.toBeInTheDocument();
+  expect(screen.getByRole('region', { name: 'Required connections' })).toHaveAttribute(
+    'aria-busy',
+    'false',
+  );
+  const alert = screen.getByRole('alert');
+  expect(alert).toHaveTextContent('This Sandbox is no longer available');
+  expect(alert.textContent).not.toMatch(/session/i);
+  expect(screen.queryByRole('button', { name: 'Connect all' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Verify again' })).not.toBeInTheDocument();
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(60_000);
+  });
+  expect(client.check).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+  expect(ready).not.toHaveBeenCalled();
+
+  const closeButtons = screen.getAllByRole('button', { name: 'Close' });
+  expect(closeButtons).toHaveLength(2);
+  fireEvent.click(closeButtons[1]!);
+  expect(cancel).toHaveBeenCalledOnce();
+});
+
+it('hides Checking status and Connect all on retryable check failure while offering Verify again', async () => {
+  const { client } = fixture();
+  vi.mocked(client.check).mockRejectedValue(new ConnectionFailure(503, 'identity_unavailable'));
+  render(
+    <ConnectionWizard
+      target={target}
+      client={client}
+      presentation="dialog"
+      onReady={vi.fn()}
+      onCancel={vi.fn()}
+    />,
+  );
+  await flush();
+  expect(screen.queryByText(/Checking your connections/)).not.toBeInTheDocument();
+  expect(screen.getByRole('region', { name: 'Required connections' })).toHaveAttribute(
+    'aria-busy',
+    'false',
+  );
+  expect(screen.queryByRole('button', { name: 'Connect all' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Verify again' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
+  expect(screen.getByRole('alert')).toHaveTextContent('The connection could not be verified');
+});
+
+it('lights only satisfied progress segments even while a handoff is active', async () => {
+  const { client, connected } = fixture();
+  connected.add('api-github');
+  render(
+    <ConnectionWizard
+      target={target}
+      client={client}
+      presentation="dialog"
+      onReady={vi.fn()}
+      onCancel={vi.fn()}
+    />,
+  );
+  await flush();
+  const bar = screen.getByRole('progressbar', { name: 'Connection verification progress' });
+  expect(bar).toHaveAttribute('aria-valuenow', '1');
+  expect(bar).toHaveAttribute('aria-valuemax', '3');
+  expect(bar.querySelectorAll('[data-verified="true"]')).toHaveLength(1);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Connect all' }));
+  await flush();
+  expect(screen.getByText('Waiting for sign-in')).toBeVisible();
+  expect(bar).toHaveAttribute('aria-valuenow', '1');
+  expect(bar.querySelectorAll('[data-verified="true"]')).toHaveLength(1);
+});
+
+it('keeps Cancel available in inline mode after all connections are verified when onCancel is provided', async () => {
+  const { client, connected } = fixture();
+  connected.add('api-github');
+  connected.add('api-ornn');
+  connected.add('codex-oauth');
+  const onReady = vi.fn();
+  const onCancel = vi.fn();
+  render(
+    <ConnectionWizard target={target} client={client} onReady={onReady} onCancel={onCancel} />,
+  );
+  await flush();
+  expect(onReady).toHaveBeenCalledTimes(1);
+  expect(screen.getByText('All connections verified.')).toBeVisible();
+  const cancelButton = screen.getByRole('button', { name: 'Cancel' });
+  expect(cancelButton).toBeEnabled();
+  fireEvent.click(cancelButton);
+  expect(onCancel).toHaveBeenCalledTimes(1);
 });

@@ -8,6 +8,7 @@ import type { MetricsClient } from './metrics/model';
 export interface UsageClient {
   readonly readMeasuredUsage: ReadMeasuredUsage;
   readonly accountQuotas?: Cma['accountQuotas'];
+  readonly sandboxStanding?: Cma['sandboxStanding'];
   readonly usageMetrics: MetricsClient;
   readonly usage: Pick<Cma['usage'], 'events'>;
   readonly agents: {
@@ -47,6 +48,7 @@ export function createUsageClient(client: Cma): UsageClient {
   return {
     readMeasuredUsage: measuredUsageReader(client.auth),
     accountQuotas: client.accountQuotas,
+    sandboxStanding: client.sandboxStanding,
     usageMetrics: client.usageMetrics,
     usage: client.usage,
     agents: {

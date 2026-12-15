@@ -219,6 +219,7 @@ function PublicationForm({
       </label>
       {available || busy ? (
         <ActionButton
+          variant="primary"
           action={action}
           operation={
             action.state.phase === 'settled' && action.state.outcome.kind === 'unknown'
@@ -229,7 +230,9 @@ function PublicationForm({
           {label}
         </ActionButton>
       ) : (
-        <Button disabled>{label}</Button>
+        <Button variant="primary" disabled>
+          {label}
+        </Button>
       )}
       {message === undefined ? null : (
         <AsyncStatus as="p" live="polite">

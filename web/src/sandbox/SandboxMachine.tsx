@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import type { SandboxDetail, SandboxProfileSettings } from '../api/types';
+import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { codexProviderName } from '../profiles/modelProvider';
 import { Resources } from '../agent/Resources';
@@ -49,31 +50,34 @@ export function SandboxMachine({
       {onAlwaysOnChange === undefined ? null : (
         <section className="sandbox-page__band">
           <h2>Sandbox controls</h2>
-          <h3>Always on</h3>
+          <div className="sandbox-page__toolbar">
+            <h3>Always on</h3>
+            {sandbox.alwaysOn === true ? (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={alwaysOnBusy || busy || stale}
+                onClick={() => {
+                  setAlwaysOnBusy(true);
+                  setAlwaysOnError(undefined);
+                  void onAlwaysOnChange(false)
+                    .catch((error: unknown) => {
+                      setAlwaysOnError(
+                        error instanceof Error ? error.message : 'Could not turn off Always on.',
+                      );
+                    })
+                    .finally(() => setAlwaysOnBusy(false));
+                }}
+              >
+                Turn off Always on
+              </Button>
+            ) : null}
+          </div>
           <p className="sandbox-page__hint">
             {sandbox.alwaysOn === true
               ? 'An administrator approved Always on, so automatic pause skips this Sandbox.'
               : 'Always on is off. Only an administrator can approve an exception.'}
           </p>
-          {sandbox.alwaysOn === true ? (
-            <Button
-              size="sm"
-              disabled={alwaysOnBusy || busy || stale}
-              onClick={() => {
-                setAlwaysOnBusy(true);
-                setAlwaysOnError(undefined);
-                void onAlwaysOnChange(false)
-                  .catch((error: unknown) => {
-                    setAlwaysOnError(
-                      error instanceof Error ? error.message : 'Could not turn off Always on.',
-                    );
-                  })
-                  .finally(() => setAlwaysOnBusy(false));
-              }}
-            >
-              Turn off Always on
-            </Button>
-          ) : null}
           {alwaysOnError === undefined ? null : <p role="alert">{alwaysOnError}</p>}
         </section>
       )}
@@ -186,12 +190,17 @@ export function SandboxMachine({
           )}
         </dl>
         {settingsLoaded && settings === undefined ? (
-          <p>
-            Agent access settings could not be loaded.{' '}
-            <Button size="sm" onClick={onRetry}>
-              Try again
-            </Button>
-          </p>
+          <Alert
+            tone="warning"
+            live={false}
+            actions={
+              <Button variant="outline" size="sm" onClick={onRetry}>
+                Try again
+              </Button>
+            }
+          >
+            Agent access settings could not be loaded.
+          </Alert>
         ) : null}
       </section>
       <section className="sandbox-page__band">

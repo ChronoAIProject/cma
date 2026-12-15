@@ -7,8 +7,7 @@ import { useOriginalRequestRead } from './agentAuxiliary/originalRequest';
 import { useBrowserControlPolling } from './agentDetails/browserControlPolling';
 import { useBrowserObservation } from './agentDetails/browserObservation';
 import { useBootstrapRead } from './bootstrapRead';
-import { useProfilePages as usePickerPages } from './profileReads';
-import { useProfilePages, useProfileRead } from './profiles/queries';
+import { useProfilePages, useProfileRead } from './profileReads';
 import { QueryAuthorityEpoch, QueryIdentityReady } from './queryIdentity';
 import { useRetainedHistory } from './retainedAgentHistory';
 import { useTaskExperience } from './taskExperience';
@@ -48,19 +47,19 @@ const protectedReads = [
   {
     name: 'profile detail',
     useRead: () => {
-      useProfileRead(client, ['draft', 'profile'], read);
+      useProfileRead(undefined, client, ['draft', 'profile'], read);
     },
   },
   {
     name: 'profile list',
     useRead: () => {
-      useProfilePages(client, ['owned'], list);
+      useProfilePages(undefined, client, ['owned'], list);
     },
   },
   {
     name: 'profile picker',
     useRead: (viewerId: string) => {
-      usePickerPages(viewerId, client, ['owned'], list);
+      useProfilePages(viewerId, client, ['owned'], list);
     },
   },
   {
@@ -168,7 +167,7 @@ it('gives the same profile read independent keys across API sources', () => {
   session.user = 'viewer-a';
   session.signal = new AbortController().signal;
   function View({ source }: { source: object }) {
-    useProfileRead(source, ['draft', 'profile'], read);
+    useProfileRead(undefined, source, ['draft', 'profile'], read);
     return null;
   }
   const { queryClient } = renderWithQueryClient(

@@ -362,16 +362,9 @@
     "reason": "The dashboard chooses the Retry control after an unsuccessful refresh."
   },
   {
-    "path": "usage/metrics/MetricsDashboard.tsx",
-    "metric": "focus",
-    "anchor": "focusTarget ( refreshButton , { preventScroll : true } )",
-    "owner": "caller",
-    "reason": "The dashboard uses Refresh when the Retry control is absent."
-  },
-  {
     "path": "usage/metrics/ReportSelector.tsx",
     "metric": "focus",
-    "anchor": "focusTarget ( event . currentTarget . querySelector ( 'button' ) , { preventScroll : true } )",
+    "anchor": "focusTarget ( triggerRef . current , { preventScroll : true } )",
     "owner": "caller",
     "reason": "The selector returns focus to its own button after changing the report selection."
   }

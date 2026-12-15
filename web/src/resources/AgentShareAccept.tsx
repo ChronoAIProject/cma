@@ -83,6 +83,8 @@ export function AgentShareAccept({
       )}
       {error && !terminal ? (
         <Button
+          variant="outline"
+          size="sm"
           onClick={() => {
             setError(undefined);
             setRetry((value) => value + 1);

@@ -14,7 +14,6 @@ import { sandboxFixture, workspaceFixture } from './test/hierarchy';
 import { taskExperience } from './test/taskExperience';
 import {
   AGENT_PROFILE,
-  OWN_PROFILES,
   SANDBOX_PROFILE,
   WORKSPACE_PROFILE,
   documentClient,
@@ -172,7 +171,6 @@ it('keeps Marketplace profile revisions read-only while creation moves to Agent 
   window.history.replaceState({}, '', '/marketplace/sandbox/sbp_research');
   const readMarketplace = vi.fn(marketplaceClient().readMarketplace);
   const profiles = {
-    profiles: OWN_PROFILES,
     agent: documentClient(AGENT_PROFILE),
     workspace: documentClient(WORKSPACE_PROFILE),
     sandbox: documentClient(SANDBOX_PROFILE),

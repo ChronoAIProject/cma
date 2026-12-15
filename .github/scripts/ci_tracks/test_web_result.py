@@ -267,6 +267,7 @@ class WebResultTests(unittest.TestCase):
                 self.assertEqual(evaluate("web", gate_needs("web"), split=True), "passed")
 
     def test_every_qualification_matrix_child_and_receipt_step_is_required_there(self):
+        self.assertEqual(len(web_qualification.BROWSER_SHARDS), 20)
         jobs = [execution(name, steps) for name, steps in QUALIFICATION_STEPS.items()]
         selected = needs(web_qualification.JOBS)
         for index, job in enumerate(jobs):

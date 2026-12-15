@@ -10,12 +10,7 @@ import { Button } from '../ui/Button';
 import { PageHeader } from '../ui/PageHeader';
 import { SkeletonRows } from '../ui/Skeleton';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
-import {
-  IconPlusOutline16,
-  IconRefreshOutline16,
-  IconEditOutline16,
-  IconCodeOutline16,
-} from '../ui/icons';
+import { IconPlusOutline16, IconRefreshOutline16, IconCodeOutline16 } from '../ui/icons';
 import type { TriggerPublisherClient } from './client';
 import { EmbedPanel } from './EmbedPanel';
 import { AVAILABILITY } from './model';
@@ -25,7 +20,7 @@ import { requestNavigation } from '../routing/navigationGuard';
 import { clearTriggerCreateBinding } from '../state/triggerCreateRecovery';
 import { loadTriggerCreate } from './useTriggerCreateRecovery';
 import './Publisher.css';
-import '../profiles/Profiles.css';
+import '../profiles/ProfileControls.css';
 
 interface PublisherPageProps {
   readonly client: TriggerPublisherClient;
@@ -253,6 +248,8 @@ function PublisherEditor({
                 tone="error"
                 actions={
                   <Button
+                    variant="outline"
+                    size="sm"
                     icon={<IconRefreshOutline16 />}
                     disabled={listLoading}
                     onClick={() => setListReload((value) => value + 1)}
@@ -266,15 +263,24 @@ function PublisherEditor({
             ) : null}
           </Presence>
           {!list.hasMore ? null : (
-            <Button disabled={listLoading} onClick={() => void list.more()}>
-              Load more
-            </Button>
+            <div className="trigger-rail__more">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={listLoading}
+                onClick={() => void list.more()}
+              >
+                Load more
+              </Button>
+            </div>
           )}
         </nav>
         <div className="trigger-publisher__editor">
           {view !== 'embed' && document !== undefined && document.revision_count > 0 ? (
             <div className="trigger-section-heading">
               <Button
+                variant="outline"
+                size="sm"
                 icon={<IconCodeOutline16 />}
                 disabled={locked}
                 onClick={() => onNavigate({ kind: 'trigger_embed', triggerId: document.id })}
@@ -287,25 +293,18 @@ function PublisherEditor({
             {loading ? (
               <SkeletonRows label="Loading Trigger" />
             ) : failure ? null : view === 'embed' && document !== undefined ? (
-              <>
-                <EmbedPanel
-                  client={client}
-                  document={document}
-                  onManageSources={() => {
-                    setInitialStep(3);
-                    onNavigate({ kind: 'trigger', triggerId: document.id });
-                  }}
-                />
-                <Button
-                  icon={<IconEditOutline16 />}
-                  onClick={() => {
-                    setInitialStep(0);
-                    onNavigate({ kind: 'trigger', triggerId: document.id });
-                  }}
-                >
-                  Edit Trigger
-                </Button>
-              </>
+              <EmbedPanel
+                client={client}
+                document={document}
+                onManageSources={() => {
+                  setInitialStep(3);
+                  onNavigate({ kind: 'trigger', triggerId: document.id });
+                }}
+                onEdit={() => {
+                  setInitialStep(0);
+                  onNavigate({ kind: 'trigger', triggerId: document.id });
+                }}
+              />
             ) : (
               <TriggerWizard
                 key={triggerId ?? `new:${String(newVersion)}`}
@@ -340,6 +339,8 @@ function PublisherEditor({
                   tone="error"
                   actions={
                     <Button
+                      variant="outline"
+                      size="sm"
                       icon={<IconRefreshOutline16 />}
                       onClick={() => setReload((value) => value + 1)}
                     >

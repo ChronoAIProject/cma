@@ -1,14 +1,10 @@
 # Frontend design system
 
-Draft for review. Publication requires product engineering and owner approval.
-
-Use this document and the approved references in `web/design/` for frontend visual and interaction decisions. Claude.ai and Linear are the visual and layout benchmarks. The application's real palette, shared controls, and public behavior contracts remain binding.
-
-The values in `web/src/styles/design-platform.css` are the palette authority. The implementations in `web/src/ui/` own shared control behavior and styling. References show the approved composition of those controls. Resolve a mismatch through the shared implementation and its reviewed contract.
+This is the approved frontend design system. Use the approved `web/design/` references to guide composition, with Claude.ai and Linear as visual and layout benchmarks. The palette comes from `web/src/styles/design-platform.css`. The shared `web/src/ui/` implementations own control styling and behavior. Resolve mismatches in the shared implementation and its reviewed contract. See the frontend rules and rollout in [CLAUDE.md §7](../../CLAUDE.md#7-frontend-rules).
 
 ## Public reference whitelist
 
-The proposed initial public design assets are limited to these exact paths. A listed draft becomes authoritative only after approval.
+Review route and state prototypes privately before implementation. Publish the approved reference with or before implementation at a path below. Additional references require an approved whitelist amendment. In M6, the whitelist moves to `web/design/coverage.json`. Include the approved coverage entry with the reference, and map each route and state to a reference or a documented exemption.
 
 - `web/design/SYSTEM.md`
 - `web/design/references/workbench-quiet-studio.html`
@@ -17,21 +13,22 @@ The proposed initial public design assets are limited to these exact paths. A li
 - `web/design/references/eg-channel-studio.html`
 - `web/design/references/taskhome.html`
 
-Keep finalized design references under `web/design/` only. Do not add design documents at the repository root or under `docs/`. Additional references require an approved whitelist amendment. Local amendment proposals, review notes, measurement logs, recordings, and implementation plans are not public design assets.
+Every reference uses 100% synthetic data. Exclude internal domains, private filesystem paths, real identifiers, email addresses, credentials, captured response bodies, and stack traces. Check visible text, HTML comments, script data, URLs, attributes, accessible names, hidden content, and clipboard payloads. Synthetic data must also avoid credential-shaped literals.
 
-Every reference uses 100% synthetic data. Exclude internal domains, private filesystem paths, real identifiers, email addresses, credentials, captured response bodies, and stack traces. Check visible text, HTML comments, script data, URLs, attributes, accessible names, hidden content, and clipboard payloads. Synthetic data must also avoid credential-shaped literals. Do not bypass secret scanning.
-
-Each HTML reference is one file with a relative stylesheet link to `../../src/styles/design-platform.css`. Its local layout styles consume the real palette. Do not embed a substitute palette, load an external font, use a CDN, or fetch application data. Keep synthetic demonstration controls functional. Static examples must not imply an unavailable action.
+Each HTML reference is one file with a relative stylesheet link to `../../src/styles/design-platform.css`. Keep local layout styles in that file and use the real palette. Do not embed a substitute palette, load an external font, use a CDN, or fetch application data. Keep synthetic demonstration controls functional. Static examples must not imply an unavailable action.
 
 ## Reuse controls and keep one interaction library
 
-Reuse `web/src/ui/` before adding a control or feedback presentation. Pages compose shared controls and supply safe display data and action callbacks. They do not copy a control, implement a competing feedback system, or override a control's colors, borders, fonts, dimensions, or focus treatment for one page. A shared variant belongs in the shared component with its contract and tests.
+Compose shared controls and feedback with safe display data and action callbacks. Use feature kits to compose domain-free controls for one feature. Put shared variants, their contracts, and their tests in `web/src/ui/`. Keep the live announcer there. Reuse shared native controls and use shared wrappers for interactions that need React Aria's keyboard or focus behavior. Keep skinned component libraries out of the application. See the library and import rules in [CLAUDE.md §7](../../CLAUDE.md#7-frontend-rules).
 
-React Aria Components (version as in `web/package.json`) is the only unstyled interaction-primitive library. Keep its imports and the live announcer inside `web/src/ui/`. Do not add Radix UI, another headless library, or a skinned component library. Existing shared native controls remain reusable. Use React Aria Components through shared wrappers for interactions that need its behavior, rather than building page-local keyboard or focus machinery.
+Use semantic tokens in colocated CSS Modules. Do not introduce literal colors, copied theme values, page-specific palette variables, or overrides of palette definitions.
+Preserve shared colors, borders, typography, control dimensions, and spacing through component APIs. Keep new page styling out of global sheets and migrate legacy CSS within its assigned scope.
 
-Put all new or rebuilt application styles in colocated `*.module.css`. Add zero new global CSS, global selectors, or `:global` escapes. Do not extend a legacy global sheet to style a new page. Migrate legacy styling within its assigned scope while preserving shared control contracts. Static HTML reference styles stay inside the reference file and do not authorize application-global CSS.
+### Placement and overlays
 
-Use the existing semantic design tokens. Do not introduce literal colors, copied theme values, page-specific palette variables, or overrides of palette definitions. Preserve the shared font family, type hierarchy, control sizes, and spacing through component APIs.
+Pass a module-local `styles.<name>Placement` class to `placement`. Limit it to layout properties such as margins, grid positioning, alignment, flex, order, insets, and inline sizes. The shared component owns colors, borders, fonts, and focus treatments.
+
+For React Aria overlays, pass a module-local class and use React Aria's state attributes such as `data-entering`, `data-focused`, and `data-placement`. Portals preserve the module class. Use the shared layer tokens and variants for overlay presentation.
 
 ## Use soft hairlines with honest contrast
 
@@ -69,34 +66,37 @@ Use the shared `Modal` wrapper for dialogs and its React Aria Components behavio
 
 Preserve drafts when the shared dialog contract calls for retention. A closed retained dialog must not expose interactive controls. Use shared Button variants for actions and disclosures, with accurate expanded state and a valid controlled element. Empty reserved slots remain blank and inert.
 
-## Data reads have one scheduling owner
+## M4 server-state read paths
 
-Route application data reads through domain hooks in `web/src/data/` and the shared `readScheduler` API. Reuse `useScheduledRead`, `watchRead`, or `readOnce` as appropriate. The existing API client owns transport parsing. Pages and UI components must not issue bare `fetch`, including aliased or indirect calls, or build local polling and retry engines.
+1. **Domain queries.** Use domain hooks in `web/src/data/<domain>/` for request-response reads, lists, and pagination. The domain owns mutations and reusable query options. For imperative reads, the M4 path uses `queryClient.fetchQuery` with those options. If a mutation needs a fresh read, cancel the relevant in-flight query, then fetch with `staleTime: 0`.
+2. **Long-lived polling.** Use the shared `usePolledQuery` policy for resources that need repeated observation. The polling owner manages cadence, retries, and subscription lifetime. Keep transport authorization independent of polling and tab focus.
+3. **Live transport.** Agent streaming, journal storage, replay, and command recovery keep their transport-owned network, storage, and cancellation lifetimes. Apply live observations to the query cache only through a bridge that checks the originating authority when it queues and applies each observation.
 
-The shared runtime owns semantic read identity, authority admission, deduplication, caching, cancellation, deadlines, retry spacing, and foreground behavior. Preserve authority epochs and cancellation lifetimes. Dispose subscriptions on unmount and reject stale results after access or identity changes. Do not create an independent scheduler per page or change cadence to hide a UI problem.
+Use the current domain hooks and shared read runtime until their replacements land. Keep bare network calls, client construction, and polling out of pages. Preserve authority checks, cancellation lifetimes, and the existing transport exceptions during migration. The API client owns transport parsing.
 
-Keep TanStack Query imports within the data layer and its existing provider and test exceptions. Keep shared client state and browser storage access in `web/src/state/`, with Zustand in that layer. Component-local state stays with its component; shareable view state stays in the route.
-
-Existing Agent streaming, journal storage, replay, and command recovery retain their transport-owned network, storage, and cancellation lifetimes. These are not permission for a new page read path. Preserve the existing lint-scoped exceptions for stop announcements, per-turn submission state, retained-input recovery, and readiness visibility handling as their owners migrate them. Do not add a generic stream-to-query bridge without an authority-safe contract that checks observations both when queued and when applied.
+Keep TanStack Query imports within the data layer and its existing provider and test exceptions. Keep shared client state and browser storage access in `web/src/state/`, with Zustand in that layer. Component-local state stays with its component. Keep shareable view state in the route. M5 defines shareable values through the `search` and `hash` fields of `routing/table.ts`.
 
 ## Retire tests that enforce a superseded design
 
-A deliberate redesign updates or deletes tests that require the old presentation in the same change. Examples include assertions for removed banners, duplicate controls, obsolete spacing, or superseded screenshots. An old snapshot does not override the approved design.
+Review test dispositions in the redesign PR. List the tests removed or changed, the superseded assertions, and their replacement or retained coverage.
 
-For this test cleanup, use the reviewed test-prune inventory to identify each affected test and its keep, update, move, or delete disposition. Record the obsolete assertion, the approved replacement behavior, and where any retained behavior is tested. If the inventory is unavailable or the disposition is unresolved, do not delete the test on appearance alone.
+When a test mixes obsolete presentation with useful behavior, preserve or move the useful assertions before removing the old expectation. Retain coverage for authorization, safe display, command identity, uncertain outcomes, recovery receipts, draft retention, cancellation, keyboard access, focus, and layout stability. Do not skip suites, loosen budgets, remove sentinels, or lower coverage to obtain a pass.
 
-When a test mixes obsolete presentation with useful behavior, preserve or move the useful assertions before removing the old expectation. Retain coverage for authorization, safe display, command identity, uncertain outcomes, recovery receipts, draft retention, cancellation, keyboard access, focus, and layout stability. Do not skip a suite, loosen a budget, remove sentinel coverage, or reduce coverage requirements to obtain a pass.
+Add or update regression checks for the new contract. Run the affected behavioral and visual checks. Keep broad test consolidation in its separately reviewed scope.
 
-Add or update regression checks for the new contract. Run the affected behavioral checks and visual comparisons. Record deletions and replacement coverage in the change description. Broad test consolidation follows its separate reviewed scope and cannot become an incidental redesign cleanup.
-
-## Complete the whole-page five-point check
+## Review the whole page
 
 Before reporting any UI change, inspect the actual whole page at **1440 x 900 first**, then **390 x 844**, in light and dark. A cropped component screenshot does not replace the whole-page check. Component work also gets its catalogue checks and inspection in the intended page composition.
 
 1. Check the alignment baseline. Compare the sidebar, page heading, content column, card edges, and action rows. Preserve shared gutters and unchanged anchors through loading and state changes.
-2. Check for dead controls and filler copy. Every visible action must work or have an honest disabled state with a useful explanation. Remove decorative fake actions, redundant instructions, and temporary checking copy. Keep one entry for each action.
+2. Check for dead controls and filler copy. Every visible action must work or have a useful disabled-state explanation. Remove fake actions, redundant instructions, and temporary checking copy. Give each operation one entry. Remove duplicate or empty page, panel, and card toolbars.
 3. Check unified fonts. Use the shared family and type hierarchy for headings, body text, metadata, fields, and buttons. Check weight, line height, truncation, and the larger-text setting without introducing a local font.
-4. Check for double toolbars. Give each operation one action location. Remove repeated page, panel, and card toolbars that expose the same controls or consume empty space.
-5. Check the real palette and soft hairlines. Confirm real design-platform tokens, correct border roles, readable states in both themes, and complete keyboard focus outlines. Text colors must not become borders.
+4. Check the real palette and soft hairlines. Confirm real design-platform tokens, correct border roles, readable states in both themes, and complete keyboard focus outlines.
 
 Exercise pointer and keyboard interactions, focus removal, long content, reduced motion, errors, and supported permission states. Measure CLS and unchanged anchors across the real state sequence. Capture evidence for the reviewed revision and report any unresolved check explicitly. Keep raw measurements and review records outside the public design whitelist.
+
+### Visual lint in M6
+
+The planned visual lint suite covers approved route and fixture states at both viewport sizes in both themes. Its baseline can only tighten. The rules check heading hierarchy (R1), isolated ghost actions in cards (R2), duplicated or crowded headings (R3), empty-state area and truncation (R4), overly bright surfaces in dark mode (R5), obscured text (R6), and layout shift and border token roles (R7).
+
+Use the whole-page review above until these checks run. Once active, use the automated results for measured rules and manual review for composition and interactions outside their coverage. The M6 design coverage check pairs the approved reference with the application at the same viewport and compares landmarks, headings, accessible control names, and key geometry.

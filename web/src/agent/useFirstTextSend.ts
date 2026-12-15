@@ -1,3 +1,4 @@
+import { useFundingDispatchGuard } from '../data/useFundingDispatchGuard';
 import { subscribeToPageFocus } from '../data/pageFocus';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { isConnectionReport, type ConnectionReport } from '../connections/client';
@@ -33,6 +34,7 @@ export function useFirstTextSend({
   readonly connection: ReturnType<typeof useAgentConnectionReadiness>;
   readonly connections: ReturnType<typeof useConnectionGate>;
 }): FirstTextSend {
+  const canSpend = useFundingDispatchGuard();
   const v2 = state.status === 'ready' ? state.v2 : undefined;
   const binding = useMemo(
     () => ({ v2, authEpoch, scope: connection.scope }),
@@ -87,6 +89,7 @@ export function useFirstTextSend({
         client === undefined ||
         owner === undefined ||
         document.hidden ||
+        !canSpend() ||
         intent.current ||
         current.current !== binding
       )
@@ -109,6 +112,7 @@ export function useFirstTextSend({
             current.current !== binding ||
             document.hidden ||
             !draftIsCurrent() ||
+            !canSpend() ||
             !isConnectionReport(report) ||
             !report.ready ||
             report.owner !== owner

@@ -2490,6 +2490,7 @@ dependencies = [
  "jiff",
  "layer3-adapter",
  "metrics",
+ "metrics-exporter-prometheus",
  "moka",
  "num-bigint",
  "num-rational",

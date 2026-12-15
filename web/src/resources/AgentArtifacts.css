@@ -5,6 +5,18 @@
   color: var(--dsw-alias-label-primary);
   font-size: 13px;
 }
+.agent-artifacts__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+.agent-artifacts__header p {
+  margin: 0;
+  flex: 1 1 200px;
+}
 .agent-artifacts p {
   color: var(--dsw-alias-label-secondary);
 }
@@ -20,10 +32,14 @@
   padding: 8px 0;
   border-bottom: 1px solid var(--dsw-alias-border-l1);
 }
+.agent-artifacts li > button {
+  margin-left: auto;
+}
 .agent-artifacts__pages {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  margin-top: 12px;
 }
 .agent-artifacts__file {
   display: flex;

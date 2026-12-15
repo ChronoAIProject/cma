@@ -8,8 +8,6 @@ const ordinary = {
   'html-webkit': ['html-preview', 'webkit'],
   outbound: ['channel-outbound', ''],
   'deliverable-preview': ['deliverable-preview', ''],
-  'event-worker-profile': ['event-worker-profile', ''],
-  'profile-authoring': ['profile-authoring', ''],
   'answer-deliverables': ['answer-deliverables', ''],
 };
 const readiness = 'twelve-Agent idle tree after management=false|readiness, idle and visibility';

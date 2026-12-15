@@ -38,6 +38,7 @@ export default defineConfig({
     'answer-preview-links.check.ts',
     'contextual-suggestions.check.ts',
     'agent-v2-queued.check.ts',
+    'agent-input-axis.check.ts',
     'agent-v2-queued-edit.check.ts',
     'agent-v2-composer.check.ts',
     'agent-concrete-models.check.ts',

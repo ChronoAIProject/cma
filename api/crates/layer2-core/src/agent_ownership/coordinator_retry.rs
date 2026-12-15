@@ -1,3 +1,4 @@
+use super::heartbeat::{HeartbeatObservation, HeartbeatOutcome};
 use super::*;
 use crate::agent_ownership::{
     HeartbeatError, MaintenanceStep, Membership, HEARTBEAT_INTERVAL_MS, PROTOCOL_VERSION,
@@ -58,21 +59,34 @@ impl OwnershipCoordinator {
         {
             authority.mark_heartbeat(episode.generation());
         }
-        let result = tokio::select! {
+        let (observation, result) = tokio::select! {
             biased;
             _ = lifecycle.wait_for(|state| *state != super::Lifecycle::Serving) => return self.stopped_step(),
-            result = tokio::time::timeout_at(call_until, self.store.heartbeat_until(&self.instance_id, call_until)) => result,
+            attempt = async {
+                let observation = HeartbeatObservation::start(old_until, MaintenancePolicy::ContainFailures);
+                let result = tokio::time::timeout_at(
+                    call_until,
+                    self.store.heartbeat_until(&self.instance_id, call_until),
+                ).await;
+                (observation, result)
+            } => attempt,
         };
         let membership = match result {
             Ok(Ok(membership)) => membership,
-            Err(_)
+            transient @ (Err(_)
             | Ok(Err(
                 HeartbeatError::Deadline | HeartbeatError::Store(OwnershipError::Unavailable(_)),
-            )) => {
+            ))) => {
                 if !self.is_ready() {
+                    observation.finish(HeartbeatOutcome::Stale);
                     return Err(OwnershipError::Stale);
                 }
                 let next_at = episode.unavailable(Instant::now());
+                let outcome = match transient {
+                    Ok(Err(HeartbeatError::Store(_))) => HeartbeatOutcome::Unavailable,
+                    _ => HeartbeatOutcome::Timeout,
+                };
+                observation.finish(outcome);
                 if episode.failures == 1 {
                     tracing::info!(parent: None, stage = "member_heartbeat", outcome = "retry_started",
                         remaining_ms = old_until.saturating_duration_since(Instant::now()).as_millis() as u64,
@@ -91,11 +105,14 @@ impl OwnershipCoordinator {
                 retry.next_at = next_at;
                 return Ok(MaintenanceStep::RetryAt(retry.next_at));
             }
-            Ok(Err(HeartbeatError::Store(error))) => return Err(error),
+            Ok(Err(HeartbeatError::Store(error))) => {
+                observation.finish(HeartbeatOutcome::rejected(&error));
+                return Err(error);
+            }
         };
         let proof = episode.proof();
-        let until = self.validate_heartbeat(now, &membership)?;
-        {
+        let accepted = (|| {
+            let until = self.validate_heartbeat(now, &membership)?;
             let mut deadline = self.member_deadline.lock().unwrap();
             if *deadline <= Instant::now()
                 || *deadline != old_until
@@ -106,7 +123,18 @@ impl OwnershipCoordinator {
             }
             self.publish_membership(now, &membership, until)?;
             *deadline = until;
-        }
+            Ok(until)
+        })();
+        let until = match accepted {
+            Ok(until) => {
+                observation.finish(HeartbeatOutcome::Confirmed(until));
+                until
+            }
+            Err(error) => {
+                observation.finish(HeartbeatOutcome::rejected(&error));
+                return Err(error);
+            }
+        };
         let owned = self.owned().await;
         let heartbeat = heartbeat::RenewalHeartbeat {
             started: now,

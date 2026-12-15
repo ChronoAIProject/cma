@@ -88,6 +88,7 @@ export function Table({
               <th key={column.header} scope="col" data-align={column.align} aria-sort={column.sort}>
                 {column.onSort ? (
                   <Button
+                    variant="ghost"
                     size="sm"
                     onClick={column.onSort}
                     aria-label={`Sort by ${column.header} ${column.sort === 'ascending' ? 'descending' : 'ascending'}`}

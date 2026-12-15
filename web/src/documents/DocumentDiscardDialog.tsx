@@ -19,7 +19,9 @@ export function DocumentDiscardDialog({
       onClose={onClose}
       footer={
         <>
-          <Button onClick={onDownload}>Download draft</Button>
+          <Button variant="outline" onClick={onDownload}>
+            Download draft
+          </Button>
           <Button variant="danger" onClick={onDiscard}>
             Discard draft and reload
           </Button>

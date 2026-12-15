@@ -115,7 +115,12 @@ export function ExportInventoryPage({
   };
   return (
     <div className="agent-inventory__export">
-      <Button disabled={disabled || status?.status === 'loading'} onClick={() => void run()}>
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={disabled || status?.status === 'loading'}
+        onClick={() => void run()}
+      >
         Export this page
       </Button>
       {status?.status === 'loading' ? (

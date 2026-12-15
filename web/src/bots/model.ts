@@ -2,7 +2,6 @@ import { ApiError, type Bot, type BotAdmission, type Cma } from '@cma/client';
 import type { StatusTone } from '../vocabulary/status';
 
 export interface BotClient {
-  readonly eventWorkerProfiles?: Cma['eventWorkerProfiles'];
   readonly bots: Pick<
     Cma['bots'],
     | 'list'

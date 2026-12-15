@@ -289,7 +289,7 @@ export function PersonalAgentTree({
                 ? 'No other agents to show.'
                 : 'No agents to show.'}
             {statusFilter && statusFilter !== 'all' && onShowAll ? (
-              <Button ref={showAllRef} size="sm" onClick={onShowAll}>
+              <Button variant="outline" ref={showAllRef} size="sm" onClick={onShowAll}>
                 Show all
               </Button>
             ) : null}

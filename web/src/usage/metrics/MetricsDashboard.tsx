@@ -34,12 +34,11 @@ import {
   anonymousReportOwner,
   type UsageReportOwner,
 } from './reportOwner';
-import type { MetricsFailure } from './failure';
+import { invalidatesUsageReport, type MetricsFailure } from './failure';
 import type { Group, Metric, MetricsClient, Selection } from './model';
 import { allocationSelection } from '../../state/usageSelection';
 import { SelectedResourceLabels } from './selectedResourceLabel';
 import './Metrics.css';
-
 export function MetricsDashboard(props: Parameters<typeof MetricsDashboardContent>[0]) {
   return (
     <UsageReportOwnerContext value={props.principal ?? anonymousReportOwner}>
@@ -52,7 +51,6 @@ export function MetricsDashboard(props: Parameters<typeof MetricsDashboardConten
     </UsageReportOwnerContext>
   );
 }
-
 function MetricsDashboardContent({
   api,
   history,
@@ -174,7 +172,6 @@ function MetricsDashboardContent({
     [api, authority, principal.cacheKey, reportId],
   );
   const failure = blocked?.report === reportId ? blocked?.failure : undefined;
-  // A replacement snapshot in the same selection can update an open detail in place.
   const detailScope = reportKey(effectiveSelection, admin, principal.cacheKey);
   const agentReportScope = JSON.stringify([
     subject,
@@ -185,7 +182,18 @@ function MetricsDashboardContent({
     resourceScopeId(api),
     detailScope,
   ]);
-  const report = !failure ? displayedReport : undefined;
+  const report = !failure && !invalidatesUsageReport(state.error) ? displayedReport : undefined;
+  const inventoryScope =
+    !preview &&
+    report &&
+    report.scope.admin === admin &&
+    (subject === undefined || report.scope.principal === subject) &&
+    (principal.principal === undefined || report.scope.principal === principal.principal)
+      ? {
+          key: JSON.stringify([agentReportScope, report.scope.principal]),
+          expiresAt: Number(report.expires_at) * 1000,
+        }
+      : undefined;
   if (
     detail &&
     (detail.api !== api || detail.scope !== detailScope || (authority.ready && !report))
@@ -250,10 +258,9 @@ function MetricsDashboardContent({
         (focusLostToDocument() || document.activeElement === refreshButton)
       ) {
         focusTarget(retryButton, { preventScroll: true });
-      } else if (refreshButton && !refreshButton.disabled && focusLostToDocument()) {
-        focusTarget(refreshButton, { preventScroll: true });
+        return;
       }
-      return;
+      if (!refreshButton || refreshButton.disabled) return;
     }
     if (focusLostToDocument()) {
       focusTarget(refreshButtonRef.current, { preventScroll: true });
@@ -438,6 +445,7 @@ function MetricsDashboardContent({
             api={api}
             reportId={report.report_id}
             initialPage={initialPage}
+            inventoryScope={inventoryScope}
             reportCoverage={report.summary?.allocated_period}
             sort={effectiveSelection.sort}
             order={effectiveSelection.order}

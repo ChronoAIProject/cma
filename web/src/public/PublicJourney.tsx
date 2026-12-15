@@ -471,6 +471,8 @@ function Entry({
               />
             ) : preview === undefined && previewMissing ? null : (
               <Button
+                variant="outline"
+                size="sm"
                 disabled={busy || recoveryBlocked}
                 onClick={() => {
                   if (preview === undefined) {

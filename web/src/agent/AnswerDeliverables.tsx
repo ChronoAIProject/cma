@@ -13,6 +13,7 @@ import './AnswerDeliverables.css';
 import { DeliverablePreviewContext } from './previewSelection';
 import { saveDelivery } from './saveDelivery';
 import { DocsLink } from '../services/DocsLink';
+import { compensateConversationScroll } from './useConversationScroll';
 
 export const statusText: Record<AnswerDeliverable['status'], string> = {
   ready: 'Ready to download',
@@ -61,7 +62,7 @@ function preserveFollowingMessage(element: HTMLElement | null) {
     const scrollTop = scroller.scrollTop;
     return () => {
       if (anchor.isConnected && Math.abs(scroller.scrollTop - scrollTop) <= 1)
-        scroller.scrollTop += anchor.getBoundingClientRect().top - top;
+        compensateConversationScroll(scroller, anchor.getBoundingClientRect().top - top);
     };
   }
 }

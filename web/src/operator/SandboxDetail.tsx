@@ -54,6 +54,7 @@ export function SandboxDetail({
     <Modal open title="Sandbox details" description={detail?.sandbox.name} onClose={onClose}>
       <div className="operator-detail">
         <Button
+          variant="outline"
           size="sm"
           aria-disabled={state.loading || undefined}
           tabIndex={state.loading ? -1 : undefined}
@@ -230,6 +231,7 @@ export function SandboxDetail({
               )}
               <div className="operator-actions">
                 <Button
+                  variant="outline"
                   size="sm"
                   aria-disabled={!canGoToFirstEvent || undefined}
                   tabIndex={canGoToFirstEvent ? undefined : -1}
@@ -241,6 +243,7 @@ export function SandboxDetail({
                   First events
                 </Button>
                 <Button
+                  variant="outline"
                   size="sm"
                   aria-disabled={!canGoToNextEvent || undefined}
                   tabIndex={canGoToNextEvent ? undefined : -1}

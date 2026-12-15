@@ -18,6 +18,7 @@ export default defineConfig(({ command, mode }) => {
   const identity = buildIdentity(process.env);
   const recovery = replicaRecoveryEnabled(process.env);
   const inputRefusal = inputRefusalRecoveryEnabled(process.env);
+  let htmlEntry: string | undefined;
   return {
     // `npm run dev:fixtures` only: answers /auth and /api locally (build/devFixtures.ts).
     plugins: [
@@ -36,6 +37,21 @@ export default defineConfig(({ command, mode }) => {
     ],
     build: {
       minify: 'esbuild',
+      modulePreload: {
+        resolveDependencies(filename, dependencies, { hostType, hostId }) {
+          if (hostType === 'html' && hostId === 'index.html') {
+            htmlEntry = filename;
+          }
+          if (
+            hostType === 'js' &&
+            htmlEntry !== undefined &&
+            /^assets\/usageChartLibrary-[A-Za-z0-9_-]+\.js$/.test(filename)
+          ) {
+            return dependencies.filter((dependency) => dependency !== htmlEntry);
+          }
+          return dependencies;
+        },
+      },
       rollupOptions: {
         output: {
           // Let Rollup combine small chunks with compatible importers to keep
@@ -88,7 +104,8 @@ export default defineConfig(({ command, mode }) => {
       setupFiles: ['./src/test/setup.ts'],
       coverage: {
         provider: 'v8',
-        // CLAUDE.md and the global engineering rules require >= 80%.
+        // Vitest applies these thresholds when coverage is enabled.
+        // The critical coverage run in scripts/ci-unit.mjs selects its own source files.
         thresholds: { lines: 80, functions: 80, branches: 80, statements: 80 },
         include: ['src/**/*.{ts,tsx}'],
         exclude: ['src/**/*.test.{ts,tsx}', 'src/test/**', 'src/main.tsx'],
