@@ -159,6 +159,9 @@ export function MetricSummary({
                 <h3>
                   {onMetric ? (
                     <Button
+                      variant="outline"
+                      size="sm"
+                      placement="usage-metric-toggle"
                       aria-pressed={metric === selectedMetric}
                       onClick={() => onMetric(metric)}
                     >

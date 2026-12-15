@@ -18,6 +18,7 @@ pub use auto_pause_operator::{
 };
 mod agent;
 pub mod agent_access;
+pub mod agent_access_catalog;
 pub mod agent_access_tool;
 pub mod agent_artifacts;
 pub mod agent_attachments;

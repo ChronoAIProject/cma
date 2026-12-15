@@ -33,7 +33,7 @@ export function DocumentQuota({
   if (!snapshot && !failed && !waitingForDeletion) return null;
   if (snapshot?.state === 'disabled' && !waitingForDeletion) return null;
   const refresh = (
-    <Button size="sm" onClick={onRefresh}>
+    <Button variant="outline" size="sm" onClick={onRefresh}>
       Refresh document usage
     </Button>
   );

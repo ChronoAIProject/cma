@@ -1,11 +1,11 @@
 .queued-messages {
+  --queued-message-error-margin: var(--space-2);
   max-height: min(144px, 24dvh);
   overflow-y: auto;
   border: 1px solid var(--dsw-alias-border-l1);
   border-radius: var(--radius-lg);
   background: var(--dsw-alias-bg-layer-1);
   padding: 4px 12px;
-  margin: 0 24px 8px;
   min-width: 0;
 }
 .queued-messages__heading {
@@ -147,7 +147,7 @@
   color: var(--dsw-alias-label-tertiary);
 }
 .queued-messages__error {
-  margin: 8px 0 0;
+  margin: var(--queued-message-error-margin, 0) 0 0;
   color: var(--dsw-alias-label-secondary);
   font-size: var(--text-meta);
   overflow-wrap: anywhere;

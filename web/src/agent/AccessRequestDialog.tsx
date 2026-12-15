@@ -1,7 +1,8 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { useMemo, useRef, useState } from 'react';
+import { useProfileViewsClient } from '../api/context';
+import { usePickerServices } from '../data/profiles/pickers';
 import { useAgentAccessDecision } from '../data/agentAuxiliary/accessDecision';
-import { Alert } from '../ui/Alert';
 import { ConnectionWizard } from '../connections/ConnectionWizard';
 import { GitHubConnectionCard } from '../connections/GithubConnectionCard';
 import { canSelectGitHubGrant } from '../connections/githubConnectionPresenter';
@@ -19,71 +20,11 @@ import {
 import { loadAccessDecision, saveAccessDecision } from './accessDecisionStorage';
 import type { SandboxStatus } from '../api/types';
 import { useScopeConnections } from './scopeConnections';
-import { useAccessRequests } from './useAccessRequests';
+import { AccessRequestPresentation, type AccessReview } from './AccessRequestPresentation';
+import { accessServiceRows, catalogDecision } from './accessPresentation';
 
-export function AgentAccessRequests({
-  agentId,
-  owner,
-  granted,
-  enabled,
-  sandboxStatus,
-  running = false,
-  eventRevision = '',
-}: {
-  readonly agentId: string;
-  readonly owner?: string;
-  readonly granted: readonly string[];
-  readonly enabled: boolean;
-  readonly sandboxStatus?: SandboxStatus;
-  readonly running?: boolean;
-  readonly eventRevision?: string | number;
-}) {
-  const { requests, error, refresh, update } = useAccessRequests(
-    agentId,
-    owner,
-    enabled,
-    running,
-    eventRevision,
-  );
-  const [dismissed, setDismissed] = useState<readonly string[]>([]);
-  if (!enabled) return null;
-  const request =
-    requests.find((item) => ['pending', 'connecting', 'applying'].includes(item.status)) ??
-    requests.find((item) => item.status === 'failed' && !dismissed.includes(item.id));
-  return (
-    <>
-      {error ? <Alert tone="warning">Service access could not be loaded.</Alert> : null}
-      {!request ? null : dismissed.includes(request.id) ? (
-        <Alert
-          tone="info"
-          actions={
-            <Button
-              size="sm"
-              onClick={() => setDismissed((ids) => ids.filter((id) => id !== request.id))}
-            >
-              Review access request
-            </Button>
-          }
-        >
-          Your Agent requested additional service access.
-        </Alert>
-      ) : (
-        <AccessRequestDialog
-          key={`${owner}:${agentId}:${request.id}`}
-          request={request}
-          owner={owner}
-          granted={granted}
-          sandboxStatus={sandboxStatus}
-          onUpdate={update}
-          onRefresh={refresh}
-          onClose={() => setDismissed((ids) => [...ids, request.id])}
-        />
-      )}
-    </>
-  );
-}
-
-function AccessRequestDialog({
+export function AccessRequestDialog({
+  open,
   request,
   owner,
   granted,
@@ -91,7 +32,9 @@ function AccessRequestDialog({
   onUpdate,
   onRefresh,
   onClose,
+  getReturnFocus,
 }: {
+  readonly open: boolean;
   readonly request: AgentAccessRequest;
   readonly owner?: string;
   readonly granted: readonly string[];
@@ -99,8 +42,10 @@ function AccessRequestDialog({
   readonly onUpdate: (request: AgentAccessRequest) => void;
   readonly onRefresh: () => void;
   readonly onClose: () => void;
+  readonly getReturnFocus: () => HTMLElement | null;
 }) {
   const [saved, setSaved] = useState(() => loadAccessDecision(owner, request.agent_id, request.id));
+  const [storageFailed, setStorageFailed] = useState(false);
   const intent = saved.intent;
   const [services, setServices] = useState<readonly string[]>(
     intent?.services ?? [...new Set([...REQUIRED_AGENT_SCOPES, ...granted, ...request.services])],
@@ -114,6 +59,16 @@ function AccessRequestDialog({
   const [showGitHubConnections, setShowGitHubConnections] = useState(false);
   const [selection, setSelection] = useState<GithubConnectionApproval>();
   const approval = request.github_approval;
+  const source = useProfileViewsClient()?.authoring;
+  const catalog = usePickerServices(
+    open && source?.listRequestableServices && request.status === 'pending' ? source : undefined,
+    'requestable',
+    request.agent_id,
+  );
+  const listing = source?.listRequestableServices
+    ? catalogDecision(catalog.catalog, request, granted)
+    : 'unsupported';
+  const catalogAllowsApproval = listing === 'listed' || listing === 'unsupported';
   const [approvedGithubId, setApprovedGithubId] = useState<string>();
   const decisionGithubId = intent?.githubConnection?.user_service_id;
   const applying = request.status === 'connecting' || request.status === 'applying';
@@ -147,7 +102,7 @@ function AccessRequestDialog({
     request.agent_id,
     owner,
     approval ? services.filter((service) => service !== 'api-github') : services,
-    request.status === 'pending' && !intent,
+    open && request.status === 'pending' && !intent && catalogAllowsApproval,
   );
   const connectionTargetId =
     request.status === 'connecting' || request.status === 'applying'
@@ -157,9 +112,14 @@ function AccessRequestDialog({
     if (
       active.current ||
       saved.error ||
+      storageFailed ||
+      request.status !== 'pending' ||
       (action === 'approve' &&
         !intent &&
-        (awaitingCurrentBinding || !preflight.ready || (approval && !selectedGithub)))
+        (!catalogAllowsApproval ||
+          awaitingCurrentBinding ||
+          !preflight.ready ||
+          (approval && !selectedGithub)))
     )
       return;
     const selected = intent ?? {
@@ -176,6 +136,7 @@ function AccessRequestDialog({
       saveAccessDecision(owner, request.agent_id, request.id, selected);
       setSaved({ intent: selected });
     } catch {
+      setStorageFailed(true);
       setError(
         'The access decision could not be saved. Restore browser session storage before retrying.',
       );
@@ -213,6 +174,7 @@ function AccessRequestDialog({
               setSelection(undefined);
               setRefusedBinding(selected.githubConnection);
             } catch {
+              setStorageFailed(true);
               setError(
                 'The saved decision could not be cleared. Restore browser session storage before retrying.',
               );
@@ -233,6 +195,7 @@ function AccessRequestDialog({
       active.current = false;
     }
   };
+  if (!open) return null;
   if (preparingConnections)
     return (
       <ConnectionWizard
@@ -261,6 +224,27 @@ function AccessRequestDialog({
         }}
       />
     );
+  if (request.status === 'pending' && listing !== 'unsupported' && !approval) {
+    let review: AccessReview;
+    if (saved.error || storageFailed) review = { kind: 'storage' };
+    else if (intent) review = { kind: pending ? 'saving' : 'uncertain', choice: intent.action };
+    else if (listing === 'unlisted') review = { kind: 'unlisted' };
+    else if (listing === 'unavailable' || preflight.error) review = { kind: 'unavailable' };
+    else if (listing === 'checking' || preflight.checking) review = { kind: 'checking' };
+    else if (preflight.needsConnection) review = { kind: 'connect' };
+    else review = { kind: 'approve', allowed: preflight.ready };
+    return (
+      <AccessRequestPresentation
+        review={review}
+        rows={accessServiceRows(request, granted, catalog.catalog)}
+        onClose={onClose}
+        getReturnFocus={getReturnFocus}
+        onConnect={() => setPreparingConnections(true)}
+        onRetry={listing === 'unavailable' ? catalog.retry : preflight.retry}
+        onDecide={(choice) => void decide(choice)}
+      />
+    );
+  }
   return (
     <Modal
       open
@@ -297,7 +281,6 @@ function AccessRequestDialog({
       }
     >
       <p>Your Agent requested service access to continue its task.</p>
-      <p>{request.reason}</p>
       <p>
         Approving updates service access without restarting this Sandbox or interrupting its Agents.
         If the Sandbox is already paused, the request waits until you resume it.

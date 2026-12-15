@@ -94,6 +94,9 @@ export function OwnerOverridesEditor({
               onChange={(policy, field) => list.update(index, { ...entry, policy }, field)}
             />
             <Button
+              variant="danger"
+              size="sm"
+              placement="operator-spend-action"
               disabled={disabled}
               onClick={() => list.remove(index, { list: 'owners', removedIndex: index })}
             >
@@ -103,6 +106,9 @@ export function OwnerOverridesEditor({
         );
       })}
       <Button
+        variant="outline"
+        size="sm"
+        placement="operator-list-add"
         ref={addButtonRef}
         disabled={!canAdd}
         onClick={() => {
@@ -170,6 +176,9 @@ export function RequestModelsEditor({
               />
             </div>
             <Button
+              variant="danger"
+              size="sm"
+              placement="operator-spend-action"
               disabled={requestDisabled}
               onClick={() => list.remove(index, { list: 'request_models', removedIndex: index })}
             >
@@ -179,6 +188,9 @@ export function RequestModelsEditor({
         );
       })}
       <Button
+        variant="outline"
+        size="sm"
+        placement="operator-list-add"
         ref={addButtonRef}
         disabled={!canAdd}
         onClick={() => {

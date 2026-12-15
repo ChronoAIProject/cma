@@ -95,6 +95,26 @@
   margin: 0;
   color: var(--dsw-alias-label-secondary);
 }
+.preparation-draft__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.preparation-draft__card {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-3);
+}
+.preparation-draft__card > label {
+  display: grid;
+  gap: var(--space-2);
+  width: 100%;
+}
+.preparation-draft__card > p {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+}
 
 .agent-preparation {
   grid-template-rows: minmax(0, 1fr);

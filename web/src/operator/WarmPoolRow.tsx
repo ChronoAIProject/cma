@@ -305,6 +305,7 @@ export function WarmPoolRow({
               />
               <Button
                 type="submit"
+                variant="outline"
                 size="sm"
                 aria-label={`Update target for ${poolLabel}`}
                 disabled={busy || needsReview || modalOpen || !canSubmitTarget}
@@ -328,6 +329,7 @@ export function WarmPoolRow({
                       : 'Retiring'}
                 </span>
                 <Button
+                  variant="outline"
                   size="sm"
                   aria-label={`Retry now for ${poolLabel}`}
                   disabled={busy || needsReview || modalOpen}
@@ -339,6 +341,7 @@ export function WarmPoolRow({
             )
           ) : (
             <Button
+              variant="danger"
               size="sm"
               aria-label={`Disable pool for ${poolLabel}`}
               // Keep the opener enabled while its dialog is mounted so the
@@ -387,6 +390,7 @@ export function WarmPoolRow({
             {canRetryActive ? (
               <div className="operator-actions">
                 <Button
+                  variant="outline"
                   size="sm"
                   aria-label={`Retry now for ${poolLabel}`}
                   disabled={busy || needsReview || modalOpen}
@@ -403,6 +407,7 @@ export function WarmPoolRow({
                   Your draft is retained. Read the current target before making another change.
                 </p>
                 <Button
+                  variant="outline"
                   size="sm"
                   aria-label={`Read current target for ${poolLabel}`}
                   disabled={busy}
@@ -422,7 +427,9 @@ export function WarmPoolRow({
         onClose={cancelDisable}
         footer={
           <div className="operator-actions">
-            <Button onClick={cancelDisable}>Cancel</Button>
+            <Button variant="outline" onClick={cancelDisable}>
+              Cancel
+            </Button>
             <Button
               variant="primary"
               disabled={busy || needsReview || pool.target_replicas === 0}

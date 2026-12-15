@@ -1,5 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { AgentLifecycleCreateInput } from '../api/client';
+import { useIdentityUncertain } from '../auth/context';
+import { discardTaskPrefill, taskPrefillText, TaskPrefillReady } from '../routing/taskPrefill';
+import { hasPendingLifecycleIntent } from './lifecycleIntentStorage';
 import {
   compileTaskTemplate,
   editableTaskTemplate,
@@ -27,6 +30,37 @@ const discarded = new Set<
 const mountedDrafts = new Map<string, number>();
 export function taskDraftIsMounted(key: string) {
   return (mountedDrafts.get(key) ?? 0) > 0;
+}
+
+export function useTaskHomePrefill(owner: string | undefined, eligible: boolean) {
+  const ready = useContext(TaskPrefillReady);
+  const identityUncertain = useIdentityUncertain();
+  const text = ready && eligible && !identityUncertain ? taskPrefillText(owner) : undefined;
+  useLayoutEffect(() => {
+    if (ready) discardTaskPrefill();
+  }, [ready]);
+  return text !== undefined && !hasPendingLifecycleIntent({ owner }) ? text : undefined;
+}
+
+function readTaskDraft(owner?: string, workspaceId?: string, sandboxId?: string) {
+  const store = openTaskDraftStore(owner, workspaceId, sandboxId);
+  try {
+    return { store, ...store.read() };
+  } catch {
+    return { store, draft: emptyTaskDraft, recoverable: [], error: draftReadError };
+  }
+}
+
+function seedTaskDraft(saved: ReturnType<typeof readTaskDraft>, prefill: string | undefined) {
+  if (
+    prefill !== undefined &&
+    saved.draft === emptyTaskDraft &&
+    !saved.error &&
+    !saved.store.needsSave &&
+    saved.recoverable.length === 0
+  ) {
+    return { ...saved.draft, text: prefill };
+  }
 }
 
 export function discardSubmittedTaskDraft(
@@ -60,8 +94,11 @@ export function useTaskDraft(
   workspaceId?: string,
   sandboxId?: string,
   allowV2 = false,
+  initialText?: string,
 ) {
   const key = taskDraftStorageKey(owner, workspaceId, sandboxId);
+  const prefill =
+    owner && workspaceId === undefined && sandboxId === undefined ? initialText : undefined;
   useLayoutEffect(() => {
     mountedDrafts.set(key, (mountedDrafts.get(key) ?? 0) + 1);
     return () => {
@@ -70,16 +107,16 @@ export function useTaskDraft(
       else mountedDrafts.delete(key);
     };
   }, [key]);
-  const [initial] = useState(() => {
-    const store = openTaskDraftStore(owner, workspaceId, sandboxId);
-    try {
-      return { store, ...store.read() };
-    } catch {
-      return { store, draft: emptyTaskDraft, recoverable: [], error: draftReadError };
-    }
-  });
-  const [draft, setDraft] = useState(initial.draft);
-  const current = useRef(initial.draft);
+  const [initial] = useState(() => readTaskDraft(owner, workspaceId, sandboxId));
+  const [draft, setDraft] = useState(() => seedTaskDraft(initial, prefill) ?? initial.draft);
+  const current = useRef(draft);
+  if (prefill !== undefined && draft === emptyTaskDraft && !initial.error) {
+    const seeded = seedTaskDraft(readTaskDraft(owner), prefill);
+    if (seeded) setDraft(seeded);
+  }
+  useLayoutEffect(() => {
+    current.current = draft;
+  }, [draft]);
   const [error, setError] = useState(initial.error);
   const [recoverable, setRecoverable] = useState(initial.recoverable);
   useEffect(() => {

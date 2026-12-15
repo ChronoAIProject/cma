@@ -37,7 +37,11 @@ export function AccountDeletionPage({ onBack }: { readonly onBack: () => void })
       <PageHeader
         title="Account deletion"
         headingRef={heading}
-        actions={<Button onClick={onBack}>Back to CMA</Button>}
+        actions={
+          <Button variant="outline" size="sm" onClick={onBack}>
+            Back to CMA
+          </Button>
+        }
       />
       <section className="service-panel" aria-labelledby="deletion-scope">
         <h2 id="deletion-scope">What account deletion covers</h2>
@@ -65,7 +69,14 @@ export function AccountDeletionPage({ onBack }: { readonly onBack: () => void })
         {state.status === 'checking' ? (
           <AsyncStatus kind="loading" message="Checking your sign-in…" />
         ) : state.status === 'error' || outage ? (
-          <Alert tone="warning" actions={<Button onClick={retry}>Check sign-in</Button>}>
+          <Alert
+            tone="warning"
+            actions={
+              <Button variant="outline" size="sm" onClick={retry}>
+                Check sign-in
+              </Button>
+            }
+          >
             CMA could not verify your sign-in.
           </Alert>
         ) : !signedIn ? (
@@ -120,7 +131,14 @@ function ReceiptReader({
       ) : reading?.kind === 'absent' ? (
         <AsyncStatus kind="empty" message="There’s no account deletion request on record." />
       ) : reading?.kind === 'owner_required' ? (
-        <Alert tone="warning" actions={<Button onClick={onSignIn}>Sign in</Button>}>
+        <Alert
+          tone="warning"
+          actions={
+            <Button variant="outline" size="sm" onClick={onSignIn}>
+              Sign in
+            </Button>
+          }
+        >
           A verified account owner session is required to see deletion status.
         </Alert>
       ) : reading?.kind === 'unavailable' ? (

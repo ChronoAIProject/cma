@@ -70,7 +70,7 @@ export function SandboxAlerts({
             title={pauseTimeout === undefined ? undefined : 'Pause reached its wait limit'}
             actions={
               onViewProgress === undefined ? null : (
-                <Button ref={progressButton} size="sm" onClick={onViewProgress}>
+                <Button variant="outline" ref={progressButton} size="sm" onClick={onViewProgress}>
                   View progress
                 </Button>
               )

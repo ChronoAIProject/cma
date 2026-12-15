@@ -94,6 +94,10 @@ async fn mongo_owner_save_removes_scope_hot_and_replays_after_scope_has_changed(
     .await
     .unwrap();
     assert_eq!(saved.phase, AgentAccessPhase::Connecting);
+    assert!(serde_json::to_value(saved.view())
+        .unwrap()
+        .get("conversation_sequence")
+        .is_none());
     assert_eq!(saved.expected_scope_revision, Some(0));
     assert_eq!(saved.approved_services().unwrap(), baseline());
     assert_eq!(

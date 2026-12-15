@@ -192,8 +192,12 @@ mod lineage;
 pub(in crate::store) use lineage::validate_lineage_transaction;
 mod admission;
 #[cfg(test)]
+mod catalog_admission_tests;
+pub(crate) use admission::CatalogAdmission;
+#[cfg(test)]
 mod admission_retry_contract;
 mod decisions;
+pub(crate) use decisions::{ApprovalCatalog, ApprovalSelection};
 pub(in crate::store) mod grant;
 mod hot_grant;
 mod notification;

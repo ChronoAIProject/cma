@@ -40,6 +40,7 @@ export function UsageInventoryRow({
       <TableCell>
         <div className="usage-inventory-name">
           <Button
+            variant="ghost"
             size="sm"
             placement="usage-inventory-name__button"
             title={displayName}

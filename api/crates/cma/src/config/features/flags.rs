@@ -7,6 +7,8 @@ pub(crate) struct FeatureFlags {
     pub session_guidance_v6: bool,
     pub session_guidance_v7: bool,
     pub session_guidance_v8: bool,
+    pub public_github_reads_v1: bool,
+    pub requestable_service_catalog_v1: bool,
     pub computer_recovery_enabled: bool,
     pub am_startup_health_serving: bool,
     pub visitor_launch_admission: bool,

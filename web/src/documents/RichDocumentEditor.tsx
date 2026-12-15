@@ -347,6 +347,7 @@ export default function RichDocumentEditor({
           <span className="document-editor__reading-label">Reading view</span>
         )}
         <Button
+          variant="outline"
           size="sm"
           placement="document-editor__outline-toggle"
           aria-expanded={outlineOpen}
@@ -359,7 +360,7 @@ export default function RichDocumentEditor({
         <Alert
           tone="error"
           actions={
-            <Button size="sm" onClick={() => setError(undefined)}>
+            <Button variant="outline" size="sm" onClick={() => setError(undefined)}>
               Dismiss
             </Button>
           }
@@ -380,7 +381,9 @@ export default function RichDocumentEditor({
         onClose={() => setImageOpen(false)}
         footer={
           <>
-            <Button onClick={() => upload.current?.click()}>Upload image</Button>
+            <Button variant="outline" onClick={() => upload.current?.click()}>
+              Upload image
+            </Button>
             <Button
               variant="primary"
               disabled={!imageSrc}

@@ -1,4 +1,20 @@
 use super::*;
+
+pub(crate) struct ApprovalSelection<'a> {
+    pub owner: &'a SubjectId,
+    pub agent: &'a AgentId,
+    pub request: &'a str,
+    pub scope: &'a [ServiceId],
+    pub connection: Option<&'a ServiceConnectionSelection>,
+    pub binding: Option<&'a ConnectionApprovalBinding>,
+    pub key: &'a str,
+}
+
+pub(crate) enum ApprovalCatalog {
+    Replay(Box<AgentAccessRecord>),
+    Legacy,
+    Bound(CatalogAdmission),
+}
 use layer2_core::sandbox::agent_access::GithubApprovalContext;
 use layer2_core::sandbox::ServiceConnectionSelection;
 
@@ -69,6 +85,7 @@ impl MongoSandboxStore {
         })
     }
 
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn github_approval_replay(
         &self,
@@ -80,37 +97,25 @@ impl MongoSandboxStore {
         binding: &ConnectionApprovalBinding,
         key: &str,
     ) -> Result<Option<AgentAccessRecord>, AgentAccessError> {
-        let key_hash = command_hash(key)?;
-        let row = self
-            .agent_access_requests
-            .find_one(approval_filter(owner, agent, id))
-            .await
-            .map_err(|_| AgentAccessError::Unavailable)?
-            .ok_or(AgentAccessError::NotFound)?;
-        let record = read(&row)?;
-        if record.requester.sandbox_id != binding.sandbox_id {
-            return Err(AgentAccessError::Conflict);
-        }
-        match &record.decision {
-            Some(AgentAccessDecision::Approved {
-                command_key_hash,
-                services: previous,
-                connection: Some(previous_connection),
-                connection_binding: Some(previous_binding),
-                ..
-            }) if command_key_hash == &key_hash
-                && previous == services
-                && previous_connection == connection
-                && previous_binding == binding =>
-            {
-                Ok(Some(record))
-            }
-            None if record.phase == AgentAccessPhase::Pending => Ok(None),
-            _ => Err(AgentAccessError::Conflict),
+        match self
+            .agent_access_approval_catalog(&ApprovalSelection {
+                owner,
+                agent,
+                request: id,
+                scope: services,
+                connection: Some(connection),
+                binding: Some(binding),
+                key,
+            })
+            .await?
+        {
+            ApprovalCatalog::Replay(record) => Ok(Some(*record)),
+            ApprovalCatalog::Legacy | ApprovalCatalog::Bound(_) => Ok(None),
         }
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[cfg(test)]
     pub(crate) async fn approve_agent_access(
         &self,
         owner: &SubjectId,
@@ -135,6 +140,7 @@ impl MongoSandboxStore {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[cfg(test)]
     pub(crate) async fn approve_agent_access_with_connection(
         &self,
         owner: &SubjectId,
@@ -161,6 +167,7 @@ impl MongoSandboxStore {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[cfg(test)]
     pub(crate) async fn approve_agent_access_bound(
         &self,
         owner: &SubjectId,
@@ -173,7 +180,38 @@ impl MongoSandboxStore {
         authorization: AgentAuthorizationRevision,
         key: &str,
     ) -> Result<AgentAccessRecord, AgentAccessError> {
-        let mut services = services;
+        let selection = ApprovalSelection {
+            owner,
+            agent,
+            request: id,
+            scope: &services,
+            connection: connection.as_ref(),
+            binding: binding.as_ref(),
+            key,
+        };
+        self.approve_agent_access_with_catalog(&selection, baseline, authorization, None)
+            .await
+    }
+
+    pub(crate) async fn approve_agent_access_with_catalog(
+        &self,
+        selection: &ApprovalSelection<'_>,
+        baseline: &[ServiceId],
+        authorization: AgentAuthorizationRevision,
+        catalog: Option<CatalogAdmission>,
+    ) -> Result<AgentAccessRecord, AgentAccessError> {
+        let ApprovalSelection {
+            owner,
+            agent,
+            request: id,
+            scope,
+            connection,
+            binding,
+            key,
+        } = *selection;
+        let mut services = scope.to_vec();
+        let connection = connection.cloned();
+        let binding = binding.cloned();
         validate_access_services(&services.iter().map(ToString::to_string).collect::<Vec<_>>())?;
         services.sort();
         if services.windows(2).any(|pair| pair[0] == pair[1])
@@ -232,6 +270,15 @@ impl MongoSandboxStore {
                 return Err(AgentAccessError::StaleGithubApproval.into());
             }
             let required = sandbox.credential.effective_reaches();
+            if record.catalog_bindings.is_some() {
+                let catalog = catalog
+                    .as_ref()
+                    .ok_or(AgentAccessError::CatalogUnavailable)?;
+                if catalog.effective != required {
+                    return Err(AgentAccessError::Conflict.into());
+                }
+                record.catalog_bindings = Some(catalog.bindings.clone());
+            }
             if !baseline
                 .iter()
                 .chain(required.iter())
@@ -260,6 +307,60 @@ impl MongoSandboxStore {
             });
             replace(self, revision, &record, session).await?;
             Ok(record)
+        })
+    }
+
+    pub(crate) async fn agent_access_approval_catalog(
+        &self,
+        selection: &ApprovalSelection<'_>,
+    ) -> Result<ApprovalCatalog, AgentAccessError> {
+        let ApprovalSelection {
+            owner,
+            agent,
+            request: id,
+            scope: services,
+            connection,
+            binding,
+            key,
+        } = *selection;
+        let key_hash = command_hash(key)?;
+        transaction!(self, session, {
+            let record = owned(self, owner, agent, id, session).await?;
+            if binding.is_some_and(|binding| binding.sandbox_id != record.requester.sandbox_id) {
+                return Err(AgentAccessError::Conflict.into());
+            }
+            match &record.decision {
+                Some(AgentAccessDecision::Approved {
+                    command_key_hash,
+                    services: previous,
+                    connection: previous_connection,
+                    connection_binding: previous_binding,
+                    ..
+                }) if command_key_hash == &key_hash
+                    && previous == services
+                    && previous_connection.as_ref() == connection
+                    && previous_binding.as_ref() == binding =>
+                {
+                    return Ok(ApprovalCatalog::Replay(Box::new(record)));
+                }
+                None if record.phase == AgentAccessPhase::Pending => {}
+                _ => return Err(AgentAccessError::Conflict.into()),
+            }
+            let Some(bindings) = record.catalog_bindings else {
+                return Ok(ApprovalCatalog::Legacy);
+            };
+            let snapshot =
+                validate_lineage_transaction(self, &record.requester, session, false).await?;
+            let effective = snapshot
+                .resource
+                .lineage
+                .sandbox
+                .credential
+                .effective_reaches();
+            Ok(ApprovalCatalog::Bound(CatalogAdmission {
+                effective,
+                bindings,
+            }))
         })
     }
 

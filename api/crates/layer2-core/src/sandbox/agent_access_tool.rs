@@ -1,5 +1,6 @@
 //! Narrow runtime tool ports: requesting owner consent grants no service scope.
 use super::agent_access::{validate_access_services, AgentAccessError, AgentAccessRequest};
+use super::agent_access_catalog::{CatalogLookup, CatalogSearch};
 use super::{AgentCreationProvenance, RuntimeBinding};
 use crate::{AgentId, SandboxId, SubjectId};
 use serde::{Deserialize, Serialize};
@@ -74,6 +75,18 @@ pub trait AgentAccessToolAuthenticator: Send + Sync {
 
 #[async_trait::async_trait]
 pub trait AgentAccessToolAdmission: Send + Sync {
+    fn supports_catalog_lookup(&self) -> bool {
+        false
+    }
+
+    async fn search_catalog(
+        &self,
+        _requester: AgentAccessRequester,
+        _lookup: CatalogLookup,
+    ) -> Result<CatalogSearch, AgentAccessError> {
+        Err(AgentAccessError::Unavailable)
+    }
+
     /// Revalidate current requester authority when recording the request.
     /// Retrying the same Agent/request_key must recover the same proposal.
     async fn request(

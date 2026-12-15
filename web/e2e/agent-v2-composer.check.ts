@@ -288,18 +288,29 @@ for (const theme of ['light', 'dark']) {
   });
 }
 
-for (const theme of ['light', 'dark']) {
-  test(`LOCAL ${theme}: long draft scrolls inside the fixed box without moving its controls or covering history`, async ({
+for (const { theme, textSize } of [
+  { theme: 'light', textSize: 'medium' },
+  { theme: 'dark', textSize: 'medium' },
+  { theme: 'light', textSize: 'large' },
+  { theme: 'dark', textSize: 'large' },
+]) {
+  const larger = textSize === 'large';
+  test(`LOCAL ${theme}${larger ? ' Larger text' : ''}: long draft scrolls inside the fixed box without moving its controls or covering history`, async ({
     page,
     baseURL,
   }, info) => {
     const fixture = new LocalAgentV2();
     try {
       await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.addInitScript(
+        (size) => localStorage.setItem('cma:system-text-size', size),
+        textSize,
+      );
       await fixture.route(page, baseURL!);
       await page.goto('/agents/agt_contract');
       const field = page.getByRole('textbox', { name: 'Message', exact: true });
       const send = page.getByRole('button', { name: 'Send message', exact: true });
+      await expect(page.locator('html')).toHaveAttribute('data-system-text-size', textSize);
       await expect(field).toBeEnabled();
       await expect(page.getByRole('button', { name: 'Attach files' })).toBeEnabled();
       await page.evaluate(() => document.fonts.ready.then(() => undefined));
@@ -322,7 +333,8 @@ for (const theme of ['light', 'dark']) {
         const control = await send.boundingBox();
         const box = page.locator('.agent-composer__box');
         const seat = await box.boundingBox();
-        expect(initial?.height).toBe(72);
+        if (larger && width <= 390) expect(initial?.height).toBeGreaterThan(72);
+        else expect(initial?.height).toBe(72);
         expect(control?.height).toBe(width > 480 ? 34 : 44);
         const padding = await field.evaluate((element) => {
           const style = getComputedStyle(element);

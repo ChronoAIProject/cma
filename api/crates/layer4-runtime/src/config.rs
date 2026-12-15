@@ -6,6 +6,12 @@ const DEFAULT_BIND: &str = "0.0.0.0:9090";
 const DEFAULT_HOME: &str = "/home/cma";
 const DEFAULT_STATE_ROOT: &str = "/var/lib/cma-runtime";
 const DEFAULT_PATH: &str = "/home/cma/.local/bin:/usr/local/bin:/usr/bin:/bin";
+const LEGACY_PLATFORM_BIND: SocketAddr = SocketAddr::new(
+    std::net::IpAddr::V4(std::net::Ipv4Addr::new(127, 0, 0, 2)),
+    9092,
+);
+const CANONICAL_PLATFORM_BIND: SocketAddr =
+    SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 9092);
 const DESKTOP_STARTUP_FLAG: &str = "CHRONO_RUNTIME_DESKTOP_EXTENDED_STARTUP_ENABLED";
 const RETIRED_STARTUP_SETTINGS: [&str; 3] = [
     "CHRONO_RUNTIME_CAPACITY_RECOVERY_ENABLED",
@@ -165,6 +171,21 @@ impl RuntimeConfig {
             .get("NYXID_URL")
             .map(|value| value.trim().trim_end_matches('/').to_string())
             .filter(|value| !value.is_empty());
+        if process_env
+            .get("NYXID_URL")
+            .is_some_and(|url| url == "http://127.0.0.2:9092")
+        {
+            let has_canonical_alias = platform_proxy.as_ref().is_some_and(|proxy| {
+                proxy.bind == LEGACY_PLATFORM_BIND || proxy.bind == CANONICAL_PLATFORM_BIND
+            });
+            if !has_canonical_alias {
+                return Err(
+                    "legacy NYXID_URL requires the managed platform proxy loopback pair".into(),
+                );
+            }
+            // The NyxID CLI accepts cleartext HTTP only at canonical loopback.
+            process_env.insert("NYXID_URL".into(), "http://127.0.0.1:9092".into());
+        }
         let tool_proxy = crate::tool_proxy::ToolProxyConfig::from_env(&process_env)?;
         let github_proxy = crate::github_proxy::configuration(
             &state_root,

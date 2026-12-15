@@ -11,7 +11,7 @@ use axum::{
 use layer2_core::{
     sandbox::agent_access::{
         validate_access_services, AgentAccessError, AgentAccessRequest, AgentAccessRequests,
-        AgentAccessStatus, GithubConnectionApproval,
+        AgentAccessStatus, GithubConnectionApproval, CATALOG_SLUG_COLLISION_CODE,
     },
     AgentId, SandboxId,
 };
@@ -50,6 +50,9 @@ pub(crate) struct AgentAccessRequestView {
     pub status: AgentAccessStatusView,
     pub services: Vec<String>,
     pub reason: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(minimum = 1, maximum = 9007199254740991_u64)]
+    pub conversation_sequence: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retry_of: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -93,9 +96,13 @@ impl From<AgentAccessRequest> for AgentAccessRequestView {
             },
             services: value.services,
             reason: value.reason,
+            conversation_sequence: value.conversation_sequence,
             retry_of: value.retry_of,
             connection,
-            error: value.error,
+            error: value.error.map(|code| match code.as_str() {
+                CATALOG_SLUG_COLLISION_CODE => AgentAccessError::CatalogSlugCollision.to_string(),
+                _ => code,
+            }),
             github_approval: value
                 .github_approval
                 .map(|approval| GithubApprovalContextView {
@@ -314,6 +321,17 @@ fn problem(error: AgentAccessError) -> Response {
         AgentAccessError::StaleGithubApproval => {
             (StatusCode::CONFLICT, "agent_access_stale_github_approval")
         }
+        AgentAccessError::CatalogChanged => (StatusCode::CONFLICT, "agent_access_catalog_changed"),
+        AgentAccessError::CatalogSlugCollision => {
+            (StatusCode::CONFLICT, CATALOG_SLUG_COLLISION_CODE)
+        }
+        AgentAccessError::CatalogUnlisted => {
+            (StatusCode::CONFLICT, "agent_access_service_unlisted")
+        }
+        AgentAccessError::CatalogUnavailable => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "agent_access_catalog_unavailable",
+        ),
         AgentAccessError::Unavailable => {
             (StatusCode::SERVICE_UNAVAILABLE, "agent_access_unavailable")
         }

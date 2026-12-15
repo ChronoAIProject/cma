@@ -79,6 +79,7 @@ class RouteRenderError extends Component<RouteErrorProps, RouteErrorState> {
       <section className="console__empty" data-route-error>
         <h1>This page couldn’t open</h1>
         <Button
+          variant="outline"
           onClick={() => {
             // A new document gives a rejected import a fresh browser module map.
             if (reload) {

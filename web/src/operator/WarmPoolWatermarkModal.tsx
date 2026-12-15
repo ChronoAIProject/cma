@@ -64,9 +64,11 @@ export function WarmPoolWatermarkModal({
       recoverFocusOnContentChange
       footer={
         <div className="operator-actions">
-          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
           {live === undefined || needsReview ? (
-            <Button disabled={busy} onClick={onReread}>
+            <Button variant="outline" disabled={busy} onClick={onReread}>
               Read current target
             </Button>
           ) : null}
