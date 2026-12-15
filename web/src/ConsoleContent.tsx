@@ -132,7 +132,7 @@ export function ConsoleContent({
   const { panel, setPanel, computerObservation, ...panels } = useConsoleComputer(
     { client, subject: user.id, agentId: selectedAgent, authEpoch },
     surfaceRef,
-    panelDetail?.desktop === true && !accessUncertain,
+    panelDetail?.desktop === true,
   );
   const historyIncomplete = ready?.historyLoading || Boolean(ready?.historyUnavailable);
   useConsoleDraftAccess(user.id, access, agent.state, draft.recoveryBlocked);

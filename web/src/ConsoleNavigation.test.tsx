@@ -6,6 +6,7 @@ import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { CmaClientProvider } from './api/context';
 import type { User } from './auth/types';
 import { Console } from './Console';
+import { RouteNavigation } from './routing/RouteNavigation';
 import type { AppRoute } from './routing/routes';
 import { SIDEBAR_DEFAULT } from './shell/columns';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, AGENT_USAGE, agentClient } from './test/agent';
@@ -175,6 +176,36 @@ it('keeps the conversation mounted through explicit panel choices and resets on 
   expect(screen.queryByRole('complementary', { name: 'Agent computer' })).not.toBeInTheDocument();
   expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('Keep this unsent draft');
   expect(runAgent).not.toHaveBeenCalled();
+});
+
+it('restores the selected Desktop Screen after a trip to Usage', async () => {
+  const actor = userEvent.setup();
+  const client = agentClient({ readAgent: async () => ({ ...AGENT_DETAIL, desktop: true }) });
+  const agentRoute = { kind: 'agent', agentId: 'agt_1' } satisfies AppRoute;
+  const draw = (route: AppRoute) => (
+    <CmaClientProvider client={client}>
+      <RouteNavigation route={route} backgroundRoute={agentRoute}>
+        <Console
+          user={OWNER}
+          route={agentRoute}
+          visible={route.kind === 'agent'}
+          onNavigate={vi.fn()}
+          onSignOut={vi.fn()}
+        />
+      </RouteNavigation>
+    </CmaClientProvider>
+  );
+  const view = await renderAgentRoute(() => render(draw(agentRoute)));
+  await actor.click(await screen.findByRole('button', { name: 'Show Agent computer' }));
+  const computer = () => within(screen.getByRole('complementary', { name: 'Agent computer' }));
+  expect(computer().getByRole('tab', { name: 'Screen' })).toHaveAttribute('aria-selected', 'true');
+
+  view.rerender(draw({ kind: 'usage' }));
+  expect(screen.queryByRole('complementary', { name: 'Agent computer' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /^(Show|Hide) Agent computer$/ })).toBeNull();
+
+  view.rerender(draw(agentRoute));
+  expect(computer().getByRole('tab', { name: 'Screen' })).toHaveAttribute('aria-selected', 'true');
 });
 
 it.each([
