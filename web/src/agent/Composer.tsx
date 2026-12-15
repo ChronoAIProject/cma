@@ -23,6 +23,7 @@ import timeline from './TurnLayout.module.css';
 import { ResponseStop, useResponseStop } from './ResponseStop';
 import { ComposerSuggestionEditor } from './ComposerSuggestionEditor';
 import type { ComposerProps } from './ComposerProps';
+import styles from './Composer.module.css';
 export function Composer(props: ComposerProps) {
   const {
     editorRef,
@@ -90,9 +91,9 @@ export function Composer(props: ComposerProps) {
     },
   });
   const noticeId = useId();
+  const draftStatusId = useId();
   const capability = messageCapability(props, submitting);
   const notice = inputAvailability.notice ?? pausedNotice;
-  const hasNotice = notice !== undefined;
   const attachments = useComposerAttachments(draft, uploadAttachment, capability.attachmentEnabled);
   // Hide the draft during handoff and retain it if sending fails.
   const visibleContent = handoff === undefined ? content : '';
@@ -108,6 +109,11 @@ export function Composer(props: ComposerProps) {
     hasAttachments: attachments.items.length > 0,
     attachmentsBlocked: attachments.blocked,
   });
+  const showDraftStatus = action.showSubmit && action.draftOnly;
+  const messageDescription =
+    [notice === undefined ? undefined : noticeId, showDraftStatus ? draftStatusId : undefined]
+      .filter(Boolean)
+      .join(' ') || undefined;
   const { steering, usable } = capability;
   const showPicker = steering && onSteeringModeChange !== undefined;
   useConversationFocus(inputRef, capability.canFocus);
@@ -309,7 +315,7 @@ export function Composer(props: ComposerProps) {
             rows={2}
             value={visibleContent}
             disabled={!usable}
-            aria-describedby={hasNotice ? noticeId : undefined}
+            aria-describedby={messageDescription}
             aria-autocomplete="list"
             aria-haspopup="listbox"
             aria-controls={commands.listId}
@@ -378,6 +384,11 @@ export function Composer(props: ComposerProps) {
             ) : null}
             {action.showSubmit ? (
               <div className="agent-composer__actions">
+                {showDraftStatus ? (
+                  <span className={styles.draftStatus} id={draftStatusId}>
+                    Draft only
+                  </span>
+                ) : null}
                 <Button
                   placement="agent-composer__submit"
                   variant="primary"
@@ -386,7 +397,7 @@ export function Composer(props: ComposerProps) {
                   aria-label={action.sendLabel}
                   title={action.sendLabel}
                   disabled={action.dispatch.kind === 'blocked'}
-                  aria-describedby={hasNotice ? noticeId : undefined}
+                  aria-describedby={messageDescription}
                 />
               </div>
             ) : (

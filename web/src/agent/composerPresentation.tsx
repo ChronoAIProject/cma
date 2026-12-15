@@ -124,16 +124,18 @@ export function messageCapability(gates: MessageGates, submitting: boolean) {
     forMessage(facts: Parameters<typeof dispatchFor>[0]) {
       const dispatch = dispatchFor(facts);
       const draftOnly = usable && mode === 'draft-only' && dispatch.kind === 'blocked';
+      const steeringHint = usable && !draftOnly && !preparing ? steering : undefined;
       const inputPlaceholder =
-        !draftOnly && !preparing && steering === 'interrupt'
+        steeringHint === 'interrupt'
           ? 'Interrupt with a new message'
           : placeholder(
               status,
               gates.onRestart !== undefined,
-              draftOnly ? false : !preparing && steering === 'queue' ? true : undefined,
+              draftOnly ? false : steeringHint === 'queue' ? true : undefined,
             );
       return {
         dispatch,
+        draftOnly,
         inputPlaceholder,
         showSubmit: !running || (facts.message !== '' && queueWhileRunning === true),
         sendLabel:

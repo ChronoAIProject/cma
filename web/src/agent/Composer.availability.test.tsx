@@ -50,9 +50,15 @@ it('keeps focus and the held draft on release and clears it only on acceptance',
   const view = render(readyComposer({ onSend, inputAvailability: held }));
   const field = messageField();
   await user.type(field, 'Keep this draft');
+  expect(screen.getByText('Draft only')).toBeVisible();
+  expect(field).toHaveAccessibleDescription(/Draft only/);
+  expect(sendButton()).toHaveAccessibleDescription(/Draft only/);
   view.rerender(readyComposer({ onSend }));
   expect(field).toHaveFocus();
   expect(field).toHaveValue('Keep this draft');
+  expect(screen.queryByText('Draft only')).not.toBeInTheDocument();
+  expect(field).not.toHaveAccessibleDescription();
+  expect(sendButton()).not.toHaveAccessibleDescription();
   expect(sendButton()).toBeEnabled();
   await user.keyboard('{Enter}');
   expect(onSend).toHaveBeenCalledExactlyOnceWith('Keep this draft', expect.any(Function));
@@ -64,6 +70,28 @@ it('keeps focus and the held draft on release and clears it only on acceptance',
   expect(field).toHaveAttribute('placeholder', 'Reply to Chrono Agent…');
   expect(sendButton()).toBeDisabled();
 });
+
+it.each(['queue', 'interrupt'] as const)(
+  'shows the approval restriction ahead of the %s prompt during an active turn',
+  async (steeringMode) => {
+    const user = userEvent.setup();
+    const onSend = vi.fn();
+    const running = { running: true, queueWhileRunning: true, steeringMode, onSend };
+    const view = render(readyComposer({ ...running, status: 'working' }));
+    const field = messageField();
+    await user.type(field, 'Keep this draft');
+
+    view.rerender(readyComposer({ ...running, status: 'waiting_approval' }));
+
+    expect(field).toBeDisabled();
+    expect(field).toHaveValue('Keep this draft');
+    expect(field).toHaveAttribute('placeholder', 'Resolve the approval to continue.');
+    expect(
+      screen.getByRole('button', { name: /^(Queue message|Interrupt with message)$/ }),
+    ).toBeDisabled();
+    expect(onSend).not.toHaveBeenCalled();
+  },
+);
 
 it('holds a V2 Queue draft until input is available and keeps legacy Stop available', async () => {
   const user = userEvent.setup();
