@@ -98,6 +98,30 @@ function clientFixture() {
   };
 }
 
+it('allows Agent selection when the report lowercases the Sandbox search prefix', async () => {
+  const user = userEvent.setup();
+  const client = clientFixture();
+  render(<UsageDialog client={client} principal={principal} open onClose={vi.fn()} />);
+  await screen.findByRole('button', { name: 'Research Sandbox' });
+  await user.click(screen.getByRole('button', { name: 'Sandbox: All my Sandboxes' }));
+  await user.click(await screen.findByRole('button', { name: 'Choose sandbox' }));
+  await user.click(screen.getByRole('option', { name: 'Research Sandbox (sbx-1)' }));
+  const search = screen.getByRole('searchbox', { name: 'Sandbox name or ID starts with' });
+  await user.type(search, 'ReSearch');
+  client.usageMetrics.create.mockImplementationOnce(async (query: UsageMetricQuery) =>
+    snapshot({ ...query, filters: { ...query.filters, search: 'research' } }, 'prefix-report'),
+  );
+  await user.click(screen.getByRole('button', { name: 'Apply usage filters' }));
+
+  expect(search).toHaveValue('ReSearch');
+  const picker = await screen.findByRole('button', { name: 'Agent: All Agents in this Sandbox' });
+  expect(client.agents.list).not.toHaveBeenCalled();
+  await user.click(picker);
+  await waitFor(() =>
+    expect(client.agents.list).toHaveBeenCalledWith(expect.objectContaining({ sandbox: 'sbx-1' })),
+  );
+});
+
 it('preserves both chosen names through Apply, Agent-picker unmount, and dialog close/reopen', async () => {
   const client = clientFixture();
   const props = { client, principal, onClose: vi.fn() };

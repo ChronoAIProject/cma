@@ -66,14 +66,29 @@ impl DrivenScheduler {
         // Keep real cooldowns and discovery cadence, but finish each poll's
         // work before the next one so slow Mongo scans cannot lose attempts.
         tokio::time::sleep(self.interval).await;
+        self.poll_ready(|_, _| {}).await;
+    }
+
+    pub(crate) async fn poll_ready(
+        &mut self,
+        mut completed: impl FnMut(&ScheduledAgentCommand, Duration),
+    ) {
         self.work.poll();
         while let Some(result) = self.work.tasks.join_next_with_id().await {
-            match &result {
-                Err(error) => panic!("driven scheduler task failed: {error}"),
-                Ok((_, Err(error))) => panic!("driven scheduler work failed: {error:?}"),
-                Ok((_, Ok(_))) => {}
-            }
+            let failure = match &result {
+                Err(error) => Some(format!("driven scheduler task failed: {error}")),
+                Ok((_, Err(error))) => Some(format!("driven scheduler work failed: {error:?}")),
+                Ok((id, Ok(TaskOutput::Completed(delay)))) => {
+                    let Some(TaskKind::Command(item, _)) = self.work.kinds.get(id) else {
+                        panic!("command completed without scheduled work");
+                    };
+                    completed(item, *delay);
+                    None
+                }
+                Ok((_, Ok(TaskOutput::Discovered(_)))) => None,
+            };
             self.work.completed(result);
+            assert!(failure.is_none(), "{failure:?}");
             self.work.fill_slots();
         }
         assert!(self.work.in_flight.is_empty());

@@ -270,7 +270,11 @@ export function spendEditors({
             size="sm"
             placement="operator-spend-action"
             disabled={disabled}
-            onClick={() => onChange({ ...budget, default_policy: undefined })}
+            onClick={() => {
+              const next = { ...budget };
+              delete next.default_policy;
+              onChange(next);
+            }}
           >
             Remove default owner policy
           </Button>
