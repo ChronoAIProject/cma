@@ -408,7 +408,7 @@ export function AppFrame({
               </button>
             )}
             {homeMasthead ? (
-              <HomeMasthead action={homeAction} />
+              <HomeMasthead action={sidebarOverlay ? undefined : homeAction} />
             ) : (
               <span className="frame__title">{phoneTitle}</span>
             )}
