@@ -12,6 +12,7 @@ import { QueuedMessageEditor } from './QueuedMessageEditor';
 import { UserMessage } from './UserMessage';
 import { queuedInputFeedback } from './transport/queuedInputs';
 import './QueuedMessages.css';
+import timeline from './TurnLayout.module.css';
 
 export interface QueuedMessageItem {
   readonly responseId: string;
@@ -99,7 +100,7 @@ export function QueuedMessages({
     <Presence>
       {items.length || retained.length ? (
         <section
-          className="queued-messages"
+          className={`queued-messages ${timeline.queuedMessages}`}
           aria-label={items.length ? 'Queued messages' : 'Retained drafts'}
         >
           <h3 className="sr-only">
