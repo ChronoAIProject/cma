@@ -143,3 +143,56 @@ for (const theme of ['light', 'dark'] as const) {
     });
   }
 }
+
+for (const viewport of ['layout', 'visual'] as const) {
+  test(`LOCAL Composer refits a draft when only the ${viewport} viewport height changes`, async ({
+    page,
+    baseURL,
+  }) => {
+    if (!baseURL) throw new Error('Composer check requires a loopback preview');
+    const fixture = new LocalAgentV2();
+    try {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await fixture.route(page, baseURL);
+      await page.goto('/agents/agt_contract');
+      const field = page.getByRole('textbox', { name: 'Message', exact: true });
+      await expect(field).toBeEnabled();
+      await field.focus();
+      const { width } = await bounds(field);
+      const setHeight = async (height: number) => {
+        if (viewport === 'layout') {
+          await page.setViewportSize({ width: 390, height });
+        } else {
+          await page.evaluate((height) => {
+            const viewport = window.visualViewport;
+            if (!viewport) throw new Error('The visual viewport is unavailable');
+            if (height === innerHeight) Reflect.deleteProperty(viewport, 'height');
+            else Object.defineProperty(viewport, 'height', { configurable: true, value: height });
+            viewport.dispatchEvent(new Event('resize'));
+          }, height);
+        }
+      };
+
+      await setHeight(440);
+      await expect(field).toHaveCSS('height', '44px');
+      const draft = 'Line one\nLine two\nLine three\nLine four';
+      await field.fill(draft);
+      for (const [viewportHeight, editorHeight] of [
+        [844, '114px'],
+        [440, '44px'],
+        [844, '114px'],
+      ] as const) {
+        await setHeight(viewportHeight);
+        await expect(field).toHaveCSS('height', editorHeight);
+        expect((await bounds(field)).width).toBe(width);
+        await expect(field).toHaveValue(draft);
+        await expect(field).toBeFocused();
+      }
+      expect(fixture.writes).toEqual([]);
+      expect(fixture.boundary.unexpected).toEqual([]);
+      expect(fixture.errors).toEqual([]);
+    } finally {
+      await fixture.close(page);
+    }
+  });
+}

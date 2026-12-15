@@ -19,6 +19,12 @@
 
 /* Anchor the editor at the bottom when the queue and editor cannot both fit. */
 @media (max-height: 440px) {
+  .composer .composerDraft {
+    height: calc(2 * var(--dsw-font-xs-13-line-height) + var(--space-1));
+    padding-block: calc(var(--space-1) / 2);
+    line-height: var(--dsw-font-xs-13-line-height);
+  }
+
   [data-active-conversation] > .inputStack {
     flex-direction: column-reverse;
   }
