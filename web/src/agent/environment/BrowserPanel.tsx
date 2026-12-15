@@ -5,8 +5,6 @@ import type {
   BrowserObservation,
 } from '@cma/client';
 import { useBrowserObservation } from '../../data/agentDetails/browserObservation';
-import { useCommand } from '../../data/command';
-import { resourceScopeId } from '../../data/resourceQuery';
 import { AsyncStatus } from '../../ui/AsyncStatus';
 import { Button } from '../../ui/Button';
 import { BrowserControl } from './BrowserControl';
@@ -161,46 +159,5 @@ export function BrowserPanel({
         </Button>
       ) : null}
     </section>
-  );
-}
-
-interface EnableBrowserProps {
-  readonly client: AgentBrowserClient;
-  readonly agentId: string;
-  readonly incarnation: string;
-  readonly onEnabled: () => void;
-}
-
-export function EnableBrowser(props: EnableBrowserProps) {
-  return (
-    <EnableBrowserAction
-      key={JSON.stringify([resourceScopeId(props.client), props.agentId, props.incarnation])}
-      {...props}
-    />
-  );
-}
-
-function EnableBrowserAction({ client, agentId, incarnation, onEnabled }: EnableBrowserProps) {
-  const [error, setError] = useState(false);
-  const { run, isPending } = useCommand({
-    send: (_: undefined, { signal }) => client.configure(agentId, incarnation, true, { signal }),
-  });
-  const enable = async () => {
-    if (isPending) return;
-    setError(false);
-    try {
-      await run(undefined);
-      onEnabled();
-    } catch (cause) {
-      if (!(cause instanceof DOMException && cause.name === 'AbortError')) setError(true);
-    }
-  };
-  return (
-    <>
-      <Button size="sm" disabled={isPending} onClick={() => void enable()}>
-        {isPending ? 'Starting browser…' : 'Enable browser'}
-      </Button>
-      {error ? <p role="alert">Browser could not be enabled. Try again.</p> : null}
-    </>
   );
 }

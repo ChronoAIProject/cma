@@ -74,9 +74,12 @@ for (const [colorScheme, width] of [
         (dark) => document.body.toggleAttribute('data-ds-dark-theme', dark),
         colorScheme === 'dark',
       );
-      await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+      await page.getByRole('button', { name: 'Show Agent files', exact: true }).click();
       const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
-      await computer.getByRole('tab', { name: 'Files', exact: true }).click();
+      await expect(computer.getByRole('tab', { name: 'Files', exact: true })).toHaveAttribute(
+        'aria-selected',
+        'true',
+      );
       await computer.getByRole('button', { name, exact: true }).click();
       const preview = computer.getByRole('region', { name: 'File preview' });
       const image = preview.getByRole('img', { name });
@@ -298,9 +301,12 @@ test('LOCAL keeps the selected file actions visible when an inline preview is un
       });
     });
     await page.goto('/agents/agt_contract');
-    await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+    await page.getByRole('button', { name: 'Show Agent files', exact: true }).click();
     const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
-    await computer.getByRole('tab', { name: 'Files', exact: true }).click();
+    await expect(computer.getByRole('tab', { name: 'Files', exact: true })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
     const preview = computer.getByRole('region', { name: 'File preview' });
     const fileRow = (name: string) => computer.getByRole('button', { name, exact: true });
     const download = preview.getByRole('button', { name: 'Download file' });
@@ -417,11 +423,14 @@ for (const stalled of ['headers', 'body'])
         return route.continue({ url: `${origin}${url.pathname}${url.search}` });
       });
       await page.goto('/agents/agt_contract');
-      await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+      await page.getByRole('button', { name: 'Show Agent files', exact: true }).click();
       const message = page.getByRole('textbox', { name: 'Message', exact: true });
       await expect(message).toBeEnabled();
       const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
-      await computer.getByRole('tab', { name: 'Files', exact: true }).click();
+      await expect(computer.getByRole('tab', { name: 'Files', exact: true })).toHaveAttribute(
+        'aria-selected',
+        'true',
+      );
       await computer.getByRole('button', { name: 'notes.txt', exact: true }).click();
       await expect(computer.getByText('Opening file…')).toBeVisible();
       await message.fill('My draft remains usable during a stalled file read.');

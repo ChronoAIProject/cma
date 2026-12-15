@@ -103,7 +103,7 @@ for (const width of [390, 360, 320]) {
           expect(bounds.y + bounds.height).toBeLessThanOrEqual(box.y + box.height);
           expect(bounds.height).toBeGreaterThanOrEqual(44);
         }
-        await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+        await page.getByRole('button', { name: 'Show Agent files', exact: true }).click();
         await expect(
           page.getByRole('button', { name: 'Close computer', exact: true }),
         ).toBeVisible();
@@ -307,9 +307,10 @@ test('LOCAL shell resize preserves draft, desktop navigation width and manual co
   await page.goto('/agents/agt_contract');
   const input = page.getByRole('textbox', { name: 'Message', exact: true });
   await expect(input).toBeEnabled();
-  await expect(
-    page.getByRole('button', { name: 'Show Agent computer', exact: true }),
-  ).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByRole('button', { name: 'Show Agent files', exact: true })).toHaveAttribute(
+    'aria-expanded',
+    'false',
+  );
   await input.fill('Keep this draft while resizing the full shell.');
   await settleShell(page, 1440, 272);
   const handle = (await page.getByRole('separator', { name: 'Resize navigation' }).boundingBox())!;
@@ -430,7 +431,7 @@ test('LOCAL system text scales user and Agent content together without changing 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/agents/agt_contract');
     await expect(
-      page.getByRole('button', { name: 'Show Agent computer', exact: true }),
+      page.getByRole('button', { name: 'Show Agent files', exact: true }),
     ).toHaveAttribute('aria-expanded', 'false');
     await settleShell(page, 1440, 272);
     await expect(page.locator('.agent-content h2')).toHaveText('Example');

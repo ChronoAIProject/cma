@@ -1,3 +1,4 @@
+import { files, environment, available } from './agent/AgentSidePanel.availability.fixture';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
@@ -114,7 +115,7 @@ it('keeps the conversation mounted through explicit panel choices and resets on 
   const actor = userEvent.setup();
   const runAgent = vi.fn();
   const client = agentClient({
-    readAgent: async (id) => ({ ...AGENT_DETAIL, id }),
+    readAgent: async (id) => ({ ...AGENT_DETAIL, id, desktop: id === 'agt_1' }),
     readAgentTranscript: async (id) => ({ ...AGENT_TRANSCRIPT, agentId: id }),
     readAgentUsage: async (id) => ({ ...AGENT_USAGE, agentId: id }),
     runAgent,
@@ -166,6 +167,7 @@ it('keeps the conversation mounted through explicit panel choices and resets on 
   await actor.click(screen.getByRole('button', { name: 'Show Agent computer' }));
   view.rerender(draw('agt_2'));
   await screen.findByText('The repository is ready.');
+  expect(screen.queryByRole('button', { name: 'Show Agent computer' })).toBeNull();
   expect(screen.queryByRole('complementary', { name: 'Agent computer' })).not.toBeInTheDocument();
   view.rerender(draw('agt_1'));
   await screen.findByText('The repository is ready.');
@@ -175,33 +177,41 @@ it('keeps the conversation mounted through explicit panel choices and resets on 
 });
 
 it.each([
-  ['Screen', 'Close computer'],
-  ['Files', 'Close files'],
-])('returns keyboard focus to the Computer button when closing %s', async (tab, closeLabel) => {
-  const actor = userEvent.setup();
-  render(
-    <CmaClientProvider client={agentClient()}>
-      <Console
-        user={OWNER}
-        route={{ kind: 'agent', agentId: 'agt_1' }}
-        onNavigate={vi.fn()}
-        onSignOut={vi.fn()}
-      />
-    </CmaClientProvider>,
-  );
-  const opener = await screen.findByRole('button', { name: 'Show Agent computer' });
-  opener.focus();
-  await actor.keyboard('{Enter}');
-  const computer = within(screen.getByRole('complementary', { name: 'Agent computer' }));
-  const selected = computer.getByRole('tab', { name: tab });
-  selected.focus();
-  await actor.keyboard('{Enter}');
-  computer.getByRole('button', { name: closeLabel }).focus();
-  await actor.keyboard('{Enter}');
-  expect(opener).toHaveAccessibleName('Show Agent computer');
-  expect(opener).toHaveFocus();
-  await actor.tab();
-  expect(screen.getByRole('button', { name: 'More Agent actions' })).toHaveFocus();
-});
+  ['Screen', 'Close computer', 'Show Agent computer', true],
+  ['Files', 'Close files', 'Show Agent files', false],
+])(
+  'returns keyboard focus to the Computer button when closing %s',
+  async (tab, closeLabel, openerName, desktop) => {
+    const actor = userEvent.setup();
+    render(
+      <CmaClientProvider
+        client={agentClient({
+          readAgent: async () => ({ ...AGENT_DETAIL, desktop }),
+          files: files(async () => ({ ...environment, files: available })),
+        })}
+      >
+        <Console
+          user={OWNER}
+          route={{ kind: 'agent', agentId: 'agt_1' }}
+          onNavigate={vi.fn()}
+          onSignOut={vi.fn()}
+        />
+      </CmaClientProvider>,
+    );
+    const opener = await screen.findByRole('button', { name: openerName });
+    opener.focus();
+    await actor.keyboard('{Enter}');
+    const computer = within(screen.getByRole('complementary', { name: 'Agent computer' }));
+    const selected = computer.getByRole('tab', { name: tab });
+    selected.focus();
+    await actor.keyboard('{Enter}');
+    computer.getByRole('button', { name: closeLabel }).focus();
+    await actor.keyboard('{Enter}');
+    expect(opener).toHaveAccessibleName(openerName);
+    expect(opener).toHaveFocus();
+    await actor.tab();
+    expect(screen.getByRole('button', { name: 'More Agent actions' })).toHaveFocus();
+  },
+);
 
 import './test/connectedAccounts';

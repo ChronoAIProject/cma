@@ -21,7 +21,7 @@ test('LOCAL Computer recovers across independent control-plane outage windows an
     fixture.phase = 'environment-only';
     fixture.faults.set('environment', 503);
     await fixture.foreground(page);
-    await expect(computer).toContainText('We couldn’t check screen availability.');
+    await expect(computer).toContainText('We couldn’t check file availability.');
     for (const [name, subject] of [
       ['Files', 'file'],
       ['Operations', 'operation'],

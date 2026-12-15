@@ -295,13 +295,11 @@ export function registerDesignCorrectionTaskCases() {
                 await expect(plan.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '2');
                 await expect(plan.getByText(/^Current step 3:/)).toBeVisible();
                 await page.screenshot({ path: info.outputPath(`working-${width}.png`) });
-                await page
-                  .getByRole('button', { name: 'Show Agent computer', exact: true })
-                  .click();
+                await page.getByRole('button', { name: 'Show Agent files', exact: true }).click();
                 await expect(page.getByAltText('Agent browser page')).toBeVisible();
                 await expect(page.getByRole('tab', { name: 'Operations' })).toHaveCount(0);
                 await page.getByRole('tab', { name: 'Files' }).click();
-                await page.getByRole('tab', { name: 'Screen', exact: true }).click();
+                await expect(page.getByRole('tab', { name: 'Screen', exact: true })).toHaveCount(0);
                 await captureSingleBrowserFrame(page, info.outputPath(`computer-${width}.png`));
                 await page.getByRole('button', { name: 'Close computer' }).click();
               } else {

@@ -20,6 +20,14 @@ test('real Web input exclusively controls the native Agent browser through publi
   const initial = await environment.json();
   expect(initial.browser.state).toBe('not_enabled');
   const incarnation = initial.runtime_incarnation;
+  const prepared = await request.put(origins.owner + root + '/browser', {
+    data: { runtime_incarnation: incarnation, enabled: true },
+  });
+  expect(prepared.ok()).toBe(true);
+  const available = await request.get(origins.owner + root + '/environment');
+  expect(available.ok()).toBe(true);
+  expect((await available.json()).browser.state).toBe('available');
+
   const boundary = new LocalStartup();
   boundary.agent = { ...boundary.agent, id: 'agt_shared_read' };
   boundary.sandbox = { ...boundary.sandbox, owner: 'owner-a' };
@@ -27,6 +35,20 @@ test('real Web input exclusively controls the native Agent browser through publi
     ...boundary.workspace,
     agents: boundary.workspace.agents.map((agent) => ({ ...agent, id: 'agt_shared_read' })),
   };
+  boundary.agent = { ...boundary.agent, desktop: true };
+  boundary.events = [
+    {
+      seq: 1,
+      appended_at: localTime,
+      kind: {
+        type: 'tool_call_started',
+        call_id: 'browser-command',
+        title: 'cma-browser navigate',
+        kind: 'execute',
+        status: 'completed',
+      },
+    },
+  ];
   await boundary.route(page, baseURL!);
   await page.route('**/auth/session', (route) =>
     route.fulfill({
@@ -65,6 +87,7 @@ test('real Web input exclusively controls the native Agent browser through publi
     /\/api\/v1\/agents\/agt_shared_read\/(browser(?:\/control)?|environment)(\?|$)/,
     async (route) => {
       const outgoing = route.request();
+      expect(outgoing.method()).not.toBe('PUT');
       const url = new URL(outgoing.url());
       const control = url.pathname.endsWith('/control');
       const command =
@@ -111,8 +134,8 @@ test('real Web input exclusively controls the native Agent browser through publi
   await page.getByRole('textbox', { name: 'Message' }).fill('Keep this conversation draft');
   const open = page.getByRole('button', { name: 'Show Agent computer', exact: true });
   if (await open.isVisible()) await open.click();
-  await page.getByRole('tab', { name: 'Browser', exact: true }).click();
-  await page.getByRole('button', { name: 'Enable browser', exact: true }).click();
+  await page.getByRole('tab', { name: 'Screen', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Enable browser', exact: true })).toHaveCount(0);
   await expect(page.getByText('Live', { exact: true })).toBeVisible({ timeout: 15000 });
   await rpc({ t: 'native_control', command: 'navigate' });
   const image = page.getByAltText('Agent browser page');

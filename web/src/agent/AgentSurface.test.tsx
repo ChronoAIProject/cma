@@ -11,6 +11,7 @@ import type { AgentController } from './controller';
 import { useAgentController } from './controller';
 import { AgentSurface } from './AgentSurface';
 import { controller } from './AgentSurface.fixture';
+import { AgentComputerObservation } from './environment/observation';
 
 const { announcement } = vi.hoisted(() => ({ announcement: vi.fn() }));
 vi.mock('@react-aria/live-announcer', () => ({ announce: announcement }));
@@ -463,6 +464,24 @@ import '../test/connectedAccounts';
 it('routes desktop access through the common computer panel while preserving the conversation', async () => {
   const client = agentClient();
   const openComputer = vi.fn();
+  const openFiles = vi.fn();
+  const openOperations = vi.fn();
+  const observation = new AgentComputerObservation(
+    { client, subject: 'owner', agentId: 'agt_1' },
+    openOperations,
+  );
+  const conversation = {
+    ...conversationFromTranscript(AGENT_TRANSCRIPT),
+    toolCalls: [
+      {
+        id: 'command',
+        kind: 'execute',
+        title: 'pwd',
+        status: 'completed',
+        output: { text: '/home/cma', truncated: false },
+      },
+    ] satisfies ConversationState['toolCalls'],
+  };
   const draw = (desktop = true, accessUncertain = false) => (
     <CmaClientProvider client={client}>
       <AgentSurface
@@ -472,10 +491,12 @@ it('routes desktop access through the common computer panel while preserving the
           status: 'ready',
           detail: { ...AGENT_DETAIL, desktop },
           workspace: workspaceFixture(),
-          conversation: conversationFromTranscript(AGENT_TRANSCRIPT),
+          conversation,
         })}
+        accessAuthorized
         onFilesOpenChange={openComputer}
-
+        onOpenFiles={openFiles}
+        computerObservation={observation}
         onNavigate={vi.fn()}
       />
     </CmaClientProvider>
@@ -495,5 +516,15 @@ it('routes desktop access through the common computer panel while preserving the
   expect(screen.queryByRole('region', { name: 'Machine desktop' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /machine desktop/ })).not.toBeInTheDocument();
   view.rerender(draw(false));
+  expect(
+    screen.queryByRole('button', { name: /Show Agent computer|Hide Agent computer/ }),
+  ).toBeNull();
+  const files = screen.getByRole('button', { name: 'Show Agent files' });
+  const terminal = screen.getByRole('button', { name: 'Terminal output' });
+  fireEvent.click(files);
+  fireEvent.click(terminal);
+  expect(openFiles).toHaveBeenCalledWith(files);
+  expect(openOperations).toHaveBeenCalledWith(terminal);
+  expect(input).toHaveValue('Open a terminal on the desktop');
   expect(screen.queryByRole('region', { name: 'Machine desktop' })).not.toBeInTheDocument();
 });

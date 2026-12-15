@@ -23,7 +23,7 @@ test('R pinned native command output survives the public projection and page rel
     await page.goto('/agents/agt_contract');
     for (const attempt of ['initial', 'reload']) {
       if (attempt === 'reload') await page.reload();
-      await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+      await page.getByRole('button', { name: 'Terminal output', exact: true }).click();
       const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
       await computer.getByRole('tab', { name: 'Operations' }).click();
       const operation = computer
@@ -45,7 +45,7 @@ test('R pinned native command output survives the public projection and page rel
   }
 });
 
-test('LOCAL scoped environment refresh withdraws existing output and reports browser availability', async ({
+test('LOCAL scoped environment refresh withdraws existing output and keeps Screen absent after browser availability changes', async ({
   page,
   baseURL,
 }) => {
@@ -123,21 +123,36 @@ test('LOCAL scoped environment refresh withdraws existing output and reports bro
         },
       }),
     );
+    const screenRequests: string[] = [];
+    const recoveryReads: string[] = [];
+    const desktopSockets: string[] = [];
+    page.on('websocket', (socket) => {
+      const path = new URL(socket.url()).pathname;
+      if (path.includes('/agents/agt_contract/desktop')) desktopSockets.push(path);
+    });
+    page.on('request', (request) => {
+      const url = new URL(request.url());
+      if (/\/agents\/agt_contract\/(browser|desktop)(\/|$)/.test(url.pathname))
+        screenRequests.push(url.pathname);
+      if (url.searchParams.has('computer_recovery')) recoveryReads.push(url.pathname);
+    });
     await page.goto('/agents/agt_contract');
-    await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Show Agent computer' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Show Agent files', exact: true }).click();
     const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
-    await computer.getByRole('tab', { name: 'Operations' }).click();
-    await expect(computer.locator('pre')).toHaveText('environment-proof');
-    await computer.getByRole('tab', { name: 'Screen', exact: true }).click();
-    await expect(computer.getByText('Live screen is not enabled', { exact: true })).toBeVisible();
-    availability = 'forbidden';
+    await expect(computer.getByRole('tab', { name: 'Files' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    availability = 'available';
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await expect(
-      computer.getByText('Live screen access is not permitted.', { exact: true }),
-    ).toBeVisible();
-    expect(await computer.locator('iframe, video, canvas').count()).toBe(0);
+    await expect(computer.getByRole('tab', { name: 'Screen', includeHidden: true })).toHaveCount(0);
+    await expect(computer.locator('iframe, video, canvas')).toHaveCount(0);
     await computer.getByRole('tab', { name: 'Operations' }).click();
     await expect(computer.locator('pre')).toHaveText('environment-proof');
+    expect(screenRequests).toEqual([]);
+    expect(recoveryReads).toEqual([]);
+    expect(desktopSockets).toEqual([]);
     outputAvailability = 'forbidden';
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await expect(computer.getByText('Operation output access is not permitted.')).toBeVisible();
@@ -188,13 +203,14 @@ for (const width of [390, 1600]) {
       await expect(computer).toBeHidden();
       await page.setViewportSize({ width, height: 844 });
       await expect(computer).toBeHidden();
-      const entry = page.getByRole('button', { name: 'Show Agent computer', exact: true });
+      const entry = page.getByRole('button', { name: 'Show Agent files', exact: true });
       await entry.click();
       await expect(computer).toBeVisible();
-      await computer.getByRole('tab', { name: 'Screen', exact: true }).click();
-      await expect(
-        computer.getByText('Live screen is not supported by this environment.', { exact: true }),
-      ).toBeVisible();
+      await expect(computer.getByRole('tab', { name: 'Files' })).toHaveAttribute(
+        'aria-selected',
+        'true',
+      );
+      await expect(computer.getByRole('tab', { name: 'Screen' })).toHaveCount(0);
       await page.screenshot({ path: info.outputPath('computer-mobile.png') });
       await computer.getByRole('button', { name: 'Close computer', exact: true }).click();
       await expect(computer).toBeHidden();
@@ -289,7 +305,7 @@ test('LOCAL files and recorded turn output preserve the composer and reading pos
     const original = await composer.elementHandle();
     const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
     await expect(computer).toBeHidden();
-    await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+    await page.getByRole('button', { name: 'Show Agent files', exact: true }).click();
     await expect(computer).toBeVisible();
     await computer.getByRole('tab', { name: 'Files', exact: true }).click();
     await computer.getByRole('button', { name: 'notes.txt', exact: true }).click();
@@ -332,7 +348,7 @@ test('LOCAL files and recorded turn output preserve the composer and reading pos
   }
 });
 
-test('LOCAL capability checks recover Files, Screen and Operations after 503 without writes', async ({
+test('LOCAL capability checks recover Files and Operations after 503 without writes', async ({
   page,
   baseURL,
 }, info) => {
@@ -436,7 +452,7 @@ test('LOCAL capability checks recover Files, Screen and Operations after 503 wit
       });
     });
     await page.goto('/agents/agt_contract');
-    await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+    await page.getByRole('button', { name: 'Show Agent files', exact: true }).click();
     const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
     for (const name of ['Files', 'Operations']) {
       await computer.getByRole('tab', { name, exact: true }).click();
@@ -446,10 +462,10 @@ test('LOCAL capability checks recover Files, Screen and Operations after 503 wit
     }
     expect(fileReads).toBe(0);
     release();
-    for (const name of ['Operations', 'Screen', 'Files']) {
+    for (const name of ['Operations', 'Files']) {
       await computer.getByRole('tab', { name, exact: true }).click();
       const tab = computer.getByRole('tabpanel', { name, exact: true });
-      const subject = name === 'Files' ? 'file' : name === 'Screen' ? 'screen' : 'operation';
+      const subject = name === 'Files' ? 'file' : 'operation';
       await expect(tab).toContainText(`We couldn’t check ${subject} availability.`);
       await expect(tab.getByRole('status')).toHaveCount(1);
       await expect(tab.getByRole('button', { name: 'Try again' })).toBeVisible();
@@ -473,18 +489,17 @@ test('LOCAL capability checks recover Files, Screen and Operations after 503 wit
       await expect(computer.getByRole('button', { name: 'New file', exact: true })).toBeVisible();
       await computer.getByRole('tab', { name: 'Operations', exact: true }).click();
       await expect(computer.getByText('capability-proof', { exact: true })).toBeVisible();
-      await computer.getByRole('tab', { name: 'Screen', exact: true }).click();
-      await expect(computer.getByText('Live screen is not enabled', { exact: true })).toBeVisible();
+      await expect(computer.getByRole('tab', { name: 'Screen' })).toHaveCount(0);
       await expect(computer.getByRole('button', { name: 'Try again' })).toHaveCount(0);
       await expect(computer.locator('iframe, video, canvas')).toHaveCount(0);
     };
     await assertRecovered();
     await computer.getByRole('button', { name: 'Close computer', exact: true }).click();
-    await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+    await page.getByRole('button', { name: 'Show Agent files', exact: true }).click();
     await assertRecovered();
     await page.reload();
     await expect(computer).toBeHidden();
-    await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+    await page.getByRole('button', { name: 'Show Agent files', exact: true }).click();
     await assertRecovered();
     await page.screenshot({ path: info.outputPath('capability-recovery.png') });
     expect(fixture.writes).toEqual([]);

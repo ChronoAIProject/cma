@@ -101,6 +101,7 @@ for (const width of [1440, 390]) {
         const field = await message.elementHandle();
         const openFiles = page.getByRole('button', { name: 'Show Agent files', exact: true });
         const desktop = page.getByRole('button', { name: 'Show Agent computer', exact: true });
+        await expect(desktop).toHaveCount(0);
         const terminal = page.getByRole('button', { name: 'Terminal output', exact: true });
         const header = page.locator('.agent-toolbar');
         await expect(header.getByRole('button', { name: /Agent details/i })).toHaveCount(0);
@@ -135,7 +136,6 @@ for (const width of [1440, 390]) {
         }
         for (const [control, label] of [
           [openFiles, 'Files'],
-          [desktop, 'Desktop'],
           [terminal, 'Terminal'],
         ] as const) {
           const text = control.getByText(label, { exact: true });
@@ -216,15 +216,9 @@ for (const width of [1440, 390]) {
         await expect(files.getByRole('textbox', { name: 'Contents of README.md' })).toHaveValue(
           '# Notes\n',
         );
-        if (width === 1440) {
-          await desktop.click();
-          await expect(files.getByRole('tab', { name: 'Screen', exact: true })).toHaveAttribute(
-            'aria-selected',
-            'true',
-          );
-        }
+        await expect(files.getByRole('tab', { name: 'Screen', exact: true })).toHaveCount(0);
         await page.getByRole('button', { name: 'Close computer', exact: true }).click();
-        await expect(width === 1440 ? desktop : openFiles).toBeFocused();
+        await expect(openFiles).toBeFocused();
         await page.screenshot({ path: info.outputPath(`conversation-${width}-${theme}.png`) });
         await header.getByRole('link', { name: /^Sandbox ·/ }).press('Enter');
         await expect(page.getByRole('tab', { name: 'Overview' })).toHaveAttribute(

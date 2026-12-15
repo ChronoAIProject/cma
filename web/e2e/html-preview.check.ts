@@ -143,8 +143,11 @@ for (const [theme, width] of [
       await page.goto('/agents/agt_contract');
       const computer = page.getByRole('complementary', { name: 'Agent computer' });
       if (!(await computer.isVisible()))
-        await page.getByRole('button', { name: 'Show Agent computer' }).click();
-      await computer.getByRole('tab', { name: 'Files', exact: true }).click();
+        await page.getByRole('button', { name: 'Show Agent files' }).click();
+      await expect(computer.getByRole('tab', { name: 'Files', exact: true })).toHaveAttribute(
+        'aria-selected',
+        'true',
+      );
       const row = computer.getByRole('button', { name: entry.name, exact: true });
       await row.click();
       const preview = computer.getByRole('region', { name: 'File preview' });

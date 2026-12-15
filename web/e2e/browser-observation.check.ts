@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { LocalStartup } from './agent-startup-fixtures';
+import { LocalStartup, localTime } from './agent-startup-fixtures';
 
 test('LOCAL browser UI decodes bounded images, defaults selection, expires Live and preserves the conversation', async ({
   page,
@@ -26,6 +26,20 @@ test('LOCAL browser UI decodes bounded images, defaults selection, expires Live 
         });
       });
   const boundary = new LocalStartup();
+  boundary.agent = { ...boundary.agent, desktop: true };
+  boundary.events = [
+    {
+      seq: 1,
+      appended_at: localTime,
+      kind: {
+        type: 'tool_call_started',
+        call_id: 'browser-command',
+        title: 'cma-browser navigate',
+        kind: 'execute',
+        status: 'completed',
+      },
+    },
+  ];
   await boundary.route(page, baseURL!);
   const feature = (state: string) => ({
     state,

@@ -47,8 +47,6 @@ interface Props {
   readonly web: CmaWebClient;
   readonly detail: SharedAgentDetail;
   readonly onAccessChanged: () => void;
-  readonly filesOpen?: boolean;
-  readonly onFilesOpenChange?: (open: boolean, opener: HTMLButtonElement) => void;
   readonly access?: EffectiveAccess;
   readonly publicationScope?: ArtifactPublicationScope;
   readonly onOpenFiles?: (opener: HTMLButtonElement) => void;
@@ -60,8 +58,6 @@ export function SharedAgent({
   web,
   detail,
   onAccessChanged,
-  filesOpen,
-  onFilesOpenChange,
   computerObservation,
   access,
   publicationScope,
@@ -358,8 +354,6 @@ export function SharedAgent({
           ready !== undefined && !['interact', 'operate_agent', 'resolve_approval'].some(can)
         }
         onOpenFiles={shownAccess?.capabilities.includes('view_files') ? onOpenFiles : undefined}
-        filesOpen={filesOpen}
-        onFilesOpenChange={onFilesOpenChange}
         menu={
           withdrawn
             ? []

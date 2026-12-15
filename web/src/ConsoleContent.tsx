@@ -77,16 +77,10 @@ export function ConsoleContent({
   const surfaceRef = useViewArrival(routePath(route), true, false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const selectedAgent = route.kind === 'agent' ? route.agentId : undefined;
-  const { panel, setPanel, ...panels } = useAgentPanel(user.id, selectedAgent, surfaceRef);
   const positions = useMemo(() => new AgentViewPositions(user.id), [user.id]);
   const viewPosition = useMemo(() => positions.forAgent(selectedAgent), [positions, selectedAgent]);
   const [artifactPublicationScope] = useState(() => new ArtifactPublicationScope());
   const client = useCmaClient();
-  const computerObservation = useConsoleComputerObservation(
-    { client, subject: user.id, agentId: selectedAgent, authEpoch },
-    setPanel,
-    panels.openOperations,
-  );
   const scopeClient = user.visitor ? undefined : client.resourceViews;
   const scope = useConsoleScope(scopeClient, user.id, route, visible);
   const { value: navigationScope, select: setNavigationScope, scopeAccess } = scope;
@@ -132,6 +126,21 @@ export function ConsoleContent({
     onDeleted: () => leaveDeletedAgent(user.id, onNavigate),
   });
   const ready = agent.state.status === 'ready' ? agent.state : undefined;
+  const panelDetail =
+    shared === undefined && personalAgentId === selectedAgent && ready?.detail.id === selectedAgent
+      ? ready?.detail
+      : undefined;
+  const { panel, setPanel, ...panels } = useAgentPanel(
+    user.id,
+    selectedAgent,
+    surfaceRef,
+    panelDetail?.desktop === true && !accessUncertain,
+  );
+  const computerObservation = useConsoleComputerObservation(
+    { client, subject: user.id, agentId: selectedAgent, authEpoch },
+    setPanel,
+    panels.openOperations,
+  );
   const historyIncomplete = ready?.historyLoading || Boolean(ready?.historyUnavailable);
   useConsoleDraftAccess(user.id, access, agent.state, draft.recoveryBlocked);
   const creationScope = { epoch: authEpoch, navigationScope, scopeAccess, accessUncertain };
@@ -213,8 +222,6 @@ export function ConsoleContent({
         }
         publicationScope={artifactPublicationScope}
         onOpenFiles={client.files ? panels.openFiles : undefined}
-        filesOpen={panel === 'browser'}
-        onFilesOpenChange={panels.setScreenOpen}
       />
     ) : selectedAgent !== undefined && pendingAccess ? (
       <AgentAccessPending access={agentAccess} onNavigate={onNavigate} />
@@ -345,7 +352,7 @@ export function ConsoleContent({
               agentId={route.agentId}
               viewerId={user.id}
               shared={shared !== undefined}
-              detail={ready?.detail}
+              detail={panelDetail}
               onStopForControl={agent.interruptForControl}
               onPrepareComputerReview={prepareComputerReview(
                 draft,

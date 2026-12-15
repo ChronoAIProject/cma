@@ -10,11 +10,7 @@ async function narrowHeader(page: Page, title: string, owner: boolean) {
   const header = page.locator('.agent-toolbar');
   const heading = header.getByRole('heading', { name: title, exact: true });
   const more = header.getByRole('button', { name: 'More Agent actions' });
-  const actions = [
-    header.getByRole('button', { name: 'Show Agent files' }),
-    header.getByRole('button', { name: 'Show Agent computer' }),
-    more,
-  ];
+  const actions = [header.getByRole('button', { name: 'Show Agent files' }), more];
   const share = header.getByRole('button', { name: 'Share', exact: true });
   if (owner) actions.splice(2, 0, share);
   else await expect(share).toHaveCount(0);

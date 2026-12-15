@@ -18,11 +18,13 @@ test('LOCAL environment reads coalesce, honor Retry-After and stop while hidden 
     await fixture.foreground(page);
     expect(fixture.count('environment')).toBe(before + 1);
     release();
-    await expect(fixture.computer(page)).toContainText('Live screen is not supported');
+    await expect(fixture.computer(page)).toContainText(
+      'This environment does not support file browsing.',
+    );
 
     fixture.faults.set('environment', 429);
     await fixture.advance(page, 30_000);
-    await expect(fixture.computer(page)).toContainText('We couldn’t check screen availability.');
+    await expect(fixture.computer(page)).toContainText('We couldn’t check file availability.');
     const limited = fixture.count('environment');
     fixture.faults.delete('environment');
     await fixture.foreground(page);
@@ -66,7 +68,7 @@ test('LOCAL capability refusals remain distinct and revoke retained files', asyn
     for (const [state, message] of [
       ['forbidden', 'You do not have access to these files.'],
       ['unsupported', 'This environment does not support file browsing.'],
-      ['not_enabled', 'File browsing is not available for this environment.'],
+      ['not_enabled', 'This environment does not support file browsing. for this environment.'],
       ['temporarily_unavailable', 'We couldn’t check file availability.'],
     ] as const) {
       fixture.phase = state;

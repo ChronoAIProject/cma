@@ -146,9 +146,9 @@ test('LOCAL confirmed pause stops Computer probes, preserves history and resumes
       return route.fulfill({ status: 503, json: { code: 'unavailable' } });
     });
     await page.goto('/agents/agt_contract');
-    await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+    await page.getByRole('button', { name: 'Show Agent files', exact: true }).click();
     const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
-    for (const name of ['Files', 'Screen']) {
+    for (const name of ['Files']) {
       await computer.getByRole('tab', { name, exact: true }).click();
       await expect(computer.getByRole('tabpanel', { name, exact: true })).toContainText(
         'Sandbox paused. Your work is preserved.',
@@ -191,8 +191,7 @@ test('LOCAL confirmed pause stops Computer probes, preserves history and resumes
     await page.clock.fastForward(5_000);
     await expect.poll(() => environmentReads).toBe(1);
     await expect.poll(() => fileReads).toBe(1);
-    await computer.getByRole('tab', { name: 'Screen', exact: true }).click();
-    await expect(computer.getByText('Live screen is not enabled')).toBeVisible();
+    await expect(computer.getByRole('tab', { name: 'Screen', exact: true })).toHaveCount(0);
     await computer.getByRole('tab', { name: 'Operations', exact: true }).click();
     await expect(computer.getByText('paused-proof', { exact: true })).toBeVisible();
     expect(liveScreenReads).toBe(0);
