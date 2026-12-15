@@ -226,7 +226,7 @@ it.each(['hint', 'refresh'])(
       .mockImplementationOnce(async () => json(queuedPage('Retained message')))
       .mockImplementationOnce(async () => unavailable(503))
       .mockImplementationOnce(async () => unavailable(404))
-      .mockImplementation(async () => json(queuedPage('Current message')));
+      .mockImplementation(async () => json(queuedPage('Current message', 8)));
     const hook = renderHook(
       ({ revision }) => useQueuedInputs(h.session, true, true, revision, unchangedIdentity),
       { initialProps: { revision: '0' } },
@@ -316,7 +316,7 @@ it('slows unchanged nonempty queues under sustained hints and keeps post-submit 
   }
   expect(h.listQueued).toHaveBeenCalledTimes(19);
   expect(hook.result.current.items[0]?.input).toBe('Waiting message');
-  h.listQueued.mockImplementation(async () => json(queuedPage('New waiting message')));
+  h.listQueued.mockImplementation(async () => json(queuedPage('New waiting message', 8)));
   hook.rerender({ revision: '180', request: 1 });
   await advance(100);
   expect(h.listQueued).toHaveBeenCalledTimes(20);
