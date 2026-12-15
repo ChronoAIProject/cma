@@ -1,7 +1,7 @@
 .queued-input-outcomes {
   max-height: min(240px, 30dvh);
   overflow-y: auto;
-  margin: 0 24px 8px;
+  margin-block: 0 var(--space-2);
   padding: 8px 12px;
   border: 1px solid var(--dsw-alias-border-l1);
   border-radius: var(--radius-lg);

@@ -26,6 +26,10 @@
 .agent-surface__input {
   grid-row: 4;
   min-width: 0;
+  padding-inline: var(--agent-reading-gutter);
+}
+.agent-surface__input > .agent-composer {
+  padding-inline: 0;
 }
 [data-active-conversation] > .agent-surface__input {
   display: flex;
@@ -109,14 +113,14 @@
  */
 .agent-surface__conversation > section {
   width: 100%;
-  padding: 24px max(24px, calc((100% - 768px) / 2));
+  padding: 24px var(--agent-reading-gutter);
   margin: 0 auto;
 }
 
 .message-stream {
   width: 100%;
   min-height: 100%;
-  padding: 28px max(24px, calc((100% - 768px) / 2)) 40px;
+  padding: 28px var(--agent-reading-gutter) 40px;
   margin: 0 auto;
 }
 
