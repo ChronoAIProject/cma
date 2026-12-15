@@ -64,7 +64,12 @@ test('LOCAL a transcript commit during a pointer click preserves the tool disclo
   }
 });
 
-for (const navigation of ['metadata only', 'wheel', 'Shift+Tab from the composer'] as const) {
+for (const navigation of [
+  'metadata only',
+  'wheel',
+  'Shift+Tab from the composer',
+  'forward Tab after a pause',
+] as const) {
   test(`LOCAL held replay keeps the correct reading position after ${navigation}`, async ({
     page,
     baseURL,
@@ -83,14 +88,13 @@ for (const navigation of ['metadata only', 'wheel', 'Shift+Tab from the composer
       },
       status: 'version_changed',
     };
+    const hasDeliverable = navigation === 'metadata only' || navigation === 'wheel';
     const marker = Buffer.from(JSON.stringify(document.reference)).toString('base64url');
     const turns = Array.from({ length: 12 }, (_, index) => {
       const sequence = fixture.items.length + 1;
       const owner = `Request ${index + 1}`;
       const answer = `Answer ${index + 1}\n\n${Array(5).fill(paragraph).join('\n\n')}${
-        index === 0 && navigation !== 'Shift+Tab from the composer'
-          ? `\n<!--cma-deliverable:v1:${marker}-->`
-          : ''
+        index === 0 && hasDeliverable ? `\n<!--cma-deliverable:v1:${marker}-->` : ''
       }`;
       fixture.append({ type: 'turn_started', turn_sequence: sequence });
       fixture.append({ type: 'message', role: 'user', content: owner });
@@ -151,7 +155,7 @@ for (const navigation of ['metadata only', 'wheel', 'Shift+Tab from the composer
       fixture.holdSnapshot = true;
       await page.reload();
       await expect.poll(() => fixture.snapshotPending).toBe(true);
-      if (navigation !== 'Shift+Tab from the composer') {
+      if (hasDeliverable) {
         await expect(
           page.getByRole('button', { name: 'Download Preview report.md' }),
         ).toBeVisible();
@@ -169,11 +173,24 @@ for (const navigation of ['metadata only', 'wheel', 'Shift+Tab from the composer
         await expect.poll(() => scrollTop(scroller)).toBeGreaterThan(before + 600);
         anchor = page.locator('[data-message-key="message:event:11"]');
         expectedOffset = await offsetFromTop(anchor);
-      } else if (navigation === 'Shift+Tab from the composer') {
+      } else if (!hasDeliverable) {
         await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeFocused();
         const before = await scrollTop(scroller);
-        await page.keyboard.press('Shift+Tab');
         const focusedButton = scroller.locator('button:focus');
+        if (navigation === 'Shift+Tab from the composer') {
+          await page.keyboard.press('Shift+Tab');
+        } else {
+          for (let step = 0; step < 30 && (await focusedButton.count()) === 0; step++) {
+            await page.keyboard.press('Tab');
+          }
+          await expect(focusedButton).toBeInViewport();
+          expect(await scrollTop(scroller)).toBe(before);
+          // Let the input window for the first Tab expire before navigating further.
+          await page.waitForTimeout(450);
+          for (let step = 0; step < 12 && (await scrollTop(scroller)) === before; step++) {
+            await page.keyboard.press('Tab');
+          }
+        }
         await expect(focusedButton).toBeInViewport();
         await expect.poll(() => scrollTop(scroller)).toBeGreaterThan(before + 1);
         await focusedButton.evaluate((button) =>

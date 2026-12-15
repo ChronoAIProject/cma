@@ -71,7 +71,7 @@ export function useConversationScroll(
     if (restore) {
       const inputOptions = { passive: true, signal: restoreInputs.signal };
       const focusOptions = { ...inputOptions, capture: true };
-      let pendingTab: { event: KeyboardEvent; top: number; expires: number } | undefined;
+      let pendingTab: { event: KeyboardEvent; expires: number } | undefined;
       window.addEventListener(
         'keydown',
         (event) => {
@@ -81,13 +81,10 @@ export function useConversationScroll(
             event.key === 'Tab' &&
             !event.altKey &&
             !event.ctrlKey &&
-            !event.metaKey &&
-            event.target instanceof Node &&
-            !scroller.contains(event.target)
+            !event.metaKey
           )
             pendingTab = {
               event,
-              top: readerTop(),
               expires: performance.now() + scrollInputWindow,
             };
         },
@@ -107,7 +104,7 @@ export function useConversationScroll(
             !scroller.contains(event.target)
           )
             return;
-          readerScroll = { top: tab.top, direction: 0, expires: tab.expires };
+          finishRestore();
           track();
         },
         focusOptions,
