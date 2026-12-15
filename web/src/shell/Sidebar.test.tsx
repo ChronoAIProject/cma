@@ -103,6 +103,21 @@ it('keeps the inline explanation visible on touch and clears it when creation is
   expect(onCreate).toHaveBeenCalledOnce();
 });
 
+it('shows concise inline guidance with the full accessible refusal', () => {
+  const refusal = 'You don’t have access to this view. Open Agent Manager to create an Agent.';
+  const guidance = 'Open Agent Manager to create an Agent.';
+  render(
+    <Sidebar
+      collapsed={false}
+      account="Account"
+      newAgent={{ onCreate: vi.fn(), unavailableReason: refusal, inlineGuidance: guidance }}
+    />,
+  );
+  expect(screen.getByText(guidance, { exact: true })).toBeVisible();
+  expect(screen.getByText(refusal, { exact: true })).not.toBeVisible();
+  expect(screen.getByRole('button', { name: 'New agent' })).toHaveAccessibleDescription(refusal);
+});
+
 it('opens search and follows navigation links without reloading', async () => {
   const onSearch = vi.fn();
   const onNavigate = vi.fn();

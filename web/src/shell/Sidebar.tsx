@@ -32,6 +32,7 @@ export interface SidebarNewAgent {
   readonly label?: string;
   readonly icon?: ReactNode;
   readonly unavailableReason?: string;
+  readonly inlineGuidance?: string;
   readonly checking?: boolean;
 }
 
@@ -74,6 +75,7 @@ export function Sidebar({
   const unavailableReason = newAgent?.unavailableReason;
   const creationDisabled = newAgent?.checking || unavailableReason !== undefined;
   const reserveHelp = !collapsed && newAgent !== undefined;
+  const inlineGuidance = reserveHelp ? (newAgent?.inlineGuidance ?? unavailableReason) : undefined;
   return (
     <aside
       className={`sidebar${collapsed ? ' sidebar--collapsed' : ''}`}
@@ -134,17 +136,22 @@ export function Sidebar({
               </PressButton>
               {reserveHelp ? (
                 <div className={styles.helperSlot}>
-                  {unavailableReason === undefined ? null : (
-                    <p id={unavailableId} className={styles.helper}>
-                      {unavailableReason}
+                  {inlineGuidance === undefined ? null : (
+                    <p
+                      id={inlineGuidance === unavailableReason ? unavailableId : undefined}
+                      aria-hidden={inlineGuidance !== unavailableReason || undefined}
+                      className={styles.helper}
+                    >
+                      {inlineGuidance}
                     </p>
                   )}
                 </div>
-              ) : unavailableReason === undefined ? null : (
+              ) : null}
+              {unavailableReason !== undefined && inlineGuidance !== unavailableReason ? (
                 <span id={unavailableId} hidden>
                   {unavailableReason}
                 </span>
-              )}
+              ) : null}
             </>
           )}
           {onSearch === undefined ? null : (

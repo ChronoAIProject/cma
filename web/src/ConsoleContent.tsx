@@ -393,6 +393,7 @@ export function ConsoleContent({
                       newAgent();
                     },
                     unavailableReason: newAgentUnavailable,
+                    inlineGuidance: creationAccess.newAgentInlineGuidance,
                     checking: creationAccess.checkingCreationAccess,
                   }
                 : undefined

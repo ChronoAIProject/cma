@@ -109,6 +109,7 @@ export function managerAccess(
     canStartNewAgent,
     canCreateInScope,
     newAgentUnavailable: creationGuidance[gate.state],
+    newAgentInlineGuidance: gate.state === 'forbidden' ? creationGuidance.unavailable : undefined,
     checkingCreationAccess: gate.state === 'checking',
     permissions,
   };
