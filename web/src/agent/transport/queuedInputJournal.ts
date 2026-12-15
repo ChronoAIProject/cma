@@ -1,3 +1,96 @@
+import { queuedOutcomeText, type QueuedInputOutcome } from './queuedCommandOutcomes';
+
+type Outcome = Pick<QueuedInputOutcome, 'kind' | 'terminal'>;
+
+export interface ManagedQueuedCommand {
+  readonly commandId: string;
+  readonly responseId?: string;
+  readonly delivered?: true;
+  readonly outcome?: Outcome;
+}
+
+export function queueObservation({
+  commandId,
+  responseId,
+  delivered,
+  outcome,
+}: ManagedQueuedCommand): ManagedQueuedCommand {
+  return {
+    commandId,
+    responseId,
+    delivered,
+    outcome: outcome?.kind === 'unknown' ? undefined : outcome,
+  };
+}
+
+export function quietOutcome(outcome: Outcome | undefined) {
+  return (
+    outcome?.terminal &&
+    (outcome.kind === 'completed' || outcome.kind === 'cancelled' || outcome.kind === 'delivered')
+  );
+}
+
+export function queueAttention(kind: QueuedInputOutcome['kind']) {
+  return kind !== 'unknown' && queuedOutcomeText[kind] !== undefined;
+}
+
+export function mergeQueueOutcome(previous: Outcome, next: Outcome, delivered?: true): Outcome {
+  if (previous.terminal && (!next.terminal || (quietOutcome(next) && !quietOutcome(previous))))
+    return previous;
+  if (next.kind === 'unknown' && previous.kind !== 'unknown') return previous;
+  if (
+    (next.kind === 'waiting' || next.kind === 'starting') &&
+    (delivered || queueAttention(previous.kind))
+  )
+    return previous;
+  return next;
+}
+
+function parseManaged(value: unknown): ManagedQueuedCommand {
+  const validId = (id: unknown): id is string =>
+    typeof id === 'string' && id.trim().length > 0 && id.length <= 256;
+  if (validId(value)) return { commandId: value };
+  if (
+    typeof value === 'object' &&
+    value !== null &&
+    'commandId' in value &&
+    validId(value.commandId)
+  ) {
+    const responseId = 'responseId' in value ? value.responseId : undefined;
+    const delivered = 'delivered' in value ? value.delivered : undefined;
+    const outcome = 'outcome' in value ? value.outcome : undefined;
+    if (
+      (responseId === undefined || validId(responseId)) &&
+      (delivered === undefined || delivered === true) &&
+      (outcome === undefined || (responseId !== undefined && isOutcome(outcome)))
+    )
+      return {
+        commandId: value.commandId,
+        responseId,
+        delivered,
+        outcome:
+          outcome &&
+          outcome.kind !== 'unknown' &&
+          (delivered || outcome.terminal || queueAttention(outcome.kind))
+            ? { kind: outcome.kind, terminal: outcome.terminal }
+            : undefined,
+      };
+  }
+  throw new Error('Your queued message status could not be recovered.');
+}
+
+function isOutcome(value: unknown): value is Outcome {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'kind' in value &&
+    typeof value.kind === 'string' &&
+    Object.hasOwn(queuedOutcomeText, value.kind) &&
+    'terminal' in value &&
+    typeof value.terminal === 'boolean'
+  );
+}
+
 export interface QueuedInputIntent {
   readonly key: string;
   readonly responseId: string;
@@ -50,23 +143,86 @@ export class QueuedInputJournal {
   ) {}
 
   managedCommands(): ReadonlySet<string> {
-    this.current();
-    const source = this.storage.getItem(`${this.key}:managed`);
-    if (source === null) return new Set();
-    const value: unknown = JSON.parse(source);
-    if (
-      !Array.isArray(value) ||
-      value.some((entry) => typeof entry !== 'string' || !entry || entry.length > 256)
-    )
-      throw new Error('Your queued message status could not be recovered.');
-    return new Set(value as string[]);
+    return new Set(this.observations().keys());
   }
 
-  /** Known command IDs seed status reconciliation after reload; absence is not an outcome. */
-  remember(commandIds: readonly string[]): void {
-    const known = new Set(this.managedCommands());
-    for (const id of commandIds) known.add(id);
-    this.storage.setItem(`${this.key}:managed`, JSON.stringify([...known]));
+  observations(): ReadonlyMap<string, ManagedQueuedCommand> {
+    return this.readManaged().records;
+  }
+
+  private readManaged() {
+    this.current();
+    const managed = this.storage.getItem(`${this.key}:managed`);
+    const evidence = this.storage.getItem(`${this.key}:evidence:v1`);
+    const ids: unknown = managed === null ? [] : JSON.parse(managed);
+    const storedEvidence: unknown = evidence === null ? [] : JSON.parse(evidence);
+    if (
+      !Array.isArray(ids) ||
+      !ids.every((id): id is string => typeof id === 'string' && !!id && id.length <= 256) ||
+      !Array.isArray(storedEvidence)
+    )
+      throw new Error('Your queued message status could not be recovered.');
+    const records = new Map<string, ManagedQueuedCommand>(
+      ids.map((commandId) => [commandId, { commandId }]),
+    );
+    const seen = new Set<string>();
+    for (const item of storedEvidence) {
+      const record = parseManaged(item);
+      if (seen.has(record.commandId))
+        throw new Error('Your queued message status contains duplicate commands.');
+      seen.add(record.commandId);
+      if (records.has(record.commandId)) records.set(record.commandId, record);
+    }
+    return { managed, evidence, records };
+  }
+
+  remember(
+    observations: readonly (string | ManagedQueuedCommand)[],
+    retirements: readonly ManagedQueuedCommand[] = [],
+  ): ReadonlySet<string> {
+    const { managed, evidence, records } = this.readManaged();
+    for (const value of observations) {
+      const next = parseManaged(value);
+      const current = records.get(next.commandId);
+      if (current?.responseId && next.responseId && current.responseId !== next.responseId)
+        throw new Error('Command response changed.');
+      const delivered = current?.delivered ?? next.delivered;
+      records.set(next.commandId, {
+        commandId: next.commandId,
+        responseId: current?.responseId ?? next.responseId,
+        delivered,
+        outcome:
+          current?.outcome && next.outcome
+            ? mergeQueueOutcome(current.outcome, next.outcome, delivered)
+            : (current?.outcome ?? next.outcome),
+      });
+    }
+    const retired = new Set<string>();
+    for (const expected of retirements) {
+      const current = records.get(expected.commandId);
+      if (
+        current &&
+        quietOutcome(current.outcome) &&
+        current.responseId === expected.responseId &&
+        current.delivered === expected.delivered &&
+        current.outcome?.kind === expected.outcome?.kind
+      ) {
+        records.delete(expected.commandId);
+        retired.add(expected.commandId);
+      }
+    }
+    // The existing index is the source of membership for both readers, even
+    // when saving or pruning evidence fails.
+    const ids = JSON.stringify([...records.keys()]);
+    const proof = JSON.stringify(
+      [...records.values()].filter(
+        ({ responseId, delivered, outcome }) =>
+          responseId !== undefined || delivered || outcome !== undefined,
+      ),
+    );
+    if (ids !== (managed ?? '[]')) this.storage.setItem(`${this.key}:managed`, ids);
+    if (proof !== (evidence ?? '[]')) this.storage.setItem(`${this.key}:evidence:v1`, proof);
+    return retired;
   }
 
   read(): readonly QueuedInputIntent[] {

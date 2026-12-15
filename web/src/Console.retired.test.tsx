@@ -1,3 +1,4 @@
+import { files, environment, available } from './agent/AgentSidePanel.availability.fixture';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
@@ -187,7 +188,10 @@ it.each(['ready', 'error'] as const)(
       },
     });
     const readAccessible = vi.spyOn(resourceViews.agents, 'readAccessible');
-    const client = agentClient({ resourceViews });
+    const client = agentClient({
+      resourceViews,
+      files: files(async () => ({ ...environment, files: available })),
+    });
     const transcript = vi.spyOn(client, 'readAgentTranscript');
     const replay = vi.spyOn(client, 'replayAgent');
     const draw = (selectedRetired?: SelectedRetiredAgent, authEpoch = 7) => (
@@ -208,8 +212,8 @@ it.each(['ready', 'error'] as const)(
     expect(screen.getByText('The repository is ready.')).toBeVisible();
     await waitFor(() => expect(replay).toHaveBeenCalled());
     const liveSignal = replay.mock.lastCall![1].signal;
-    fireEvent.click(screen.getByRole('button', { name: 'Show Agent computer' }));
-    if (outcome === 'ready') fireEvent.click(screen.getByRole('tab', { name: 'Files' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Show Agent files' }));
+    expect(screen.getByRole('tab', { name: 'Files', selected: true })).toBeVisible();
     expect(screen.getByRole('complementary', { name: 'Agent computer' })).toBeVisible();
     const storedDraft = readAgentDraft('owner', 'agt_1');
     expect(storedDraft.content).toBe('Keep this unsent draft');

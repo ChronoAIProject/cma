@@ -9,7 +9,9 @@ import type {
 } from '@cma/client';
 import { CmaClientProvider } from '../api/context';
 import { agentClient, AGENT_DETAIL } from '../test/agent';
+import { fixture as sharedAgentFixture } from '../test/sharedAgentFixture';
 import { taskExperience } from '../test/taskExperience';
+import { TASK_GUIDES } from '../services/taskHelpContent';
 import { AgentSidePanel, type AgentPanel } from './AgentSidePanel';
 import { Composer } from './Composer';
 import { ComputerContext } from './environment/context';
@@ -17,8 +19,10 @@ import { AgentComputerObservation } from './environment/observation';
 import { environmentFixture } from './environmentReview.fixture';
 
 afterEach(() => vi.restoreAllMocks());
-const restriction =
-  'This service does not currently allow you to enable a live screen for this environment.';
+const restriction = 'Live screen is not enabled';
+const desktopRequirement =
+  'Live screen and browser controls require a Desktop Sandbox. Start or switch to a Desktop Sandbox.';
+const filesUnavailable = 'File browsing is not available for this environment.';
 
 function fixture(
   options: {
@@ -59,8 +63,10 @@ function fixture(
   const configure = vi.fn<AgentBrowserClient['configure']>(async () => browser);
   const read = vi.fn();
   const write = vi.fn();
+  const readBrowser = vi.fn();
   const send = vi.fn();
   const client = agentClient({
+    resourceViews: options.shared ? sharedAgentFixture().sdk : undefined,
     files: {
       environment,
       list: vi.fn(async () => []),
@@ -69,7 +75,7 @@ function fixture(
       remove: vi.fn(),
       download: vi.fn(),
     },
-    browser: { configure, read: vi.fn(), release: vi.fn() },
+    browser: { configure, read: readBrowser, release: vi.fn() },
     taskExperience:
       options.policyRead === 'pending'
         ? { read: () => new Promise(() => {}) }
@@ -127,20 +133,26 @@ function fixture(
       </CmaClientProvider>
     );
   }
-  return { View, environment, configure, read, write, send, value, observation, browser };
+  return { View, environment, configure, read, write, send, value, observation, readBrowser };
 }
 
-it('explains policy-disabled Screen, offers keyboard help and returns to the usable composer without writes', async () => {
+it('shows the Desktop requirement in Files help and returns to the composer without writes', async () => {
   const f = fixture();
   const view = render(<f.View />);
-  expect(await screen.findByText(restriction)).toBeVisible();
+  expect(await screen.findByText(filesUnavailable)).toBeVisible();
   const tab = within(screen.getByRole('tabpanel'));
-  expect(tab.getByText('Live screen is not enabled')).toBeVisible();
+  expect(tab.queryByText(restriction)).toBeNull();
   expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Enable browser' })).toBeNull();
   fireEvent.click(tab.getByRole('button', { name: 'About Computer tools' }));
   const help = await screen.findByRole('dialog', { name: 'About Computer tools' });
-  expect(within(help).getByText(/cannot enable a tool that this service/)).toBeVisible();
+  expect(within(help).getByText(desktopRequirement)).toBeVisible();
+  expect(TASK_GUIDES['environments-and-capacity'].scenarios).toContainEqual(
+    expect.objectContaining({
+      title: 'Understand Computer capabilities',
+      state: desktopRequirement,
+    }),
+  );
   fireEvent.keyDown(help, { key: 'Escape' });
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   fireEvent.click(tab.getByRole('button', { name: 'Back to conversation' }));
@@ -154,21 +166,6 @@ it('explains policy-disabled Screen, offers keyboard help and returns to the usa
   expect(f.send).not.toHaveBeenCalled();
 });
 
-it('keeps Screen and Files explanations separate when switching tabs', async () => {
-  const f = fixture();
-  render(<f.View />);
-  await screen.findByText(restriction);
-  fireEvent.click(screen.getByRole('tab', { name: 'Files' }));
-  const tab = within(screen.getByRole('tabpanel'));
-  expect(tab.getByText('File browsing is not available for this environment.')).toBeVisible();
-  expect(tab.queryByText(restriction)).toBeNull();
-  expect(tab.queryByText('Live screen is not enabled')).toBeNull();
-  expect(tab.getByRole('button', { name: 'About Computer tools' })).toBeVisible();
-  expect(tab.getByRole('button', { name: 'Back to conversation' })).toBeVisible();
-  expect(f.configure).not.toHaveBeenCalled();
-  expect(f.write).not.toHaveBeenCalled();
-});
-
 it.each([
   { running: false, steeringMode: 'queue' as const, available: true },
   { running: true, steeringMode: 'queue' as const, available: true },
@@ -176,7 +173,7 @@ it.each([
 ])('matches input admission when response controls are unbound: %j', async (state) => {
   const f = fixture({ ...state, controlsUnavailable: true });
   render(<f.View />);
-  await screen.findByText(restriction);
+  await within(screen.getByRole('tabpanel')).findByText(filesUnavailable);
   const back = screen.queryByRole('button', { name: 'Back to conversation' });
   if (state.available) expect(back).toBeVisible();
   else expect(back).toBeNull();
@@ -190,7 +187,7 @@ it.each(['pending', 'failed', 'wrong-owner'] as const)(
     const f = fixture({ policyRead });
     render(<f.View />);
     const tab = within(screen.getByRole('tabpanel'));
-    expect(await tab.findByText('Live screen is not enabled')).toBeVisible();
+    expect(await tab.findByText(filesUnavailable)).toBeVisible();
     expect(tab.queryByText(restriction)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Enable browser' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull();
@@ -198,20 +195,30 @@ it.each(['pending', 'failed', 'wrong-owner'] as const)(
   },
 );
 
-it('retains explicit enablement only for the current permitted runtime', async () => {
+it('keeps Standard Files across a permitted runtime replacement', async () => {
   const f = fixture({ policy: true });
-  render(<f.View />);
-  const enable = await screen.findByRole('button', { name: 'Enable browser' });
-  expect(screen.queryByText(restriction)).toBeNull();
-  expect(f.configure).not.toHaveBeenCalled();
-  fireEvent.click(enable);
-  await waitFor(() => expect(f.configure).toHaveBeenCalledOnce());
-  expect(f.configure).toHaveBeenCalledWith(
-    'agt_1',
-    'runtime-one',
-    true,
-    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  const view = render(<f.View />);
+  await within(screen.getByRole('tabpanel')).findByText(filesUnavailable);
+  let finishOldRead: (value: AgentEnvironment) => void = () => {
+    throw new Error('Expected old read');
+  };
+  f.environment.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishOldRead = resolve;
+      }),
   );
+  fireEvent.focus(window);
+  await waitFor(() => expect(f.environment).toHaveBeenCalledTimes(2));
+  f.environment.mockResolvedValue({ ...f.value, runtime_incarnation: 'runtime-two' });
+  view.rerender(<f.View runtimeVersion="runtime-two" />);
+  await waitFor(() => expect(f.environment).toHaveBeenCalledTimes(3));
+  await act(async () => finishOldRead(f.value));
+  expect(screen.getByRole('tab', { name: 'Files' })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.queryByRole('tab', { name: 'Screen' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Enable browser' })).toBeNull();
+  expect(f.readBrowser).not.toHaveBeenCalled();
+  expect(f.configure).not.toHaveBeenCalled();
   expect(f.send).not.toHaveBeenCalled();
 });
 
@@ -221,44 +228,16 @@ it.each([{ shared: true }, { incarnation: null }])(
     const f = fixture({ ...options, policy: true });
     render(<f.View />);
     const tab = within(screen.getByRole('tabpanel'));
-    expect(await tab.findByText('Live screen is not enabled')).toBeVisible();
+    expect(
+      await tab.findByText(
+        options.shared ? 'You do not have access to these files.' : filesUnavailable,
+      ),
+    ).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Enable browser' })).toBeNull();
     expect(tab.queryByText(restriction)).toBeNull();
     expect(f.configure).not.toHaveBeenCalled();
   },
 );
-
-it('retires an in-flight enable request when the runtime changes and requires a fresh explicit action', async () => {
-  const f = fixture({ policy: true });
-  let complete!: (value: BrowserObservation) => void;
-  f.configure.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        complete = resolve;
-      }),
-  );
-  const view = render(<f.View />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Enable browser' }));
-  await waitFor(() => expect(f.configure).toHaveBeenCalledOnce());
-  const originalRequest = f.configure.mock.calls[0]?.[3]?.signal;
-  expect(originalRequest?.aborted).toBe(false);
-  f.environment.mockResolvedValue({ ...f.value, runtime_incarnation: 'runtime-two' });
-  view.rerender(<f.View runtimeVersion="runtime-two" />);
-  const enable = await screen.findByRole('button', { name: 'Enable browser' });
-  expect(originalRequest?.aborted).toBe(true);
-  await act(async () => complete(f.browser));
-  expect(f.environment).toHaveBeenCalledTimes(2);
-  expect(f.configure).toHaveBeenCalledOnce();
-  fireEvent.click(enable);
-  await waitFor(() => expect(f.configure).toHaveBeenCalledTimes(2));
-  expect(f.configure).toHaveBeenLastCalledWith(
-    'agt_1',
-    'runtime-two',
-    true,
-    expect.objectContaining({ signal: expect.any(AbortSignal) }),
-  );
-  expect(f.send).not.toHaveBeenCalled();
-});
 
 it.each(['temporarily_unavailable', 'forbidden'] as const)(
   'keeps %s distinct from not-enabled and retains a useful check',
@@ -266,11 +245,10 @@ it.each(['temporarily_unavailable', 'forbidden'] as const)(
     const f = fixture({ state });
     render(<f.View />);
     const tab = within(screen.getByRole('tabpanel'));
-    const retry = await tab.findByRole('button', { name: 'Try again' });
+    const retry = await tab.findByRole('button', { name: /Try again|Check again/ });
     if (state === 'temporarily_unavailable') {
-      const notice = tab.getByText('Live screen is temporarily unavailable.');
+      const notice = tab.getByText('We couldn’t check file availability.');
       expect(notice).toBeVisible();
-      expect(retry.closest('.agent-computer__guidance')).toContainElement(notice);
       expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull();
     }
     fireEvent.click(retry);

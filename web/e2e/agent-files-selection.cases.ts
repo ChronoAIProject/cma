@@ -149,7 +149,7 @@ export function registerComputerFilesSelectionCases() {
         if (access === 'owner') {
           await page.getByRole('button', { name: 'Show Agent files', exact: true }).click();
         } else {
-          await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+          await page.getByRole('button', { name: 'Show Agent files', exact: true }).click();
           await filesTab.click();
         }
         await expect(filesTab).toHaveAttribute('aria-selected', 'true');
@@ -326,7 +326,7 @@ export function registerComputerFilesSelectionCases() {
               await expect(filesTab).toHaveAttribute('aria-selected', 'true');
               await expect(notice).toBeVisible();
               await computer.getByRole('button', { name: 'Close computer', exact: true }).click();
-              await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+              await page.getByRole('button', { name: 'Show Agent files', exact: true }).click();
               await filesTab.click();
               await computer.getByRole('checkbox', { name: 'Show hidden' }).check();
               await computer.getByRole('button', { name: '.dockerignore', exact: true }).click();
@@ -340,7 +340,7 @@ export function registerComputerFilesSelectionCases() {
               expect(downloadEvents).toHaveLength(1);
               await computer.getByRole('button', { name: 'Close computer', exact: true }).click();
               await expect(notice).toHaveCount(0);
-              await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+              await page.getByRole('button', { name: 'Show Agent files', exact: true }).click();
               await filesTab.click();
               await expect(downloadButton).toBeEnabled();
             } finally {
@@ -377,10 +377,7 @@ export function registerComputerFilesSelectionCases() {
           }
         }
         await expect(filesTab).toHaveAttribute('aria-selected', 'true');
-        await expect(computer.getByRole('tab', { name: 'Screen' })).toHaveAttribute(
-          'aria-selected',
-          'false',
-        );
+        await expect(computer.getByRole('tab', { name: 'Screen' })).toHaveCount(0);
         expect(filesystem.writes).toEqual([]);
         expect(boundary.writes).toEqual([]);
       } finally {

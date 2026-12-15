@@ -138,6 +138,7 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
         components?.schemas?.AgentLifecycleCreateRequest?.properties?.initial_message?.type;
       return type === 'string' || (Array.isArray(type) && type.includes('string'));
     },
+    readCreateAccount: async (signal) => transport?.currentUser(signal, { requireLatest: true }),
     createAgentLifecycle: async (input, options) => {
       const operation = { ...options, agentManager: true };
       try {

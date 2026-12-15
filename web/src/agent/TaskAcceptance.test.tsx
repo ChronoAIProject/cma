@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { expect, it, vi } from 'vitest';
 import { createClient, type AnswerDeliverable, type TaskAcceptance } from '@cma/client';
@@ -7,6 +7,7 @@ import { MessageStream } from './MessageStream';
 import { conversationFromTranscript } from './conversation';
 import { observedTaskStatus, taskStateMeta, taskStatus } from '../shell/taskStatus';
 import { AGENT_DETAIL } from '../test/agent';
+import { deferred } from './AgentSurface.optimistic.fixture';
 
 const agentId = 'agt_task';
 const output: AnswerDeliverable = {
@@ -113,6 +114,82 @@ it('shows an unmet task after reopen and verifies only its exact turn and output
   expect(within(plan).getByRole('status')).toHaveTextContent('Task complete');
   expect(confirm).toHaveBeenCalledOnce();
   expect(screen.queryByRole('button', { name: 'Verify required output' })).toBeNull();
+});
+
+it('saves an in-flight download when the refreshed task verdict succeeds', async () => {
+  const task: TaskAcceptance = {
+    task_id: 'cmd_task',
+    turn_sequence: 3,
+    verdict: { status: 'needs_attention', reason: 'required_deliverables_missing' },
+    unconfirmed_outputs: [output.reference.resource],
+  };
+  const accepted: TaskAcceptance = {
+    ...task,
+    verdict: { status: 'succeeded' },
+    unconfirmed_outputs: [],
+  };
+  const refresh = deferred<TaskAcceptance>();
+  const response = deferred<Response>();
+  const download = vi.fn(() => response.promise);
+  const refreshTask = vi.fn(() => refresh.promise);
+  const client = createClient({
+    baseUrl: 'https://cma.test',
+    fetch: async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      if (init?.method === 'POST') return Response.json(accepted);
+      if (path.endsWith('/download')) return download();
+      const identity = { agent_id: agentId, answer_id: 'event:5', turn_sequence: 3 };
+      return Response.json(
+        path.endsWith('/deliverables')
+          ? { ...identity, items: [output] }
+          : { ...identity, item: output },
+      );
+    },
+  });
+  function OpenTask() {
+    const [current, setCurrent] = useState(task);
+    return (
+      <MessageStream
+        conversation={{ ...conversation, messages: conversation.messages.slice(-1) }}
+        taskAcceptance={current}
+        onTaskDeliveryConfirmed={() => void refreshTask().then(setCurrent)}
+        onApproval={() => {}}
+        deliverables={{ agentId, viewerId: 'owner', client: client.agents }}
+      />
+    );
+  }
+
+  const saved = vi.fn(() => 'blob:report');
+  vi.stubGlobal(
+    'URL',
+    class extends URL {
+      static createObjectURL = saved;
+      static revokeObjectURL() {}
+    },
+  );
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  try {
+    render(<OpenTask />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Verify required output' }));
+    await waitFor(() => expect(refreshTask).toHaveBeenCalledOnce());
+    const downloadButton = screen.getByRole('button', { name: 'Download report.csv' });
+    await waitFor(() => expect(downloadButton).toBeEnabled());
+    fireEvent.click(downloadButton);
+    await waitFor(() => expect(download).toHaveBeenCalledOnce());
+    await act(async () => refresh.resolve(accepted));
+    expect(screen.queryByRole('button', { name: 'Verify required output' })).toBeNull();
+    await act(async () =>
+      response.resolve(
+        new Response('abc', { headers: { 'content-type': 'application/octet-stream' } }),
+      ),
+    );
+    await waitFor(() => expect(click).toHaveBeenCalledOnce());
+    expect(saved).toHaveBeenCalledOnce();
+    expect(click.mock.contexts[0]).toHaveProperty('download', 'report.csv');
+  } finally {
+    click.mockRestore();
+    vi.unstubAllGlobals();
+  }
 });
 
 it.each([

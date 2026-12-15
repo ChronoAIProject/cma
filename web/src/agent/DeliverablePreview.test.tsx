@@ -89,6 +89,43 @@ const opaque = (body: string) =>
   new Response(body, { headers: { 'content-type': 'application/octet-stream' } });
 const panel = () => within(screen.getByRole('complementary', { name: 'Deliverable preview' }));
 
+it('preserves the returned conversation position as the preview column closes', async () => {
+  const body = 'Verified answer file';
+  const item = await delivery('result.txt', body);
+  harness([item], async () => opaque(body));
+  const trigger = await screen.findByRole('button', { name: 'Preview result.txt' });
+  const scroller = trigger.closest('.agent-surface__conversation');
+  const frame = trigger.closest('.frame');
+  if (!(scroller instanceof HTMLElement) || !(frame instanceof HTMLElement))
+    throw new Error('Expected the deliverable inside the conversation frame');
+  let finishTransition = () => {};
+  const finished = new Promise<void>((resolve) => {
+    finishTransition = resolve;
+  });
+  Object.defineProperty(frame, 'getAnimations', {
+    value: () => [{ transitionProperty: 'grid-template-columns', finished }],
+  });
+  scroller.style.overflowAnchor = 'auto';
+  scroller.scrollTop = 3277;
+  fireEvent.click(trigger);
+  expect(await panel().findByRole('textbox', { name: 'Contents of result.txt' })).toHaveValue(body);
+  scroller.scrollTop = 3844;
+  fireEvent.keyDown(screen.getByRole('button', { name: 'Close preview' }), { key: 'Escape' });
+
+  expect(trigger).toHaveFocus();
+  expect(scroller.scrollTop).toBe(3277);
+
+  for (const reflow of [258, 258]) {
+    if (scroller.style.overflowAnchor !== 'none') scroller.scrollTop -= reflow;
+  }
+  expect(scroller.scrollTop).toBe(3277);
+
+  scroller.scrollTop = 3300;
+  await act(async () => finishTransition());
+  expect(scroller.style.overflowAnchor).toBe('auto');
+  expect(scroller.scrollTop).toBe(3300);
+});
+
 it('keeps Retry and verification copy out of a loaded unchecked HTML preview', async () => {
   vi.stubEnv('VITE_HTML_PREVIEW_ENABLED', 'true');
   const body = '<h1>Weekly report</h1>';
