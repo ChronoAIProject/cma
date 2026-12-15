@@ -64,7 +64,7 @@ test('LOCAL a transcript commit during a pointer click preserves the tool disclo
   }
 });
 
-for (const navigation of ['metadata only', 'wheel'] as const) {
+for (const navigation of ['metadata only', 'wheel', 'Shift+Tab from the composer'] as const) {
   test(`LOCAL held replay keeps the correct reading position after ${navigation}`, async ({
     page,
     baseURL,
@@ -88,7 +88,9 @@ for (const navigation of ['metadata only', 'wheel'] as const) {
       const sequence = fixture.items.length + 1;
       const owner = `Request ${index + 1}`;
       const answer = `Answer ${index + 1}\n\n${Array(5).fill(paragraph).join('\n\n')}${
-        index === 0 ? `\n<!--cma-deliverable:v1:${marker}-->` : ''
+        index === 0 && navigation !== 'Shift+Tab from the composer'
+          ? `\n<!--cma-deliverable:v1:${marker}-->`
+          : ''
       }`;
       fixture.append({ type: 'turn_started', turn_sequence: sequence });
       fixture.append({ type: 'message', role: 'user', content: owner });
@@ -149,10 +151,15 @@ for (const navigation of ['metadata only', 'wheel'] as const) {
       fixture.holdSnapshot = true;
       await page.reload();
       await expect.poll(() => fixture.snapshotPending).toBe(true);
-      await expect(page.getByRole('button', { name: 'Download Preview report.md' })).toBeVisible();
-      await expect.poll(() => scrollTop(scroller)).toBeGreaterThan(1);
+      if (navigation !== 'Shift+Tab from the composer') {
+        await expect(
+          page.getByRole('button', { name: 'Download Preview report.md' }),
+        ).toBeVisible();
+        await expect.poll(() => scrollTop(scroller)).toBeGreaterThan(1);
+      }
       let anchor = savedAnchor;
       let expectedOffset = savedOffset;
+      let focusedControl: Locator | undefined;
       if (navigation === 'wheel') {
         const before = await scrollTop(scroller);
         const bounds = await scroller.boundingBox();
@@ -162,12 +169,28 @@ for (const navigation of ['metadata only', 'wheel'] as const) {
         await expect.poll(() => scrollTop(scroller)).toBeGreaterThan(before + 600);
         anchor = page.locator('[data-message-key="message:event:11"]');
         expectedOffset = await offsetFromTop(anchor);
+      } else if (navigation === 'Shift+Tab from the composer') {
+        await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeFocused();
+        const before = await scrollTop(scroller);
+        await page.keyboard.press('Shift+Tab');
+        const focusedButton = scroller.locator('button:focus');
+        await expect(focusedButton).toBeInViewport();
+        await expect.poll(() => scrollTop(scroller)).toBeGreaterThan(before + 1);
+        await focusedButton.evaluate((button) =>
+          button.setAttribute('data-focus-before-replay', ''),
+        );
+        focusedControl = scroller.locator('[data-focus-before-replay]');
       }
       fixture.releaseSnapshot();
       await expect.poll(() => fixture.streams.size).toBe(1);
-      await expect
-        .poll(async () => Math.abs((await offsetFromTop(anchor)) - expectedOffset))
-        .toBeLessThanOrEqual(2);
+      if (focusedControl) {
+        await expect(focusedControl).toBeFocused();
+        await expect(focusedControl).toBeInViewport();
+      } else {
+        await expect
+          .poll(async () => Math.abs((await offsetFromTop(anchor)) - expectedOffset))
+          .toBeLessThanOrEqual(2);
+      }
       expect(fixture.errors).toEqual([]);
       expect(fixture.boundary.errors).toEqual([]);
     } finally {

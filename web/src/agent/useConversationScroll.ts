@@ -70,6 +70,48 @@ export function useConversationScroll(
 
     if (restore) {
       const inputOptions = { passive: true, signal: restoreInputs.signal };
+      const focusOptions = { ...inputOptions, capture: true };
+      let pendingTab: { event: KeyboardEvent; top: number; expires: number } | undefined;
+      window.addEventListener(
+        'keydown',
+        (event) => {
+          pendingTab = undefined;
+          if (
+            event.isTrusted &&
+            event.key === 'Tab' &&
+            !event.altKey &&
+            !event.ctrlKey &&
+            !event.metaKey &&
+            event.target instanceof Node &&
+            !scroller.contains(event.target)
+          )
+            pendingTab = {
+              event,
+              top: readerTop(),
+              expires: performance.now() + scrollInputWindow,
+            };
+        },
+        focusOptions,
+      );
+      window.addEventListener(
+        'focusin',
+        (event) => {
+          const tab = pendingTab;
+          pendingTab = undefined;
+          if (
+            !tab ||
+            tab.event.defaultPrevented ||
+            performance.now() > tab.expires ||
+            !event.isTrusted ||
+            !(event.target instanceof Node) ||
+            !scroller.contains(event.target)
+          )
+            return;
+          readerScroll = { top: tab.top, direction: 0, expires: tab.expires };
+          track();
+        },
+        focusOptions,
+      );
       let touchY: number | undefined;
       scroller.addEventListener(
         'wheel',
