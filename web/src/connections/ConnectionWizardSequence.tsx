@@ -199,7 +199,7 @@ export function ConnectionWizardSequence({
     popup.current = null;
   };
   useEffect(() => {
-    if (!canCheck) return;
+    if (!canCheck || terminalError) return;
     live.current = true;
     generation.current += 1;
     cancelled.current = false;
@@ -379,7 +379,7 @@ export function ConnectionWizardSequence({
     };
     // The serialized target makes this lifecycle independent of parent renders.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [identity, canCheck, readRuntime, retryFloor]);
+  }, [identity, canCheck, readRuntime, retryFloor, terminalError]);
   const connect = () => {
     if (busy || starting.current || recovery.current !== null || report === undefined) return;
     cancelled.current = false;
