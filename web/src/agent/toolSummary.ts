@@ -37,7 +37,7 @@ export function summarizeTools(tools: readonly ToolCall[]): {
     return {
       label: `Checked it in ${app} · ${tools.length} step${tools.length === 1 ? '' : 's'}`,
       duration: toolGroupTimingLabel(tools, true),
-      durationTitle: 'Recorded interval from the first step to the last step',
+      durationTitle: 'Recorded interval from earliest start to latest finish',
     };
   }
   const count = (category: ReturnType<typeof toolCategory>) =>

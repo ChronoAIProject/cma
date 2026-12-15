@@ -39,9 +39,7 @@ describe('ToolCallRow', () => {
     expect(row.querySelector('.statedot')).toHaveAttribute('data-state', dot);
     expect(row).not.toHaveTextContent('execute');
     if (status === 'failed') expect(row).toHaveTextContent('The operation failed.');
-    if (['completed', 'failed', 'cancelled'].includes(status))
-      expect(row.querySelector('.tool-call__duration')).toHaveTextContent('Duration unavailable');
-    else expect(row.querySelector('.tool-call__duration')).toBeNull();
+    expect(within(row).queryByTitle('Recorded tool interval')).not.toBeInTheDocument();
   });
 
   it('shows the output tail on an active command before its details open', () => {
@@ -66,7 +64,7 @@ describe('ToolCallRow', () => {
         })}
       />,
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Edited app.js Duration unavailable' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edited app.js' }));
     fireEvent.click(within(screen.getByRole('article')).getByRole('button', { name: /app.js/ }));
     expect(screen.getByText('/home/cma/game/app.js')).toBeVisible();
     expect(screen.getByText('-old')).toHaveClass('tool-call__removed');
@@ -82,7 +80,7 @@ describe('ToolCallRow', () => {
         <ToolCallRow tool={call('a', 'completed')} />
       </ComputerContext>,
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Ran 1 command Duration unavailable' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ran 1 command' }));
     const command = screen.getByRole('button', { name: /Call a/ });
     const opener = screen.getByRole('button', { name: 'View in Operations' });
     fireEvent.click(opener);
@@ -100,7 +98,7 @@ describe('ToolCallGroup', () => {
     const { rerender } = render(
       <ToolCallGroup group={group([call('a', 'completed'), call('b', 'completed')])} />,
     );
-    const toggle = screen.getByRole('button', { name: 'Ran 2 commands Duration unavailable' });
+    const toggle = screen.getByRole('button', { name: 'Ran 2 commands' });
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByRole('article')).not.toBeInTheDocument();
     rerender(
@@ -110,7 +108,7 @@ describe('ToolCallGroup', () => {
       />,
     );
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    expect(toggle).toHaveAccessibleName('Ran 2 commands Duration unavailable · 1 failed');
+    expect(toggle).toHaveAccessibleName('Ran 2 commands · 1 failed');
     fireEvent.click(toggle);
     const rows = document.getElementById(toggle.getAttribute('aria-controls')!)!;
     expect(within(rows).getAllByRole('article')).toHaveLength(2);
@@ -182,12 +180,12 @@ describe('ToolCallGroup', () => {
       toolGroupSummary([
         call('1', 'completed', { startedAt: 'invalid', finishedAt: timed.finishedAt }),
       ]),
-    ).toBe('Ran 1 command  Duration unavailable');
+    ).toBe('Ran 1 command');
     expect(
       toolGroupSummary([
         call('1', 'completed', { startedAt: timed.finishedAt, finishedAt: timed.startedAt }),
       ]),
-    ).toBe('Ran 1 command  Duration unavailable');
+    ).toBe('Ran 1 command');
     expect(
       toolGroupSummary([
         call('edit', 'completed', {
@@ -199,7 +197,7 @@ describe('ToolCallGroup', () => {
           },
         }),
       ]),
-    ).toBe('Edited app.js +2 −1  Duration unavailable');
+    ).toBe('Edited app.js +2 −1');
   });
 });
 

@@ -18,23 +18,23 @@ const unknown: ToolCall = {
   id: 'unknown',
   title: 'Read fixture',
   kind: 'read',
-  finishedAt: start,
+  finishedAt: undefined,
 };
 
-it('shows unavailable group timing while retaining known row timing and successful outcomes', () => {
+it('shows the recorded group interval and omits unrecorded row timing', () => {
   render(
     <ToolCallGroup
       group={{ kind: 'tools', id: 'tools:timed', items: [timed, unknown], failed: false }}
     />,
   );
   const toggle = screen.getByRole('button', {
-    name: /Ran 1 command · Read 1 file.*Duration unavailable/,
+    name: 'Ran 1 command · Read 1 file <0.1s',
   });
   fireEvent.click(toggle);
   const known = screen.getByRole('article', { name: 'Tool call: Check fixture' });
   const missing = screen.getByRole('article', { name: 'Tool call: Read fixture' });
   expect(within(known).getByText('<0.1s')).toBeVisible();
-  expect(within(missing).getByText('Duration unavailable')).toBeVisible();
+  expect(within(missing).queryByTitle('Recorded tool interval')).not.toBeInTheDocument();
   for (const row of [known, missing])
     expect(within(row).getByRole('img', { name: 'Completed' })).toBeVisible();
   expect(document.body).not.toHaveTextContent('0.0s');
@@ -43,6 +43,7 @@ it('shows unavailable group timing while retaining known row timing and successf
 it('uses the same recorded timing in Operations without changing tool outcomes', () => {
   render(<OperationOutput active toolCalls={[timed, { ...unknown, kind: 'execute' }]} />);
   expect(screen.getByText('<0.1s')).toBeVisible();
-  expect(screen.getByText('Duration unavailable')).toBeVisible();
+  const missing = screen.getByRole('article', { name: 'Operation: Read fixture' });
+  expect(within(missing).queryByTitle('Recorded tool interval')).not.toBeInTheDocument();
   expect(screen.getAllByText('Completed')).toHaveLength(2);
 });
