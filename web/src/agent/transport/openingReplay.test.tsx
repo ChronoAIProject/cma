@@ -173,12 +173,11 @@ it.each([
     try {
       await waitFor(() => expect(h.currentUser).toHaveBeenCalledTimes(4));
       expect(preview).not.toHaveBeenCalled();
+      if (rotateEpoch) clearAgentTransport(sessionStorage);
       const newJournal = rotateEpoch
-        ? (() => {
-            clearAgentTransport(sessionStorage);
-            return agentTransportJournal(sessionStorage, 'alice', 'agt_1');
-          })()
+        ? agentTransportJournal(sessionStorage, 'alice', 'agt_1')
         : undefined;
+      newJournal?.select(true);
       const retained = newJournal?.retain('New sign-in request');
       entry.resolve(entryOwner);
       if (entryOwner === 'bob' || rotateEpoch) {
