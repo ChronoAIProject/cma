@@ -9,10 +9,10 @@ for (const colorScheme of ['light', 'dark'] as const) {
   test(`LOCAL requestable catalog stages Lean4Human in ${colorScheme}`, async ({
     page,
     baseURL,
-  }) => {
+  }, info) => {
     const viewport = process.env.CMA_PICKER_CAPTURE_MOBILE
       ? { width: 390, height: 844 }
-      : { width: 1440, height: 900 };
+      : (info.project.use.viewport ?? { width: 1440, height: 900 });
     await page.setViewportSize(viewport);
     await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
     await page.addInitScript((theme) => localStorage.setItem('cma:appearance', theme), colorScheme);
@@ -62,23 +62,22 @@ for (const colorScheme of ['light', 'dark'] as const) {
       throw new Error('Selecting services must not write access');
     });
 
-    await page.goto('/sandboxes/sbx_route?tab=access');
-    await page.getByText('Add or remove tools', { exact: true }).click();
+    await page.goto('/sandboxes/sbx_route?tab=tools');
+    await page.getByRole('button', { name: 'Add tool', exact: true }).click();
     if (colorScheme === 'dark') {
       await expect(page.locator('body')).toHaveAttribute('data-ds-dark-theme', '');
     } else {
       await expect(page.locator('body')).not.toHaveAttribute('data-ds-dark-theme', '');
     }
-    const access = page.getByRole('region', { name: 'Authorized tools' });
+    const access = page.getByRole('dialog', { name: 'Add tools' });
     const search = access.getByRole('searchbox', { name: 'Search services' });
     const select = access.getByRole('button', { name: 'Select Lean4Human' });
     const remove = access.getByRole('button', { name: 'Remove Lean4Human' });
     const fixed = access.getByRole('list', { name: 'Services' });
     const activeGrant = fixed.getByRole('listitem').filter({ hasText: 'File Storage' });
-    const save = access.getByRole('button', { name: 'Save scope' });
-    await expect(access.getByRole('list', { name: '', exact: true })).toContainText('File Storage');
-    await expect(fixed.getByText('CMA model access')).toBeVisible();
-    await expect(fixed.getByRole('listitem').filter({ hasText: 'Ornn' })).toContainText('Required');
+    const save = access.getByRole('button', { name: 'Save tools' });
+    await expect(fixed.getByText('CMA model access')).toHaveCount(0);
+    await expect(fixed.getByText('Ornn', { exact: true })).toHaveCount(0);
     await expect(activeGrant).toContainText('Already granted');
     await expect(fixed.getByRole('button')).toHaveCount(0);
     await expect(access.getByRole('checkbox')).toHaveCount(0);
@@ -103,7 +102,6 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await search.fill('Library sync');
     await expect(access.getByText('No services match your search.', { exact: true })).toBeVisible();
     await expect(select).toHaveCount(0);
-    await expect(fixed.getByRole('listitem').filter({ hasText: 'Ornn' })).toContainText('Required');
     await expect(activeGrant).toContainText('Already granted');
     await capture('p1-no-match');
 
@@ -141,10 +139,15 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await expect(removeGrant).toBeEnabled();
     await expect(activeGrant).toHaveCount(0);
     await removeGrant.press('Enter');
-    const restoreGrant = access.getByRole('button', { name: 'Select File Storage' });
+    const restoreGrant = access.getByRole('button', { name: 'Undo removal of File Storage' });
     await expect(restoreGrant).toBeFocused();
     await expect(save).toBeEnabled();
+    await search.fill('Library sync');
+    await expect(access.getByText('Pending removal', { exact: true })).toBeVisible();
+    await capture('p1-pending-removal');
     await restoreGrant.press('Enter');
+    await expect(search).toBeFocused();
+    await expect(activeGrant).toContainText('Already granted');
     await expect(save).toBeDisabled();
     expect(catalogViews).toContain('requestable');
     expect(boundary.writes).toEqual([]);
@@ -162,7 +165,7 @@ test('LOCAL live Sandbox catalog recovery requires explicit Save and rereads the
   await boundary.route(page, baseURL!);
   let failCatalog = true;
   let catalogReads = 0;
-  await page.route('**/api/v1/profile-authoring/services', (route) => {
+  await page.route('**/api/v1/profile-authoring/services*', (route) => {
     catalogReads++;
     return failCatalog
       ? route.fulfill({
@@ -203,13 +206,11 @@ test('LOCAL live Sandbox catalog recovery requires explicit Save and rereads the
   await page.route('**/api/agent-manager/v1/agents/agt_contract/access-requests', (route) =>
     route.fulfill({ json: { items: writes.length ? [receipt()] : [] } }),
   );
-  await page.goto('/sandboxes/sbx_route?tab=access');
-  await page.getByText('Add or remove tools', { exact: true }).click();
-  const access = page.getByRole('region', { name: 'Authorized tools' });
-  await expect(
-    access.getByText('The catalog is temporarily unavailable. Try again.'),
-  ).toBeVisible();
-  const search = access.getByLabel('Search services', { exact: true });
+  await page.goto('/sandboxes/sbx_route?tab=tools');
+  await page.getByRole('button', { name: 'Add tool', exact: true }).click();
+  const access = page.getByRole('dialog', { name: 'Add tools' });
+  await expect(access.getByText('Available tools could not be loaded.')).toBeVisible();
+  const search = access.getByRole('textbox', { name: 'Find a tool' });
   const github = access.getByRole('checkbox', { name: 'GitHub' });
   await expect(search).toBeDisabled();
   await expect(page.locator('body')).not.toContainText('private-catalog-diagnostic');
@@ -221,20 +222,19 @@ test('LOCAL live Sandbox catalog recovery requires explicit Save and rereads the
   expect(catalogReads).toBeGreaterThanOrEqual(2);
   expect(writes).toEqual([]);
   await page.reload();
-  await page.getByText('Add or remove tools', { exact: true }).click();
+  await page.getByRole('button', { name: 'Add tool', exact: true }).click();
   await expect(access.getByText('Search to find services.')).toBeVisible();
-  await expect(github).toHaveCount(0);
+  await expect(github).toBeEnabled();
   await search.fill('GitHub');
   await expect(github).toBeEnabled();
   expect(writes).toEqual([]);
   await github.check();
   await expect(
-    access.getByText('These services are shared by all Agents in this Sandbox.'),
+    access.getByText('Tool access is shared by the tasks in this environment.'),
   ).toBeVisible();
   expect(writes).toEqual([]);
-  await access.getByRole('button', { name: 'Save scope' }).click();
-  await expect(access.getByText('Updating the key and notifying your Agent…')).toBeVisible();
-  await expect(access.getByText('Agent key updated. Your Agent has been notified.')).toHaveCount(0);
+  await access.getByRole('button', { name: 'Save tools' }).click();
+  await expect(access.getByText('Updating tool access…')).toBeVisible();
   expect(writes).toHaveLength(1);
   expect(writes[0]?.body).toEqual({
     services: [...baseline, 'api-github'],
@@ -244,14 +244,14 @@ test('LOCAL live Sandbox catalog recovery requires explicit Save and rereads the
   status = 'succeeded';
   boundary.agent = { ...boundary.agent, reach: expanded };
   boundary.sandbox = { ...boundary.sandbox, nyxid_services: expanded };
-  await expect(access.getByText('Agent key updated. Your Agent has been notified.')).toBeVisible();
+  await expect(access).toHaveCount(0);
   await page.reload();
-  await page.getByText('Add or remove tools', { exact: true }).click();
+  await page.getByRole('button', { name: 'Add tool', exact: true }).click();
   await expect(github).toBeChecked();
   for (const service of baseline) {
-    await expect(access.getByRole('checkbox', { name: `${service} Required` })).toBeChecked();
-    await expect(access.getByRole('checkbox', { name: `${service} Required` })).toBeDisabled();
+    await expect(access.getByRole('checkbox', { name: service })).toHaveCount(0);
   }
+  await access.getByRole('button', { name: 'Cancel', exact: true }).click();
   await page.route('**/api/v1/agents/agt_contract/channel-usage', (route) =>
     route.fulfill({
       json: {
@@ -274,8 +274,9 @@ test('LOCAL live Sandbox catalog recovery requires explicit Save and rereads the
   await page.goto('/agents/agt_second');
   await page.getByRole('link', { name: /^Sandbox ·/ }).click();
   await page.getByRole('tab', { name: 'Tools & Skills' }).click();
-  const tools = page.getByRole('region', { name: 'Authorized tools' });
-  await expect(tools.getByRole('link', { name: 'GitHub' })).toBeVisible();
+  const tools = page.getByRole('region', { name: 'Connected tools' });
+  const grant = tools.getByRole('listitem').filter({ hasText: 'GitHub' });
+  await expect(grant).toContainText('Access granted');
   expect(writes).toHaveLength(1);
   expect(boundary.writes).toEqual([]);
   expect(boundary.unexpected).toEqual([]);

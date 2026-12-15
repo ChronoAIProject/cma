@@ -9,13 +9,15 @@ import { agentClient } from './test/agent';
 import { sandboxFixture } from './test/hierarchy';
 import './test/connectedAccounts';
 
+const siblingName = 'Spare environment';
+
 it('refreshes the action target without rereading the other open Sandbox on acceptance and completion', async () => {
   const accept = deferred<number>();
   const terminal = deferred<ReturnType<typeof sandboxFixture>>();
   const pauseSandbox = vi.fn(() => accept.promise);
   const readSandbox = vi.fn(async (id: string) => {
     if (id === 'first' && pauseSandbox.mock.calls.length) return terminal.promise;
-    return { ...sandboxFixture(), id, name: id, owner: 'owner' };
+    return { ...sandboxFixture(), id, name: id === 'second' ? siblingName : id, owner: 'owner' };
   });
   const client = agentClient({
     readSandbox,
@@ -39,7 +41,7 @@ it('refreshes the action target without rereading the other open Sandbox on acce
   fireEvent.click(pause);
   expect(pauseSandbox).toHaveBeenCalledOnce();
   view.rerender(page('second'));
-  await screen.findByRole('heading', { name: 'second' });
+  await screen.findByRole('heading', { name: siblingName });
   const calls = (id: string) => readSandbox.mock.calls.filter(([target]) => target === id).length;
   const before = calls('second');
   const atSubmit = calls('first');
@@ -72,7 +74,7 @@ it.each([
     const detail = (id: string, paused = false) => ({
       ...sandboxFixture(paused ? 'paused' : 'active'),
       id,
-      name: id,
+      name: id === 'second' ? siblingName : id,
       owner: 'owner',
       workspaces: [],
       workspaceCount: 0,
@@ -117,7 +119,7 @@ it.each([
     expect(pauseSandbox).toHaveBeenCalledOnce();
     if (scope === 'other') {
       view.rerender(page('second'));
-      await screen.findByRole('heading', { name: 'second' });
+      await screen.findByRole('heading', { name: siblingName });
     }
     const targetReads = reads('first');
     const listReads = listSandboxes.mock.calls.length;

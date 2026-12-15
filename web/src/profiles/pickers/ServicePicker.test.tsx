@@ -79,6 +79,55 @@ it('shows an empty catalog even when required services remain visible', async ()
   expect(screen.getByRole('checkbox', { name: 'ornn-api Required' })).toBeDisabled();
 });
 
+it('keeps fixed services in the selection while the optional picker hides them', async () => {
+  const required = { id: 'fixture-required', name: 'Fixture required service' };
+  const retained = 'fixture-retained';
+  const onChange = vi.fn();
+  render(
+    <ServicePicker
+      optionalTools
+      catalog={{ listServices: vi.fn().mockResolvedValue([required, service]) }}
+      value={[required.id, retained]}
+      fixed={[
+        { id: required.id, reason: 'Required' },
+        { id: retained, reason: 'Already granted' },
+      ]}
+      disabled={false}
+      onChange={onChange}
+    />,
+  );
+  const github = await screen.findByRole('checkbox', { name: 'GitHub' });
+  expect(screen.getAllByRole('checkbox')).toEqual([github]);
+  await userEvent.click(github);
+  expect(onChange).toHaveBeenCalledExactlyOnceWith([required.id, retained, service.id]);
+});
+
+it('searches the displayed tool label after redacting a catalogue name', async () => {
+  const opaqueName = '0123456789abcdef0123456789abcdef';
+  const user = userEvent.setup();
+  render(
+    <ServicePicker
+      optionalTools
+      catalog={{
+        listServices: vi.fn().mockResolvedValue([{ id: 'fixture-tool', name: opaqueName }]),
+      }}
+      value={[]}
+      disabled={false}
+      onChange={vi.fn()}
+    />,
+  );
+
+  const search = screen.getByRole('textbox', { name: 'Find a tool' });
+  await screen.findByRole('checkbox', { name: 'Tool unavailable' });
+  await user.type(search, opaqueName);
+  expect(screen.getByRole('status')).toHaveTextContent('No services match your search.');
+  expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+
+  await user.clear(search);
+  await user.type(search, 'Tool unavailable');
+  expect(screen.getByRole('checkbox', { name: 'Tool unavailable' })).toBeVisible();
+});
+
 it('shows an empty catalog when it contains only model connections', async () => {
   render(
     picker({
@@ -140,34 +189,71 @@ it('ignores a late catalog response after its owner changes or the picker unmoun
   unmount();
 });
 
-it('honors Retry-After without automatically reading or changing scope', async () => {
-  vi.useFakeTimers();
-  try {
-    const catalog = {
-      listServices: vi
-        .fn()
-        .mockRejectedValue(new ApiError(429, sentinel, undefined, undefined, 3000)),
-    };
-    const onChange = vi.fn();
-    render(picker(catalog, onChange));
-    await act(async () => {});
-    const retry = screen.getByRole('button', { name: 'Try again' });
-    expect(retry).toBeDisabled();
-    expect(screen.getByRole('alert')).toHaveTextContent('Too many catalog requests');
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(2999);
-    });
-    expect(retry).toBeDisabled();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1);
-    });
-    expect(retry).toBeEnabled();
-    expect(catalog.listServices).toHaveBeenCalledOnce();
-    expect(onChange).not.toHaveBeenCalled();
-  } finally {
-    vi.useRealTimers();
-  }
-});
+for (const { name, optionalTools, message } of [
+  {
+    name: 'honors Retry-After without automatically reading or changing scope',
+    optionalTools: false,
+    message: 'Too many catalog requests',
+  },
+  {
+    name: 'honors Retry-After without reading or changing optional tool scope',
+    optionalTools: true,
+    message: 'Available tools could not be loaded.',
+  },
+]) {
+  it(name, async () => {
+    vi.useFakeTimers();
+    try {
+      const catalog = {
+        listServices: vi
+          .fn()
+          .mockRejectedValue(new ApiError(429, sentinel, 'rate_limited', 'request-example', 3000)),
+      };
+      const onChange = vi.fn();
+      const { rerender } = render(
+        <ServicePicker
+          catalog={catalog}
+          value={[]}
+          onChange={onChange}
+          disabled={false}
+          optionalTools={optionalTools}
+        />,
+      );
+      await act(async () => {});
+      const retry = screen.getByRole('button', { name: 'Try again' });
+      expect(retry).toBeDisabled();
+      const alert = screen.getByRole('alert');
+      expect(alert).toHaveTextContent(message);
+      if (optionalTools) {
+        expect(alert).not.toHaveTextContent('request-example');
+        expect(alert).not.toHaveTextContent('rate_limited');
+      }
+      await act(async () => vi.advanceTimersByTimeAsync(1500));
+      rerender(
+        <ServicePicker
+          catalog={catalog}
+          value={[]}
+          onChange={onChange}
+          disabled={false}
+          optionalTools={optionalTools}
+          help="Choose tools for this task."
+        />,
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1499);
+      });
+      expect(retry).toBeDisabled();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(retry).toBeEnabled();
+      expect(catalog.listServices).toHaveBeenCalledOnce();
+      expect(onChange).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+}
 
 it('shows optional matches after search and retains selected, required and requested services', async () => {
   const user = userEvent.setup();
@@ -215,23 +301,44 @@ it('shows optional matches after search and retains selected, required and reque
   expect(onChange).not.toHaveBeenCalled();
 });
 
-it('returns focus to search when an unmatched service is unchecked and disappears', async () => {
-  const catalog = { listServices: vi.fn().mockResolvedValue([service]) };
-  function Selection() {
-    const [value, setValue] = useState<readonly string[]>([service.id]);
-    return <ServicePicker catalog={catalog} value={value} onChange={setValue} disabled={false} />;
-  }
-  const user = userEvent.setup();
-  render(<Selection />);
-  const selected = await screen.findByRole('checkbox', { name: 'GitHub' });
-  const search = screen.getByRole('textbox', { name: 'Search services' });
-  await user.type(search, 'missing');
-  await user.tab();
-  expect(selected).toHaveFocus();
-  await user.keyboard(' ');
-  expect(selected).not.toBeInTheDocument();
-  expect(search).toHaveFocus();
-});
+for (const { name, optionalTools, searchLabel } of [
+  {
+    name: 'returns focus to search when an unmatched service is unchecked and disappears',
+    optionalTools: false,
+    searchLabel: 'Search services',
+  },
+  {
+    name: 'returns focus to Find a tool when an unmatched tool is unchecked and disappears',
+    optionalTools: true,
+    searchLabel: 'Find a tool',
+  },
+]) {
+  it(name, async () => {
+    const catalog = { listServices: vi.fn().mockResolvedValue([service]) };
+    function Selection() {
+      const [value, setValue] = useState<readonly string[]>([service.id]);
+      return (
+        <ServicePicker
+          catalog={catalog}
+          value={value}
+          onChange={setValue}
+          disabled={false}
+          optionalTools={optionalTools}
+        />
+      );
+    }
+    const user = userEvent.setup();
+    render(<Selection />);
+    const selected = await screen.findByRole('checkbox', { name: 'GitHub' });
+    const search = screen.getByRole('textbox', { name: searchLabel });
+    await user.type(search, 'missing');
+    await user.tab();
+    expect(selected).toHaveFocus();
+    await user.keyboard(' ');
+    expect(selected).not.toBeInTheDocument();
+    expect(search).toHaveFocus();
+  });
+}
 
 it('stages an eligible unconnected service and resolves fixed labels from the same catalog', async () => {
   const sdk = transport();
@@ -331,7 +438,6 @@ it('keeps an active optional grant removable when the catalog no longer lists it
       <ScopePicker
         value={['unlisted-active']}
         granted={['unlisted-active']}
-        replace
         disabled={false}
         onChange={onChange}
       />

@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import type { SandboxDetail, SandboxRuntimeUpdate as Update } from '../api/types';
 import { agentClient } from '../test/agent';
@@ -17,7 +17,7 @@ const update: Update = {
 };
 
 function view(runtimeUpdate: Update, status: SandboxDetail['status'] = 'active', stale = false) {
-  return render(
+  render(
     <SandboxRuntimeUpdate
       client={agentClient({ updateSandboxRuntime: vi.fn() })}
       sandboxId="sbx_1"
@@ -30,6 +30,7 @@ function view(runtimeUpdate: Update, status: SandboxDetail['status'] = 'active',
       onAccepted={vi.fn()}
     />,
   );
+  fireEvent.click(screen.getByText('Technical details', { selector: 'summary' }));
 }
 
 it.each([update.currentVersion, latestVersion, null])(
@@ -37,7 +38,8 @@ it.each([update.currentVersion, latestVersion, null])(
   (currentVersion) => {
     view({ ...update, currentVersion, completedAt: '2026-11-01T00:00:00Z' });
     expect(screen.getByText('Managed runtime updates unavailable')).toBeVisible();
-    expect(screen.getByText(update.blockedReason!)).toBeVisible();
+    expect(screen.getByText('Runtime updates are unavailable right now.')).toBeVisible();
+    expect(screen.queryByText(update.blockedReason!)).not.toBeInTheDocument();
     expect(screen.getByText('Latest managed runtime')).toBeVisible();
     expect(screen.getByText('Current runtime').nextElementSibling).toHaveTextContent(
       currentVersion ?? 'Not reported',
@@ -163,7 +165,8 @@ it.each(['Managed Machine runtime updates are disabled for this Sandbox.', undef
     const action = screen.getByRole('button', { name: 'Update runtime' });
     if (blockedReason) {
       expect(action).toBeDisabled();
-      expect(action).toHaveAccessibleDescription(blockedReason);
+      expect(action).toHaveAccessibleDescription('Runtime updates are unavailable right now.');
+      expect(screen.queryByText(blockedReason)).not.toBeInTheDocument();
     } else {
       expect(action).toBeEnabled();
       expect(action).not.toHaveAccessibleDescription();
@@ -229,7 +232,9 @@ it.each([unconfirmedWarning, 'Managed Machine runtime updates are disabled for t
 
     expect(screen.getByRole('status')).toHaveTextContent('Runtime version unconfirmed');
     expect(screen.getAllByText(unconfirmedWarning, { exact: true })).toHaveLength(1);
-    expect(screen.getByText(blockedReason, { exact: true })).toBeVisible();
+    expect(screen.getByText('Runtime updates are unavailable right now.')).toBeVisible();
+    if (blockedReason !== unconfirmedWarning)
+      expect(screen.queryByText(blockedReason, { exact: true })).not.toBeInTheDocument();
     expect(
       screen.getByText('Your existing home disk, files and conversations are preserved.'),
     ).toBeVisible();

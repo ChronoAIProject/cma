@@ -1,7 +1,7 @@
+import styles from './LiveActivity.module.css';
 import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import type { ActivityEntry } from './activity';
 import { activityDisplayEntries } from './activity';
-import './LiveActivity.css';
 
 const localDateTime = new Intl.DateTimeFormat(undefined, {
   year: 'numeric',
@@ -54,8 +54,8 @@ export function LiveActivity({
   }, [last, history]);
   const heading = history ? 'Activity history' : 'Live activity';
   return (
-    <section className="live-activity" aria-label={heading}>
-      <div className="live-activity__heading">
+    <section className={styles['live-activity']} aria-label={heading}>
+      <div className={styles['live-activity__heading']}>
         <strong>{heading}</strong>
         {syncedAt === undefined ? null : (
           <span>
@@ -70,7 +70,7 @@ export function LiveActivity({
           <p>Syncing recorded activity.</p>
         ) : null)}
       <div
-        className="live-activity__scroll"
+        className={styles['live-activity__scroll']}
         ref={scroll}
         role="region"
         aria-label={history ? 'History events' : 'Recorded activity'}

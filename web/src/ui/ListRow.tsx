@@ -8,6 +8,7 @@ export function ListRow({
   trailing,
   href,
   current,
+  layout = 'inline',
 }: {
   readonly title: ReactNode;
   readonly description?: ReactNode;
@@ -15,6 +16,7 @@ export function ListRow({
   readonly trailing?: ReactNode;
   readonly href?: string;
   readonly current?: boolean;
+  readonly layout?: 'inline' | 'stacked';
 }) {
   const label = useId();
   const detail = useId();
@@ -39,7 +41,7 @@ export function ListRow({
   );
 
   return (
-    <div className={styles.listRowFrame}>
+    <div className={layout === 'stacked' ? styles.listRowStacked : styles.listRowFrame}>
       {href === undefined ? (
         <div className={styles.listRowContent}>{content}</div>
       ) : (

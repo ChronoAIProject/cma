@@ -15,7 +15,12 @@ import { useLifecycleIntent } from './lifecycleIntent';
 import { lifecycleFailureMessage } from './lifecycleFailure';
 import { useLifecycleAgent } from './lifecycleAgent';
 import { useLifecycleTransport } from './lifecycleTransport';
-import { TaskCreationFailure, TaskCreationStatus, TaskQuotaNotice } from './TaskCreationStatus';
+import {
+  TaskCreationFailure,
+  TaskCreationFallback,
+  TaskCreationStatus,
+  TaskQuotaNotice,
+} from './TaskCreationStatus';
 import { useTaskHomeAdmission } from './taskHomeAdmission';
 import { TaskHomeLayout } from './TaskHomeLayout';
 import { TaskTemplatePanel } from './TaskTemplatePanel';
@@ -225,19 +230,10 @@ function TaskHomeContent({
       previews={previews}
       capabilityFallback={
         showCapabilityFallback ? (
-          <>
-            <p className="task-home__status" role="status">
-              Task creation is unavailable. You can create an Agent and start a conversation.
-            </p>
-            <Button
-              variant="outline"
-              placement="task-home__action"
-              disabled={lifecycle.blocked || !canCreate}
-              onClick={() => setManual(true)}
-            >
-              New agent
-            </Button>
-          </>
+          <TaskCreationFallback
+            disabled={lifecycle.blocked || !canCreate}
+            onCreate={() => setManual(true)}
+          />
         ) : null
       }
     >

@@ -1,0 +1,19 @@
+.toolPicker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  min-width: 0;
+  min-inline-size: 0;
+  margin-top: 18px;
+  padding: 0;
+  border: 0;
+}
+.toolPicker ul > li {
+  min-block-size: 64px;
+}
+.toolPicker legend {
+  max-width: 100%;
+  margin-bottom: 8px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
