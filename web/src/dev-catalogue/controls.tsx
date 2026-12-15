@@ -1,7 +1,7 @@
 import styles from './catalogue.module.css';
 import { useId, useState } from 'react';
 import { AsyncStatus } from '../ui/AsyncStatus';
-import { Button, type ButtonVariant } from '../ui/Button';
+import { Button, PressButton, type ButtonVariant } from '../ui/Button';
 import { Checkbox } from '../ui/Checkbox';
 import { Form } from '../ui/Form';
 import { Input } from '../ui/Input';
@@ -37,6 +37,18 @@ const options = [
   { value: 'priority', label: 'Priority', unavailable: 'No priorities assigned' },
 ];
 const noop = () => undefined;
+
+function PressButtonExample() {
+  const description = useId();
+  return (
+    <Sample state="Focusable while unavailable">
+      <PressButton aria-disabled="true" aria-describedby={description}>
+        New agent
+      </PressButton>
+      <p id={description}>Switch to Personal to create an Agent.</p>
+    </Sample>
+  );
+}
 
 function FormExample() {
   const fieldId = useId();
@@ -261,5 +273,6 @@ export const controlExamples: readonly Example[] = [
     ),
   },
   { name: 'ActionButton', render: ActionExamples },
+  { name: 'PressButton', render: PressButtonExample },
   { name: 'ShareRecipientSearch', render: RecipientExamples },
 ];
