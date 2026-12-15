@@ -62,6 +62,7 @@ export interface ReadDescriptor<T> {
     previous?: ReadResult<T>,
     refusal?: ApiError,
   ) => Promise<ReadResult<T>>;
+  readonly readOnUserRetry?: ReadDescriptor<T>['read'];
 }
 
 export interface PendingReadActivity {
@@ -150,6 +151,7 @@ export function watchRead<T>(
   listener: (observation: ReadObservation<T>) => void,
 ): ReadSubscription<T> {
   let rechecking: ApiError | undefined;
+  let userRetry = false;
   const {
     options,
     authority,
@@ -162,7 +164,16 @@ export function watchRead<T>(
     recovery,
     failure,
     interval,
-  } = readOptions(runtime, descriptor, () => rechecking);
+  } = readOptions(
+    runtime,
+    descriptor,
+    () => rechecking,
+    () => {
+      const read = userRetry ? descriptor.readOnUserRetry : undefined;
+      userRetry = false;
+      return read ?? descriptor.read;
+    },
+  );
   const lifetime = authority.signal;
   const observer = new QueryObserver(runtime.queryClient, options);
   const snapshot = (): ReadObservation<T> => {
@@ -257,11 +268,14 @@ export function watchRead<T>(
       timer = setTimeout(runPending, readDelayUntil(due));
       return;
     }
-    rechecking = pending === 'user' ? denied() : undefined;
+    const explicit = pending === 'user';
+    rechecking = explicit ? denied() : undefined;
     pending = undefined;
     if (!permitted()) return;
+    userRetry = explicit;
     if (rechecking) retryRefusalsByQuery.set(query, rechecking);
     void observer.refetch({ cancelRefetch: false }).finally(() => {
+      userRetry = false;
       retryRefusalsByQuery.delete(query);
       rechecking = undefined;
     });

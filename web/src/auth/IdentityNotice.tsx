@@ -1,22 +1,26 @@
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
+import { useRetryCooldown } from '../ui/useRetryCooldown';
+import { retrySentence } from '../vocabulary/limits';
 import { useAuth } from './context';
 import type { AuthState } from './types';
 
 export function IdentityNotice() {
-  const { state, outage, retry } = useAuth();
+  const { state, outage, retry, retryAt } = useAuth();
+  const waiting = useRetryCooldown(retryAt);
   if (outage === undefined || state.status !== 'authenticated') return null;
   return (
     <Alert
       tone="warning"
       title="Your sign-in could not be checked"
       actions={
-        <Button variant="outline" size="sm" onClick={retry}>
+        <Button variant="outline" size="sm" onClick={retry} disabled={waiting}>
           Retry now
         </Button>
       }
     >
-      Your drafts are still here. You can keep editing.
+      <p>Your drafts are still here. You can keep editing.</p>
+      {waiting && <p>{retrySentence(retryAt)}</p>}
     </Alert>
   );
 }
@@ -26,7 +30,8 @@ export function IdentityError({
 }: {
   readonly state: Extract<AuthState, { status: 'error' }>;
 }) {
-  const { retry, signOut } = useAuth();
+  const { retry, retryAt, signOut } = useAuth();
+  const waiting = useRetryCooldown(retryAt);
   const identityUnavailable = state.reason === 'identity_unavailable';
   if (state.reason === 'sign_out_failed') {
     return (
@@ -47,11 +52,13 @@ export function IdentityError({
           : 'CMA could not verify your sign-in'}
       </h1>
       <p className="app-error__next">
-        {state.reason === undefined
-          ? 'Try checking your sign-in again.'
-          : 'Retrying automatically. You can also try again now.'}
+        {waiting
+          ? retrySentence(retryAt)
+          : state.reason === undefined
+            ? 'Try checking your sign-in again.'
+            : 'Retrying automatically. You can also try again now.'}
       </p>
-      <Button variant="primary" onClick={retry}>
+      <Button variant="primary" onClick={retry} disabled={waiting}>
         Retry now
       </Button>
     </main>

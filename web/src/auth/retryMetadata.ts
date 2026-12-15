@@ -21,6 +21,7 @@ const accountRetry = new WeakMap<
   Pick<AuthProvider, 'current'>,
   {
     readonly floor: number;
+    readonly serverFloor: number;
     readonly failures: number;
     readonly state: Extract<AuthState, { status: 'error' }>;
   }
@@ -38,6 +39,11 @@ export function accountRetryFloor(state: AuthState): number {
     : 0;
 }
 
+export function accountServerRetryAt(provider: AccountReader): number | undefined {
+  const remaining = (accountRetry.get(provider)?.serverFloor ?? 0) - performance.now();
+  return remaining > 0 ? Date.now() + Math.ceil(remaining) : undefined;
+}
+
 export function startSilentSignIn(provider: AuthProvider): boolean {
   try {
     return provider.signInSilently?.() === true;
@@ -47,8 +53,12 @@ export function startSilentSignIn(provider: AuthProvider): boolean {
   }
 }
 
-function readAccountWithRetry(provider: AccountReader, signal?: AbortSignal): Promise<AccountRead> {
-  const read = performAccountRead(provider, signal);
+function readAccountWithRetry(
+  provider: AccountReader,
+  signal?: AbortSignal,
+  manual = false,
+): Promise<AccountRead> {
+  const read = performAccountRead(provider, signal, manual);
   const observers = accountReadObservers.get(provider);
   if (observers?.size) {
     const state = read.then(({ value }) => value);
@@ -59,12 +69,13 @@ function readAccountWithRetry(provider: AccountReader, signal?: AbortSignal): Pr
 
 async function performAccountRead(
   provider: AccountReader,
-  signal?: AbortSignal,
+  signal: AbortSignal | undefined,
+  manual: boolean,
 ): Promise<AccountRead> {
   signal?.throwIfAborted();
   const previous = accountRetry.get(provider);
   const startedAt = performance.now();
-  if (previous && previous.floor > startedAt)
+  if (previous && (manual ? previous.serverFloor : previous.floor) > startedAt)
     return { value: previous.state, refreshAt: Date.now() + (previous.floor - startedAt) };
 
   const readVersion = nextAccountAttempt(provider);
@@ -79,14 +90,15 @@ async function performAccountRead(
   }
 
   const failures = (latest?.failures ?? 0) + 1;
-  const delay = Math.max(
-    accountRetryFloor(value),
-    Math.min(3000 * 2 ** Math.min(failures - 1, 4), 30000),
-  );
+  const serverDelay = accountRetryFloor(value);
   const now = performance.now();
-  const floor = now + delay;
+  const serverFloor = Math.max(latest?.serverFloor ?? 0, serverDelay > 0 ? now + serverDelay : 0);
+  const backoff = Math.min(3000 * 2 ** Math.min(failures - 1, 4), 30000);
+  const floor = now + Math.max(serverDelay, backoff);
   const retry =
-    latest && latest.floor > floor ? { ...latest, failures } : { floor, failures, state: value };
+    latest && latest.floor > floor
+      ? { ...latest, failures, serverFloor }
+      : { floor, failures, serverFloor, state: value };
   accountRetry.set(provider, retry);
   return { value, readVersion, refreshAt: Date.now() + (retry.floor - now) };
 }
@@ -139,6 +151,7 @@ function accountRead(provider: Pick<AuthProvider, 'current'>): ReadDescriptor<Au
     activity: 'idle',
     enabled: true,
     read: (signal) => readAccountWithRetry(provider, signal),
+    readOnUserRetry: (signal) => readAccountWithRetry(provider, signal, true),
   };
 }
 
