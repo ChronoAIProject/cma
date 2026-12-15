@@ -1,7 +1,98 @@
 use super::super::{HeartbeatError, Membership};
 use super::*;
+use std::sync::OnceLock;
 
 type BoundedHeartbeat = Result<Result<Membership, HeartbeatError>, tokio::time::error::Elapsed>;
+
+pub(super) enum HeartbeatOutcome {
+    Confirmed(Instant),
+    Timeout,
+    Unavailable,
+    Stale,
+    Invalid,
+    Cancelled,
+}
+
+impl HeartbeatOutcome {
+    pub(super) fn rejected(error: &OwnershipError) -> Self {
+        match error {
+            OwnershipError::Stale => Self::Stale,
+            OwnershipError::Unavailable(_) => Self::Unavailable,
+            OwnershipError::Invalid(_) | OwnershipError::IncompatibleProtocol => Self::Invalid,
+        }
+    }
+}
+
+pub(super) struct HeartbeatObservation {
+    started: Instant,
+    old_until: Instant,
+    policy: MaintenancePolicy,
+    start_offset_ms: u64,
+    outcome: HeartbeatOutcome,
+}
+
+static FIRST_HEARTBEAT_DISPATCH: OnceLock<Instant> = OnceLock::new();
+
+impl HeartbeatObservation {
+    pub(super) fn start(old_until: Instant, policy: MaintenancePolicy) -> Self {
+        let started = Instant::now();
+        let origin = *FIRST_HEARTBEAT_DISPATCH.get_or_init(|| started);
+        Self {
+            started,
+            old_until,
+            policy,
+            start_offset_ms: milliseconds(started.saturating_duration_since(origin)),
+            outcome: HeartbeatOutcome::Cancelled,
+        }
+    }
+
+    pub(super) fn finish(mut self, outcome: HeartbeatOutcome) {
+        self.outcome = outcome;
+    }
+}
+
+impl Drop for HeartbeatObservation {
+    fn drop(&mut self) {
+        let decision = Instant::now();
+        let elapsed = decision.saturating_duration_since(self.started);
+        let remaining = self.old_until.saturating_duration_since(decision);
+        let (outcome, new_remaining_ms) = match self.outcome {
+            HeartbeatOutcome::Confirmed(until) => (
+                "confirmed",
+                Some(milliseconds(until.saturating_duration_since(decision))),
+            ),
+            HeartbeatOutcome::Timeout => ("timeout", None),
+            HeartbeatOutcome::Unavailable => ("unavailable", None),
+            HeartbeatOutcome::Stale => ("stale", None),
+            HeartbeatOutcome::Invalid => ("invalid", None),
+            HeartbeatOutcome::Cancelled => ("cancelled", None),
+        };
+        metrics::histogram!("cma_am_membership_renewal_seconds", "outcome" => outcome)
+            .record(elapsed.as_secs_f64());
+        metrics::histogram!("cma_am_membership_headroom_seconds", "outcome" => outcome)
+            .record(remaining.as_secs_f64());
+        tracing::info!(
+            parent: None,
+            stage = "member_heartbeat",
+            mode = match self.policy {
+                MaintenancePolicy::Legacy => "legacy",
+                MaintenancePolicy::ContainFailures => "contained",
+            },
+            outcome,
+            start_offset_ms = self.start_offset_ms,
+            elapsed_ms = milliseconds(elapsed),
+            old_remaining_at_start_ms =
+                milliseconds(self.old_until.saturating_duration_since(self.started)),
+            old_remaining_at_decision_ms = milliseconds(remaining),
+            new_remaining_ms,
+            "Membership heartbeat timing"
+        );
+    }
+}
+
+fn milliseconds(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
 
 pub(super) struct RenewalHeartbeat {
     pub(super) started: Instant,
@@ -37,16 +128,51 @@ impl OwnershipCoordinator {
         let started = Instant::now();
         let established_deadline = *self.member_deadline.lock().unwrap();
         let store_until = started + Duration::from_millis(STORE_DEADLINE_MS);
+        let observation =
+            HeartbeatObservation::start(established_deadline, MaintenancePolicy::Legacy);
         let heartbeat = tokio::time::timeout_at(
             store_until,
             self.store
                 .heartbeat_until(&self.instance_id, store_until.min(established_deadline)),
         );
-        let heartbeat = tokio::time::timeout_at(established_deadline, heartbeat)
-            .await
-            .map_err(|_| {
-                self.maintenance_error("member_local_deadline", None, OwnershipError::Stale)
-            })?;
+        let heartbeat = tokio::time::timeout_at(established_deadline, heartbeat).await;
+        let store_rejection = match &heartbeat {
+            Ok(Err(_) | Ok(Err(HeartbeatError::Deadline))) => Some(HeartbeatOutcome::Timeout),
+            Ok(Ok(Err(HeartbeatError::Store(error)))) => Some(HeartbeatOutcome::rejected(error)),
+            _ => None,
+        };
+        let result = self.accept_legacy_heartbeat(
+            started,
+            established_deadline,
+            store_until,
+            heartbeat,
+            on_planned_stop,
+        );
+        observation.finish(match &result {
+            Ok(Some(accepted)) => HeartbeatOutcome::Confirmed(accepted.member_deadline),
+            Ok(None) => store_rejection.unwrap_or(HeartbeatOutcome::Cancelled),
+            Err(OwnershipError::Unavailable(_)) if Instant::now() >= established_deadline => {
+                HeartbeatOutcome::Stale
+            }
+            Err(error @ OwnershipError::Unavailable(_)) => {
+                store_rejection.unwrap_or_else(|| HeartbeatOutcome::rejected(error))
+            }
+            Err(error) => HeartbeatOutcome::rejected(error),
+        });
+        result
+    }
+
+    fn accept_legacy_heartbeat(
+        &self,
+        started: Instant,
+        established_deadline: Instant,
+        store_until: Instant,
+        heartbeat: Result<BoundedHeartbeat, tokio::time::error::Elapsed>,
+        on_planned_stop: impl FnOnce(&'static str) -> Result<(), OwnershipError>,
+    ) -> Result<Option<RenewalHeartbeat>, OwnershipError> {
+        let heartbeat = heartbeat.map_err(|_| {
+            self.maintenance_error("member_local_deadline", None, OwnershipError::Stale)
+        })?;
         // Preserve the earlier local-lease boundary when the store's own timer wins.
         if established_deadline < store_until
             && Instant::now() >= established_deadline
@@ -84,14 +210,13 @@ impl OwnershipCoordinator {
         }
         let member_deadline = deadline(started, membership.now_ms, member.expires_at_ms)
             .map_err(|error| self.maintenance_error("member_store_deadline", None, error))?;
-        {
+        let stopped = {
             let mut current = self.member_deadline.lock().unwrap();
-            if self.planned_legacy_stop() && Instant::now() < *current {
-                self.publish_membership(started, &membership, member_deadline)?;
-                on_planned_stop("member_local_deadline")?;
-                return Ok(None);
-            }
-            if *current <= Instant::now() || self.is_draining() || *self.failed.borrow() {
+            let stopped = self.planned_legacy_stop() && Instant::now() < *current;
+            if !stopped
+                && (*current <= Instant::now() || self.is_draining() || *self.failed.borrow())
+            {
+                drop(current);
                 return Err(self.maintenance_error(
                     "member_local_deadline",
                     None,
@@ -99,7 +224,14 @@ impl OwnershipCoordinator {
                 ));
             }
             self.publish_membership(started, &membership, member_deadline)?;
-            *current = member_deadline;
+            if !stopped {
+                *current = member_deadline;
+            }
+            stopped
+        };
+        if stopped {
+            on_planned_stop("member_local_deadline")?;
+            return Ok(None);
         }
         Ok(Some(RenewalHeartbeat {
             started,

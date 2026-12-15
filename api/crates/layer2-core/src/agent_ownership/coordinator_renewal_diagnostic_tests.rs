@@ -28,6 +28,7 @@ async fn containment_reports_one_typed_transition_without_raw_error_or_identity(
         }
         let output = Output::default();
         let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::WARN)
             .with_ansi(false)
             .without_time()
             .with_writer(output.clone())
@@ -85,6 +86,7 @@ async fn skipped_heartbeat_reports_one_bounded_typed_warning_per_tick() {
         *fixture.store.reply.lock().unwrap() = Reply::Renew;
         let output = Output::default();
         let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::WARN)
             .with_ansi(false)
             .without_time()
             .with_writer(output.clone())

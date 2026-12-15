@@ -92,6 +92,7 @@ function DeletionProgressRow({
       </p>
       <div className="deletion-progress__actions">
         <Button
+          variant="outline"
           size="sm"
           placement={styles.control}
           aria-label={`View status for ${name}`}
@@ -100,6 +101,7 @@ function DeletionProgressRow({
           View status
         </Button>
         <Button
+          variant="ghost"
           size="sm"
           icon={<IconCopyOutline16 />}
           placement={`${styles.control} ${styles.iconControl}`}

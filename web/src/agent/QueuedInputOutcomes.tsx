@@ -38,7 +38,7 @@ export function QueuedInputOutcomes({
             restoreDisabled={restoreDisabled}
           />
           {shown.some((item) => !item.terminal) ? (
-            <Button size="sm" onClick={onRefresh}>
+            <Button variant="outline" size="sm" onClick={onRefresh}>
               Refresh status
             </Button>
           ) : null}

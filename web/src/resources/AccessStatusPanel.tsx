@@ -22,7 +22,11 @@ export function AccessStatusPanel({
       title="Access"
       description="Your current scope and organization choices."
       onClose={onClose}
-      footer={<Button onClick={onClose}>Back to your current view</Button>}
+      footer={
+        <Button variant="outline" onClick={onClose}>
+          Back to your current view
+        </Button>
+      }
     >
       <div className="access-status">
         <span className="access-status__eyebrow">Current scope · unchanged</span>

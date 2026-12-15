@@ -258,7 +258,9 @@ export function SandboxPage({
           Sandbox unavailable
         </h1>
         <p>{state.message}</p>
-        <Button onClick={() => pollNow.current?.()}>Try again</Button>
+        <Button variant="outline" size="sm" onClick={() => pollNow.current?.()}>
+          Try again
+        </Button>
       </section>
     );
   const { sandbox } = state;
@@ -339,6 +341,7 @@ export function SandboxPage({
           <>
             {runtime !== undefined && sandboxHasParkedRuntimeUpdate(sandbox) ? (
               <Button
+                variant="outline"
                 size="sm"
                 onClick={() => {
                   selectTab('machine');

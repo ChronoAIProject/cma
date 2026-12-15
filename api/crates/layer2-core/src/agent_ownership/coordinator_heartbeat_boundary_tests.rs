@@ -1,5 +1,31 @@
+use super::super::heartbeat::metrics_tests::{assert_heartbeat_observations, assert_observation};
 use super::*;
 use crate::agent_ownership::MaintenanceStep;
+
+#[tokio::test(start_paused = true)]
+async fn contained_heartbeat_observes_old_deadline_and_typed_results() {
+    assert_heartbeat_observations(MaintenancePolicy::ContainFailures).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn contained_wake_without_io_does_not_observe_an_attempt() {
+    let fixture = Fixture::with_policy(0, MaintenancePolicy::ContainFailures).await;
+    let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
+    let _recorder = metrics::set_default_local_recorder(&recorder);
+    tokio::time::advance(Duration::from_secs(3)).await;
+    assert!(matches!(
+        fixture.manager.maintain_step().await,
+        Ok(MaintenanceStep::Confirmed { .. })
+    ));
+    for _ in 0..3 {
+        assert!(matches!(
+            fixture.manager.maintain_step().await,
+            Ok(MaintenanceStep::RetryAt(_))
+        ));
+    }
+    assert_eq!(fixture.store.heartbeat_starts.lock().unwrap().len(), 1);
+    assert_observation(&recorder.handle().render(), "confirmed", 0., 12.);
+}
 
 #[tokio::test(start_paused = true)]
 async fn transient_retries_wait_until_the_original_deadline_even_after_committed_lost_replies() {

@@ -40,5 +40,6 @@ zip = { workspace = true }
 
 [dev-dependencies]
 async-trait = { workspace = true }
+metrics-exporter-prometheus = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber = { workspace = true, features = ["json"] }

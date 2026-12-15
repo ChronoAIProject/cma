@@ -141,6 +141,7 @@ export function FilterOptionPicker({
             )}
             <div className="usage-option-pages">
               <Button
+                variant="outline"
                 size="sm"
                 disabled={waiting || query.cursors.length === 1}
                 onClick={() =>
@@ -150,6 +151,7 @@ export function FilterOptionPicker({
                 Previous choices
               </Button>
               <Button
+                variant="outline"
                 size="sm"
                 disabled={waiting || !!page.error || !page.data?.next}
                 onClick={() => {

@@ -3,9 +3,11 @@ import { ApiError, Cma, TimeoutError, resolveConfig, withOperationDeadline } fro
 import { useCommand } from '../data/command';
 import { useProfilePages } from '../data/profileReads';
 import { AsyncStatus } from '../ui/AsyncStatus';
+import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { Modal } from '../ui/Modal';
+import styles from './PrivacyExportDialog.module.css';
 
 const client = new Cma().privacyExports;
 const exportDeadline = resolveConfig({ requestTimeoutMs: 120_000 });
@@ -69,7 +71,9 @@ export function PrivacyExportDialog({
       getReturnFocus={getReturnFocus}
       footer={
         <>
-          <Button onClick={onClose}>Close</Button>
+          <Button variant="outline" onClick={onClose}>
+            Close
+          </Button>
           <Button
             variant="primary"
             disabled={loading || downloading || selected === ''}
@@ -80,7 +84,7 @@ export function PrivacyExportDialog({
         </>
       }
     >
-      <div ref={rootRef} tabIndex={-1}>
+      <div ref={rootRef} tabIndex={-1} className={styles.body}>
         <p>
           Workspace and saved-document exports are handled separately. This download covers only
           retained Agent conversations.
@@ -88,10 +92,11 @@ export function PrivacyExportDialog({
         {loading && <AsyncStatus kind="loading" message="Loading your Agents…" />}
         {!loading && items.length === 0 && error === undefined && <p>No Agents to export.</p>}
         {items.length > 0 && (
-          <label>
+          <label className={styles.field}>
             Agent
             <select
               ref={agentSelect}
+              className={styles.select}
               value={selected}
               disabled={downloading}
               onChange={(event) => {
@@ -112,6 +117,8 @@ export function PrivacyExportDialog({
         {next && (
           <div ref={itemRef('more')}>
             <Button
+              variant="outline"
+              size="sm"
               disabled={downloading}
               aria-disabled={loading || undefined}
               onClick={() => {
@@ -124,7 +131,7 @@ export function PrivacyExportDialog({
             </Button>
           </div>
         )}
-        {error !== undefined && <p role="alert">{error}</p>}
+        {error !== undefined && <Alert tone="error">{error}</Alert>}
       </div>
     </Modal>
   );
