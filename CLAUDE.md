@@ -49,26 +49,11 @@ action supplies consent and admits the durable operation.
 
 ## 2. Repository layout
 
-The repository root contains **exactly** these entries. Nothing else may exist at root:
-
-```
-.github/     CI workflows and repository automation
-api/         backend — a single Rust project (workspace root lives here)
-config/      checked-in switch registry schema and catalog
-web/         frontend — a single React project
-CLAUDE.md
-AGENTS.md
-CONTRIBUTING.md
-README.md
-LICENSE
-NOTICE
-.gitignore
-.dockerignore
-```
-
-Adding any other root-level file or directory is a CI failure.
-
-Tooling config that would normally sit at root (`Cargo.toml`, `Cargo.lock`, `deny.toml`, `rust-toolchain.toml`, `package.json`, `tsconfig.json`, lockfiles) lives inside `api/`, `web/`, as appropriate.
+Keep CI in `.github/`, the Rust workspace in `api/`, and the React project in
+`web/`. The switch registry schema and catalog live in `config/`.
+Root files are limited to `CLAUDE.md`, `AGENTS.md`, `CONTRIBUTING.md`, `README.md`,
+`LICENSE`, `NOTICE`, `.gitignore`, and `.dockerignore`. Keep project tooling and lockfiles below the root.
+Only the files and directories listed above belong at the repository root.
 
 ### 2.1 Terminology
 
@@ -108,14 +93,9 @@ Historical profile-based targets retain their recorded reuse policy for replay.
 
 ### Public repository boundary
 
-Only application source, tests, component build recipes, and intentionally public
-product assets belong here. Internal documentation, runbooks, verification
-records, notes, plans and investigations are not committed to this public repository.
-Do not create a root documentation directory or copy private material into another
-tracked directory. Keep private references outside GitHub.
-
-The web application owns its internal API client under `web/src/api-client`.
-There are no separately distributed SDK packages in this repository.
+Keep this repository for source, tests, component build recipes, and approved public assets.
+Follow the public repository boundary in [AGENTS.md](AGENTS.md#public-repository-boundary).
+The Web API client is internal to the application and lives in `web/src/api-client`.
 
 ---
 
@@ -285,19 +265,11 @@ missing versions. The supervisor uses fenced operations for runtime bootstrap,
 workspace and Agent preparation, batch restore and reopen, and Agent lifecycle
 control.
 
-### Dependency rule: enforced in CI
+### Layer dependencies
 
-```
-layer1-public -> layer2-core -> layer3-adapter
-layer4-runtime (independent; shares only wire-protocol types)
-```
-
-- Layer 1 must not depend on Layer 3.
-- Layer 2 must not depend on Layer 1.
-- Layer 3 must not depend on Layer 1 or Layer 2.
-- Nothing in the control plane may depend on `layer4-runtime`.
-
-A dependency edge not in this list is a CI failure, not a review comment.
+CI allows `layer1-public` to depend on `layer2-core` and `layer2-core` to depend on
+`layer3-adapter`. Reject skipped layers and reverse dependencies. The control plane
+depends on no `layer4-runtime` code. The independent runtime shares only wire-protocol types.
 
 ### Service extraction in progress
 
@@ -364,16 +336,17 @@ architecture Markdown; regenerate and review the SVGs with
 
 ## 4. Infrastructure stays outside GitHub
 
-Never commit infrastructure or deployment manifests, Kubernetes or Helm YAML,
-cloud project, cluster, IAM or service-account identifiers, internal hostnames
-or IPs, Terraform state, or environment-specific configuration to this public
-repository. Infrastructure lives outside GitHub. The ignored `infra/`, `sdk/`
-and `docs/` root paths must stay untracked.
-
 Build recipes live only at `web/Dockerfile`, `api/crates/cma/Dockerfile`,
 `api/crates/cmaeg/Dockerfile`, `api/crates/cma-journey-probe/Dockerfile`, and
-`api/crates/layer4-runtime/Dockerfile`. Their build context remains the repository
-root. Use build arguments for environment-specific image inputs; never encode
+`api/crates/layer4-runtime/Dockerfile`. Their build context is the repository root.
+
+The deployable image components are `api`, `web`, `runtime`, `cmaeg`, and
+`runtime-omarchy`. The two runtime images share
+`api/crates/layer4-runtime/Dockerfile` and use different build targets. The
+journey-probe recipe builds the staging verification image.
+See [the deployables manifest](.github/scripts/deployables.json).
+
+Use build arguments for environment-specific image inputs. Never encode
 private registry or project identities in a recipe. Synthetic deployment data
 is allowed only in explicit test-fixture directories and must contain no real
 identifiers or credentials.
@@ -470,60 +443,28 @@ owner to manually restart an Agent after deployment.
 | `main` | production; each merge is a release | protected; no force push; accepts PRs **only** from `develop` or from a `release/<name>` branch |
 | `release/<name>` | one frozen release candidate | cut from a commit on `develop`'s first-parent history; never receives commits of its own |
 
-### CI gates on every PR into `develop`
+### CI for pull requests into `develop`
 
-**Backend** (`api/`)
-- Format — `cargo fmt --all --check`
-- Lint — `cargo clippy --all-targets --all-features -- -D warnings`
-- Tests — `cargo nextest run`, plus `cargo test --doc`
-- Build with `--locked` so a stale `Cargo.lock` fails loudly
-- Dependency audit — `cargo deny check` (advisories, licenses, banned crates)
+CI selects tracks and image checks by changed paths. See the
+[CI workflow](.github/workflows/ci.yml) for the current repository and Rust jobs.
+Keep Cargo builds locked. Follow the gitleaks rule in §8 and the public repository boundary in AGENTS.md.
 
-**Frontend** (`web/`)
-- Format — Prettier (or Biome for format + lint in one pass)
-- Lint — ESLint with `--max-warnings=0`
-- Type check — `tsc --noEmit`, as its own gate; the bundler strips types without checking them
-- Tests — Vitest
-- Production build — `npm run build`; build failures and type failures are different things
-- Dependency audit — `npm audit --audit-level=high`
-- Lockfile integrity — `npm ci`, never `npm install`
-
-**Cross-cutting**
-- Secret scanning — **gitleaks**. No credential, secret, or sensitive value may exist anywhere in the repository, including tests and fixtures. **Nothing may be allowlisted or bypassed.** If a test string trips gitleaks, change the string — never add an exception.
-- Docker build for all five images — `api`, `web`, `runtime`, `cmaeg`, `runtime-omarchy`
-- Image vulnerability scan
-- Repository structure — root contains only the allowed entries; the public-tree guard enforces private-path and manifest exclusions; layer dependency rule holds
+For selected Web changes, the [required Web workflow](.github/workflows/ci-web-required.yml)
+checks the unit and coverage receipts against the tested revision. Section 7
+lists the required checks and rollout. The separate
+[Web qualification workflow](.github/workflows/ci-web.yml) reports its own results.
+Promote qualification suites individually and only after review.
 
 ### Additional gates on a PR from `develop` into `main`
 
 A release PR's head is `develop` or a `release/<name>` branch. A release branch freezes one `develop` commit, so the release candidate stops moving while the merge queue keeps advancing `develop`; CI and the release gate then run once on exactly what is released. Its head must be a commit on `develop`'s first-parent history, with no commits of its own, and it must contain `main`. A fix goes to `develop` first, and a new release branch is cut from it.
 
-Everything above, plus:
-
 - The PR is merged with a merge commit, never squashed or rebased. Production CD treats the merge's second parent as the released `develop` commit and refuses a merge whose tree differs from it.
 - Exactly one of the labels `release:major`, `release:minor`, `release:patch`. The merge derives the version from it; a PR that declares nothing cannot be released.
-- A mandatory `## Release Notes` section in the PR body, in exactly this shape:
-
-```markdown
-## Release Notes
-
-### What's New
-- ...
-
-### What's Fixed
-- ...
-
-### What's Changed
-- ...
-```
-
-All three subsections, spelled and capitalised as above, in that order, each carrying at least one bullet, and nothing but bullets underneath. Anything else is rejected — these notes are the only description a release carries, and they are read by people who were not in the review, so what they contain is not left to whoever is writing them that day.
-
-**No version number appears in the PR.** The version is derived from the release label and the previous tag, and the publisher writes it into the notes as `## Release Notes vX.Y.Z`. A number typed by an author would be a guess at what the merge decides.
-
-That section, and only that section, becomes the annotated tag message and the release notes. It ends at the next `##` heading, so anything addressed to the reviewer belongs outside it and is never published.
-
-`.github/release-notes.sh` both validates and extracts it, and is run by the gate before the merge and by the publisher after it — one script, so the notes that ship are the notes that were reviewed.
+- Write the PR's `## Release Notes` for readers who did not see the review.
+  Use the headings and bullet format in the [release-notes validator](.github/release-notes.sh).
+  Leave the version number to the publisher. The validator extracts this section
+  for the annotated tag and published notes. Put reviewer notes in a later section.
 
 ### What a merge into `main` produces
 
@@ -568,48 +509,85 @@ Full procedure in private maintainer guidance.
 
 ---
 
-## 7. Frontend design authority
+## 7. Frontend rules
 
-The shared tokens and components in `web/src/styles` and `web/src/ui` are the **single source of truth** for frontend design and style. Use them for colours, spacing, typography, component patterns, and interactions. Preserve shared control props and styling when changing their implementation.
+Follow the design and behavior contracts below. Use the current shared APIs
+and approved references during migration. Required Web checks apply when CI
+selects the Web track. See [the frontend design system](web/design/SYSTEM.md).
 
-- Route application data reads through domain hooks in `web/src/data/`. This layer uses the existing API client and owns query keys, authority, caching, cancellation, retries, and polling. Keep TanStack Query imports inside it, with the root provider and test wiring exceptions named in ESLint.
-- Keep shared client state and browser storage access in `web/src/state/`. Import Zustand there. Keep component-local state with its component and keep shareable view state in the route.
-- Use interactive controls from `web/src/ui/`. Keep React Aria Components and the live announcer inside that layer. Use the shared action, focus recovery, and field contracts where the applicable lint rules cover the surface.
-- Use the shared native `Form` and `FormField` contracts for migrated forms. Use React Hook Form in the form owners named in ESLint and the shared adapters in `web/src/ui/forms/`. Use structured validation to attach field or indexed errors and preserve the API-client parser as the submission boundary. Follow the migrated Trigger form for multi-step validation and draft recovery.
+| Status | Checks | Scope |
+| --- | --- | --- |
+| M0 live after #6433 lands | Vitest units and critical coverage | Four unit shards and a separate coverage run for the designated auth and Agent transport sources. |
+| M0 live once B1 wires the checks into required Web CI | ESLint and application TypeScript | `npm run lint` and `npm run typecheck` run in the required Web workflow. |
+| M0 live once B2 wires the guard into required Web CI | CSS boundary guard | `web/scripts/css-boundaries.mjs` checks the non-module stylesheet count, module selectors and composition, and label tokens in borders and outlines. |
+| M4 phased | Full data-layer lint | Import direction, client construction, network APIs, and polling ownership. |
+| M5 phased | Route-table validation | Route round-trip tests and browser history ownership. |
+| M6 phased | Visual lint, design coverage, and Playwright PR smoke | Layout rules R1–R7, the `web/design/coverage.json` inventory and reference checks, and a required smoke project. |
 
-Agent streaming, journal storage, replay, and recovery are transport-owned exceptions to the frontend migration. Keep them in `web/src/agent/controller.ts` and `web/src/agent/transport/`, including the raw network and storage access they require.
+1. **Layers.** Keep domain-free primitives in `web/src/ui/`. Keep feature kits in
+   their feature directory, with dependencies on `ui/`, `vocabulary/`, and
+   their own models. Use React Aria Components as the only headless interaction
+   library, with imports confined to `ui/`. Existing ESLint rules cover package
+   import boundaries. M4 adds directory checks. Keep feature, `data/`, and
+   `api-client/` code out of `ui/`, `state/`, `routing/`, and `vocabulary/`.
+   Keep feature, `ui/`, and `shell/` code out of `data/`. Keep `api-client/`
+   independent of the rest of the application.
 
-Defer a generic stream-to-query bridge until the Agent transport owner provides a reviewed contract for publishing committed observations. The contract must carry the originating authority and session-read lifetime or provide equivalent safeguards. The bridge must check that authority both when it queues an observation and when it applies the queued observations to the query cache.
+2. **Styles.** Use colocated `*.module.css` and reduce the count and size of legacy
+   global sheets as they migrate. Keep module selectors local and compose classes
+   within the same directory. Avoid selectors that match class attributes. Use
+   semantic colors and keep text tokens out of borders and outlines. Position
+   shared controls with layout-only `*Placement` classes. The M0 guard checks the
+   global stylesheet count against the comparison base and the ceiling of 136. It
+   also checks `:global` and `[class~=...]` selectors in modules, module composition,
+   and label tokens in border and outline declarations. Review stylesheet size,
+   literal colors, other class-attribute patterns, and placement declarations.
 
-These exceptions cover the existing Agent transport and stop flows.
+3. **Server state.** M4 consolidates server-state caching in TanStack Query
+   and application reads into domain hooks in `data/<domain>/`, `usePolledQuery`
+   for long-lived polls, and the Agent live transport. Pages use domain APIs
+   and leave SDK calls, client construction, and polling to their owners.
+   Keep transport authorization independent of tab focus. M4 adds the full
+   data-layer lint rules and polling-site checks.
 
-- Keep the existing `AbortController` instances in `web/src/agent/actions.ts` for replay, Agent commands, and recovery of pending sends. These operations own their cancellation lifetimes.
-- Keep the existing `role="status"` regions in `web/src/agent/ActiveThinking.tsx` and `web/src/agent/DesktopPanel.tsx` for Agent stop notices. They report an interrupted response, a wait for the Agent to stop during Desktop takeover, or a lack of stop access.
-- Keep the per-turn submission state and conditional stop notice in `web/src/agent/ResponseStop.tsx`. They prevent duplicate stop requests and let the conversation announce progress when it owns the notice.
-- Keep the existing `AbortController` in `web/src/agent/presentation.ts`. It cancels retained-input journal recovery when the active session or command changes.
-- Keep the visibility listener in `web/src/agent/readinessWait.ts`. It wakes preparation and replay waits on return to the foreground while preserving their retry spacing.
+4. **Routes.** M5 moves pages, aliases, and shareable search and hash state
+   into `routing/table.ts`. Keep browser history writes within `routing/` as
+   routes migrate. M5 adds history lint and route-table round-trip tests.
 
-Apply these rules to new work and to surfaces as they migrate. ESLint defines covered paths and exceptions. The migration count checks guard against increases in existing per-directory usage. Keep component contracts and their tests aligned with deliberate design changes.
+5. **Prototype first.** Review new route and state prototypes outside the
+   repository. Publish the approved reference with or before implementation
+   using the public whitelist. M6 moves the whitelist to
+   `web/design/coverage.json`, maps each route and state to a reference or
+   documented exemption, and adds inventory and structure checks.
 
----
+6. **Product surface.** Keep internal IDs, protocol terms, and raw errors
+   out of rendered content. Maintain CLS at or below 0.01 and keep nested
+   headings within the parent heading's type hierarchy. Review the actual
+   page in both themes and widths. M6 phases in visual lint rules R1–R7.
+   The JSX raw-error rule is part of the planned lint work.
+
+7. **Tests.** Update or delete superseded UI tests in the redesign pull
+   request. Record the dispositions and replacement coverage in the PR
+   description. Preserve behavioral, security, accessibility, and performance
+   coverage. Test rendered behavior through stable public selectors. Replace
+   class-name assertions and reads of source or stylesheet text as tests migrate.
+   The planned ESLint rule covers `node:fs` imports in tests. Baselines track
+   the remaining sites.
 
 ## 8. Commits
 
 - **Small and frequent, not bulky and infrequent.** One logical change per commit.
 - **No `Co-Authored-By` trailers.** Not for agents, not for pairs, not for anyone.
 - Commit messages state what changed and why, in the imperative mood.
-- Never commit a secret. Never commit a generated artifact that CI can produce.
+- Keep secrets and sensitive values out of all tracked files, including fixtures.
+  Fix gitleaks findings at the source. Keep secret scanning enabled and its allowlist unchanged.
+- Never commit a generated artifact that CI can produce.
 
 ---
 
 ## 9. Working rules for agents
 
-- Read this file before making structural changes. It governs.
 - **Each layer explicitly owns its scope.** Code that is semantically foreign to the layer it sits in is moved to where it belongs — not tolerated, not wrapped, not left with a comment explaining itself. A kernel's name in the supervisor, a protocol's vocabulary in the core, an escape sequence anywhere above Layer 3: each is a defect of the same kind, and each is fixed by moving the code rather than by justifying it. This is checked deliberately, not assumed.
-- Never place a source file outside its layer's directory to make an import easier — fix the design instead.
 - **Never claim an ability that has not been demonstrated.** A capability, a resume path, a wire method: run it against the pinned version before advertising it. Where something cannot be done, declare the absence — a Sandbox or Agent refused by name at creation is something a caller can plan around, and one that accepts a request and silently drops it is not.
-- Never add a root-level file to satisfy a tool; move the tool's config into `api/` or `web/`.
 - Never weaken a CI gate to make a build pass. If a gate is wrong, change the gate deliberately in its own PR with a stated reason.
-- Never add a gitleaks allowlist entry. Change the offending string.
-- Communicate deployment-surface changes privately; keep deployment inputs outside GitHub.
-- Prefer many small PRs into `develop` over one large one.
+- Prefer small, focused pull requests into `develop`.

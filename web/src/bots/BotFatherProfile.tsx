@@ -8,7 +8,7 @@ import { Input } from '../ui/Input';
 import { validateFatherDraft, type FatherDraft } from './fatherDraft';
 import { fatherProfileDraft, retainFatherReceipt, type FatherReceipt } from './fatherReceipt';
 import { problem } from './model';
-import '../profiles/Profiles.css';
+import '../profiles/ProfileControls.css';
 
 export function BotFatherProfile({
   client,

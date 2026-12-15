@@ -12,18 +12,10 @@ import { stopPresentation, useStopDeadline, type StopDelivery } from './stopPres
 export type StopRequestState = 'stopping' | 'checking-request';
 
 function notice(command: V2CommandStatus, interruption: boolean): string | undefined {
-  // Successful delivery is reflected by the conversation; keep only actionable status.
-  if (command.status === 'completed') return undefined;
-  if (interruption) {
-    return command.status === 'failed' || command.status === 'cancelled'
-      ? 'The current turn could not be stopped. Your new message is saved; check the conversation before retrying.'
-      : 'Stopping the current turn…';
-  }
-  if (command.status === 'failed' || command.status === 'cancelled')
-    return 'Your response action could not be delivered. Review the conversation before requesting another action.';
-  return command.status === 'queued'
-    ? 'Your response action is queued.'
-    : 'Your response action is being delivered.';
+  if (command.status !== 'failed' && command.status !== 'cancelled') return undefined;
+  return interruption
+    ? 'The current task could not be stopped. Your new message is saved.'
+    : 'The Agent couldn’t complete this action. Please try again.';
 }
 
 function retainedAction(session: AgentV2Session | undefined) {
@@ -41,7 +33,7 @@ function retainedAction(session: AgentV2Session | undefined) {
       responseId: interruption.responseId,
       turnSequence: interruption.body.turn_sequence,
       interruption: true,
-      cancel: false,
+      cancel: true,
     };
   return control?.commandId
     ? {
@@ -87,6 +79,17 @@ export function useControlStatus(
     if (stop && action?.cancel) {
       noticeMatchesView =
         binding?.responseId === action.responseId && binding.turnSequence === action.turnSequence;
+      if (
+        action.interruption &&
+        noticeMatchesView &&
+        !(
+          result?.session === session &&
+          result?.id === commandId &&
+          result?.key === actionKey &&
+          result?.failed
+        )
+      )
+        stopRequest = 'stopping';
     }
     const control = session?.journal.readControl();
     if (
@@ -100,7 +103,8 @@ export function useControlStatus(
         stopRequest = 'checking-request';
         pendingStopKey = control.key;
       } else {
-        stopOwnsNotice = action?.cancel === true && action.key === control.key;
+        stopOwnsNotice =
+          action?.cancel === true && !action.interruption && action.key === control.key;
         receipt = {
           journal: session.journal,
           commandId: control.commandId,
@@ -134,10 +138,10 @@ export function useControlStatus(
     if (session === undefined || commandId === undefined) return;
     let retry = 1000;
     let failures = 0;
+    let terminalStop = false;
     let previous: string | undefined;
     let fastUntil: number | undefined;
     let earlyRead: { ordinaryAt: number; expiresAt: number } | undefined;
-    let started = false;
     const observer = observeRead(
       async (signal) => {
         let key: string | undefined;
@@ -147,10 +151,15 @@ export function useControlStatus(
           key = intent.key;
           const target = intent.cancel ? { ...intent, journal: session.journal } : undefined;
           const active = target !== undefined && stop?.isCurrent(target);
-          if (!started) {
-            started = true;
-            if (target) fastUntil = stop?.reserveFast(target, Date.now());
+          // A terminal Stop may still be visible until the turn ends. On focus
+          // check the account without polling the command or the queue again.
+          if (terminalStop) {
+            if (!active) return;
+            await session.authorize(signal);
+            return { cooldown: 0 };
           }
+          if (target && stop?.admitted(target) && !intent.interruption)
+            fastUntil = Date.now() + 3000;
           const fastAttempt = earlyRead;
           if (fastAttempt !== undefined) {
             // A stale fast timer still owes the ordinary wait if its target changed.
@@ -202,7 +211,11 @@ export function useControlStatus(
             command.turn_sequence === target.turnSequence
           )
             stop?.completed(target);
-          if (commandIsTerminal(command)) return;
+          if (commandIsTerminal(command)) {
+            if (!active) return;
+            terminalStop = true;
+            return { cooldown: 0 };
+          }
           failures = 0;
           // An extra probe leaves the ordinary deadline and progress baseline intact.
           const remaining = fastAttempt ? fastAttempt.ordinaryAt - Date.now() : 0;
@@ -232,14 +245,17 @@ export function useControlStatus(
         } catch (error) {
           fastUntil = undefined;
           if (signal.aborted || onIdentityChange(error)) return;
+          const transient = transientReadFailure(error);
           setResult({
             session,
             id: commandId,
             key,
             unavailable: true,
-            text: 'Your response action status is unavailable. Its original receipt is retained.',
+            text: transient
+              ? undefined
+              : 'We couldn’t check this action. Reload the conversation to try again.',
           });
-          if (!transientReadFailure(error)) return;
+          if (!transient) return;
           previous = undefined;
           retry = Math.min(retry * 2, 10000);
           const next = rateLimitDelay(error, retry, ++failures);

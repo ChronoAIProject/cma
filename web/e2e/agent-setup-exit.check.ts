@@ -406,7 +406,9 @@ for (const scenario of [
         'not been confirmed',
       );
       await expect(
-        page.getByRole('alert').filter({ hasText: 'Delete response unavailable' }),
+        page.getByRole('alert').filter({
+          hasText: 'The request could not be confirmed. Check its current status.',
+        }),
       ).toBeVisible();
       expect(deletes).toHaveLength(1);
       await page.reload();
@@ -432,9 +434,9 @@ for (const scenario of [
     await page.reload();
     await page
       .getByRole('list', { name: 'Current notifications' })
-      .getByRole('button', { name: 'View status', exact: true })
+      .getByRole('button', { name: 'Deletion status', exact: true })
       .click();
-    const reopen = page.getByRole('button', { name: /View Sandbox deletion status/ });
+    const reopen = page.getByRole('button', { name: /View deletion status for Sandbox/ });
     await expect(reopen).toBeEnabled();
     if (detailFirst) await page.clock.pauseAt(new Date(Date.now() + 500));
     await reopen.press('Enter');

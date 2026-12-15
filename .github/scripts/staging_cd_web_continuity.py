@@ -247,11 +247,11 @@ def retention_scope(preimage, started_at, finalized, *, bootstrap=None, bootstra
             for row in inputs:
                 row["completed_rollouts"] = (0 if row["image"] == incumbent["base_image"]
                                              else row["completed_rollouts"] + 1)
-            if protected:
-                inputs = [row for row in inputs if row["completed_rollouts"] <= retain_rollouts
-                          or row["image"] in protected]
         if not protected:
             return {"incumbent": dict(incumbent), "preimage_sha256": sha256(preimage), "inputs": inputs}
+        # A rollback freezes ages but does not extend an already expired staging window.
+        inputs = [row for row in inputs if row["completed_rollouts"] <= retain_rollouts
+                  or row["image"] in protected]
         observation = preimage
     else:
         inputs = bootstrap_inputs(bootstrap, bootstrap_evidence, incumbent, finalized)

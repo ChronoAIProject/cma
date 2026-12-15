@@ -66,7 +66,7 @@ it('reveals a dismissed notice only after a new confirmed deletion and never on 
   fireEvent.click(screen.getByText('Close', { selector: 'button' }));
   const notice = screen.getByRole('list', { name: 'Current notifications' });
   expect(notice.closest('main')).toBeNull();
-  expect(notice).toHaveTextContent('2 deletion requests · 1 unconfirmed');
+  expect(notice).toHaveTextContent('We couldn’t confirm 1 deletion request');
   const original = restoreDeletions('owner').find(
     (request) => request.action.kind === 'delete_sandbox' && request.action.sandboxId === 'second',
   );
@@ -75,7 +75,9 @@ it('reveals a dismissed notice only after a new confirmed deletion and never on 
   fireEvent.click(screen.getByRole('button', { name: 'Deletion progress' }));
   const list = screen.getByRole('dialog', { name: 'Deletion progress' });
   await act(async () =>
-    fireEvent.click(within(list).getByRole('button', { name: 'View Sandbox deletion status (2)' })),
+    fireEvent.click(
+      within(list).getByRole('button', { name: 'View deletion status for Sandbox 2' }),
+    ),
   );
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Check request' })));
   expect(deleteSandbox).toHaveBeenCalledTimes(2);

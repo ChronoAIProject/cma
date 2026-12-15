@@ -16,7 +16,7 @@ export function useSandboxActionObservation(
   const [finished, setFinished] = useState(false);
   const resume = request.action.kind === 'revive_sandbox';
   const sandboxId = request.action.sandboxId;
-  const { scope } = request;
+  const { scope, acceptedRevision } = request;
   const read = useCallback(
     async (signal: AbortSignal) => {
       const value = await client.readSandbox(sandboxId, { signal });
@@ -63,7 +63,9 @@ export function useSandboxActionObservation(
           id: scope.resource,
           scope,
           tone: 'warning',
-          message: 'Sandbox progress could not be refreshed. Completion is unconfirmed.',
+          message: resume
+            ? 'We couldn’t confirm whether the Sandbox resumed. Check Sandbox status again.'
+            : 'We couldn’t confirm whether the Sandbox paused. Check Sandbox status again.',
           action,
         });
       }
@@ -71,10 +73,10 @@ export function useSandboxActionObservation(
     }
     if (observation.kind !== 'ready') return;
     const sandbox = observation.result.value;
-    if (
-      sandbox.status === (resume ? 'active' : 'paused') &&
-      sandbox.lifecycle?.operation === undefined
-    ) {
+    if (acceptedRevision !== undefined && sandbox.revision < acceptedRevision) return;
+    const { lifecycle } = sandbox;
+    const settled = lifecycle?.operation === undefined && !lifecycle?.result?.continuing;
+    if (sandbox.status === (resume ? 'active' : 'paused') && settled) {
       publishToast({
         id: scope.resource,
         scope,
@@ -91,8 +93,28 @@ export function useSandboxActionObservation(
         scope,
         tone: 'error',
         message: sandboxHasParkedRuntimeUpdate(sandbox)
-          ? 'A runtime update needs attention. Open Sandbox details to retry it.'
-          : 'Sandbox request needs attention.',
+          ? 'The Sandbox update needs attention. Open Sandbox details to try the update again.'
+          : resume
+            ? 'The Sandbox couldn’t finish resuming. Open Sandbox details to check what happened.'
+            : 'The Sandbox couldn’t finish pausing. Open Sandbox details to check what happened.',
+        action,
+      });
+      settle(false);
+    } else if (
+      settled &&
+      lifecycle !== undefined &&
+      acceptedRevision !== undefined &&
+      sandbox.revision > acceptedRevision &&
+      sandbox.status === (resume ? 'paused' : 'active')
+    ) {
+      // A rollback can leave no result or operation on the restored Sandbox.
+      publishToast({
+        id: scope.resource,
+        scope,
+        tone: 'error',
+        message: resume
+          ? 'Sandbox is still paused. Try resuming again.'
+          : 'Sandbox is still running. Try pausing again.',
         action,
       });
       settle(false);
@@ -105,6 +127,7 @@ export function useSandboxActionObservation(
       });
     }
   }, [
+    acceptedRevision,
     enabled,
     finished,
     observation,

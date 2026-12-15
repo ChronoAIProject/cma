@@ -117,7 +117,7 @@ it('shows an unmet task after reopen and verifies only its exact turn and output
 
 it.each([
   { outcome: 'failed', activity: 'failed', label: 'Failed' },
-  { outcome: 'interrupted', activity: 'interrupted', label: 'Response interrupted' },
+  { outcome: 'interrupted', activity: 'interrupted', label: 'Ready' },
   { outcome: 'completed', activity: 'completed', label: 'Turn ended' },
 ] as const)(
   'keeps an earlier accepted verdict on its turn after a later $outcome turn and reopen',

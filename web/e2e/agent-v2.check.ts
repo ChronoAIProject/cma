@@ -2,6 +2,12 @@ import './agent-model-limits.cases';
 import './agent-v2-tool-timing.cases';
 import { test, expect, type Page } from '@playwright/test';
 import { binding, LocalAgentV2 } from './agent-v2.fixture';
+import {
+  activityAnchors,
+  checkActivityLayout,
+  expectStableActivity,
+  observeActivityShifts,
+} from './turn-activity-layout';
 import { traceOpeningReads, openingReads } from './agent-v2-reads.fixture';
 
 const message = (page: Page) => page.getByRole('textbox', { name: 'Message', exact: true });
@@ -90,83 +96,32 @@ for (const theme of ['light', 'dark']) {
       await expect(message(page)).toHaveValue('');
       await expect(recover(page)).toHaveCount(0);
       await expect(page.locator('body')).toHaveAttribute('data-recovery-panel-seen', 'false');
+      const beforeGrowth = await activityAnchors(page);
       const text = 'Live progress remains readable.\n\n'.repeat(70);
       fixture.live('text_delta', text);
       await expect(page.locator('.message--assistant')).toContainText(
         'Live progress remains readable.',
       );
+      await expectStableActivity(page, beforeGrowth);
       await page.evaluate(
         (dark) => document.body.toggleAttribute('data-ds-dark-theme', dark),
         theme === 'dark',
       );
-      const activityPanel = page.locator('.thinking');
-      const scrollToActivity = async () => {
-        // The reply growth animation can put the panel in view at its old position.
-        await activityPanel.evaluate(async (element) => {
-          const container = element.closest('.active-thinking')!;
-          await Promise.allSettled(
-            container.getAnimations().map((animation) => animation.finished),
-          );
-        });
-        await activityPanel.scrollIntoViewIfNeeded();
-      };
-      const fits = () =>
-        page.evaluate(() => {
-          const dock = document.querySelector('.thinking')!.getBoundingClientRect();
-          const history = document
-            .querySelector('.agent-surface__conversation')!
-            .getBoundingClientRect();
-          const composer = document.querySelector('.agent-composer')!.getBoundingClientRect();
-          return (
-            document
-              .querySelector('.message-stream')!
-              .contains(document.querySelector('.thinking')) &&
-            dock.top >= history.top - 1 &&
-            dock.bottom <= history.bottom + 1 &&
-            history.bottom <= composer.top + 1 &&
-            dock.left >= 0 &&
-            dock.right <= innerWidth &&
-            document.documentElement.scrollWidth <= innerWidth + 1
-          );
-        });
-      for (const width of [1440, 390, 320]) {
-        await page.setViewportSize({ width, height: 900 });
-        await scrollToActivity();
-        await expect.poll(fits).toBe(true);
-        await page.locator('.agent-surface__conversation').evaluate((element) => {
-          element.scrollTop = 0;
-          element.dispatchEvent(new Event('scroll'));
-        });
-        await expect
-          .poll(() =>
-            page.locator('.thinking').evaluate((element) => {
-              const history = element.closest('.agent-surface__conversation');
-              return (
-                !!history &&
-                element.getBoundingClientRect().top >= history.getBoundingClientRect().bottom
-              );
-            }),
-          )
-          .toBe(true);
-        await scrollToActivity();
-        await expect.poll(fits).toBe(true);
-        await page.screenshot({
-          path: info.outputPath(`agent-v2-${theme}-${width}.png`),
-          animations: 'disabled',
-        });
-      }
-      await page.emulateMedia({ reducedMotion: 'reduce' });
-      await expect.poll(fits).toBe(true);
-      await page.setViewportSize({ width: 1440, height: 900 });
+      await checkActivityLayout(page, info, `agent-v2-${theme}`);
+      const toolAnchors = await activityAnchors(page);
+      const checkShifts = await observeActivityShifts(page);
       fixture.append({ type: 'tool_updated', call_id: 'fast', status: 'completed', title: null });
       await expect(page.locator('.thinking__activity')).toHaveCount(1);
+      await expectStableActivity(page, toolAnchors);
       await page.locator('.tool-calls__toggle[aria-expanded="false"]').click();
       await expect(page.locator('.tool-call__literal')).toHaveText(['Read package', 'Run tests']);
       await expect(command.getByRole('img', { name: 'In progress', exact: true })).toBeVisible();
       fixture.append({ type: 'tool_updated', call_id: 'slow', status: 'failed', title: null });
       await expect(page.locator('.thinking__activity')).toHaveCount(0);
+      await expectStableActivity(page, toolAnchors);
       await expect(page.locator('.tool-call__literal')).toHaveText(['Read package', 'Run tests']);
       await expect(command.getByRole('img', { name: 'Failed', exact: true })).toBeVisible();
+      await checkShifts();
       fixture.append({ type: 'message', role: 'assistant', content: text });
       await page.reload();
       await expect(toggle).toBeVisible();
@@ -229,24 +184,30 @@ test('LOCAL: targeted control recovery retains its target and delivery leaves th
   const fixture = new LocalAgentV2();
   fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
   fixture.loseControl = true;
+  const retryStop = page.getByRole('button', { name: 'Try stopping again' });
   try {
     await open(page, fixture, baseURL!);
     await page.getByRole('button', { name: 'Stop response', exact: true }).click();
-    await expect(recover(page)).toBeEnabled();
+    await expect(retryStop).toBeEnabled();
     expect(fixture.writes).toHaveLength(1);
+    const original = fixture.writes[0]!;
+    const lookup = { ...original, path: `${original.path}/lookup` };
+    expect(fixture.controlReceiptReads).toEqual([]);
     await page.reload();
-    await expect(recover(page)).toBeEnabled();
+    await expect(retryStop).toBeEnabled();
+    expect(fixture.controlReceiptReads).toEqual([lookup]);
+    expect(fixture.writes).toEqual([original]);
     fixture.controlConflict = true;
-    await recover(page).click();
-    await expect(
-      page.getByRole('alert').filter({ hasText: 'Fresh observation changed' }),
-    ).toBeVisible();
-    await expect(recover(page)).toBeEnabled();
+    await retryStop.click();
+    await expect(page.getByText('Fresh observation changed')).toHaveCount(0);
+    await expect(page.getByText('The reply is still running.')).toBeVisible();
+    await expect(retryStop).toBeEnabled();
     expect(fixture.writes).toHaveLength(2);
     expect(fixture.writes[1]).toEqual(fixture.writes[0]);
+    expect(fixture.controlReceiptReads).toEqual([lookup, lookup]);
     fixture.controlConflict = false;
-    await recover(page).click();
-    await expect(recover(page)).toHaveCount(0);
+    await retryStop.click();
+    await expect(retryStop).toHaveCount(0);
     await expect.poll(() => fixture.reads).toContain('/api/v2/commands/cmd_control');
     await expect(
       page.getByRole('status').filter({ hasText: 'Your response action was delivered.' }),
@@ -267,12 +228,7 @@ test('LOCAL: targeted control recovery retains its target and delivery leaves th
       page.getByRole('region', { name: 'What the agent is working through' }),
     ).toHaveCount(0);
     expect(fixture.writes).toHaveLength(3);
-    expect(fixture.controlReceiptReads).toEqual(
-      [fixture.writes[0], fixture.writes[0]].map((write) => ({
-        ...write,
-        path: `${write!.path}/lookup`,
-      })),
-    );
+    expect(fixture.controlReceiptReads).toEqual([lookup, lookup, lookup]);
     clean(fixture);
   } finally {
     await fixture.close(page);

@@ -43,13 +43,6 @@
     "reason": "The preview frame restores focus to its opening control."
   },
   {
-    "path": "agent/Details.tsx",
-    "metric": "focus",
-    "anchor": "focusTarget ( previous )",
-    "owner": "caller",
-    "reason": "Closing Agent details restores its previous element."
-  },
-  {
     "path": "agent/EffortSlider.tsx",
     "metric": "focus",
     "anchor": "focusTarget ( event . currentTarget , { preventScroll : true } )",
@@ -190,14 +183,6 @@
     "anchor": "focusElement ( document . getElementById ( resultId ) )",
     "owner": "caller",
     "reason": "The picker moves from search to the selected result."
-  },
-  {
-    "path": "resources/SharedAgentDetails.tsx",
-    "metric": "focus",
-    "anchor": "focusElement ( previous )",
-    "owner": "caller",
-    "reason": "Closing shared Agent details restores its previous control.",
-    "lint": true
   },
   {
     "path": "routing/RouteBoundary.tsx",
@@ -375,13 +360,6 @@
     "anchor": "focusTarget ( retryButton , { preventScroll : true } )",
     "owner": "caller",
     "reason": "The dashboard chooses the Retry control after an unsuccessful refresh."
-  },
-  {
-    "path": "usage/metrics/MetricsDashboard.tsx",
-    "metric": "focus",
-    "anchor": "focusTarget ( refreshButton , { preventScroll : true } )",
-    "owner": "caller",
-    "reason": "The dashboard uses Refresh when the Retry control is absent."
   },
   {
     "path": "usage/metrics/ReportSelector.tsx",

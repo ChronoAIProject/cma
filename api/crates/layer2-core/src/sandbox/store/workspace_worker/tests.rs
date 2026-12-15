@@ -99,6 +99,12 @@ fn provisioning_profile_workspace_requires_its_declared_slot_and_bound_runtime()
     .unwrap();
     parent.hydrate_operation_lease(Some(provision));
     assert!(workspace.profile_bootstrap_is_ready(&parent));
+    let mut settled = workspace.clone();
+    settled.status = WorkspaceStatus::Ready;
+    settled.ready_at = Some(NOW.into());
+    assert!(settled.profile_bootstrap_runtime_matches(&parent));
+    assert!(!settled.profile_bootstrap_is_ready(&parent));
+    assert!(WorkspaceEffectTarget::from_parent(&settled, &parent).is_err());
     let mut ordinary = parent.clone();
     ordinary.origin = SandboxOrigin::Manual;
     assert!(workspace.profile_bootstrap_is_ready(&ordinary));
@@ -106,9 +112,11 @@ fn provisioning_profile_workspace_requires_its_declared_slot_and_bound_runtime()
     assert!(!workspace.profile_bootstrap_is_ready(&ordinary));
     parent.credential.delivered = false;
     assert!(!workspace.profile_bootstrap_is_ready(&parent));
+    assert!(!settled.profile_bootstrap_runtime_matches(&parent));
     parent.credential.delivered = true;
     parent.lifecycle.runtime_generation_high_water = 2;
     assert!(!workspace.profile_bootstrap_is_ready(&parent));
+    assert!(!settled.profile_bootstrap_runtime_matches(&parent));
     parent.lifecycle.runtime_generation_high_water = 1;
     workspace.origin = WorkspaceOrigin::SandboxProfile { index: 1 };
     assert!(!workspace.profile_bootstrap_is_ready(&parent));
@@ -121,8 +129,22 @@ async fn paused_workspace_removal_records_one_incarnation() {
     let store = InMemorySandboxStore::default();
     let mut parent = sandbox();
     bind_home(&mut parent);
-    parent.status = SandboxStatus::Paused;
-    parent.runtime = None;
+    let binding = parent.runtime.as_mut().unwrap();
+    binding.provision_generation = Some(1);
+    binding.boot_id = Some("b".repeat(32));
+    let pause = ActiveOpLease::successor(
+        None,
+        "fixture-pause".into(),
+        MajorOpKind::PauseSandbox,
+        "fixture-worker".into(),
+        i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap() * 1_000).unwrap(),
+    )
+    .unwrap();
+    parent.begin_pause(NOW.into(), None, pause.clone()).unwrap();
+    parent
+        .complete_lifecycle_runtime_suspension(&pause.owner_member, pause.op_fence, NOW.into())
+        .unwrap();
+    assert_eq!(parent.workspace_offline_pause_fence(), Some(pause.op_fence));
     parent.revision = 1;
     let original = workspace(
         &parent,

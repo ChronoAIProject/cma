@@ -4,7 +4,7 @@ import { App } from '../App';
 import { Console } from '../Console';
 import { CmaClientProvider } from '../api/context';
 import { AuthContextProvider } from '../auth/context';
-import { createMockAuthProvider } from '../auth/mock';
+import { createMockAuthProvider } from '../test/mock';
 import type { AppRoute } from '../routing/routes';
 import { agentClient } from '../test/agent';
 import { observeAnimations } from '../test/animations';

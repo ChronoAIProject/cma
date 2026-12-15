@@ -7,7 +7,7 @@ import {
   spendBudget,
 } from './spendBudget';
 import { validateSpendBudget } from './spendValidation';
-import { testBudget as budget } from './spendTestFixtures';
+import { testBudget as budget } from '../test/spendTestFixtures';
 
 describe('spend policy validation', () => {
   it('accepts complete policies, explicit zero reserve and disabled empty configuration', () => {

@@ -49,10 +49,7 @@ export async function loadV2Agent(
     }
   };
   let pageHandoff: (() => boolean) | undefined;
-  const readPage = async (
-    pageCursor?: string,
-    preparedPage?: Promise<V2AgentEventPage | undefined>,
-  ) => {
+  const readPage = async (pageCursor?: string) => {
     try {
       // Only the immediately preceding post-page proof can admit the next
       // page. Publication callbacks and expired handoffs require a fresh read.
@@ -60,7 +57,6 @@ export async function loadV2Agent(
       pageHandoff = undefined;
       signal.throwIfAborted();
       v2.journal.read();
-      if (preparedPage !== undefined) return await preparedPage;
       return await v2.events.snapshot(agentId, {
         limit: OPENING_EVENT_PAGE_LIMIT,
         pageCursor,
@@ -105,6 +101,7 @@ export async function loadV2Agent(
     () => v2.authorize(signal),
     () => v2.journal.read(),
     signal,
+    preparedHistoryComplete,
   );
   const hierarchyPublished =
     onInputReady === undefined
@@ -147,10 +144,16 @@ export async function loadV2Agent(
     ...metadata,
     preview,
   }));
-  const firstPageRead = readPage(undefined, prepared?.replay?.firstPage).then((page) => {
-    completedFirstPage = page;
-    return page;
-  });
+  const firstPageRead = (prepared?.replay?.firstPage ?? readPage()).then(
+    (page) => {
+      completedFirstPage = page;
+      return page;
+    },
+    (error: unknown) => {
+      if (signal.aborted || !allowIncomplete || !transientReadFailure(error)) throw error;
+      return undefined;
+    },
+  );
   const liveHead = (async () => {
     if (onInputReady === undefined) return undefined;
     try {
@@ -161,15 +164,24 @@ export async function loadV2Agent(
       if (head === undefined) return undefined;
       const conversation = conversationFromHead(head);
       observedHead = conversation;
-      // A head publication would queue behind this metadata publication anyway.
-      // If the complete fixed prefix has arrived meanwhile, the final fresh
-      // check can publish it directly. A pending/partial/older prefix still
-      // needs its independent head so live controls never wait for history.
+      // A matching one-page prefix can go straight to final publication only
+      // once its transcript and usage are ready as well.
       await hierarchyPublished;
+      const transcript = reads.completedTranscript();
+      const waitingAtHead =
+        completedFirstPage?.through_cursor === head.through_cursor &&
+        (transcript === undefined ||
+          (!usageComplete && transcript.throughSeq <= conversation.cursor)) &&
+        (!completedFirstPage.externalApprovalProjection ||
+          sameApprovalProjection(
+            conversation.externalApprovalProjection,
+            completedFirstPage.externalApprovalProjection,
+          ));
       if (
         completedFirstPage === undefined ||
         completedFirstPage.next_page_cursor !== null ||
-        conversation.cursor > Number(completedFirstPage.through_cursor.split('.').at(-1))
+        conversation.cursor > Number(completedFirstPage.through_cursor.split('.').at(-1)) ||
+        waitingAtHead
       )
         await publish((metadata) => {
           onInputReady({ ...metadata, v2, v2Items: [], conversation, historyLoading: true });

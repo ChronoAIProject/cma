@@ -25,8 +25,20 @@
       "Popover stays usable near the viewport edge at 1600px in dark",
       "Picker dismissal and styles at 1600px in dark",
       "catalogue at 1600px in dark",
+      "catalogue menus stay open after keyboard navigation scrolls the trigger into view",
+      "foundation keeps geometry and safe copy at 390px in light",
+      "foundation keeps geometry and safe copy at 390px in dark",
+      "foundation keeps geometry and safe copy at 1440px in light",
+      "foundation keeps geometry and safe copy at 1440px in dark"
+    ]
+  },
+  {
+    "config": "e2e/component-catalogue.config.ts",
+    "spec": "e2e/component-catalogue-feedback.check.ts",
+    "projects": [""],
+    "titles": [
       "AsyncStatus announces the sample only after the demo action",
-      "catalogue menus stay open after keyboard navigation scrolls the trigger into view"
+      "the catalogue publishes and dismisses a sample notification"
     ]
   },
   {

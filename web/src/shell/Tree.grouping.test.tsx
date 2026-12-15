@@ -3,9 +3,8 @@ import userEvent from '@testing-library/user-event';
 import type { NavigationSandbox } from './navigation';
 import type { SandboxStatus } from '../api/types';
 import { expect, it, vi } from 'vitest';
-import { sandboxFixture, workspaceFixture } from '../test/hierarchy';
+import { expandTreeFixtures, sandboxFixture, workspaceFixture } from '../test/hierarchy';
 import { Tree, type TreeProps } from './Tree';
-import { expandTreeFixtures } from './Tree.test-support';
 
 const props: TreeProps = {
   viewerId: 'grouping-viewer',
@@ -78,7 +77,11 @@ it('places each visible Sandbox once, excludes deletion progress and preserves e
     'retired',
   ] as const;
   const items: NavigationSandbox[] = statuses.map((status) => ({
-    sandbox: { ...sandboxFixture(status), id: status, name: `${status} fixture` },
+    sandbox: {
+      ...sandboxFixture(status),
+      id: status === 'retiring' ? 'sbx_cleanup_1' : status,
+      name: `${status} fixture`,
+    },
     workspaces: [],
   }));
   items.push({

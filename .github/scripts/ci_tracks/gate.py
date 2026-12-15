@@ -13,7 +13,7 @@ EXPECTED = {
     "repo": {"repo", "version-label"},
     "am": {"rust-test-build", "am", "am-images", "runtime-images", "omarchy"},
     "eg": {"rust-test-build", "eg", "eg-images", "runtime-images", "omarchy"},
-    "web": {"web-images"},
+    "web": {"web", "web-images"},
 }
 RUNTIME = {"runtime-images", "omarchy"}
 PRODUCT_IMAGES = RUNTIME | {"am-images", "eg-images", "web-images"}

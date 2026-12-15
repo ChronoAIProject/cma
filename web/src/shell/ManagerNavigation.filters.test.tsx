@@ -13,7 +13,7 @@ const items = ['provisioning', 'pausing', 'retiring', 'retired'].map((status) =>
     ...item,
     sandbox: {
       ...item.sandbox,
-      id: status,
+      id: status === 'retiring' ? 'sbx_cleanup_1' : status,
       name: `${status} fixture`,
       status: status as typeof item.sandbox.status,
     },

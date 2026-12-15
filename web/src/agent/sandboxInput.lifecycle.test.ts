@@ -126,8 +126,8 @@ it.each([
   ['pause_sandbox', 'fencing_rollback', 'Pausing'],
   ['revive_sandbox', 'executing', 'Resuming'],
   ['revive_sandbox', 'fencing_rollback', 'Resuming'],
-  ['update_sandbox_image', 'executing', 'Updating runtime'],
-  ['update_sandbox_image', 'fencing_rollback', 'Updating runtime'],
+  ['update_sandbox_image', 'executing', 'Updating environment'],
+  ['update_sandbox_image', 'fencing_rollback', 'Updating environment'],
 ] as const)(
   'holds input for %s/%s even while the status still says Active',
   async (opKind, phase, label) => {

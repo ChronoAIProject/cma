@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { createClient } from '@cma/client';
 import { App } from './App';
 import { AuthContextProvider } from './auth/context';
-import { createMockAuthProvider } from './auth/mock';
+import { createMockAuthProvider } from './test/mock';
 import { createNyxidAuthProvider } from './auth/nyxid';
 import { CmaClientProvider } from './api/context';
 import { createRestWebClient } from './api/rest';
@@ -108,6 +108,8 @@ it.each(
               ],
         });
       }
+      if (method === 'GET' && requestPath === '/api/v1/account/sandbox-standing')
+        return reply({ enabled: false });
       if (method === 'GET' && requestPath === '/api/v1/sandboxes/capacity')
         return Response.json(AVAILABLE_CAPACITY);
       if (method === 'GET' && requestPath === '/api/v1/sandboxes') {

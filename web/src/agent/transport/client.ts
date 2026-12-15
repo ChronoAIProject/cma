@@ -1,4 +1,10 @@
-import { ApiError, type Cma, type V2ResponseReceipt, type AnswerContext } from '@cma/client';
+import {
+  ApiError,
+  type Cma,
+  type V2ResponseReceipt,
+  type V2ResponseControls,
+  type AnswerContext,
+} from '@cma/client';
 import type { ReadOptions } from '../../api/client';
 import {
   agentTransportJournal,
@@ -38,6 +44,7 @@ export class AgentV2Session {
   readonly events: Cma['agentEventsV2'];
   readonly responses: Cma['responsesV2'];
   readonly stopRetry = new StopRetryObservation();
+  private firstReplyControls?: V2ResponseControls;
   private entryHandoff?: () => boolean;
   private readonly admittedInputs = new Map<
     string,
@@ -57,6 +64,11 @@ export class AgentV2Session {
     return this.admittedInputs.values();
   }
 
+  /** Control receipts rerender the view but do not admit another queued input. */
+  get admittedInputCount() {
+    return this.admittedInputs.size;
+  }
+
   constructor(
     private readonly sdk: Cma,
     readonly journal: AgentTransportJournal,
@@ -71,6 +83,20 @@ export class AgentV2Session {
 
   get owner(): string {
     return this.user;
+  }
+
+  /** Only the current view may offer a single-use first-reply revision. */
+  offerFirstReplyControls(observed: V2ResponseControls) {
+    this.firstReplyControls = observed;
+    return () => {
+      if (this.firstReplyControls === observed) this.firstReplyControls = undefined;
+    };
+  }
+
+  takeFirstReplyControls() {
+    const observed = this.firstReplyControls;
+    this.firstReplyControls = undefined;
+    return observed;
   }
 
   /** A fresh replay handle keeps the tab's selection and pending-input journal. */
@@ -102,6 +128,10 @@ export class AgentV2Session {
     this.journal.read();
     const current = await currentUser(signal);
     signal?.throwIfAborted();
+    this.assertOwner(current);
+  }
+
+  assertOwner(current: string | undefined): void {
     this.journal.read();
     if (current !== this.user) {
       this.journal.invalidate();
@@ -132,6 +162,7 @@ export class AgentV2Session {
     readonly accepted?: string;
     readonly acceptedSteering?: string;
     readonly acceptedInterruption?: string;
+    readonly interrupting?: boolean;
     readonly control?: boolean;
     readonly inputRetryAt?: number;
   } {
@@ -147,6 +178,7 @@ export class AgentV2Session {
             : undefined,
         input: input?.state === 'pending' ? input.input : undefined,
         acceptedInterruption: interruption?.receipt != null ? interruption.body.text : undefined,
+        interrupting: interruption?.receipt === null,
         inputRetryAt: inputRetryAt(this.journal),
         control: control?.commandId === null || interruption?.receipt === null,
       };
@@ -164,9 +196,11 @@ export class AgentV2Session {
     onReceiptObserved?: (receipt: V2ResponseReceipt) => void,
     answerContext?: AnswerContext,
     onRetained?: (key: string) => void,
+    beforeSubmit?: () => void,
   ) {
     return this.withRecovery(signal, async (recovery) => {
       await recovery.retry(() => this.checkIdentity(this.inputUser, recovery.signal));
+      beforeSubmit?.();
       return submitAgentInput(this.sdk, this.journal, input, {
         onAccepted: (receipt) => {
           this.recordAcceptedInput(receipt, input);
@@ -186,6 +220,7 @@ export class AgentV2Session {
     onAccepted: (receipt: V2ResponseReceipt) => void,
     signal?: AbortSignal,
     retryAborted = false,
+    canRetryAborted?: () => boolean,
   ) {
     return this.withRecovery(signal, async (recovery) => {
       await recovery.retry(() => this.checkIdentity(this.inputUser, recovery.signal));
@@ -201,6 +236,7 @@ export class AgentV2Session {
           signal: recovery.signal,
           recovery,
           authorize: () => this.checkIdentity(this.inputUser, recovery.signal),
+          canRetryAborted,
         },
         retryAborted,
       );
@@ -322,6 +358,6 @@ export function createAgentTransport(sdk: Cma, options: AgentTransportOptions) {
     open,
     legacySession,
     identityFence: () => guardAgentTransportIdentity(options.storage),
-    ...createTransportPreparation(select, open),
+    ...createTransportPreparation(select, open, gate.check),
   };
 }

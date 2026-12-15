@@ -133,24 +133,37 @@ it('does not treat a delayed non-retirement operation as a deletion deadline', a
 it.each([
   ['safe name', 'Équipe’s Research – Sandbox 2', 'Équipe’s Research – Sandbox 2'],
   ['ID only', sentinel, 'Environment'],
+  ['foreign ObjectId', '1234567890abcdef12345678', 'Environment'],
+  ['foreign hex ID', '1234567890abcdef1234567890abcdef', 'Environment'],
+  ['foreign UUID', '12345678-abcd-4def-89ab-1234567890ab', 'Environment'],
+  ['human name containing its ID', 'Research case-901 workspace', 'Environment', 'case-901'],
   ['raw error only', rawError, 'Environment'],
   ['raw error and ID', `${rawError} ${sentinel}`, 'Environment'],
   ['protocol only', protocolName, 'Environment'],
-])('uses human copy for a %s and retains the recovery target', async (_, name, label) => {
-  const user = userEvent.setup();
-  const onViewStatus = vi.fn();
-  const { container } = render(
-    <DeletionProgressList sandboxes={[{ ...sandboxes[0]!, name }]} onViewStatus={onViewStatus} />,
-  );
-  await user.click(screen.getByText('Cleaning up 1 sandbox'));
-  expect(container.outerHTML).not.toContain(sentinel);
-  expect(container.outerHTML).not.toContain(rawError);
-  expect(container.outerHTML).not.toContain(protocolName);
-  expect(screen.getByText(label)).toHaveAttribute('title', label);
-  expect(screen.getByRole('button', { name: `Copy support reference for ${label}` })).toBeEnabled();
-  await user.click(screen.getByRole('button', { name: `View status for ${label}` }));
-  expect(onViewStatus).toHaveBeenCalledExactlyOnceWith(sentinel);
-});
+])(
+  'uses human copy for a %s and retains the recovery target',
+  async (_, name, label, id = sentinel) => {
+    const user = userEvent.setup();
+    const onViewStatus = vi.fn();
+    const { container } = render(
+      <DeletionProgressList
+        sandboxes={[{ ...sandboxes[0]!, id, name }]}
+        onViewStatus={onViewStatus}
+      />,
+    );
+    await user.click(screen.getByText('Cleaning up 1 sandbox'));
+    expect(container.outerHTML).not.toContain(id);
+    expect(container.outerHTML).not.toContain(rawError);
+    expect(container.outerHTML).not.toContain(protocolName);
+    if (name !== label) expect(container.outerHTML).not.toContain(name);
+    expect(screen.getByText(label)).toHaveAttribute('title', label);
+    expect(
+      screen.getByRole('button', { name: `Copy support reference for ${label}` }),
+    ).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: `View status for ${label}` }));
+    expect(onViewStatus).toHaveBeenCalledExactlyOnceWith(id);
+  },
+);
 
 it.each(['success', 'failure'] as const)(
   'announces repeat %s after the first copy feedback is dismissed',

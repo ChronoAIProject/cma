@@ -1,7 +1,6 @@
 use super::*;
 use layer2_core::profiles::{
     content_digest, AgentProfileContent, AgentProfileSnapshot, PermissionLevel, ThinkingEffort,
-    WorkspaceProfileSnapshot,
 };
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
@@ -12,33 +11,30 @@ use layer2_core::sandbox::{
     AgentOrigin, AgentStatus, Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus,
     WorkspaceWorkState, WorktreeStatus,
 };
-use layer2_core::{
-    AgentId, AgentProfileId, RuntimeCapabilities, RuntimeCapability, WorkspaceId, WorktreeId,
-};
+use layer2_core::{AgentId, AgentProfileId, RuntimeCapabilities, RuntimeCapability, WorktreeId};
 
-async fn admit_early_agent(harness: &Harness, parent: &Sandbox, at: String) {
-    let reference = &parent.profile.content.workspace_profiles[0];
-    let content = WorkspaceProfileContent {
-        name: "project".into(),
-        location: WorkspaceLocation::Directory {
-            name: "project".into(),
-        },
-        setup_commands: vec![],
-        agent_profiles: vec![],
-    };
+use crate::sandbox::worker_tests::execution_tests::k1_cold::ColdFixture;
+
+async fn admit_early_agent(
+    fixture: &ColdFixture,
+    parent: &Sandbox,
+    at: String,
+    prompt: Option<&str>,
+) -> layer2_core::sandbox::Agent {
+    let store = &fixture.mongo.store;
+    let (_, workspace_id, profile) = store
+        .read_cold_create_workspace(&fixture.context)
+        .await
+        .unwrap()
+        .unwrap();
     let workspace = Workspace {
-        id: WorkspaceId::generate(),
+        id: workspace_id,
         sandbox_id: parent.id.clone(),
         owner: parent.owner.clone(),
         origin: WorkspaceOrigin::SandboxProfile { index: 0 },
-        profile: WorkspaceProfileSnapshot {
-            id: reference.id.clone(),
-            revision: reference.revision,
-            digest: content_digest(&content).unwrap(),
-            content,
-        },
-        name: "project".into(),
-        path: "/home/cma/project".into(),
+        name: profile.content.name.clone(),
+        path: "/home/cma/project-0".into(),
+        profile,
         source: WorkspaceSource::Empty,
         resolved_commit: None,
         status: WorkspaceStatus::Preparing,
@@ -50,8 +46,7 @@ async fn admit_early_agent(harness: &Harness, parent: &Sandbox, at: String) {
         removed_at: None,
         revision: 1,
     };
-    harness
-        .store
+    store
         .admit_workspace(WorkspaceAdmission {
             binding: None,
             workspace: workspace.clone(),
@@ -71,11 +66,19 @@ async fn admit_early_agent(harness: &Harness, parent: &Sandbox, at: String) {
     let origin = AgentOrigin::Lifecycle {
         operation_id: "bootstrap-home-race".into(),
     };
-    let result = harness
-        .store
+    let creation_key = format!("lifecycle:{}", content_digest(&origin).unwrap());
+    let first_message = prompt.map(|text| {
+        let mut first =
+            layer2_core::sandbox::FirstMessageRecord::new(&creation_key, text, &at).unwrap();
+        first.purpose = Some(layer2_core::sandbox::FirstMessagePurpose::Task);
+        first
+    });
+    let result = store
         .admit_agent(AgentAdmission {
             binding: None,
-            created_by: None,
+            created_by: prompt.map(|_| layer2_core::resource_access::ResourceActor::Human {
+                subject: parent.owner.clone(),
+            }),
             owner: parent.owner.clone(),
             workspace_id: workspace.id.clone(),
             agent_id: AgentId::generate(),
@@ -88,8 +91,8 @@ async fn admit_early_agent(harness: &Harness, parent: &Sandbox, at: String) {
             },
             capabilities: RuntimeCapabilities::new([RuntimeCapability::Conversation]),
             title: None,
-            first_message: None,
-            creation_key: format!("lifecycle:{}", content_digest(&origin).unwrap()),
+            first_message,
+            creation_key,
             origin,
             event_at: at,
         })
@@ -104,69 +107,60 @@ async fn admit_early_agent(harness: &Harness, parent: &Sandbox, at: String) {
     assert!(creation.agent.ready_at.is_none());
     assert_eq!(creation.worktree.status, WorktreeStatus::Creating);
     assert!(creation.worktree.base_commit.is_empty());
-    let current = harness
-        .store
-        .get_workspace(&workspace.id)
-        .await
-        .unwrap()
-        .unwrap();
+    let current = store.get_workspace(&workspace.id).await.unwrap().unwrap();
     assert_eq!(current.status, WorkspaceStatus::Preparing);
+    creation.agent.clone()
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn native_home_receipt_survives_concurrent_early_agent_admission_without_reallocating() {
-    let harness = Harness::new(vec![], 1, Duration::from_secs(60)).await;
-    let created = harness
-        .service
-        .create_for_lifecycle(
-            &caller(
-                "owner",
-                [Capability::CreateSandbox, Capability::UseOwnSandboxes],
-            ),
-            CreateSandbox {
-                profile: harness.reference.clone(),
-                name: None,
-                confirmed_digest: None,
-                origin: SandboxOrigin::Lifecycle {
-                    operation_id: "bootstrap-home-race".into(),
-                },
-            },
-        )
-        .await
-        .unwrap();
-    let pools = pools(&harness, &[]);
+    let fixture =
+        ColdFixture::open_for_route_and_origin(Vec::new(), None, None, Some("bootstrap-home-race"))
+            .await;
+    fixture.accept_managed_key().await;
+    let pools = pools_with_store(Arc::new(fixture.mongo.store.clone()), &[]);
     pools.delay_claim_reply.store(true, Ordering::SeqCst);
-    let now = start_time(&created);
-    let running = worker(&harness, pools.clone());
-    let id = created.id.clone();
-    let job = tokio::spawn(async move { running.run_one(&id, now).await });
-    tokio::time::timeout(Duration::from_secs(2), pools.entered.notified())
-        .await
-        .unwrap();
-    let original_claim = pools.claim.lock().unwrap().clone().unwrap();
-    let before = harness.stored(&created.id).await;
-    assert!(before
-        .lifecycle
-        .home
-        .as_ref()
-        .unwrap()
-        .native_pool
-        .as_ref()
-        .unwrap()
-        .claim
-        .is_none());
-    let admission_at = rfc3339_at(now + Duration::from_secs(1));
-    admit_early_agent(&harness, &before, admission_at.clone()).await;
-    let admitted = harness.stored(&created.id).await;
-    assert!(admitted.revision > before.revision);
-    assert_eq!(admitted.last_activity_at, admission_at);
-    pools.resume.notify_one();
-    assert!(job.await.unwrap().unwrap());
-    let provisioned = harness.stored(&created.id).await;
+    let worker = super::assignment::mongo_native_worker(
+        &fixture,
+        pools.clone(),
+        &fixture.context.lease.owner_member,
+        false,
+    );
+    let original_claim;
+    let admission_at;
+    {
+        let mut create = Box::pin(fixture.execute(&worker));
+        tokio::select! {
+            result = &mut create => panic!("Create finished before the held Claim: {:?}", result.err()),
+            result = tokio::time::timeout(Duration::from_secs(10), pools.entered.notified()) => {
+                result.expect("fixture must have created and held the Claim");
+            }
+        }
+        original_claim = pools.claim.lock().unwrap().clone().unwrap();
+        let before = fixture.read().await;
+        let reservation = before
+            .lifecycle
+            .home
+            .as_ref()
+            .unwrap()
+            .native_pool
+            .as_ref()
+            .unwrap();
+        assert!(reservation.claim.is_none());
+        admission_at = rfc3339_at(SystemTime::now() + Duration::from_secs(1));
+        admit_early_agent(&fixture, &before, admission_at.clone(), None).await;
+        let admitted = fixture.read().await;
+        assert!(admitted.revision > before.revision);
+        assert_eq!(admitted.last_activity_at, admission_at);
+        pools.resume.notify_one();
+        create.await.unwrap();
+    }
+    let provisioned = fixture.read().await;
     assert_eq!(provisioned.status, SandboxStatus::Provisioning);
-    let lease = provisioned.operation_lease().unwrap();
-    assert_eq!(lease.op_kind, MajorOpKind::ProvisionSandbox);
-    assert_eq!(lease.phase, OpExecPhase::Executing);
+    assert_eq!(provisioned.operation_lease(), Some(&fixture.context.lease));
+    assert_eq!(fixture.context.lease.op_kind, MajorOpKind::ProvisionSandbox);
+    assert_eq!(fixture.context.lease.phase, OpExecPhase::Executing);
     let binding = provisioned.runtime.as_ref().unwrap();
     assert_eq!(binding.provision_generation, Some(1));
     assert!(binding.boot_id.is_some());
@@ -176,13 +170,186 @@ async fn native_home_receipt_survives_concurrent_early_agent_admission_without_r
     assert_eq!(provisioned.last_activity_at, admission_at);
     let home = provisioned.lifecycle.home.unwrap();
     let claim = home.native_pool.unwrap().claim.unwrap();
+    assert_eq!(pools.claim_creations.load(Ordering::SeqCst), 1);
     assert_eq!(claim.uid, original_claim.uid);
     assert_eq!(claim.request, original_claim.request);
     assert_eq!(home.receipt.unwrap().storage_generation, "pvc-uid");
-    let calls = pools.calls.lock().unwrap();
-    assert_eq!(calls.iter().filter(|call| **call == "claim").count(), 1);
-    assert_eq!(calls.iter().filter(|call| **call == "select").count(), 1);
-    assert_eq!(calls.iter().filter(|call| **call == "adopt").count(), 1);
+    {
+        let calls = pools.calls.lock().unwrap();
+        assert_eq!(calls.iter().filter(|call| **call == "claim").count(), 1);
+        assert_eq!(calls.iter().filter(|call| **call == "select").count(), 1);
+        assert_eq!(calls.iter().filter(|call| **call == "adopt").count(), 1);
+        assert!(!calls.contains(&"reclaim") && !calls.contains(&"cleanup"));
+    }
+    fixture.mongo.drop_database().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn cold_create_rollback_settles_early_agent_and_first_command_atomically() {
+    use crate::sandbox::worker::fenced_timeout::{
+        Confirmed, FencedTimeoutGuard, Outcome, PhaseBError,
+    };
+    use layer2_core::sandbox::agent_io::{
+        AdmissionReceipt, AgentCommandStore, AgentResponseStatus,
+    };
+    use layer2_core::sandbox::store::{AgentLogStore, AgentStore, WorktreeStore};
+    use layer2_core::sandbox::AgentLogKind;
+    use mongodb::bson::{doc, Document};
+
+    let fixture =
+        ColdFixture::open_for_route_and_origin(Vec::new(), None, None, Some("bootstrap-home-race"))
+            .await;
+    let store = &fixture.mongo.store;
+    let at = layer2_core::now_rfc3339();
+    let agent = admit_early_agent(
+        &fixture,
+        &fixture.read().await,
+        at.clone(),
+        Some("Synthetic task"),
+    )
+    .await;
+    let database = fixture
+        .mongo
+        .client
+        .database(&fixture.mongo.rows.namespace().db);
+    let agents = database.collection::<Document>("agents");
+    let filter = doc! {"_id": agent.id.as_str()};
+    let row = agents.find_one(filter.clone()).await.unwrap().unwrap();
+    let first: AdmissionReceipt = mongodb::bson::deserialize_from_document(
+        row.get_document("startup_command").unwrap().clone(),
+    )
+    .unwrap();
+    let command_id = &first.envelope.command_id;
+    let before = store.get_command(command_id).await.unwrap().unwrap();
+    assert_eq!(before.status, AgentResponseStatus::Queued);
+    let worker = &fixture.harness.worker;
+    let phases = store.sandbox_phases("provisioning");
+    let clock = || mongodb::bson::DateTime::now().timestamp_millis();
+    let guard = FencedTimeoutGuard::new(&phases, &clock);
+    let result = guard
+        .run(
+            &fixture.context,
+            async { Err(PhaseBError::Fatal) },
+            async |fenced| {
+                let proof = worker
+                    .fence_create_allocation(store, fenced)
+                    .await?
+                    .unwrap();
+                let result = worker.capture_create_rollback(store, fenced, proof).await?;
+                Ok(result.map(|(proof, receipt)| (proof, (fenced.clone(), receipt))))
+            },
+            async |()| panic!("failed Create cannot publish success"),
+            async |(proof, (fenced, receipt)), cause| {
+                let commit = || {
+                    store.commit_create_rollback(
+                        &fenced,
+                        proof.clone(),
+                        cause,
+                        receipt.clone(),
+                        &at,
+                    )
+                };
+                agents
+                    .update_one(
+                        filter.clone(),
+                        doc! {"$set": {"op_lease.op_id": "foreign-startup"}},
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(commit().await, Err(SandboxStoreError::Conflict));
+                assert_eq!(fixture.read().await.status, SandboxStatus::Provisioning);
+                assert_eq!(
+                    store
+                        .get_workspace(&agent.workspace_id)
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .status,
+                    WorkspaceStatus::Preparing
+                );
+                assert_eq!(
+                    store.get_agent(&agent.id).await.unwrap().unwrap().status,
+                    AgentStatus::Starting
+                );
+                assert_eq!(
+                    store.get_command(command_id).await.unwrap().unwrap(),
+                    before
+                );
+                agents
+                    .replace_one(filter.clone(), row.clone())
+                    .await
+                    .unwrap();
+                let original = commit().await?;
+                assert_eq!(original, Confirmed::Applied(()));
+                assert_eq!(commit().await?, Confirmed::Replayed(()));
+                Ok(original)
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(result, Outcome::RolledBack);
+    let reopened = crate::store::MongoSandboxStore::open(&fixture.mongo.client, database.name())
+        .await
+        .unwrap();
+    assert_eq!(
+        reopened
+            .get_sandbox(&agent.sandbox_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        SandboxStatus::Failed
+    );
+    assert_eq!(
+        reopened
+            .get_workspace(&agent.workspace_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        WorkspaceStatus::Failed
+    );
+    assert_eq!(
+        reopened
+            .get_worktree(&agent.worktree_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        WorktreeStatus::Failed
+    );
+    let failed = reopened.get_agent(&agent.id).await.unwrap().unwrap();
+    assert_eq!(failed.status, AgentStatus::Failed);
+    assert_eq!(
+        failed.failure.as_ref().unwrap().class,
+        "agent_parent_failed"
+    );
+    assert!(failed.operation_lease().is_none());
+    assert!(failed.has_no_runtime_effects());
+    assert_eq!(
+        failed.conversation.first_message.as_ref().unwrap().state,
+        layer2_core::sandbox::FirstMessageDelivery::Failed
+    );
+    let logs = reopened.agent_log(&agent.id, 0, 100).await.unwrap();
+    assert_eq!(
+        logs.iter()
+            .filter(|entry| matches!(
+                entry.kind,
+                AgentLogKind::StatusChanged {
+                    from: AgentStatus::Starting,
+                    to: AgentStatus::Failed,
+                }
+            ))
+            .count(),
+        1
+    );
+    let terminal = reopened.get_command(command_id).await.unwrap().unwrap();
+    assert_eq!(terminal.status, AgentResponseStatus::Failed);
+    assert_eq!(terminal.revision, before.revision + 1);
+    assert_eq!(terminal.receipt, first);
+    assert!(terminal.work.dispatch.is_none());
+    fixture.mongo.drop_database().await;
 }
 
 #[tokio::test]
@@ -192,10 +359,12 @@ async fn native_home_receipt_conflict_preserves_successor_lease_and_retirement()
         let created = harness.create().await;
         let pools = pools(&harness, &[]);
         pools.delay_claim_reply.store(true, Ordering::SeqCst);
-        let now = start_time(&created);
-        let running = worker(&harness, pools.clone());
-        let id = created.id.clone();
-        let job = tokio::spawn(async move { running.run_one(&id, now).await });
+        let (adapter, mut parent) =
+            super::assignment::reserved_assignment(&harness, &created, pools.clone()).await;
+        let store = harness.store.clone();
+        let job = tokio::spawn(async move {
+            super::assignment::save_assignment_claim(&store, &adapter, &mut parent).await
+        });
         tokio::time::timeout(Duration::from_secs(2), pools.entered.notified())
             .await
             .unwrap();
@@ -216,7 +385,7 @@ async fn native_home_receipt_conflict_preserves_successor_lease_and_retirement()
                     &created.id,
                     "successor",
                     current.work.lease.unwrap().expires_at,
-                    rfc3339_at(now + Duration::from_secs(7200)),
+                    rfc3339_at(start_time(&created) + Duration::from_secs(7200)),
                 )
                 .await
                 .unwrap()

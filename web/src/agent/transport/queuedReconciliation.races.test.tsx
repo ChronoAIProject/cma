@@ -10,6 +10,7 @@ import {
 } from './queuedReconciliation.fixture';
 import { json, accepted } from './controller.fixture';
 import { queuedReceipt } from './queued.fixture';
+import { seedLegacyRemoval } from '../../test/agent';
 import { commandStatus } from './controls.fixture';
 import type { ConversationMessage } from '../model';
 
@@ -182,7 +183,7 @@ it.each(['cancelled', 'completed', 'expired'] as const)(
 
 it('observes and resolves an older legacy cancellation even when another input is current', async () => {
   const h = reconciliationHarness();
-  h.journal.queuedCancellation.retain({
+  seedLegacyRemoval('agt_1', {
     key: 'legacy_key',
     responseId: 'resp_1',
     commandId: null,

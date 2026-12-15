@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Button } from '../ui/Button';
 import { AgentMascot } from '../brand/AgentMascot';
 import type { AgentController } from './controller';
+import { isAgentAccessIssue } from './controllerError';
 import './AgentStatusPanel.css';
 
 export function PendingRequestPanel({
@@ -15,7 +16,10 @@ export function PendingRequestPanel({
     AgentController,
     | 'pendingMessage'
     | 'pendingControl'
+    | 'pendingInterruption'
+    | 'actionError'
     | 'checkingInputReceipt'
+    | 'inputCoolingDown'
     | 'pending'
     | 'inputAvailability'
     | 'recoverPending'
@@ -34,21 +38,31 @@ export function PendingRequestPanel({
         size="sm"
         disabled={
           unavailable ||
+          (controller.inputCoolingDown && !controller.pendingControl) ||
           controller.pending !== undefined ||
           (starting && !controller.inputAvailability.allowed)
         }
         onClick={() => void controller.recoverPending?.()}
       >
-        Recover pending request
+        {controller.pendingInterruption
+          ? 'Try again'
+          : stopRecovery
+            ? 'Try stopping again'
+            : 'Recover pending request'}
       </Button>
     );
-  if (stopRecovery)
+  if (controller.pendingInterruption)
     return (
-      <div className="agent-pending-panel__actions">
-        <p className="message__delivery">Recovery may resend the original Stop request.</p>
+      <div className="agent-pending-panel__actions" role="alert">
+        <p className="message__delivery">
+          {isAgentAccessIssue(controller.actionError)
+            ? controller.actionError
+            : 'We couldn’t confirm your new message. Your draft is saved.'}
+        </p>
         {recover}
       </div>
     );
+  if (stopRecovery) return <div className="agent-pending-panel__actions">{recover}</div>;
   return (
     <section className="agent-pending-panel" aria-label="Pending request">
       <span className="agent-pending-panel__icon" aria-hidden="true">

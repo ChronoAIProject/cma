@@ -108,14 +108,6 @@
   border-color: var(--dsw-alias-border-l4);
 }
 
-[class~='setup-cancel'] .button--outline {
-  border-color: var(--dsw-alias-label-secondary);
-}
-
-[class~='setup-cancel'] .button--outline:hover:not(:disabled, [aria-disabled='true']) {
-  border-color: var(--dsw-alias-label-primary);
-}
-
 /* The entry stays readable while it is focusable and waiting for access. */
 .button--quiet {
   background: var(--dsw-alias-bg-layer-1);

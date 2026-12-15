@@ -259,25 +259,32 @@ fn fenced_native_pool_worker(
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn native_retirement_recovers_unpublished_claim_and_disk_then_cleans_before_home_release() {
-    for interruption in ["claim", "observe", "adopt"] {
+    for interruption in ["claim", "observe", "adopt", "late-claim"] {
         retirement::exercise(interruption).await;
     }
 }
 
 #[tokio::test]
 async fn claim_created_after_deletion_loses_database_cas_and_is_reconciled_without_credentials() {
+    use crate::sandbox::home_native::next_cleanup;
+
     let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
     let created = harness.create().await;
     let pools = pools(&harness, &[]);
     pools.delay_claim.store(true, Ordering::SeqCst);
     let now = start_time(&created);
-    let slow = worker(&harness, pools.clone());
-    let id = created.id.clone();
-    let job = tokio::spawn(async move { slow.run_one(&id, now).await });
+    let (adapter, mut parent) =
+        super::assignment::reserved_assignment(&harness, &created, pools.clone()).await;
+    let store = harness.store.clone();
+    let adapter = Arc::new(adapter);
+    let slow = adapter.clone();
+    let job = tokio::spawn(async move {
+        super::assignment::save_assignment_claim(&store, &slow, &mut parent).await
+    });
     tokio::time::timeout(Duration::from_secs(2), pools.entered.notified())
         .await
         .unwrap();
-    harness
+    let mut retiring = harness
         .service
         .delete(
             &caller("owner", [Capability::DeleteOwnSandbox]),
@@ -285,12 +292,37 @@ async fn claim_created_after_deletion_loses_database_cas_and_is_reconciled_witho
         )
         .await
         .unwrap();
-    for step in 1..6 {
-        worker(&harness, pools.clone())
-            .run_one(&created.id, now + Duration::from_secs(step))
+    assert_eq!(retiring.status, SandboxStatus::Retiring);
+    for _ in 0..2 {
+        let updated = next_cleanup(
+            adapter.as_ref(),
+            retiring.lifecycle.home.as_deref().unwrap(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        retiring.lifecycle.home = Some(Box::new(updated));
+        retiring.revision += 1;
+        harness
+            .store
+            .save_sandbox(retiring.revision - 1, retiring.clone())
             .await
             .unwrap();
     }
+    let home = retiring.lifecycle.home.as_mut().unwrap();
+    assert!(home.native_pool.as_ref().unwrap().cleaned);
+    home.released = true;
+    let purge_at = rfc3339_at(now + Duration::from_secs(60));
+    retiring.purge_after = Some(purge_at.clone());
+    retiring.hydrate_operation_lease(None);
+    retiring
+        .transition(SandboxStatus::Retired, rfc3339_at(now), None)
+        .unwrap();
+    harness
+        .store
+        .save_sandbox(retiring.revision - 1, retiring.clone())
+        .await
+        .unwrap();
     assert_eq!(
         harness.stored(&created.id).await.status,
         SandboxStatus::Retired
@@ -301,23 +333,27 @@ async fn claim_created_after_deletion_loses_database_cas_and_is_reconciled_witho
         Err(SandboxStoreError::Conflict)
     ));
     assert!(pools.claim.lock().unwrap().is_some());
-    let backend = Backend {
-        pools: pools.clone(),
-        backend: harness.backend.clone(),
-    };
-    let adapter = Arc::new(
-        CodexAdapter::with_backend(backend, CodexSandboxSpec::default())
-            .with_home_volumes(pools.clone()),
-    );
-    crate::sandbox::reconciliation::SandboxReconciler::new(
+    let reconciler = crate::sandbox::reconciliation::SandboxReconciler::new(
         harness.store.clone(),
         adapter,
         Arc::new(harness.policy.clone()),
         "test".into(),
-    )
-    .initialize(now + Duration::from_secs(31))
-    .await
-    .unwrap();
+    );
+    reconciler
+        .initialize(now + Duration::from_secs(31))
+        .await
+        .unwrap();
+    assert!(pools.claim.lock().unwrap().is_some());
+    assert!(!pools.calls.lock().unwrap().contains(&"reclaim"));
+    harness
+        .store
+        .purge_sandbox(&created.id, retiring.revision, &purge_at)
+        .await
+        .unwrap();
+    reconciler
+        .initialize(now + Duration::from_secs(61))
+        .await
+        .unwrap();
     assert!(pools.claim.lock().unwrap().is_none());
     assert!(pools.calls.lock().unwrap().contains(&"reclaim"));
     assert!(!harness

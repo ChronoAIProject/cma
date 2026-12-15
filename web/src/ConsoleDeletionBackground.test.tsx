@@ -70,10 +70,10 @@ it('keeps accepted cleanup optional across navigation and allows deleting anothe
   render(draw('second'));
   await act(async () => {});
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  await actor.click(screen.getByRole('button', { name: 'View status' }));
+  await actor.click(screen.getByRole('button', { name: 'Deletion status' }));
   const progress = screen.getByRole('dialog', { name: 'Deletion progress' });
   await actor.click(
-    within(progress).getByRole('button', { name: 'View Sandbox deletion status (2)' }),
+    within(progress).getByRole('button', { name: 'View deletion status for Sandbox 2' }),
   );
   expect(screen.getByRole('dialog', { name: 'Deleting Sandbox' })).toBeInTheDocument();
   expect(deleteSandbox).toHaveBeenCalledTimes(2);
@@ -120,7 +120,7 @@ it.each([
   expect(restoreDeletions('owner')).toEqual([request]);
   expect(screen.getByText('Cleaning up 1 sandbox')).toBeInTheDocument();
   if (openProgress) {
-    const opener = screen.getByRole('button', { name: 'View status' });
+    const opener = screen.getByRole('button', { name: 'Deletion status' });
     opener.focus();
     fireEvent.click(opener);
     expect(screen.getByRole('dialog', { name: 'Deletion progress' })).toBeVisible();

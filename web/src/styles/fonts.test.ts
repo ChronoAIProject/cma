@@ -226,14 +226,6 @@ describe('the platform faces', () => {
     expect(code).not.toContain('monospace');
   });
 
-  it('keeps the display width conventional in both appearances', () => {
-    const effects = readFileSync(join(STYLES, 'effects-typography.css'), 'utf8');
-    expect(property(blocks(effects, 'body'), '--ds-font-variation-display')).toBe('normal');
-    expect(
-      property(blocks(effects, 'body[data-ds-dark-theme]'), '--ds-font-variation-display'),
-    ).toBe('normal');
-  });
-
   it('licenses every family under OFL 1.1 with its own copyright line', () => {
     const licenses = [
       ['OFL-Archivo.txt', 'The Archivo Project Authors'],

@@ -40,6 +40,25 @@ export class LocalStartup {
   private createdWorkspace?: WorkspaceDetail;
   private readBodies?: WeakMap<Request, string>;
 
+  async addSiblingDirectory(page: Page) {
+    const sibling = {
+      ...this.workspace,
+      id: 'wks_sibling',
+      name: 'Sibling',
+      path: '/home/cma/sibling',
+      agents: [],
+      agent_count: 0,
+      worktrees: [],
+    };
+    this.sandbox = {
+      ...this.sandbox,
+      workspaces: [...this.sandbox.workspaces, sibling],
+    };
+    await page.route(`**/api/v1/workspaces/${sibling.id}`, (route) =>
+      route.fulfill({ json: sibling }),
+    );
+  }
+
   async waitForReadBody(page: Page, url: URL): Promise<unknown> {
     const bodies = (this.readBodies ??= new WeakMap());
     const response = await page.waitForResponse((response) => {
@@ -82,6 +101,8 @@ export class LocalStartup {
           display_name: 'Local owner',
           capabilities: ['use_own_sandboxes', 'create_sandbox', 'delete_own_sandbox'],
         });
+      if (url.pathname === '/api/v1/account/sandbox-standing' && request.method() === 'GET')
+        return reply({ enabled: false });
       if (url.pathname === '/auth/connections/check')
         return reply({ owner: 'local-owner', ready: true, checked_at: localTime, services: [] });
       if (url.pathname === '/openapi.json')

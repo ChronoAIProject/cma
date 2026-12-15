@@ -1,0 +1,640 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Event Gateway · Channel Studio</title>
+  <link rel="stylesheet" href="../../src/styles/design-platform.css">
+  <!-- Standalone reference. App controls use React Aria Components (version as in web/package.json) and CSS Modules. -->
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body {
+      display: grid;
+      grid-template-columns: 272px minmax(0, 1fr);
+      height: 100dvh;
+      margin: 0;
+      background: var(--dsw-alias-bg-base);
+      color: var(--dsw-alias-label-primary);
+      font: 400 14px/1.5 system-ui, sans-serif;
+    }
+    body { color-scheme: light; }
+    body[data-ds-dark-theme] { color-scheme: dark; }
+    :focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+    h1, h2, h3, p, ol { margin: 0; }
+    h1 { font-size: 20px; line-height: 26px; font-weight: 600; }
+    h2 { font-size: 15px; line-height: 20px; font-weight: 600; }
+    h3 { font-size: 14px; font-weight: 600; }
+    small, .muted { color: var(--dsw-alias-label-secondary); font-size: 13px; }
+    button, input, select, textarea { color: inherit; font: inherit; }
+    button, summary { cursor: pointer; }
+    ::placeholder { color: var(--dsw-alias-label-secondary); opacity: 1; }
+    button:disabled { cursor: default; color: var(--dsw-alias-label-secondary); }
+    .row { display: flex; align-items: center; gap: 8px; }
+    .wrap { flex-wrap: wrap; }
+    .spread { justify-content: space-between; }
+    .stack { display: grid; gap: 12px; }
+    .fill { flex: 1; min-width: 0; }
+    .button, input:not([type="radio"]):not([type="checkbox"]), select, textarea {
+      min-height: 36px;
+      padding: 6px 12px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      border-radius: 8px;
+      background: var(--dsw-alias-bg-layer-1);
+    }
+    .button { font-weight: 550; }
+    .button:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-2); border-color: var(--dsw-alias-border-l3); }
+    .button.primary:not(:disabled) { background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-button-primary-foreground); border-color: transparent; }
+    .button.primary:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover); }
+    .plain { background: transparent; border-color: transparent; }
+    .icon { min-width: 36px; padding-inline: 5px; }
+    .rail {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      overflow: auto;
+      padding: 16px 12px;
+      background: var(--dsw-specific-sidebar-fill);
+      border-inline-end: 1px solid var(--dsw-alias-border-l1);
+    }
+    .brand { padding: 2px 5px 8px; font-size: 25px; font-weight: 750; letter-spacing: -.04em; }
+    svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+    .mark, .glyph {
+      display: inline-grid;
+      place-items: center;
+      flex: none;
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      color: var(--dsw-alias-brand-text);
+      background: var(--dsw-alias-state-business-tertiary);
+    }
+    .mark { width: 28px; height: 28px; border-radius: 7px; background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-button-primary-foreground); }
+    .rail input { width: 100%; }
+    .channel-list { margin-top: 10px; gap: 4px; }
+    .channel-list > small { padding-inline: 8px; }
+    .channel { width: 100%; padding: 9px; text-align: start; background: transparent; border-color: transparent; font-weight: 400; }
+    .channel[aria-current] { background: var(--dsw-alias-bg-layer-1); border-color: var(--dsw-alias-border-l2); box-shadow: inset 3px 0 var(--dsw-alias-brand-primary); }
+    .rail-footer { margin-top: auto; padding: 12px 4px 0; border-top: 1px solid var(--dsw-alias-border-l1); }
+    .mobile { display: none; }
+    main, .view { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+    .view { flex: 1; }
+    .head { min-height: 60px; padding: 10px 20px 10px 24px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
+    .head h1 { font-size: 16px; }
+    .steps { display: flex; gap: 8px; align-items: center; list-style: none; padding: 0; }
+    .step { display: inline-flex; align-items: center; gap: 6px; border-color: transparent; background: transparent; }
+    .step[aria-current] { background: var(--dsw-alias-bg-layer-1); border-color: var(--dsw-alias-border-l2); }
+    .number { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--dsw-alias-bg-layer-2); font-size: 12px; }
+    .step[aria-current] .number { background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-button-primary-foreground); }
+    .scroll { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; }
+    .column { width: min(100%, 864px); padding: 28px 24px 36px; margin-inline: auto; }
+    .wizard-step { gap: 20px; }
+    .wizard-step > h2 { font-size: 22px; line-height: 28px; }
+    .field { display: grid; gap: 6px; font-weight: 550; min-width: 0; }
+    .field :is(input, select, textarea) { width: 100%; font-weight: 400; }
+    fieldset { min-width: 0; border: 0; margin: 0; padding: 0; }
+    legend { margin-bottom: 6px; padding: 0; font-weight: 600; }
+    .choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+    .choice, .card {
+      min-width: 0;
+      border: 1px solid var(--dsw-alias-border-l2);
+      border-radius: 12px;
+      background: var(--dsw-alias-bg-layer-1);
+    }
+    .choice { display: flex; align-items: center; gap: 8px; min-height: 62px; padding: 12px; cursor: pointer; }
+    .choice:has(:checked) { box-shadow: inset 0 0 0 1px var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); }
+    input:is([type="checkbox"], [type="radio"]) { accent-color: var(--dsw-alias-brand-primary); flex: none; }
+    .card { padding: 16px; }
+    .review-flow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; list-style: none; padding: 0; }
+    .review-flow li { display: grid; gap: 4px; align-content: start; }
+    .divider { padding-top: 14px; border-top: 1px solid var(--dsw-alias-border-l1); }
+    .pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 99px; font-size: 12px; background: var(--dsw-alias-state-business-tertiary); color: var(--dsw-alias-brand-text); }
+    .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+    .foot { min-height: 58px; padding: 10px 24px; border-top: 1px solid var(--dsw-alias-border-l2); }
+    .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 448px); min-height: 0; flex: 1; }
+    .canvas {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      overflow: auto;
+      padding: 16px 20px 24px;
+      background: radial-gradient(var(--dsw-alias-stage-dot) 1px, transparent 1.25px) 0 0 / 20px 20px, var(--dsw-alias-bg-base);
+    }
+    .activity { align-self: flex-end; padding: 5px 10px; font-size: 13px; }
+    .board { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: center; gap: min(3vw, 42px); width: min(100%, 656px); margin: auto; padding-block: 16px; }
+    .map-column { z-index: 1; min-width: 0; gap: 9px; }
+    .map-label { font-size: 11px; letter-spacing: .05em; text-transform: uppercase; }
+    .node { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 62px; padding: 9px; text-align: start; overflow-wrap: anywhere; }
+    .node span:not(.glyph), .node small { display: block; }
+    .node .glyph { width: 28px; height: 28px; }
+    .node[aria-pressed="true"] { border-color: var(--dsw-alias-brand-primary); box-shadow: inset 0 0 0 1px var(--dsw-alias-brand-primary); }
+    .lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; color: var(--dsw-alias-border-l3); }
+    .lines .selected { color: var(--dsw-alias-brand-primary); }
+    .inspector { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-inline-start: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); }
+    .inspector-head { padding: 14px 18px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
+    .tabs { display: flex; justify-content: space-between; padding-inline: 12px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
+    .tab { min-height: 38px; padding: 5px 4px; border: 0; border-bottom: 2px solid transparent; color: var(--dsw-alias-label-secondary); background: transparent; font-size: 12px; }
+    .short-json { display: none; }
+    .tab[aria-selected="true"] { color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-brand-primary); font-weight: 600; }
+    .panel { padding: 18px; align-content: start; gap: 16px; }
+    .panel .card { background: var(--dsw-alias-bg-layer-2); }
+    pre { min-width: 0; margin: 0; padding: 12px; overflow: auto; background: var(--dsw-alias-bg-sunken); border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+    dialog { width: min(440px, calc(100% - 32px)); color: inherit; }
+    dialog::backdrop { background: var(--dsw-alias-bg-mask-2); }
+    @media (max-width: 860px) {
+      body { display: flex; flex-direction: column; height: auto; min-height: 100dvh; }
+      .mobile { display: flex; min-height: 52px; padding: 4px 16px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
+      .rail { display: none; }
+      .rail[data-open] { display: flex; }
+      .head, .foot, .panel { padding-inline: 16px; }
+      .head { flex-wrap: wrap; }
+      .canvas-head h1 { flex-basis: 100%; }
+      .step { padding-inline: 6px; font-size: 12px; }
+      .steps { gap: 2px; }
+      .button, .tab { min-height: 44px; }
+      .icon { min-width: 44px; }
+      .column { padding: 20px 16px 24px; }
+      .review-flow { grid-template-columns: 1fr; }
+      .choices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .choice { min-height: 72px; padding: 8px; }
+      .split { grid-template-columns: minmax(0, 1fr); }
+      .canvas { padding: 12px 16px 20px; }
+      .board { grid-template-columns: 1fr; padding-bottom: 0; gap: 14px; }
+      .lines { display: none; }
+      .node { min-height: 50px; }
+      .long-json { display: none; }
+      .short-json { display: inline; }
+      .inspector { border-inline-start: 0; border-top: 1px solid var(--dsw-alias-border-l2); }
+    }
+  </style>
+</head>
+<body>
+  <svg aria-hidden="true" style="position:absolute;width:0;height:0">
+    <symbol id="mark" viewBox="0 0 16 16"><path d="M2 13V7h2V4h8v3h2v6h-3v-2H5v2zM6 7v1m4-1v1"/></symbol>
+    <symbol id="route" viewBox="0 0 16 16"><circle cx="4" cy="4" r="2"/><circle cx="12" cy="12" r="2"/><path d="M4 6v2a4 4 0 0 0 4 4h2"/></symbol>
+  </svg>
+  <header class="mobile row spread">
+    <button type="button" class="button plain icon" id="menu" aria-label="Channel menu" aria-controls="rail" aria-expanded="false">☰</button>
+    <strong>Event Gateway</strong>
+    <button type="button" class="button plain icon" data-theme aria-label="Switch theme">◐</button>
+  </header>
+  <aside class="rail" id="rail" aria-label="Event Gateway">
+    <div class="brand row"><span class="mark"><svg aria-hidden="true"><use href="#mark"/></svg></span>CMA</div>
+    <button type="button" class="button" id="create">+ New channel</button>
+    <input type="search" id="search" aria-label="Search channels" placeholder="Search channels">
+    <nav class="stack channel-list" aria-label="Channels">
+      <small>Channels</small>
+      <button type="button" class="channel button row" aria-current="page"><span class="glyph"><svg aria-hidden="true"><use href="#route"/></svg></span><span><strong>Team workspace</strong><br><small>Live · Discord, Telegram, Custom</small></span></button>
+      <button type="button" class="channel button row"><span class="glyph">GH</span><span><strong>Release updates</strong><br><small>Live · GitHub</small></span></button>
+      <button type="button" class="channel button row"><span class="glyph">WA</span><span><strong>Support escalations</strong><br><small>Idle · WhatsApp</small></span></button>
+    </nav>
+    <div class="rail-footer row spread"><span>Demo workspace</span><button type="button" class="button plain icon" data-theme aria-label="Switch theme">◐</button></div>
+  </aside>
+
+  <main>
+    <div class="view" id="wizard" hidden>
+      <header class="head row spread">
+        <h1 tabindex="-1">New channel</h1>
+        <ol class="steps" aria-label="Channel setup steps">
+          <li><button class="button step" type="button" data-step="0"><span class="number">1</span> Connect</button></li>
+          <li><button class="button step" type="button" data-step="1"><span class="number">2</span> Agent &amp; replies</button></li>
+          <li><button class="button step" type="button" data-step="2"><span class="number">3</span> Review &amp; test</button></li>
+        </ol>
+      </header>
+      <div class="scroll">
+        <form class="column" id="setup">
+          <section class="stack wizard-step" data-stage="0">
+            <h2>Connect a source</h2>
+            <label class="field">Channel name<input id="draft-name" value="Support triage" maxlength="80" required></label>
+            <fieldset>
+              <legend>Platform</legend>
+              <div class="choices">
+                <label class="choice"><input type="radio" name="source" value="Discord" checked><span><strong>Discord</strong><br><small>Bot chats and threads</small></span></label>
+                <label class="choice"><input type="radio" name="source" value="Telegram"><span><strong>Telegram</strong><br><small>Direct and group chats</small></span></label>
+                <label class="choice"><input type="radio" name="source" value="Lark / Feishu"><span><strong>Lark / Feishu</strong><br><small>Workspace bots</small></span></label>
+                <label class="choice"><input type="radio" name="source" value="WhatsApp"><span><strong>WhatsApp</strong><br><small>Private chats</small></span></label>
+                <label class="choice"><input type="radio" name="source" value="Custom Webhook"><span><strong>Custom Webhook</strong><br><small>Application events</small></span></label>
+                <label class="choice"><input type="radio" name="source" value="GitHub Webhook"><span><strong>GitHub Webhook</strong><br><small>Pull requests and issues</small></span></label>
+              </div>
+            </fieldset>
+            <div class="stack card">
+              <div class="row spread wrap"><h3 id="template-title">Discord connection</h3><span class="pill">Sample connection</span></div>
+              <label class="field divider">Source label<input id="source-label" value="Support bot" maxlength="40"></label>
+              <label class="row" id="thread-option"><input type="checkbox" checked>Receive thread replies</label>
+            </div>
+          </section>
+          <section class="stack wizard-step" data-stage="1" hidden>
+            <h2>Assign an agent and replies</h2>
+            <fieldset class="stack card">
+              <legend>Agent</legend>
+              <label class="row"><input type="radio" name="mode" value="existing" checked>Route to an existing agent</label>
+              <label class="row"><input type="radio" name="mode" value="dedicated">Create an agent for each conversation</label>
+              <label class="field divider" id="draft-agent-field">Existing agent<select id="draft-agent"><option>Support triage</option><option>Release assistant</option><option>Documentation helper</option></select></label>
+            </fieldset>
+            <label class="row"><input type="checkbox" id="auto-reply" checked>Send replies back to the source</label>
+          </section>
+          <section class="stack wizard-step" data-stage="2" hidden>
+            <h2>Review and test connection</h2>
+            <h3 id="review-name"></h3>
+            <ol class="review-flow" aria-label="Delivery sequence">
+              <li class="card"><small>Source</small><strong id="review-source"></strong></li>
+              <li class="card"><small>Agent</small><strong id="review-agent"></strong></li>
+              <li class="card"><small>Reply</small><strong id="review-reply"></strong></li>
+            </ol>
+            <div class="card stack"><div class="row wrap"><button type="button" class="button" id="run-test">Run sample test</button><span id="test-result" role="status"></span></div></div>
+          </section>
+        </form>
+      </div>
+      <footer class="foot row spread"><button type="button" class="button plain" id="back">Cancel</button><button type="button" class="button primary" id="next">Continue →</button></footer>
+    </div>
+
+    <div class="view" id="studio">
+      <header class="head canvas-head row wrap">
+        <h1 class="fill" id="channel-title">Team workspace</h1>
+        <span class="pill"><span class="dot" aria-hidden="true"></span><span id="source-count">Live · 3 sources</span></span>
+        <button type="button" class="button" id="send-shortcut">Send message</button>
+      </header>
+      <div class="split">
+        <section class="canvas" aria-label="Delivery map">
+          <p class="card activity muted" id="activity"><span class="dot" aria-hidden="true"></span> Last event · Discord → Support triage</p>
+          <div class="board">
+            <svg class="lines" aria-hidden="true"></svg>
+            <div class="map-column stack">
+              <h2 class="map-label muted">Sources</h2>
+              <div class="stack" id="sources"></div>
+              <button type="button" class="button" id="add-source">+ Add source</button>
+            </div>
+            <div class="map-column stack">
+              <h2 class="map-label muted">Routing</h2>
+              <button class="node choice" type="button" data-node="routing" aria-pressed="false"><span class="glyph"><svg aria-hidden="true"><use href="#route"/></svg></span><span><strong id="route-name">Team workspace</strong><small>Each conversation</small></span></button>
+            </div>
+            <div class="map-column stack">
+              <h2 class="map-label muted">Agent</h2>
+              <button class="node choice" type="button" data-node="agent" aria-pressed="false"><span class="glyph"><svg aria-hidden="true"><use href="#mark"/></svg></span><span><strong>CMA Agent</strong><small id="map-agent">Support triage</small></span></button>
+              <button class="node choice" type="button" data-node="tools" aria-pressed="false"><span class="glyph" aria-hidden="true">⌘</span><span><strong>Event tools</strong><small>Read and reply</small></span></button>
+            </div>
+          </div>
+        </section>
+        <aside class="inspector" aria-labelledby="inspector-title">
+          <header class="inspector-head row spread"><div><h2 id="inspector-title" tabindex="-1">Discord</h2><small id="inspector-subtitle">Source connection</small></div><span class="pill" id="connected">Connected</span></header>
+          <div class="tabs" role="tablist" aria-label="Channel settings">
+            <button type="button" class="tab" role="tab" id="tab-connection" aria-controls="connection" aria-selected="true">Connection</button>
+            <button type="button" class="tab" role="tab" id="tab-agent" aria-controls="agent" aria-selected="false" tabindex="-1">Agent &amp; Replies</button>
+            <button type="button" class="tab" role="tab" id="tab-send" aria-controls="send" aria-selected="false" tabindex="-1">Send Message</button>
+            <button type="button" class="tab" role="tab" id="tab-json" aria-controls="json" aria-selected="false" tabindex="-1" aria-label="Advanced / JSON"><span class="long-json">Advanced / JSON</span><span class="short-json">JSON</span></button>
+          </div>
+          <section class="panel scroll stack" id="connection" role="tabpanel" aria-labelledby="tab-connection">
+            <label class="field">Channel name<input id="channel-name" value="Team workspace" maxlength="80" required></label>
+            <label class="field" id="source-field">Source label<input id="inspector-label" value="Support bot" maxlength="40"></label>
+            <fieldset class="stack" id="permissions">
+              <legend>Events to receive</legend>
+              <div class="row wrap"><label class="pill"><input type="checkbox" value="Messages" checked>Messages</label><label class="pill"><input type="checkbox" value="Direct messages" checked>Direct messages</label><label class="pill"><input type="checkbox" value="Threads" checked>Threads</label></div>
+            </fieldset>
+            <label class="field" id="group-field" hidden>Group messages by<select id="group"><option>Each conversation</option><option>Each thread</option></select></label>
+            <div class="card stack"><div class="row spread wrap"><h3>Connection status</h3><span class="pill">Sample data</span></div><div class="row wrap"><button type="button" class="button" id="verify">Run sample test</button><span id="verify-status" role="status"></span></div></div>
+          </section>
+          <section class="panel scroll stack" id="agent" role="tabpanel" aria-labelledby="tab-agent" hidden>
+            <label class="field">Target agent<select id="target-agent"><option>Support triage</option><option>Release assistant</option><option>Documentation helper</option><option>Dedicated agent</option></select></label>
+            <label class="row"><input type="checkbox" id="replies" checked>Send replies back to the source</label>
+          </section>
+          <section class="panel scroll stack" id="send" role="tabpanel" aria-labelledby="tab-send" hidden>
+            <form class="stack" id="message-form">
+              <label class="field">Destination<select id="destination"></select></label>
+              <label class="field">Message<textarea id="message" rows="4" maxlength="600" required placeholder="Write a sample message"></textarea></label>
+              <div class="row wrap"><button type="submit" class="button primary">Preview delivery</button><span id="receipt" role="status"></span></div>
+            </form>
+          </section>
+          <section class="panel scroll stack" id="json" role="tabpanel" aria-labelledby="tab-json" hidden><h3>Channel configuration</h3><pre><code id="configuration"></code></pre></section>
+          <footer class="foot row spread"><span class="muted" id="save-status" role="status">All changes saved</span><button class="button primary" type="button" id="save" disabled>Save changes</button></footer>
+        </aside>
+      </div>
+    </div>
+  </main>
+
+  <dialog class="card" id="picker" aria-labelledby="picker-title">
+    <form class="stack" method="dialog">
+      <h2 id="picker-title">Add source</h2>
+      <label class="field">Platform<select id="new-source"></select></label>
+      <div class="row spread"><button class="button" value="cancel">Cancel</button><button class="button primary" value="add">Add source</button></div>
+    </form>
+  </dialog>
+
+  <script>
+    const get = id => document.getElementById(id);
+    const all = (selector, parent = document) => [...parent.querySelectorAll(selector)];
+    const platforms = ['Discord', 'Telegram', 'Lark / Feishu', 'WhatsApp', 'Custom Webhook', 'GitHub Webhook'];
+    const sourceLabels = new Map([['Discord', 'Support bot'], ['Telegram', 'Managed bot'], ['Custom Webhook', 'Application events']]);
+    const channelList = document.querySelector('.channel-list');
+    const channelSources = new Map([
+      ['Team workspace', [...sourceLabels.keys()]], ['Release updates', ['GitHub Webhook']], ['Support escalations', ['WhatsApp']]
+    ]);
+    const settings = new Map();
+    const tabs = all('[role="tab"]');
+    const palette = matchMedia('(prefers-color-scheme: dark)');
+    document.body.toggleAttribute('data-ds-dark-theme', palette.matches);
+    for (const control of all('[data-theme]')) {
+      control.addEventListener('click', () => document.body.toggleAttribute('data-ds-dark-theme'));
+    }
+    let channel = 'Team workspace';
+    let sources = channelSources.get(channel);
+    let selected = sources[0];
+    let lastNode;
+    let labels = new Map(sourceLabels);
+    let step = 0;
+    let completed = 0;
+
+    function closeMenu() {
+      get('rail').removeAttribute('data-open');
+      get('menu').setAttribute('aria-expanded', 'false');
+    }
+
+    function showTab(tab, focus = false) {
+      for (const item of tabs) {
+        item.setAttribute('aria-selected', item === tab);
+        item.tabIndex = item === tab ? 0 : -1;
+        get(item.getAttribute('aria-controls')).hidden = item !== tab;
+      }
+      if (focus) tab.focus();
+    }
+
+    function makeNode(name) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'node choice';
+      button.dataset.node = name;
+      const glyph = document.createElement('span');
+      glyph.className = 'glyph';
+      glyph.setAttribute('aria-hidden', 'true');
+      glyph.textContent = name.split(' ').map(word => word[0]).slice(0, 2).join('');
+      const copy = document.createElement('span');
+      const title = document.createElement('strong');
+      title.textContent = name;
+      const label = document.createElement('small');
+      label.textContent = labels.get(name) || 'Connected source';
+      copy.append(title, label);
+      button.append(glyph, copy);
+      return button;
+    }
+
+    function updateConfiguration() {
+      get('configuration').textContent = JSON.stringify({
+        channel: get('channel-name').value.trim(), sources, agent: get('target-agent').value, replies: get('replies').checked, grouping: get('group').value,
+        events: all('#permissions input:checked').map(input => input.value)
+      }, null, 2);
+    }
+
+    const board = document.querySelector('.board');
+    const connectors = board.querySelector('.lines');
+    function drawConnections() {
+      if (!board.offsetWidth || !connectors.getClientRects().length) return;
+      const bounds = board.getBoundingClientRect();
+      const routing = board.querySelector('[data-node="routing"]');
+      const output = all('[data-node="agent"], [data-node="tools"]', board);
+      const inputs = all('#sources button');
+      const pairs = [...inputs.map(node => [node, routing]), ...output.map(node => [routing, node])];
+      const paths = pairs.map(([from, to]) => {
+        const left = from.getBoundingClientRect();
+        const right = to.getBoundingClientRect();
+        const startX = left.right - bounds.left;
+        const endX = right.left - bounds.left;
+        const startY = left.top + left.height / 2 - bounds.top;
+        const endY = right.top + right.height / 2 - bounds.top;
+        const bend = (startX + endX) / 2;
+        const line = document.createElementNS(connectors.namespaceURI, 'path');
+        line.setAttribute('d', `M${startX} ${startY} C${bend} ${startY} ${bend} ${endY} ${endX} ${endY}`);
+        line.classList.toggle('selected', [from.dataset.node, to.dataset.node].includes(selected));
+        return line;
+      });
+      connectors.replaceChildren(...paths);
+    }
+    new ResizeObserver(drawConnections).observe(board);
+
+    function inspect(name) {
+      selected = name;
+      const isSource = sources.includes(name);
+      for (const node of all('[data-node]')) node.setAttribute('aria-pressed', node.dataset.node === name);
+      const titles = { routing: 'Routing', agent: 'CMA Agent', tools: 'Event tools' };
+      get('inspector-title').textContent = isSource ? name : titles[name];
+      get('inspector-subtitle').textContent = isSource ? 'Source connection' : 'Channel settings';
+      get('connected').hidden = !isSource;
+      get('source-field').hidden = !isSource;
+      get('permissions').hidden = !isSource;
+      get('group-field').hidden = name !== 'routing';
+      get('inspector-label').value = labels.get(name) || '';
+      get('verify-status').textContent = '';
+      showTab(get(name === 'agent' ? 'tab-agent' : name === 'tools' ? 'tab-json' : 'tab-connection'));
+      drawConnections();
+    }
+
+    function remember(name) {
+      settings.set(name, {
+        labels: new Map(labels), agent: get('target-agent').value, replies: get('replies').checked,
+        group: get('group').value, events: all('#permissions input').map(input => input.checked)
+      });
+    }
+
+    function renderChannel(name) {
+      const saved = settings.get(name);
+      labels = new Map(saved?.labels ?? sourceLabels);
+      get('target-agent').value = saved?.agent ?? 'Support triage';
+      get('map-agent').textContent = get('target-agent').value;
+      get('replies').checked = saved?.replies ?? true;
+      get('group').value = saved?.group ?? 'Each conversation';
+      all('#permissions input').forEach((input, index) => { input.checked = saved?.events[index] ?? true; });
+      channel = name;
+      sources = channelSources.get(name);
+      for (const button of all('.channel')) {
+        if (button.querySelector('strong').textContent === name) button.setAttribute('aria-current', 'page');
+        else button.removeAttribute('aria-current');
+      }
+      get('channel-title').textContent = name;
+      get('route-name').textContent = name;
+      get('channel-name').value = name;
+      get('add-source').disabled = sources.length === platforms.length;
+      get('source-count').textContent = 'Live · ' + sources.length + (sources.length === 1 ? ' source' : ' sources');
+      get('activity').textContent = 'Last event · ' + sources[0] + ' → ' + get('target-agent').value;
+      get('sources').replaceChildren(...sources.map(makeNode));
+      get('destination').replaceChildren(...sources.map(source => new Option(source)));
+      get('studio').hidden = false;
+      get('wizard').hidden = true;
+      get('save').disabled = true;
+      get('save-status').textContent = 'All changes saved';
+      get('receipt').textContent = '';
+      updateConfiguration();
+      inspect(sources[0]);
+      closeMenu();
+    }
+
+    const setup = get('setup');
+    function showStep(next) {
+      step = next;
+      for (const section of all('[data-stage]')) section.hidden = Number(section.dataset.stage) !== step;
+      for (const button of all('[data-step]')) {
+        const index = Number(button.dataset.step);
+        button.disabled = index > completed;
+        if (index === step) button.setAttribute('aria-current', 'step');
+        else button.removeAttribute('aria-current');
+      }
+      get('back').textContent = step ? 'Back' : 'Cancel';
+      get('next').textContent = step === 2 ? 'Create channel' : 'Continue →';
+      get('next').disabled = step === 2 && !get('test-result').textContent;
+      get('review-name').textContent = get('draft-name').value.trim();
+      const agent = setup.elements.mode.value === 'dedicated' ? 'Dedicated agent' : get('draft-agent').value;
+      get('review-source').textContent = setup.elements.source.value;
+      get('review-agent').textContent = agent;
+      get('review-reply').textContent = get('auto-reply').checked ? 'Reply to source' : 'Replies off';
+      get('wizard').querySelector('.scroll').scrollTop = 0;
+      window.scrollTo(0, 0);
+    }
+
+    function startWizard() {
+      setup.reset();
+      get('test-result').textContent = '';
+      get('template-title').textContent = 'Discord connection';
+      get('thread-option').hidden = false;
+      get('draft-agent-field').hidden = false;
+      get('studio').hidden = true;
+      get('wizard').hidden = false;
+      completed = 0;
+      showStep(0);
+      closeMenu();
+      get('wizard').querySelector('h1').focus({preventScroll: true});
+      window.scrollTo(0, 0);
+    }
+
+    get('menu').onclick = () => get('menu').setAttribute('aria-expanded', get('rail').toggleAttribute('data-open'));
+    get('create').onclick = startWizard;
+    get('search').oninput = event => {
+      for (const button of all('.channel')) button.hidden = !button.textContent.toLowerCase().includes(event.target.value.trim().toLowerCase());
+    };
+    channelList.onclick = event => {
+      const button = event.target.closest('.channel');
+      if (button) renderChannel(button.querySelector('strong').textContent);
+    };
+    setup.oninput = () => {
+      get('template-title').textContent = setup.elements.source.value + ' connection';
+      get('thread-option').hidden = !['Discord', 'Telegram'].includes(setup.elements.source.value);
+      get('draft-agent-field').hidden = setup.elements.mode.value === 'dedicated';
+      get('test-result').textContent = '';
+    };
+    setup.onsubmit = event => { event.preventDefault(); get('next').click(); };
+    for (const button of all('[data-step]')) button.onclick = () => {
+      if (get('draft-name').reportValidity()) showStep(Number(button.dataset.step));
+    };
+    get('back').onclick = () => { if (step) showStep(step - 1); else renderChannel(channel); };
+    get('run-test').onclick = () => {
+      get('test-result').textContent = 'Sample connection verified.';
+      get('next').disabled = false;
+    };
+    get('next').onclick = () => {
+      const input = get('draft-name');
+      input.setCustomValidity(input.value.trim() ? '' : 'Enter a channel name.');
+      if (!input.reportValidity()) return;
+      if (step < 2) {
+        completed = Math.max(completed, step + 1);
+        showStep(step + 1);
+        return;
+      }
+      const name = input.value.trim();
+      if (channelSources.has(name)) {
+        showStep(0);
+        input.setCustomValidity('Choose a different channel name.');
+        input.reportValidity();
+        return;
+      }
+      const source = setup.elements.source.value;
+      channelSources.set(name, [source]);
+      labels = new Map([[source, get('source-label').value.trim()]]);
+      get('target-agent').value = setup.elements.mode.value === 'dedicated' ? 'Dedicated agent' : get('draft-agent').value;
+      get('map-agent').textContent = get('target-agent').value;
+      get('replies').checked = get('auto-reply').checked;
+      const item = makeNode(name);
+      item.className = 'channel button row';
+      item.removeAttribute('data-node');
+      item.querySelector('small').textContent = 'Live · ' + source;
+      channelList.append(item);
+      get('group').value = 'Each conversation';
+      all('#permissions input').forEach(input => {
+        input.checked = input.value !== 'Threads' || (!get('thread-option').hidden && get('thread-option').querySelector('input').checked);
+      });
+      remember(name);
+      renderChannel(name);
+    };
+    get('draft-name').oninput = event => event.target.setCustomValidity('');
+
+    document.querySelector('.board').onclick = event => {
+      const node = event.target.closest('[data-node]');
+      if (!node) return;
+      lastNode = node;
+      inspect(node.dataset.node);
+      get('inspector-title').focus();
+    };
+    document.querySelector('.inspector').onkeydown = event => {
+      if (event.key === 'Escape' && lastNode?.isConnected) lastNode.focus();
+    };
+    for (const tab of tabs) tab.onclick = () => showTab(tab);
+    document.querySelector('[role="tablist"]').onkeydown = event => {
+      const index = tabs.indexOf(document.activeElement);
+      const targets = { ArrowLeft: (index + tabs.length - 1) % tabs.length, ArrowRight: (index + 1) % tabs.length, Home: 0, End: tabs.length - 1 };
+      if (!(event.key in targets)) return;
+      event.preventDefault();
+      showTab(tabs[targets[event.key]], true);
+    };
+    get('send-shortcut').onclick = () => {
+      showTab(get('tab-send'));
+      get('message').focus();
+    };
+    get('verify').onclick = () => { get('verify-status').textContent = 'Sample connection verified.'; };
+    get('message-form').onsubmit = event => {
+      event.preventDefault();
+      get('receipt').textContent = 'Preview ready for ' + get('destination').value + '.';
+    };
+    get('inspector-label').oninput = event => labels.set(selected, event.target.value.trim());
+    get('channel-name').oninput = event => event.target.setCustomValidity('');
+    for (const control of all('#connection input, #connection select, #agent input, #agent select')) {
+      control.addEventListener('input', () => {
+        get('save').disabled = false;
+        get('save-status').textContent = 'Unsaved changes';
+        updateConfiguration();
+      });
+    }
+    get('save').onclick = () => {
+      const input = get('channel-name');
+      const name = input.value.trim();
+      if (!name || (name !== channel && channelSources.has(name))) {
+        input.setCustomValidity(name ? 'Choose a different channel name.' : 'Enter a channel name.');
+        showTab(get('tab-connection'));
+        input.reportValidity();
+        return;
+      }
+      channelList.querySelector('[aria-current] strong').textContent = name;
+      channelSources.delete(channel);
+      settings.delete(channel);
+      channelSources.set(name, sources);
+      remember(name);
+      get('map-agent').textContent = get('target-agent').value;
+      renderChannel(name);
+    };
+    get('add-source').onclick = () => {
+      get('new-source').replaceChildren(...platforms.map(source => {
+        const option = new Option(sources.includes(source) ? source + ' · Already connected' : source, source);
+        option.disabled = sources.includes(source);
+        return option;
+      }));
+      get('new-source').value = platforms.find(source => !sources.includes(source));
+      get('picker').returnValue = '';
+      get('picker').showModal();
+    };
+    get('picker').onclose = () => {
+      if (get('picker').returnValue !== 'add') return;
+      const source = get('new-source').value;
+      if (!platforms.includes(source) || sources.includes(source)) return;
+      sources.push(source);
+      renderChannel(channel);
+      inspect(source);
+    };
+    renderChannel(channel);
+  </script>
+</body>
+</html>

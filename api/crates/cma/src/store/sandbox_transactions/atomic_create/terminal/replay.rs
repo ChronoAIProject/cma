@@ -264,7 +264,12 @@ pub(super) fn verify_rollback_home(
             .as_deref()
             .is_some_and(|home| !home.released);
         let expected = cold_home_dispatch(ctx, &home.request)?;
-        if (pending && persisted.get_document(HOME_DISPATCH).ok() != Some(&expected))
+        if (pending
+            && !persisted.get_document(HOME_DISPATCH).is_ok_and(|marker| {
+                crate::store::sandbox_admission::atomic_create::home_dispatch_matches(
+                    marker, &expected,
+                )
+            }))
             || (!pending && persisted.contains_key(HOME_DISPATCH))
         {
             return Err(SandboxStoreError::Conflict);

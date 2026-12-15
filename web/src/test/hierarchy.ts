@@ -1,6 +1,12 @@
 import type { AgentStatus, SandboxDetail, SandboxStatus, WorkspaceDetail } from '../api/types';
 import type { NavigationSandbox } from '../shell/navigation';
 
+export function expandTreeFixtures(viewer: string, nodes: readonly string[]) {
+  const key = `cma:tree:${viewer}:collapsed`;
+  if (localStorage.getItem(key) === null)
+    localStorage.setItem(key, JSON.stringify(nodes.map((node) => `expanded:${node}`)));
+}
+
 export function workspaceFixture(agentStatus: AgentStatus = 'ready'): WorkspaceDetail {
   return {
     id: 'wsp_1',

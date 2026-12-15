@@ -10,6 +10,8 @@ export function taskAcceptanceStatus(task: TaskAcceptance | undefined) {
       return 'task_accepted';
     case 'needs_attention':
     case 'indeterminate':
+      if (task.verdict.reason === 'interrupted' && !task.unconfirmed_outputs.length)
+        return undefined;
       return 'needs_attention';
   }
 }
@@ -26,7 +28,7 @@ export function taskAcceptanceReason(task: TaskAcceptance | undefined) {
   return {
     required_steps_incomplete: 'Required plan steps are unfinished.',
     required_deliverables_missing: 'Required outputs still need verification.',
-    interrupted: 'The required work was interrupted.',
+    interrupted: 'Required outputs still need verification.',
     execution_failed: 'The turn failed before acceptance.',
     history_incomplete: 'Part of the turn history is missing.',
   }[verdict.reason];

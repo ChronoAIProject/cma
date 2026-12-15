@@ -1,12 +1,3 @@
-import type { ServiceConnectionState } from '@cma/client';
-
-export const connectionStates = {
-  pending: 'Waiting for NyxID',
-  satisfied: 'Connected',
-  expired: 'That link expired. Try again.',
-  cancelled: 'The connection was cancelled. Try again.',
-  failed: 'The account could not be connected. Try again.',
-} satisfies Record<ServiceConnectionState, string>;
 export const connectionCopy = {
   required: 'NyxID Service Connection Verification',
   explanation:

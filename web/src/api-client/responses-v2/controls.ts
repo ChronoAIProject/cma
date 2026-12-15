@@ -9,7 +9,7 @@ import {
   withDeadline,
   type OperationOptions,
 } from '../http.js';
-import { input, read, segment, type CommandOptions } from '../resources.js';
+import { input, read, segment, type CommandOptions, type DispatchOptions } from '../resources.js';
 import {
   controlIdentifier,
   v2CommandStatus,
@@ -47,7 +47,7 @@ export async function submitControl(
   agent: string,
   response: string,
   body: V2ResponseControlRequest,
-  options: CommandOptions,
+  options: DispatchOptions,
 ) {
   const route = path(agent, response);
   // Parse to a new object before credential/network IO: caller mutation must

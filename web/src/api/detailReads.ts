@@ -1,11 +1,27 @@
 import { createRequestCancellation } from '@cma/client';
 import type { CmaWebClient, ReadOptions } from './client';
+import type { SandboxDetail } from './types';
 
-const sources = new WeakMap<CmaWebClient, CmaWebClient>();
+const scopes = new WeakMap<
+  CmaWebClient,
+  { source: CmaWebClient; sandboxReads: Map<string | symbol, PendingRead<SandboxDetail>> }
+>();
 
 /** Retained views belong to the underlying account client, across read wrappers. */
 export function detailReadSource(client: CmaWebClient): CmaWebClient {
-  return sources.get(client) ?? client;
+  return scopes.get(client)?.source ?? client;
+}
+
+/** Readers after Pause or Resume need a transport started after command acceptance. */
+export function invalidateSandboxRead(client: CmaWebClient, id: string) {
+  scopes.get(client)?.sandboxReads.get(id)?.controller.abort();
+}
+
+interface PendingRead<T> {
+  authority?: object;
+  controller: AbortController;
+  result: Promise<T>;
+  subscribers: number;
 }
 
 /** Share only pending reads inside one mounted identity scope; never cache authority. */
@@ -15,11 +31,11 @@ export function coalesceDetailReads(
   source = client,
 ) {
   const controllers = new Set<AbortController>();
-  const wrap = <T>(read: (id: string, options?: ReadOptions) => Promise<T>) => {
-    const pending = new Map<
-      string | symbol,
-      { authority?: object; controller: AbortController; result: Promise<T>; subscribers: number }
-    >();
+  const sandboxReads = new Map<string | symbol, PendingRead<SandboxDetail>>();
+  const wrap = <T>(
+    read: (id: string, options?: ReadOptions) => Promise<T>,
+    pending = new Map<string | symbol, PendingRead<T>>(),
+  ) => {
     return (id: string, options?: ReadOptions): Promise<T> => {
       const signal = options?.signal;
       if (signal?.aborted) return Promise.reject(signal.reason);
@@ -69,7 +85,7 @@ export function coalesceDetailReads(
   };
   const wrapped: CmaWebClient = {
     ...client,
-    readSandbox: wrap(client.readSandbox.bind(client)),
+    readSandbox: wrap(client.readSandbox.bind(client), sandboxReads),
     readWorkspace: wrap(client.readWorkspace.bind(client)),
     readAgent: wrap(client.readAgent.bind(client)),
     readAgentTranscript: wrap(client.readAgentTranscript.bind(client)),
@@ -78,7 +94,7 @@ export function coalesceDetailReads(
     readAgentSource: wrap(client.readAgentSource.bind(client)),
     readAgentProvenance: wrap(client.readAgentProvenance.bind(client)),
   };
-  sources.set(wrapped, detailReadSource(source));
+  scopes.set(wrapped, { source: detailReadSource(source), sandboxReads });
   return {
     client: wrapped,
     dispose() {

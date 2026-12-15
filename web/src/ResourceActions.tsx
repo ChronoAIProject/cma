@@ -1,8 +1,13 @@
+import { useFundingDispatchGuard } from './data/useFundingDispatchGuard';
+import { fundingActionMessage, type FundingActionMessage } from './data/fundingActionMessage';
 import { useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { SandboxFundingError } from '@cma/client';
+import { useSandboxFunding } from './data/sandboxStanding';
 import type { ResourceChange } from './agent/resourceChange';
 import { Presence } from './ui/Presence';
 import type { CmaWebClient } from './api/client';
 import { CommandKeys } from './api/client';
+import { invalidateSandboxRead } from './api/detailReads';
 import type { TreeAction } from './shell/Tree';
 import type { NavigationState } from './shell/navigation';
 import { StopAgentDialog } from './agent/StopAgentDialog';
@@ -27,8 +32,12 @@ import {
 } from './useDeletionNotice';
 import { useHistoryExport } from './agent/useHistoryExport';
 import type { AppRoute } from './routing/routes';
-import { SandboxActionObservation } from './sandbox/useSandboxActionObservation';
-import { sandboxActionResource, type SandboxActionRequest } from './sandbox/sandboxActionRequest';
+import { SandboxActionObservations } from './sandbox/SandboxActionObservations';
+import {
+  publishSandboxActionToast,
+  sandboxActionResource,
+  type SandboxActionRequest,
+} from './sandbox/sandboxActionRequest';
 import { invalidateToasts, publishToast, setToastScope } from './state/toasts';
 import { useAcceptedDeletionChecks } from './data/acceptedDeletionChecks';
 import { useIdentityUncertain } from './auth/context';
@@ -55,6 +64,8 @@ export function useResourceActions(
   recheckEpoch?: number,
   navigation?: NavigationState,
 ) {
+  const funding = useSandboxFunding();
+  const canSpend = useFundingDispatchGuard();
   const changed = useRef(onChanged);
   useLayoutEffect(() => {
     changed.current = onChanged;
@@ -145,14 +156,15 @@ export function useResourceActions(
     ),
   );
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<string | FundingActionMessage>();
   const keys = useRef(new CommandKeys());
   const inFlight = useRef(false);
   const connectionScope = useMemo(() => ({ client, viewerId }), [client, viewerId]);
   const connections = useConnectionGate(enabled, connectionScope);
   const history = useHistoryExport(client, viewerId, authorized, authority);
   const execute = async (action: LifecycleAction) => {
-    if (!authorized || inFlight.current) return;
+    if (currentAuthority.current !== authority || !authorized || inFlight.current) return;
+    if (action.kind === 'revive_sandbox' && !canSpend()) return;
     inFlight.current = true;
     setPending(true);
     setError(undefined);
@@ -179,12 +191,13 @@ export function useResourceActions(
       });
     }
     try {
+      let acceptedRevision: number | undefined;
       switch (action.kind) {
         case 'pause_sandbox':
-          await client.pauseSandbox(action.sandboxId, options);
+          acceptedRevision = await client.pauseSandbox(action.sandboxId, options);
           break;
         case 'revive_sandbox':
-          await client.reviveSandbox(action.sandboxId, options);
+          acceptedRevision = await client.reviveSandbox(action.sandboxId, options);
           break;
         case 'delete_sandbox':
           await client.deleteSandbox(action.sandboxId, options);
@@ -202,25 +215,38 @@ export function useResourceActions(
       keys.current.settle(scope);
       if (currentAuthority.current !== authority) return;
       if (sandboxAction && toastScope) {
+        invalidateSandboxRead(client, sandboxAction.sandboxId);
         setSandboxRequest({
           action: sandboxAction,
           key: options.idempotencyKey,
           phase: 'accepted',
+          acceptedRevision,
           scope: toastScope,
         });
-        publishToast({
-          id: toastScope.resource,
-          scope: toastScope,
-          tone: 'info',
-          message:
-            sandboxAction.kind === 'pause_sandbox'
-              ? 'Pause request accepted.'
-              : 'Resume request accepted.',
-        });
+        publishSandboxActionToast(sandboxAction, toastScope, { kind: 'accepted' });
       }
       changed.current(action);
     } catch (failure: unknown) {
       if (currentAuthority.current !== authority) return;
+      if (failure instanceof SandboxFundingError && sandboxAction?.kind === 'revive_sandbox') {
+        funding?.reportRefusal(failure);
+        const recovering = sandboxRequests.some(
+          ({ key, phase }) => key === options.idempotencyKey && phase === 'uncertain',
+        );
+        if (!recovering) {
+          keys.current.settle(scope);
+          setSandboxRequests((requests) =>
+            requests.filter(({ key }) => key !== options.idempotencyKey),
+          );
+          setError({
+            kind: 'sandbox-funding-refusal',
+            status: failure.status,
+            action: 'resume',
+            scope: funding?.scope,
+          });
+          return;
+        }
+      }
       if (sandboxAction && toastScope) {
         setSandboxRequest({
           action: sandboxAction,
@@ -228,18 +254,7 @@ export function useResourceActions(
           phase: 'uncertain',
           scope: toastScope,
         });
-        publishToast({
-          id: toastScope.resource,
-          scope: toastScope,
-          tone: 'warning',
-          message: 'Sandbox request is not confirmed. Check progress or retry the action.',
-          action: onNavigate
-            ? {
-                label: 'View Sandbox progress',
-                run: () => onNavigate({ kind: 'sandbox', sandboxId: sandboxAction.sandboxId }),
-              }
-            : undefined,
-        });
+        publishSandboxActionToast(sandboxAction, toastScope, { kind: 'uncertain', onNavigate });
       } else {
         setError('The operation did not complete. Try again.');
       }
@@ -381,7 +396,10 @@ export function useResourceActions(
       deletion !== undefined ||
       stopping !== undefined ||
       connections.pending,
-    error: history.error ?? error ?? connections.error,
+    error:
+      history.error ??
+      fundingActionMessage(error, funding?.enabled ? funding.scope : undefined) ??
+      connections.error,
     viewAllDeletionReceipts: authorized && retained ? openDeletionList : undefined,
     viewDeletionStatus: noticeDisabled
       ? undefined
@@ -406,26 +424,17 @@ export function useResourceActions(
             }}
           />
         ) : null}
-        {currentSandboxRequests.map((sandboxRequest) => (
-          <SandboxActionObservation
-            key={sandboxRequest.key}
-            client={client}
-            request={sandboxRequest}
-            enabled={
-              authorized &&
-              sandboxRequest.scope.viewerId === viewerId &&
-              sandboxRequest.scope.authEpoch === authEpoch
-            }
-            onSettled={(complete) => {
-              setSandboxRequests((current) =>
-                current.filter((item) => item.key !== sandboxRequest.key),
-              );
-              if (currentAuthority.current === authority && (complete || authorized))
-                changed.current(sandboxRequest.action);
-            }}
-            onNavigate={onNavigate}
-          />
-        ))}
+        <SandboxActionObservations
+          client={client}
+          requests={currentSandboxRequests}
+          enabled={authorized}
+          onSettled={(request, complete) => {
+            setSandboxRequests((current) => current.filter((item) => item.key !== request.key));
+            if (currentAuthority.current === authority && (complete || authorized))
+              changed.current(request.action);
+          }}
+          onNavigate={onNavigate}
+        />
       </>
     ),
     overlay: (

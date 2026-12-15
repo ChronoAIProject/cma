@@ -7,34 +7,6 @@ import type { ComponentProps } from 'react';
 
 const preparing = { ...AGENT_DETAIL, status: 'starting' as const, readyAt: undefined };
 
-it.each([
-  [false, false, 'preparing', 96],
-  [true, false, 'idea', 48],
-  [false, true, 'failed', 48],
-  [true, true, 'failed', 48],
-] as const)(
-  'uses a still pixel poster with uncertain=%s and failed=%s',
-  (stale, failed, action, size) => {
-    const { container } = render(
-      <Panel
-        detail={{
-          ...preparing,
-          failure: failed ? { class: 'setup', detail: 'Failed' } : undefined,
-        }}
-        observation={{ sandbox: sandboxFixture(), stale }}
-      />,
-    );
-    const poster = container.querySelector('.agent-mascot__poster');
-    expect(poster).toHaveAttribute('src', expect.stringContaining(`/${action}/poster-`));
-    expect(poster).toHaveAttribute('width', String(size));
-    expect(container.querySelector('.agent-mascot__artwork')).toHaveAttribute(
-      'aria-hidden',
-      'true',
-    );
-    expect(container.querySelector('.agent-mascot__sprite')).toBeNull();
-  },
-);
-
 it('shows preparing until a real ready snapshot arrives, with recorded details collapsed', () => {
   const props = {
     observation: { sandbox: sandboxFixture(), stale: false },

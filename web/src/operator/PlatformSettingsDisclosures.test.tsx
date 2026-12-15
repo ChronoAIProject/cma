@@ -3,7 +3,7 @@ import { renderWithQueryClient as render } from '../test/query';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { PlatformSettings } from './PlatformSettings';
-import { testBudget } from './spendTestFixtures';
+import { testBudget } from '../test/spendTestFixtures';
 import { operatorClient, settings, stored } from './testFixtures';
 
 const EXPECTED_DETAILS_NAMES = [

@@ -247,11 +247,16 @@ export interface AppRouter {
   readonly route: AppRoute;
   readonly backgroundRoute?: AppRoute;
   readonly usageAppearanceNotice?: boolean;
+  readonly billingReturn?: boolean;
   readonly closeUsage?: () => void;
-  readonly navigate: (route: AppRoute, options?: { readonly replace?: boolean }) => void;
+  readonly navigate: (
+    route: AppRoute,
+    options?: { readonly replace?: boolean; readonly onCommit?: () => void },
+  ) => void;
 }
 
 interface RouteState {
+  readonly billingReturn?: boolean;
   readonly route: AppRoute;
   readonly backgroundRoute?: AppRoute;
   readonly usageAppearanceNotice?: boolean;
@@ -261,8 +266,7 @@ const SAFE_USAGE_BACKGROUND: AppRoute = { kind: 'agent_manager' };
 function savedBackground(): AppRoute | undefined {
   const value: unknown = window.history.state?.usageBackground;
   if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//')) return;
-  const path = new URL(value, window.location.origin).pathname;
-  const route = parseRoute(path);
+  const route = parseRoute(new URL(value, window.location.origin).pathname);
   return route.kind === 'usage' || route.kind === 'not_found' ? undefined : route;
 }
 
@@ -291,6 +295,8 @@ function currentRoute(): RouteState {
   return {
     route,
     usageAppearanceNotice,
+    billingReturn:
+      path === '/usage' && window.location.search === '?billing_return=1' && !window.location.hash,
     backgroundRoute:
       route.kind === 'usage' ? (savedBackground() ?? SAFE_USAGE_BACKGROUND) : undefined,
   };
@@ -347,7 +353,7 @@ export function useAppRouter(): AppRouter {
             : null;
       if (current.kind === 'usage' && next.kind === 'usage' && !options?.replace) return;
       const url = editingStatus ? path + window.location.search + window.location.hash : path;
-      controller().navigate(url, historyState, options?.replace);
+      controller().navigate(url, historyState, options?.replace, options?.onCommit);
     },
     [controller],
   );

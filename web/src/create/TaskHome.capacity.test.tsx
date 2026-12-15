@@ -9,6 +9,7 @@ import { sandboxFixture } from '../test/hierarchy';
 import { taskExperience } from '../test/taskExperience';
 import { lifecycleStorageKey } from './lifecycleIntent';
 import { TaskHome } from './TaskHome';
+import { AgentLifecycleCard } from './AgentLifecycleCard';
 
 const full = {
   resource: 'sandbox' as const,
@@ -31,6 +32,34 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
   sessionStorage.clear();
+});
+
+it.each([
+  { name: 'Task home', Form: TaskHome },
+  { name: 'Agent creation', Form: AgentLifecycleCard },
+])('$name subscribes to quota only when creating a new Sandbox', async ({ Form }) => {
+  vi.useFakeTimers();
+  const read = vi.fn().mockResolvedValue(full);
+  const props = {
+    client: client({ readSandboxCapacity: read }),
+    viewerId: 'owner',
+    canCreateSandbox: true,
+    onCreated: vi.fn(),
+    onClose: vi.fn(),
+  };
+  const view = render(<Form {...props} sandboxId="sandbox-a" />);
+  await act(() => vi.advanceTimersByTimeAsync(20_000));
+  await act(async () => {
+    fireEvent.focus(window);
+  });
+  expect(read).toHaveBeenCalledTimes(0);
+
+  view.rerender(<Form {...props} />);
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(read).toHaveBeenCalledTimes(1);
+  view.rerender(<Form {...props} workspaceId="workspace-b" />);
+  await act(() => vi.advanceTimersByTimeAsync(20_000));
+  expect(read).toHaveBeenCalledTimes(1);
 });
 
 it('keeps ten parents counted with eight Agents and browses every owner inventory page', async () => {

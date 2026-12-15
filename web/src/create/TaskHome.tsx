@@ -1,6 +1,8 @@
 import { useSandboxCapacity } from '../sandbox/useSandboxCapacity';
 import { SandboxCapacityPanel } from '../sandbox/SandboxCapacityPanel';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useContext, useEffect, useId, useRef, useState } from 'react';
+import { SandboxFundingContext } from '../data/sandboxStanding';
+import { SandboxFundingNotice } from '../usage/SandboxFundingNotice';
 import type { TaskHomeChecks, TaskHomeProps, TaskHomeWithCapacity } from './TaskHome.types';
 export type { TaskHomeProps } from './TaskHome.types';
 import { resourceScopeId } from '../data/sourceIdentity';
@@ -46,10 +48,11 @@ export function TaskHome(props: TaskHomeProps) {
   return <TaskHomeScope key={scope} {...props} />;
 }
 function TaskHomeScope(props: TaskHomeProps) {
-  const capacity = useSandboxCapacity(props.client, props.viewerId);
+  const contextual = Boolean(props.workspaceId || props.sandboxId);
+  const capacity = useSandboxCapacity(props.client, props.viewerId, !contextual);
   const pending =
     props.initialReadsPending !== undefined &&
-    (props.initialReadsPending || (!capacity.value && !capacity.error));
+    (props.initialReadsPending || (!contextual && !capacity.value && !capacity.error));
   const [visible, setVisible] = useState(!pending);
   if (!visible && !pending) setVisible(true);
   if (!visible) return <TaskComposerLoading />;
@@ -80,6 +83,7 @@ function TaskHomeContent({
   onComposerReady,
   onCloseManual,
 }: TaskHomeWithCapacity & { readonly checks: TaskHomeChecks }) {
+  const funding = useContext(SandboxFundingContext);
   const { policy, support } = checks;
   const titleModeSupported = useTaskTitleModeSupport(client);
   const [checkingCapacity, setCheckingCapacity] = useState(false);
@@ -199,6 +203,7 @@ function TaskHomeContent({
     },
   );
   const submissionDisabled =
+    funding?.blocked ||
     !policy.task_home_admission ||
     capacityUnavailable ||
     checkingCapacity ||
@@ -236,6 +241,7 @@ function TaskHomeContent({
       onNavigate={home?.onNavigate ?? onCreated}
       previews={previews}
     >
+      <SandboxFundingNotice funding={funding} />
       {contextual && policy.settled && !policy.task_home_admission && !intent ? (
         <Button
           variant="outline"

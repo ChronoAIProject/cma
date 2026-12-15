@@ -6,7 +6,7 @@ import { createRestWebClient } from '../api/rest';
 import { TaskHome } from './TaskHome';
 import { CreationFlow } from './CreationFlow';
 import { creationClient } from '../test/creation';
-import { taskClient } from './taskHomeTestSupport';
+import { taskClient } from '../test/taskHomeTestSupport';
 import { AVAILABLE_CAPACITY } from '../test/capacity';
 
 afterEach(() => {

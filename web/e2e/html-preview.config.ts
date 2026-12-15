@@ -12,7 +12,13 @@ export default defineConfig({
   workers: 1,
   use: { baseURL, headless: true, serviceWorkers: 'block' },
   projects: [
-    { name: 'chromium', use: { browserName: 'chromium' } },
+    {
+      name: 'chromium',
+      use: {
+        browserName: 'chromium',
+        launchOptions: { executablePath: process.env.CMA_E2E_BROWSER_PATH },
+      },
+    },
     { name: 'webkit', use: { browserName: 'webkit' } },
   ],
   webServer: {

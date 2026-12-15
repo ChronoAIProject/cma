@@ -12,7 +12,6 @@ import type {
   SandboxInputAvailability,
   SandboxResourceAvailability,
 } from './sandboxInput';
-import type { QueuedMessageControl } from './transport/queuedStatus';
 import type { QueuedInputsControl } from './transport/queuedInputsStatus';
 import type { SelectedRetiredAgent } from '../useDeletionNoticeReconciliation';
 import type { RetainedAgentRead } from './retainedHistory';
@@ -38,7 +37,6 @@ export interface AgentController {
   readonly retained?: RetainedAgentRead;
   readonly readSuggestionRequest?: () => LegacySuggestionRecord | InputRecord | null | undefined;
   readonly applyAgentTitle?: (title: string) => void;
-  readonly queuedMessage?: QueuedMessageControl;
   readonly queuedInputs?: QueuedInputsControl;
   readonly pendingMessage?: string;
   readonly inputCoolingDown?: boolean;
@@ -46,6 +44,7 @@ export interface AgentController {
   readonly acceptedMessage?: string;
   readonly acceptedSteeringMessage?: string;
   readonly acceptedInterruptionMessage?: string;
+  readonly pendingInterruption?: boolean;
   readonly pendingControl?: boolean;
   readonly controlNotice?: string;
   readonly controlsUnavailable?: boolean;
@@ -53,7 +52,7 @@ export interface AgentController {
   readonly stopRequest?: StopRequestState;
   readonly stopPresentation?: StopPresentation;
   readonly stopRetry?: StopRetryPhase;
-  readonly stopRetryElsewhere?: boolean;
+  readonly checkingStopReceipt?: boolean;
   readonly controlBaselineReady?: boolean;
   readonly recoverPending?: () => Promise<void>;
   readonly state: AgentResourceState;

@@ -203,7 +203,7 @@ async fn cancelled_shutdown_retains_results_deadline_and_closed_admission() {
         .is_err());
     assert!(matches!(sweep.next().await, SweepEvent::SchedulingStopped));
     let results = sweep.shutdown().await;
-    assert_eq!(start.elapsed(), Duration::from_secs(25));
+    assert_eq!(start.elapsed(), Duration::from_secs(3));
     assert_eq!(results.len(), 4);
     assert_eq!(
         results
