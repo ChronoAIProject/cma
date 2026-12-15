@@ -79,6 +79,7 @@ export function Sandboxes({
               <Button
                 size="sm"
                 aria-label={`Runtime details for ${label}`}
+                disabled={disabled}
                 onClick={() => setDetail(row.sandbox_id)}
               >
                 Runtime details

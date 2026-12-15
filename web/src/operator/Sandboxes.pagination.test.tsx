@@ -218,7 +218,11 @@ it('restores page two from the refreshed initial payload without displaying its 
   await act(async () => finishRefresh(initial('report-two')));
   await flush();
   expect(inventory().getByText(/50 per page · page 2$/)).toBeVisible();
-  expect(inventory().getByText('Loading usage page')).toBeVisible();
+  expect(inventory().getByText('Refreshing records')).toBeInTheDocument();
+  expect(inventory().getByRole('button', { name: 'report-one Sandbox 3' })).toBeDisabled();
+  expect(
+    inventory().getByRole('button', { name: 'Runtime details for report-one Sandbox 3' }),
+  ).toBeDisabled();
   expect(
     inventory().queryByText('report-two Sandbox 1', { selector: 'button' }),
   ).not.toBeInTheDocument();

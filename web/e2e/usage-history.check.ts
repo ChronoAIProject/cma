@@ -202,6 +202,18 @@ for (const width of [390, 1600]) {
       const refresh = new Promise<void>((resolve) => {
         releaseRefresh = resolve;
       });
+      let releasePage!: () => void;
+      const replacementPage = new Promise<void>((resolve) => {
+        releasePage = resolve;
+      });
+      let requestedPage = false;
+      await page.route('**/api/v1/usage/metrics/reports/*/sandboxes?*', async (route) => {
+        if (metrics.creates.length > 1) {
+          requestedPage = true;
+          await replacementPage;
+        }
+        return route.fallback();
+      });
       let initialRead = true;
       let refreshedRead: string | undefined;
       const memberPath = `/sandboxes/${sandboxId}`;
@@ -227,6 +239,13 @@ for (const width of [390, 1600]) {
       await closeHistory.scrollIntoViewIfNeeded();
       await closeHistory.focus();
       const body = dialog.locator('.modal__body');
+      const inventory = dialog.getByRole('region', { name: 'Usage inventory' });
+      const chart = inventory.getByRole('region', { name: 'Allocation comparison chart' });
+      const chartNode = await chart.elementHandle();
+      const originalRow = inventory.getByRole('button', {
+        name: 'Example environment',
+        exact: true,
+      });
       const scrollTop = await body.evaluate((node) => node.scrollTop);
       expect(scrollTop).toBeGreaterThan(0);
       metrics.presentationRows = metrics.presentationRows!.map((row) =>
@@ -235,6 +254,17 @@ for (const width of [390, 1600]) {
 
       try {
         await page.clock.fastForward(60_001);
+        await expect.poll(() => requestedPage).toBe(true);
+        await expect(chart).toBeAttached();
+        expect(await chartNode?.evaluate((node) => node.isConnected)).toBe(true);
+        await expect(originalRow).toBeDisabled();
+        await expect(inventory.getByRole('table')).toHaveAttribute('aria-busy', 'true');
+        await expect(inventory.getByRole('button', { name: 'Next usage page' })).toBeDisabled();
+        await expect(closeHistory).toBeFocused();
+        expect(
+          Math.abs((await body.evaluate((node) => node.scrollTop)) - scrollTop),
+        ).toBeLessThanOrEqual(1);
+        releasePage();
         await expect(
           dialog.getByRole('button', { name: 'Updated environment', exact: true }),
         ).toBeVisible();
@@ -248,6 +278,7 @@ for (const width of [390, 1600]) {
           detail.getByRole('heading', { name: 'Example environment', exact: true }),
         ).toBeVisible();
       } finally {
+        releasePage();
         releaseRefresh();
       }
 
