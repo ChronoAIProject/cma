@@ -6,6 +6,7 @@ import { accessRequests, type AgentAccessRequest } from './accessRequests';
 import { AgentAccessRequests } from './AgentAccessRequests';
 import { OwnerMessageStream } from './OwnerMessageStream';
 import { conversationFromTranscript } from './conversation';
+import type { ConversationState } from './model';
 
 const catalog = vi.hoisted(() => ({
   listServices: vi.fn(),
@@ -197,6 +198,40 @@ it('replaces the success notice only after the matching notification can be show
   view.rerender(draw(false, ['optional-service']));
   expect(await screen.findByRole('article')).toHaveTextContent(receipt);
   expect(screen.queryByText('Access active · Paper Review')).toBeNull();
+});
+
+it('keeps an open tool group mounted and focused during an access recheck', async () => {
+  vi.mocked(accessRequests.list).mockResolvedValue([]);
+  const conversation: ConversationState = {
+    ...conversationFromTranscript({ agentId: request.agent_id, throughSeq: 0, turns: [] }),
+    toolCalls: [
+      { id: 'call-one', title: 'Read sample index', kind: 'execute', status: 'completed' },
+      { id: 'call-two', title: 'Check sample entries', kind: 'execute', status: 'completed' },
+    ],
+  };
+  const draw = (enabled: boolean) => (
+    <OwnerMessageStream
+      agentId={request.agent_id}
+      viewerId="owner"
+      authorized
+      onApproval={vi.fn()}
+      accessRequests={{ granted: [], enabled }}
+      conversation={conversation}
+    />
+  );
+  const view = render(draw(true));
+  const toggle = screen.getByRole('button', { name: 'Ran 2 commands' });
+  await userEvent.click(toggle);
+  const firstTool = screen.getByRole('article', { name: 'Tool call: Read sample index' });
+  await waitFor(() => expect(accessRequests.list).toHaveBeenCalledTimes(1));
+
+  for (const enabled of [false, true]) {
+    view.rerender(draw(enabled));
+    expect(screen.getByRole('button', { name: 'Ran 2 commands' })).toBe(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(toggle).toHaveFocus();
+    expect(screen.getByRole('article', { name: 'Tool call: Read sample index' })).toBe(firstTool);
+  }
 });
 
 it('returns focus to the pending review after dismissal and reopens from the keyboard', async () => {

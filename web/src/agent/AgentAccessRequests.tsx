@@ -97,7 +97,6 @@ export function AgentAccessRequests({
     }
     return result;
   }, [catalogue, succeeded]);
-  if (!enabled) return render?.({ outcome: undefined, controls: null }) ?? null;
   const outcome = requests.find((item) => item.id === observed);
   const request =
     active ??
@@ -144,13 +143,13 @@ export function AgentAccessRequests({
     </>
   );
   return render ? (
-    <AccessNotifications value={notifications}>
-      {render({ outcome: result, controls })}
+    <AccessNotifications value={enabled ? notifications : undefined}>
+      {render(enabled ? { outcome: result, controls } : { outcome: undefined, controls: null })}
     </AccessNotifications>
-  ) : (
+  ) : enabled ? (
     <>
       {result?.content}
       {controls}
     </>
-  );
+  ) : null;
 }
