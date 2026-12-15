@@ -9,7 +9,7 @@ for (const theme of ['dark', 'light']) {
       page,
       baseURL,
     }, info) => {
-      await page.setViewportSize({ width, height: 900 });
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
       const local = await preparationFixture(page, baseURL!);
@@ -20,6 +20,8 @@ for (const theme of ['dark', 'light']) {
       await expect(
         preparation.getByRole('heading', { name: 'New agent', exact: true }),
       ).toBeVisible();
+      const setupDetails = preparation.getByText('Setup details', { exact: true });
+      await setupDetails.click();
       await expect(preparation.locator(`time[datetime="${acceptedAt}"]`)).toBeVisible();
       await expect(preparation.locator(`time[datetime="${progressAt}"]`)).toBeVisible();
       await expect(preparation.locator('.agent-mascot__poster')).toHaveCount(1);
@@ -37,12 +39,14 @@ for (const theme of ['dark', 'light']) {
       expect(request).toHaveLength(1);
       expect(JSON.parse(request[0]!.body).initial_message).toBe(original);
       await page.clock.runFor(250);
+      await setupDetails.click();
       await page.screenshot({
         path: info.outputPath(`preparation-before-id-${theme}-${width}.png`),
         animations: 'disabled',
       });
       await page.reload();
       await expect(input).toHaveValue(followup);
+      await setupDetails.click();
       await expect(preparation.locator(`time[datetime="${acceptedAt}"]`)).toBeVisible();
       expect(local.creates).toEqual(request);
       local.bind();
@@ -53,7 +57,9 @@ for (const theme of ['dark', 'light']) {
       );
       await expect(input).toHaveValue(followup);
       await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toHaveCount(0);
+      await setupDetails.click();
       await expect(page.getByRole('region', { name: 'Agent provisioning progress' })).toBeVisible();
+      await setupDetails.click();
       await page.screenshot({
         path: info.outputPath(`preparation-bound-${theme}-${width}.png`),
         animations: 'disabled',
@@ -81,6 +87,7 @@ for (const theme of ['dark', 'light']) {
       await page.getByLabel('Your task', { exact: true }).fill(original);
       await page.getByRole('button', { name: 'Start task', exact: true }).click();
       const preparation = page.getByRole('region', { name: 'Task preparation', exact: true });
+      await preparation.getByText('Setup details', { exact: true }).click();
       await expect(preparation.locator(`time[datetime="${acceptedAt}"]`)).toBeVisible();
       await page.getByRole('textbox', { name: 'Follow-up message', exact: true }).fill(followup);
       const request = structuredClone(local.creates);
@@ -132,6 +139,7 @@ test('LOCAL preparation keeps one visible mascot animating and falls back to its
   await page.getByLabel('Your task', { exact: true }).fill(original);
   await page.getByRole('button', { name: 'Start task', exact: true }).click();
   const preparation = page.getByRole('region', { name: 'Task preparation', exact: true });
+  await preparation.getByText('Setup details', { exact: true }).click();
   const current = preparation
     .getByRole('list', { name: 'Agent setup steps' })
     .locator('[aria-current="step"]');
@@ -180,6 +188,8 @@ test('LOCAL shared desktop setup advances with reduced motion through the first 
   await page.getByRole('button', { name: 'Start task', exact: true }).click();
 
   const preparation = page.getByRole('region', { name: 'Task preparation', exact: true });
+  const setupDetails = preparation.getByText('Setup details', { exact: true });
+  await setupDetails.click();
   const steps = preparation.getByRole('list', { name: 'Agent setup steps' });
   const current = steps.locator('[aria-current="step"]');
   const marker = current.locator('.statedot__ping');
@@ -215,6 +225,11 @@ test('LOCAL shared desktop setup advances with reduced motion through the first 
     local.report(phase, 'running', occurredAt);
     if (phase === 'desktop_preparation') local.bind();
     await page.clock.runFor(1_500);
+    if (phase === 'desktop_preparation') {
+      await expect(page).toHaveURL(new RegExp(`/agents/${local.boundary.agent.id}$`));
+      await expect(preparation.getByRole('textbox', { name: 'Follow-up message' })).toBeVisible();
+      await setupDetails.click();
+    }
     await expect(current).toContainText(label);
     await expect(current).toContainText('In progress');
     await expect(marker).toHaveCSS('animation-name', 'none');

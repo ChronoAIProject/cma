@@ -38,7 +38,7 @@ it.each(['provisioning'] as const)(
     render(draw({ onNavigate, onAction }, status));
     fireEvent.click(screen.getByRole('button', { name: 'Options for Agent one' }));
     const review = screen.getByRole('menuitem', { name: /^Review environment/ });
-    expect(review).toHaveTextContent('all Agents inside it');
+    expect(review).toHaveAccessibleName('Review environment');
     fireEvent.click(review);
     expect(onNavigate).toHaveBeenCalledExactlyOnceWith({ kind: 'sandbox', sandboxId: 'sbx_1' });
     expect(onAction).not.toHaveBeenCalled();

@@ -170,6 +170,7 @@ export function registerRedesignHomeCases() {
       fixture.failStatus();
       await page.clock.runFor(1500);
       await expect(page.getByRole('heading', { name: 'Setup updates interrupted' })).toBeVisible();
+      await page.getByText('Setup details', { exact: true }).click();
       await expect(page.getByText('Request accepted', { exact: true })).toBeVisible();
       await expect(page.getByRole('button', { name: 'Start another task' })).toHaveCount(0);
       await capture(page, info, theme, '07-stuck');

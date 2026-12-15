@@ -221,14 +221,10 @@ for (const theme of ['light', 'dark']) {
       ).toBeVisible();
       const details = page.locator('.preparation__details');
       const summary = details.locator('summary');
-      const progress = page.getByRole('region', {
-        name: 'Agent provisioning progress',
-        includeHidden: true,
-      });
+      const progress = details.getByRole('region', { name: 'Agent provisioning progress' });
       await expect(summary).toHaveText('Setup details');
       await expect(details).toHaveJSProperty('open', false);
-      await expect(progress).toHaveCount(1);
-      await expect(progress).toBeVisible();
+      await expect(progress).toHaveCount(0);
       await showFeedback();
       await capture('submitted-preparing');
       await summary.focus();

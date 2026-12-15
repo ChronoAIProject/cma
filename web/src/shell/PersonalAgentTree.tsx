@@ -16,7 +16,7 @@ import { IconDataOutline16 } from '../ui/icons';
 import { taskTitle } from './taskTitle';
 import { duplicateActionTargetLabels } from './treeActionLabels';
 import type { AgentDetail, AgentSummary, SandboxDetail } from '../api/types';
-import { setupEnvironmentRoute, SETUP_ENVIRONMENT_NOTICE } from '../agent/setupEnvironment';
+import { setupEnvironmentRoute } from '../agent/setupEnvironment';
 import { navigationStatuses } from './navigationStatuses';
 import { statusTone } from '../vocabulary/status';
 
@@ -216,7 +216,6 @@ export function PersonalAgentTree({
                 {
                   id: 'view_environment',
                   label: setupRoute ? 'Review environment' : 'View environment',
-                  reason: setupRoute ? SETUP_ENVIRONMENT_NOTICE : undefined,
                   icon: <IconDataOutline16 />,
                 },
               ]
