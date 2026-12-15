@@ -1,5 +1,6 @@
 import type { ComponentProps } from 'react';
 import type { CmaWebClient } from '../api/client';
+import { resourceScopeId } from '../data/sourceIdentity';
 import { MessageStream } from './MessageStream';
 import { conversationMedia } from './mediaSources';
 
@@ -11,6 +12,8 @@ interface OwnerMessageStreamProps extends Omit<
   readonly agentId: string;
   readonly viewerId?: string;
   readonly authorized: boolean;
+  readonly recheckingDeliveries?: boolean;
+  readonly deliveryOwnerMismatch?: boolean;
 }
 
 /** Keep owner conversation reads scoped to the currently authorized Agent. */
@@ -19,15 +22,23 @@ export function OwnerMessageStream({
   agentId,
   viewerId,
   authorized,
+  recheckingDeliveries = false,
+  deliveryOwnerMismatch = false,
   ...stream
 }: OwnerMessageStreamProps) {
+  const deliveryClient = client?.deliverables;
+  const sourceId = resourceScopeId(deliveryClient);
   return (
     <MessageStream
       {...stream}
       retainedOutput={client && viewerId && authorized ? { client, agentId, viewerId } : undefined}
       deliverables={
-        client?.deliverables && viewerId && authorized
-          ? { agentId, viewerId, client: client.deliverables }
+        !deliveryOwnerMismatch && deliveryClient && viewerId
+          ? authorized
+            ? { agentId, viewerId, client: deliveryClient }
+            : recheckingDeliveries && !stream.retained && sourceId !== null
+              ? { kind: 'rechecking', agentId, viewerId, sourceId }
+              : undefined
           : undefined
       }
       media={conversationMedia(

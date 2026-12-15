@@ -233,6 +233,7 @@ export function ConsoleContent({
         viewPosition={viewPosition}
         accessUncertain={accessUncertain || retirementPending}
         accessAuthorized={agentAccess.personalReady && !accessUncertain}
+        recheckingDeliveries={access.recheckingPersonalView && !retirementPending}
         keepSettings={usageOverlay && !retirementPending}
         firstSendContext={{ authEpoch, visible: visible && !user.visitor }}
         filesOpen={panel === 'browser'}

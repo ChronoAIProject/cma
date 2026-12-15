@@ -1,6 +1,7 @@
 import { mkdir, readFile } from 'node:fs/promises';
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
+import { emulateHidden, heldResponse } from './fe-auth-reads.fixture';
 
 const hash = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
 const first = {
@@ -33,8 +34,8 @@ for (const appearance of ['light', 'dark'])
     test(`LOCAL answer deliveries retain versions and save verified bytes at ${width}px in ${appearance}`, async ({
       page,
       baseURL,
-    }) => {
-      await page.setViewportSize({ width, height: 1000 });
+    }, testInfo) => {
+      await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 });
       await page.addInitScript((mode) => localStorage.setItem('cma:appearance', mode), appearance);
       const boundary = new LocalStartup();
       const timestamp = '2026-11-03T01:00:00Z';
@@ -86,11 +87,11 @@ for (const appearance of ['light', 'dark'])
       });
       await page.goto('/agents/agt_contract');
       await expect(page.getByText('The document is ready.', { exact: true })).toBeVisible();
-      const evidence = '/tmp/cma-ticket07-evidence';
-      await mkdir(evidence, { recursive: true });
+      const evidence = process.env.CMA_TAB_RETURN_EVIDENCE;
+      if (evidence) await mkdir(evidence, { recursive: true });
       if (process.env.CMA_DELIVERABLE_BEFORE === '1') {
         await page.screenshot({
-          path: `${evidence}/before-${width}-${appearance}.png`,
+          path: testInfo.outputPath('before.png'),
           fullPage: true,
         });
         return;
@@ -112,7 +113,9 @@ for (const appearance of ['light', 'dark'])
       expect(await readFile((await file.path())!, 'utf8')).toBe('abc');
       expect(requests.filter((path) => path.endsWith(first.id))).toHaveLength(2);
       await page.screenshot({
-        path: `${evidence}/after-${width}-${appearance}.png`,
+        path: evidence
+          ? `${evidence}/after-${width}-${appearance}.png`
+          : testInfo.outputPath('after.png'),
         fullPage: true,
       });
       await page.reload();
@@ -202,4 +205,239 @@ test('LOCAL long history fetches visible references only and keeps the reader st
     .poll(async () => Math.abs((await anchor.boundingBox())!.y - before))
     .toBeLessThanOrEqual(2);
   expect(requests).toHaveLength(1);
+});
+
+function tabReturnConversation() {
+  const boundary = new LocalStartup();
+  const timestamp = '2026-11-03T01:00:00Z';
+  boundary.events = Array.from({ length: 16 }, (_, index) => {
+    const seq = index * 4 + 1;
+    return [
+      { seq, appended_at: timestamp, kind: { type: 'turn_started', turn_sequence: seq } },
+      {
+        seq: seq + 1,
+        appended_at: timestamp,
+        kind: { type: 'owner_message', content: 'Request ' + index },
+      },
+      {
+        seq: seq + 2,
+        appended_at: timestamp,
+        kind: {
+          type: 'agent_message',
+          content: index === 5 ? 'The document is ready.\n' + marker(second) : 'Answer ' + index,
+        },
+      },
+      {
+        seq: seq + 3,
+        appended_at: timestamp,
+        kind: { type: 'turn_completed', turn_sequence: seq },
+      },
+    ];
+  }).flat();
+  return boundary;
+}
+
+async function hideAndReturn(page: Page, onHidden: () => void) {
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    await emulateHidden(page, true);
+    onHidden();
+    await cdp.send('Page.setWebLifecycleState', { state: 'frozen' });
+    await cdp.send('Page.setWebLifecycleState', { state: 'active' });
+    await emulateHidden(page, false);
+  } finally {
+    await cdp.detach();
+  }
+}
+
+function holdNextRead() {
+  return { started: heldResponse(), hold: heldResponse() };
+}
+
+const accessPath = '**/api/v1/resource-access/agent/agt_contract';
+const deliveriesPath = '**/api/v1/agents/agt_contract/answers/**/deliverables';
+
+function documentDeliveries() {
+  return { agent_id: 'agt_contract', answer_id: 'event:23', turn_sequence: 21, items: [second] };
+}
+
+for (const viewport of [
+  { width: 1440, height: 900 },
+  { width: 390, height: 844 },
+]) {
+  test(
+    'LOCAL tab return keeps mounted answer deliveries at ' + viewport.width + 'px',
+    async ({ page, baseURL }) => {
+      await page.setViewportSize(viewport);
+      await tabReturnConversation().route(page, baseURL!);
+      const account = holdNextRead();
+      const proof = holdNextRead();
+      const metadata = holdNextRead();
+      let returning = false;
+      await page.route('**/auth/session', async (route) => {
+        if (returning) {
+          account.started.release();
+          await account.hold.ready;
+        }
+        await route.fallback();
+      });
+      await page.route(accessPath, async (route) => {
+        if (returning) {
+          proof.started.release();
+          await proof.hold.ready;
+        }
+        await route.fallback();
+      });
+      await page.route(deliveriesPath, async (route) => {
+        if (returning) {
+          metadata.started.release();
+          await metadata.hold.ready;
+        }
+        await route.fulfill({ json: documentDeliveries() });
+      });
+
+      await page.goto('/agents/agt_contract');
+      const answer = page.getByRole('article').filter({ hasText: 'The document is ready.' });
+      await answer.scrollIntoViewIfNeeded();
+      const list = answer.getByRole('list', { name: 'Answer deliverables' });
+      const download = list.getByRole('button', { name: 'Download ' + second.reference.name });
+      await expect(download).toBeEnabled();
+      const audit = await list.evaluateHandle((original) => {
+        const row = original.firstElementChild;
+        const group = original.parentElement;
+        const article = original.closest('article');
+        const following = article?.nextElementSibling;
+        let viewport = article?.parentElement;
+        while (viewport && !['auto', 'scroll'].includes(getComputedStyle(viewport).overflowY))
+          viewport = viewport.parentElement;
+        if (!row || !group || !following || !viewport) throw new Error('Missing delivery geometry');
+        viewport.scrollTop +=
+          group.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 12;
+        const height = group.getBoundingClientRect().height;
+        const top = following.getBoundingClientRect().top;
+        const bounds = viewport.getBoundingClientRect();
+        if (
+          viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 48 ||
+          top < bounds.top ||
+          top >= bounds.bottom
+        )
+          throw new Error('The following message must be visible in an unpinned conversation');
+
+        const originalAncestors = new Set<Node>([row, original]);
+        for (let node: HTMLElement | null = group; node; node = node.parentElement)
+          originalAncestors.add(node);
+        let removed = false;
+        let checking = false;
+        let deviation = 0;
+        let frame = 0;
+        const inspect = (records: MutationRecord[]) => {
+          for (const record of records) {
+            for (const node of record.removedNodes) removed ||= originalAncestors.has(node);
+            for (const node of record.addedNodes)
+              checking ||= node.textContent?.includes('Checking answer deliveries…') === true;
+          }
+        };
+        const observer = new MutationObserver(inspect);
+        observer.observe(document.body, { childList: true, subtree: true });
+        const sample = () => {
+          deviation = Math.max(
+            deviation,
+            Math.abs(group.getBoundingClientRect().height - height),
+            Math.abs(following.getBoundingClientRect().top - top),
+          );
+        };
+        const tick = () => {
+          sample();
+          frame = requestAnimationFrame(tick);
+        };
+        tick();
+        return {
+          sample,
+          finish() {
+            inspect(observer.takeRecords());
+            observer.disconnect();
+            cancelAnimationFrame(frame);
+            sample();
+            return { removed, checking, deviation, sameRow: original.firstElementChild === row };
+          },
+        };
+      });
+      try {
+        await hideAndReturn(page, () => {
+          returning = true;
+        });
+        for (const checkpoint of [account, proof, metadata]) {
+          await checkpoint.started.ready;
+          await audit.evaluate((value) => value.sample());
+          expect
+            .soft(await list.count(), 'mounted list while authorization or metadata is pending')
+            .toBe(1);
+          if (await list.count()) await expect(download).toBeDisabled();
+          checkpoint.hold.release();
+        }
+        await expect(download).toBeEnabled();
+        const result = await audit.evaluate((value) => value.finish());
+        expect(result, 'original list and row survive the entire tab return').toMatchObject({
+          removed: false,
+          checking: false,
+          sameRow: true,
+        });
+        expect(result.deviation).toBeLessThanOrEqual(1);
+      } finally {
+        for (const checkpoint of [account, proof, metadata]) checkpoint.hold.release();
+        await audit.dispose();
+      }
+    },
+  );
+}
+
+test('LOCAL confirmed refusal on tab return clears answer deliveries and preview', async ({
+  page,
+  baseURL,
+}) => {
+  await tabReturnConversation().route(page, baseURL!);
+  const proof = holdNextRead();
+  const preview = holdNextRead();
+  let returning = false;
+  await page.route(accessPath, async (route) => {
+    if (!returning) return route.fallback();
+    proof.started.release();
+    await proof.hold.ready;
+    await route.fulfill({ status: 403, json: { code: 'forbidden', detail: 'Access refused.' } });
+  });
+  await page.route('**/api/v1/agents/agt_contract/answers/**', async (route) => {
+    if (new URL(route.request().url()).pathname.endsWith('/deliverables')) {
+      await route.fulfill({ json: documentDeliveries() });
+    } else {
+      preview.started.release();
+      await preview.hold.ready;
+      await route.fulfill({ json: { ...documentDeliveries(), item: second } });
+    }
+  });
+  const downloads: string[] = [];
+  page.on('download', (download) => downloads.push(download.suggestedFilename()));
+  await page.goto('/agents/agt_contract');
+  await page.getByText('The document is ready.', { exact: true }).scrollIntoViewIfNeeded();
+  const name = page.getByRole('button', { name: 'Preview ' + second.reference.name });
+  await name.click();
+  const panel = page.getByRole('complementary', { name: 'Deliverable preview' });
+  await expect(panel).toBeVisible();
+  await preview.started.ready;
+  try {
+    await hideAndReturn(page, () => {
+      returning = true;
+    });
+    await proof.started.ready;
+    await expect(name).toBeDisabled();
+    await expect(panel).toHaveCount(0);
+    proof.hold.release();
+    await expect(page.getByRole('heading', { name: 'Files from this task' })).toHaveCount(0);
+    await expect(page.getByText(second.reference.name, { exact: true })).toHaveCount(0);
+    preview.hold.release();
+    await expect(page.getByText(second.reference.name, { exact: true })).toHaveCount(0);
+    expect(downloads).toEqual([]);
+  } finally {
+    proof.hold.release();
+    preview.hold.release();
+  }
 });
