@@ -246,8 +246,8 @@ export function FileWorkspace({
       const value = await reads.content(file.path);
       if (revision === previewRevision.current) {
         markRuntimeReady();
-        setContent(value);
-        if (!mime) setDraft(saving.readDraft(value));
+        if (mime) setContent(value);
+        else setDraft(saving.applyTextRead(value));
       }
     } catch (cause) {
       if (revision === previewRevision.current) failure(cause);

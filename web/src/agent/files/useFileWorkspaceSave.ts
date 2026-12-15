@@ -104,10 +104,19 @@ export function useFileWorkspaceSave({
     visible,
   ]);
 
-  function readDraft(value: AgentFileContent) {
+  function applyTextRead(value: AgentFileContent) {
+    const record = enabled ? owner?.read(scope, value.path) : undefined;
+    if (record?.kind === 'settled' && record.outcome.kind === 'saved') {
+      const confirmed =
+        value.sha256 === record.input.originalDigest ? record.outcome.content : value;
+      recoveredDigest.current = undefined;
+      setContent(confirmed);
+      if (record.feedback !== 'waiting') owner?.clear(scope, value.path, record.id);
+      return textContent(confirmed);
+    }
+
+    setContent(value);
     const text = textContent(value);
-    if (!enabled) return text;
-    const record = owner?.read(scope, value.path);
     if (
       record?.kind === 'pending' &&
       record.input.path === value.path &&
@@ -121,7 +130,6 @@ export function useFileWorkspaceSave({
     )
       return text;
     if (
-      record.outcome.kind === 'saved' ||
       record.input.text === text ||
       (record.outcome.kind === 'rejected' && isFileSaveDenial(record.outcome.error))
     ) {
@@ -173,7 +181,7 @@ export function useFileWorkspaceSave({
 
   return {
     save,
-    readDraft,
+    applyTextRead,
     discard,
     pending,
     pendingPath,

@@ -335,6 +335,47 @@ it('announces a receipt while the returning editor is still loading', async () =
   expect(write).toHaveBeenCalledTimes(1);
 });
 
+it.each([
+  ['a pre-commit read', 'original', digest, 'edited', savedDigest],
+  ['an independent edit', 'server edit', 'c'.repeat(64), 'server edit', 'c'.repeat(64)],
+] as const)(
+  'uses the correct save precondition after %s arrives late',
+  async (_label, readText, readDigest, expectedText, expectedDigest) => {
+    const { show, pending, read, write } = await fixture();
+    const returningRead = deferred<Awaited<ReturnType<AgentFilesClient['read']>>>();
+    show('home');
+    read.mockReturnValueOnce(returningRead.promise);
+    show('files');
+    await select();
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    await act(async () => pending.resolve(receipt));
+    await screen.findByText('File saved.', { selector: 'li *' });
+    await act(async () => returningRead.resolve(content(readText, readDigest)));
+
+    const returnedEditor = await editor();
+    expect.soft(returnedEditor).toHaveValue(expectedText);
+    expect(save()).toBeDisabled();
+    expect(write).toHaveBeenCalledTimes(1);
+
+    const nextText = 'next edit';
+    write.mockResolvedValueOnce({
+      ...receipt,
+      size_bytes: nextText.length,
+      sha256: 'd'.repeat(64),
+    });
+    fireEvent.change(returnedEditor, { target: { value: nextText } });
+    fireEvent.click(save());
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+    expect(write).toHaveBeenNthCalledWith(
+      2,
+      'agent-one',
+      { path: file.path, content_base64: encode(nextText), expected_sha256: expectedDigest },
+      expect.anything(),
+    );
+    await waitFor(() => expect(save()).toBeDisabled());
+  },
+);
+
 it('reloads the server version after explicitly discarding a conflicted draft', async () => {
   const { pending, read, write } = await fixture();
   await act(async () =>
