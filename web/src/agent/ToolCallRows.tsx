@@ -248,9 +248,10 @@ export const ToolCallGroup = memo(function ToolCallGroup({
   readonly activeRunId?: string;
   readonly details?: ToolDetailsControl;
 }) {
-  const [open, setOpen] = useState(() =>
-    group.items.some((tool) => tool.id === details?.selectedId),
-  );
+  const containsSelectedTool =
+    details?.selectedId !== undefined && group.items.some((tool) => tool.id === details.selectedId);
+  const [open, setOpen] = useState(containsSelectedTool);
+  if (containsSelectedTool && !open) setOpen(true);
   const rowsId = useId();
   const settled = group.items.filter((tool) => !isPendingTool(tool));
   const summary = summarizeTools(group.items, settled);

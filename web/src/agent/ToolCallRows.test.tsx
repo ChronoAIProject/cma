@@ -146,6 +146,50 @@ it('keeps a finished command’s dialog open when an earlier command settles', a
   expect(screen.getAllByRole('article', { name: /^Tool call:/ })).toHaveLength(2);
 });
 
+it('keeps the selected command reachable when a plan disappears between two finished commands', async () => {
+  const actor = userEvent.setup();
+  const base = conversationFromTranscript({ agentId: 'agent', throughSeq: 0, turns: [] });
+  const first = call('first', 'completed', { order: 1 });
+  const second = call('second', 'completed', {
+    order: 3,
+    output: { text: 'Second command result', truncated: false },
+  });
+  const plan = {
+    id: 'plan',
+    runId: '1',
+    order: 2,
+    entries: [{ title: 'Check the examples', status: 'in_progress' }],
+  };
+  const conversation = { ...base, toolCalls: [first, second], plans: [plan] };
+  const { rerender } = render(<MessageStream conversation={conversation} onApproval={vi.fn()} />);
+  const [firstGroup, secondGroup] = screen.getAllByRole('button', { name: 'Ran 1 command' });
+  const planCard = screen.getByRole('region', { name: 'Plan' });
+  expect(
+    firstGroup!.compareDocumentPosition(planCard) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    planCard.compareDocumentPosition(secondGroup!) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(firstGroup).toHaveAttribute('aria-expanded', 'false');
+  await actor.click(secondGroup!);
+  await actor.click(screen.getByRole('button', { name: /Call second/ }));
+  const dialog = screen.getByRole('dialog', { name: 'Tool details' });
+
+  rerender(<MessageStream conversation={{ ...conversation, plans: [] }} onApproval={vi.fn()} />);
+  expect(screen.getByRole('dialog', { name: 'Tool details' })).toBe(dialog);
+  expect(within(dialog).getByLabelText('Recorded output')).toHaveTextContent(
+    'Second command result',
+  );
+  await actor.keyboard('{Escape}');
+
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Ran 2 commands' })).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  );
+  expect(screen.getByRole('button', { name: /Call second/ })).toHaveFocus();
+});
+
 describe('ToolCallGroup', () => {
   it('keeps command results inside their rows beside the same open plan', async () => {
     const actor = userEvent.setup();
