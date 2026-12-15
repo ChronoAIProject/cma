@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { deferred } from '../data/testing/deferred.test-support';
-import { checkCreateAccount, CreateAccountError } from './createAccount';
+import { checkCreateAccount } from './createAccount';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -18,7 +18,10 @@ it.each(['deadline', 'cancellation'] as const)(
     expect(read).toHaveBeenCalledOnce();
     const stopped =
       stop === 'deadline'
-        ? expect(check).rejects.toBeInstanceOf(CreateAccountError)
+        ? expect(check).rejects.toMatchObject({
+            kind: 'account-unconfirmed',
+            message: 'Could not confirm your CMA account. Try again.',
+          })
         : expect(check).rejects.toMatchObject({ name: 'AbortError' });
     if (stop === 'deadline') deadline.abort();
     else cancellation.abort();

@@ -7,6 +7,7 @@ import { currentTransportUser } from '../auth/retryMetadata';
 import { deferred } from '../data/testing/deferred.test-support';
 import { clearPersistedOnOwnerChange } from '../state/persisted';
 import { useLifecycleIntent } from './lifecycleIntent';
+import { lifecycleFailureMessage } from './lifecycleFailure';
 import { emptyTaskDraft, openTaskDraftStore } from './taskDraftStorage';
 import { retainTaskViewer } from './taskIdentity';
 
@@ -159,7 +160,9 @@ it('stops when the account check times out and ignores a late reply', async () =
   expect(timer).toHaveBeenCalledWith(3000);
   await act(() => timeout.abort(new DOMException('Timeout', 'TimeoutError')));
   expect(view.result.current.pending).toBe(false);
-  expect(view.result.current.failure).toEqual({ kind: 'account' });
+  expect(
+    lifecycleFailureMessage(view.result.current.failure, { label: 'Try again', kind: 'recover' }),
+  ).toBe('Could not confirm your CMA account. Try again.');
   await act(() => held.resolve(session(owner)));
   expect(f.create).not.toHaveBeenCalled();
   expect(openTaskDraftStore(owner).read().draft.text).toBe(draft.text);
@@ -195,6 +198,134 @@ it('discards an owner answer superseded by another live account read', async () 
   await act(() => held.resolve(session(owner)));
   expect(f.create).not.toHaveBeenCalled();
   expect(openTaskDraftStore(owner).read().draft.text).toBe(draft.text);
+});
+
+it.each(['Start read first', 'background read first'])(
+  'starts once when overlapping reads return the same account, %s',
+  async (order) => {
+    const f = fixture();
+    const startRead = deferred<Response>();
+    const backgroundRead = deferred<Response>();
+    f.account.mockReturnValueOnce(startRead.promise).mockReturnValueOnce(backgroundRead.promise);
+    const view = f.mount();
+    await act(async () => {
+      void view.result.current.submit(body, draft.revision);
+    });
+    const background = f.readAccount();
+
+    const [first, last] =
+      order === 'Start read first' ? [startRead, backgroundRead] : [backgroundRead, startRead];
+    await act(() => first.resolve(session(owner)));
+    expect(f.create).not.toHaveBeenCalled();
+    expect(view.result.current.pending).toBe(true);
+    await act(() => last.resolve(session(owner)));
+    await expect(background).resolves.toBe(owner);
+    expect(f.create).toHaveBeenCalledOnce();
+    expect(f.account).toHaveBeenCalledTimes(2);
+  },
+);
+
+it.each([
+  ['same account throughout', owner, true],
+  ['changes to another account and back', other, false],
+  ['signs out and back in', undefined, false],
+] as const)('checks three overlapping reads when the account %s', async (_name, middle, send) => {
+  const f = fixture();
+  const startRead = deferred<Response>();
+  const middleRead = deferred<Response>();
+  const lastRead = deferred<Response>();
+  f.account
+    .mockReturnValueOnce(startRead.promise)
+    .mockReturnValueOnce(middleRead.promise)
+    .mockReturnValueOnce(lastRead.promise);
+  const view = f.mount();
+  await act(async () => {
+    void view.result.current.submit(body, draft.revision);
+  });
+  const background = [f.readAccount(), f.readAccount()];
+
+  await act(() => lastRead.resolve(session(owner)));
+  await act(() => startRead.resolve(session(owner)));
+  expect(f.create).not.toHaveBeenCalled();
+  expect(view.result.current.pending).toBe(true);
+  await act(() => middleRead.resolve(session(middle)));
+
+  await Promise.all(background);
+  expect(f.create).toHaveBeenCalledTimes(send ? 1 : 0);
+  expect(f.account).toHaveBeenCalledTimes(3);
+  if (!send) expect(view.result.current.failure).toEqual({ kind: 'account' });
+});
+
+it('keeps the draft and reports unavailable confirmation when the newest read fails', async () => {
+  const f = fixture();
+  const startRead = deferred<Response>();
+  const backgroundRead = deferred<Response>();
+  f.account.mockReturnValueOnce(startRead.promise).mockReturnValueOnce(backgroundRead.promise);
+  const view = f.mount();
+  await act(async () => {
+    void view.result.current.submit(body, draft.revision);
+  });
+  const background = f.readAccount().catch((error: unknown) => error);
+  await act(() => startRead.resolve(session(owner)));
+  await act(() => backgroundRead.reject(new TypeError('Network unavailable')));
+  await background;
+  expect(f.create).not.toHaveBeenCalled();
+  expect(
+    lifecycleFailureMessage(view.result.current.failure, { label: 'Try again', kind: 'recover' }),
+  ).toBe('Could not confirm your CMA account. Try again.');
+  expect(openTaskDraftStore(owner).read().draft.text).toBe(draft.text);
+});
+
+it('uses the newer account when it finishes after the Start read', async () => {
+  const f = fixture();
+  const startRead = deferred<Response>();
+  const backgroundRead = deferred<Response>();
+  f.account.mockReturnValueOnce(startRead.promise).mockReturnValueOnce(backgroundRead.promise);
+  const view = f.mount();
+  await act(async () => {
+    void view.result.current.submit(body, draft.revision);
+  });
+  const background = f.readAccount();
+  await act(() => startRead.resolve(session(owner)));
+  expect(view.result.current.pending).toBe(true);
+  await act(() => backgroundRead.resolve(session(other)));
+  await expect(background).resolves.toBe(other);
+  expect(f.create).not.toHaveBeenCalled();
+  expect(view.result.current.failure).toEqual({ kind: 'account' });
+});
+
+it('keeps the draft and reports unavailable confirmation when overlapping reads exceed the limit', async () => {
+  const f = fixture();
+  const startRead = deferred<Response>();
+  f.account.mockReturnValueOnce(startRead.promise);
+  const view = f.mount();
+  await act(async () => {
+    void view.result.current.submit(body, draft.revision);
+  });
+  await Promise.all(Array.from({ length: 8 }, () => f.readAccount()));
+  await act(() => startRead.resolve(session(owner)));
+  expect(f.create).not.toHaveBeenCalled();
+  expect(f.account).toHaveBeenCalledTimes(9);
+  expect(view.result.current.failure).toEqual({ kind: 'account-unconfirmed' });
+  expect(openTaskDraftStore(owner).read().draft.text).toBe(draft.text);
+});
+
+it('aborts Start while it is waiting for a newer account read', async () => {
+  const f = fixture();
+  const startRead = deferred<Response>();
+  const backgroundRead = deferred<Response>();
+  f.account.mockReturnValueOnce(startRead.promise).mockReturnValueOnce(backgroundRead.promise);
+  const view = f.mount();
+  await act(async () => {
+    void view.result.current.submit(body, draft.revision);
+  });
+  const background = f.readAccount();
+  await act(() => startRead.resolve(session(owner)));
+  expect(view.result.current.pending).toBe(true);
+  act(() => expect(view.result.current.clear()).toBe(true));
+  await act(() => backgroundRead.resolve(session(owner)));
+  await expect(background).resolves.toBe(owner);
+  expect(f.create).not.toHaveBeenCalled();
 });
 
 it('starts a new account read for Start while an older read is still pending', async () => {

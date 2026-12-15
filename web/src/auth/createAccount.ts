@@ -1,11 +1,16 @@
 import { raceWithAbortSignal } from '@cma/client';
 import type { CmaWebClient } from '../api/client';
 
-export const createAccountMessage = 'Your CMA account may have changed.';
+export const createAccountMessages = {
+  account: 'Your CMA account may have changed.',
+  'account-unconfirmed': 'Could not confirm your CMA account. Try again.',
+};
+
+export type CreateAccountFailureKind = keyof typeof createAccountMessages;
 
 export class CreateAccountError extends Error {
-  constructor() {
-    super(createAccountMessage);
+  constructor(readonly kind: CreateAccountFailureKind) {
+    super(createAccountMessages[kind]);
   }
 }
 
@@ -15,10 +20,18 @@ export async function checkCreateAccount(
   signal?: AbortSignal,
 ) {
   signal?.throwIfAborted();
-  if (!read || !owner) throw new CreateAccountError();
+  if (!owner) throw new CreateAccountError('account');
+  if (!read) throw new CreateAccountError('account-unconfirmed');
   const timeout = AbortSignal.timeout(3000);
   const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout;
-  const account = await raceWithAbortSignal(deadline, () => read(deadline)).catch(() => undefined);
+  let account: string | undefined;
+  try {
+    account = await raceWithAbortSignal(deadline, () => read(deadline));
+  } catch {
+    signal?.throwIfAborted();
+    throw new CreateAccountError('account-unconfirmed');
+  }
   signal?.throwIfAborted();
-  if (deadline.aborted || account !== owner) throw new CreateAccountError();
+  if (deadline.aborted) throw new CreateAccountError('account-unconfirmed');
+  if (account !== owner) throw new CreateAccountError('account');
 }

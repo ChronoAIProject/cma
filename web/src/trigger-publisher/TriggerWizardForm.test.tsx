@@ -198,7 +198,7 @@ it('checks the live account before resending a restored draft', async () => {
   await actor.click(screen.getByRole('button', { name: 'Retry original request' }));
   await waitFor(() => expect(readCreateAccount).toHaveBeenCalledTimes(2));
   await act(async () => late.expire());
-  await screen.findByText('Your CMA account may have changed.');
+  await screen.findByText('Could not confirm your CMA account. Try again.');
   await act(async () => late.resolve(owner));
   expect(fixture.triggers.create).not.toHaveBeenCalled();
 

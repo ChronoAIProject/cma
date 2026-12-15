@@ -4,7 +4,11 @@ import { useRetryCooldown } from '../ui/useRetryCooldown';
 import { refreshSandboxCapacity } from '../sandbox/useSandboxCapacity';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ProtocolError, SandboxFundingError } from '@cma/client';
-import { checkCreateAccount } from '../auth/createAccount';
+import {
+  checkCreateAccount,
+  CreateAccountError,
+  type CreateAccountFailureKind,
+} from '../auth/createAccount';
 import { SandboxFundingContext } from '../data/sandboxStanding';
 import { readGate, retryLifecycleRead } from '../api/readRetry';
 import { BusinessReadError } from '../api/rest/businessReadProblem';
@@ -278,23 +282,23 @@ export function useLifecycleIntent(
     try {
       const readCreateAccount = client.readCreateAccount;
       if (readCreateAccount) {
-        let accountChecked = false;
+        let accountFailure: CreateAccountFailureKind | undefined;
         try {
           // Hold the owner-scoped records while the account read is in flight.
           holdTaskCreateRecord(draftKey);
           if (previous) holdTaskCreateRecord(requestKey);
           await checkCreateAccount(readCreateAccount, owner, abort.signal);
-          accountChecked = true;
-        } catch {
-          // An unavailable account read cannot authorize a create.
+        } catch (error) {
+          accountFailure = error instanceof CreateAccountError ? error.kind : 'account-unconfirmed';
         }
         if (abort.signal.aborted || live.current !== generation) return;
         const currentIntent =
           current.current === attempted && isCurrentLifecycleIntent(storageScope, attempted);
-        if (!accountChecked || !currentIntent) {
+        const failureKind = currentIntent ? accountFailure : 'account-unconfirmed';
+        if (failureKind) {
           if (currentIntent) retain(attempted, previous);
           setConnection(undefined);
-          setFailure({ kind: 'account' });
+          setFailure({ kind: failureKind });
           return;
         }
       }
