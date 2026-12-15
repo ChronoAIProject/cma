@@ -201,7 +201,7 @@ it('shows a failed Files save while a deliverable preview is open and keeps the 
   const editor = () => screen.findByRole('textbox', { name: `Contents of ${filename}` });
   const draft = 'Keep this edit';
   fireEvent.change(await editor(), { target: { value: draft } });
-  fireEvent.click(screen.getByRole('button', { name: 'Save', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: /^Save$/ }));
   await waitFor(() => expect(write).toHaveBeenCalledOnce());
   expect(screen.getByRole('button', { name: 'Saving…' })).toBeDisabled();
 
@@ -225,6 +225,6 @@ it('shows a failed Files save while a deliverable preview is open and keeps the 
   fireEvent.click(within(preview).getByRole('button', { name: 'Close preview' }));
   fireEvent.click(await openFiles());
   expect(await editor()).toHaveValue(draft);
-  expect(screen.getByRole('button', { name: 'Save', exact: true })).toBeEnabled();
+  expect(screen.getByRole('button', { name: /^Save$/ })).toBeEnabled();
   expect(write).toHaveBeenCalledOnce();
 });
