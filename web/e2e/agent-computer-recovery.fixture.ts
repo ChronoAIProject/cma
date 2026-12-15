@@ -294,7 +294,7 @@ export class ComputerRecovery {
 
   async open(page: Page) {
     const computer = this.computer(page);
-    const opener = page.getByRole('button', { name: 'Show Agent computer', exact: true });
+    const opener = page.getByRole('button', { name: 'Show Agent files', exact: true });
     await expect(computer.or(opener).first()).toBeVisible();
     if (!(await computer.isVisible())) await opener.click();
     await expect(computer).toBeVisible();
@@ -310,10 +310,7 @@ export class ComputerRecovery {
     await expect(computer.getByRole('button', { name: 'New file', exact: true })).toBeEnabled();
     await computer.getByRole('tab', { name: 'Operations', exact: true }).click();
     await expect(computer.getByText(operationText, { exact: true })).toBeVisible();
-    await computer.getByRole('tab', { name: 'Screen', exact: true }).click();
-    await expect(
-      computer.getByText('Live screen is not supported by this environment.', { exact: true }),
-    ).toBeVisible();
+    await expect(computer.getByRole('tab', { name: 'Screen', exact: true })).toHaveCount(0);
     await expect(computer.locator('iframe, video, canvas')).toHaveCount(0);
   }
 

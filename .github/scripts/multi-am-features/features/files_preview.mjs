@@ -88,8 +88,8 @@ export async function browserChangedFilePreview(page, {agentId, file, filename, 
   const contentPath = agentPath(agentId) + '/files/content';
   const isContent = (url, target) => url.origin === origin && url.pathname === contentPath
     && url.searchParams.get('path') === target;
-  await page.getByRole('button', {name: 'Show Agent computer', exact: true}).click({timeout});
-  await page.getByRole('tab', {name: 'Files', exact: true}).click({timeout});
+  await page.getByRole('button', {name: 'Show Agent files', exact: true}).click({timeout});
+  await page.getByRole('tab', {name: 'Files', exact: true, selected: true}).waitFor({timeout});
   const panel = page.getByRole('tabpanel', {name: 'Files', exact: true});
   const changes = panel.getByRole('region', {name: 'Changed files', exact: true});
   const changed = changes.getByRole('button', {name: 'Open changed file ' + file, exact: true});

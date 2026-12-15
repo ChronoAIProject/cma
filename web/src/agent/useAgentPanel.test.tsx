@@ -5,6 +5,40 @@ import { useAgentPanel } from './useAgentPanel';
 
 afterEach(() => vi.restoreAllMocks());
 
+it('normalizes an injected Standard Screen selection to Files', () => {
+  const { result, rerender } = renderHook(() => useAgentPanel('owner', 'agent-one'));
+  expect(result.current.setScreenOpen).toBeUndefined();
+  act(() => result.current.setPanel('browser'));
+  expect(result.current.panel).toBe('files');
+  rerender();
+  expect(result.current.panel).toBe('files');
+});
+
+it('keeps Files on a Desktop downgrade and rejects a captured Screen opener', () => {
+  const { result, rerender } = renderHook(
+    ({ desktop }) => useAgentPanel('owner', 'agent-one', undefined, desktop),
+    { initialProps: { desktop: true } },
+  );
+  const openScreen = result.current.setScreenOpen;
+  if (!openScreen) throw new Error('Desktop Screen opener unavailable');
+  const opener = document.createElement('button');
+  const select = result.current.setPanel;
+  const operations = result.current.openOperations;
+  act(() => openScreen(true, opener));
+  expect(result.current.panel).toBe('browser');
+  rerender({ desktop: false });
+  expect(result.current.panel).toBe('files');
+  expect(result.current.setScreenOpen).toBeUndefined();
+  expect(result.current.setPanel).toBe(select);
+  expect(result.current.openOperations).toBe(operations);
+  act(() => select(undefined));
+  act(() => openScreen(true, opener));
+  act(() => select('files', 'activity'));
+  expect(result.current.panel).toBeUndefined();
+  rerender({ desktop: true });
+  expect(result.current.panel).toBeUndefined();
+});
+
 function viewport(wide: boolean) {
   const query = new EventTarget() as MediaQueryList;
   Object.defineProperty(query, 'matches', { configurable: true, value: wide });
@@ -27,7 +61,9 @@ it.each([false, true])('starts closed and never opens on resize (wide=%s)', (wid
 
 it('retains explicit choices within one conversation, including closing after a tool jump', () => {
   const resize = viewport(true);
-  const { result, rerender } = renderHook(() => useAgentPanel('owner', 'agent-one'));
+  const { result, rerender } = renderHook(() =>
+    useAgentPanel('owner', 'agent-one', undefined, true),
+  );
   act(() => result.current.setPanel('browser'));
   const select = result.current.setPanel;
   rerender();
@@ -51,9 +87,12 @@ it.each([
 ])('closes on scope change to $viewer/$agent and ignores a previous viewer callback', (next) => {
   viewport(true);
   const initial = { viewer: 'owner', agent: 'agent-one' as string | undefined };
-  const { result, rerender } = renderHook(({ viewer, agent }) => useAgentPanel(viewer, agent), {
-    initialProps: initial,
-  });
+  const { result, rerender } = renderHook(
+    ({ viewer, agent }) => useAgentPanel(viewer, agent, undefined, true),
+    {
+      initialProps: initial,
+    },
+  );
   act(() => result.current.setPanel('files'));
   const oldSelection = result.current.setPanel;
   rerender(next);
@@ -66,9 +105,10 @@ it.each([
 });
 
 it('selects Screen explicitly and ignores a fallback for a different tab', () => {
-  const { result } = renderHook(() => useAgentPanel('owner', 'agent-one'));
+  const { result } = renderHook(() => useAgentPanel('owner', 'agent-one', undefined, true));
   const opener = document.createElement('button');
   const { setScreenOpen, setPanel } = result.current;
+  if (!setScreenOpen) throw new Error('Desktop Screen opener unavailable');
   act(() => setScreenOpen(true, opener));
   expect(result.current.panel).toBe('browser');
   act(() => setPanel('files'));
@@ -125,7 +165,7 @@ it.each([true, false])(
     function Conversation() {
       const main = useRef<HTMLElement>(null);
       const [showOpener, setShowOpener] = useState(true);
-      const { panel, closePanel, setScreenOpen } = useAgentPanel('owner', 'agent', main);
+      const { panel, closePanel, setScreenOpen } = useAgentPanel('owner', 'agent', main, true);
       return (
         <>
           <main ref={main} tabIndex={-1}>
@@ -134,7 +174,7 @@ it.each([true, false])(
                 Computer
               </button>
               {hasMenu && <button aria-haspopup="menu">More Agent actions</button>}
-              {showOpener && (
+              {showOpener && setScreenOpen && (
                 <button
                   onClick={(event) => {
                     setScreenOpen(true, event.currentTarget);
