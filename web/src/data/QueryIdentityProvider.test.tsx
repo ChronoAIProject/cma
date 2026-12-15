@@ -73,7 +73,7 @@ it('conceals each retiring generation during delayed cleanup and ignores late re
   const page = render(view(0, 'fixture-a', readA));
   await screen.findByText('original A');
   holdRead = true;
-  act(() => screen.getByRole('button', { name: 'Refresh' }).click());
+  await act(async () => screen.getByRole('button', { name: 'Refresh' }).click());
   expect(oldSignal).toBeDefined();
 
   page.rerender(view(1, 'fixture-b', readB));

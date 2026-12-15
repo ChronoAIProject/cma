@@ -135,7 +135,7 @@ it('keeps composer settings available while Environment and tree navigation rema
   expect(composer.getByLabelText('Permission mode')).toHaveTextContent('Autonomous');
   await actor.click(screen.getByRole('button', { name: 'More Agent actions' }));
   expect(screen.getByRole('menuitem', { name: 'Sandbox operation progress' })).toBeVisible();
-  expect(screen.getByRole('link', { name: /^Sandbox ·/ })).toHaveAttribute(
+  expect(screen.getByRole('link', { name: /^Sandbox(?: ·|$)/ })).toHaveAttribute(
     'href',
     '/sandboxes/sbx_1',
   );
@@ -196,6 +196,43 @@ it.each(['network', 'idempotency_in_flight', 'idempotency_recovery_required'])(
     expect(pauseSandbox.mock.calls[1]![1].idempotencyKey).toBe(first[1].idempotencyKey);
   },
 );
+
+it('shows a failed history export in the single overlay without inserting a route row', async () => {
+  const exportAgentHistory = vi.fn().mockRejectedValue(new Error('Private upstream failure'));
+  const actor = userEvent.setup();
+  render(
+    <CmaClientProvider client={agentClient({ exportAgentHistory })}>
+      <Console
+        user={OWNER}
+        route={{ kind: 'agent', agentId: 'agt_1' }}
+        onNavigate={vi.fn()}
+        onSignOut={vi.fn()}
+      />
+      <ToastRegion />
+    </CmaClientProvider>,
+  );
+  const heading = await screen.findByRole('heading', { name: 'Agent one' });
+  const composer = screen.getByRole('form', { name: 'Message Agent' });
+  const main = document.getElementById('agent-manager-main')!;
+  const routeChildren = [...main.children];
+
+  await actor.click(await screen.findByRole('button', { name: 'Options for Agent one' }));
+  await actor.click(screen.getByRole('menuitem', { name: 'Export raw history' }));
+
+  expect(await screen.findByRole('list', { name: 'Current notifications' })).toHaveTextContent(
+    'Couldn’t export the conversation. Try again.',
+  );
+  expect(exportAgentHistory).toHaveBeenCalledOnce();
+  expect(screen.getAllByRole('region', { name: 'Notifications' })).toHaveLength(1);
+  expect([...main.children]).toEqual(routeChildren);
+  expect(screen.getByRole('heading', { name: 'Agent one' })).toBe(heading);
+  expect(screen.getByRole('form', { name: 'Message Agent' })).toBe(composer);
+  expect(screen.queryByText('Private upstream failure')).not.toBeInTheDocument();
+
+  await actor.click(screen.getByRole('button', { name: 'Dismiss notification' }));
+  expect(screen.queryByRole('list', { name: 'Current notifications' })).not.toBeInTheDocument();
+  expect([...main.children]).toEqual(routeChildren);
+});
 
 it('hides creation controls for visitors while retaining their trigger-created hierarchy', async () => {
   render(

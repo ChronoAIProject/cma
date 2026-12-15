@@ -1,9 +1,16 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { createClient, type AgentShareLink, type CreateAgentShareLinkRequest } from '@cma/client';
+import { useState } from 'react';
+import { AuthContextProvider } from '../auth/context';
+import type { AuthState } from '../auth/types';
+import { QueryIdentityProvider, ReadRuntimeProvider } from '../data/QueryIdentityProvider';
+import { bindAuthRuntime, createReadRuntime } from '../data/readRuntime';
+import { deferred } from '../data/testing/deferred.test-support';
 import { AgentShareLinksDialog } from './AgentShareLinksDialog';
 import { chooseOption } from '../test/select';
+import { returnToVisiblePage } from '../test/foreground';
 
 const owner = { subject: 'owner', display_name: 'Alex', avatar_url: null };
 const link = (id: string, body?: CreateAgentShareLinkRequest): AgentShareLink => ({
@@ -164,3 +171,76 @@ it('allows specific recipients only after canonical user lookup and selection', 
     subjects: ['canonical-calvin-id'],
   });
 });
+
+it.each(['keep open', 'close'])(
+  'preserves sharing intent when the dialog is set to %s during account renewal',
+  async (action) => {
+    const test = fixture();
+    const identity: AuthState = {
+      status: 'authenticated',
+      user: { id: owner.subject, handle: 'Owner', visitor: false, capabilities: [] },
+    };
+    const runtime = createReadRuntime();
+    const renewal = deferred<AuthState>();
+    const current = vi.fn().mockResolvedValueOnce(identity).mockReturnValueOnce(renewal.promise);
+    const provider = { current, signIn: vi.fn(), signOut: vi.fn() };
+    bindAuthRuntime(provider, runtime);
+    const initialList = deferred<Response>();
+    const listSignals: (AbortSignal | null | undefined)[] = [];
+    const fetch = test.fetch.getMockImplementation()!;
+    test.fetch.mockImplementation(async (input, init) => {
+      if (new URL(String(input)).pathname.endsWith('/share-links') && init?.method === 'GET') {
+        listSignals.push(init.signal);
+        if (listSignals.length === 1) return initialList.promise;
+      }
+      return fetch(input, init);
+    });
+    function Sharing() {
+      const [open, setOpen] = useState(true);
+      return (
+        <AgentShareLinksDialog
+          client={test.client}
+          ownerId={owner.subject}
+          agentId="agent-one"
+          open={open}
+          onClose={() => setOpen(false)}
+        />
+      );
+    }
+    render(
+      <ReadRuntimeProvider runtime={runtime}>
+        <AuthContextProvider provider={provider}>
+          <QueryIdentityProvider epoch={1}>
+            <Sharing />
+          </QueryIdentityProvider>
+        </AuthContextProvider>
+      </ReadRuntimeProvider>,
+    );
+    await waitFor(() => expect(listSignals).toHaveLength(1));
+    const user = userEvent.setup();
+    const dialog = screen.getByRole('dialog');
+    await chooseOption(user, 'Share audience', 'Organization members');
+    await returnToVisiblePage();
+    expect(current).toHaveBeenCalledTimes(2);
+    expect(listSignals[0]?.aborted).toBe(true);
+    expect(listSignals).toHaveLength(1);
+    if (action === 'close') {
+      await user.keyboard('{Escape}');
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    }
+    await act(async () => renewal.resolve(identity));
+    await act(async () => initialList.resolve(Response.json({ items: [link('late')] })));
+    if (action === 'keep open') {
+      await screen.findByText('No active links.');
+      expect(screen.getByRole('dialog')).toBe(dialog);
+      expect(screen.getByRole('button', { name: 'Share audience' })).toHaveTextContent(
+        'Organization members',
+      );
+      expect(listSignals).toHaveLength(2);
+    } else {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(listSignals).toHaveLength(1);
+    }
+    expect(test.requests.every(({ method }) => method === 'GET')).toBe(true);
+  },
+);

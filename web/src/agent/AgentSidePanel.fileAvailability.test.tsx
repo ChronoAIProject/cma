@@ -333,9 +333,12 @@ it('review 4221 keeps a confirmed denial when its retry also fails transiently',
   fireEvent.focus(window);
   await act(async () => {});
   expect(currentTab().getByText('File access is unavailable.')).toBeVisible();
-  fireEvent.focus(window);
+  expect(fileClient.environment).toHaveBeenCalledTimes(2);
+  fireEvent.click(currentTab().getByRole('button', { name: 'Try again' }));
   await act(async () => {});
   expect(fileClient.environment).toHaveBeenCalledTimes(3);
+  expect(currentTab().getByText('File access is unavailable.')).toBeVisible();
+  expect(currentTab().queryByText('We couldn’t check file availability.')).not.toBeInTheDocument();
   expect(fileClient.list).toHaveBeenCalledTimes(1);
 });
 

@@ -80,6 +80,7 @@ it.each(['expired', 'failed', 'cancelled'] as const)(
       <ConnectionWizard target={target} client={f.client} onReady={ready} presentation="dialog" />,
     );
     await flush();
+    await flush();
     click();
     await flush();
     f.state(state);

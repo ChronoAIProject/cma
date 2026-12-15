@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createClient, type AnswerDeliverable } from '@cma/client';
 import { CmaClientProvider } from './api/context';
@@ -38,6 +38,7 @@ afterEach(() => vi.restoreAllMocks());
 it.each([1440, 390, 320])(
   'previews two answer resources at %ipx with draft and history preserved across the mobile panel switch',
   async (width) => {
+    let denied = false;
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
       new DOMRect(0, 0, width, 844),
     );
@@ -58,9 +59,22 @@ it.each([1440, 390, 320])(
         return Response.json(
           path.endsWith('/deliverables')
             ? { ...identity, items: [first, second] }
-            : { ...identity, item: path.endsWith(first.id) ? first : second },
+            : {
+                ...identity,
+                item: denied
+                  ? { ...first, status: 'denied' }
+                  : path.endsWith(first.id)
+                    ? first
+                    : second,
+              },
         );
       },
+    });
+    vi.spyOn(sdk.resourceAccess, 'effective').mockResolvedValue({
+      capabilities: ['view_details'],
+      owner: { kind: 'person', is_current_person: true },
+      policy_revision: 1,
+      revalidate_at: new Date(Date.now() + 50_000).toISOString(),
     });
     const turn = AGENT_TRANSCRIPT.turns[0]!;
     const client = agentClient({
@@ -135,5 +149,12 @@ it.each([1440, 390, 320])(
     expect(document.querySelector('.agent-surface__conversation')).toBe(history);
     expect(history.scrollTop).toBe(85);
     expect(secondCard).toHaveFocus();
+    denied = true;
+    fireEvent.click(firstCard);
+    await waitFor(() => {
+      expect(screen.queryByRole('complementary', { name: 'Deliverable preview' })).toBeNull();
+      expect(firstCard).toHaveFocus();
+    });
+    expect(composer).toHaveValue('My unsent draft');
   },
 );

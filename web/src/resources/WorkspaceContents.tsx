@@ -20,6 +20,7 @@ import {
 import '../sandbox/SandboxPage.css';
 import './SharedHierarchy.css';
 import { Button } from '../ui/Button';
+import { ResourceAccessRetry } from './ResourceAccessRetry';
 import { useChannelFacts } from './useChannelFacts';
 import { channelLabel } from './channelLabels';
 
@@ -133,9 +134,13 @@ export function WorkspaceContents({
       <section className="sandbox-page" role="alert">
         <h1>Workspace unavailable</h1>
         <p>{current.state.message}</p>
-        <Button variant="outline" size="sm" onClick={current.reload}>
+        <ResourceAccessRetry
+          pending={current.retrying}
+          retryAt={current.state.retryAt}
+          onRetry={current.reload}
+        >
           Check Workspace access
-        </Button>
+        </ResourceAccessRetry>
       </section>
     );
   const workspace = current.state.value.detail;

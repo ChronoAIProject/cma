@@ -2,7 +2,7 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { AuthContextProvider } from '../auth/context';
 import { focusFromPreviewFrame } from '../ui/focus';
-import { subscribeForeground } from './foreground';
+import { subscribeToPageFocus } from './pageFocus';
 
 it('revalidates on window return after an in-page preview focus handoff', async () => {
   const current = vi.fn(async () => ({ status: 'anonymous' }) as const);
@@ -16,7 +16,9 @@ it('revalidates on window return after an in-page preview focus handoff', async 
   const frame = screen.getByTitle<HTMLIFrameElement>('Report');
   const opener = screen.getByRole('button', { name: 'Return to preview' });
   const refresh = vi.fn();
-  const unsubscribe = subscribeForeground(refresh);
+  const unsubscribe = subscribeToPageFocus((focused) => {
+    if (focused) refresh();
+  });
   const notifyWindow = () => window.dispatchEvent(new Event('focus'));
   opener.addEventListener('focus', notifyWindow);
   try {

@@ -74,6 +74,7 @@ it('cancels an in-flight readiness read when the wizard closes', async () => {
   let resolve!: (result: ConnectionReport) => void;
   vi.mocked(client.check).mockReturnValueOnce(new Promise((complete) => (resolve = complete)));
   const view = render(<ConnectionWizard target={target} client={client} onReady={ready} />);
+  await act(async () => {});
   const signal = vi.mocked(client.check).mock.calls[0]?.[2];
   expect(signal?.aborted).toBe(false);
 

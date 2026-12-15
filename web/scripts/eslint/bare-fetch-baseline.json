@@ -1,0 +1,134 @@
+[
+  {
+    "file": "web/src/api-client/config.ts",
+    "symbol": "platformFetch.implementation",
+    "fingerprint": "2cb40240eb2bf598972d959e57267f642284dc2fdd9a91bf46a83361c6a9dd9f",
+    "count": 1
+  },
+  {
+    "file": "web/src/api-client/tests/responses-output-compat.test.ts",
+    "symbol": "client.fetch.response",
+    "fingerprint": "126497b7f403670547a9e6119b3ac4c7c6eec3c12cb4b0a928533f539061cce7",
+    "count": 1
+  },
+  {
+    "file": "web/src/api-client/tests/responses-output-compat.test.ts",
+    "symbol": "update.response",
+    "fingerprint": "33f340f02adde728823fc69c18ef1bef92f82a0c63758d51d184236a8f3a2a89",
+    "count": 1
+  },
+  {
+    "file": "web/src/api-client/tests/responses-output-compat.test.ts",
+    "symbol": "recorded",
+    "fingerprint": "8013e4e87d2ae10dd6a3c991828376777af7819beb4de49fb725ef5f4806813b",
+    "count": 1
+  },
+  {
+    "file": "web/src/api-client/tests/responses-output-compat.test.ts",
+    "symbol": "<module>",
+    "fingerprint": "afbe55f5f59e62b4aaf6a3382f4a41197ef2d386cdf8c5ee1093e7cd41cac41e",
+    "count": 1
+  },
+  {
+    "file": "web/src/api-client/tests/responses-output-compat.test.ts",
+    "symbol": "<module>",
+    "fingerprint": "8013e4e87d2ae10dd6a3c991828376777af7819beb4de49fb725ef5f4806813b",
+    "count": 1
+  },
+  {
+    "file": "web/src/api-client/tests/responses-output-compat.test.ts",
+    "symbol": "refusal",
+    "fingerprint": "16789c6eaf94b21b05701837f5ef9078419ed5e1e49e6430439015b546716404",
+    "count": 1
+  },
+  {
+    "file": "web/src/api-client/tests/responses-output-compat.test.ts",
+    "symbol": "<module>",
+    "fingerprint": "1732d97e90cb8550d8cf0d92a47ef60998a483c57f34ee8eaa2963ba0599d9e1",
+    "count": 1
+  },
+  {
+    "file": "web/src/agent/accessRequests.ts",
+    "symbol": "accessRequests.replace",
+    "fingerprint": "8537462cb843bade08eccd4867769c7ea0dc698eff0152bbd0283e4119e16761",
+    "count": 1
+  },
+  {
+    "file": "web/src/agent/accessRequests.ts",
+    "symbol": "accessRequests.list.value",
+    "fingerprint": "0e6ec81e96fb743b235177eb11fbceeb3a7b11f173f0c2c43a83bce084475441",
+    "count": 1
+  },
+  {
+    "file": "web/src/agent/accessRequests.ts",
+    "symbol": "accessRequests.decide.result",
+    "fingerprint": "534205d167e0b24acb6e9ced3efaa3dfbe18ffbb2de0ce8907e29339eeb4a6c7",
+    "count": 1
+  },
+  {
+    "file": "web/src/auth/nyxid.ts",
+    "symbol": "createNyxidAuthProvider.current",
+    "fingerprint": "5527357584dca7727d913a98bd22fe64871af00675d01a849cf1dcd60dbcc31e",
+    "count": 1
+  },
+  {
+    "file": "web/src/auth/nyxid.ts",
+    "symbol": "createNyxidAuthProvider.signOut.confirmRemoval.identity",
+    "fingerprint": "026b6c5ef74cdd6857a2b70aff43e110b1b50c1784773f3d477a96f36f1d4332",
+    "count": 1
+  },
+  {
+    "file": "web/src/auth/nyxid.ts",
+    "symbol": "createNyxidAuthProvider.signOut.response",
+    "fingerprint": "9d6c0d955363a2d5c134f56a0242736a7c70b5ee9e7e3e929a3b8c310cb0b318",
+    "count": 1
+  },
+  {
+    "file": "web/src/auth/nyxid.ts",
+    "symbol": "createNyxidAuthProvider.signOut",
+    "fingerprint": "6c7c00a94601e84ae79204e94a5042fce6135c2800df98fe67fc21b0eeb40c1e",
+    "count": 1
+  },
+  {
+    "file": "web/src/auth/serviceAuthorization.ts",
+    "symbol": "accountGrant.response",
+    "fingerprint": "9e44e6959b2d788d33e9aa56de5166ca19d92c81fd06318e86a983feddc2339f",
+    "count": 1
+  },
+  {
+    "file": "web/src/auth/serviceAuthorization.ts",
+    "symbol": "startServiceAuthorization.response",
+    "fingerprint": "9e9cb16d1fa4a44e111174b15a431d5e87f3ed5d46f3fd27df9e5c30dbe65e4b",
+    "count": 1
+  },
+  {
+    "file": "web/src/auth/signup.ts",
+    "symbol": "readSignupOptions.response",
+    "fingerprint": "60c9ed52106402a034fa282fc5fbb5b111587d954c498b393f3db4d0abed455c",
+    "count": 1
+  },
+  {
+    "file": "web/src/connections/client.ts",
+    "symbol": "post.response",
+    "fingerprint": "684f6b7a6f336747f5899c9922b27399177d24a618eb35eb37f81491ce76b4ab",
+    "count": 1
+  },
+  {
+    "file": "web/src/data/services/profileRevisions.ts",
+    "symbol": "gateway.fetch.response",
+    "fingerprint": "f52d2b0266a71a83ff2eb90eb629aadc07d22f71c5bd2141591d43a1e5194397",
+    "count": 1
+  },
+  {
+    "file": "web/src/profile/buildVersions.ts",
+    "symbol": "readBuild.response",
+    "fingerprint": "ac1a5459f8bb4c1681d9805c7eae7c51bfb68f685b52bcab600043937277752a",
+    "count": 1
+  },
+  {
+    "file": "web/src/services/client.ts",
+    "symbol": "serviceRequest.response",
+    "fingerprint": "e3784b267358545d07a4bbb4cae335ffdd0031358119abad32a78f7594ea5b59",
+    "count": 1
+  }
+]

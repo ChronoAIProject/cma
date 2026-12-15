@@ -3,7 +3,7 @@ import { ConnectionWizard } from './ConnectionWizard';
 import { isConnectionReport, type ConnectionReport, type ConnectionTarget } from './client';
 import { readConnectionReadiness } from '../data/connections/readiness';
 import { readWithConnectionCooldown } from '../data/connections/readCooldown';
-import { useConnectionRead } from '../data/connections/transientRead';
+import { isTransientReadCancellation, useTransientRead } from '../data/transientRead';
 
 const ACTION_CHECK_TIMEOUT_MS = 15_000;
 
@@ -12,6 +12,7 @@ interface PendingAction {
   readonly target: ConnectionTarget;
   readonly action: (report: ConnectionReport) => void;
   readonly forceSubscription: boolean;
+  readonly openWhileChecking?: boolean;
   readonly owner?: string;
   readonly cancelRead?: () => void;
   readonly onCancelled?: () => void;
@@ -24,7 +25,7 @@ export function useConnectionGate(
   description?: string,
   repositoryRecovery = false,
 ) {
-  const { start: readConnection } = useConnectionRead();
+  const readConnection = useTransientRead();
   const [actionView, setActionView] = useState<{
     readonly action: PendingAction;
     readonly phase: 'checking' | 'interactive';
@@ -32,15 +33,13 @@ export function useConnectionGate(
   const [error, setError] = useState<string>();
   const active = useRef<PendingAction | undefined>(undefined);
   const serial = useRef(0);
-  useLayoutEffect(
-    () => () => {
-      active.current?.cancelRead?.();
-      active.current?.onCancelled?.();
-      active.current = undefined;
-      setActionView(undefined);
-    },
-    [enabled, scope],
-  );
+  const cancel = useCallback(() => {
+    active.current?.cancelRead?.();
+    active.current?.onCancelled?.();
+    active.current = undefined;
+    setActionView(undefined);
+  }, []);
+  useLayoutEffect(() => cancel, [cancel, enabled, scope]);
   const run = (
     target: ConnectionTarget,
     action: (report: ConnectionReport) => void,
@@ -48,17 +47,18 @@ export function useConnectionGate(
     owner?: string,
   ) => {
     if (!enabled || active.current !== undefined) return;
-    const value = { id: ++serial.current, target, action, forceSubscription, owner };
+    const value = {
+      id: ++serial.current,
+      target,
+      action,
+      forceSubscription,
+      owner,
+      openWhileChecking: true,
+    };
     active.current = value;
     setError(undefined);
     setActionView({ action: value, phase: 'interactive' });
   };
-  const cancel = useCallback(() => {
-    active.current?.cancelRead?.();
-    active.current?.onCancelled?.();
-    active.current = undefined;
-    setActionView(undefined);
-  }, []);
   const complete = (value: PendingAction, report: ConnectionReport) => {
     if (active.current !== value) return;
     active.current = undefined;
@@ -116,11 +116,13 @@ export function useConnectionGate(
       if (active.current !== value) return;
       cancel();
       setError(
-        cause instanceof DOMException && cause.name === 'TimeoutError'
-          ? 'The connection check timed out. Please try sending again.'
-          : cause instanceof Error
-            ? cause.message
-            : 'The connections could not be verified. Please try sending again.',
+        isTransientReadCancellation(cause)
+          ? 'The connections could not be verified. Please try sending again.'
+          : cause instanceof DOMException && cause.name === 'TimeoutError'
+            ? 'The connection check timed out. Please try sending again.'
+            : cause instanceof Error
+              ? cause.message
+              : 'The connections could not be verified. Please try sending again.',
       );
     }
   };
@@ -131,6 +133,7 @@ export function useConnectionGate(
         key={current.id}
         target={current.target}
         presentation="dialog"
+        openWhileChecking={current.openWhileChecking}
         dialogTitle="Connect your accounts"
         forceSubscription={current.forceSubscription}
         expectedOwner={current.owner}

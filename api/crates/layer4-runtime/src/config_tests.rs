@@ -9,6 +9,63 @@ fn runtime_environment() -> BTreeMap<String, String> {
 }
 
 #[test]
+fn managed_legacy_nyxid_url_uses_canonical_alias_only_in_child_environment() {
+    let mut environment = runtime_environment();
+    environment.insert("NYXID_URL".into(), "http://127.0.0.2:9092".into());
+    environment.insert(
+        "CHRONO_PLATFORM_BASE_URL".into(),
+        "https://platform.example.test".into(),
+    );
+
+    let config = RuntimeConfig::from_values(environment).unwrap();
+
+    assert_eq!(config.process_env["NYXID_URL"], "http://127.0.0.1:9092");
+    assert_eq!(config.nyxid_url.as_deref(), Some("http://127.0.0.2:9092"));
+    assert!(!config.install_env.contains_key("NYXID_URL"));
+    assert_eq!(
+        config.platform_proxy.unwrap().bind,
+        ([127, 0, 0, 2], 9092).into()
+    );
+}
+
+#[test]
+fn legacy_nyxid_url_requires_managed_platform_alias() {
+    let mut environment = runtime_environment();
+    environment.insert("NYXID_URL".into(), "http://127.0.0.2:9092".into());
+    assert!(RuntimeConfig::from_values(environment.clone()).is_err());
+
+    environment.insert(
+        "CHRONO_PLATFORM_BASE_URL".into(),
+        "https://platform.example.test".into(),
+    );
+    environment.insert("CHRONO_PLATFORM_PROXY_BIND".into(), "127.0.0.3:9092".into());
+    assert!(RuntimeConfig::from_values(environment).is_err());
+}
+
+#[test]
+fn other_nyxid_urls_keep_their_configured_child_value() {
+    for url in [
+        "http://127.0.0.1:9092",
+        "http://127.0.0.2:9092/",
+        "http://127.0.0.2:9092/path",
+        "http://127.0.0.2:9192",
+        "https://platform.example.test",
+    ] {
+        let mut environment = runtime_environment();
+        environment.insert("NYXID_URL".into(), url.into());
+        environment.insert(
+            "CHRONO_PLATFORM_BASE_URL".into(),
+            "https://platform.example.test".into(),
+        );
+
+        let config = RuntimeConfig::from_values(environment).unwrap();
+
+        assert_eq!(config.process_env["NYXID_URL"], url);
+        assert!(!config.install_env.contains_key("NYXID_URL"));
+    }
+}
+
+#[test]
 fn authenticated_standard_runtime_defaults_to_stale_turn_seals() {
     let flag = crate::bridge::STALE_TURN_SEAL_FLAG;
     for (authenticated, machine, override_value, expected) in [

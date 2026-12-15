@@ -1,7 +1,8 @@
-import { useEffect, useCallback, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { CmaWebClient } from '../api/client';
 import type { AppRoute } from '../routing/routes';
-import { useScheduledRead } from '../data/readScheduler';
+import { currentSandboxReadVersion, sandboxLifecycleRead } from '../data/resourceAccess';
+import { readOnce, useReadRuntime, watchRead, type ReadObservation } from '../data/readScheduler';
 import { publishToast, invalidateToasts } from '../state/toasts';
 import { sandboxHasParkedRuntimeUpdate } from './parkedRuntimeUpdate';
 import type { SandboxActionRequest } from './sandboxActionRequest';
@@ -17,32 +18,52 @@ export function useSandboxActionObservation(
   const resume = request.action.kind === 'revive_sandbox';
   const sandboxId = request.action.sandboxId;
   const { scope, acceptedRevision } = request;
-  const read = useCallback(
-    async (signal: AbortSignal) => {
-      const value = await client.readSandbox(sandboxId, { signal });
-      if (value.id !== sandboxId) throw new Error('Sandbox observation does not match');
-      return { value };
-    },
-    [client, sandboxId],
-  );
-  const { observation } = useScheduledRead({
-    identity: [
-      scope.viewerId,
-      scope.authEpoch,
-      'agent-manager',
-      'sandbox',
-      sandboxId,
-      'lifecycle',
-      request.key,
-    ],
-    resourceClass: 'lifecycle',
-    activity: 'pending',
-    enabled: enabled && !finished && request.phase === 'accepted',
-    read,
-  });
+  const observing = enabled && !finished && request.phase === 'accepted';
+  const runtime = useReadRuntime();
+  const [receipt, setReceipt] = useState<{
+    request: SandboxActionRequest;
+    observation: ReadObservation<Awaited<ReturnType<CmaWebClient['readSandbox']>>>;
+  }>();
+  useEffect(() => {
+    if (!observing) return;
+    // The same lifecycle query can already hold data or a request from before acceptance.
+    const acceptedAfter = currentSandboxReadVersion();
+    const read = {
+      ...sandboxLifecycleRead({
+        client,
+        sandboxId,
+        viewer: scope.viewerId,
+        epoch: scope.authEpoch,
+        enabled: true,
+      }),
+      activity: 'pending' as const,
+    };
+    const lifetime = new AbortController();
+    const observer = watchRead(runtime, read, (observation) => {
+      if (observation.kind === 'ready' && (observation.result.readVersion ?? 0) <= acceptedAfter)
+        return;
+      setReceipt({ request, observation });
+    });
+    const refresh = () => {
+      if (!lifetime.signal.aborted) observer.refresh('mutation');
+    };
+    void readOnce(runtime, read, lifetime.signal).then(
+      (result) => {
+        if ((result.readVersion ?? 0) <= acceptedAfter) refresh();
+      },
+      (error: unknown) => {
+        if (error instanceof DOMException && error.name === 'AbortError') refresh();
+      },
+    );
+    return () => {
+      lifetime.abort();
+      observer.dispose();
+    };
+  }, [client, observing, request, runtime, sandboxId, scope.authEpoch, scope.viewerId]);
 
   useEffect(() => {
-    if (!enabled || finished || request.phase !== 'accepted') return;
+    if (!observing || receipt?.request !== request) return;
+    const { observation } = receipt;
     const settle = (complete: boolean) => {
       setFinished(true);
       onSettled(complete);
@@ -71,7 +92,7 @@ export function useSandboxActionObservation(
       }
       return;
     }
-    if (observation.kind !== 'ready') return;
+    if (observation.kind !== 'ready' || observation.refreshing) return;
     const sandbox = observation.result.value;
     if (acceptedRevision !== undefined && sandbox.revision < acceptedRevision) return;
     const { lifecycle } = sandbox;
@@ -128,12 +149,11 @@ export function useSandboxActionObservation(
     }
   }, [
     acceptedRevision,
-    enabled,
-    finished,
-    observation,
+    observing,
+    receipt,
     onNavigate,
     onSettled,
-    request.phase,
+    request,
     resume,
     sandboxId,
     scope,

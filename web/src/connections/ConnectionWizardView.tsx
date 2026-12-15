@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { connectionCopy } from '../vocabulary/connect';
 import { Alert } from '../ui/Alert';
@@ -41,6 +41,8 @@ interface ViewProps {
   description: string;
   presentation: 'inline' | 'dialog';
   dialogTitle: string;
+  openWhileChecking?: boolean;
+  onDialogOpen?: () => void;
   onCancel: (() => void) | undefined;
   onRetry: () => void;
   connect: () => void;
@@ -90,6 +92,8 @@ export function ConnectionWizardView({
   description,
   presentation,
   dialogTitle,
+  openWhileChecking,
+  onDialogOpen,
   onCancel,
   onRetry,
   connect,
@@ -101,6 +105,16 @@ export function ConnectionWizardView({
   const formId = useId();
   const [copiedCode, setCopiedCode] = useState<string>();
   const waiting = retryFloor.remaining() > 0;
+  const open =
+    presentation === 'dialog' &&
+    !done &&
+    (openWhileChecking ||
+      resumeRequired ||
+      ((waiting || error !== undefined) && onDialogOpen === undefined) ||
+      (report !== undefined && (!report.ready || forceSubscription || handoff !== undefined)));
+  useLayoutEffect(() => {
+    if (open) onDialogOpen?.();
+  }, [open, onDialogOpen]);
   const connected = report?.services.filter((row) => row.state === 'satisfied').length ?? 0;
   const missing = report?.services.filter((row) => row.state !== 'satisfied') ?? [];
   const repositoryRepair = Boolean(repositoryTarget && report && needsManualGitHubRepair(report));
@@ -411,13 +425,7 @@ export function ConnectionWizardView({
   // the server reports work to do, or verification needs a retry.
   return (
     <Modal
-      open={
-        !done &&
-        (resumeRequired ||
-          waiting ||
-          error !== undefined ||
-          (report !== undefined && (!report.ready || forceSubscription || handoff !== undefined)))
-      }
+      open={open}
       title={dialogTitle}
       description={description}
       footer={actions ?? undefined}

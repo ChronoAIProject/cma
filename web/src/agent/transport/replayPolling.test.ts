@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError, TransportError, type V2AgentCursor } from '@cma/client';
 import { harness, cursor } from './controller.fixture';
 import { followV2Agent } from './replay';
+import { deferred } from '../../data/testing/deferred.test-support';
 
 beforeEach(() => {
   sessionStorage.clear();
@@ -62,6 +63,45 @@ it.each([false, true])(
   },
 );
 
+it('reports only a successful replacement before it receives a frame', async () => {
+  const h = harness();
+  const session = (await h.client.agentTransport!.open('agt_1'))!;
+  const hold = deferred<void>();
+  const projection = { supported: false, canReview: false };
+  const events = vi
+    .spyOn(session.events, 'events')
+    .mockImplementationOnce(async (_id, options) => {
+      options.onExternalApprovalProjection?.(projection);
+    })
+    .mockRejectedValueOnce(new TransportError('Replacement failed'))
+    .mockImplementationOnce(async (_id, options) => {
+      options.onExternalApprovalProjection?.(projection);
+      await hold.promise;
+    });
+  const abort = new AbortController();
+  const reconnected = vi.fn();
+  const following = followV2Agent(
+    session,
+    cursor(0),
+    abort.signal,
+    vi.fn(),
+    vi.fn(),
+    undefined,
+    undefined,
+    undefined,
+    reconnected,
+  );
+  await vi.advanceTimersByTimeAsync(500);
+  expect(events).toHaveBeenCalledTimes(2);
+  expect(reconnected).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(events).toHaveBeenCalledTimes(3);
+  expect(reconnected).toHaveBeenCalledOnce();
+  abort.abort();
+  hold.resolve();
+  await following;
+});
+
 it('resets reconnect delay only when the durable cursor advances', async () => {
   const h = harness();
   const session = (await h.client.agentTransport!.open('agt_1'))!;
@@ -93,7 +133,7 @@ it('keeps an existing stream but suspends reconnects while hidden', async () => 
   await vi.advanceTimersByTimeAsync(30000);
   expect(events).not.toHaveBeenCalled();
   hidden.mockReturnValue(false);
-  document.dispatchEvent(new Event('visibilitychange'));
+  document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
   await vi.advanceTimersByTimeAsync(0);
   expect(events).toHaveBeenCalledOnce();
   hidden.mockReturnValue(true);

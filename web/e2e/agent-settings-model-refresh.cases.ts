@@ -23,7 +23,7 @@ for (const availability of ['missing', 'disabled', 'available'] as const) {
           writes.push(route.request().postDataJSON());
           settings.model = fast.id;
         }
-        return route.fulfill({ json: settings });
+        return route.fulfill({ json: { ...settings, pending: false } });
       });
       let reads = 0;
       await page.route('**/api/v1/agents/agt_contract/models', async (route) => {
@@ -94,6 +94,7 @@ test('LOCAL choosing the checked model preserves reasoning effort through a sett
     model: 'gpt-6',
     reasoning_effort: 'high',
     permission_mode: 'autonomous',
+    pending: false,
   };
   let reads = 0;
   const writes: unknown[] = [];
@@ -185,7 +186,7 @@ test('LOCAL Escape still closes the model dialog when saving disables the focuse
     if (route.request().method() !== 'PATCH') return route.fallback();
     writes.push(route.request().postDataJSON());
     if (writes.length === 1) return route.abort('connectionfailed');
-    return route.fulfill({ json: writes[0] });
+    return route.fulfill({ json: { ...(writes[0] as object), pending: false } });
   });
   await page.goto('/agents/agt_contract');
   const chip = page.getByRole('button', { name: /^Model and reasoning effort:/ });

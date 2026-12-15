@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { LocalAgentV2 } from './agent-v2.fixture';
+import { emulateHidden } from './fe-auth-reads.fixture';
 
 const agentPath = '/agents/agt_contract';
 const inputPath = '/api/v2/agents/agt_contract/responses';
@@ -98,10 +99,13 @@ for (const [name, response] of Object.entries(faults)) {
         attachments: [{ uploaded: { id: attachmentId, path: attachmentPath } }],
       });
       await expect.poll(() => fixture.streams.size).toBeGreaterThan(0);
+      await emulateHidden(page, true);
+      let faultRead = false;
       await page.route(
         '**/auth/session',
         async (route) => {
           expect(route.request().method()).toBe('GET');
+          faultRead = true;
           if (response) return route.fulfill(response);
           await new Promise<void>((resolve) => {
             releaseTimeout = resolve;
@@ -110,20 +114,24 @@ for (const [name, response] of Object.entries(faults)) {
         },
         { times: 1 },
       );
-      await page.evaluate(() => window.dispatchEvent(new Event('online')));
+      await emulateHidden(page, false);
+      await expect.poll(() => faultRead).toBe(true);
       if (name === 'unauthorized') {
         await expect(page.getByRole('button', { name: 'Get Started', exact: true })).toBeVisible();
         await expect(composer(page)).toHaveCount(0);
       } else {
-        const detail =
-          name === 'rate limited'
-            ? 'CMA could not verify your sign-in (HTTP 429).'
-            : name === 'malformed'
-              ? 'identity response was not readable'
-              : name === 'timeout'
-                ? 'CMA did not respond. Retrying shortly.'
-                : 'The identity service is temporarily unavailable. Retrying shortly.';
-        await expect(page.getByText(detail, { exact: true })).toBeVisible({ timeout: 12_000 });
+        const retainsView = name === 'unavailable' || name === 'timeout';
+        const title = retainsView
+          ? 'Your sign-in could not be checked'
+          : 'CMA could not verify your sign-in';
+        await expect(page.getByText(title, { exact: true })).toBeVisible({ timeout: 12_000 });
+        await expect(page.getByRole('button', { name: 'Retry now', exact: true })).toBeVisible();
+        if (retainsView) {
+          await expect(composer(page)).toHaveValue(message);
+          await expect(page.getByRole('list', { name: 'Attachments' })).toContainText(
+            attachmentName,
+          );
+        }
       }
       expect(await savedDraft(page)).toBe(stored);
       fixture.endTails();
@@ -186,11 +194,13 @@ for (const exit of ['explicit sign-out', 'session expiry'] as const) {
       const stored = await savedDraft(page);
       expect(stored).not.toBeNull();
       let signedOut = false;
-      await page.route('**/auth/session', (route) =>
-        signedOut
-          ? route.fulfill({ status: 401, json: { authenticated: false } })
-          : route.fallback(),
-      );
+      let rejectedReads = 0;
+      await page.route('**/auth/session', (route) => {
+        if (!signedOut) return route.fallback();
+        expect(route.request().method()).toBe('GET');
+        rejectedReads++;
+        return route.fulfill({ status: 401, json: { authenticated: false } });
+      });
       if (exit === 'explicit sign-out') {
         await fixture.routeSignOut(page, () => {
           signedOut = true;
@@ -199,8 +209,10 @@ for (const exit of ['explicit sign-out', 'session expiry'] as const) {
         await page.getByRole('menuitem', { name: 'Sign out', exact: true }).click();
         await expect(page).toHaveURL(new URL('/', baseURL!).href);
       } else {
+        await emulateHidden(page, true);
         signedOut = true;
-        await page.evaluate(() => window.dispatchEvent(new Event('online')));
+        await emulateHidden(page, false);
+        await expect.poll(() => rejectedReads).toBe(1);
       }
       await expect(page.getByRole('button', { name: 'Get Started', exact: true })).toBeVisible();
       expect(signedOut).toBe(true);

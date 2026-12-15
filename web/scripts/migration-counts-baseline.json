@@ -14,8 +14,8 @@
       "focus": 22,
       "statusRole": 4,
       "busyState": 1,
-      "abortController": 20,
-      "visibilityListener": 7,
+      "abortController": 19,
+      "visibilityListener": 2,
       "storage": 0,
       "widgetRole": 0
     },
@@ -186,7 +186,7 @@
       "statusRole": 1,
       "busyState": 0,
       "abortController": 3,
-      "visibilityListener": 1,
+      "visibilityListener": 0,
       "storage": 0,
       "widgetRole": 0
     },
@@ -203,8 +203,8 @@
       "focus": 5,
       "statusRole": 11,
       "busyState": 1,
-      "abortController": 11,
-      "visibilityListener": 6,
+      "abortController": 9,
+      "visibilityListener": 4,
       "storage": 3,
       "widgetRole": 0
     },

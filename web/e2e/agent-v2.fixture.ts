@@ -45,6 +45,7 @@ export class LocalAgentV2 {
   loseControl = false;
   controlConflict = false;
   holdSnapshot = false;
+  streamKeepAliveMs?: number;
   snapshots = 0;
   private pendingInput?: ServerResponse;
   private readonly admittedInputs: CapturedWrite[] = [];
@@ -435,7 +436,14 @@ export class LocalAgentV2 {
             item.cursor,
           );
         this.streams.add(response);
-        response.on('close', () => this.streams.delete(response));
+        const keepAlive =
+          this.streamKeepAliveMs === undefined
+            ? undefined
+            : setInterval(() => response.write(': keep-alive\n\n'), this.streamKeepAliveMs);
+        response.on('close', () => {
+          clearInterval(keepAlive);
+          this.streams.delete(response);
+        });
         return;
       }
       if (path === `/api/v2/agents/${agent}/responses/resp_1/controls`)

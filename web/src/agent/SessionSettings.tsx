@@ -104,6 +104,7 @@ function SessionSettingsForm({
     SettingsEditorAdapter<AgentSettingsView, AgentSettingsView, AgentSettingsView>
   >(
     () => ({
+      resource: { source: client, agentId, viewerId, operation: 'settings' },
       update: async (body, options) => {
         const signal = AbortSignal.any([options.signal, AbortSignal.timeout(15_000)]);
         await authorize.current?.(signal);

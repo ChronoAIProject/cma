@@ -51,7 +51,7 @@ for (const theme of ['light', 'dark']) {
             } else {
               expect(request.method()).toBe('GET');
             }
-            return route.fulfill({ json: saved });
+            return route.fulfill({ json: { ...saved, pending: false } });
           });
           await page.goto('/agents/agt_contract');
           await expect(page.locator('body[data-ds-dark-theme]')).toHaveCount(

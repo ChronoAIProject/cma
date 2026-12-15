@@ -21,6 +21,23 @@ const recovery = {
   },
 };
 
+function accountFetch() {
+  return vi.fn(async (input) => {
+    if (input !== '/auth/session') throw new Error('Unexpected external fetch');
+    return new Response(
+      JSON.stringify({
+        authenticated: true,
+        subject: PUBLIC_USER.id,
+        visitor: true,
+        capabilities: ['launch_triggers'],
+      }),
+      { headers: { 'Content-Type': 'application/json' } },
+    );
+  });
+}
+
+let fetchMock: ReturnType<typeof accountFetch>;
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (error: unknown) => void;
@@ -43,21 +60,8 @@ function fixture(strict = false) {
     location: { href: '' },
     close: vi.fn(),
   } as unknown as Window);
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input) => {
-      if (input !== '/auth/session') throw new Error('Unexpected external fetch');
-      return new Response(
-        JSON.stringify({
-          authenticated: true,
-          subject: PUBLIC_USER.id,
-          visitor: true,
-          capabilities: ['launch_triggers'],
-        }),
-        { headers: { 'Content-Type': 'application/json' } },
-      );
-    }),
-  );
+  fetchMock = accountFetch();
+  vi.stubGlobal('fetch', fetchMock);
   const provider = {
     current: async () => ({ status: 'authenticated' as const, user: PUBLIC_USER }),
     signIn: vi.fn(),
@@ -102,7 +106,7 @@ async function allowRetry(actor: ReturnType<typeof userEvent.setup>) {
 }
 
 afterEach(() => {
-  expect(vi.mocked(fetch).mock.calls.every(([input]) => input === '/auth/session')).toBe(true);
+  expect(fetchMock.mock.calls.every(([input]) => input === '/auth/session')).toBe(true);
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   sessionStorage.clear();

@@ -82,9 +82,9 @@
 
 @media (max-height: 440px) {
   .agent-composer textarea {
-    height: 44px;
-    padding-block: 2px;
-    line-height: 20px;
+    height: calc(2 * var(--dsw-font-xs-13-line-height) + var(--space-1));
+    padding-block: calc(var(--space-1) / 2);
+    line-height: var(--dsw-font-xs-13-line-height);
   }
 }
 

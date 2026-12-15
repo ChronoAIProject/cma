@@ -35,6 +35,7 @@ export interface TreeProps {
   readonly onShowAll?: () => void;
   readonly showAllRef?: import('react').Ref<HTMLButtonElement>;
   readonly focusFallbackRef?: import('react').RefObject<HTMLButtonElement | null>;
+  readonly restoreRowFocus?: boolean;
   readonly attention?: RuntimeAttention;
   readonly showDeletionProgress?: boolean;
   readonly active?: boolean;

@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import './test/connectedAccounts';
 import { taskExperience } from './test/taskExperience';
+import { prepareAgentRoute } from './test/renderAgentRoute';
 import { consoleDraftFixture } from './test/consoleDraft.fixture';
 import { harness } from './agent/transport/controller.fixture';
 import { agentTransportJournal } from './agent/transport/journal';
@@ -67,6 +68,7 @@ function fixture() {
 
 it('reconciles an accepted draft and its ready attachment immediately after the storage retry', async () => {
   const f = fixture();
+  await prepareAgentRoute();
   const view = render(f.show());
   await act(async () => vi.dynamicImportSettled());
   await flush();

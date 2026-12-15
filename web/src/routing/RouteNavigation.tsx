@@ -1,12 +1,29 @@
-import { createContext, useCallback, useMemo, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useCallback,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react';
+import { useCmaClient } from '../api/context';
+import { routeResourcePoint } from '../data/resourceProjection';
+import { useResourceRefusals } from '../data/resourceQuery';
 import { routePath, type AppRoute } from './routes';
+
+interface RoutePublication {
+  readonly scope: ReturnType<typeof useResourceRefusals>;
+  readonly allowed: () => boolean;
+}
 
 interface Navigation {
   readonly path: string;
   readonly sequence: number;
   readonly restoreFocus: boolean;
   readonly retainFocusOn: (route: AppRoute) => void;
-  readonly announce: (sequence: number, title: string) => void;
+  readonly withdrawn: boolean;
+  readonly capturePublication: () => RoutePublication | undefined;
+  readonly announce: (sequence: number, title: string, publication?: RoutePublication) => void;
 }
 
 export const RouteNavigationContext = createContext<Navigation | undefined>(undefined);
@@ -21,6 +38,17 @@ export function RouteNavigation({
   readonly children: ReactNode;
 }) {
   const path = routePath(route);
+  const scope = useResourceRefusals(useCmaClient().resourceViews);
+  const [kind, id] = routeResourcePoint(route) ?? [];
+  const evidence = useSyncExternalStore(scope.subscribe, () =>
+    kind && id !== undefined ? scope.current([kind, id]) : undefined,
+  );
+  const withdrawn = evidence?.withdrawn ?? false;
+  const capturePublication = useCallback(() => {
+    if (!kind || id === undefined) return;
+    const generation = scope.snapshot();
+    return { scope, allowed: () => !scope.blocks([kind, id], generation) };
+  }, [id, kind, scope]);
   const returnPath =
     route.kind === 'usage' ? routePath(backgroundRoute ?? { kind: 'agent_manager' }) : undefined;
   const [arrival, setArrival] = useState({ path, returnPath, sequence: 0, restoreFocus: false });
@@ -41,20 +69,32 @@ export function RouteNavigation({
         (arrival.path === routePath({ kind: 'home' }) && route.kind === 'agent_manager'),
     });
   }
-  const [announcement, setAnnouncement] = useState<{ sequence: number; title: string }>();
-  const announce = useCallback((sequence: number, title: string) => {
-    setAnnouncement((previous) =>
-      previous?.sequence === sequence ? previous : { sequence, title },
-    );
-  }, []);
-  const navigation = useMemo(
-    () => ({ ...arrival, announce, retainFocusOn }),
-    [arrival, announce, retainFocusOn],
+  const [announcement, setAnnouncement] = useState<{
+    sequence: number;
+    title: string;
+    publication?: RoutePublication;
+  }>();
+  const announce = useCallback(
+    (sequence: number, title: string, publication?: RoutePublication) => {
+      if (publication && !publication.allowed()) return;
+      setAnnouncement((previous) =>
+        previous && previous.sequence >= sequence ? previous : { sequence, title, publication },
+      );
+    },
+    [],
   );
+  const navigation = useMemo(
+    () => ({ ...arrival, announce, capturePublication, retainFocusOn, withdrawn }),
+    [arrival, announce, capturePublication, retainFocusOn, withdrawn],
+  );
+  const publication = announcement?.publication;
+  const showAnnouncement =
+    announcement?.sequence === arrival.sequence &&
+    (!publication || (publication.scope === scope && publication.allowed()));
   return (
     <RouteNavigationContext value={navigation}>
       <div className="sr-only" aria-live="polite" data-route-announcement="" aria-atomic="true">
-        {announcement?.sequence === arrival.sequence ? announcement.title : ''}
+        {showAnnouncement ? announcement.title : ''}
       </div>
       {children}
     </RouteNavigationContext>

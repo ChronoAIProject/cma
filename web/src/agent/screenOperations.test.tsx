@@ -44,7 +44,7 @@ it('separates consecutive screen operations and shows noninteractive description
   expect(timeline.map((item) => item.kind)).toEqual(['tool', 'tools', 'tool']);
   render(<ToolCallGroup group={{ kind: 'tools', id: 'screens', failed: false, items: steps }} />);
   const toggle = screen.getByRole('button', {
-    name: 'Checked it in Browser · 3 steps Duration unavailable',
+    name: 'Checked it in Browser · 3 steps 19s',
   });
   expect(toggle).toHaveAttribute('aria-expanded', 'false');
   fireEvent.click(toggle);

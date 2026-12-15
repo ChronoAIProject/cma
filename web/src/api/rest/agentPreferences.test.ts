@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { createClient } from '@cma/client';
 import { agentPreferencesClient } from './agentPreferences';
 const view = {
   system_prompt: 'Owner instructions',
@@ -10,7 +11,7 @@ afterEach(() => vi.unstubAllGlobals());
 it('uses the public Agent preferences route and preserves retry identity and editable prompt exactly', async () => {
   const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify(view)));
   vi.stubGlobal('fetch', fetcher);
-  const client = agentPreferencesClient();
+  const client = agentPreferencesClient(createClient().agents);
   const update = { expected_revision: 7, system_prompt: '  precise\nowner instructions  ' };
   await expect(
     client.updateAgentPreferences?.('agent/id', update, { idempotencyKey: 'same-request' }),
@@ -22,11 +23,11 @@ it('uses the public Agent preferences route and preserves retry identity and edi
       cache: 'no-store',
       credentials: 'same-origin',
       body: JSON.stringify(update),
-      headers: {
-        'Content-Type': 'application/json',
-        'Idempotency-Key': 'same-request',
-        Prefer: 'cma-settings-reasons',
-      },
+      headers: expect.objectContaining({
+        'content-type': 'application/json',
+        'idempotency-key': 'same-request',
+        prefer: 'cma-settings-reasons',
+      }),
     }),
   );
 });
@@ -35,9 +36,9 @@ it('does not represent absent runtime confirmation as saved preferences', async 
     'fetch',
     vi.fn().mockResolvedValue(new Response(JSON.stringify({ ...view, prompt_pending: 'yes' }))),
   );
-  await expect(agentPreferencesClient().readAgentPreferences?.('agent')).rejects.toThrow(
-    'invalid Agent preferences',
-  );
+  await expect(
+    agentPreferencesClient(createClient().agents).readAgentPreferences?.('agent'),
+  ).rejects.toThrow('invalid Agent preferences');
 });
 it('preserves a conflict status for revision-aware editing', async () => {
   vi.stubGlobal(
@@ -49,7 +50,7 @@ it('preserves a conflict status for revision-aware editing', async () => {
       ),
   );
   await expect(
-    agentPreferencesClient().updateAgentPreferences?.(
+    agentPreferencesClient(createClient().agents).updateAgentPreferences?.(
       'agent',
       { expected_revision: 7, title: 'Name' },
       { idempotencyKey: 'rename' },
@@ -74,9 +75,9 @@ it('retains preference problem and retry metadata without displaying upstream pa
       ),
     ),
   );
-  const error = await agentPreferencesClient().readAgentPreferences!('synthetic-agent').catch(
-    (cause: unknown) => cause,
-  );
+  const error = await agentPreferencesClient(createClient().agents).readAgentPreferences!(
+    'synthetic-agent',
+  ).catch((cause: unknown) => cause);
   expect(error).toMatchObject({
     status: 409,
     code: 'agent_operation_in_flight',

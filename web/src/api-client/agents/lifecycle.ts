@@ -1,6 +1,11 @@
 import { taskTemplate } from './task-template.js';
 import type { ResolvedConfig } from '../config.js';
-import type { OperationOptions } from '../http.js';
+import {
+  readJsonBody,
+  requestDecoded,
+  type OperationOptions,
+  type RequestOptions,
+} from '../http.js';
 import { ProtocolError } from '../errors.js';
 import { command, identity, input, read, segment, type CommandOptions } from '../resources.js';
 import { agent } from './types.js';
@@ -58,21 +63,31 @@ export const agentLifecycleCreateRequest = object({
 export type AgentLifecycleCreateRequest = Output<typeof agentLifecycleCreateRequest>;
 
 export const agentLifecycleCreateReceipt = object({
-  id: text,
+  id: nonemptyId,
   status: enumeration('provisioning'),
+});
+const agentManagerCreateReceipt = object({
+  id: nonemptyId,
+  status: enumeration('provisioning', 'queued'),
 });
 /** Durable admission receipt. Poll the operation before opening its Agent. */
 export type AgentLifecycleCreateReceipt = Output<typeof agentLifecycleCreateReceipt>;
 
 export const agentLifecycleConnectionTarget = tagged({
   sandbox_profile: variant('sandbox_profile', {
-    profile: object({ id: text, revision: positiveInteger }),
+    profile: object({ id: nonemptyId, revision: positiveInteger }),
   }),
-  sandbox: variant('sandbox', { id: text }),
-  workspace: variant('workspace', { id: text }),
-  agent: variant('agent', { id: text }),
-  launch: variant('launch', { id: text }),
+  sandbox: variant('sandbox', { id: nonemptyId }),
+  workspace: variant('workspace', { id: nonemptyId }),
+  agent: variant('agent', { id: nonemptyId }),
+  launch: variant('launch', { id: nonemptyId }),
 });
+
+function nonemptyId(value: unknown) {
+  const id = text(value);
+  if (!id) throw new ProtocolError('resource identity is empty');
+  return id;
+}
 /** Owner-bound target for a service connection recovery flow. */
 export type AgentLifecycleConnectionTarget = Output<typeof agentLifecycleConnectionTarget>;
 
@@ -137,12 +152,27 @@ export const agentLifecycleOperation = object({
 /** Phase readiness is separate from the terminal operation status. */
 export type AgentLifecycleOperation = Output<typeof agentLifecycleOperation>;
 
+export interface AgentLifecycleOptions extends OperationOptions {
+  readonly agentManager?: boolean;
+  readonly decodeFailure?: RequestOptions['decodeFailure'];
+}
+
+function lifecycleOptions(options: AgentLifecycleOptions): RequestOptions {
+  return {
+    ...options,
+    ...(options.agentManager ? ({ cache: 'no-store', credentials: 'same-origin' } as const) : {}),
+  };
+}
+
 export function createAgentLifecycle(
   config: ResolvedConfig,
   body: AgentLifecycleCreateRequest,
-  options: CommandOptions,
+  options: CommandOptions & AgentLifecycleOptions,
 ) {
-  return read(config, '/api/v1/agents', agentLifecycleCreateReceipt, {
+  const path = options.agentManager ? '/api/agent-manager/v1/agents' : '/api/v1/agents';
+  const receipt = options.agentManager ? agentManagerCreateReceipt : agentLifecycleCreateReceipt;
+  return read(config, path, receipt, {
+    ...lifecycleOptions(options),
     ...command(options),
     method: 'POST',
     body: input(agentLifecycleCreateRequest, body),
@@ -150,12 +180,28 @@ export function createAgentLifecycle(
   });
 }
 
-export function readAgentLifecycle(config: ResolvedConfig, id: string, options: OperationOptions) {
-  return read(
+export function readAgentLifecycle(
+  config: ResolvedConfig,
+  id: string,
+  options: AgentLifecycleOptions,
+) {
+  const prefix = options.agentManager ? '/api/agent-manager/v1' : '/api/v1';
+  const parse = identity(agentLifecycleOperation, id);
+  return requestDecoded(
     config,
-    `/api/v1/agent-lifecycle/${segment(id)}`,
-    identity(agentLifecycleOperation, id),
-    options,
+    `${prefix}/agent-lifecycle/${segment(id)}`,
+    { ...lifecycleOptions(options), expectedStatus: 200 },
+    async (response, signal) => {
+      const operation = parse(await readJsonBody(response, signal));
+      if (
+        (operation.status === 'waiting_for_connection' && !operation.connection) ||
+        (operation.status === 'succeeded' && !operation.agent_id)
+      )
+        throw new ProtocolError('Agent Manager returned an invalid lifecycle operation.');
+      // The response dates this observation even when its event history did not change.
+      const responseTime = Date.parse(response.headers.get('date') ?? '');
+      return Number.isFinite(responseTime) ? { ...operation, responseTime } : operation;
+    },
   );
 }
 

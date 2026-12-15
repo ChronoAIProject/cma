@@ -38,7 +38,7 @@ export function useNavigationScope(
     selected,
     unavailable: current.state.status === 'error',
     reload: current.reload,
-    loading: current.state.status === 'loading' || current.refreshing,
+    loading: current.state.status === 'loading' || current.refreshing || current.retrying,
   };
 }
 

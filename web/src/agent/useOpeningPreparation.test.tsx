@@ -44,6 +44,22 @@ it('reuses a transferred creation selection without restarting or replacing it',
   expect(() => result.v2?.journal.read()).not.toThrow();
 });
 
+it('avoids preparing the same opening when authority returns within its epoch', async () => {
+  const h = harness();
+  const prepare = vi.spyOn(h.client.agentTransport!, 'prepareOpening');
+  const view = renderHook(
+    ({ paused, epoch }) =>
+      useOpeningPreparation(h.client, 'agt_1', 'alice', !paused, paused, undefined, epoch),
+    { initialProps: { paused: false, epoch: 1 } },
+  );
+  await loadAgent(h.client, 'agt_1', new AbortController().signal);
+  view.rerender({ paused: true, epoch: 1 });
+  view.rerender({ paused: false, epoch: 1 });
+  expect(prepare).toHaveBeenCalledOnce();
+  view.rerender({ paused: false, epoch: 2 });
+  expect(prepare).toHaveBeenCalledTimes(2);
+});
+
 it.each(['refused', 'unmounted'] as const)(
   'cancels unconsumed selection when access is %s',
   async (reason) => {

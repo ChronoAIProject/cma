@@ -123,6 +123,7 @@ it('ignores an old owner failure that arrives after the owner changes', async ()
   let reject!: (cause: unknown) => void;
   check.mockReset().mockReturnValueOnce(new Promise((_, fail) => (reject = fail)));
   const mounted = renderWithQueryClient(view());
+  await flush();
   const signal = check.mock.calls[0]?.[2];
   session.subject = 'synthetic-next-owner';
   session.signal = new AbortController().signal;

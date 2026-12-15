@@ -36,7 +36,7 @@ async function openReviews(changeAt?: number, legacy = false) {
     });
   });
   const changed = vi.fn();
-  const hook = renderHook(() => useCommandReviews(session, undefined, changed));
+  const hook = renderHook(() => useCommandReviews(session, undefined, changed, true));
   return { ...hook, changed, calls };
 }
 
