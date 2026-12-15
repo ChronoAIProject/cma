@@ -6,9 +6,10 @@ import { ComputerLifecycleNotice } from './environment/ComputerLifecycleNotice';
 import { screenApplication } from './screenOperations';
 import { changedFiles, homeFilePath } from './fileChanges';
 import { agentWorkingDirectory } from './files/filePath';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { AgentDetail } from '../api/types';
 import { useCmaClient } from '../api/context';
+import { useFileSaveOwner } from '../data/agentFiles/save';
 import { useAgentAccess } from '../resources/agentAccess';
 import { FileExplorer } from './files/FileExplorer';
 import { Tab, TabList, TabPanel, Tabs } from '../ui/Tabs';
@@ -237,9 +238,56 @@ export function AgentSidePanel({
       (environment.state.status === 'ready' && features?.files.state !== 'forbidden'));
   if (filesOpen && mayRead && !visited)
     setVisitedScope({ client, agentId, subject, generation: (visitedScope?.generation ?? 0) + 1 });
+  const filesFeature = features?.files;
+  const fileAccessWithdrawn =
+    filesFeature !== undefined &&
+    filesFeature.state !== 'available' &&
+    filesFeature.state !== 'temporarily_unavailable';
+  const checkingFileWrites =
+    filesFeature?.state === 'temporarily_unavailable' ||
+    (filesFeature?.state === 'available' &&
+      (!filesFeature.writable || filesFeature.reason === 'runtime_not_ready'));
   const mayWrite =
+    !checkingFileWrites &&
     (!shared || authorized?.capabilities.includes('operate_agent') === true) &&
-    (features?.files.writable ?? (!client.files?.environment || environmentReady));
+    (filesFeature?.writable ?? (!client.files?.environment || environmentReady));
+  const checkingSandbox = resourceAvailability?.state === 'checking';
+  const saveAccessWithdrawn =
+    (lifecycleHeld && !checkingSandbox) ||
+    (shared &&
+      access.state.status === 'ready' &&
+      !authorized?.capabilities.includes('operate_agent')) ||
+    fileAccessWithdrawn ||
+    (environment.state.status === 'error' && !environment.state.transient);
+  const saveAvailability = saveAccessWithdrawn
+    ? 'withdrawn'
+    : checkingSandbox || checkingFileWrites
+      ? 'checking'
+      : 'available';
+  const withdrawSave = useFileSaveOwner()?.withdraw;
+  useLayoutEffect(() => {
+    if (client.files)
+      withdrawSave?.(
+        {
+          client: client.files,
+          agentId,
+          viewerId: subject,
+          shared,
+          runtimeVersion,
+          incarnation: runtime?.incarnation,
+        },
+        saveAvailability,
+      );
+  }, [
+    agentId,
+    client.files,
+    runtime?.incarnation,
+    runtimeVersion,
+    saveAvailability,
+    shared,
+    subject,
+    withdrawSave,
+  ]);
   const fileAvailability = lifecycleNotice ?? (
     <FileAvailability
       shared={shared}
@@ -344,6 +392,11 @@ export function AgentSidePanel({
               panel
               embedded
               active={mayRead}
+              filesVisible={filesOpen}
+              retainSaveEditor={!saveAccessWithdrawn}
+              shared={shared}
+              runtimeVersion={runtimeVersion}
+              incarnation={runtime?.incarnation}
               preserveListing={preserveListing}
               client={client.files}
               agentId={agentId}
