@@ -17,9 +17,119 @@ const deferred = <T,>() => {
   const promise = new Promise<T>((done) => (resolve = done));
   return { promise, resolve };
 };
+const completeSnapshot = () =>
+  json(
+    page(
+      [
+        item(1, { type: 'turn_started', turn_sequence: 1 }),
+        item(2, { type: 'message', role: 'user', content: 'Inspect this repository.' }),
+        item(3, { type: 'message', role: 'assistant', content: 'The repository is ready.' }),
+        item(4, { type: 'turn_completed', turn_sequence: 1 }),
+      ],
+      4,
+    ),
+  );
 
 beforeEach(() => sessionStorage.clear());
 afterEach(() => vi.restoreAllMocks());
+
+it.each(['ready', 'late transcript', 'foreign account', 'new sign-in'] as const)(
+  'admits the active cold opening on the post-eligibility check with %s',
+  async (scenario) => {
+    const h = harness();
+    const eligible = await h.eligibility();
+    const eligibility = deferred<Response>();
+    const snapshot = deferred<Response>();
+    const transcript = deferred<typeof AGENT_TRANSCRIPT>();
+    const selection = deferred<string>();
+    const entry = deferred<string>();
+    const final = deferred<string>();
+    h.eligibility.mockClear().mockReturnValue(eligibility.promise);
+    h.snapshot.mockReturnValue(snapshot.promise);
+    vi.mocked(h.client.readAgentTranscript).mockReturnValue(transcript.promise);
+    h.currentUser.mockResolvedValueOnce('alice').mockReturnValueOnce(selection.promise);
+    if (scenario === 'late transcript') h.currentUser.mockReturnValueOnce(entry.promise);
+    h.currentUser.mockReturnValueOnce(final.promise);
+
+    const preparation = h.client.agentTransport!.prepareOpening('agt_1', 'alice');
+    const opening = prepareOpeningReads(h.client, 'agt_1', preparation, lineage);
+    preparation.handoff();
+    const request = new AbortController();
+    const counts: number[] = [];
+    const publish = vi.fn(() => counts.push(h.currentUser.mock.calls.length));
+    const settled = vi.fn();
+    const loading = loadAgent(
+      h.client,
+      'agt_1',
+      request.signal,
+      true,
+      undefined,
+      lineage,
+      publish,
+    ).then(
+      (value) => {
+        settled();
+        return { value };
+      },
+      (error: unknown) => ({ error }),
+    );
+    try {
+      await waitFor(() => expect(h.client.readAgentTranscript).toHaveBeenCalledOnce());
+      if (scenario !== 'late transcript') transcript.resolve(AGENT_TRANSCRIPT);
+      eligibility.resolve(eligible);
+      await waitFor(() => expect(h.currentUser).toHaveBeenCalledTimes(2));
+      expect(publish).not.toHaveBeenCalled();
+      if (scenario === 'late transcript') {
+        transcript.resolve(AGENT_TRANSCRIPT);
+        await transcript.promise;
+      }
+      if (scenario === 'new sign-in') {
+        clearAgentTransport(sessionStorage);
+        agentTransportJournal(sessionStorage, 'alice', 'agt_1').select(true);
+      }
+      selection.resolve(scenario === 'foreign account' ? 'bob' : 'alice');
+      if (scenario === 'foreign account' || scenario === 'new sign-in') {
+        expect(await loading).toMatchObject({ error: { name: 'IdentityChangedError' } });
+        expect(publish).not.toHaveBeenCalled();
+        expect(h.snapshot).not.toHaveBeenCalled();
+        return;
+      }
+      if (scenario === 'late transcript') {
+        await waitFor(() => expect(h.currentUser).toHaveBeenCalledTimes(3));
+        expect(publish).not.toHaveBeenCalled();
+        entry.resolve('alice');
+      } else {
+        await waitFor(() => expect(h.snapshot).toHaveBeenCalledOnce());
+        expect(h.currentUser).toHaveBeenCalledTimes(2);
+      }
+      await waitFor(() => expect(publish).toHaveBeenCalledOnce());
+      expect(counts).toEqual([scenario === 'ready' ? 2 : 3]);
+      expect(publish).toHaveBeenCalledWith(
+        expect.objectContaining({
+          historyLoading: true,
+          conversation: expect.objectContaining({ cursor: AGENT_TRANSCRIPT.throughSeq }),
+        }),
+      );
+      snapshot.resolve(completeSnapshot());
+      await waitFor(() => expect(h.currentUser).toHaveBeenCalledTimes(counts[0]! + 1));
+      expect(settled).not.toHaveBeenCalled();
+      final.resolve('alice');
+      expect(await loading).toMatchObject({ value: { historyLoading: false } });
+      expect(h.post).not.toHaveBeenCalled();
+    } finally {
+      request.abort();
+      eligibility.resolve(eligible);
+      transcript.resolve(AGENT_TRANSCRIPT);
+      selection.resolve('alice');
+      entry.resolve('alice');
+      final.resolve('alice');
+      snapshot.resolve(completeSnapshot());
+      await loading;
+      opening.release();
+      preparation.release();
+    }
+  },
+);
 
 async function opening(configure: (h: ReturnType<typeof harness>) => void = () => undefined) {
   const h = harness();
@@ -114,18 +224,6 @@ it.each([
     const eligible = await h.eligibility();
     const eligibility = deferred<Response>();
     const snapshot = deferred<Response>();
-    const snapshotResponse = () =>
-      json(
-        page(
-          [
-            item(1, { type: 'turn_started', turn_sequence: 1 }),
-            item(2, { type: 'message', role: 'user', content: 'Inspect this repository.' }),
-            item(3, { type: 'message', role: 'assistant', content: 'The repository is ready.' }),
-            item(4, { type: 'turn_completed', turn_sequence: 1 }),
-          ],
-          4,
-        ),
-      );
     const entry = deferred<string>();
     const live = deferred<string>();
     const final = deferred<string>();
@@ -222,7 +320,7 @@ it.each([
       );
       expect(proofCounts).toEqual([4, 5]);
 
-      snapshot.resolve(snapshotResponse());
+      snapshot.resolve(completeSnapshot());
       await waitFor(() => expect(h.currentUser).toHaveBeenCalledTimes(6));
       expect(completed).not.toHaveBeenCalled();
       final.resolve(finalOwner);
@@ -241,7 +339,7 @@ it.each([
       entry.resolve('alice');
       live.resolve('alice');
       final.resolve(finalOwner);
-      snapshot.resolve(snapshotResponse());
+      snapshot.resolve(completeSnapshot());
       await loading;
       opening.release();
       preparation.release();

@@ -12,10 +12,27 @@ import { conversationFromHead } from './liveHead';
 import { createIdentityHandoff, IDENTITY_HANDOFF_ENABLED } from './identityGate';
 import { createProjectionPublication } from './publication';
 import { readAgentProjections } from './projections';
-import type { takeOpeningReads } from './openingReads';
+import type { AuthorizedOpeningReads, takeOpeningReads } from './openingReads';
 import { IdentityChangedError } from './identity';
 import { ApprovalBaselineRequired } from './approvalBaseline';
 import { OPENING_EVENT_PAGE_LIMIT } from './openingReplay';
+
+export function readyOpeningPreview(
+  prepared: AuthorizedOpeningReads | undefined,
+  v2: AgentV2Session,
+): ReadyAgent | undefined {
+  if (!prepared?.replay?.isPending()) return;
+  const hierarchy = prepared.reads.completedHierarchy();
+  const transcript = prepared.reads.completedTranscript();
+  if (!hierarchy || !transcript) return;
+  return {
+    ...hierarchy,
+    v2,
+    v2Items: [],
+    conversation: conversationFromTranscript(transcript),
+    historyLoading: true,
+  };
+}
 
 export async function loadV2Agent(
   client: CmaWebClient,
@@ -28,18 +45,16 @@ export async function loadV2Agent(
   onInputReady?: (ready: ReadyAgent) => void,
   onReadAuthorized?: () => void,
   opening?: Pick<NonNullable<ReturnType<typeof takeOpeningReads>>, 'read' | 'completed'>,
+  publishedOpening?: ReadyAgent,
 ): Promise<ReadyAgent & { readonly durableEvents: readonly [] }> {
   const preparedAtEntry = opening?.completed();
-  const hierarchyAtEntry = preparedAtEntry?.reads.completedHierarchy();
-  const transcriptAtEntry = preparedAtEntry?.reads.completedTranscript();
-  const earlyPreview =
-    onInputReady && preparedAtEntry?.replay?.isPending() && hierarchyAtEntry && transcriptAtEntry
-      ? { metadata: hierarchyAtEntry, conversation: conversationFromTranscript(transcriptAtEntry) }
-      : undefined;
-  if (earlyPreview) {
+  const previewAtEntry =
+    onInputReady && !publishedOpening ? readyOpeningPreview(preparedAtEntry, v2) : undefined;
+  const earlyPreview = publishedOpening ?? previewAtEntry;
+  if (previewAtEntry) {
     // The preview already exists when this fresh account read starts.
     await v2.authorize(signal);
-  } else {
+  } else if (!publishedOpening) {
     await v2.authorizeLoad(signal);
   }
   // The same fresh check can publish observed preparation and admit this batch.
@@ -62,7 +77,7 @@ export async function loadV2Agent(
       conversation: preview,
       historyLoading: true,
     });
-  if (earlyPreview) publishInput(earlyPreview.metadata, earlyPreview.conversation);
+  if (previewAtEntry) onInputReady?.(previewAtEntry);
   const reads = prepared?.reads ?? readAgentProjections(client, agentId, signal, lineage);
   const tolerateIncomplete = async <Value>(read: () => Promise<Value>) => {
     try {

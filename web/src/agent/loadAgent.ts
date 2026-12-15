@@ -9,7 +9,7 @@ import type {
 } from '../api/types';
 import { mergeTranscriptSnapshot } from './chronology';
 import { conversationFromTranscript, foldAgentEvent, type ConversationState } from './conversation';
-import { loadV2Agent } from './transport/load';
+import { loadV2Agent, readyOpeningPreview } from './transport/load';
 import type { AgentV2Session } from './transport/client';
 import type { V2AgentEventItem } from '@cma/client';
 import { takeOpeningReads } from './transport/openingReads';
@@ -57,8 +57,27 @@ export async function loadAgent(
   onInputReady?: (ready: ReadyAgent) => void,
 ): Promise<ReadyAgent & { readonly durableEvents: readonly AgentEvent[] }> {
   const opening = takeOpeningReads(client, agentId, signal, lineage);
+  let publishedOpening: ReadyAgent | undefined;
   try {
-    const v2 = await client.agentTransport?.openForLoad(agentId, { signal });
+    const v2 = await client.agentTransport?.openForLoad(
+      agentId,
+      { signal },
+      opening && onInputReady
+        ? (session) => {
+            const prepared = opening.completed();
+            if (!prepared) return;
+            const preview = readyOpeningPreview(prepared, session);
+            if (!preview) return;
+            return () => {
+              signal.throwIfAborted();
+              prepared.assertCurrent();
+              session.assertOwner(prepared.owner);
+              onInputReady(preview);
+              publishedOpening = preview;
+            };
+          }
+        : undefined,
+    );
     if (v2 !== undefined)
       return await loadV2Agent(
         client,
@@ -71,6 +90,7 @@ export async function loadAgent(
         onInputReady,
         undefined,
         opening,
+        publishedOpening,
       );
   } finally {
     // Legacy keeps its established fresh open/read path; abandoned v2 reads
