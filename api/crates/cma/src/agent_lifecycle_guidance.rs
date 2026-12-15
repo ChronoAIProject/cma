@@ -94,36 +94,55 @@ Keep GitHub API checks on authenticated routes. If an installed package already 
 Install the requested package and its documented same-revision siblings in the current Agent's skill directory under its CODEX_HOME. Stage the checkout, validate paths and files, and preserve existing user files and installed skills. Keep the package layout and record the selected revision. Read the installed instructions in this turn. Avoid fetched installers, hooks, and implicit submodule setup.\n\
 Use managed gh for private or authenticated access, selected repositories, permission checks and all remote writes. Validate private source downloads at the pinned revision before extraction, bound expanded sizes, reject traversal and link escapes, and preserve existing worktrees. Use the intended owner, repository, visibility and observed parent for authorized publication. Reconcile concurrent changes before updating the ref. A managed refusal never authorizes another identity. Seek the minimum supported grant only for a verified protected operation, and wait for confirmed access before retrying. Never request pasted credentials, change gh authentication, or create a remote just to prepare local source.";
 
+const MANAGED_SERVICE_IDENTITY_V1: &str = "In a managed Sandbox, use the connected service's own identity operation through the CMA proxy when identity is required. Scoped Agent keys cannot verify a human session with `nyxid whoami`. Never run it, run or recommend `nyxid login`, or override the managed connection. For missing service access use CMA's native access request, wait for confirmation and recheck the service. If identity remains unverified, stop the protected operation and preserve the draft.";
 const MANUAL_SERVICE_RECOVERY_V1: &str = "If there is no request to review, including during a read-only check, give the manual owner path:";
 const CATALOG_SERVICE_RECOVERY_V1: &str = "If the catalog tool confirms an exact service is unlisted, keep the draft private and explain that new access is unavailable. If the catalog read is unavailable, preserve the draft and retry verification when appropriate. If no request exists and the owner asks to manage an eligible service, give the verified manual owner path:";
 
 struct ManagedGuidance {
     existing_revision: u32,
     public_source_revision: u32,
+    public_source_with_identity_revision: u32,
     existing: &'static str,
     public_source: String,
+    public_source_with_identity: String,
 }
 
 fn managed_guidance() -> &'static [ManagedGuidance] {
     static VARIANTS: OnceLock<[ManagedGuidance; 7]> = OnceLock::new();
     VARIANTS.get_or_init(|| {
         [
-            (11, 18, managed_v9()),
-            (10, 17, managed_v8()),
-            (9, 16, managed_v7()),
-            (8, 15, managed_v6()),
-            (7, 14, managed_v5()),
-            (6, 13, managed_v4()),
-            (5, 12, managed_v3()),
+            (11, 18, 25, managed_v9()),
+            (10, 17, 24, managed_v8()),
+            (9, 16, 23, managed_v7()),
+            (8, 15, 22, managed_v6()),
+            (7, 14, 21, managed_v5()),
+            (6, 13, 20, managed_v4()),
+            (5, 12, 19, managed_v3()),
         ]
         .map(
-            |(existing_revision, public_source_revision, existing)| ManagedGuidance {
+            |(
                 existing_revision,
                 public_source_revision,
+                public_source_with_identity_revision,
                 existing,
-                public_source: existing
+            )| {
+                let public_source = existing
                     .replacen(GITHUB_API_V1, PUBLIC_GITHUB_SOURCE_V1, 1)
-                    .replacen(MANUAL_SERVICE_RECOVERY_V1, CATALOG_SERVICE_RECOVERY_V1, 1),
+                    .replacen(MANUAL_SERVICE_RECOVERY_V1, CATALOG_SERVICE_RECOVERY_V1, 1);
+                let anchor = "Use managed gh for private or authenticated access";
+                let public_source_with_identity = public_source.replacen(
+                    anchor,
+                    &format!("\n{MANAGED_SERVICE_IDENTITY_V1}\n\n{anchor}"),
+                    1,
+                );
+                ManagedGuidance {
+                    existing_revision,
+                    public_source_revision,
+                    public_source_with_identity_revision,
+                    existing,
+                    public_source,
+                    public_source_with_identity,
+                }
             },
         )
     })
@@ -135,6 +154,8 @@ pub(crate) fn prepared_revision(prompt: &str) -> Option<u32> {
             Some(entry.existing_revision)
         } else if prompt == entry.public_source {
             Some(entry.public_source_revision)
+        } else if prompt == entry.public_source_with_identity {
+            Some(entry.public_source_with_identity_revision)
         } else {
             None
         }
@@ -169,7 +190,7 @@ pub(crate) fn configured_admission_instructions(
             .iter()
             .find(|entry| entry.existing == existing)
             .expect("every selectable guidance version has a public source variant")
-            .public_source
+            .public_source_with_identity
             .as_str()
     } else {
         existing
@@ -189,9 +210,13 @@ pub(super) fn admission_instructions(v4_enabled: bool, v5_enabled: bool) -> &'st
 /// Split only exact, already-versioned guidance with its original separator.
 /// Similar owner-authored text is never treated as platform instructions.
 pub(crate) fn split_managed(prompt: &str) -> (Option<&'static str>, &str) {
-    let variants = managed_guidance()
-        .iter()
-        .flat_map(|entry| [entry.public_source.as_str(), entry.existing]);
+    let variants = managed_guidance().iter().flat_map(|entry| {
+        [
+            entry.public_source_with_identity.as_str(),
+            entry.public_source.as_str(),
+            entry.existing,
+        ]
+    });
     for managed in variants.chain([managed_v2(), GITHUB_API_V1]) {
         if prompt == managed {
             return (Some(managed), "");

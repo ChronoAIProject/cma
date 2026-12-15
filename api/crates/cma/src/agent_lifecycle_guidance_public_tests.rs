@@ -49,6 +49,71 @@ fn public_github_guidance_is_selected_for_fresh_and_prepared_admission() {
 }
 
 #[test]
+fn managed_identity_guidance_is_once_in_each_new_admission_revision() {
+    let instruction = "In a managed Sandbox, use the connected service's own identity operation through the CMA proxy when identity is required. Scoped Agent keys cannot verify a human session with `nyxid whoami`. Never run it, run or recommend `nyxid login`, or override the managed connection. For missing service access use CMA's native access request, wait for confirmation and recheck the service. If identity remains unverified, stop the protected operation and preserve the draft.";
+    let flags = |base: Option<&str>, public_reads: bool, alignment: bool| {
+        crate::config::FeatureFlags::from_lookup(&mut |key| {
+            Ok((base.is_some_and(|selector| key == selector)
+                || (public_reads && key == PUBLIC_READS)
+                || (alignment && key == "CHRONO_NATIVE_PREPARED_GUIDANCE_ALIGNMENT_ENABLED"))
+                .then(|| "true".to_owned()))
+        })
+        .unwrap()
+    };
+    let selectors = [
+        None,
+        Some("CHRONO_AGENT_SESSION_GUIDANCE_V4_ENABLED"),
+        Some("CHRONO_AGENT_SESSION_GUIDANCE_V5_ENABLED"),
+        Some("CHRONO_AGENT_SESSION_GUIDANCE_V6_ENABLED"),
+        Some("CHRONO_AGENT_SESSION_GUIDANCE_V7_ENABLED"),
+        Some("CHRONO_AGENT_SESSION_GUIDANCE_V8_ENABLED"),
+        Some("CHRONO_COMPUTER_RECOVERY_ENABLED"),
+    ];
+    for ((base, entry), revision) in selectors
+        .into_iter()
+        .zip(managed_guidance().iter().rev())
+        .zip(19..=25)
+    {
+        let retained = entry.public_source.as_str();
+        assert_eq!(prepared_revision(retained), Some(revision - 7));
+        assert!(is_prepared_prompt(retained));
+        let owner = "  Keep the original owner text.\n";
+        let retained_prompt = compose_managed(Some(retained), owner);
+        assert_eq!(split_managed(&retained_prompt), (Some(retained), owner));
+
+        for alignment in [false, true] {
+            let disabled = flags(base, false, alignment);
+            assert_eq!(configured_admission_instructions(&disabled), entry.existing);
+            assert_eq!(
+                prepared_admission_instructions(&disabled),
+                if alignment {
+                    entry.existing
+                } else {
+                    managed_v3()
+                }
+            );
+
+            let enabled = flags(base, true, alignment);
+            let fresh = configured_admission_instructions(&enabled);
+            let prepared = prepared_admission_instructions(&enabled);
+            assert_eq!(fresh, prepared);
+            assert_eq!(fresh.matches(instruction).count(), 1, "revision {revision}");
+            assert_eq!(
+                fresh.replacen(&format!("\n{instruction}\n\n"), "", 1),
+                retained
+            );
+            assert!(fresh.contains(&format!("Avoid fetched installers, hooks, and implicit submodule setup.\n\n{instruction}\n\nUse managed gh")));
+            assert_eq!(prepared_revision(fresh), Some(revision));
+            assert!(is_prepared_prompt(fresh));
+            assert_eq!(
+                split_managed(&compose_managed(Some(fresh), owner)),
+                (Some(fresh), owner)
+            );
+        }
+    }
+}
+
+#[test]
 fn public_source_guidance_uses_non_api_urls_and_skips_refused_update_checks() {
     for entry in managed_guidance() {
         let guidance = &entry.public_source;
