@@ -25,7 +25,7 @@ import { requestNavigation } from '../routing/navigationGuard';
 import { clearTriggerCreateBinding } from '../state/triggerCreateRecovery';
 import { loadTriggerCreate } from './useTriggerCreateRecovery';
 import './Publisher.css';
-import '../profiles/Profiles.css';
+import '../profiles/ProfileControls.css';
 
 interface PublisherPageProps {
   readonly client: TriggerPublisherClient;
