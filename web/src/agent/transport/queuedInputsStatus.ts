@@ -95,6 +95,8 @@ export function useQueuedInputs(
     tracker,
     lifetime,
     eventRevision,
+    hintSequence: 0,
+    coveredHintSequence: 0,
     activeTurn,
     requestRevision,
     reconnectRevision,
@@ -190,7 +192,13 @@ export function useQueuedInputs(
               onDispatch() {
                 discoveryPending = true;
                 awaitingInitialList = false;
-                return observer.captureEvent();
+                const { hintSequence } = observed.current;
+                const acknowledge = observer.captureEvent();
+                return () => {
+                  if (observed.current.tracker === tracker)
+                    observed.current.coveredHintSequence = hintSequence;
+                  acknowledge();
+                };
               },
               onPublish() {
                 discoveryPending = false;
@@ -241,6 +249,9 @@ export function useQueuedInputs(
       observer.refresh(reason);
     };
     schedule.current = refresh;
+    const hints = observed.current;
+    if (hints.tracker === tracker && hints.hintSequence !== hints.coveredHintSequence)
+      refresh('event');
     return () => {
       observer.dispose();
       if (schedule.current === refresh) schedule.current = undefined;
@@ -249,16 +260,20 @@ export function useQueuedInputs(
 
   useEffect(() => {
     const previous = observed.current;
-    if (!lifetime && previous.tracker === tracker) return;
+    const sameTracker = previous.tracker === tracker;
+    if (!lifetime && sameTracker) return;
+    const newHint = previous.eventRevision !== eventRevision;
     observed.current = {
       tracker,
       lifetime,
       eventRevision,
+      hintSequence: sameTracker ? previous.hintSequence + Number(newHint) : 0,
+      coveredHintSequence: sameTracker ? previous.coveredHintSequence : 0,
       activeTurn,
       requestRevision,
       reconnectRevision,
     };
-    if (!lifetime || previous.tracker !== tracker) return;
+    if (!lifetime || !sameTracker) return;
     if (
       previous.lifetime === lifetime &&
       (previous.requestRevision !== requestRevision ||
@@ -266,7 +281,7 @@ export function useQueuedInputs(
         previous.reconnectRevision !== reconnectRevision)
     ) {
       schedule.current?.('mutation');
-    } else if (previous.eventRevision !== eventRevision) schedule.current?.('event');
+    } else if (newHint) schedule.current?.('event');
   }, [tracker, lifetime, eventRevision, activeTurn, requestRevision, reconnectRevision]);
 
   let intents: readonly QueuedInputIntent[] = [];

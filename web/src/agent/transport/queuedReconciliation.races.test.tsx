@@ -59,6 +59,43 @@ it('keeps a stream hint on observer replacement through a compatibility 404', as
   hook.unmount();
 });
 
+it('retains a hint received before an interrupted list is replaced', async () => {
+  const h = reconciliationHarness();
+  const first = deferred<Response>();
+  h.list.mockReturnValueOnce(first.promise);
+  const hook = renderHook(
+    ({ enabled, revision }) => useQueuedInputs(h.session, enabled, false, revision, identity),
+    { initialProps: { enabled: true, revision: '0' } },
+  );
+  try {
+    await advance();
+    expect(h.list).toHaveBeenCalledOnce();
+    h.setRows([2]);
+    hook.rerender({ enabled: true, revision: '1' });
+    await advance();
+    hook.rerender({ enabled: false, revision: '1' });
+    await advance(100);
+    h.list.mockResolvedValueOnce(unavailable(404));
+    hook.rerender({ enabled: true, revision: '1' });
+    await advance();
+    first.resolve(unavailable(404));
+    await advance(1999);
+    expect(h.list).toHaveBeenCalledTimes(2);
+    await advance(101);
+    expect(h.list).toHaveBeenCalledTimes(3);
+    expect(hook.result.current.items.map(({ input }) => input)).toEqual(['Message 2']);
+
+    hook.rerender({ enabled: false, revision: '1' });
+    h.list.mockResolvedValueOnce(unavailable(404));
+    hook.rerender({ enabled: true, revision: '1' });
+    await advance(5100);
+    expect(h.list).toHaveBeenCalledTimes(4);
+    expect(h.fetch.mock.calls.every(([, init]) => init?.method !== 'POST')).toBe(true);
+  } finally {
+    hook.unmount();
+  }
+});
+
 function mutationHarness() {
   const h = reconciliationHarness();
   h.setRows([1]);
